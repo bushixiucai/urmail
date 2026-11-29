@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -44,6 +46,19 @@ type BrandingHandler struct {
 	Store       BrandingStore
 	PrimaryHost string
 	Reconcile   ReconcileTrigger
+
+	// PublicReads serves the public branding reads on the slice runtime
+	// (SQLite, application-layer tenant binding). nil on the PG engine,
+	// where Store + platform scope remain the read path.
+	PublicReads PublicBrandReads
+}
+
+// PublicBrandReads is the public branding read surface (host / link /
+// default-slug lookups and the theme override entries).
+type PublicBrandReads interface {
+	PublicBrandByHost(context.Context, string) (store.PublicBrandByHostRow, error)
+	PublicBrandBySlug(context.Context, string) (store.PublicBrandBySlugRow, error)
+	PlatformPublicThemeSettings(context.Context, int64) ([]store.PlatformPublicThemeSettingsRow, error)
 }
 
 // NewBrandingHandler wires the platform-scoped branding store.
@@ -69,23 +84,50 @@ type PublicBrand struct {
 func (h *BrandingHandler) Public(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	fallback := PublicBrand{Slug: "default", Name: "urMail.cn", Theme: map[string]string{}}
-	if h.Store == nil {
+	// brand174 fix: dual-nil guard — the SQLite/slice runtime carries Store=nil
+	// with PublicReads set (router wires public reads there), so falling back to
+	// the hardcoded default on Store==nil alone would make the whole public
+	// brand read path dead code there. PG engine keeps Store!=nil and behaves
+	// exactly as before; dual-nil still returns the hardcoded fallback.
+	if h.Store == nil && h.PublicReads == nil {
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
 		return
 	}
 	// PublicBrandByHost/BySlug are registered platform-scoped reads; this
 	// public route is the trusted entry, so bind the scope once.
-	ctx := platformCtx(c)
+	var q PublicBrandReads
+	switch {
+	case h.PublicReads != nil:
+		// slice runtime: SQLite public reads with application-layer tenant
+		// binding (pm-be-brand174-sqlite-public-read).
+		q = h.PublicReads
+	case h.Store != nil:
+		// PG engine: platform store behind the mailbox-scope transaction.
+		// brand174-503 fix: the scoped querier enforces the platform scope in
+		// the context (method_scopes.json registers PublicBrandByHost/BySlug/
+		// PlatformPublicThemeSettings as platform), and no tenant middleware
+		// runs on this public route, so the draft's unbound request context
+		// failed isolation with ErrPlatformScopeRequired and surfaced as 503
+		// DB_ERROR on every request. This route is the trusted entry the
+		// comment above already declares: bind the platform scope once here.
+		// Fail-closed semantics are unchanged — real database faults still
+		// surface as 503 below.
+		c.Request = c.Request.WithContext(isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform}))
+		q = requestStore(c, h.Store)
+	default:
+		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
+		return
+	}
 	var row store.PublicBrandBySlugRow
 	var found bool
 	source := "default"
 	if host, ok := normalizeBrandHost(c.Request.Host); ok {
-		byHost, err := requestStore(c, h.Store).PublicBrandByHost(ctx, host)
+		byHost, err := q.PublicBrandByHost(c.Request.Context(), host)
 		if err == nil {
 			row = store.PublicBrandBySlugRow(byHost)
 			found = true
 			source = "host"
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
 		}
@@ -94,11 +136,11 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		slug := c.Query("brand")
 		if slug != "" && slugPattern.MatchString(slug) {
 			var err error
-			row, err = requestStore(c, h.Store).PublicBrandBySlug(ctx, slug)
+			row, err = q.PublicBrandBySlug(c.Request.Context(), slug)
 			if err == nil {
 				found = true
 				source = "link"
-			} else if !errors.Is(err, pgx.ErrNoRows) {
+			} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 				return
 			}
@@ -106,10 +148,10 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 	}
 	if !found {
 		var err error
-		row, err = requestStore(c, h.Store).PublicBrandBySlug(ctx, "default")
+		row, err = q.PublicBrandBySlug(c.Request.Context(), "default")
 		if err == nil {
 			found = true
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
 		}
@@ -118,7 +160,11 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
 		return
 	}
-	rows, err := requestStore(c, h.Store).PlatformPublicThemeSettings(ctx, row.ID)
+	rows, err := q.PlatformPublicThemeSettings(c.Request.Context(), row.ID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
