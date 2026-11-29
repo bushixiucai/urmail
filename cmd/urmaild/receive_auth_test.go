@@ -67,7 +67,7 @@ func TestStartReceiveAuthCaptureNonLoopbackRejected(t *testing.T) {
 	logger := zap.NewNop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	for _, addr := range []string{"10.0.0.5:11399", "0.0.0.0:11399", "127.0.0.1:0"} {
+	for _, addr := range []string{"10.0.0.5:11399", "0.0.0.0:11399", "127.0.0.1:0", "localhost:11399"} {
 		if startReceiveAuthCapture(ctx, addr, fakeSecrets{}, logger) {
 			t.Fatalf("address %q must be rejected (not enabled)", addr)
 		}
