@@ -3,6 +3,10 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Building2, Lock, Mail } from "lucide-react";
 import { ApiRequestError } from "@/lib/api/client";
+import {
+  BrandAppearance,
+  usePublicBrand,
+} from "@/components/brand/public-brand";
 import "@/features/webmail-next/theme-vellum.css";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +30,7 @@ export function MailboxLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { native, loaded } = useMailboxNative();
+  const brand = usePublicBrand();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
@@ -45,9 +50,12 @@ export function MailboxLoginPage() {
 
   if (!loaded) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
-        {t("state.loading")}
-      </div>
+      <>
+        <BrandAppearance brand={brand} />
+        <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
+          {t("state.loading")}
+        </div>
+      </>
     );
   }
 
@@ -92,6 +100,7 @@ export function MailboxLoginPage() {
 
   return (
     <main className="vellum-shell min-h-screen flex items-center justify-center bg-background px-4 py-10">
+      <BrandAppearance brand={brand} />
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1 text-center">
           {/* Deterministic default brand mark (REVIEW pm-brand-batch1-1 ⑥):
