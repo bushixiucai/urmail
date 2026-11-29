@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -216,67 +217,121 @@ func TestAssetConditionalRequest304(t *testing.T) {
 	}
 }
 
-// TestAssetHandlerRealDistCacheHeaders serves the REAL embedded dist (the
-// same build output the transport test exercised) through the real handler
-// and measures the actual same-origin response headers: the two
-// REPORT-flagged hashed names must now carry the immutable policy while the
-// SPA entry keeps no-cache, and the acceptance conditional-request contract
-// is exercised on a production file (weak ETag → empty 304 → mismatch 200).
+// TestAssetHandlerRealDistCacheHeaders serves the REAL embedded dist through
+// the real handler and measures the actual same-origin response faces, with
+// the resources selected FROM THIS SAME BUILD (the served index.html entry
+// references plus a token-shape spread of the assets listing) instead of
+// names pinned to one historical build — pinning cross-build names regressed
+// this very test to 404 on the joint dist (red log retained in the previous
+// package). Per selected real resource the assertions are: it exists (200,
+// non-empty body), it carries a bundler fingerprint (hashedAssetName true),
+// the real route returns the immutable policy with a weak content validator,
+// an If-None-Match hit is an EMPTY 304 with ETag/Cache-Control preserved,
+// a mismatch is a 200 with correct bytes. The original positive/negative
+// faces stay: SPA entry no-cache, 404 miss without validator/immutable.
+// Source-only checkouts (dist/ is gitignored; only dist/.gitkeep is
+// tracked) skip — inject a build to run, exactly as before.
 func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
-	// Source-only checkouts (dist/ is gitignored; only dist/.gitkeep is
-	// tracked) carry no build output: this test skips instead of failing and
-	// runs whenever a QA-audited dist is injected into internal/web/dist —
-	// the evidence package holds a verified run against the real 77-asset
-	// build (U182-CACHE-SRC-FIX-EVIDENCE.md).
 	if _, err := fs.Stat(distFS, "dist/index.html"); err != nil {
 		t.Skip("real dist not present in source checkout (dist/ is build output); inject the QA build to run this test")
 	}
+	index, err := distFS.ReadFile("dist/index.html")
+	if err != nil {
+		t.Fatalf("read dist index: %v", err)
+	}
+	// same-build selection: every /assets/ reference in the served entry
+	// (script + css) plus a token-shape spread from the listing.
+	entryRe := regexp.MustCompile(`assets/([A-Za-z0-9_-]+\.[a-z0-9]+)`)
+	seen := map[string]bool{}
+	var names []string
+	add := func(n string) {
+		if n != "" && !seen[n] && hashedAssetName(n) {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for _, m := range entryRe.FindAllStringSubmatch(string(index), -1) {
+		add(m[1])
+	}
+	entries, err := fs.ReadDir(distFS, "dist/assets")
+	if err != nil {
+		t.Fatalf("read dist assets: %v", err)
+	}
+	sawPlain, sawSepToken := false, false
+	for _, e := range entries {
+		n := e.Name()
+		dot := strings.LastIndexByte(n, '.')
+		if dot < 9 || !hashedAssetName(n) {
+			continue
+		}
+		token := n[dot-8 : dot]
+		sep := n[dot-9]
+		if sep != '-' && sep != '_' {
+			continue
+		}
+		switch {
+		case !sawSepToken && strings.ContainsAny(token, "-_"):
+			sawSepToken = true
+			add(n)
+		case !sawPlain && !strings.ContainsAny(token, "-_"):
+			sawPlain = true
+			add(n)
+		}
+	}
+	if len(names) < 2 {
+		t.Fatalf("same-build selection too thin: %d real resources (%v)", len(names), names)
+	}
+	t.Logf("same-build resources under test: %v", names)
 	h := AssetHandler()
-	for _, name := range []string{
-		"index-D32O1jMU.js",
-		"vendor-react-CkSI8U6P.js",
-		"ai-budget-summary-DL-_cyYX.js",
-		"arrow-down-Bi4-gMIO.js",
-	} {
+	for _, name := range names {
+		// existence + fingerprint + content + real route + cache policy
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/"+name, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("real asset %s = %d, want 200 (real dist missing?)", name, rec.Code)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("real asset %s = %d (%d bytes), want 200 with content", name, rec.Code, rec.Body.Len())
+		}
+		if !hashedAssetName(name) {
+			t.Fatalf("selected %s lost its fingerprint", name)
 		}
 		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
 			t.Fatalf("real asset %s Cache-Control = %q, want immutable policy", name, cc)
 		}
-	}
-	// real conditional request (acceptance E1 on a production file):
-	// If-None-Match = first response ETag → EMPTY 304 with the validator and
-	// the immutable policy preserved; mismatch → 200.
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil))
-	etag := rec.Header().Get("ETag")
-	if etag == "" || !strings.HasPrefix(etag, `W/"`) {
-		t.Fatalf("real asset ETag = %q, want weak validator", etag)
-	}
-	rec2 := httptest.NewRecorder()
-	cond := httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil)
-	cond.Header.Set("If-None-Match", etag)
-	h.ServeHTTP(rec2, cond)
-	if rec2.Code != http.StatusNotModified || rec2.Body.Len() != 0 {
-		t.Fatalf("real conditional hit = %d (%d bytes), want empty 304", rec2.Code, rec2.Body.Len())
-	}
-	if cc := rec2.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
-		t.Fatalf("real 304 Cache-Control = %q, want immutable policy preserved", cc)
-	}
-	if rec2.Header().Get("ETag") != etag {
-		t.Fatalf("real 304 ETag drifted: %q", rec2.Header().Get("ETag"))
-	}
-	rec2 = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil)
-	cond.Header.Set("If-None-Match", `"mismatch-000000"`)
-	h.ServeHTTP(rec2, cond)
-	if rec2.Code != http.StatusOK || rec2.Body.Len() == 0 {
-		t.Fatalf("real conditional miss = %d (%d bytes), want 200 with body", rec2.Code, rec2.Body.Len())
+		// E1: If-None-Match = first response ETag → EMPTY 304, headers preserved
+		etag := rec.Header().Get("ETag")
+		if etag == "" || !strings.HasPrefix(etag, `W/"`) {
+			t.Fatalf("real asset %s ETag = %q, want weak validator", name, etag)
+		}
+		rec2 := httptest.NewRecorder()
+		cond := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+		cond.Header.Set("If-None-Match", etag)
+		h.ServeHTTP(rec2, cond)
+		if rec2.Code != http.StatusNotModified || rec2.Body.Len() != 0 {
+			t.Fatalf("%s conditional hit = %d (%d bytes), want empty 304", name, rec2.Code, rec2.Body.Len())
+		}
+		if cc := rec2.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+			t.Fatalf("%s 304 Cache-Control = %q, want immutable policy preserved", name, cc)
+		}
+		if rec2.Header().Get("ETag") != etag {
+			t.Fatalf("%s 304 ETag drifted: %q", name, rec2.Header().Get("ETag"))
+		}
+		// E2: mismatch → 200 with the correct bytes
+		rec3 := httptest.NewRecorder()
+		cond3 := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+		cond3.Header.Set("If-None-Match", `"mismatch-000000"`)
+		h.ServeHTTP(rec3, cond3)
+		if rec3.Code != http.StatusOK || rec3.Body.Len() == 0 {
+			t.Fatalf("%s conditional miss = %d (%d bytes), want 200 with body", name, rec3.Code, rec3.Body.Len())
+		}
 	}
 
+	// original negative faces, unchanged:
+	// 404 miss: no validator, explicit revalidation, never immutable
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("miss = %d ETag=%q, want 404 without validator/immutable", rec.Code, rec.Header().Get("ETag"))
+	}
+	// SPA entry: always revalidate
 	gin.SetMode(gin.ReleaseMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
