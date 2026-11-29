@@ -209,7 +209,18 @@ function MailAliasRoute() {
 
 function WebmailRoute() {
   if (hasMailboxSession()) {
-    return <Navigate to="/webmail/inbox" replace />;
+    // FE-001 品牌链接契约：?brand=<slug> 必须跨 /webmail→/webmail/inbox 归一化保留，
+    // 否则邮箱面的品牌消费（?brand= link 源）在挂载前即被剥参（#174 集成实证）。
+    const brand = new URLSearchParams(window.location.search).get("brand");
+    return (
+      <Navigate
+        to={{
+          pathname: "/webmail/inbox",
+          search: brand ? `?brand=${encodeURIComponent(brand)}` : "",
+        }}
+        replace
+      />
+    );
   }
   return <MailboxLoginPage />;
 }
