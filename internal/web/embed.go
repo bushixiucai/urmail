@@ -98,26 +98,55 @@ func (w *assetCacheWriter) Flush() {
 }
 
 // hashedAssetName reports whether the bundler emitted a content-hash file
-// name (e.g. app-9f2c1a77.js, vendor-b31d…css, icon-4f3eab.woff2).
+// name. Real Vite/Rollup hashes are 8+ chars over the base64url-style
+// alphabet [A-Za-z0-9_-] in mixed case and may themselves contain '-' or '_'
+// — and a random 8-char draw can be all letters with no digit at all
+// (production samples from the actual build manifest:
+// index-D32O1jMU.js, vendor-react-CkSI8U6P.js, ai-budget-summary-DL-_cyYX.js,
+// account-security-section-WPbLUOBZ.js). The earlier lowercase-hex +
+// last-hyphen heuristic rejected those real names (every hashed asset
+// degraded to no-cache). Detection now scans each '-'/'_' split point and
+// accepts when the tail segment before the extension is a full
+// [A-Za-z0-9_-]+ run of >= 8 chars that carries letters AND entropy —
+// entropy = contains a digit, or mixes upper and lower case. Pure words
+// ("security", "rollback"), all-caps codes ("ROLLBACK"), pure digits
+// ("20241231") and language codes ("zh-CN", "de-DE", always < 8 before any
+// entropy anyway) never match and keep revalidation semantics.
 func hashedAssetName(name string) bool {
 	name = name[strings.LastIndexByte(name, '/')+1:]
-	dash := strings.LastIndexByte(name, '-')
 	dot := strings.LastIndexByte(name, '.')
-	if dash <= 0 || dot <= dash+1 {
+	if dot <= 1 {
 		return false
 	}
-	hash := name[dash+1 : dot]
-	if len(hash) < 8 {
-		return false
-	}
-	for _, r := range hash {
-		switch {
-		case r >= '0' && r <= '9', r >= 'a' && r <= 'f':
-		default:
+	validHash := func(s string) bool {
+		if len(s) < 8 {
 			return false
 		}
+		var hasLetter, hasDigit, hasUpper, hasLower bool
+		for _, r := range s {
+			switch {
+			case r >= '0' && r <= '9':
+				hasDigit = true
+			case r >= 'a' && r <= 'z':
+				hasLetter, hasLower = true, true
+			case r >= 'A' && r <= 'Z':
+				hasLetter, hasUpper = true, true
+			case r == '-' || r == '_':
+			default:
+				return false
+			}
+		}
+		return hasLetter && (hasDigit || (hasUpper && hasLower))
 	}
-	return true
+	for i := 1; i < dot; i++ {
+		if name[i-1] != '-' && name[i-1] != '_' {
+			continue
+		}
+		if validHash(name[i:dot]) {
+			return true
+		}
+	}
+	return false
 }
 
 // ServeIndex writes index.html for a client-side route.
