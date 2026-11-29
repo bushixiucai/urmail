@@ -946,8 +946,17 @@ func New(opts Options) *gin.Engine {
 		// Keeping logout/me/switch here means a user removed from their
 		// current tenant can still switch or sign out instead of getting a
 		// permanent 403 from RequireTenantTx.
+		// b7 注销链修补（pm-fe-b7-recover-existing-implementation-1 定向核实）: slice 模式下
+		// authStore（PG Querier）为 nil，RequireAuth(nil) 会把已登录的 SQLite 用户挡在
+		// /auth/logout 之外（middleware/auth.go:59-66 401）——注销是产品契约常开面
+		// （隔离恢复例外清单含 /auth/logout，router.go:217），故 slice 模式以
+		// SQLiteAuthStore 作为 RequireAuth 的会话存储；PG 模式 authStore 不变零改动。
+		effectiveAuthStore := middleware.SessionStore(authStore)
+		if opts.SQLiteStore != nil {
+			effectiveAuthStore = handlers.NewSQLiteAuthStore(opts.SQLiteStore)
+		}
 		userLevel := v1.Group("")
-		userLevel.Use(middleware.RequireAuth(authStore))
+		userLevel.Use(middleware.RequireAuth(effectiveAuthStore))
 		userLevel.Use(middleware.RequireCSRF())
 		{
 			userLevel.POST("/auth/logout", authHandler.Logout)
