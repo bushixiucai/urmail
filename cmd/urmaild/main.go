@@ -205,6 +205,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		go webmailVault.Run(ctx, handlers.SQLiteMailboxStore{DB: sqliteDB}.Get)
 
 		engine := api.New(api.Options{
+			PrimaryDomain:      cfg.PrimaryDomain,
 			RoundcubeEnabled:   cfg.RoundcubeEnabled,
 			WebmailNative:      cfg.WebmailNative,
 			CardDAVEnabled:     &cfg.CardDAVEnabled,
