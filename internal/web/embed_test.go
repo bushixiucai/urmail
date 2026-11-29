@@ -71,11 +71,10 @@ func TestHashedAssetNameRealBuildNames(t *testing.T) {
 		"index-D32O1jMU.js",                    // real SPA entry reference (dist/index.html)
 		"vendor-react-CkSI8U6P.js",             // real SPA entry reference
 		"index-CunQ6FMh.css",                   // real SPA entry reference
-		"account-security-section-WPbLUOBZ.js", // REPORT.md real transport sample
+		"account-security-section-WPbLUOBZ.js", // REPORT.md real transport sample (all-letter hash)
 		"ai-budget-summary-DL-_cyYX.js",        // REPORT.md real sample: '-' and '_' inside hash
 		"arrow-down-Bi4-gMIO.js",               // hyphen inside the hash token
 		"app_9f8e7d6c.js",                      // underscore separator before hash
-		"vendor-a1B2-C3d4E5.js",                // hyphen inside hash, mixed case
 		"app-9f2c1a77.js",                      // legacy lowercase-hex names stay valid
 	}
 	for _, n := range positives {
@@ -84,15 +83,20 @@ func TestHashedAssetNameRealBuildNames(t *testing.T) {
 		}
 	}
 	negatives := []string{
-		"i18n/zh-CN.json",         // variable locale payload, language code only
-		"langpack-de-DE.json",     // same class
-		"readme.txt",              // no hash segment
-		"index.html",              // SPA entry
-		"report20241231.css",      // date-named variable file (no separator before run)
-		"icon-4f3eab.woff2",       // too short to be a fingerprint
-		"manifest.json",           // bundler metadata
-		"9f8e7d6c.js",             // hash-like base with no separator/base at all
-		"assets/sub/de-DE-abc.js", // short trailing token after a real separator
+		"contact-avatar-20261129.js", // PM review: ordinary date-suffixed name (digit-only token)
+		"report-20241231.css",        // separator + digit-only date token
+		"deploy-rollback.js",         // separator + pure lowercase word
+		"deploy-ROLLBACK.js",         // separator + pure uppercase word
+		"vendor-a1B2-C3d4E5.js",      // non-8-char hash token: outside this build's trusted rule → no-cache (sweep reports)
+		"i18n/zh-CN.json",            // variable locale payload, language code only
+		"langpack-de-DE.json",        // same class
+		"readme.txt",                 // no hash segment
+		"index.html",                 // SPA entry
+		"report20241231.css",         // date-named variable file (no separator before token)
+		"icon-4f3eab.woff2",          // too short to be a fingerprint
+		"manifest.json",              // bundler metadata
+		"9f8e7d6c.js",                // hash-like base with no separator/base at all
+		"assets/sub/de-DE-abc.js",    // short trailing token after a real separator
 	}
 	for _, n := range negatives {
 		if hashedAssetName(n) {
@@ -101,12 +105,123 @@ func TestHashedAssetNameRealBuildNames(t *testing.T) {
 	}
 }
 
+// TestAssetConditionalRequest304 pins the E1/E2 acceptance contract on the
+// asset face: If-None-Match with the first response's ETag (same URL, same
+// encoding) → EMPTY-body 304 carrying ETag and the same Cache-Control policy
+// as the matching 200; a mismatched validator → 200 with the correct bytes.
+// The validator is WEAK (W/) so a front proxy's compressed representation
+// shares it instead of misusing a strong validator across encodings.
+func TestAssetConditionalRequest304(t *testing.T) {
+	fsys := fstest.MapFS{
+		"assets/app-9f2c1a77.js": &fstest.MapFile{Data: []byte("console.log('v1')")},
+		"assets/readme.txt":      &fstest.MapFile{Data: []byte("not hashed")},
+	}
+	h := AssetHandlerFromFS(fsys)
+
+	// first response: 200 + weak ETag + immutable + correct bytes
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('v1')" {
+		t.Fatalf("first = %d %q", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("first Cache-Control = %q, want immutable policy", cc)
+	}
+	etag := rec.Header().Get("ETag")
+	jsEtag := etag
+	if etag == "" || !strings.HasPrefix(etag, `W/"`) || !strings.HasSuffix(etag, `"`) {
+		t.Fatalf("ETag = %q, want weak validator W/\"…\"", etag)
+	}
+
+	// E1 hit: empty-body 304, Cache-Control and ETag preserved
+	rec = httptest.NewRecorder()
+	cond := httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond.Header.Set("If-None-Match", etag)
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("conditional hit = %d, want 304", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("304 body non-empty (%d bytes) — acceptance requires an empty body", rec.Body.Len())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("304 Cache-Control = %q, want the same policy as the matching 200", cc)
+	}
+	if rec.Header().Get("ETag") != etag {
+		t.Fatalf("304 ETag = %q, want repeated validator", rec.Header().Get("ETag"))
+	}
+
+	// weak comparison: the client may echo the opaque part without W/
+	rec = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond.Header.Set("If-None-Match", strings.TrimPrefix(etag, "W/"))
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("bare-opaque conditional = %d, want 304 (weak comparison)", rec.Code)
+	}
+
+	// list form with one matching element
+	rec = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond.Header.Set("If-None-Match", `"deadbeef", `+etag)
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("list conditional = %d, want 304", rec.Code)
+	}
+
+	// E2 miss: 200 with the correct bytes
+	rec = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond.Header.Set("If-None-Match", `"mismatch-000000"`)
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('v1')" {
+		t.Fatalf("conditional miss = %d %q, want 200 with correct bytes", rec.Code, rec.Body.String())
+	}
+
+	// non-hashed asset: no-cache policy AND its own conditional 304 keep working
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil))
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("non-hashed Cache-Control = %q, want no-cache", cc)
+	}
+	etag = rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("non-hashed asset missing ETag")
+	}
+	rec = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil)
+	cond.Header.Set("If-None-Match", etag)
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("non-hashed conditional = %d (%d bytes), want empty 304", rec.Code, rec.Body.Len())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("304 non-hashed Cache-Control = %q, want no-cache", cc)
+	}
+
+	// 404 face unchanged: no validator, explicit revalidation
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("miss = %d ETag=%q, want 404 without validator/immutable", rec.Code, rec.Header().Get("ETag"))
+	}
+
+	// HEAD conditional stays a validator-checked 304 without a body
+	rec = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodHead, "/assets/app-9f2c1a77.js", nil)
+	cond.Header.Set("If-None-Match", jsEtag)
+	h.ServeHTTP(rec, cond)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD conditional = %d (%d bytes), want empty 304", rec.Code, rec.Body.Len())
+	}
+}
+
 // TestAssetHandlerRealDistCacheHeaders serves the REAL embedded dist (the
 // same build output the transport test exercised) through the real handler
 // and measures the actual same-origin response headers: the two
 // REPORT-flagged hashed names must now carry the immutable policy while the
-// SPA entry keeps no-cache, and the conditional-request face is measured
-// as-is (Last-Modified/If-Modified-Since via http.FileServer).
+// SPA entry keeps no-cache, and the acceptance conditional-request contract
+// is exercised on a production file (weak ETag → empty 304 → mismatch 200).
 func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 	// Source-only checkouts (dist/ is gitignored; only dist/.gitkeep is
 	// tracked) carry no build output: this test skips instead of failing and
@@ -132,17 +247,35 @@ func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 			t.Fatalf("real asset %s Cache-Control = %q, want immutable policy", name, cc)
 		}
 	}
-	// conditional request face, measured as-is on the real dist
+	// real conditional request (acceptance E1 on a production file):
+	// If-None-Match = first response ETag → EMPTY 304 with the validator and
+	// the immutable policy preserved; mismatch → 200.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil))
-	lm := rec.Header().Get("Last-Modified")
+	etag := rec.Header().Get("ETag")
+	if etag == "" || !strings.HasPrefix(etag, `W/"`) {
+		t.Fatalf("real asset ETag = %q, want weak validator", etag)
+	}
 	rec2 := httptest.NewRecorder()
 	cond := httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil)
-	if lm != "" {
-		cond.Header.Set("If-Modified-Since", lm)
-	}
+	cond.Header.Set("If-None-Match", etag)
 	h.ServeHTTP(rec2, cond)
-	t.Logf("asset conditional face: Last-Modified=%q second-status=%d (embed FS carries zero modtime → no validator is the documented as-is state; i18n face owns ETag/304 contract)", lm, rec2.Code)
+	if rec2.Code != http.StatusNotModified || rec2.Body.Len() != 0 {
+		t.Fatalf("real conditional hit = %d (%d bytes), want empty 304", rec2.Code, rec2.Body.Len())
+	}
+	if cc := rec2.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("real 304 Cache-Control = %q, want immutable policy preserved", cc)
+	}
+	if rec2.Header().Get("ETag") != etag {
+		t.Fatalf("real 304 ETag drifted: %q", rec2.Header().Get("ETag"))
+	}
+	rec2 = httptest.NewRecorder()
+	cond = httptest.NewRequest(http.MethodGet, "/assets/index-D32O1jMU.js", nil)
+	cond.Header.Set("If-None-Match", `"mismatch-000000"`)
+	h.ServeHTTP(rec2, cond)
+	if rec2.Code != http.StatusOK || rec2.Body.Len() == 0 {
+		t.Fatalf("real conditional miss = %d (%d bytes), want 200 with body", rec2.Code, rec2.Body.Len())
+	}
 
 	gin.SetMode(gin.ReleaseMode)
 	w := httptest.NewRecorder()
