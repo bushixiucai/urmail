@@ -69,7 +69,6 @@ func (w *assetCacheWriter) WriteHeader(code int) {
 		return
 	}
 	w.done = true
-	println("ZZ wh code=", code, "path=", w.path, "hashed=", hashedAssetName(w.path))
 	switch {
 	case code == http.StatusOK && hashedAssetName(w.path):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
