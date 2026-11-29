@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -223,5 +224,37 @@ func TestSlice3GateMatrix(t *testing.T) {
 		if code, _ := fresh.do(tc.method, tc.path, "{}"); code != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated %s %s = %d, want 401", tc.method, tc.path, code)
 		}
+	}
+}
+
+// TestI18nCatalogCacheContract pins the FE-002 i18n cache face (r4 batch):
+// first GET answers 200 with a strong ETag and the operations-agreed
+// max-age=3600; a matching If-None-Match answers 304 with zero body.
+func TestI18nCatalogCacheContract(t *testing.T) {
+	_, server := newSlice1Server(t)
+	first, err := http.Get(server.URL + "/api/v1/i18n/zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Body.Close() }()
+	if first.StatusCode != http.StatusOK {
+		t.Fatalf("i18n GET = %d body=%s headers=%v", first.StatusCode, func() string { b, _ := io.ReadAll(first.Body); return string(b) }(), first.Header)
+	}
+	etag := first.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("i18n GET missing ETag")
+	}
+	if cc := first.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age=3600") {
+		t.Fatalf("i18n Cache-Control = %q, want max-age=3600 (operations contract)", cc)
+	}
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/i18n/zh-CN", nil)
+	req.Header.Set("If-None-Match", etag)
+	second, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Body.Close() }()
+	if second.StatusCode != http.StatusNotModified {
+		t.Fatalf("conditional i18n GET = %d, want 304", second.StatusCode)
 	}
 }
