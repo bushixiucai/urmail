@@ -184,7 +184,11 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 		t.Fatalf("get settings = %d %s", getResp.StatusCode, getBody)
 	}
 
-	// 3. Unmigrated / PG-only routes stay explicitly fail-closed (no panic, no PG fallback).
+	// 3a. Slice-mode login is released (SQLiteAuthStore wired at router.go:843-849):
+	// a WRONG PASSWORD must return 401 with the auth error semantics, not the
+	// legacy 503 unmigrated gate (QA c490dabb: the pre-b7 503 expectation is
+	// outdated for login). The request uses an existing account shape with a
+	// wrong password — the credentials are present-but-invalid, NOT missing.
 	authReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/v1/auth/login",
 		strings.NewReader(`{"email":"admin@example.test","password":"x"}`))
 	authReq.Header.Set("Content-Type", "application/json")
@@ -192,9 +196,35 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST /api/v1/auth/login: %v", err)
 	}
+	authBody, _ := io.ReadAll(authResp.Body)
 	_ = authResp.Body.Close()
-	if authResp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("PG-only /api/v1/auth/login = %d, want 503 FEATURE_UNAVAILABLE", authResp.StatusCode)
+	if authResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("slice-mode /api/v1/auth/login wrong password = %d (%s), want 401 INVALID_CREDENTIALS", authResp.StatusCode, authBody)
+	}
+	// Semantic assertion: INVALID_CREDENTIALS proves the submitted credentials
+	// were present and actually checked (fail-closed on the password), not a
+	// missing-credential or unavailable path.
+	if !strings.Contains(string(authBody), "INVALID_CREDENTIALS") {
+		t.Fatalf("slice-mode login wrong-password body lacks INVALID_CREDENTIALS semantics: %s", authBody)
+	}
+
+	// 3b. Unmigrated / PG-only routes stay explicitly fail-closed (no panic, no
+	// PG fallback): /auth/me sits behind sliceUnmigratedGate (router.go:984-989,
+	// ahead of RequireAuth) and must answer 503 FEATURE_UNAVAILABLE even with a
+	// legal synthetic session attached.
+	meReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/auth/me", nil)
+	meReq.Header.Set("Authorization", "Bearer "+loginPayload.Token)
+	meResp, err := ts.Client().Do(meReq)
+	if err != nil {
+		t.Fatalf("GET /api/v1/auth/me: %v", err)
+	}
+	meBody, _ := io.ReadAll(meResp.Body)
+	_ = meResp.Body.Close()
+	if meResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("gated /api/v1/auth/me = %d (%s), want 503 FEATURE_UNAVAILABLE", meResp.StatusCode, meBody)
+	}
+	if !strings.Contains(string(meBody), "FEATURE_UNAVAILABLE") {
+		t.Fatalf("gated /api/v1/auth/me body lacks FEATURE_UNAVAILABLE semantics: %s", meBody)
 	}
 
 	folderReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/mailbox/folders", nil)
