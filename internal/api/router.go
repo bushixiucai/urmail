@@ -3,7 +3,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -1207,7 +1210,30 @@ func i18nCatalog(opts Options) gin.HandlerFunc {
 		if locale == "" {
 			locale = i18n.DefaultLocale
 		}
-		c.JSON(http.StatusOK, opts.Messages.Raw(locale))
+		raw := opts.Messages.Raw(locale)
+		// REVIEW-FE-002: the 214KB locale catalog was re-downloaded on
+		// every cold start with no caching. Content-hash ETag + immutable
+		// cache headers: the catalog is build-constant, so a matching
+		// If-None-Match answers 304 with zero body and browsers keep the
+		// cached copy for the asset lifetime.
+		body, err := json.Marshal(raw)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
+			return
+		}
+		sum := sha256.Sum256(body)
+		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "public, max-age=604800, must-revalidate")
+		if matches := c.Request.Header.Get("If-None-Match"); matches != "" {
+			for _, candidate := range strings.Split(matches, ",") {
+				if strings.TrimSpace(candidate) == etag {
+					c.AbortWithStatus(http.StatusNotModified)
+					return
+				}
+			}
+		}
+		c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 	}
 }
 

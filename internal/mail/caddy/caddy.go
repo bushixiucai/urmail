@@ -28,6 +28,11 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		if domain.TLSCertFile != "" && domain.TLSKeyFile != "" {
 			fmt.Fprintf(&b, "  tls %s %s\n", domain.TLSCertFile, domain.TLSKeyFile)
 		}
+		// REVIEW-FE-001/UX-005: on-the-fly compression — the ~800KB
+		// uncompressed vendor JS long-tail was the dominant cold-load and
+		// mid-transfer disconnect cause (three client drops, all on the
+		// largest vendor bundle).
+		fmt.Fprintf(&b, "  encode zstd gzip\n")
 		if domain.TransportOnly {
 			// Transport-only domains (mail transport, no web product) serve
 			// exactly the MTA-STS policy and refuse every other path — the

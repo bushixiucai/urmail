@@ -153,3 +153,23 @@ func TestTransportOnlyDomainPolicyOnly(t *testing.T) {
 		t.Fatal("repeat render diverged")
 	}
 }
+
+// TestEncodeCompressionPresent pins REVIEW-FE-001/UX-005 compression: every
+// site block carries on-the-fly zstd/gzip so the ~800KB uncompressed vendor
+// JS long-tail (three client drops) is compressed on the wire.
+func TestEncodeCompressionPresent(t *testing.T) {
+	snapshot := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+			{FQDN: "mail.example.test", TLSCertFile: "/certs/mail.cert", TLSKeyFile: "/certs/mail.key", TransportOnly: true},
+		},
+	}
+	files, err := Generate(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+	if got := strings.Count(out, "  encode zstd gzip"); got != 2 {
+		t.Fatalf("encode blocks = %d, want one per site block:\n%s", got, out)
+	}
+}
