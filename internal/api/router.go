@@ -313,6 +313,11 @@ func New(opts Options) *gin.Engine {
 	brandingHandler := handlers.NewBrandingHandler(platformQueries)
 	brandingHandler.PrimaryHost = opts.MyHostname
 	brandingHandler.Reconcile = opts.Reconcile
+	// pm-be-brand174-sqlite-public-read: the slice runtime serves the public
+	// branding reads from SQLite with application-layer tenant binding.
+	if sqliteMode {
+		brandingHandler.PublicReads = &handlers.SQLiteBrandingPublicStore{DB: opts.SQLiteStore}
+	}
 	platformHandler := handlers.NewPlatformHandler(platformQueries)
 	platformHandler.Pool = opts.PlatformPool
 	platformHandler.Reconcile = opts.Reconcile
