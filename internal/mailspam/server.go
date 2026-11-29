@@ -138,6 +138,19 @@ func (s *Server) Running() bool {
 	return s.running
 }
 
+// BoundAddr reports the ACTUAL bound listener address after a successful
+// Listen; ok is false before a successful bind. Callers that announce
+// readiness must compare this against the requested address and treat any
+// mismatch as not-ready (close and stay disabled).
+func (s *Server) BoundAddr() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener == nil {
+		return "", false
+	}
+	return s.listener.Addr().String(), true
+}
+
 // publishUnavailable drives both the prometheus gauge and the shared
 // operational alert kind. Firing means: Postfix accepts mail unflagged
 // (milter_default_action = accept) and the closed loop is degraded.

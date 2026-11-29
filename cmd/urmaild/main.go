@@ -616,8 +616,17 @@ func startReceiveAuthCapture(ctx context.Context, addr string, secrets mailauth.
 		logger.Error("receive-auth capture milter bind failed; staying disabled", zap.String("addr", addr), zap.Error(err))
 		return false
 	}
-	// Bound successfully: only now may the process report enabled/ready.
-	logger.Info("receive-auth capture milter ready (bound)", zap.String("addr", addr))
+	// Post-bind identity check: the ACTUAL listener address must equal the
+	// requested one. Any mismatch (substitution/wildcard) closes the listener
+	// immediately and reports disabled — readiness is never assumed.
+	bound, boundOK := srv.BoundAddr()
+	if !boundOK || bound != addr {
+		_ = srv.Close()
+		logger.Error("receive-auth capture milter bound to unexpected address; closing and staying disabled", zap.String("requested", addr), zap.String("bound", bound))
+		return false
+	}
+	// Bound and verified: only now may the process report enabled/ready.
+	logger.Info("receive-auth capture milter ready (bound, verified)", zap.String("addr", bound))
 	go func() {
 		if err := srv.Serve(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("receive-auth capture milter stopped", zap.Error(err))

@@ -136,6 +136,15 @@ func main() {
 		err = runSign()
 	case "healthcheck":
 		err = runHealthcheck(os.Getenv("URMAIL_MILTER_LISTEN"))
+	case "spam":
+		// Machine-verifiable mutual exclusion at the startup entry: the
+		// standalone spam milter must never run while the receive-auth
+		// capture (URMAIL_RECEIVE_AUTH_MILTER_LISTEN) claims the shared
+		// loopback slot; with the key unset the standalone subcommand is
+		// still not available in this build (the verdict/capture milter is
+		// embedded in urmaild). Either way the container refuses to start
+		// instead of binding a retired endpoint.
+		err = spamProfileGuardError(os.Getenv("URMAIL_RECEIVE_AUTH_MILTER_LISTEN"))
 	default:
 		err = fmt.Errorf("unknown subcommand %q (want sign|healthcheck)", os.Args[1])
 	}
@@ -255,4 +264,16 @@ func readFull(conn net.Conn, buf []byte) (int, error) {
 		total += n
 	}
 	return total, nil
+}
+
+// spamProfileGuardError implements the compose-level mutual exclusion for the
+// retired standalone spam profile: it ALWAYS refuses to start, naming either
+// the key conflict (capture milter owns the shared loopback slot) or the
+// missing subcommand. The refusal is observable at the compose startup entry
+// (container exits non-zero) rather than a silent bind.
+func spamProfileGuardError(receiveAuthListen string) error {
+	if receiveAuthListen != "" {
+		return fmt.Errorf("mutual exclusion: URMAIL_RECEIVE_AUTH_MILTER_LISTEN=%q claims the shared loopback milter slot; the standalone spam milter must not run concurrently", receiveAuthListen)
+	}
+	return fmt.Errorf("standalone spam milter subcommand is not available in this build; the verdict/receive-auth capture milter is embedded in urmaild (compose profile 'milter' is retired)")
 }

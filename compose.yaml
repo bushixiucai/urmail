@@ -138,6 +138,10 @@ services:
     restart: unless-stopped
     environment:
       URMAIL_MILTER_LISTEN: 0.0.0.0:11339
+      # Mutual exclusion is enforced at the startup entry: when the deployment
+      # sets the receive-auth capture key, the guard in urmail-milter refuses
+      # to start this service (non-zero exit, visible at compose up).
+      URMAIL_RECEIVE_AUTH_MILTER_LISTEN: ${URMAIL_RECEIVE_AUTH_MILTER_LISTEN:-}
 
   # 特权代理（§1.1）：只写配置卷，绝不挂 docker sock；真实启用需 agent 渲染的
   # 配置生成器（Backend 负责），当前以 profile 延后。
