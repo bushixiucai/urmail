@@ -250,6 +250,7 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 			PreserveExternalOpenDKIM: cfg.PreserveExternalOpenDKIM,
 			PolicySocket:             cfg.PolicySocket,
 			ArchiveEnabled:           cfg.ArchiveEnabled,
+			ReceiveAuthMilterAddr:    cfg.ReceiveAuthMilterListen,
 		},
 		PostfixSnap: pfSnap,
 

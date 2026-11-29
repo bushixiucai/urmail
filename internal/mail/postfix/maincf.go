@@ -128,21 +128,32 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 	// spam_milter_unavailable alerts fired spuriously. When the verdict
 	// service returns it must re-enter via a rendered slot, not this
 	// hard-coded legacy port.
+	var smtpdMilters, nonSmtpdMilters string
 	switch {
 	case node.V80Preserve && node.PreserveExternalOpenDKIM:
 		// Same-host cutover keeps the live OpenDKIM milter (8891) and OpenDMARC
 		// (8893). Pointing at 12301 would either miss signatures or double-sign
 		// if a second OpenDKIM were started beside the preserved unit.
-		b.WriteString("smtpd_milters = inet:127.0.0.1:8891, inet:127.0.0.1:8893\n")
-		b.WriteString("non_smtpd_milters = inet:127.0.0.1:8891, inet:127.0.0.1:8893\n\n")
+		smtpdMilters = "inet:127.0.0.1:8891, inet:127.0.0.1:8893"
+		nonSmtpdMilters = smtpdMilters
 	case node.V80Preserve:
 		// Preserve OpenDMARC independently; the new signer replaces old 8891.
-		b.WriteString("smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:8893\n")
-		b.WriteString("non_smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:8893\n\n")
+		smtpdMilters = "inet:127.0.0.1:12301, inet:127.0.0.1:8893"
+		nonSmtpdMilters = smtpdMilters
 	default:
-		b.WriteString("smtpd_milters = inet:127.0.0.1:12301\n")
-		b.WriteString("non_smtpd_milters = inet:127.0.0.1:12301\n\n")
+		smtpdMilters = "inet:127.0.0.1:12301"
+		nonSmtpdMilters = smtpdMilters
 	}
+	// MAIL-002 receive-auth capture (inbound only): when the deployment runs
+	// the loopback capture milter (URMAIL_RECEIVE_AUTH_MILTER_LISTEN), the
+	// rendered slot re-enters AFTER the DKIM/DMARC milters, exactly like the
+	// retired spampd slot it replaces. Empty keeps the slot out so the chain
+	// never references a dead endpoint (default off).
+	if node.ReceiveAuthMilterAddr != "" {
+		smtpdMilters += ", inet:" + node.ReceiveAuthMilterAddr
+	}
+	fmt.Fprintf(&b, "smtpd_milters = %s\n", smtpdMilters)
+	fmt.Fprintf(&b, "non_smtpd_milters = %s\n\n", nonSmtpdMilters)
 
 	b.WriteString("# Sender login restrictions\n")
 	fmt.Fprintf(&b, "smtpd_sender_login_maps = hash:%s/sender_login.map\n", mapRoot)

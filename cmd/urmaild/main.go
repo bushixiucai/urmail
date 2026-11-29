@@ -242,6 +242,9 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		// builder's SELECT set is dialect-neutral and the SQLite store
 		// carries the same columns (dovecotauth.Source contract).
 		startDovecotAuthSnapshot(ctx, cfg, sqliteDovecotAuthSource{db: sqliteDB}, logger)
+		if startReceiveAuthCapture(ctx, cfg.ReceiveAuthMilterListen, secretBox, logger) {
+			logger.Info("receive-auth capture enabled (sqlite single-engine path)", zap.String("addr", cfg.ReceiveAuthMilterListen))
+		}
 
 		server := &http.Server{
 			Addr:              cfg.ListenAddr,
@@ -580,4 +583,28 @@ func purgeExpiredSessions(ctx context.Context, pool *db.Pool, logger *zap.Logger
 			}
 		}
 	}
+}
+
+// startReceiveAuthCapture starts the loopback receive-auth capture milter
+// (MAIL-002, auth-only variant): it seals bounded receive-time DKIM facts via
+// mailauth.Receiver and never classifies spam, so the verdict degrades to
+// unflagged delivery exactly like milter_default_action=accept. Disabled
+// unless URMAIL_RECEIVE_AUTH_MILTER_LISTEN is set AND runtime secrets are
+// available — the rendered smtpd_milters slot must reference the same address
+// (single config key), otherwise the listener simply stays idle.
+func startReceiveAuthCapture(ctx context.Context, addr string, secrets mailauth.Secrets, logger *zap.Logger) bool {
+	if strings.TrimSpace(addr) == "" || secrets == nil {
+		return false
+	}
+	srv := &mailspam.Server{
+		Addr:   addr,
+		Config: mailspam.MilterConfig{Authentication: &mailauth.Receiver{Secrets: secrets}},
+	}
+	go func() {
+		logger.Info("receive-auth capture milter listening", zap.String("addr", addr))
+		if err := srv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("receive-auth capture milter stopped", zap.Error(err))
+		}
+	}()
+	return true
 }
