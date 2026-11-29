@@ -84,7 +84,7 @@ func newB7TestServer(t *testing.T) (*sql.DB, *httptest.Server) {
 	seedSession("s2-revoked", 100, exp_us, now_us, "csrf2")
 	seedSession("s4-nonadmin", 101, exp_us, now_us, "csrf4")
 	t.Cleanup(func() {})
-	opts := api.Options{SQLiteStore: db, Secrets: b7Secrets}
+	opts := api.Options{SQLiteStore: db, Secrets: b7Secrets, PrimaryDomain: "box.urmail.cn"}
 	srv := httptest.NewServer(api.New(opts))
 	t.Cleanup(srv.Close)
 	return db, srv
@@ -386,5 +386,159 @@ func TestB7ForgedHeadersNotTrusted(t *testing.T) {
 	}
 	if strings.Contains(body2, "Admin") || resp2.Header.Get("X-WEBAUTH-ROLE") == "Admin" {
 		t.Error("low-priv session escalated to Admin via forged headers")
+	}
+}
+
+// ---- v3 补齐: 真实注销链（登录→受保护 logout→会话删/Cookie 过期/check 拒；错来源与错 CSRF 不删会话）----
+
+func b7Logout(t *testing.T, srv *httptest.Server, cookie, csrf, origin, bearer string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest("POST", srv.URL+"/api/v1/auth/logout", nil)
+	if err != nil {
+		t.Fatalf("req: %v", err)
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	buf := make([]byte, 2048)
+	n, _ := resp.Body.Read(buf)
+	return resp, string(buf[:n])
+}
+
+func b7SessionExists(t *testing.T, db *sql.DB, cookieToken string) bool {
+	t.Helper()
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM sessions WHERE id=?", middleware.HashSessionToken(cookieToken)).Scan(&n); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	return n > 0
+}
+
+// 真实注销链: 登录→受保护 logout→会话删＋Cookie 过期＋/auth/check 拒绝
+func TestB7LogoutChainRealFlow(t *testing.T) {
+	db, srv := newB7TestServer(t)
+	// 登录（单因素）→ token/csrf
+	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
+	if resp.StatusCode != 200 {
+		t.Fatalf("login want 200 got %d body=%s", resp.StatusCode, body)
+	}
+	var lr struct {
+		Token string `json:"token"`
+		CSRF  string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal([]byte(body), &lr); err != nil || lr.Token == "" || lr.CSRF == "" {
+		t.Fatalf("decode login: %v body=%s", err, body)
+	}
+	if !b7SessionExists(t, db, lr.Token) {
+		t.Fatal("session row missing after login")
+	}
+	// cookie 签发核（LoginResponse 经 SetCookie urmail_panel_session）
+	var cookieVal string
+	for _, c := range resp.Cookies() {
+		if c.Name == "urmail_panel_session" {
+			cookieVal = c.Value
+		}
+	}
+	if cookieVal == "" {
+		t.Fatal("login did not set urmail_panel_session cookie")
+	}
+	// check 200（登录态可用）
+	cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
+	if cresp.StatusCode != 200 {
+		t.Fatalf("pre-logout check want 200 got %d", cresp.StatusCode)
+	}
+	// 受保护注销: cookie＋CSRF（Origin=面板宿主）
+	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+cookieVal, lr.CSRF, srv.URL, lr.Token)
+	if lresp.StatusCode != 200 {
+		t.Fatalf("logout want 200 got %d", lresp.StatusCode)
+	}
+	// 会话行已删
+	if b7SessionExists(t, db, cookieVal) {
+		t.Error("session row still exists after logout")
+	}
+	// Cookie 过期（Set-Cookie urmail_panel_session=; Max-Age<0）
+	var expired bool
+	for _, c := range lresp.Cookies() {
+		if c.Name == "urmail_panel_session" && c.MaxAge < 0 {
+			expired = true
+		}
+	}
+	if !expired {
+		t.Error("logout did not expire urmail_panel_session cookie")
+	}
+	// 同 cookie 再 check → 拒绝
+	cresp2, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
+	if cresp2.StatusCode != 401 && cresp2.StatusCode != 403 {
+		t.Errorf("post-logout check: want 401/403 got %d", cresp2.StatusCode)
+	}
+}
+
+// 错来源不删会话: Origin 与面板宿主不符 → 403，会话保留，check 仍 200
+func TestB7LogoutWrongOriginKeepsSession(t *testing.T) {
+	db, srv := newB7TestServer(t)
+	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
+	if resp.StatusCode != 200 {
+		t.Fatalf("login: %d %s", resp.StatusCode, body)
+	}
+	var lr struct {
+		Token   string `json:"token"`
+		CSRF    string `json:"csrf_token"`
+		Cookies []*http.Cookie
+	}
+	_ = json.Unmarshal([]byte(body), &lr)
+	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+lr.Token, lr.CSRF, "https://evil.example", lr.Token)
+	if lresp.StatusCode == 200 {
+		t.Error("wrong-origin logout must not succeed")
+	}
+	if b7SessionExists(t, db, lr.Token) {
+		t.Log("session kept (expected for origin mismatch rejection)")
+	} else {
+		t.Error("session deleted despite wrong-origin rejection")
+	}
+	cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
+	if cresp.StatusCode != 200 {
+		t.Errorf("session should remain usable: check got %d", cresp.StatusCode)
+	}
+}
+
+// 错 CSRF 不删会话: CSRF 头与会话不符 → 403，会话保留，check 仍 200
+func TestB7LogoutWrongCSRFKeepsSession(t *testing.T) {
+	db, srv := newB7TestServer(t)
+	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
+	if resp.StatusCode != 200 {
+		t.Fatalf("login: %d %s", resp.StatusCode, body)
+	}
+	var lr struct {
+		Token string `json:"token"`
+		CSRF  string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal([]byte(body), &lr); err != nil || lr.Token == "" {
+		t.Fatalf("decode: %v %s", err, body)
+	}
+	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+lr.Token, "wrong-csrf-token", "https://box.urmail.cn", lr.Token)
+	if lresp.StatusCode == 200 {
+		t.Error("wrong-CSRF logout must not succeed")
+	}
+	if b7SessionExists(t, db, lr.Token) {
+		cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
+		if cresp.StatusCode != 200 {
+			t.Errorf("session should remain usable after CSRF rejection: got %d", cresp.StatusCode)
+		}
+	} else {
+		t.Error("session deleted despite CSRF rejection — must keep")
 	}
 }
