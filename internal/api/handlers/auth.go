@@ -234,7 +234,27 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			}
 			user = fresh
 		} else {
-			user.PasswordHash = upgraded
+			// 引擎语义差异：SQLite（S5 current_setting 恒 NULL）凭据代触发器在
+			// rehash 时必自增，PG/测试替身语义则不自增。两类语义下会话都必须绑定
+			// 「重读后的当前行」：CAS 成功后服务端重读现行值并要求该行仍以同一口令
+			// 通过验证，不一致即 401（并发改写/半写状态 fail-closed）；旧代随引擎
+			// 语义自然失效（SQLite）或保留（PG）。
+			fresh, readErr := h.Store.GetUserByEmail(authCtx, req.Email)
+			if readErr != nil {
+				reservation.RecordFailure()
+				authError(c, 401, "INVALID_CREDENTIALS")
+				return
+			}
+			matches, available := panelPasswordMatches(c, req.Password, fresh.PasswordHash)
+			if !available {
+				return
+			}
+			if !matches {
+				reservation.RecordFailure()
+				authError(c, 401, "INVALID_CREDENTIALS")
+				return
+			}
+			user = fresh
 		}
 	}
 	if user.MfaEnabled {
