@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -102,6 +103,16 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		q = h.PublicReads
 	case h.Store != nil:
 		// PG engine: platform store behind the mailbox-scope transaction.
+		// brand174-503 fix: the scoped querier enforces the platform scope in
+		// the context (method_scopes.json registers PublicBrandByHost/BySlug/
+		// PlatformPublicThemeSettings as platform), and no tenant middleware
+		// runs on this public route, so the draft's unbound request context
+		// failed isolation with ErrPlatformScopeRequired and surfaced as 503
+		// DB_ERROR on every request. This route is the trusted entry the
+		// comment above already declares: bind the platform scope once here.
+		// Fail-closed semantics are unchanged — real database faults still
+		// surface as 503 below.
+		c.Request = c.Request.WithContext(isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform}))
 		q = requestStore(c, h.Store)
 	default:
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
