@@ -56,7 +56,7 @@ func (s *SQLiteBrandingPublicStore) PublicBrandBySlug(ctx context.Context, slug 
 		`SELECT id, slug, name, theme, logo_url, favicon_url, primary_color
 		   FROM brands WHERE slug = ?1 AND status = 'active'`, slug)
 	var logo, favicon, primary sql.NullString
-	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Theme, &r.LogoUrl, &r.FaviconUrl, &r.PrimaryColor)
+	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Theme, &logo, &favicon, &primary)
 	if err != nil {
 		return r, err
 	}
