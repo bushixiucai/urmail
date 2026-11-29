@@ -47,9 +47,12 @@ export function usePublicBrand() {
 export function BrandAppearance({
   brand,
   applyTheme = true,
+  applyTitle = true,
 }: {
   brand: PublicBrand | null;
   applyTheme?: boolean;
+  /** 面板自管标题（如 webmail 未读前缀）时置 false，消除双写竞争。 */
+  applyTitle?: boolean;
 }) {
   useEffect(() => {
     const previousTitle = document.title;
@@ -60,7 +63,7 @@ export function BrandAppearance({
       icon.href = favicon;
       document.head.appendChild(icon);
     }
-    if (brand?.name) document.title = brand.name;
+    if (applyTitle && brand?.name) document.title = brand.name;
     return () => {
       icon.remove();
       document.title = previousTitle;

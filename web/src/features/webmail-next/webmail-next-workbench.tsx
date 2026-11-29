@@ -9,6 +9,10 @@ import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
 import { WebmailHeader } from "./components/webmail-header";
+import {
+  BrandAppearance,
+  usePublicBrand,
+} from "@/components/brand/public-brand";
 import { formatFullDate } from "./lib/format-list-date";
 import { WebmailNavigationRail } from "./components/webmail-navigation-rail";
 import { WebmailMessageList } from "./components/webmail-message-list";
@@ -402,13 +406,12 @@ export function WebmailNextWorkbench({
     staleTime: 15_000,
   });
 
+  const brand = usePublicBrand();
   useEffect(() => {
-    const title =
-      inboxUnseen > 0
-        ? `(${inboxUnseen}) ${t("webmail_next.inbox")}`
-        : t("webmail_next.inbox");
+    const base = brand?.name || t("webmail_next.inbox");
+    const title = inboxUnseen > 0 ? `(${inboxUnseen}) ${base}` : base;
     document.title = title;
-  }, [inboxUnseen, t]);
+  }, [inboxUnseen, t, brand]);
 
   const { data: scheduledData } = useQuery({
     queryKey: ["webmail", "scheduled"],
@@ -1823,6 +1826,8 @@ export function WebmailNextWorkbench({
 
   return (
     <div className="webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden">
+      {/* FE-001 平台品牌消费：标题由上方 effect 统一（未读前缀＋品牌名），主题/图标经 BrandAppearance 注入 */}
+      <BrandAppearance brand={brand} applyTitle={false} />
       {/* select-none stays on navigation, list rows and controls (they opt in
           individually); the reading-pane body must stay text-selectable for
           copy, so the workbench root must not disable selection globally. */}
