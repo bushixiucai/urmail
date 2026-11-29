@@ -70,3 +70,26 @@ func TestReceiveAuthSlotAppendsAfterSigningChain(t *testing.T) {
 		})
 	}
 }
+
+// TestReceiveAuthSlotIllegalAddressRejected: the render must REJECT (error,
+// no output) any non-loopback or malformed capture address — never silently
+// degrade to a slot-less chain or render a wildcard/LAN endpoint.
+func TestReceiveAuthSlotIllegalAddressRejected(t *testing.T) {
+	for _, addr := range []string{"10.0.0.5:11339", "0.0.0.0:11339", "example.com:11339", "127.0.0.1:0", "127.0.0.1:abc"} {
+		node := defaultNodeConfig()
+		node.ReceiveAuthMilterAddr = addr
+		out, err := postfix.Generate(node, postfix.Snapshot{
+			Domains:   []postfix.Domain{{FQDN: "example.com", Status: "active"}},
+			Mailboxes: []postfix.Mailbox{{Address: "alice@example.com", Status: "active"}},
+		})
+		if err == nil {
+			t.Fatalf("address %q must fail the render", addr)
+		}
+		if out != nil {
+			t.Fatalf("rejected render must not produce output for %q", addr)
+		}
+		if !strings.Contains(err.Error(), "invalid node configuration") {
+			t.Fatalf("unexpected error for %q: %v", addr, err)
+		}
+	}
+}

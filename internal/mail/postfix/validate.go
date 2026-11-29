@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/mail/validation"
+
+	"github.com/bushixiucai/urmail/internal/mailauth"
 )
 
 // isValidEmail delegates to the shared canonical grammar so the generator can
@@ -19,6 +21,13 @@ func isValidEmail(addr string) bool {
 func validateNodeConfig(node NodeConfig) error {
 	if node.V80Preserve && !node.PolicyEnabled {
 		return fmt.Errorf("%w: v80 preservation requires the SaaS policy service", ErrInvalidConfig)
+	}
+	// MAIL-002 receive-auth capture: an illegal capture address must fail the
+	// whole render, never silently degrade to a slot-less or wildcard chain.
+	if node.ReceiveAuthMilterAddr != "" {
+		if err := mailauth.ValidateLoopbackMilterAddr(node.ReceiveAuthMilterAddr); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+		}
 	}
 	if !validation.IsValidHostname(node.Hostname) {
 		return fmt.Errorf("%w: invalid hostname %q", ErrInvalidConfig, node.Hostname)

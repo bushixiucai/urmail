@@ -243,7 +243,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		// carries the same columns (dovecotauth.Source contract).
 		startDovecotAuthSnapshot(ctx, cfg, sqliteDovecotAuthSource{db: sqliteDB}, logger)
 		if startReceiveAuthCapture(ctx, cfg.ReceiveAuthMilterListen, secretBox, logger) {
-			logger.Info("receive-auth capture enabled (sqlite single-engine path)", zap.String("addr", cfg.ReceiveAuthMilterListen))
+			logger.Info("receive-auth capture enabled (sqlite single-engine path, bound)", zap.String("addr", cfg.ReceiveAuthMilterListen))
 		}
 
 		server := &http.Server{
@@ -588,21 +588,38 @@ func purgeExpiredSessions(ctx context.Context, pool *db.Pool, logger *zap.Logger
 // startReceiveAuthCapture starts the loopback receive-auth capture milter
 // (MAIL-002, auth-only variant): it seals bounded receive-time DKIM facts via
 // mailauth.Receiver and never classifies spam, so the verdict degrades to
-// unflagged delivery exactly like milter_default_action=accept. Disabled
-// unless URMAIL_RECEIVE_AUTH_MILTER_LISTEN is set AND runtime secrets are
-// available — the rendered smtpd_milters slot must reference the same address
-// (single config key), otherwise the listener simply stays idle.
+// unflagged delivery exactly like milter_default_action=accept. Readiness is
+// bind-gated: the address must validate as loopback (only 127/8, ::1 or
+// "localhost" with a legal port — wildcard/LAN/dead forms are rejected), the
+// bind must SUCCEED before any enabled/ready line is logged (an occupied
+// port publishes the spam_milter_unavailable alert and returns false, it is
+// never announced as enabled), and runtime secrets must be available. The
+// rendered smtpd_milters slot must reference the same address (single config
+// key); the port is shared with the urmail-spam profile service, so at most
+// one of the two may claim it — a collision surfaces as the alert, never as
+// a false enabled report.
 func startReceiveAuthCapture(ctx context.Context, addr string, secrets mailauth.Secrets, logger *zap.Logger) bool {
 	if strings.TrimSpace(addr) == "" || secrets == nil {
+		return false
+	}
+	if err := mailauth.ValidateLoopbackMilterAddr(addr); err != nil {
+		logger.Error("receive-auth capture address rejected (loopback-only)", zap.String("addr", addr), zap.Error(err))
 		return false
 	}
 	srv := &mailspam.Server{
 		Addr:   addr,
 		Config: mailspam.MilterConfig{Authentication: &mailauth.Receiver{Secrets: secrets}},
 	}
+	if err := srv.Listen(ctx); err != nil {
+		// Bind failed (occupied/invalid): the unavailable alert has already
+		// been published by Listen; report disabled, never enabled.
+		logger.Error("receive-auth capture milter bind failed; staying disabled", zap.String("addr", addr), zap.Error(err))
+		return false
+	}
+	// Bound successfully: only now may the process report enabled/ready.
+	logger.Info("receive-auth capture milter ready (bound)", zap.String("addr", addr))
 	go func() {
-		logger.Info("receive-auth capture milter listening", zap.String("addr", addr))
-		if err := srv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+		if err := srv.Serve(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("receive-auth capture milter stopped", zap.Error(err))
 		}
 	}()
