@@ -11,6 +11,7 @@ package mailspam
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -49,13 +50,21 @@ type Server struct {
 // the generated Postfix configuration references this endpoint, so a failed
 // bind means the deployment is silently degraded.
 func (s *Server) ListenAndServe(ctx context.Context) error {
+	if err := s.Listen(ctx); err != nil {
+		return err
+	}
+	return s.Serve(ctx)
+}
+
+// Listen binds the loopback endpoint WITHOUT serving. A bind failure
+// publishes the unavailable alert before returning — the same visibility
+// contract as ListenAndServe — so a caller that announces readiness may only
+// do so after a successful bind: an occupied or invalid port can never be
+// reported as enabled.
+func (s *Server) Listen(ctx context.Context) error {
 	addr := s.Addr
 	if addr == "" {
 		addr = DefaultAddr
-	}
-	cfg := s.Config.withDefaults()
-	if s.IdleTimeout > 0 {
-		cfg.IdleTimeout = s.IdleTimeout
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -67,7 +76,24 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	s.running = true
 	s.mu.Unlock()
 	publishUnavailable(false)
+	return nil
+}
 
+// Serve accepts connections on the listener bound by Listen until ctx is
+// canceled or the listener fails. Accept semantics (including the degrade
+// alert on accept failure and the cancel-time close) are identical to
+// ListenAndServe.
+func (s *Server) Serve(ctx context.Context) error {
+	cfg := s.Config.withDefaults()
+	if s.IdleTimeout > 0 {
+		cfg.IdleTimeout = s.IdleTimeout
+	}
+	s.mu.Lock()
+	ln := s.listener
+	s.mu.Unlock()
+	if ln == nil {
+		return errors.New("mailspam: Serve called before Listen")
+	}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()

@@ -60,3 +60,38 @@ func TestStartReceiveAuthCaptureEnabled(t *testing.T) {
 		t.Fatal("listener must stop after ctx cancel")
 	}
 }
+
+// TestStartReceiveAuthCaptureNonLoopbackRejected: non-loopback forms are
+// rejected before any bind attempt — no listener, not enabled.
+func TestStartReceiveAuthCaptureNonLoopbackRejected(t *testing.T) {
+	logger := zap.NewNop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, addr := range []string{"10.0.0.5:11399", "0.0.0.0:11399", "127.0.0.1:0"} {
+		if startReceiveAuthCapture(ctx, addr, fakeSecrets{}, logger) {
+			t.Fatalf("address %q must be rejected (not enabled)", addr)
+		}
+	}
+}
+
+// TestStartReceiveAuthCapturePortCollision: when the loopback port is already
+// owned, the capture milter must FAIL to bind and report disabled (never
+// enabled), while the original owner keeps serving.
+func TestStartReceiveAuthCapturePortCollision(t *testing.T) {
+	logger := zap.NewNop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner, err := net.Listen("tcp", "127.0.0.1:11398")
+	if err != nil {
+		t.Fatalf("owner bind: %v", err)
+	}
+	defer owner.Close()
+	if startReceiveAuthCapture(ctx, "127.0.0.1:11398", fakeSecrets{}, logger) {
+		t.Fatal("colliding capture milter must not report enabled")
+	}
+	conn, derr := net.DialTimeout("tcp", "127.0.0.1:11398", time.Second)
+	if derr != nil {
+		t.Fatalf("original owner must keep serving: %v", derr)
+	}
+	conn.Close()
+}
