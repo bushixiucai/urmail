@@ -2,7 +2,10 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -45,9 +48,91 @@ func AssetHandlerFromFS(fsys fs.FS) http.Handler {
 	}
 	h := http.StripPrefix("/assets/", http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w = &assetCacheWriter{ResponseWriter: w, path: r.URL.Path}
-		http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+		serveAsset(w, r, sub)
 	})))
 	return h
+}
+
+// serveAsset serves one asset with a content validator and conditional
+// request support: the validator is a WEAK entity tag over the exact file
+// bytes (`W/"<sha256hex>"` — weak, so a compressed representation delivered
+// by a front proxy under the same URL shares the validator instead of
+// misusing a strong one across encodings; the proxy keeps its
+// Vary: Accept-Encoding). On an If-None-Match hit the response is an EMPTY
+// 304 whose Cache-Control/ETag headers are the same the matching 200 would
+// carry (the writer applies the name-based policy to 304 as well); on a miss
+// the request falls through to the file server for a 200 with the correct
+// bytes. Files that cannot be opened/read, directories, and non-GET/HEAD
+// requests keep the previous behavior untouched.
+func serveAsset(w http.ResponseWriter, r *http.Request, sub fs.FS) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+		return
+	}
+	etag, ok := assetETag(sub, r.URL.Path)
+	if !ok {
+		http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+		return
+	}
+	w.Header().Set("ETag", etag)
+	if ifNoneMatchSatisfied(r.Header.Get("If-None-Match"), etag) {
+		// RFC 7232 §4.1: the 304 response must not carry a body; the writer
+		// applies the same Cache-Control policy the matching 200 would have
+		// carried, and the validator is repeated.
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+}
+
+// assetETag computes the weak content validator for an existing regular
+// file. Directories and unreadable entries report not-ok so the request
+// keeps the stock file-server behavior.
+func assetETag(sub fs.FS, name string) (string, bool) {
+	if !fs.ValidPath(name) {
+		return "", false
+	}
+	f, err := sub.Open(name)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		return "", false
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(data)
+	return `W/"` + hex.EncodeToString(sum[:]) + `"`, true
+}
+
+// ifNoneMatchSatisfied implements RFC 7232 §3.2 weak comparison for
+// If-None-Match: `*` matches any existing representation; each list element
+// is compared by its opaque part, so a client may echo the validator with
+// or without the W/ prefix.
+func ifNoneMatchSatisfied(header, etag string) bool {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return false
+	}
+	if header == "*" {
+		return true
+	}
+	opaque := func(v string) string {
+		v = strings.TrimSpace(v)
+		v = strings.TrimPrefix(v, "W/")
+		return strings.Trim(v, `"`)
+	}
+	current := opaque(etag)
+	for _, part := range strings.Split(header, ",") {
+		if opaque(part) == current {
+			return true
+		}
+	}
+	return false
 }
 
 // assetCacheWriter applies the FE-001 cache policy at WriteHeader time,
@@ -70,7 +155,10 @@ func (w *assetCacheWriter) WriteHeader(code int) {
 	}
 	w.done = true
 	switch {
-	case code == http.StatusOK && hashedAssetName(w.path):
+	// 304 for a hashed name carries the SAME long-term policy the matching
+	// 200 would have carried (acceptance E1: ETag/cache headers ride along);
+	// errors and non-hashed names keep explicit revalidation.
+	case (code == http.StatusOK || code == http.StatusNotModified) && hashedAssetName(w.path):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	default:
 		// Errors and non-hashed names: explicit revalidation (fail-closed
@@ -98,55 +186,59 @@ func (w *assetCacheWriter) Flush() {
 }
 
 // hashedAssetName reports whether the bundler emitted a content-hash file
-// name. Real Vite/Rollup hashes are 8+ chars over the base64url-style
-// alphabet [A-Za-z0-9_-] in mixed case and may themselves contain '-' or '_'
-// — and a random 8-char draw can be all letters with no digit at all
-// (production samples from the actual build manifest:
-// index-D32O1jMU.js, vendor-react-CkSI8U6P.js, ai-budget-summary-DL-_cyYX.js,
-// account-security-section-WPbLUOBZ.js). The earlier lowercase-hex +
-// last-hyphen heuristic rejected those real names (every hashed asset
-// degraded to no-cache). Detection now scans each '-'/'_' split point and
-// accepts when the tail segment before the extension is a full
-// [A-Za-z0-9_-]+ run of >= 8 chars that carries letters AND entropy —
-// entropy = contains a digit, or mixes upper and lower case. Pure words
-// ("security", "rollback"), all-caps codes ("ROLLBACK"), pure digits
-// ("20241231") and language codes ("zh-CN", "de-DE", always < 8 before any
-// entropy anyway) never match and keep revalidation semantics.
+// name, derived POSITIVELY from the trusted build output rules of this
+// repository (the QA-audited web/dist manifest: every one of the 77 hashed
+// assets carries an EXACTLY-8-char Vite hash token over the base64url
+// alphabet [A-Za-z0-9_-], in mixed case, immediately after an explicit
+// '-'/'_' separator — index-D32O1jMU.js, ai-budget-summary-DL-_cyYX.js
+// ('-'/'_' inside the hash), account-security-section-WPbLUOBZ.js (a random
+// draw can be all letters, no digit)). The name is a fingerprint iff the
+// 8 chars right before the extension satisfy that alphabet, mix entropy
+// (a digit, or upper+lower case), and sit right after such a separator with
+// a non-empty base name. Split-point enumeration is deliberately NOT used:
+// ordinary date-suffixed files (contact-avatar-20261129.js — a 15-char
+// letters+digits tail would satisfy any enumerating heuristic) resolve to
+// their fixed last-8 token "20261129", which is digit-only and rejected, so
+// they keep no-cache. Anything ambiguous or non-conforming (longer/shorter
+// tokens, no separator, pure words, all-caps codes, pure digits,
+// language-code payloads) is a boundary finding: it stays no-cache by the
+// fail-closed contract and is surfaced by TestU182DistSweep.
 func hashedAssetName(name string) bool {
 	name = name[strings.LastIndexByte(name, '/')+1:]
 	dot := strings.LastIndexByte(name, '.')
-	if dot <= 1 {
+	base := name[:dot]
+	// hash token = the EXACTLY-8 chars before the extension (this build's
+	// trusted output rule), preceded by an explicit separator, with a
+	// non-empty base name left of the separator.
+	if len(base) < 9 {
 		return false
 	}
-	validHash := func(s string) bool {
-		if len(s) < 8 {
+	sepIdx := len(base) - 9
+	if base[sepIdx] != '-' && base[sepIdx] != '_' {
+		return false
+	}
+	if strings.TrimSpace(base[:sepIdx]) == "" {
+		return false
+	}
+	hash := base[sepIdx+1:]
+	if len(hash) != 8 {
+		return false
+	}
+	var hasLetter, hasDigit, hasUpper, hasLower bool
+	for _, r := range hash {
+		switch {
+		case r >= '0' && r <= '9':
+			hasDigit = true
+		case r >= 'a' && r <= 'z':
+			hasLetter, hasLower = true, true
+		case r >= 'A' && r <= 'Z':
+			hasLetter, hasUpper = true, true
+		case r == '-' || r == '_':
+		default:
 			return false
 		}
-		var hasLetter, hasDigit, hasUpper, hasLower bool
-		for _, r := range s {
-			switch {
-			case r >= '0' && r <= '9':
-				hasDigit = true
-			case r >= 'a' && r <= 'z':
-				hasLetter, hasLower = true, true
-			case r >= 'A' && r <= 'Z':
-				hasLetter, hasUpper = true, true
-			case r == '-' || r == '_':
-			default:
-				return false
-			}
-		}
-		return hasLetter && (hasDigit || (hasUpper && hasLower))
 	}
-	for i := 1; i < dot; i++ {
-		if name[i-1] != '-' && name[i-1] != '_' {
-			continue
-		}
-		if validHash(name[i:dot]) {
-			return true
-		}
-	}
-	return false
+	return hasLetter && (hasDigit || (hasUpper && hasLower))
 }
 
 // ServeIndex writes index.html for a client-side route.
