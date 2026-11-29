@@ -31,35 +31,52 @@ func Handler() http.Handler {
 //
 // It is mounted under /assets/ so that the bundler's file names, which carry
 // a content hash, are served with their real content type.
+// AssetHandler serves the embedded static assets.
 func AssetHandler() http.Handler {
-	sub, err := fs.Sub(distFS, "dist/assets")
+	return AssetHandlerFromFS(FS())
+}
+
+// AssetHandlerFromFS serves a static asset tree with the FE-001 cache
+// contract applied per file (see the caller in api router wiring).
+func AssetHandlerFromFS(fsys fs.FS) http.Handler {
+	sub, err := fs.Sub(fsys, "assets")
 	if err != nil {
 		return http.NotFoundHandler()
 	}
-	h := http.StripPrefix("/assets/", http.FileServer(http.FS(sub)))
-	// FE-001: bundler file names carry a content hash — immutable assets
-	// cache for a year without revalidation, eliminating round-trips for
-	// the heaviest bundles (~800KB vendor JS was the cold-load long tail).
-	// The header is applied at WriteHeader time (after the inner handler's
-	// own header manipulation — http.Error on a miss would otherwise clear
-	// pre-set headers), so both hits and misses carry the policy.
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w = &assetCacheWriter{ResponseWriter: w}
-		h.ServeHTTP(w, r)
-	})
+	h := http.StripPrefix("/assets/", http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w = &assetCacheWriter{ResponseWriter: w, path: r.URL.Path}
+		http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+	})))
+	return h
 }
 
-// assetCacheWriter pins the immutable asset cache policy at WriteHeader
-// time, surviving inner-handler header resets (e.g. http.Error on misses).
+// assetCacheWriter applies the FE-001 cache policy at WriteHeader time,
+// AFTER the inner handler's own header manipulation (Go's http.Error on a
+// miss clears pre-set headers — an interceptor set before ServeHTTP would
+// be wiped). Positive-only: a long-term immutable policy lands ONLY on a
+// 200 whose file name carries the bundler content hash; every other
+// outcome (404/misses, non-hashed names) gets an explicit no-cache so a
+// deploy/rollback window never caches a missing or wrong file for a year.
 type assetCacheWriter struct {
 	http.ResponseWriter
 	done bool
+	path string
 }
 
 func (w *assetCacheWriter) WriteHeader(code int) {
-	if !w.done {
+	if w.done {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.done = true
+	println("ZZ wh code=", code, "path=", w.path, "hashed=", hashedAssetName(w.path))
+	switch {
+	case code == http.StatusOK && hashedAssetName(w.path):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		w.done = true
+	default:
+		// Errors and non-hashed names: explicit revalidation (fail-closed
+		// against negative caching during deploy/rollback windows).
+		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -71,10 +88,37 @@ func (w *assetCacheWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+func (w *assetCacheWriter) requestPath() string {
+	return w.path
+}
+
 func (w *assetCacheWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// hashedAssetName reports whether the bundler emitted a content-hash file
+// name (e.g. app-9f2c1a77.js, vendor-b31d…css, icon-4f3eab.woff2).
+func hashedAssetName(name string) bool {
+	name = name[strings.LastIndexByte(name, '/')+1:]
+	dash := strings.LastIndexByte(name, '-')
+	dot := strings.LastIndexByte(name, '.')
+	if dash <= 0 || dot <= dash+1 {
+		return false
+	}
+	hash := name[dash+1 : dot]
+	if len(hash) < 8 {
+		return false
+	}
+	for _, r := range hash {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ServeIndex writes index.html for a client-side route.

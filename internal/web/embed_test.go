@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/gin-gonic/gin"
 )
@@ -13,13 +14,32 @@ import (
 // the SPA entry always revalidates (no-cache) so a cached entry can never
 // reference stale asset hashes.
 func TestAssetHandlerCacheHeaders(t *testing.T) {
-	h := AssetHandler()
+	fsys := fstest.MapFS{
+		"assets/app-9f2c1a77.js":     &fstest.MapFile{Data: []byte("console.log(1)")},
+		"assets/vendor-b31d9c44.css": &fstest.MapFile{Data: []byte("body{}")},
+		"assets/readme.txt":          &fstest.MapFile{Data: []byte("not hashed")},
+	}
+	h := AssetHandlerFromFS(fsys)
+
+	// real hit: content-hashed name, 200 -> immutable long-term
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/assets/app-abc123.js", nil)
-	h.ServeHTTP(rec, req)
-	cc := rec.Header().Get("Cache-Control")
-	if !strings.Contains(cc, "max-age=31536000") || !strings.Contains(cc, "immutable") {
-		t.Fatalf("asset Cache-Control = %q, want immutable long-term (even on misses)", cc)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil))
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("hit Cache-Control = %q, want immutable", cc)
+	}
+
+	// miss: 404 -> explicit revalidation, never long cache
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("miss = %d %q, want 404 without immutable", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	// non-hashed name: 200 -> explicit revalidation (no long cache)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("non-hashed = %d %q, want 200 without immutable", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }
 
