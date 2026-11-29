@@ -3,12 +3,12 @@ package api
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"net/http"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
