@@ -262,7 +262,12 @@ func New(opts Options) *gin.Engine {
 		marketingPlatformQueries = db.Queries(opts.MarketingPlatformPool)
 	}
 
-	authHandler := handlers.NewAuthHandler(authStore)
+	var authHandler *handlers.AuthHandler
+	if opts.SQLiteStore != nil {
+		authHandler = handlers.NewAuthHandler(handlers.NewSQLiteAuthStore(opts.SQLiteStore))
+	} else {
+		authHandler = handlers.NewAuthHandler(authStore)
+	}
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
 	var platformQueries *store.Queries
@@ -829,7 +834,9 @@ func New(opts Options) *gin.Engine {
 
 		// Public Auth
 		authGroup := v1.Group("/auth")
-		authGroup.Use(sqliteNativeGate)
+		// b7（pm-fe-b7-recover-existing-implementation-1）: per-route 拆分——login/check/mfa-verify
+		// 在 slice 模式放行（SQLiteAuthStore 已接；fail-closed 语义在 handler/中间件内）；
+		// 未迁移认证面在 userLevelGated 保持 503 fail-closed。PG 模式行为零改动。
 		{
 			authGroup.POST("/login", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), authHandler.Login)
 			// Grafana AuthProxy chain (GRAFANA-DESIGN §4): Caddy forward_auth
@@ -944,22 +951,40 @@ func New(opts Options) *gin.Engine {
 		userLevel.Use(middleware.RequireCSRF())
 		{
 			userLevel.POST("/auth/logout", authHandler.Logout)
-			userLevel.GET("/auth/me", authHandler.Me)
+		}
+
+		// b7: slice 引擎下未迁移认证面一律 503 fail-closed——门置于 RequireAuth 之前，
+		// 有效会话同样拒绝（QA 矩阵 #6: me/mfa/status/switch-tenant → 503）；PG 模式零改动。
+		sliceUnmigratedGate := func(c *gin.Context) {
+			if !sqliteMode {
+				c.Next()
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
+			})
+		}
+		userLevelGated := v1.Group("")
+		userLevelGated.Use(sliceUnmigratedGate)
+		userLevelGated.Use(middleware.RequireAuth(authStore))
+		userLevelGated.Use(middleware.RequireCSRF())
+		{
+			userLevelGated.GET("/auth/me", authHandler.Me)
 
 			// MFA management (any logged-in user, role-independent)
-			userLevel.GET("/auth/mfa/status", authHandler.MFAStatus)
-			userLevel.POST("/auth/mfa/setup", authHandler.MFASetup)
-			userLevel.POST("/auth/mfa/enable", authHandler.MFAEnable)
-			userLevel.POST("/auth/mfa/disable", authHandler.MFADisable)
+			userLevelGated.GET("/auth/mfa/status", authHandler.MFAStatus)
+			userLevelGated.POST("/auth/mfa/setup", authHandler.MFASetup)
+			userLevelGated.POST("/auth/mfa/enable", authHandler.MFAEnable)
+			userLevelGated.POST("/auth/mfa/disable", authHandler.MFADisable)
 
-			userLevel.POST("/auth/switch-tenant", authHandler.SwitchTenant)
-			userLevel.POST("/auth/password", authHandler.ChangePassword)
-			userLevel.POST("/auth/legacy-session", authHandler.CreateLegacySession)
-			userLevel.GET("/auth/application-credentials", authHandler.ListApplicationCredentials)
-			userLevel.POST("/auth/application-credentials", authHandler.CreateApplicationCredential)
-			userLevel.DELETE("/auth/application-credentials/:id", authHandler.RevokeApplicationCredential)
-			userLevel.GET("/auth/sessions", authHandler.ListSessions)
-			userLevel.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
+			userLevelGated.POST("/auth/switch-tenant", authHandler.SwitchTenant)
+			userLevelGated.POST("/auth/password", authHandler.ChangePassword)
+			userLevelGated.POST("/auth/legacy-session", authHandler.CreateLegacySession)
+			userLevelGated.GET("/auth/application-credentials", authHandler.ListApplicationCredentials)
+			userLevelGated.POST("/auth/application-credentials", authHandler.CreateApplicationCredential)
+			userLevelGated.DELETE("/auth/application-credentials/:id", authHandler.RevokeApplicationCredential)
+			userLevelGated.GET("/auth/sessions", authHandler.ListSessions)
+			userLevelGated.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
 		}
 
 		// Tenant-scoped routes run inside the RLS transaction.
