@@ -119,6 +119,7 @@ func runConfigRender(ctx context.Context, args []string) error {
 				V80Preserve:              cfg.PostfixV80Preserve,
 				PreserveExternalOpenDKIM: cfg.PreserveExternalOpenDKIM,
 				ArchiveEnabled:           cfg.ArchiveEnabled,
+				ReceiveAuthMilterAddr:    cfg.ReceiveAuthMilterListen,
 			},
 			DovecotNode: dovecot.NodeConfig{
 				Hostname:      hostname,

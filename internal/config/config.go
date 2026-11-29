@@ -101,6 +101,11 @@ type Config struct {
 	// PostfixV80Preserve enables the fixed, reviewed v80 SMTP compatibility profile.
 	// It requires the SaaS policy service and never accepts raw restrictions.
 	PostfixV80Preserve bool
+	// ReceiveAuthMilterListen optionally starts the loopback receive-auth
+	// capture milter (inbound proof sealing). Empty keeps it off; when set,
+	// the rendered Postfix smtpd_milters slot must reference the same
+	// address (renderer and urmaild both read this single key).
+	ReceiveAuthMilterListen string
 
 	// PreserveExternalNSD keeps an existing authoritative NSD tree untouched.
 	// Used for v80 same-box mail cutover while source zones/DNSSEC remain live.
@@ -309,6 +314,7 @@ func Load() (*Config, error) {
 		ACMEServer:                  values["URMAIL_ACME_SERVER"],
 		ACMERootCA:                  values["URMAIL_ACME_ROOT_CA"],
 		ListenAddr:                  values["URMAIL_LISTEN_ADDR"],
+		ReceiveAuthMilterListen:     values["URMAIL_RECEIVE_AUTH_MILTER_LISTEN"],
 		GrafanaHostname:             strings.TrimSpace(values["URMAIL_GRAFANA_HOSTNAME"]),
 		AuthProxyTarget:             strings.TrimSpace(values["URMAIL_AUTH_PROXY_TARGET"]),
 		DatabaseURL:                 values["URMAIL_DATABASE_URL"],
