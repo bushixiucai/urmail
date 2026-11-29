@@ -59,6 +59,27 @@ func TestSQLiteBrandingPublicReadsContract(t *testing.T) {
 		t.Fatalf("default slug hit = %+v err=%v", bySlug, err)
 	}
 
+	// slug hit with visual values (QA 回件缺陷回归: BySlug Scan 曾直写 pgtype
+	// 再被未写入的 NullString 覆盖 → 有值视觉列丢失)。acme 行: logo/primary 有值、
+	// favicon NULL——三态各断一位。
+	bySlugAcme, err := store.PublicBrandBySlug(ctx, "acme")
+	if err != nil || bySlugAcme.Slug != "acme" {
+		t.Fatalf("acme slug hit = %+v err=%v", bySlugAcme, err)
+	}
+	if !bySlugAcme.LogoUrl.Valid || bySlugAcme.LogoUrl.String != "https://cdn.test/acme.png" {
+		t.Fatalf("acme slug logo lost: %+v (want https://cdn.test/acme.png)", bySlugAcme.LogoUrl)
+	}
+	if !bySlugAcme.PrimaryColor.Valid || bySlugAcme.PrimaryColor.String != "#0af" {
+		t.Fatalf("acme slug primary lost: %+v (want #0af)", bySlugAcme.PrimaryColor)
+	}
+	if bySlugAcme.FaviconUrl.Valid {
+		t.Fatalf("acme slug favicon should stay NULL, got %+v", bySlugAcme.FaviconUrl)
+	}
+	// NULL 三列 slug 命中：Valid=false 且 String 空（NULL 保真，不得被空串覆盖）
+	if bySlug.FaviconUrl.Valid || bySlug.FaviconUrl.String != "" {
+		t.Fatalf("default slug favicon NULL handling broken: %+v", bySlug.FaviconUrl)
+	}
+
 	// unknown host / slug: clean no-rows (fail-closed to fallback).
 	if _, err = store.PublicBrandByHost(ctx, "unknown.example.test"); err == nil {
 		t.Fatal("unknown host must not match")
