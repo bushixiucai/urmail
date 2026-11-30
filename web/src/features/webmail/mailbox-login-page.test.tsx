@@ -73,7 +73,14 @@ describe("mailbox login", () => {
         }),
       ),
     );
-    const body = JSON.parse(fetcher.mock.calls[0][1].body as string);
+    // The mounted page fires its branding GET first (usePublicBrand), so the
+    // real login call is identified by method+target, not by call order.
+    const loginCall = fetcher.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/v1/mailbox/session" && init?.method === "POST",
+    );
+    if (!loginCall) throw new Error("mailbox session POST was not issued");
+    const body = JSON.parse(loginCall[1].body as string);
     expect(body).toEqual({
       email: "user@example.test",
       password: "secret-pass",
@@ -130,7 +137,13 @@ describe("mailbox login", () => {
       );
     });
     // Remember also reaches the API so the backend can extend the TTL.
-    const body = JSON.parse(fetcher.mock.calls[0][1].body as string);
+    // Same method+target selection: the branding GET owns calls[0].
+    const loginCall = fetcher.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/v1/mailbox/session" && init?.method === "POST",
+    );
+    if (!loginCall) throw new Error("mailbox session POST was not issued");
+    const body = JSON.parse(loginCall[1].body as string);
     expect(body).toMatchObject({ remember: true });
   });
 
