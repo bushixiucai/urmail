@@ -45,22 +45,28 @@ func TestU174ConsoleSQLiteCurrentRead(t *testing.T) {
 	}
 	now := time.Now().UTC().UnixMicro()
 	seed := []string{
-		`INSERT INTO brands(id,slug,name,status) VALUES(50,'brand174-synth','Brand174 Synth','active')`,
-		`INSERT INTO tenants(id,brand_id,name,slug,status) VALUES(50,50,'Brand174 Tenant','brand174-tenant','active')`,
+		`INSERT INTO brands(id,slug,name,status,theme,logo_url,favicon_url,primary_color) VALUES
+		 (50,'brand174-synth','Brand174 Synth','active','{"accent":"#f70"}','/branding/pixel-logo.svg','/branding/pixel-favicon.ico','#f70'),
+		 (51,'fallback-synth','Fallback Synth','active','{}',NULL,NULL,NULL)`,
+		`INSERT INTO tenants(id,brand_id,name,slug,status) VALUES
+		 (50,50,'Brand174 Tenant','brand174-tenant','active'),
+		 (51,51,'Fallback Tenant','fallback-tenant','active')`,
 		`INSERT INTO users(id,email,password_hash,display_name,status) VALUES(200,'owner174@example.invalid','synthetic-not-used','Owner 174','active')`,
 		`INSERT INTO users(id,email,password_hash,display_name,status) VALUES(201,'nomember174@example.invalid','synthetic-not-used','No Member 174','active')`,
-		`INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES(200,50,'owner')`,
+		`INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES(200,50,'owner'),(200,51,'owner')`,
 		// Sessions (kind='panel', post-login artifact). origin_host='' keeps the
 		// legacy loopback allowance so the request host needs no branding.
 		fmt.Sprintf(`INSERT INTO sessions(id,user_id,tenant_id,csrf_token,user_agent,ip,expires_at,created_at,kind,credential_version,origin_host) VALUES
 		 ('%s',200,50,'csrf-owner','u174-test','127.0.0.1',%d,%d,'panel',1,''),
 		 ('%s',201,NULL,'csrf-none','u174-test','127.0.0.1',%d,%d,'panel',0,''),
 		 ('%s',200,50,'csrf-exp','u174-test','127.0.0.1',%d,%d,'panel',1,''),
-		 ('%s',200,50,'csrf-rev','u174-test','127.0.0.1',%d,%d,'panel',0,'')`,
+		 ('%s',200,50,'csrf-rev','u174-test','127.0.0.1',%d,%d,'panel',0,''),
+		 ('%s',200,51,'csrf-fallback','u174-test','127.0.0.1',%d,%d,'panel',1,'')`,
 			u174TokenID(t, "tok-owner-valid"), now+3600*1000000, now,
 			u174TokenID(t, "tok-nomember"), now+3600*1000000, now,
 			u174TokenID(t, "tok-expired"), now-3600*1000000, now,
-			u174TokenID(t, "tok-revoked"), now+3600*1000000, now),
+			u174TokenID(t, "tok-revoked"), now+3600*1000000, now,
+			u174TokenID(t, "tok-fallback"), now+3600*1000000, now),
 		// Credential revocation: user 200's credential_version bumped ABOVE the
 		// seeded session value → GetSessionByID mismatch → 401.
 		`UPDATE users SET credential_version=1 WHERE id=200`,
@@ -128,7 +134,10 @@ func TestU174ConsoleSQLiteCurrentRead(t *testing.T) {
 	if !strings.Contains(b, `"id":50`) || !strings.Contains(b, "brand174-tenant") {
 		t.Fatalf("A1 body missing session tenant 50/brand174-tenant: %s", b)
 	}
-	fmt.Printf("U174 A1 OWNER_CURRENT_200=YES body_len=%d\n", len(b))
+	if !strings.Contains(b, `"logo_url":"/branding/pixel-logo.svg"`) || !strings.Contains(b, `"primary_color":"#f70"`) {
+		t.Fatalf("A1 Console Logo/theme missing on branded tenant: %s", b)
+	}
+	fmt.Printf("U174 A1 OWNER_CURRENT_200=YES LOGO_THEME=YES body_len=%d\n", len(b))
 
 	// A2: member-less session (tenant NULL) → NO_TENANT_CONTEXT rejection (existing contract code path).
 	r = get("tok-nomember")
@@ -171,6 +180,17 @@ func TestU174ConsoleSQLiteCurrentRead(t *testing.T) {
 		t.Fatalf("A5 cross-tenant leakage: %s", b)
 	}
 	fmt.Println("U174 A5 NO_CROSS_TENANT=YES")
+
+	// A7: fallback brand (no logo/theme) → 200 with no leaked pixel branding.
+	r = get("tok-fallback")
+	b = body(r)
+	if r.StatusCode != 200 || !strings.Contains(b, `"id":51`) {
+		t.Fatalf("A7 status=%d body=%s want 200 fallback tenant 51", r.StatusCode, b)
+	}
+	if strings.Contains(b, "pixel-logo") || strings.Contains(b, "#f70") {
+		t.Fatalf("A7 cross-brand logo leakage: %s", b)
+	}
+	fmt.Println("U174 A7 FALLBACK_NO_BRAND_LEAK=YES")
 
 	// A6: un-migrated write face stays safely rejected (protected group untouched → nil PG store → 401).
 	r = patch("tok-owner-valid")
