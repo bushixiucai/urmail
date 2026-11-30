@@ -28,21 +28,21 @@ func TestAssetHandlerCacheHeaders(t *testing.T) {
 
 	// real hit: content-hashed name, 200 -> immutable long-term
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil))
 	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
 		t.Fatalf("hit Cache-Control = %q, want immutable", cc)
 	}
 
 	// miss: 404 -> explicit revalidation, never long cache
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
 	if rec.Code != http.StatusNotFound || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("miss = %d %q, want 404 without immutable", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 
 	// non-hashed name: 200 -> explicit revalidation (no long cache)
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/readme.txt", nil))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("non-hashed = %d %q, want 200 without immutable", rec.Code, rec.Header().Get("Cache-Control"))
 	}
@@ -121,7 +121,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// first response: 200 + weak ETag + immutable + correct bytes
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('v1')" {
 		t.Fatalf("first = %d %q", rec.Code, rec.Body.String())
 	}
@@ -136,7 +136,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// E1 hit: empty-body 304, Cache-Control and ETag preserved
 	rec = httptest.NewRecorder()
-	cond := httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil)
 	cond.Header.Set("If-None-Match", etag)
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusNotModified {
@@ -154,7 +154,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// weak comparison: the client may echo the opaque part without W/
 	rec = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil)
 	cond.Header.Set("If-None-Match", strings.TrimPrefix(etag, "W/"))
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusNotModified {
@@ -163,7 +163,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// list form with one matching element
 	rec = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil)
 	cond.Header.Set("If-None-Match", `"deadbeef", `+etag)
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusNotModified {
@@ -172,7 +172,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// E2 miss: 200 with the correct bytes
 	rec = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodGet, "/assets/app-9f2c1a77.js", nil)
+	cond = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/app-9f2c1a77.js", nil)
 	cond.Header.Set("If-None-Match", `"mismatch-000000"`)
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('v1')" {
@@ -181,7 +181,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// non-hashed asset: no-cache policy AND its own conditional 304 keep working
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/readme.txt", nil))
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 		t.Fatalf("non-hashed Cache-Control = %q, want no-cache", cc)
 	}
@@ -190,7 +190,7 @@ func TestAssetConditionalRequest304(t *testing.T) {
 		t.Fatal("non-hashed asset missing ETag")
 	}
 	rec = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodGet, "/assets/readme.txt", nil)
+	cond = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/readme.txt", nil)
 	cond.Header.Set("If-None-Match", etag)
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
@@ -202,14 +202,14 @@ func TestAssetConditionalRequest304(t *testing.T) {
 
 	// 404 face unchanged: no validator, explicit revalidation
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
 	if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("miss = %d ETag=%q, want 404 without validator/immutable", rec.Code, rec.Header().Get("ETag"))
 	}
 
 	// HEAD conditional stays a validator-checked 304 without a body
 	rec = httptest.NewRecorder()
-	cond = httptest.NewRequest(http.MethodHead, "/assets/app-9f2c1a77.js", nil)
+	cond = httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/assets/app-9f2c1a77.js", nil)
 	cond.Header.Set("If-None-Match", jsEtag)
 	h.ServeHTTP(rec, cond)
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
@@ -286,7 +286,7 @@ func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 	for _, name := range names {
 		// existence + fingerprint + content + real route + cache policy
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/"+name, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/"+name, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Fatalf("real asset %s = %d (%d bytes), want 200 with content", name, rec.Code, rec.Body.Len())
 		}
@@ -302,7 +302,7 @@ func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 			t.Fatalf("real asset %s ETag = %q, want weak validator", name, etag)
 		}
 		rec2 := httptest.NewRecorder()
-		cond := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+		cond := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/"+name, nil)
 		cond.Header.Set("If-None-Match", etag)
 		h.ServeHTTP(rec2, cond)
 		if rec2.Code != http.StatusNotModified || rec2.Body.Len() != 0 {
@@ -316,7 +316,7 @@ func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 		}
 		// E2: mismatch → 200 with the correct bytes
 		rec3 := httptest.NewRecorder()
-		cond3 := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+		cond3 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/"+name, nil)
 		cond3.Header.Set("If-None-Match", `"mismatch-000000"`)
 		h.ServeHTTP(rec3, cond3)
 		if rec3.Code != http.StatusOK || rec3.Body.Len() == 0 {
@@ -327,7 +327,7 @@ func TestAssetHandlerRealDistCacheHeaders(t *testing.T) {
 	// original negative faces, unchanged:
 	// 404 miss: no validator, explicit revalidation, never immutable
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/assets/missing-9f2c1a77.js", nil))
 	if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("miss = %d ETag=%q, want 404 without validator/immutable", rec.Code, rec.Header().Get("ETag"))
 	}

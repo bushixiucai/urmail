@@ -175,10 +175,6 @@ func (w *assetCacheWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-func (w *assetCacheWriter) requestPath() string {
-	return w.path
-}
-
 func (w *assetCacheWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
