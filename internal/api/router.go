@@ -1066,6 +1066,51 @@ func New(opts Options) *gin.Engine {
 
 		aiProtected := workloadTenantGroup(v1, opts, authStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, opts.MarketingAppPool)
+		// #174: slice 模式专用只读组只在 SQLite 装配时创建；PG 装配沿用下方
+		// protected 原注册点，避免同一 engine 重复注册 /tenants/current。
+		if opts.SQLiteStore != nil {
+			// #174 Console (brand174-l3w1-takeover F1): slice 模式下 protected 组挂
+			// PG authStore/AppPool（slice 均为 nil）→ 合法 SQLite 会话在
+			// /tenants/current 被 RequireAuth(nil) 快拒 401 SESSION_EXPIRED，并吞掉
+			// 无成员会话的 NO_TENANT_CONTEXT 正确拒绝语义。仅此已迁移只读入口沿 b7
+			// 模式接 effectiveAuthStore（真实 SQLite 会话校验，含过期/撤销/来源与
+			// 品牌匹配分支），并复用 tenantHandler 的权威租户读取（会话携带的
+			// current_tenant_id 平台域读本租户，404/500 分支原样）。protected 组内
+			// 其余路由、写面（PATCH 等）与未迁移组一律不动——未迁移面保持安全拒绝；
+			// PG 模式 effectiveAuthStore==authStore，行为零改动。
+			currentTenantRead := v1.Group("")
+			currentTenantRead.Use(middleware.RequireAuth(effectiveAuthStore))
+			currentTenantRead.Use(middleware.RequireCSRF())
+			// Dedicated handler instance: slice 模式下共享 appQueries 为 nil（仅 PG
+			// 池赋值），此处以权威 SQLiteStore 派生本入口专用的 Queries——影响面收敛
+			// 于 /tenants/current 一条只读路由；PG 模式沿用共享 appQueries 零改动。
+			currentTenantQueries := appQueries
+			if currentTenantQueries == nil && opts.SQLiteStore != nil {
+				// 沿 u178 formal 先例：*sql.DB 经 NewSQLitePool 适配 store.DBTX。
+				if pool, poolErr := db.NewSQLitePool(opts.SQLiteStore, isolation.ScopePlatform); poolErr == nil {
+					currentTenantQueries = db.Queries(pool)
+				}
+			}
+			// PG 模式沿用原 handler（原中间件面零改动）；slice 模式专用 handler
+			// 接同一平台作用域 Queries：Store 供权威租户读取，Platform 供品牌主题
+			// （Logo/favicon/primary_color）读取——PlatformGetBrandThemeByTenant
+			// 在 method_scopes.json 已冻结为 platform 作用域，非新增权限。共享
+			// platformQueries 是 typed-nil（空 *store.Queries 装接口 != nil）故不可用。
+			currentTenantHandler := tenantHandler
+			if opts.SQLiteStore != nil {
+				currentTenantHandler = &handlers.TenantHandler{Store: currentTenantQueries, Platform: currentTenantQueries}
+			}
+			{
+				if currentTenantQueries != nil {
+					currentTenantRead.GET("/tenants/current", currentTenantHandler.Current)
+				} else {
+					// fail-closed：派生失败（不应发生）→ 503，绝不退回 401 冒充会话失效。
+					currentTenantRead.GET("/tenants/current", func(c *gin.Context) {
+						c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "TRANSPORT_UNAVAILABLE"}})
+					})
+				}
+			}
+		}
 		protected := v1.Group("")
 		if opts.Audit != nil {
 			protected.Use(middleware.Audit(opts.Audit, opts.Logger))
@@ -1078,7 +1123,12 @@ func New(opts Options) *gin.Engine {
 		handlers.RegisterMarketingReportRoutes(marketingProtected, marketingAppQueries)
 		{
 			// Tenants
-			protected.GET("/tenants/current", tenantHandler.Current)
+			// #174: PG 模式逐字保留原 protected 注册点（Audit/RequireAuth/
+			// RequireTenantTx/RequireCSRF 顺序与语义不变）；slice 模式改由上方
+			// 专用只读组承载，避免同路由重复注册。
+			if opts.SQLiteStore == nil {
+				protected.GET("/tenants/current", tenantHandler.Current)
+			}
 			protected.GET("/onboarding/tasks", onboardingHandler.List)
 			protected.GET("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), dnsPlanHandler.Credentials)
 			protected.DELETE("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.RevokeCredential)
