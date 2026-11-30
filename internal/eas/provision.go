@@ -22,7 +22,7 @@ const (
 // policy key with permissive policy data; phase 2 confirms the client ack.
 func (s *Server) handleProvision(ctx context.Context, sess Session, deviceID string, req *Node) (*Node, error) {
 	resp := Element(pageProvision, tokProvision)
-	device, err := GetDevice(ctx, s.Pool, sess, deviceID)
+	device, err := s.st().GetDevice(ctx, sess, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (s *Server) handlePolicy(ctx context.Context, sess Session, deviceID string
 			resp.Add(Text(pageProvision, tokProvStatus, provServerError))
 			return resp
 		}
-		if err = SetPolicyKey(ctx, s.Pool, sess, deviceID, key, false); err != nil {
+		if err = s.st().SetPolicyKey(ctx, sess, deviceID, key, false); err != nil {
 			resp.Add(Text(pageProvision, tokProvStatus, provServerError))
 			return resp
 		}
@@ -94,7 +94,7 @@ func (s *Server) handlePolicy(ctx context.Context, sess Session, deviceID string
 			resp.Add(Text(pageProvision, tokProvStatus, provProtocolError))
 			return resp
 		}
-		if err = SetPolicyKey(ctx, s.Pool, sess, deviceID, acked, true); err != nil {
+		if err = s.st().SetPolicyKey(ctx, sess, deviceID, acked, true); err != nil {
 			resp.Add(Text(pageProvision, tokProvStatus, provServerError))
 			return resp
 		}

@@ -151,7 +151,7 @@ func (b *SyncBackend) applyContactCommand(ctx context.Context, req *SyncRequest,
 	if cmd.Token != tokAdd && cmd.Token != tokChange && cmd.Token != tokDelete {
 		return serverID, syncStatusProtocolError
 	}
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return serverID, syncStatusServerError
 	}
