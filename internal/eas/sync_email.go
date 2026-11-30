@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -43,10 +44,10 @@ func (b *SyncBackend) syncEmailCollection(ctx context.Context, req *SyncRequest,
 	}
 	if !fullSync && state.UIDValidity != 0 && state.UIDValidity != int64(uidv) {
 		state = collectionState{Epoch: state.Epoch, UIDValidity: int64(uidv)}
-		if err = saveCollectionState(ctx, b.Pool, req.Session, req.DeviceID, p.collectionID, state); err != nil {
+		if err = b.Store.SaveCollectionState(ctx, req.Session, req.DeviceID, p.collectionID, state); err != nil {
 			return collectionResult{status: syncStatusServerError}
 		}
-		if err = replaceItemsAll(ctx, b.Pool, req.Session, req.DeviceID, p.collectionID, map[string]itemRow{}); err != nil {
+		if err = b.Store.ReplaceItemsAll(ctx, req.Session, req.DeviceID, p.collectionID, map[string]itemRow{}); err != nil {
 			return collectionResult{status: syncStatusServerError}
 		}
 		return collectionResult{status: syncStatusInvalidKey}
@@ -55,7 +56,13 @@ func (b *SyncBackend) syncEmailCollection(ctx context.Context, req *SyncRequest,
 		items = map[string]itemRow{}
 	}
 	state.UIDValidity = int64(uidv)
-	items, responses, applied, claimed, claimRejected := b.applyEmailCommands(ctx, req, p, folder, items, state, fullSync)
+	items, responses, applied, claimed, claimRejected, removeIDs := b.applyEmailCommands(ctx, req, p, folder, items, state, fullSync)
+	if b.claimErr != nil {
+		// §4: storage error (BUSY after bounded retries) — server error with
+		// zero IMAP writes; never mapped to InvalidKey.
+		b.claimErr = nil
+		return collectionResult{status: syncStatusServerError}
+	}
 	if claimRejected {
 		// Another same-key request already owns the next generation:
 		// InvalidKey with ZERO IMAP side effects (pm-eas-replay-fix-1).
@@ -225,7 +232,7 @@ func (b *SyncBackend) syncEmailCollection(ctx context.Context, req *SyncRequest,
 	if !fullSync {
 		guard = &state
 	}
-	if err = b.persistEmailState(ctx, req, p.collectionID, state, items, guard); err != nil {
+	if err = b.persistEmailState(ctx, req, p.collectionID, state, items, guard, removeIDs); err != nil {
 		return collectionResult{status: syncStatusServerError}
 	}
 	result.syncKey = formatSyncKey(state.Epoch, state.ChangeSeq)
@@ -269,9 +276,9 @@ func emailPage(ctx context.Context, source MailSource, folder string, cursor uin
 // applyEmailCommands applies client Change (Read flag) and Delete (expunge)
 // operations. Unsupported client commands (Add/Fetch for email) answer with
 // the per-item protocol-error status - never pseudo-success.
-func (b *SyncBackend) applyEmailCommands(ctx context.Context, req *SyncRequest, p parsedCollection, folder string, items map[string]itemRow, state collectionState, fullSync bool) (map[string]itemRow, []*Node, bool, collectionState, bool) {
+func (b *SyncBackend) applyEmailCommands(ctx context.Context, req *SyncRequest, p parsedCollection, folder string, items map[string]itemRow, state collectionState, fullSync bool) (map[string]itemRow, []*Node, bool, collectionState, bool, []string) {
 	if len(p.commands) == 0 {
-		return items, nil, false, state, false
+		return items, nil, false, state, false, nil
 	}
 	// pm-eas-replay-fix-1: claim the next generation atomically BEFORE the
 	// first IMAP side effect — exactly one concurrent same-key request owns
@@ -282,12 +289,21 @@ func (b *SyncBackend) applyEmailCommands(ctx context.Context, req *SyncRequest, 
 	if !fullSync {
 		claimed := state
 		claimed.ChangeSeq = state.ChangeSeq + 1
-		ok, err := claimSyncGeneration(ctx, b.Pool, req.Session, req.DeviceID, p.collectionID, state.Epoch, state.ChangeSeq, claimed.ChangeSeq)
+		// §4: SQLITE_BUSY gets a bounded retry and then fails closed as a
+		// server error (never InvalidKey); a definitive loss (ok=false with
+		// no error) is the documented InvalidKey replay path with zero IMAP
+		// writes.
+		ok, err := b.Store.ClaimGeneration(ctx, req.Session, req.DeviceID, p.collectionID, state.Epoch, state.ChangeSeq, claimed.ChangeSeq)
+		for retry := 0; err != nil && isBusyError(err) && retry < 3; retry++ {
+			time.Sleep(time.Duration(50*(retry+1)) * time.Millisecond)
+			ok, err = b.Store.ClaimGeneration(ctx, req.Session, req.DeviceID, p.collectionID, state.Epoch, state.ChangeSeq, claimed.ChangeSeq)
+		}
 		if err != nil {
-			return items, nil, false, state, true
+			b.claimErr = err
+			return items, nil, false, state, true, nil
 		}
 		if !ok {
-			return items, nil, false, state, true
+			return items, nil, false, state, true, nil
 		}
 		state = claimed
 	}
@@ -337,10 +353,7 @@ func (b *SyncBackend) applyEmailCommands(ctx context.Context, req *SyncRequest, 
 			responses = append(responses, responseEntry(cmd.Token, serverID, clientID, syncStatusProtocolError))
 		}
 	}
-	if len(removeIDs) > 0 {
-		_ = b.removeItems(ctx, req, p.collectionID, removeIDs)
-	}
-	return items, responses, applied, state, claimRejected
+	return items, responses, applied, state, claimRejected, removeIDs
 }
 
 // appDataRead extracts the Read value from client application data.
@@ -383,33 +396,8 @@ func setReadFlag(fp string, read bool) string {
 // full sync (or any newer generation) supersedes it and the stale snapshot
 // is discarded (the dead response key forces a client resync; no stale
 // generation ever re-takes effect). nil guard = unconditional (full syncs).
-func (b *SyncBackend) persistEmailState(ctx context.Context, req *SyncRequest, folderID string, state collectionState, items map[string]itemRow, guard *collectionState) error {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err = saveCollectionStateTx(ctx, tx, req.Session, req.DeviceID, folderID, state, guard); err != nil {
-		return err
-	}
-	if err = replaceItemsTx(ctx, tx, req.Session, req.DeviceID, folderID, items); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// removeItems deletes stored item rows (tombstones after emission).
-func (b *SyncBackend) removeItems(ctx context.Context, req *SyncRequest, folderID string, ids []string) error {
-	if len(ids) == 0 || b.Pool == nil {
-		return nil
-	}
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := deleteItemsTx(ctx, tx, req.Session, req.DeviceID, folderID, ids); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+func (b *SyncBackend) persistEmailState(ctx context.Context, req *SyncRequest, folderID string, state collectionState, items map[string]itemRow, guard *collectionState, removeIDs []string) error {
+	// Atomic P3-style persistence via the storage seam (guarded state +
+	// snapshot replace in one transaction).
+	return b.Store.CommitPhase3(ctx, req.Session, req.DeviceID, folderID, state, guard, items, nil)
 }

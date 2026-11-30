@@ -28,7 +28,7 @@ type storedContact struct {
 
 // loadContact reads one live contact inside the session scope.
 func loadContact(ctx context.Context, b *SyncBackend, req *SyncRequest, id int64) (storedContact, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return storedContact{}, err
 	}
@@ -102,7 +102,7 @@ func (b *SyncBackend) syncContactsCollection(ctx context.Context, req *SyncReque
 		return full
 	}
 
-	changes, err := listChangesFor(ctx, b.Pool, req.Session, state.ChangeSeq, "contact", changeLogBatch)
+	changes, err := listChangesFor(ctx, b.pgPool, req.Session, state.ChangeSeq, "contact", changeLogBatch)
 	if err != nil {
 		return collectionResult{status: syncStatusServerError}
 	}
@@ -209,7 +209,7 @@ func (b *SyncBackend) fullSyncContacts(ctx context.Context, req *SyncRequest, p 
 
 // listAddressbookContacts reads live contacts of one addressbook, bounded.
 func listAddressbookContacts(ctx context.Context, b *SyncBackend, req *SyncRequest, bookID int64) ([]storedContact, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func collapseChanges(changes []changeRow) []changeRow {
 
 // maxChangeIDFor returns the newest change id for a resource type (0 if none).
 func maxChangeIDFor(ctx context.Context, b *SyncBackend, req *SyncRequest, resourceType string) (int64, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return 0, err
 	}
@@ -275,7 +275,7 @@ func maxChangeIDFor(ctx context.Context, b *SyncBackend, req *SyncRequest, resou
 
 // persistCollabState stores state and items in one transaction.
 func persistCollabState(ctx context.Context, b *SyncBackend, req *SyncRequest, folderID string, state collectionState, items map[string]itemRow) error {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func persistCollabState(ctx context.Context, b *SyncBackend, req *SyncRequest, f
 // collabCollectionExists verifies the collab collection belongs to this
 // mailbox; unknown ids answer Status 8 instead of an empty success.
 func collabCollectionExists(ctx context.Context, b *SyncBackend, req *SyncRequest, table string, id int64) (bool, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return false, err
 	}

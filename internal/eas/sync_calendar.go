@@ -35,7 +35,7 @@ type storedEvent struct {
 
 // loadEvent reads one live event inside the session scope.
 func loadEvent(ctx context.Context, b *SyncBackend, req *SyncRequest, id int64) (storedEvent, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return storedEvent{}, err
 	}
@@ -53,7 +53,7 @@ func loadEvent(ctx context.Context, b *SyncBackend, req *SyncRequest, id int64) 
 
 // listCalendarEvents reads live events of one calendar, bounded.
 func listCalendarEvents(ctx context.Context, b *SyncBackend, req *SyncRequest, calendarID int64) ([]storedEvent, error) {
-	tx, err := b.Pool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
+	tx, err := b.pgPool.MailboxTx(ctx, req.Session.TenantID, req.Session.MailboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (b *SyncBackend) syncCalendarCollection(ctx context.Context, req *SyncReque
 		return full
 	}
 
-	changes, err := listChangesFor(ctx, b.Pool, req.Session, state.ChangeSeq, "event", changeLogBatch)
+	changes, err := listChangesFor(ctx, b.pgPool, req.Session, state.ChangeSeq, "event", changeLogBatch)
 	if err != nil {
 		return collectionResult{status: syncStatusServerError}
 	}

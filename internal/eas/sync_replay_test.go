@@ -27,7 +27,7 @@ func TestConcurrentSyncRejectsConsumedKeyBeforeIMAPSideEffect(t *testing.T) {
 	f := newPGFixture(t)
 	sess := Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := &countedMailSource{MailSource: newFakeMail(11, msg(1, "one", false))}
-	backend := &SyncBackend{Pool: f.platform}
+	backend := &SyncBackend{Store: NewPGSyncStorage(f.platform), PG: true, pgPool: f.platform}
 	request := func(key string, change bool) *SyncRequest {
 		col := Element(pageAirSync, tokCollection, Text(pageAirSync, tokSyncKey, key), Text(pageAirSync, tokCollectionID, "e:INBOX"))
 		if change {
@@ -75,7 +75,7 @@ func TestConcurrentSyncDeleteClaimedAtomically(t *testing.T) {
 	f := newPGFixture(t)
 	sess := Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := &countedMailSource{MailSource: newFakeMail(11, msg(1, "one", false))}
-	backend := &SyncBackend{Pool: f.platform}
+	backend := &SyncBackend{Store: NewPGSyncStorage(f.platform), PG: true, pgPool: f.platform}
 	deleteChange := func(key string) *SyncRequest {
 		col := Element(pageAirSync, tokCollection, Text(pageAirSync, tokSyncKey, key), Text(pageAirSync, tokCollectionID, "e:INBOX"))
 		col.Add(Element(pageAirSync, tokCommands, Element(pageAirSync, tokDelete, Text(pageAirSync, tokServerID, "1"))))
@@ -128,7 +128,7 @@ func TestSyncItemFailureConsumesClaimWithoutAutoRetry(t *testing.T) {
 	sess := Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := &failingReadSource{MailSource: newFakeMail(11, msg(1, "one", false))}
 	mail.failFirst.Store(true)
-	backend := &SyncBackend{Pool: f.platform}
+	backend := &SyncBackend{Store: NewPGSyncStorage(f.platform), PG: true, pgPool: f.platform}
 	request := func(key string, change bool) *SyncRequest {
 		col := Element(pageAirSync, tokCollection, Text(pageAirSync, tokSyncKey, key), Text(pageAirSync, tokCollectionID, "e:INBOX"))
 		if change {
