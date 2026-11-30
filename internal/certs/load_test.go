@@ -20,6 +20,11 @@ func TestLoadMasterKeyDoesNotTightenGroupReadableFile(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o640); err != nil {
 		t.Fatal(err)
 	}
+	// Pin the fixture's group-readable mode against a private process umask
+	// (0077 would otherwise create 0600 and change what the test measures).
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := LoadMasterKey(path); err != nil {
 		t.Fatalf("LoadMasterKey: %v", err)
 	}
