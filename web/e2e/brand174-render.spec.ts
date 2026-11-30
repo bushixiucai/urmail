@@ -36,12 +36,8 @@ test("W1 post-login webmail consumes platform brand", async ({ page, baseURL }) 
   await mailboxLogin(page, baseURL as string, "mail174");
   await page.goto(new URL("/webmail?brand=mail174", baseURL as string).href);
   await page.waitForLoadState("domcontentloaded");
-  const probe = await page.evaluate(() => ({
-    url: location.href,
-    ss: Object.fromEntries(Object.entries(sessionStorage)),
-    ls: Object.fromEntries(Object.entries(localStorage)),
-  }));
-  console.log(`W1_PROBE ${JSON.stringify(probe)}`);
+  // PM b35a7b09：探针与存储转储已移除——诊断枚举不得把会话值写进过程日志；
+  // 断言链（标题/主题/残留）与外层非零失败语义不变。
   await expect(page.locator("#mailbox-email")).toHaveCount(0);
   // 等待懒加载 workbench 完成挂载（列表可见）后再断言标题/主题
   // 品牌响应到达门＋界面真实就绪（两者皆就绪才允许断言）
