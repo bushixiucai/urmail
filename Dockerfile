@@ -78,6 +78,8 @@ COPY --from=build /out/bin/urmailctl /usr/local/bin/urmailctl
 COPY --from=build /out/bin/urmaild-agent /usr/local/bin/urmaild-agent
 COPY --from=build /out/bin/urmail-milter /usr/local/bin/urmail-milter
 RUN chmod 0755 /usr/local/bin/urmail-milter
+COPY --from=build /out/bin/urmail-readproxy /usr/local/bin/urmail-readproxy
+RUN chmod 0755 /usr/local/bin/urmail-readproxy
 COPY migrations_sqlite /usr/local/share/urmail/migrations_sqlite
 RUN chmod 0644 /usr/local/share/urmail/migrations_sqlite/*.sql
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

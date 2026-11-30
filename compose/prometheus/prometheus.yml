@@ -1,6 +1,14 @@
 global:
   scrape_interval: 30s
 
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: prometheus
     static_configs:
@@ -17,7 +25,7 @@ scrape_configs:
       - targets: ["urmaild:8080"]
     authorization:
       type: Bearer
-      credentials_file: /etc/prometheus/metrics.token
+      credentials_file: /etc/prometheus/conf/metrics.token
   # node-exporter must be reachable from the bridge network the
   # Prometheus container sits on (QA PR150 P1-3): target the service name
   # and publish the exporter on the compose network — the compose service
@@ -26,7 +34,11 @@ scrape_configs:
   - job_name: node_exporter
     static_configs:
       - targets: ["node-exporter:9100"]
+  # W3 (compose v2 contract): the pushgateway is scraped ONLY through the
+  # restricted read-only collection entry (fixed GET /metrics route, fixed
+  # internal upstream). No direct-target fallback; requires the w3monitor
+  # profile to be explicitly enabled at the approved window.
   - job_name: pushgateway
     honor_labels: true
     static_configs:
-      - targets: ["pushgateway:9091"]
+      - targets: ["w3-readproxy:9091"]
