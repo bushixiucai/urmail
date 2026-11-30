@@ -1,0 +1,13 @@
+groups:
+  - name: urmail-minimal
+    rules:
+      # Minimal explicit rule: the platform scrape target is the only
+      # always-required target in this supplement (node_exporter/pushgateway
+      # are optional jobs whose services are not defined yet).
+      - alert: UrmaildTargetDown
+        expr: up{job="urmaild"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "urmaild scrape target down (compose v2iso/production contract)"

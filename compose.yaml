@@ -241,10 +241,75 @@ services:
     restart: unless-stopped
     volumes:
       - ./compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./compose/prometheus/rules:/etc/prometheus/rules:ro
+      # Bearer credential file contract (synthetic placeholder path): the
+      # operator provisions metrics.token (>=32 chars) at the approved window;
+      # parent-dir bind avoids docker auto-creating a directory for a missing
+      # file. Read-only; no token is created or read in this tree.
+      - ${URMAIL_DATA_ROOT:-./data}/config/prometheus:/etc/prometheus/conf:ro
       - ${URMAIL_DATA_ROOT:-./data}/prometheus:/prometheus
+
+  # Pushgateway (probe-metric intake, QA d090fa8c dependency closure):
+  # isolated INTERNAL write/scrape endpoint only — no published ports; the
+  # producers (scripts/monitoring probes) must address it as
+  # http://pushgateway:9091 on this project network (127.0.0.1 is NEVER the
+  # contract address). Default OFF (profile pushgw): scheduling/producer
+  # wiring requires separate approval — creating this service does NOT
+  # enable any probe, and Prometheus scraping stays target-DOWN until an
+  # approved start. Image pinned by digest (v1.9.0, amd64).
+  pushgateway:
+    image: prom/pushgateway@sha256:d6ae80de97616fa4ad4f82bb0adbecdc06282ffff857a87b389486fb49f34400
+    # Single explicit option alignment (QA 4791885f ①): BOTH the write
+    # endpoint and the read-only collection entry share the w3monitor
+    # profile — one opt-in renders the complete two-service pair; default
+    # OFF unchanged; no published ports.
+    profiles: ["w3monitor"]
+    restart: unless-stopped
+    # W1 (compose v2 clause2): internal-only network membership — the default
+    # project bridge is dropped so no other container can reach the write
+    # endpoint directly (Docker inter-bridge isolation blocks cross-network
+    # traffic; host-originated access is restricted by the admission design).
+    networks:
+      - pgw-internal
+
+  # W3 (compose v2 contract): restricted READ-ONLY collection entry — the
+  # only scrape path for the pushgateway. Explicit opt-in (profile
+  # w3monitor): DEFAULT OFF, and enabling it FAILS unless the approved
+  # collector CIDR is provided (refuse-on-missing-prerequisite; the CIDR
+  # value itself is a site-topology placeholder pending W1/W2 approval —
+  # stop point, not auto-selected). Read-only: GET /metrics forwarding to
+  # the fixed internal upstream only; no direct pushgateway fallback; the
+  # urmaild bearer job is untouched.
+  w3-readproxy:
+    # Refuse-on-missing-prerequisite is enforced at STARTUP: the component
+    # validates its own configuration and exits non-zero when the collector
+    # CIDR is empty (fail-closed, no listen, no upstream contact).
+    image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    profiles: ["w3monitor"]
+    command:
+      - urmail-readproxy
+      - --listen
+      - :9091
+      - --upstream
+      - http://pushgateway:9091
+      - --allow-from
+      - ${W3_PROM_ALLOW_CIDR:-}
+    restart: unless-stopped
+    networks:
+      - default
+      - pgw-internal
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
     volumes:
       - ./compose/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+
+# W1 (compose v2 clause2): the pushgateway write endpoint lives ONLY on this
+# isolated network (internal: true, no external route). Containers on other
+# networks cannot reach it (Docker inter-bridge isolation); host-originated
+# access is restricted by the admission design (g3-host-admission-design/
+# supplement, window-scoped rules — not applied by this file).
+networks:
+  pgw-internal:
+    internal: true
