@@ -1826,7 +1826,7 @@ export function WebmailNextWorkbench({
 
   return (
     <div className="webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden">
-      {/* FE-001 平台品牌消费：标题由上方 effect 统一（未读前缀＋品牌名），主题/图标经 BrandAppearance 注入 */}
+      {/* FE-001 platform brand consumption: the title is unified by the effect above (unread prefix + brand name); theme and favicon inject via BrandAppearance. */}
       <BrandAppearance brand={brand} applyTitle={false} />
       {/* select-none stays on navigation, list rows and controls (they opt in
           individually); the reading-pane body must stay text-selectable for
