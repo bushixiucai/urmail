@@ -35,6 +35,7 @@ import (
 // SMState is one release state-machine state.
 type SMState string
 
+// Release state-machine states, in lifecycle order.
 const (
 	StateHold           SMState = "HOLD"
 	StatePrestartVerify SMState = "PRESTART-VERIFY"
@@ -44,10 +45,12 @@ const (
 	StateSteadyStop     SMState = "STEADY-STOP"
 )
 
-// Probe seams (synthetic in tests; real implementations deferred [L] —
-// acceptance-matrix R2-4).
+// SMTPProbeFunc performs the SMTP probe and returns its transcript summary.
+// Implementations are synthetic in tests; real implementations stay [L].
 type SMTPProbeFunc func() (string, error) // EHLO/MAIL/RCPT 拒收探针后 QUIT transcript
+// IMAPProbeFunc performs the IMAP probe and returns its transcript summary.
 type IMAPProbeFunc func() (string, error) // LOGIN/SELECT INBOX/STATUS transcript
+// HealthzProbeFunc performs one healthz probe.
 type HealthzProbeFunc func() (string, error)
 
 // ProbeDigest summarizes one probe into the transcript (digest only —
@@ -64,10 +67,12 @@ type Transcript struct {
 	Events []string `json:"events"`
 }
 
+// Add appends one formatted evidence event to the transcript.
 func (t *Transcript) Add(format string, args ...any) {
 	t.Events = append(t.Events, fmt.Sprintf(format, args...))
 }
 
+// Marshal renders the transcript as indented JSON for evidence bundles.
 func (t *Transcript) Marshal() []byte {
 	b, _ := json.MarshalIndent(t, "", "  ")
 	return b
@@ -172,13 +177,13 @@ func (sm *ReleaseStateMachine) Run(pub ed25519.PublicKey, inputs ReleaseInputs) 
 		res.Err = errors.New("LookupBackup nil (fail-closed)")
 		return res, res.Err
 	}
-	bs, os_, lbErr := sm.LookupBackup(ctx2, r.BackupRunID)
+	bs, offsite, lbErr := sm.LookupBackup(ctx2, r.BackupRunID)
 	if lbErr != nil {
 		res.Err = fmt.Errorf("LookupBackup: %w", lbErr)
 		return res, res.Err
 	}
-	if bs != "success" || os_ != "uploaded" {
-		res.Err = fmt.Errorf("backup %s/%s (want success+uploaded)", bs, os_)
+	if bs != "success" || offsite != "uploaded" {
+		res.Err = fmt.Errorf("backup %s/%s (want success+uploaded)", bs, offsite)
 		return res, res.Err
 	}
 	// ExpectedSourceIdentity: empty or mismatch both fail-closed.
@@ -302,20 +307,20 @@ func (sm *ReleaseStateMachine) steadyStop(res *ReleaseResult, cause error) {
 	for _, svc := range res.StartedSet {
 		if err := sm.Entry.Stop([]string{svc}); err != nil {
 			sm.Transcript.Add("STEADY-STOP stop %s FAIL: %v（FAIL-PLUS 升级）", svc, err)
-			errs = append(errs, fmt.Errorf("steady-stop %s: %v", svc, err))
+			errs = append(errs, fmt.Errorf("steady-stop %s: %w", svc, err))
 			continue
 		}
 		st, err := sm.Entry.PS()
 		if err != nil || st[svc] != "stopped" {
 			sm.Transcript.Add("STEADY-STOP confirm %s FAIL (state=%v err=%v)", svc, st[svc], err)
-			errs = append(errs, fmt.Errorf("steady-stop %s not confirmed stopped (state=%v err=%v)", svc, st[svc], err))
+			errs = append(errs, fmt.Errorf("steady-stop %s not confirmed stopped (state=%v err=%w)", svc, st[svc], err))
 			continue
 		}
 		sm.Transcript.Add("STEADY-STOP %s confirmed stopped", svc)
 	}
 	sm.Transcript.Add("STEADY-STOP hold restored/kept（不裸清 hold）")
 	if len(errs) > 0 {
-		res.Err = fmt.Errorf("%v; %w", cause, errors.Join(errs...))
+		res.Err = fmt.Errorf("%w; %w", cause, errors.Join(errs...))
 		return
 	}
 	res.Err = cause

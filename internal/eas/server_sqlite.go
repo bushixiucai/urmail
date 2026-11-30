@@ -20,23 +20,23 @@ var ErrFeatureUnavailable = errors.New("eas: contacts/calendar sync unavailable 
 // NewServerSQLite assembles the slice-runtime EAS transport over the SQLite
 // storage mirror (M1) with the same mail-source wiring the webmail uses.
 func NewServerSQLite(store SyncStorage, mail MailSourceFactory, emailFolders EmailFolderLister, submitter webmail.Submitter, dialer webmail.Dialer, vault webmail.CredentialVault, maySend func(context.Context, int64, int64) (bool, error), senderAllowed func(context.Context, int64, string, string) (bool, error)) *Server {
-	allowed := func(ctx context.Context, sess Session) (map[string]bool, error) {
-		if emailFolders == nil {
-			return nil, nil
+	var allowed func(ctx context.Context, sess Session) (map[string]bool, error)
+	if emailFolders != nil {
+		allowed = func(ctx context.Context, sess Session) (map[string]bool, error) {
+			tokenHash, _ := ctx.Value(tokenHashKey{}).(string)
+			if tokenHash == "" {
+				tokenHash = sess.TokenHash
+			}
+			folders, err := emailFolders(ctx, sess, tokenHash)
+			if err != nil {
+				return nil, err
+			}
+			ids := make(map[string]bool, len(folders))
+			for _, f := range folders {
+				ids[f.ID] = true
+			}
+			return ids, nil
 		}
-		tokenHash, _ := ctx.Value(tokenHashKey{}).(string)
-		if tokenHash == "" {
-			tokenHash = sess.TokenHash
-		}
-		folders, err := emailFolders(ctx, sess, tokenHash)
-		if err != nil {
-			return nil, err
-		}
-		ids := make(map[string]bool, len(folders))
-		for _, f := range folders {
-			ids[f.ID] = true
-		}
-		return ids, nil
 	}
 	return &Server{
 		Store:          store,

@@ -116,8 +116,7 @@ func ScanComposeConfigForWriters(data []byte, writers []string) (ComposeScanResu
 				key = strings.TrimSpace(body[:i])
 				value = strings.TrimSpace(body[i+1:])
 			}
-			switch key {
-			case "restart":
+			if key == "restart" {
 				if currentService == "" {
 					return res, fmt.Errorf("config scan line %d: restart outside a service block (fail-closed)", lineNo)
 				}

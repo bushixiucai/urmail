@@ -44,16 +44,8 @@ func newAdmissionFixture(t *testing.T, maxInFlight int, upstreamTimeout time.Dur
 	return f
 }
 
-func (f *admissionFixture) call() *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", "http://c/metrics", nil)
-	req.RemoteAddr = "127.0.0.1:9"
-	rec := httptest.NewRecorder()
-	go f.h.ServeHTTP(rec, req)
-	return rec
-}
-
 func (f *admissionFixture) callSync() *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", "http://c/metrics", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "http://c/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:9"
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
@@ -84,7 +76,7 @@ func TestAdmissionLimitK(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest("GET", "http://c/metrics", nil)
+			req := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 			req.RemoteAddr = "127.0.0.1:9"
 			rec := httptest.NewRecorder()
 			f.h.ServeHTTP(rec, req)
@@ -185,7 +177,7 @@ func TestRefusalMatrixRegression(t *testing.T) {
 		// response is 5 bytes, so no over-limit is reachable here.
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(tc.method, "http://c/metrics", strings.NewReader(tc.body))
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, "http://c/metrics", strings.NewReader(tc.body))
 		req.RemoteAddr = tc.remote
 		rec := httptest.NewRecorder()
 		f.h.ServeHTTP(rec, req)
@@ -212,7 +204,7 @@ func TestSourceCheckBeforeAdmission(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest("GET", "http://c/metrics", nil)
+			req := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 			req.RemoteAddr = "127.0.0.1:9"
 			rec := httptest.NewRecorder()
 			f.h.ServeHTTP(rec, req)
@@ -231,7 +223,7 @@ func TestSourceCheckBeforeAdmission(t *testing.T) {
 	}
 	// Non-allowlisted source at capacity: source-rule 403, NOT 503.
 	_ = f.callSync() // over-limit legal: 503 (asserted separately below via badRec matrix)
-	badReq := httptest.NewRequest("GET", "http://c/metrics", nil)
+	badReq := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 	badReq.RemoteAddr = "10.9.9.9:1"
 	badRec := httptest.NewRecorder()
 	f.h.ServeHTTP(badRec, badReq)
@@ -239,7 +231,7 @@ func TestSourceCheckBeforeAdmission(t *testing.T) {
 		t.Fatalf("non-allowlisted source at capacity must be 403 (source check precedes admission), got %d", badRec.Code)
 	}
 	// Malformed source at capacity: same 403 rule.
-	mal := httptest.NewRequest("GET", "http://c/metrics", nil)
+	mal := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 	mal.RemoteAddr = "no-port"
 	malRec := httptest.NewRecorder()
 	f.h.ServeHTTP(malRec, mal)

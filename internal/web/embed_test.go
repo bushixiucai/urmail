@@ -370,9 +370,9 @@ func TestU182DistSweep(t *testing.T) {
 		} else {
 			unmatched++
 		}
-		report.WriteString(fmt.Sprintf("%s\tmatched=%v\n", e.Name(), verdict))
+		fmt.Fprintf(&report, "%s\tmatched=%v\n", e.Name(), verdict)
 	}
-	report.WriteString(fmt.Sprintf("SWEEP: total=%d matched=%d unmatched=%d\n", matched+unmatched, matched, unmatched))
+	fmt.Fprintf(&report, "SWEEP: total=%d matched=%d unmatched=%d\n", matched+unmatched, matched, unmatched)
 	t.Logf("%s", report.String())
 	if out != "" {
 		if err := os.WriteFile(out, []byte(report.String()), 0o644); err != nil {

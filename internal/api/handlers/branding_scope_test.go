@@ -81,7 +81,7 @@ func TestBrandingPublicRouteBindsPlatformScope(t *testing.T) {
 	// valid configured host: 200 + real row + no-store + public projection,
 	// with all three platform-scoped reads passing isolation enforcement.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/branding", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/branding", nil)
 	req.Host = "branded.example"
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -96,7 +96,7 @@ func TestBrandingPublicRouteBindsPlatformScope(t *testing.T) {
 
 	// unknown host: contract fallback (hardcoded default, zero configured leak).
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/branding", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/branding", nil)
 	req.Host = "unknown.example"
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "urMail.cn") || strings.Contains(w.Body.String(), "Hosted Brand") {
@@ -110,7 +110,7 @@ func TestBrandingPublicRouteRealDBFaultStillFailsClosed(t *testing.T) {
 	r := gin.New()
 	r.GET("/branding", NewBrandingHandler(scopeAssertFixture{failWith: dbFault}).Public)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/branding", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/branding", nil)
 	req.Host = "branded.example"
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DB_ERROR") {

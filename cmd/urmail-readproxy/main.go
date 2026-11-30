@@ -35,10 +35,15 @@ func main() {
 		fmt.Fprintf(os.Stderr, "urmail-readproxy: invalid configuration: %v\n", err)
 		os.Exit(9)
 	}
+	os.Exit(runReadProxy(cfg))
+}
+
+func runReadProxy(cfg readproxy.Config) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := readproxy.Run(ctx, cfg, nil); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "urmail-readproxy: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

@@ -232,7 +232,11 @@ func TestSlice3GateMatrix(t *testing.T) {
 // max-age=3600; a matching If-None-Match answers 304 with zero body.
 func TestI18nCatalogCacheContract(t *testing.T) {
 	_, server := newSlice1Server(t)
-	first, err := http.Get(server.URL + "/api/v1/i18n/zh-CN")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/i18n/zh-CN", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +251,7 @@ func TestI18nCatalogCacheContract(t *testing.T) {
 	if cc := first.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age=3600") {
 		t.Fatalf("i18n Cache-Control = %q, want max-age=3600 (operations contract)", cc)
 	}
-	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/i18n/zh-CN", nil)
+	req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/i18n/zh-CN", nil)
 	req.Header.Set("If-None-Match", etag)
 	second, err := http.DefaultClient.Do(req)
 	if err != nil {

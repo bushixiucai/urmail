@@ -18,7 +18,7 @@ import (
 
 func localListener(t *testing.T) (net.Listener, string) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestIMAPProbeEmptyPasswordFailsClosed(t *testing.T) {
 
 func TestHealthzProbe(t *testing.T) {
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("alive"))
 	}))
 	defer ok.Close()
@@ -221,7 +221,7 @@ func TestHealthzProbe(t *testing.T) {
 		t.Fatalf("healthz ok err=%v out=%q", err, out)
 	}
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(503)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer bad.Close()
 	if _, err := NewHealthzProbe(bad.URL, nil)(); err == nil || !strings.Contains(err.Error(), "503") {

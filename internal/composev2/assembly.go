@@ -1,3 +1,6 @@
+// Package composev2 implements the offline Compose v2 control library:
+// config scan, lock credential, issuance, heartbeat/watchdog, release state
+// machine and the three probe seams.
 package composev2
 
 // Unified test-reachable wiring entry (PM r2 corrective item: trace watcher,

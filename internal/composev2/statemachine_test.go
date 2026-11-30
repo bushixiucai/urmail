@@ -104,8 +104,8 @@ func TestSMWrongGeneration(t *testing.T) {
 	mj, sig, _ := SignReceipt(priv, r)
 	inputs := ReleaseInputs{ReceiptJSON: mj, SigHex: sig, PubKey: pub, Generation: 8, Candidate: "cand-a",
 		ManifestOnDisk: manifest, ManifestExist: true,
-		Registry: NewConsumptionRegistry(filepath.Join(t.TempDir(), "consumption.json")),
-		OpLockFingerprint: "diag-lock-fp",}
+		Registry:          NewConsumptionRegistry(filepath.Join(t.TempDir(), "consumption.json")),
+		OpLockFingerprint: "diag-lock-fp"}
 	sm.LookupBackup = func(ctx context.Context, id int64) (string, string, error) { return "success", "uploaded", nil }
 	_, err := sm.Run(pub, inputs)
 	if err == nil || !strings.Contains(err.Error(), "generation") {
@@ -123,8 +123,8 @@ func TestSMExpiredReceipt(t *testing.T) {
 	mj, sig, _ := SignReceipt(priv, r)
 	inputs := ReleaseInputs{ReceiptJSON: mj, SigHex: sig, PubKey: pub, Generation: 7, Candidate: "cand-a",
 		ManifestOnDisk: manifest, ManifestExist: true,
-		Registry: NewConsumptionRegistry(filepath.Join(t.TempDir(), "consumption.json")),
-		OpLockFingerprint: "diag-lock-fp",}
+		Registry:          NewConsumptionRegistry(filepath.Join(t.TempDir(), "consumption.json")),
+		OpLockFingerprint: "diag-lock-fp"}
 	sm.LookupBackup = func(ctx context.Context, id int64) (string, string, error) { return "success", "uploaded", nil }
 	_, err := sm.Run(pub, inputs)
 	if err == nil || !strings.Contains(err.Error(), "freshness") {
@@ -199,8 +199,6 @@ func TestSMProbeFailSteadyStop(t *testing.T) {
 		t.Fatal("probe digests missing from result")
 	}
 }
-
-func errString2(s string) error { return &testProbeErr{s} }
 
 type testProbeErr struct{ s string }
 

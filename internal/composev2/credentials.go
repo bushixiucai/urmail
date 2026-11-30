@@ -45,11 +45,11 @@ const (
 // must NEVER grant write authorization — being held by someone else proves
 // nothing about THIS caller.
 func LockHeldObservation(lockPath string) bool {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return false // cannot even open: report unheld (no observation)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return true // EWOULDBLOCK: held by someone (observation only)
 	}
@@ -92,13 +92,13 @@ func (w *lockWitness) release() error {
 //     caller does not hold it and must not take over);
 //   - cannot open → error (fail-closed).
 func AcquireOpLock(lockPath string) (hasOpLock func() bool, release func() error, err error) {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: open %s: %v", ErrNoOpLock, lockPath, err)
+		return nil, nil, fmt.Errorf("%w: open %s: %w", ErrNoOpLock, lockPath, err)
 	}
 	if ferr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); ferr != nil {
-		f.Close()
-		return nil, nil, fmt.Errorf("%w: operation lock held by another holder (%v)", ErrNoOpLock, ferr)
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%w: operation lock held by another holder (%w)", ErrNoOpLock, ferr)
 	}
 	w := &lockWitness{f: f}
 	return w.held, w.release, nil
@@ -117,6 +117,7 @@ func BindOpLockWitness(file *os.File) func() bool {
 
 // ---- hold sidecar evidence ----
 
+// HoldState is the durable evidence that an upgrade hold is actively held.
 type HoldState struct {
 	HoldActive        bool      `json:"hold_active"`
 	ExpiresAt         time.Time `json:"expires_at"`
@@ -168,6 +169,7 @@ func (s *SidecarHoldSource) Active() bool {
 
 // ---- per-round TEMP-START authorization evidence ----
 
+// TempStartState is one bounded TEMP-START round's persisted state.
 type TempStartState struct {
 	Generation uint64   `json:"generation"`
 	Approved   []string `json:"approved"`
@@ -304,17 +306,17 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("atomic write %s: %w", filepath.Base(path), err)
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {

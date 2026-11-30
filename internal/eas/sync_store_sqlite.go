@@ -128,7 +128,7 @@ func (s *sqliteStore) loadItems(ctx context.Context, sess Session, deviceID, fol
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]itemRow{}
 	for rows.Next() {
 		var r itemRow
@@ -299,7 +299,7 @@ func (s *sqliteStore) loadFolderSnapshot(ctx context.Context, sess Session, devi
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Folder
 	for rows.Next() {
 		var f Folder

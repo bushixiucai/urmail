@@ -22,6 +22,7 @@ import (
 // than DefaultStallThreshold so a live watcher never appears stalled.
 const DefaultWatcherInterval = DefaultHeartbeatInterval
 
+// ErrWatcherAlreadyRunning is returned when the watcher lock is already held.
 var ErrWatcherAlreadyRunning = errors.New("composev2 watcher: another watcher holds the single-instance lock")
 
 // Watcher is the hold-watch loop over a ControlEntry and sidecar directory.
@@ -91,18 +92,18 @@ func (w *Watcher) RunOnce() (HoldWatchPassResult, error) {
 
 // Run is the single-instance loop: exclusive flock on the sidecar watch lock
 // (second instance → ErrWatcherAlreadyRunning), then rounds until ctx is
-// cancelled or a round errors (fail-stop).
+// canceled or a round errors (fail-stop).
 func (w *Watcher) Run(ctx context.Context) error {
 	lockPath := filepath.Join(w.SidecarDir, WatcherLockFileName)
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("watcher lock open: %w", err)
 	}
-	defer lockFile.Close()
+	defer func() { _ = lockFile.Close() }()
 	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return ErrWatcherAlreadyRunning
 	}
-	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
 
 	if err := atomicWriteFile(filepath.Join(w.SidecarDir, WatcherStateFileName), encodeWatcherState(watcherStateFile{
 		PID:               os.Getpid(),

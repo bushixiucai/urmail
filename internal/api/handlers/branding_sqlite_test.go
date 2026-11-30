@@ -101,7 +101,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	for _, stmt := range []string{
 		`INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',1,'theme','{"primary":"#00f"}')`,
 	} {
-		if _, err := db.DB.Exec(stmt); err != nil {
+		if _, err := db.DB.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -114,7 +114,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	// (harness fix: httptest.NewRequest ignores a Host *header*; the
 	// Request.Host field is what net/http and gin c.Request.Host see.)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	req.Host = "acme.example.test"
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Acme Corp") {
@@ -129,7 +129,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	// internal/api/branding_sqlite_read_test.go (hardcoded fallback only when
 	// NO row matches; a configured default row must win and stay distinguishable).
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	req.Host = "unknown.example.test"
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Default Brand") || strings.Contains(w.Body.String(), "urMail.cn") {
@@ -143,7 +143,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	r2 := gin.New()
 	r2.GET("/api/v1/branding", (&BrandingHandler{}).Public)
 	w2 := httptest.NewRecorder()
-	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil)
+	req3 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	r2.ServeHTTP(w2, req3)
 	if w2.Code != http.StatusOK || !strings.Contains(w2.Body.String(), "urMail.cn") {
 		t.Fatalf("dual-nil fallback = %d %s, want hardcoded default brand", w2.Code, w2.Body.String())
@@ -167,7 +167,7 @@ func TestBrandingPublicRouteETagContract(t *testing.T) {
 	r := gin.New()
 	r.GET("/api/v1/branding", (&BrandingHandler{PublicReads: db}).Public)
 	first := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	req2.Host = "acme.example.test"
 	r.ServeHTTP(first, req2)
 	etag := first.Header().Get("ETag")

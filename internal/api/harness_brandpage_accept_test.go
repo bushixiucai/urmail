@@ -10,7 +10,7 @@ package api_test
 //   A5 post-login platform admin (real login chain) + theme override visible
 //   A6 second login keeps role (no downgrade)
 // Boundary: harness-level engine (api.New) — not the full urmaild process
-// (no SMTP/IMAP/dovecot faces); labelled in the run report.
+// (no SMTP/IMAP/dovecot faces); labeled in the run report.
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func newBrandPageServer(t *testing.T) *httptest.Server {
 			"('mail.brand174.test',41,'active')",
 		"INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',40,'accent','#0af'),('brand',40,'login_banner','B174'),('brand',41,'accent','#f70')",
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -72,7 +72,7 @@ func newBrandPageServer(t *testing.T) *httptest.Server {
 		 VALUES(200,'admin@brand174.test','%s','Admin174','en','UTC','active',0,1,%d)`, hash, nowUs),
 		`INSERT INTO platform_admins(user_id) VALUES(200)`,
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("admin seed: %v err=%v", stmt, err)
 		}
 	}
@@ -99,10 +99,10 @@ func newBrandPageServer(t *testing.T) *httptest.Server {
 			var dver any
 			var dstatus string
 			var dtid int64
-			_ = db.QueryRow(`SELECT provisioning_state, verified_at, status, tenant_id FROM domains WHERE id=45`).Scan(&dstate, &dver, &dstatus, &dtid)
+			_ = db.QueryRowContext(t.Context(), `SELECT provisioning_state, verified_at, status, tenant_id FROM domains WHERE id=45`).Scan(&dstate, &dver, &dstatus, &dtid)
 			t.Logf("PRE-MAILBOX probe: dstate=%q dver=%v dstatus=%q dtid=%d", dstate, dver, dstatus, dtid)
 		}
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("mailbox seed[%d] err=%v stmt=%s", i, err, stmt)
 		}
 	}
@@ -126,7 +126,7 @@ func newBrandPageServer(t *testing.T) *httptest.Server {
 
 func brandGet(t *testing.T, srv *httptest.Server, host string) (int, string, http.Header) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/branding", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/branding", nil)
 	req.Host = host
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestBrand174PageAcceptance(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &payload); err != nil {
 			t.Fatalf("%s decode: %v body=%s", tc.host, err, body)
 		}
-		if code != 200 || payload.Source != "host" || payload.Brand.Slug != tc.wantSlug || payload.Brand.Name != tc.wantName {
+		if code != http.StatusOK || payload.Source != "host" || payload.Brand.Slug != tc.wantSlug || payload.Brand.Name != tc.wantName {
 			t.Fatalf("%s brand hit = %d %s", tc.host, code, body)
 		}
 		if cc := hdr.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
@@ -182,7 +182,7 @@ func TestBrand174PageAcceptance(t *testing.T) {
 		Source string `json:"source"`
 	}
 	_ = json.Unmarshal([]byte(body), &payload)
-	if code != 200 || payload.Source != "default" || payload.Brand.Slug != "default" || payload.Brand.Name != "Default174 Brand" {
+	if code != http.StatusOK || payload.Source != "default" || payload.Brand.Slug != "default" || payload.Brand.Name != "Default174 Brand" {
 		t.Fatalf("default fallback = %d %s", code, body)
 	}
 	if strings.Contains(body, "urMail.cn") {
@@ -193,14 +193,18 @@ func TestBrand174PageAcceptance(t *testing.T) {
 	// engine gates SPA entry routes with 503 (expected engine state), but
 	// /assets/* is engine-level ungated — assert a real hashed asset served
 	// byte-identical to the dist build, and record the entry-route gating as
-	// the labelled boundary.
-	resp, err := http.Get(srv.URL + "/webmail")
+	// the labeled boundary.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/webmail", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	index, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(index), "/assets/") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(index), "/assets/") {
 		t.Fatalf("webmail index = %d (%dB)", resp.StatusCode, len(index))
 	}
 	diskIndex, err := os.ReadFile(filepath.Join("..", "..", "web", "dist", "index.html"))
@@ -222,13 +226,17 @@ func TestBrand174PageAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dist asset: %v", err)
 	}
-	aresp, err := http.Get(srv.URL + "/assets/" + asset)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/assets/"+asset, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aresp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	abody, _ := io.ReadAll(aresp.Body)
 	aresp.Body.Close()
-	if aresp.StatusCode != 200 || string(abody) != string(disk) {
+	if aresp.StatusCode != http.StatusOK || string(abody) != string(disk) {
 		t.Fatalf("asset %s = %d bytes=%d, want 200 byte-identical to dist", asset, aresp.StatusCode, len(abody))
 	}
 	t.Logf("A4 page originals: webmail index %dB byte-identical to dist; asset %s served %dB byte-identical", len(index), asset, len(abody))
@@ -237,7 +245,7 @@ func TestBrand174PageAcceptance(t *testing.T) {
 	// then the branding face from an authenticated session + second login.
 	// (account seeded below via the same slice fixtures as the b7 suite)
 	code, body = postLogin(t, srv, srv.URL, "admin@brand174.test")
-	if code != 200 {
+	if code != http.StatusOK {
 		t.Fatalf("login = %d %s", code, body)
 	}
 	var lr struct {
@@ -250,11 +258,11 @@ func TestBrand174PageAcceptance(t *testing.T) {
 		t.Fatalf("login payload: %s", body)
 	}
 	code, body, _ = brandGet(t, srv, "console.brand174.test")
-	if code != 200 || !strings.Contains(body, "Brand174 Console") {
+	if code != http.StatusOK || !strings.Contains(body, "Brand174 Console") {
 		t.Fatalf("post-login branding = %d %s", code, body)
 	}
 	code, body = postLogin(t, srv, srv.URL, "admin@brand174.test")
-	if code != 200 || !strings.Contains(body, `"token"`) {
+	if code != http.StatusOK || !strings.Contains(body, `"token"`) {
 		t.Fatalf("second login = %d %s", code, body)
 	}
 	t.Logf("A5/A6 login chain: admin login 200 twice, is_admin=true, branding stable")
@@ -266,7 +274,7 @@ func TestBrand174PageAcceptance(t *testing.T) {
 		t.Skip("URMAIL_E2E_SHOT_DIR not set; browser render round skipped")
 	}
 	webDir, _ := filepath.Abs(filepath.Join("..", "..", "web"))
-	pw := exec.Command(webDir+"/node_modules/.bin/playwright", "test",
+	pw := exec.CommandContext(t.Context(), webDir+"/node_modules/.bin/playwright", "test",
 		"e2e/brand174-render.spec.ts", "--workers=1", "--reporter=list")
 	pw.Dir = webDir
 	pw.Env = append(os.Environ(),
@@ -295,7 +303,7 @@ func tailBytes(b []byte, n int) string {
 
 func postLogin(t *testing.T, srv *httptest.Server, host, _ string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/auth/login",
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/auth/login",
 		strings.NewReader(`{"email":"admin@brand174.test","password":"b174-synthetic-password"}`))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")

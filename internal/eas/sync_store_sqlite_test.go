@@ -9,6 +9,7 @@ package eas
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -45,7 +46,7 @@ func easTestStore(t *testing.T) (*sqliteStore, Session, Session) {
 		`INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES(2,2,'beta','beta@eas-syn2.example.test','h','active')`,
 	}
 	for _, stmt := range seed {
-		if _, err := h.Exec(stmt); err != nil {
+		if _, err := h.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -59,7 +60,7 @@ func TestSQLiteSyncStoreGenerationCASAndGuard(t *testing.T) {
 	st, s, other := easTestStore(t)
 	dev, folder := "devA", "f1"
 
-	if _, err := st.loadCollectionState(ctx, s, dev, folder); err != ErrNotFound {
+	if _, err := st.loadCollectionState(ctx, s, dev, folder); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty load = %v, want ErrNotFound", err)
 	}
 	// initial snapshot (epoch 1, seq 0)
@@ -94,7 +95,7 @@ func TestSQLiteSyncStoreGenerationCASAndGuard(t *testing.T) {
 		t.Fatalf("guarded save (own guard): %v", err)
 	}
 	if err := st.saveCollectionStateGuarded(ctx, s, dev, folder, collectionState{Epoch: 5, ChangeSeq: 9, UIDValidity: 1},
-		collectionState{Epoch: 1, ChangeSeq: 0}); err != ErrGenerationSuperseded {
+		collectionState{Epoch: 1, ChangeSeq: 0}); !errors.Is(err, ErrGenerationSuperseded) {
 		t.Fatalf("stale guard must be ErrGenerationSuperseded, got %v", err)
 	}
 	got, _ = st.loadCollectionState(ctx, s, dev, folder)
@@ -103,7 +104,7 @@ func TestSQLiteSyncStoreGenerationCASAndGuard(t *testing.T) {
 	}
 
 	// four-tuple isolation: another tenant's mailbox cannot see the state
-	if _, err := st.loadCollectionState(ctx, other, dev, folder); err != ErrNotFound {
+	if _, err := st.loadCollectionState(ctx, other, dev, folder); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant load = %v, want ErrNotFound", err)
 	}
 }
@@ -153,7 +154,7 @@ func TestSQLiteSyncStoreDevicesAndFolders(t *testing.T) {
 	st, s, other := easTestStore(t)
 	dev := "devA"
 
-	if _, err := st.getDevice(ctx, s, dev); err != ErrNotFound {
+	if _, err := st.getDevice(ctx, s, dev); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty device = %v, want ErrNotFound", err)
 	}
 	if err := st.upsertDevice(ctx, s, Device{DeviceID: dev, ProtocolVersion: "16.1", UserAgent: "synthetic"}); err != nil {
@@ -173,7 +174,7 @@ func TestSQLiteSyncStoreDevicesAndFolders(t *testing.T) {
 	if d.PolicyKey != 42 || !d.Provisioned {
 		t.Fatalf("policy = %+v", d)
 	}
-	if _, err := st.getDevice(ctx, other, dev); err != ErrNotFound {
+	if _, err := st.getDevice(ctx, other, dev); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant device = %v, want ErrNotFound", err)
 	}
 
@@ -189,7 +190,7 @@ func TestSQLiteSyncStoreDevicesAndFolders(t *testing.T) {
 	if err != nil || hb != 300 || fj != `["f1","f2"]` {
 		t.Fatalf("ping after set = %v/%v/%v", hb, fj, err)
 	}
-	if _, _, err := st.getPingConfig(ctx, other, dev); err != ErrNotFound {
+	if _, _, err := st.getPingConfig(ctx, other, dev); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant ping = %v, want ErrNotFound", err)
 	}
 

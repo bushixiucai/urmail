@@ -18,8 +18,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
-	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/sqlitedb"
 	storepkg "github.com/bushixiucai/urmail/internal/store"
@@ -50,7 +50,12 @@ func newLegacyChainServer(t *testing.T) (*sql.DB, *httptest.Server) {
 
 func loginPanel(t *testing.T, srv *httptest.Server, email, password string) (int, map[string]any) {
 	t.Helper()
-	resp, err := http.Post(srv.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+	if err != nil {
+		t.Fatalf("login %s: %v", email, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("login %s: %v", email, err)
 	}

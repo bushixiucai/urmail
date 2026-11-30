@@ -43,7 +43,7 @@ func TestStartReceiveAuthCaptureEnabled(t *testing.T) {
 	var err error
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		conn, err = net.DialTimeout("tcp", "127.0.0.1:11399", 200*time.Millisecond)
+		conn, err = (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(t.Context(), "tcp", "127.0.0.1:11399")
 		if err == nil {
 			break
 		}
@@ -55,7 +55,7 @@ func TestStartReceiveAuthCaptureEnabled(t *testing.T) {
 	conn.Close()
 	cancel()
 	time.Sleep(100 * time.Millisecond)
-	if conn2, err := net.DialTimeout("tcp", "127.0.0.1:11399", 300*time.Millisecond); err == nil {
+	if conn2, err := (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(t.Context(), "tcp", "127.0.0.1:11399"); err == nil {
 		conn2.Close()
 		t.Fatal("listener must stop after ctx cancel")
 	}
@@ -81,7 +81,7 @@ func TestStartReceiveAuthCapturePortCollision(t *testing.T) {
 	logger := zap.NewNop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	owner, err := net.Listen("tcp", "127.0.0.1:11398")
+	owner, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:11398")
 	if err != nil {
 		t.Fatalf("owner bind: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestStartReceiveAuthCapturePortCollision(t *testing.T) {
 	if startReceiveAuthCapture(ctx, "127.0.0.1:11398", fakeSecrets{}, logger) {
 		t.Fatal("colliding capture milter must not report enabled")
 	}
-	conn, derr := net.DialTimeout("tcp", "127.0.0.1:11398", time.Second)
+	conn, derr := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", "127.0.0.1:11398")
 	if derr != nil {
 		t.Fatalf("original owner must keep serving: %v", derr)
 	}

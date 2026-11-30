@@ -28,7 +28,7 @@ func newLedgerWithGoodRow(t *testing.T, id int64) *sql.DB {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(`CREATE TABLE backup_runs (id INTEGER PRIMARY KEY, run_uid TEXT, state TEXT, offsite_state TEXT);
+	if _, err := db.ExecContext(t.Context(), `CREATE TABLE backup_runs (id INTEGER PRIMARY KEY, run_uid TEXT, state TEXT, offsite_state TEXT);
 INSERT INTO backup_runs (id, run_uid, state, offsite_state) VALUES ($1, 'run-good', 'success', 'uploaded');`, id); err != nil {
 		t.Fatalf("fixture ledger: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestAssembleReleaseWiringEndToEnd(t *testing.T) {
 	imap := &imapFixture{greeting: "* OK ready", selectOK: true}
 	imapAddr := imap.serve(t)
 	hz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("alive"))
 	}))
 	defer hz.Close()

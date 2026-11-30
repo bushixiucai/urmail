@@ -62,6 +62,7 @@ type Config struct {
 	MaxAcceptedConns int
 }
 
+// DefaultMaxAcceptedConns bounds simultaneous accepted upstream conns.
 const DefaultMaxAcceptedConns = 64
 
 const (
@@ -206,7 +207,7 @@ func Handler(cfg Config) (http.Handler, error) {
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)
 			return
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)
 			return

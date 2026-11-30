@@ -26,7 +26,7 @@ func validateNodeConfig(node NodeConfig) error {
 	// whole render, never silently degrade to a slot-less or wildcard chain.
 	if node.ReceiveAuthMilterAddr != "" {
 		if err := mailauth.ValidateLoopbackMilterAddr(node.ReceiveAuthMilterAddr); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+			return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 		}
 	}
 	if !validation.IsValidHostname(node.Hostname) {

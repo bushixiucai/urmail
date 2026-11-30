@@ -23,7 +23,7 @@ type HoldWatchPassResult struct {
 // and (for writer stops) the whitelisted control path; stayOnline lists the
 // approved non-write services that must stay online (e.g. PG/probe deps);
 // tempApproved lists the current bounded TEMP-START round's approved starts.
-func HoldReconcile(e *ControlEntry, runner Runner, project string, writers []string, stayOnline []string, tempApproved []string) (HoldWatchPassResult, error) {
+func HoldReconcile(e *ControlEntry, _ Runner, _ string, writers []string, stayOnline []string, tempApproved []string) (HoldWatchPassResult, error) {
 	var res HoldWatchPassResult
 	st, err := e.PS()
 	if err != nil {
