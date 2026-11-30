@@ -139,6 +139,12 @@ func TestSpoolRefusesUnsafeOrUnavailableStorage(t *testing.T) {
 	if err := os.Mkdir(unsafe, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The test fixture must see the intended 0755 mode even under a private
+	// process umask (0077); without this explicit chmod the "unsafe" root is
+	// indistinguishable from the accepted 0700 case.
+	if err := os.Chmod(unsafe, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Spool(unsafe, domainMail.ArchiveRecipient{TenantID: 1, MailboxID: 1, Address: "a@example.test"}, bytes.NewBufferString("body")); err == nil {
 		t.Fatal("publicly readable archive spool accepted")
 	}
