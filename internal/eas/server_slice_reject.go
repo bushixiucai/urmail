@@ -47,6 +47,7 @@ func (s *Server) handleCommandLevelRefused(c *gin.Context, cmd string) {
 // Status semantics — contract §0 shape split). Zero side effects.
 func (s *Server) handleItemOperationsRefused(c *gin.Context, req *Node) {
 	resp := Element(pageItemOperations, tokItemOperations)
+	emitted := false
 	if req != nil {
 		for _, child := range req.Children {
 			if child.Page != pageItemOperations {
@@ -55,7 +56,14 @@ func (s *Server) handleItemOperationsRefused(c *gin.Context, req *Node) {
 			resp.Add(Element(pageItemOperations, tokIOResponse,
 				Element(pageItemOperations, child.Token),
 				Text(pageItemOperations, tokIOStatus, "4")))
+			emitted = true
 		}
+	}
+	if !emitted {
+		// Undecodable or empty container: still answer one per-item Status 4
+		// so a client never mistakes the refusal for success.
+		resp.Add(Element(pageItemOperations, tokIOResponse,
+			Text(pageItemOperations, tokIOStatus, "4")))
 	}
 	c.Data(http.StatusOK, ContentTypeWBXML, Encode(resp))
 }

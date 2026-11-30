@@ -101,7 +101,7 @@ func (s *PGSyncStorage) CommitPhase3(ctx context.Context, sess Session, deviceID
 	if err = saveCollectionStateTx(ctx, tx, sess, deviceID, folderID, st, guard); err != nil {
 		return err
 	}
-	if len(items) > 0 {
+	if items != nil {
 		if err = replaceItemsTx(ctx, tx, sess, deviceID, folderID, items); err != nil {
 			return err
 		}

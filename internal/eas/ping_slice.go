@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -71,13 +72,22 @@ func (s *Server) handlePingSlice(ctx context.Context, sess Session, deviceID str
 		out.Add(Text(pagePing, tokPFolderType, strconv.Itoa(maxPingFolders)))
 		return out, nil
 	}
-	current, err := s.CurrentFolders(ctx, sess)
-	if err != nil {
-		return nil, err
-	}
+	// Slice: enumerate ONLY the EmailFolders half — CurrentFolders would
+	// reach the PG collab face (s.Pool nil → panic). Non-email registered
+	// folders answer status 7 like foreign folders.
 	allowed := map[string]string{}
-	for _, f := range current {
-		allowed[f.ID] = f.Class
+	if s.EmailFolders != nil {
+		tokenHash, _ := ctx.Value(tokenHashKey{}).(string)
+		if tokenHash == "" {
+			tokenHash = sess.TokenHash
+		}
+		email, ferr := s.EmailFolders(ctx, sess, tokenHash)
+		if ferr != nil {
+			return nil, ferr
+		}
+		for _, f := range email {
+			allowed[f.ID] = f.Class
+		}
 	}
 	seen := map[string]bool{}
 	for _, f := range folders {
@@ -104,7 +114,7 @@ func (s *Server) handlePingSlice(ctx context.Context, sess Session, deviceID str
 				if f.Class != "Email" {
 					continue
 				}
-				ok, cerr := s.pingCollectionChangedFingerprint(ctx, mail, f.ID)
+				ok, cerr := s.pingCollectionChangedFingerprint(ctx, sess, deviceID, mail, f.ID)
 				if cerr == nil && ok {
 					changed = true
 					break
@@ -130,12 +140,40 @@ func (s *Server) handlePingSlice(ctx context.Context, sess Session, deviceID str
 }
 
 // pingCollectionChangedFingerprint reports whether the folder's live window
-// differs from the stored per-device item snapshot (the fingerprint the
-// sync machine persists) — the slice analog of the PG change-log check.
-func (s *Server) pingCollectionChangedFingerprint(ctx context.Context, mail MailSource, folder string) (bool, error) {
+// differs from the stored per-device item snapshot: live fingerprints are
+// compared against the sync machine's persisted item set (internal
+// #email_* bookkeeping keys excluded — they are scan markers, not mail).
+func (s *Server) pingCollectionChangedFingerprint(ctx context.Context, sess Session, deviceID string, mail MailSource, collectionID string) (bool, error) {
+	folder := strings.TrimPrefix(collectionID, "e:")
 	msgs, _, err := mail.ListWindow(ctx, folder, 25)
 	if err != nil {
 		return false, err
 	}
-	return len(msgs) > 0, nil
+	live := map[string]string{}
+	for _, m := range msgs {
+		if m.UID == 0 {
+			continue
+		}
+		live[strconv.FormatUint(uint64(m.UID), 10)] = m.Fingerprint()
+	}
+	stored, err := s.st().LoadItems(ctx, sess, deviceID, collectionID)
+	if err != nil {
+		return false, err
+	}
+	storedMail := map[string]string{}
+	for id, r := range stored {
+		if strings.HasPrefix(id, "#") {
+			continue // internal scan marker (emailScanKey)
+		}
+		storedMail[id] = r.Fingerprint
+	}
+	if len(storedMail) != len(live) {
+		return true, nil
+	}
+	for id, fp := range live {
+		if storedMail[id] != fp {
+			return true, nil
+		}
+	}
+	return false, nil
 }
