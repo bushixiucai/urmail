@@ -6,8 +6,20 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MailboxLoginPage } from "./mailbox-login-page";
+
+// Probe route exposing the exact query the login hop landed with, so the
+// #174 O1 brand-carry tests can assert the merged target precisely.
+function InboxProbe() {
+  const loc = useLocation();
+  return <div data-testid="inbox-landing" data-search={loc.search} />;
+}
+
+function landingSearch(): string {
+  const el = document.querySelector('[data-testid="inbox-landing"]');
+  return el?.getAttribute("data-search") ?? "<landing not mounted>";
+}
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -205,5 +217,195 @@ describe("mailbox login", () => {
     await waitFor(() =>
       expect(screen.getByTestId("inbox-landing")).toBeTruthy(),
     );
+  });
+
+  // #174 O1: a brand link opened from the logged-out state must land the
+  // freshly signed-in user on the SAME brand (default path keeps ?brand=).
+  it("carries ?brand= into the default landing after sign-in (#174 O1)", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        token: "mbox-token-o1",
+        expires_at: "2099-01-01T00:00:00Z",
+        address: "user@example.test",
+      }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/webmail/login?brand=pixel174"]}>
+        <Routes>
+          <Route path="/webmail/login" element={<MailboxLoginPage />} />
+          <Route path="/webmail/inbox" element={<InboxProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("page.webmail.field_email"), {
+      target: { value: "user@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("page.webmail.field_password"), {
+      target: { value: "secret-pass" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.login_submit" }),
+    );
+
+    await waitFor(() => expect(landingSearch()).toBe("?brand=pixel174"));
+  });
+
+  // #174 O1 + REVIEW-FE-008 combined: a legal in-app ?next= keeps its own
+  // query parameters and gains the current brand; nothing else changes.
+  it("merges ?brand= into a legal ?next= target preserving its other params", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        token: "mbox-token-o1-next",
+        expires_at: "2099-01-01T00:00:00Z",
+        address: "user@example.test",
+      }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const target = "/webmail/inbox?folder=b64.SU5CT1g&x=1";
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/webmail/login?next=${encodeURIComponent(target)}&brand=pixel174`,
+        ]}
+      >
+        <Routes>
+          <Route path="/webmail/login" element={<MailboxLoginPage />} />
+          <Route path="/webmail/inbox" element={<InboxProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("page.webmail.field_email"), {
+      target: { value: "user@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("page.webmail.field_password"), {
+      target: { value: "secret-pass" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.login_submit" }),
+    );
+
+    await waitFor(() => {
+      const params = new URLSearchParams(landingSearch());
+      expect(params.get("folder")).toBe("b64.SU5CT1g");
+      expect(params.get("x")).toBe("1");
+      expect(params.get("brand")).toBe("pixel174");
+    });
+  });
+
+  // No brand in play → the landing must stay exactly the pre-O1 default.
+  it("keeps the brandless default landing when no brand is present", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        token: "mbox-token-o1-plain",
+        expires_at: "2099-01-01T00:00:00Z",
+        address: "user@example.test",
+      }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/webmail/login"]}>
+        <Routes>
+          <Route path="/webmail/login" element={<MailboxLoginPage />} />
+          <Route path="/webmail/inbox" element={<InboxProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("page.webmail.field_email"), {
+      target: { value: "user@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("page.webmail.field_password"), {
+      target: { value: "secret-pass" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.login_submit" }),
+    );
+
+    await waitFor(() => expect(landingSearch()).toBe(""));
+  });
+
+  // The open-redirect guard must keep holding while the brand still applies.
+  it("rejects an off-app ?next= yet still lands branded via the default path", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        token: "mbox-token-o1-guard",
+        expires_at: "2099-01-01T00:00:00Z",
+        address: "user@example.test",
+      }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/webmail/login?next=${encodeURIComponent("https://evil.example.test/steal")}&brand=pixel174`,
+        ]}
+      >
+        <Routes>
+          <Route path="/webmail/login" element={<MailboxLoginPage />} />
+          <Route path="/webmail/inbox" element={<InboxProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("page.webmail.field_email"), {
+      target: { value: "user@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("page.webmail.field_password"), {
+      target: { value: "secret-pass" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.login_submit" }),
+    );
+
+    await waitFor(() => expect(landingSearch()).toBe("?brand=pixel174"));
+  });
+
+  // The session-present <Navigate> hop honours the brand link too.
+  it("keeps ?brand= on the session-present redirect without any login call", async () => {
+    // The mounted page still fires its branding GET; answer it so the
+    // render settles — the assertion is that no mailbox session POST
+    // happens (no re-login) on this hop.
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ brand: null }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+    window.sessionStorage.setItem("urmail.mailbox-token", "pre-existing");
+    window.sessionStorage.setItem(
+      "urmail.mailbox-address",
+      "user@example.test",
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/webmail/login?brand=pixel174"]}>
+        <Routes>
+          <Route path="/webmail/login" element={<MailboxLoginPage />} />
+          <Route path="/webmail/inbox" element={<InboxProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(landingSearch()).toBe("?brand=pixel174"));
+    expect(
+      fetcher.mock.calls.some((c) =>
+        String(c[0]).includes("/api/v1/mailbox/session"),
+      ),
+    ).toBe(false);
   });
 });

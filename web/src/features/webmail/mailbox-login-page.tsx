@@ -41,12 +41,25 @@ export function MailboxLoginPage() {
   // returns the user to the exact webmail route they were on. Only in-app
   // webmail routes are accepted — never an off-origin or login-loop target.
   const nextParam = searchParams.get("next");
-  const next =
+  const baseNext =
     nextParam &&
     nextParam.startsWith("/webmail/") &&
     !nextParam.startsWith("/webmail/login")
       ? nextParam
       : "/webmail/inbox";
+  // O1 (#174) brand-link login closed loop: the success hop (and the
+  // session-present <Navigate> below) must keep the brand the user opened
+  // the link with — merge the current ?brand= into the in-app target while
+  // preserving any query parameters the target already carries. The path
+  // segment is untouched (same /webmail/ whitelist as REVIEW-FE-008), so
+  // this cannot create an off-origin or login-loop redirect; with no brand
+  // in play the landing stays exactly the pre-O1 default.
+  const brandParam = searchParams.get("brand");
+  const [basePath, baseQuery] = baseNext.split("?");
+  const mergedQuery = new URLSearchParams(baseQuery ?? "");
+  if (brandParam) mergedQuery.set("brand", brandParam);
+  const mergedSearch = mergedQuery.toString();
+  const next = mergedSearch ? `${basePath}?${mergedSearch}` : basePath;
 
   if (!loaded) {
     return (
