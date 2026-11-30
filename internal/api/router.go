@@ -183,6 +183,18 @@ func New(opts Options) *gin.Engine {
 	// SQLite slice-1 store implements BrandHostLookup directly, so branded
 	// requests are scoped (and stale hosts rejected) even with no PG pool.
 	sqliteMode := opts.SQLiteStore != nil
+	// #178: the public MTA-STS policy read is the only SQLite-mode route that
+	// needs a platform-scoped handle on the authoritative store. Derive one
+	// from SQLiteStore itself; no PostgreSQL pool is introduced and no other
+	// SQLite feature gate or protected route is widened. NewSQLitePool only
+	// fails on a nil handle or an invalid scope, both excluded here, but keep
+	// the nil result fail-closed at the route below.
+	var sqlitePlatformPool *db.Pool
+	if sqliteMode {
+		if pool, err := db.NewSQLitePool(opts.SQLiteStore, isolation.ScopePlatform); err == nil {
+			sqlitePlatformPool = pool
+		}
+	}
 	sqliteStore := handlers.SQLiteMailboxStore{DB: opts.SQLiteStore}
 	var brandHostBoundaryMiddleware gin.HandlerFunc
 	if sqliteMode {
@@ -291,11 +303,22 @@ func New(opts Options) *gin.Engine {
 	archiveEvidence := handlers.ArchiveEvidence{Q: platformQueries}
 	archiveContent := &handlers.ArchiveContentHandler{Store: appQueries, Root: opts.ArchiveRoot}
 	transportHandler := handlers.NewTransportSecurityHandler(opts.PlatformPool, opts.AppPool, opts.MyHostname, opts.Reconcile)
+	// Only the public policy read gets the SQLite platform-scoped handle. TLS
+	// intake, tenant writes and every other SQLite gate stay exactly as they
+	// were; the extra handler is never reused by those routes.
+	var sqlitePolicyHandler *handlers.TransportSecurityHandler
+	if sqlitePlatformPool != nil {
+		sqlitePolicyHandler = handlers.NewTransportSecurityHandler(sqlitePlatformPool, nil, opts.MyHostname, opts.Reconcile)
+	}
 	engine.GET("/.well-known/mta-sts.txt", func(c *gin.Context) {
 		if sqliteMode {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-				"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-			})
+			if sqlitePolicyHandler == nil {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+					"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
+				})
+				return
+			}
+			sqlitePolicyHandler.Policy(c)
 			return
 		}
 		transportHandler.Policy(c)
