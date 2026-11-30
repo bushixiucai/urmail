@@ -237,20 +237,7 @@ func (s *Server) HandleCommand(c *gin.Context) {
 			return
 		}
 	}
-	var req *Node
-	if cmd == CmdPing && len(body) == 0 {
-		req = Element(pagePing, tokPing)
-	} else {
-		var derr error
-		req, derr = Decode(body)
-		if derr != nil {
-			s.logWarn("bad wbxml", "cmd", cmd, "err", derr)
-			c.String(http.StatusBadRequest, "undecodable WBXML")
-			return
-		}
-	}
-	var derr error
-	req, derr = Decode(body)
+	req, derr := decodeEASCommand(cmd, body)
 	if derr != nil {
 		s.logWarn("bad wbxml", "cmd", cmd, "err", derr)
 		c.String(http.StatusBadRequest, "undecodable WBXML")
@@ -352,4 +339,14 @@ func (s *Server) logError(c *gin.Context, msg string, err error) {
 	if s.Logger != nil {
 		s.Logger.Error(msg, "err", err, "method", c.Request.Method, "path", c.FullPath(), "status", http.StatusInternalServerError)
 	}
+}
+
+// decodeEASCommand decodes the single body read for the command. An empty
+// Ping body is the protocol's "repeat the last Ping configuration" face and
+// is synthesized here; every other empty/invalid body stays a decode error.
+func decodeEASCommand(cmd string, body []byte) (*Node, error) {
+	if cmd == CmdPing && len(body) == 0 {
+		return Element(pagePing, tokPing), nil
+	}
+	return Decode(body)
 }

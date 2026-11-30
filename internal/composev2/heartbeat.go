@@ -32,6 +32,7 @@ type HeartbeatWriter struct {
 	mu   sync.Mutex
 }
 
+// NewHeartbeatWriter binds the heartbeat sidecar file.
 func NewHeartbeatWriter(sidecarDir string) *HeartbeatWriter {
 	return &HeartbeatWriter{path: filepath.Join(sidecarDir, heartbeatFileName)}
 }
@@ -45,13 +46,13 @@ func (h *HeartbeatWriter) Write() error {
 	if tmpErr != nil {
 		return tmpErr
 	}
-	defer os.Remove(tmp.Name())
-	if _, writeErr := tmp.Write([]byte(fmt.Sprintf("%d\n", time.Now().UnixMicro()))); writeErr != nil {
-		tmp.Close()
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, writeErr := fmt.Fprintf(tmp, "%d\n", time.Now().UnixMicro()); writeErr != nil {
+		_ = tmp.Close()
 		return writeErr
 	}
 	if syncErr := tmp.Sync(); syncErr != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return syncErr
 	}
 	if closeErr := tmp.Close(); closeErr != nil {
@@ -65,6 +66,7 @@ type HeartbeatReader struct {
 	path string
 }
 
+// NewHeartbeatReader binds the heartbeat sidecar file.
 func NewHeartbeatReader(sidecarDir string) *HeartbeatReader {
 	return &HeartbeatReader{path: filepath.Join(sidecarDir, heartbeatFileName)}
 }
@@ -100,11 +102,13 @@ type StallWatchdog struct {
 	stalled    *bool // latched state: once stalled, stays stalled until Reset
 }
 
+// NewStallWatchdog latches the round failed when the heartbeat stays stale.
 func NewStallWatchdog(reader *HeartbeatReader, threshold time.Duration) *StallWatchdog {
 	f := false
 	return &StallWatchdog{reader: reader, threshold: threshold, now: time.Now, stalled: &f}
 }
 
+// NewStallWatchdogWithHold additionally verifies the live hold credential.
 func NewStallWatchdogWithHold(reader *HeartbeatReader, threshold time.Duration, holdActive func() bool) *StallWatchdog {
 	f := false
 	return &StallWatchdog{reader: reader, threshold: threshold, now: time.Now, holdActive: holdActive, stalled: &f}

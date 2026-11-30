@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,26 +28,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
-// busyOnceStorage decorates a SyncStorage and turns the NEXT ClaimGeneration
-// call into a storage error (contract §4 P1-unknown / BUSY injection). The
-// wrapped handle answers server-error with zero IMAP writes.
-type busyOnceStorage struct {
-	SyncStorage
-	armBusy bool
-}
-
-func (s *busyOnceStorage) ClaimGeneration(ctx context.Context, sess Session, deviceID, folderID string, oldEpoch, oldSeq, newSeq int64) (bool, error) {
-	if s.armBusy {
-		s.armBusy = false
-		return false, errors.New("database is locked (5) (SQLITE_BUSY)")
-	}
-	return s.SyncStorage.ClaimGeneration(ctx, sess, deviceID, folderID, oldEpoch, oldSeq, newSeq)
-}
-
 // fakeMail is a synthetic MailSource: one Email folder with two messages.
 type fakeMail struct {
-	uidv       uint32
-	reads      int
 	markWrites int
 	delWrites  int
 }
@@ -103,7 +84,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 		`INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES(1,1,'alpha','alpha@eas-syn.example.test','h','active')`,
 	}
 	for _, stmt := range seed {
-		if _, err := h.Exec(stmt); err != nil {
+		if _, err := h.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -130,7 +111,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 	})
 
 	post := func(cmd string, wb []byte) (int, http.Header, *Node) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/eas?Cmd="+cmd+"&DeviceId=devM3", bytes.NewReader(wb))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/eas?Cmd="+cmd+"&DeviceId=devM3", bytes.NewReader(wb))
 		req.Header.Set("MS-ASProtocolVersion", "14.1")
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
@@ -262,7 +243,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 	}
 	// table 1: mailbox_eas_devices — one row for the synthetic mailbox
 	var devRows int
-	if err := h2.QueryRow(`SELECT count(*) FROM mailbox_eas_devices WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3'`).Scan(&devRows); err != nil {
+	if err := h2.QueryRowContext(t.Context(), `SELECT count(*) FROM mailbox_eas_devices WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3'`).Scan(&devRows); err != nil {
 		t.Fatalf("devices count: %v", err)
 	}
 	if devRows != 1 {
@@ -272,7 +253,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 	// epoch/seq/uid_validity from the sync machine
 	var collID string
 	var collEpoch, collSeq, collUIDV int64
-	if err := h2.QueryRow(`SELECT folder_id, sync_epoch, change_seq, uid_validity FROM mailbox_eas_collection_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3'`).Scan(&collID, &collEpoch, &collSeq, &collUIDV); err != nil {
+	if err := h2.QueryRowContext(t.Context(), `SELECT folder_id, sync_epoch, change_seq, uid_validity FROM mailbox_eas_collection_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3'`).Scan(&collID, &collEpoch, &collSeq, &collUIDV); err != nil {
 		t.Fatalf("collection_state readback: %v", err)
 	}
 	if collID != "e:f1" || collEpoch < 1 || collSeq < 1 || collUIDV != 4242 {
@@ -281,7 +262,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 	// table 3: mailbox_eas_item_state — one Add per synced message with
 	// non-empty fingerprints
 	var itemIDs []string
-	rows, err := h2.Query(`SELECT item_id, fingerprint FROM mailbox_eas_item_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3' AND folder_id='e:f1' ORDER BY item_id`)
+	rows, err := h2.QueryContext(t.Context(), `SELECT item_id, fingerprint FROM mailbox_eas_item_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3' AND folder_id='e:f1' ORDER BY item_id`)
 	if err != nil {
 		t.Fatalf("item_state readback: %v", err)
 	}
@@ -304,7 +285,7 @@ func TestM3AllowedCommandChain(t *testing.T) {
 	}
 	// table 4: mailbox_eas_folder_state — the synthetic hierarchy snapshot
 	var folderIDs []string
-	rows, err = h2.Query(`SELECT folder_id, folder_class FROM mailbox_eas_folder_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3' ORDER BY folder_id`)
+	rows, err = h2.QueryContext(t.Context(), `SELECT folder_id, folder_class FROM mailbox_eas_folder_state WHERE tenant_id=1 AND mailbox_id=1 AND device_id='devM3' ORDER BY folder_id`)
 	if err != nil {
 		t.Fatalf("folder_state readback: %v", err)
 	}
@@ -348,13 +329,13 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 		`INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES(1,1,'alpha','alpha@eas-syn.example.test','h','active')`,
 	}
 	for _, stmt := range seed {
-		if _, err := h.Exec(stmt); err != nil {
+		if _, err := h.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
 	// Representative pre-state: the rejected commands must leave an
 	// EXISTING row byte-identical (not merely keep an empty table empty).
-	if _, err := h.Exec(`INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'devRJ','14.1','representative-seed',12345,1)`); err != nil {
+	if _, err := h.ExecContext(t.Context(), `INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'devRJ','14.1','representative-seed',12345,1)`); err != nil {
 		t.Fatalf("representative seed: %v", err)
 	}
 	st := NewSQLiteSyncStorage(h)
@@ -410,7 +391,7 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 			}
 			query := `SELECT ` + strings.Join(quoted, ",") + ` FROM ` + table +
 				` ORDER BY ` + strings.Join(quoted, ",")
-			rows, err := h.Query(query)
+			rows, err := h.QueryContext(t.Context(), query)
 			if err != nil {
 				t.Fatalf("dump %s query: %v", table, err)
 			}
@@ -461,11 +442,11 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 	if !strings.Contains(encodeSnapshotValue(int64(12345)), "12345") {
 		t.Fatalf("integer encoding is not exact: %s", encodeSnapshotValue(int64(12345)))
 	}
-	if _, err := h.Exec(`INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'otherDev','14.1','other-key-seed',777,0)`); err != nil {
+	if _, err := h.ExecContext(t.Context(), `INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'otherDev','14.1','other-key-seed',777,0)`); err != nil {
 		t.Fatalf("other-key seed: %v", err)
 	}
 	probeBefore := dumpAll()
-	if _, err := h.Exec(`UPDATE mailbox_eas_devices SET policy_key=778 WHERE device_id='otherDev'`); err != nil {
+	if _, err := h.ExecContext(t.Context(), `UPDATE mailbox_eas_devices SET policy_key=778 WHERE device_id='otherDev'`); err != nil {
 		t.Fatalf("other-key update: %v", err)
 	}
 	probeAfter := dumpAll()
@@ -475,7 +456,7 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 	if !strings.Contains(probeAfter, "int:778") || strings.Contains(probeAfter, "int:777") {
 		t.Fatalf("snapshot cannot distinguish integer values 777/778")
 	}
-	if _, err := h.Exec(`UPDATE mailbox_eas_devices SET policy_key=777 WHERE device_id='otherDev'`); err != nil {
+	if _, err := h.ExecContext(t.Context(), `UPDATE mailbox_eas_devices SET policy_key=777 WHERE device_id='otherDev'`); err != nil {
 		t.Fatalf("other-key restore: %v", err)
 	}
 	before := dumpAll()
@@ -484,7 +465,7 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 	}
 
 	post := func(cmd string, body []byte) (int, string) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/eas?Cmd="+cmd+"&DeviceId=devRJ", bytes.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/eas?Cmd="+cmd+"&DeviceId=devRJ", bytes.NewReader(body))
 		req.Header.Set("MS-ASProtocolVersion", "14.1")
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
@@ -567,7 +548,7 @@ func TestM3ConcurrentClaimSingleWinner(t *testing.T) {
 		`INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES(1,1,'alpha','alpha@eas-syn.example.test','h','active')`,
 	}
 	for _, stmt := range seed {
-		if _, err := h.Exec(stmt); err != nil {
+		if _, err := h.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}

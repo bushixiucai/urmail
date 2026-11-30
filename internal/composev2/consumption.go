@@ -24,9 +24,12 @@ import (
 )
 
 var (
+	// ErrRegistryUnreadable marks a registry that exists but cannot be parsed.
 	ErrRegistryUnreadable = errors.New("composev2: consumption registry unreadable (fail-closed)")
-	ErrReceiptReplay      = errors.New("composev2: receipt nonce already consumed (replay rejected)")
-	ErrClockSkew          = errors.New("composev2: registry record timestamp in the future (clock skew rejected)")
+	// ErrReceiptReplay rejects an already-consumed receipt nonce.
+	ErrReceiptReplay = errors.New("composev2: receipt nonce already consumed (replay rejected)")
+	// ErrClockSkew rejects a registry record timestamp in the future.
+	ErrClockSkew = errors.New("composev2: registry record timestamp in the future (clock skew rejected)")
 )
 
 // ConsumptionRecord binds one consumed receipt to the upgrade generation,
@@ -59,6 +62,7 @@ type ConsumptionRegistry struct {
 	now  func() time.Time
 }
 
+// NewConsumptionRegistry binds the registry file to the wall-clock admission.
 func NewConsumptionRegistry(path string) *ConsumptionRegistry {
 	return &ConsumptionRegistry{path: path, now: time.Now}
 }
@@ -69,11 +73,11 @@ func (r *ConsumptionRegistry) loadLocked() ([]ConsumptionRecord, error) {
 		if os.IsNotExist(err) {
 			return nil, nil // first use: empty registry is legal
 		}
-		return nil, fmt.Errorf("%w: %v", ErrRegistryUnreadable, err)
+		return nil, fmt.Errorf("%w: %w", ErrRegistryUnreadable, err)
 	}
 	var f consumptionFile
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, fmt.Errorf("%w: corrupt: %v", ErrRegistryUnreadable, err)
+		return nil, fmt.Errorf("%w: corrupt: %w", ErrRegistryUnreadable, err)
 	}
 	now := r.now()
 	for _, rec := range f.Records {
@@ -94,17 +98,17 @@ func (r *ConsumptionRegistry) saveLocked(recs []ConsumptionRecord) error {
 	if tmpErr != nil {
 		return tmpErr
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, writeErr := tmp.Write(b); writeErr != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return writeErr
 	}
 	if chmodErr := tmp.Chmod(0o600); chmodErr != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return chmodErr
 	}
 	if syncErr := tmp.Sync(); syncErr != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return syncErr
 	}
 	if closeErr := tmp.Close(); closeErr != nil {
@@ -117,15 +121,15 @@ func (r *ConsumptionRegistry) withFileLock(fn func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	lockPath := r.path + ".lock"
-	lockFile, lfErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, lfErr := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o600)
 	if lfErr != nil {
-		return fmt.Errorf("registry lock open: %v", lfErr)
+		return fmt.Errorf("registry lock open: %w", lfErr)
 	}
-	defer lockFile.Close()
+	defer func() { _ = lockFile.Close() }()
 	if flErr := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); flErr != nil {
-		return fmt.Errorf("registry flock: %v", flErr)
+		return fmt.Errorf("registry flock: %w", flErr)
 	}
-	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
 	return fn()
 }
 

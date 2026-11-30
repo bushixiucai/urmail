@@ -86,12 +86,12 @@ func IssuePreflightReceipt(ctx context.Context, signer ReceiptSigner, lookup Bac
 	}
 	// Bind ONLY an already-trusted backup record: the read-only by-ID lookup
 	// must read success+uploaded at issuance time (gap §1 line 4 gap②).
-	bs, os_, err := lookup(ctx, in.BackupRunID)
+	bs, offsite, err := lookup(ctx, in.BackupRunID)
 	if err != nil {
 		return out, fmt.Errorf("composev2 issuance: bound backup lookup: %w", err)
 	}
-	if bs != "success" || os_ != "uploaded" {
-		return out, fmt.Errorf("%w: backup %d state=%q offsite=%q", ErrIssuanceBackupNotTrusted, in.BackupRunID, bs, os_)
+	if bs != "success" || offsite != "uploaded" {
+		return out, fmt.Errorf("%w: backup %d state=%q offsite=%q", ErrIssuanceBackupNotTrusted, in.BackupRunID, bs, offsite)
 	}
 	nonce := in.Nonce
 	if nonce == "" {
@@ -113,7 +113,7 @@ func IssuePreflightReceipt(ctx context.Context, signer ReceiptSigner, lookup Bac
 		SourceIdentity: in.SourceIdentity,
 		BackupRunID:    in.BackupRunID,
 		BackupState:    bs,
-		OffsiteState:   os_,
+		OffsiteState:   offsite,
 		ManifestSHA256: in.ManifestSHA256,
 		ManifestBytes:  in.ManifestBytes,
 		CreatedAt:      createdAt,

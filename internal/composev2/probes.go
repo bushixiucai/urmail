@@ -46,11 +46,12 @@ func NewSMTPProbe(t SMTPProbeTarget) SMTPProbeFunc {
 		timeout := orDefault(t.OverallTime, 15*time.Second)
 		dialTimeout := orDefault(t.DialTimeout, 5*time.Second)
 		deadline := time.Now().Add(timeout)
-		conn, err := net.DialTimeout("tcp", t.Addr, dialTimeout)
+		dialer := &net.Dialer{Timeout: dialTimeout}
+		conn, err := dialer.DialContext(context.Background(), "tcp", t.Addr)
 		if err != nil {
 			return tr.String(), fmt.Errorf("smtp dial %s: %w", t.Addr, err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(deadline)
 		br := bufio.NewReader(conn)
 
@@ -81,7 +82,7 @@ func NewSMTPProbe(t SMTPProbeTarget) SMTPProbeFunc {
 				return tr.String(), fmt.Errorf("smtp starttls code=%d want 220", code)
 			}
 			tlsConn := tls.Client(conn, t.TLSConfig)
-			if err := tlsConn.Handshake(); err != nil {
+			if err := tlsConn.HandshakeContext(context.Background()); err != nil {
 				return tr.String(), fmt.Errorf("smtp tls handshake: %w", err)
 			}
 			br.Reset(tlsConn)
@@ -139,7 +140,7 @@ func readSMTPReply(br *bufio.Reader, tr *strings.Builder) (int, []string, error)
 }
 
 func smtpCmd(conn net.Conn, br *bufio.Reader, tr *strings.Builder, format string, args ...any) (int, []string, error) {
-	fmt.Fprintf(conn, format+"\r\n", args...)
+	_, _ = fmt.Fprintf(conn, format+"\r\n", args...)
 	tr.WriteString("> " + fmt.Sprintf(format, args...) + "\n")
 	return readSMTPReply(br, tr)
 }
@@ -170,14 +171,16 @@ func NewIMAPProbe(t IMAPProbeTarget) IMAPProbeFunc {
 			if cfg == nil {
 				cfg = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- mapped-port probe face; real TLS provisioning is [L]
 			}
-			conn, err = tls.DialWithDialer(d, "tcp", t.Addr, cfg)
+			tlsDialer := &tls.Dialer{NetDialer: d, Config: cfg}
+			conn, err = tlsDialer.DialContext(context.Background(), "tcp", t.Addr)
 		} else {
-			conn, err = net.DialTimeout("tcp", t.Addr, dialTimeout)
+			dialer := &net.Dialer{Timeout: dialTimeout}
+			conn, err = dialer.DialContext(context.Background(), "tcp", t.Addr)
 		}
 		if err != nil {
 			return tr.String(), fmt.Errorf("imap dial %s: %w", t.Addr, err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(timeout))
 		br := bufio.NewReader(conn)
 
@@ -214,7 +217,7 @@ func NewIMAPProbe(t IMAPProbeTarget) IMAPProbeFunc {
 }
 
 func imapCmd(conn net.Conn, br *bufio.Reader, tr *strings.Builder, tag, format string, args ...any) error {
-	fmt.Fprintf(conn, "%s %s\r\n", tag, fmt.Sprintf(format, args...))
+	_, _ = fmt.Fprintf(conn, "%s %s\r\n", tag, fmt.Sprintf(format, args...))
 	tr.WriteString("> " + tag + " " + fmt.Sprintf(format, args...) + "\n")
 	for {
 		line, err := br.ReadString('\n')
@@ -246,7 +249,7 @@ func NewHealthzProbe(url string, client *http.Client) HealthzProbeFunc {
 		if err != nil {
 			return "", fmt.Errorf("healthz get: %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			return string(body), fmt.Errorf("healthz status=%d want 2xx", resp.StatusCode)

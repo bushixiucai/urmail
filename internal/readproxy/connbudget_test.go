@@ -144,19 +144,6 @@ func dialFake(ln *fakeListener) *memConn {
 	return mc
 }
 
-func waitHit(hits *int32, n int32) bool {
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt32(hits) >= n {
-			return true
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	return false
-}
-
-const testRequest = "GET /metrics HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n"
-
 // T-B1 (v2): over-budget conn is closed FOR REAL at accept — the server
 // reads EOF instantly (closed-network semantics), the handler is NEVER
 // invoked, the active slot stays free, and totalAccepted counts exactly
@@ -632,6 +619,3 @@ func TestListenerCloseRaceWithControlledStub(t *testing.T) {
 		t.Fatalf("expected active=0 total=0, got active=%d total=%d", a, total)
 	}
 }
-
-// closedCount trivial helper keeps the sum assertion readable.
-func closedCount(n int) int { return n }

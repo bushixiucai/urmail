@@ -28,7 +28,7 @@ func TestHandlerReadAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://collector/metrics?injected=1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://collector/metrics?injected=1", nil)
 	req.RemoteAddr = "127.0.0.1:5555"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -60,7 +60,7 @@ func TestHandlerRefusals(t *testing.T) {
 		{"identity-refused", "GET", "http://c/metrics", "10.9.9.9:1", 403},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(tc.method, tc.target, nil)
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.target, nil)
 		req.RemoteAddr = tc.remote
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -78,7 +78,7 @@ func TestHandlerBadUpstreamGeneric502(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://collector/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://collector/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:2"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -103,7 +103,7 @@ func TestHandlerNoRedirectFollow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://collector/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://collector/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:3"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -142,7 +142,7 @@ func TestHandlerWithinLimitComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://c/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:5"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -162,7 +162,7 @@ func TestHandlerOverLimitRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://c/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:6"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -190,7 +190,7 @@ func TestHandlerReadErrorRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	req := httptest.NewRequest("GET", "http://c/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://c/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:7"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

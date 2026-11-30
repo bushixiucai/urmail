@@ -169,7 +169,7 @@ func parseComposePSJSON(out []byte) (map[string]string, error) {
 		if err := dec.Decode(&line); err != nil {
 			// docker compose emits one JSON object per line; a stream with
 			// trailing junk must not be parsed leniently (fail-closed).
-			return nil, fmt.Errorf("ps output not a JSON object stream: %v", err)
+			return nil, fmt.Errorf("ps output not a JSON object stream: %w", err)
 		}
 		if strings.TrimSpace(line.Service) == "" || strings.TrimSpace(line.State) == "" {
 			return nil, errors.New("ps output object missing Service or State")

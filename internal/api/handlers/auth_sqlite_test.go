@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
+
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/sqlitedb"
-	"github.com/pquerna/otp/totp"
 )
 
 // hq（恢复件补齐）: 合成口令的 panelpassword 真实哈希（与登录校验 panelpasswordMatches 同源）
@@ -57,32 +58,32 @@ func newB7TestServer(t *testing.T) (*sql.DB, *httptest.Server) {
 	}
 	// 时间基线＝实机时钟（DevOps 预填常量按错误日期算死，合法会话被判过期——v3 修复）
 	nowUs := time.Now().UnixMicro()
-	now_us := fmt.Sprintf("%d", nowUs)
-	exp_us := fmt.Sprintf("%d", nowUs+24*3600*1_000_000)
-	past_us := fmt.Sprintf("%d", nowUs-365*24*3600*1_000_000)
+	nowUsText := fmt.Sprintf("%d", nowUs)
+	expUsText := fmt.Sprintf("%d", nowUs+24*3600*1_000_000)
+	pastUsText := fmt.Sprintf("%d", nowUs-365*24*3600*1_000_000)
 	// 会话 id 落库＝HashSessionToken(浏览器 token)（CheckAuthProxy 以哈希查回——生产语义）
 	sid := middleware.HashSessionToken
 	for _, s := range []string{
 		`INSERT INTO brands(id,slug,name) VALUES(1,'b7','B7')`,
 		`INSERT INTO tenants(id,brand_id,name,slug,status) VALUES(7,1,'B7Tenant','b7-tenant','active')`,
 		`INSERT INTO users(id,email,password_hash,display_name,locale,timezone,status,mfa_enabled,credential_version,created_at)
-		 VALUES(100,'admin@b7.test',` + "'" + hq + "'" + `,'Admin A','en','UTC','active',0,1,` + now_us + `),
-		       (101,'user@b7.test',` + "'" + hq + "'" + `,'User B','en','UTC','active',0,1,` + now_us + `)`,
+		 VALUES(100,'admin@b7.test',` + "'" + hq + "'" + `,'Admin A','en','UTC','active',0,1,` + nowUsText + `),
+		       (101,'user@b7.test',` + "'" + hq + "'" + `,'User B','en','UTC','active',0,1,` + nowUsText + `)`,
 		`INSERT INTO platform_admins(user_id) VALUES(100)`,
 	} {
-		if _, err = db.Exec(s); err != nil {
+		if _, err = db.ExecContext(t.Context(), s); err != nil {
 			t.Fatalf("seed: %v\nstmt: %s", err, s)
 		}
 	}
 	seedSession := func(token string, user int64, exp, created, csrf string) {
-		if _, err = db.Exec(`INSERT INTO sessions(id,user_id,tenant_id,csrf_token,expires_at,created_at,kind,credential_version,origin_host) VALUES(?1,?2,NULL,?5,?3,?4,'panel',1,'box.urmail.cn')`, sid(token), user, exp, created, csrf); err != nil {
+		if _, err = db.ExecContext(t.Context(), `INSERT INTO sessions(id,user_id,tenant_id,csrf_token,expires_at,created_at,kind,credential_version,origin_host) VALUES(?1,?2,NULL,?5,?3,?4,'panel',1,'box.urmail.cn')`, sid(token), user, exp, created, csrf); err != nil {
 			t.Fatalf("seed session %s: %v", token, err)
 		}
 	}
-	seedSession("s3-valid-admin", 100, exp_us, now_us, "csrf3")
-	seedSession("s1-expired", 100, past_us, past_us, "csrf1")
-	seedSession("s2-revoked", 100, exp_us, now_us, "csrf2")
-	seedSession("s4-nonadmin", 101, exp_us, now_us, "csrf4")
+	seedSession("s3-valid-admin", 100, expUsText, nowUsText, "csrf3")
+	seedSession("s1-expired", 100, pastUsText, pastUsText, "csrf1")
+	seedSession("s2-revoked", 100, expUsText, nowUsText, "csrf2")
+	seedSession("s4-nonadmin", 101, expUsText, nowUsText, "csrf4")
 	t.Cleanup(func() {})
 	opts := api.Options{SQLiteStore: db, Secrets: b7Secrets, PrimaryDomain: "box.urmail.cn"}
 	srv := httptest.NewServer(api.New(opts))
@@ -90,9 +91,20 @@ func newB7TestServer(t *testing.T) (*sql.DB, *httptest.Server) {
 	return db, srv
 }
 
-func b7Get(t *testing.T, srv *httptest.Server, path, cookie string) (*http.Response, string) {
+// b7HTTPResult carries the status/header facts the assertions need. The
+// helpers drain and close the body themselves, so no caller can leak one.
+type b7HTTPResult struct {
+	StatusCode int
+	Header     http.Header
+	cookies    []*http.Cookie
+}
+
+// Cookies mirrors http.Response.Cookies on the closed-body snapshot.
+func (r *b7HTTPResult) Cookies() []*http.Cookie { return r.cookies }
+
+func b7Get(t *testing.T, srv *httptest.Server, path, cookie string) (*b7HTTPResult, string) {
 	t.Helper()
-	req, err := http.NewRequest("GET", srv.URL+path, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
 	if err != nil {
 		t.Fatalf("req: %v", err)
 	}
@@ -103,18 +115,19 @@ func b7Get(t *testing.T, srv *httptest.Server, path, cookie string) (*http.Respo
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
 	body := new(strings.Builder)
 	fmt.Fprint(body, func() string { buf := make([]byte, 4096); n, _ := resp.Body.Read(buf); return string(buf[:n]) }())
-	return resp, body.String()
+	result := &b7HTTPResult{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}
+	_ = resp.Body.Close()
+	return result, body.String()
 }
 
 func TestB7AuthorizedAdminCheck(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	var count int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&count)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&count)
 	resp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session=s3-valid-admin")
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("want 200 got %d", resp.StatusCode)
 	}
 	if resp.Header.Get("X-URMAIL-Mailbox") == "" {
@@ -124,7 +137,7 @@ func TestB7AuthorizedAdminCheck(t *testing.T) {
 		t.Errorf("want Admin got %s", resp.Header.Get("X-WEBAUTH-ROLE"))
 	}
 	var count2 int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&count2)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&count2)
 	if count2 != count {
 		t.Error("session created on check")
 	}
@@ -133,10 +146,10 @@ func TestB7AuthorizedAdminCheck(t *testing.T) {
 func TestB7NoCookie(t *testing.T) {
 	_, srv := newB7TestServer(t)
 	resp, _ := b7Get(t, srv, "/api/v1/auth/check", "")
-	if resp.StatusCode != 401 && resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		t.Errorf("want 401/403 got %d", resp.StatusCode)
 	}
-	if resp.StatusCode == 503 {
+	if resp.StatusCode == http.StatusServiceUnavailable {
 		t.Error("got 503 — violates G0")
 	}
 }
@@ -144,16 +157,16 @@ func TestB7NoCookie(t *testing.T) {
 func TestB7ExpiredSession(t *testing.T) {
 	_, srv := newB7TestServer(t)
 	resp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session=s1-expired")
-	if resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("want 403 got %d", resp.StatusCode)
 	}
 }
 
 func TestB7RevokedSession(t *testing.T) {
 	db, srv := newB7TestServer(t)
-	db.Exec("DELETE FROM sessions WHERE id=?", middleware.HashSessionToken("s2-revoked"))
+	db.ExecContext(t.Context(), "DELETE FROM sessions WHERE id=?", middleware.HashSessionToken("s2-revoked"))
 	resp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session=s2-revoked")
-	if resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("want 403 got %d", resp.StatusCode)
 	}
 }
@@ -161,7 +174,7 @@ func TestB7RevokedSession(t *testing.T) {
 func TestB7NonAdmin(t *testing.T) {
 	_, srv := newB7TestServer(t)
 	resp, body := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session=s4-nonadmin")
-	if resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("want 403 got %d", resp.StatusCode)
 	}
 	if strings.Contains(body, "Admin") {
@@ -172,11 +185,11 @@ func TestB7NonAdmin(t *testing.T) {
 func TestB7QueryStringSameSemantics(t *testing.T) {
 	_, srv := newB7TestServer(t)
 	resp, _ := b7Get(t, srv, "/api/v1/auth/check?anything=1", "urmail_panel_session=s3-valid-admin")
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("want 200 got %d", resp.StatusCode)
 	}
 	resp2, _ := b7Get(t, srv, "/api/v1/auth/check?Cookie=fake", "")
-	if resp2.StatusCode != 401 && resp2.StatusCode != 403 {
+	if resp2.StatusCode != http.StatusUnauthorized && resp2.StatusCode != http.StatusForbidden {
 		t.Errorf("want 401/403 got %d", resp2.StatusCode)
 	}
 }
@@ -190,7 +203,7 @@ func TestB7UnmigratedRoutes503(t *testing.T) {
 		{"GET", "/api/v1/auth/mfa/status"},
 		{"POST", "/api/v1/auth/switch-tenant"}, // 真实路由＝POST（GET 未注册；门在 RequireAuth 前，slice 下 503）
 	} {
-		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, srv.URL+tc.path, nil)
 		if err != nil {
 			t.Fatalf("req: %v", err)
 		}
@@ -200,7 +213,7 @@ func TestB7UnmigratedRoutes503(t *testing.T) {
 			t.Fatalf("do: %v", err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 503 {
+		if resp.StatusCode != http.StatusServiceUnavailable {
 			t.Errorf("%s %s: want 503 got %d", tc.method, tc.path, resp.StatusCode)
 		}
 	}
@@ -209,7 +222,7 @@ func TestB7UnmigratedRoutes503(t *testing.T) {
 func TestB7WrongPasswordNoSession(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	var count int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&count)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&count)
 	_ = srv
 	_ = count
 	// wrong password → login fails → no session created; this is handler-level
@@ -222,9 +235,9 @@ func TestB7WrongPasswordNoSession(t *testing.T) {
 
 // ---- v2 补齐（pm-fe-b7-recover-existing-implementation-1）: 登录/MFA 二段腿/伪造头 ----
 
-func b7PostJSON(t *testing.T, srv *httptest.Server, path, cookie, body string) (*http.Response, string) {
+func b7PostJSON(t *testing.T, srv *httptest.Server, path, cookie, body string) (*b7HTTPResult, string) {
 	t.Helper()
-	req, err := http.NewRequest("POST", srv.URL+path, bytes.NewBufferString(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, bytes.NewBufferString(body))
 	if err != nil {
 		t.Fatalf("req: %v", err)
 	}
@@ -236,19 +249,20 @@ func b7PostJSON(t *testing.T, srv *httptest.Server, path, cookie, body string) (
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
 	buf := make([]byte, 8192)
 	n, _ := resp.Body.Read(buf)
-	return resp, string(buf[:n])
+	result := &b7HTTPResult{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}
+	_ = resp.Body.Close()
+	return result, string(buf[:n])
 }
 
 // L1/矩阵 8: 单因素登录 200——CreateSession CAS 路径（password_hash/credential_version 绑定）
 func TestB7LoginSuccessCreatesSession(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	var before int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&before)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&before)
 	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("want 200 got %d body=%s", resp.StatusCode, body)
 	}
 	var lr struct {
@@ -266,13 +280,13 @@ func TestB7LoginSuccessCreatesSession(t *testing.T) {
 		t.Error("missing token/csrf in login response")
 	}
 	var after int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&after)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&after)
 	if after != before+1 {
 		t.Errorf("session not created: before=%d after=%d", before, after)
 	}
 	// 登录签发的 token 可过 /auth/check（id=HashSessionToken(token) 语义闭环）
 	resp2, body2 := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
-	if resp2.StatusCode != 200 {
+	if resp2.StatusCode != http.StatusOK {
 		t.Errorf("check with issued token: want 200 got %d body=%s", resp2.StatusCode, body2)
 	}
 	if resp2.Header.Get("X-URMAIL-Mailbox") != "admin@b7.test" {
@@ -288,18 +302,18 @@ func TestB7MFATwoLeg(t *testing.T) {
 	if encErr != nil {
 		t.Fatalf("encrypt mfa secret: %v", encErr)
 	}
-	if _, err := db.Exec(`INSERT INTO users(id,email,password_hash,display_name,locale,timezone,status,mfa_enabled,mfa_secret,credential_version,created_at)
-		VALUES(102,'mfa-admin@b7.test',` + "'" + hq + "'" + `,'Admin A2','en','UTC','active',1,` + "'" + encSecret + "'" + `,1,` + fmt.Sprintf("%d", time.Now().UnixMicro()) + `)`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO users(id,email,password_hash,display_name,locale,timezone,status,mfa_enabled,mfa_secret,credential_version,created_at)
+		VALUES(102,'mfa-admin@b7.test',`+"'"+hq+"'"+`,'Admin A2','en','UTC','active',1,`+"'"+encSecret+"'"+`,1,`+fmt.Sprintf("%d", time.Now().UnixMicro())+`)`); err != nil {
 		t.Fatalf("seed a2: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO platform_admins(user_id) VALUES(102)`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO platform_admins(user_id) VALUES(102)`); err != nil {
 		t.Fatalf("seed a2 admin: %v", err)
 	}
 	var before int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&before)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&before)
 	// 第一腿: 密码通过 → 仅发 mfa_token，不建会话
 	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"mfa-admin@b7.test","password":"b7-synthetic-password"}`)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login want 200 got %d body=%s", resp.StatusCode, body)
 	}
 	var lr struct {
@@ -313,7 +327,7 @@ func TestB7MFATwoLeg(t *testing.T) {
 		t.Fatalf("want mfa_required+token got %s", body)
 	}
 	var mid int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&mid)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&mid)
 	if mid != before {
 		t.Errorf("first leg must not create session: before=%d mid=%d", before, mid)
 	}
@@ -323,7 +337,7 @@ func TestB7MFATwoLeg(t *testing.T) {
 		t.Fatalf("totp: %v", err)
 	}
 	vresp, vbody := b7PostJSON(t, srv, "/api/v1/auth/mfa/verify", "", `{"mfa_token":"`+lr.MFAToken+`","code":"`+code+`"}`)
-	if vresp.StatusCode != 200 {
+	if vresp.StatusCode != http.StatusOK {
 		t.Fatalf("verify want 200 got %d body=%s", vresp.StatusCode, vbody)
 	}
 	var vr struct {
@@ -333,12 +347,12 @@ func TestB7MFATwoLeg(t *testing.T) {
 		t.Fatalf("verify response missing token: %s", vbody)
 	}
 	var after int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&after)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&after)
 	if after != before+1 {
 		t.Errorf("second leg must create exactly one session: before=%d after=%d", before, after)
 	}
 	cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+vr.Token)
-	if cresp.StatusCode != 200 || cresp.Header.Get("X-WEBAUTH-ROLE") != "Admin" {
+	if cresp.StatusCode != http.StatusOK || cresp.Header.Get("X-WEBAUTH-ROLE") != "Admin" {
 		t.Errorf("post-mfa check: want 200+Admin got %d role=%q", cresp.StatusCode, cresp.Header.Get("X-WEBAUTH-ROLE"))
 	}
 	// 重放负例: mfa_token 一次性——旧 token＋新码必须 4xx 且不再建会话
@@ -348,7 +362,7 @@ func TestB7MFATwoLeg(t *testing.T) {
 		t.Errorf("mfa_token replay must fail got %d", rresp.StatusCode)
 	}
 	var fin int
-	db.QueryRow("SELECT count(*) FROM sessions").Scan(&fin)
+	db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&fin)
 	if fin != after {
 		t.Errorf("replay created session rows: after=%d fin=%d", after, fin)
 	}
@@ -357,8 +371,8 @@ func TestB7MFATwoLeg(t *testing.T) {
 // 矩阵 5: 入站伪造身份头不采信——无会话 403；低权会话＋伪造 Admin 头不升权
 func TestB7ForgedHeadersNotTrusted(t *testing.T) {
 	_, srv := newB7TestServer(t)
-	do := func(cookie string) (*http.Response, string) {
-		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/auth/check", nil)
+	do := func(cookie string) (*b7HTTPResult, string) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/auth/check", nil)
 		if cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
@@ -368,20 +382,21 @@ func TestB7ForgedHeadersNotTrusted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("do: %v", err)
 		}
-		t.Cleanup(func() { resp.Body.Close() })
 		buf := make([]byte, 4096)
 		n, _ := resp.Body.Read(buf)
-		return resp, string(buf[:n])
+		result := &b7HTTPResult{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}
+		_ = resp.Body.Close()
+		return result, string(buf[:n])
 	}
 	resp, _ := do("")
-	if resp.StatusCode != 401 && resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		t.Errorf("forged headers without session: want 401/403 got %d", resp.StatusCode)
 	}
 	if resp.Header.Get("X-WEBAUTH-ROLE") == "Admin" {
 		t.Error("forged Admin role echoed without session")
 	}
 	resp2, body2 := do("urmail_panel_session=s4-nonadmin")
-	if resp2.StatusCode != 403 {
+	if resp2.StatusCode != http.StatusForbidden {
 		t.Errorf("low-priv session + forged headers: want 403 got %d", resp2.StatusCode)
 	}
 	if strings.Contains(body2, "Admin") || resp2.Header.Get("X-WEBAUTH-ROLE") == "Admin" {
@@ -391,9 +406,9 @@ func TestB7ForgedHeadersNotTrusted(t *testing.T) {
 
 // ---- v3 补齐: 真实注销链（登录→受保护 logout→会话删/Cookie 过期/check 拒；错来源与错 CSRF 不删会话）----
 
-func b7Logout(t *testing.T, srv *httptest.Server, cookie, csrf, origin, bearer string) (*http.Response, string) {
+func b7Logout(t *testing.T, srv *httptest.Server, cookie, csrf, origin, bearer string) (*b7HTTPResult, string) {
 	t.Helper()
-	req, err := http.NewRequest("POST", srv.URL+"/api/v1/auth/logout", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/auth/logout", nil)
 	if err != nil {
 		t.Fatalf("req: %v", err)
 	}
@@ -413,16 +428,17 @@ func b7Logout(t *testing.T, srv *httptest.Server, cookie, csrf, origin, bearer s
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
 	buf := make([]byte, 2048)
 	n, _ := resp.Body.Read(buf)
-	return resp, string(buf[:n])
+	result := &b7HTTPResult{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}
+	_ = resp.Body.Close()
+	return result, string(buf[:n])
 }
 
 func b7SessionExists(t *testing.T, db *sql.DB, cookieToken string) bool {
 	t.Helper()
 	var n int
-	if err := db.QueryRow("SELECT count(*) FROM sessions WHERE id=?", middleware.HashSessionToken(cookieToken)).Scan(&n); err != nil {
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions WHERE id=?", middleware.HashSessionToken(cookieToken)).Scan(&n); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	return n > 0
@@ -433,7 +449,7 @@ func TestB7LogoutChainRealFlow(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	// 登录（单因素）→ token/csrf
 	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login want 200 got %d body=%s", resp.StatusCode, body)
 	}
 	var lr struct {
@@ -458,12 +474,12 @@ func TestB7LogoutChainRealFlow(t *testing.T) {
 	}
 	// check 200（登录态可用）
 	cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
-	if cresp.StatusCode != 200 {
+	if cresp.StatusCode != http.StatusOK {
 		t.Fatalf("pre-logout check want 200 got %d", cresp.StatusCode)
 	}
 	// 受保护注销: cookie＋CSRF（Origin=面板宿主）
 	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+cookieVal, lr.CSRF, srv.URL, lr.Token)
-	if lresp.StatusCode != 200 {
+	if lresp.StatusCode != http.StatusOK {
 		t.Fatalf("logout want 200 got %d", lresp.StatusCode)
 	}
 	// 会话行已删
@@ -482,7 +498,7 @@ func TestB7LogoutChainRealFlow(t *testing.T) {
 	}
 	// 同 cookie 再 check → 拒绝
 	cresp2, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
-	if cresp2.StatusCode != 401 && cresp2.StatusCode != 403 {
+	if cresp2.StatusCode != http.StatusUnauthorized && cresp2.StatusCode != http.StatusForbidden {
 		t.Errorf("post-logout check: want 401/403 got %d", cresp2.StatusCode)
 	}
 }
@@ -491,7 +507,7 @@ func TestB7LogoutChainRealFlow(t *testing.T) {
 func TestB7LogoutWrongOriginKeepsSession(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login: %d %s", resp.StatusCode, body)
 	}
 	var lr struct {
@@ -501,7 +517,7 @@ func TestB7LogoutWrongOriginKeepsSession(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(body), &lr)
 	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+lr.Token, lr.CSRF, "https://evil.example", lr.Token)
-	if lresp.StatusCode == 200 {
+	if lresp.StatusCode == http.StatusOK {
 		t.Error("wrong-origin logout must not succeed")
 	}
 	if b7SessionExists(t, db, lr.Token) {
@@ -510,7 +526,7 @@ func TestB7LogoutWrongOriginKeepsSession(t *testing.T) {
 		t.Error("session deleted despite wrong-origin rejection")
 	}
 	cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
-	if cresp.StatusCode != 200 {
+	if cresp.StatusCode != http.StatusOK {
 		t.Errorf("session should remain usable: check got %d", cresp.StatusCode)
 	}
 }
@@ -519,7 +535,7 @@ func TestB7LogoutWrongOriginKeepsSession(t *testing.T) {
 func TestB7LogoutWrongCSRFKeepsSession(t *testing.T) {
 	db, srv := newB7TestServer(t)
 	resp, body := b7PostJSON(t, srv, "/api/v1/auth/login", "", `{"email":"admin@b7.test","password":"b7-synthetic-password"}`)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login: %d %s", resp.StatusCode, body)
 	}
 	var lr struct {
@@ -530,12 +546,12 @@ func TestB7LogoutWrongCSRFKeepsSession(t *testing.T) {
 		t.Fatalf("decode: %v %s", err, body)
 	}
 	lresp, _ := b7Logout(t, srv, "urmail_panel_session="+lr.Token, "wrong-csrf-token", "https://box.urmail.cn", lr.Token)
-	if lresp.StatusCode == 200 {
+	if lresp.StatusCode == http.StatusOK {
 		t.Error("wrong-CSRF logout must not succeed")
 	}
 	if b7SessionExists(t, db, lr.Token) {
 		cresp, _ := b7Get(t, srv, "/api/v1/auth/check", "urmail_panel_session="+lr.Token)
-		if cresp.StatusCode != 200 {
+		if cresp.StatusCode != http.StatusOK {
 			t.Errorf("session should remain usable after CSRF rejection: got %d", cresp.StatusCode)
 		}
 	} else {

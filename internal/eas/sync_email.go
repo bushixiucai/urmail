@@ -396,7 +396,7 @@ func setReadFlag(fp string, read bool) string {
 // full sync (or any newer generation) supersedes it and the stale snapshot
 // is discarded (the dead response key forces a client resync; no stale
 // generation ever re-takes effect). nil guard = unconditional (full syncs).
-func (b *SyncBackend) persistEmailState(ctx context.Context, req *SyncRequest, folderID string, state collectionState, items map[string]itemRow, guard *collectionState, removeIDs []string) error {
+func (b *SyncBackend) persistEmailState(ctx context.Context, req *SyncRequest, folderID string, state collectionState, items map[string]itemRow, guard *collectionState, _ []string) error {
 	// Atomic P3-style persistence via the storage seam (guarded state +
 	// snapshot replace in one transaction).
 	return b.Store.CommitPhase3(ctx, req.Session, req.DeviceID, folderID, state, guard, items, nil)

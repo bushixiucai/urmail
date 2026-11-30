@@ -61,7 +61,7 @@ type composeControlResult struct {
 	Log      []string          `json:"log"`
 }
 
-func runUpgradeComposeControl(ctx context.Context, args []string) error {
+func runUpgradeComposeControl(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("compose-control", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	project := fs.String("project", composev2.SyntheticProject, "compose project name")
@@ -166,7 +166,7 @@ func assembleComposeControl(opts composeControlOptions, exec composev2.ComposeEx
 		var runner composev2.Runner
 		if opts.ComposeDir != "" {
 			cfgPath := filepath.Join(opts.ComposeDir, "compose.yaml")
-			data, err := os.ReadFile(cfgPath)
+			data, err := os.ReadFile(filepath.Clean(cfgPath))
 			if err != nil {
 				return nil, nil, fmt.Errorf("compose-control: read compose config: %w", err)
 			}

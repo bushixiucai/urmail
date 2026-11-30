@@ -31,7 +31,7 @@ INSERT INTO backup_runs (id, run_uid, state, offsite_state) VALUES
   (2, 'run-2', 'success', 'pending_local_only'),
   (3, 'run-3', 'failed', 'uploaded');
 `
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.ExecContext(t.Context(), schema); err != nil {
 		t.Fatalf("fixture schema: %v", err)
 	}
 	return db
@@ -57,7 +57,7 @@ func TestSQLBackupLookupStates(t *testing.T) {
 	}
 
 	// NULL column → error.
-	if _, err := ledger.Exec("INSERT INTO backup_runs (id, state, offsite_state) VALUES (4, 'success', NULL)"); err != nil {
+	if _, err := ledger.ExecContext(t.Context(), "INSERT INTO backup_runs (id, state, offsite_state) VALUES (4, 'success', NULL)"); err != nil {
 		t.Fatalf("insert null row: %v", err)
 	}
 	if _, _, err := lookup(ctx, 4); err == nil {
@@ -79,7 +79,7 @@ func TestSQLBackupLookupIsReadOnlyShape(t *testing.T) {
 		}
 	}
 	var count int
-	if err := ledger.QueryRow("SELECT COUNT(*) FROM backup_runs").Scan(&count); err != nil {
+	if err := ledger.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM backup_runs").Scan(&count); err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if count != 3 {

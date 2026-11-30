@@ -23,13 +23,17 @@ func TestBrandingSQLitePublicReadSeed(t *testing.T) {
 		`INSERT OR REPLACE INTO brand_hosts(hostname,brand_id,status) VALUES('brand174-a.example.test',40,'active')`,
 		`INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',1,'theme','{"primary":"#00f"}')`,
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
 
 	// host hit: configured brand via brand_hosts, real name and merged theme.
-	resp, err := http.Get(server.URL + "/api/v1/branding")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/branding", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +45,7 @@ func TestBrandingSQLitePublicReadSeed(t *testing.T) {
 	}
 
 	client := &http.Client{}
-	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/branding", nil)
+	req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/branding", nil)
 	req.Host = "brand174-a.example.test"
 	resp2, err := client.Do(req)
 	if err != nil {
@@ -67,7 +71,7 @@ func TestBrandingSQLitePublicReadSeed(t *testing.T) {
 	// (harness fix: the draft reused the fixture-bound host acme.example.test,
 	// so the host lookup answered before the slug path was reached; an
 	// unbound host reaches the ?brand= link lookup as the comment intends.)
-	req2, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/branding?brand=acme-b174", nil)
+	req2, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/branding?brand=acme-b174", nil)
 	req2.Host = "brand174-link.example.test"
 	resp3, err := client.Do(req2)
 	if err != nil {
@@ -104,13 +108,13 @@ func TestBrandingSQLiteDefaultRowVsHardcodedFallback(t *testing.T) {
 		`INSERT OR REPLACE INTO brands(id,slug,name,theme,status)
 		 VALUES(42,'default','Default Brand','{"primary":"#00f"}','active')`,
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
 
 	client := &http.Client{}
-	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/branding", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/branding", nil)
 	req.Host = "brand174-a.example.test"
 	resp, err := client.Do(req)
 	if err != nil {
