@@ -350,6 +350,11 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 	}
+	// Representative pre-state: the rejected commands must leave an
+	// EXISTING row byte-identical (not merely keep an empty table empty).
+	if _, err := h.Exec(`INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'devRJ','14.1','representative-seed',12345,1)`); err != nil {
+		t.Fatalf("representative seed: %v", err)
+	}
 	st := NewSQLiteSyncStorage(h)
 	srv := &Server{Store: st, SliceEAS: true, Sync: NewSyncBackendSQLite(st)}
 	gin.SetMode(gin.ReleaseMode)
@@ -362,35 +367,69 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 
 	// dumpAll snapshots every row VALUE of the four tables (not just
 	// counts) so a same-count rewrite is caught by the byte comparison.
+	// dumpAll snapshots every row VALUE of the four tables with
+	// deterministic ordering and unambiguous encoding. Column names and
+	// Rows.Err() are checked — a query/iteration error t.Fatalf fails the
+	// test (never swallowed).
 	dumpAll := func() string {
 		var out strings.Builder
 		for _, table := range []string{"mailbox_eas_devices", "mailbox_eas_collection_state", "mailbox_eas_item_state", "mailbox_eas_folder_state"} {
-			out.WriteString("[" + table + "]\n")
-			rows, err := h.Query(`SELECT * FROM ` + table)
-			if err != nil {
-				t.Fatalf("dump %s: %v", table, err)
+			// Fixed column list per table makes the snapshot order stable
+			// regardless of SQLite column order; %q on each value removes
+			// delimiter ambiguity.
+			var cols []string
+			switch table {
+			case "mailbox_eas_devices":
+				cols = []string{"id", "tenant_id", "mailbox_id", "device_id", "protocol_version", "user_agent", "policy_key", "provisioned", "last_seen_at", "created_at", "ping_heartbeat", "ping_folders"}
+			case "mailbox_eas_collection_state":
+				cols = []string{"id", "tenant_id", "mailbox_id", "device_id", "folder_id", "sync_epoch", "change_seq", "uid_validity", "updated_at"}
+			case "mailbox_eas_item_state":
+				cols = []string{"tenant_id", "mailbox_id", "device_id", "folder_id", "item_id", "fingerprint"}
+			case "mailbox_eas_folder_state":
+				cols = []string{"id", "tenant_id", "mailbox_id", "device_id", "folder_id", "parent_id", "display_name", "folder_type", "folder_class", "change_seq"}
 			}
-			cols, _ := rows.Columns()
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
+			for i, c := range cols {
+				cols[i] = "\"" + c + "\""
+			}
+			query := `SELECT ` + strings.Join(cols, ",") + ` FROM ` + table +
+				` WHERE tenant_id = 1 AND mailbox_id = 1 AND device_id = 'devRJ' ORDER BY ` + strings.Join(cols, ",")
+			rows, err := h.Query(query)
+			if err != nil {
+				t.Fatalf("dump %s query: %v", table, err)
+			}
+			names, err := rows.Columns()
+			if err != nil {
+				t.Fatalf("dump %s columns: %v", table, err)
+			}
+			if len(names) != len(cols) {
+				t.Fatalf("dump %s columns = %d, want %d", table, len(names), len(cols))
+			}
+			vals := make([]any, len(names))
+			ptrs := make([]any, len(names))
 			for i := range vals {
 				ptrs[i] = &vals[i]
 			}
+			out.WriteString("[" + table + "]\n")
 			for rows.Next() {
 				if err := rows.Scan(ptrs...); err != nil {
-					t.Fatalf("scan %s: %v", table, err)
+					t.Fatalf("dump %s scan: %v", table, err)
 				}
 				for _, v := range vals {
-					fmt.Fprintf(&out, "%v|", v)
+					fmt.Fprintf(&out, "%q|", v)
 				}
 				out.WriteString("\n")
 			}
+			if err := rows.Err(); err != nil {
+				t.Fatalf("dump %s rows iteration: %v", table, err)
+			}
 			rows.Close()
-			_ = cols
 		}
 		return out.String()
 	}
 	before := dumpAll()
+	if !strings.Contains(before, "\"devRJ\"") {
+		t.Fatalf("representative rejection precondition: no pre-state rows for devRJ in snapshot:\n%s", before)
+	}
 
 	post := func(cmd string, body []byte) (int, string) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/eas?Cmd="+cmd+"&DeviceId=devRJ", bytes.NewReader(body))
