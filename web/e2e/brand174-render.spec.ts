@@ -50,7 +50,6 @@ test("W1 post-login webmail consumes platform brand", async ({ page, baseURL }) 
   );
   await expect(page.locator('[data-testid="webmail-message-list"]')).toBeVisible({ timeout: 20000 });
   await brandResp;
-  const title = await page.title();
   const tree = await page.evaluate(() => ({
     vellum: Boolean(document.querySelector(".webmail-vellum-root")),
     nextList: Boolean(document.querySelector('[data-testid="webmail-message-list"]')),
@@ -62,16 +61,25 @@ test("W1 post-login webmail consumes platform brand", async ({ page, baseURL }) 
   await expect
     .poll(() => page.title(), { timeout: 10000 })
     .toContain("Brand174 Mail");
-  const primary = await page.evaluate(
-    () => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
-  );
   const brandApi = await page.evaluate(async () => {
     const r = await fetch("/api/v1/branding?brand=mail174");
     return { status: r.status, body: (await r.text()).slice(0, 120) };
   });
-  // 验收断言（修复前应失败）：
-  expect(title).toContain("Brand174 Mail");
-  expect(primary).toBe("#f70");
+  // 验收断言（修复前应失败）——poll 到** settles 终值**：branding 响应到达 ≠
+  // React 状态已写界面（inboxUnseen 查询重触发 effect 的瞬间会以 brand=null 旧值
+  // 瞬态回写标题）；期望值不变、仅改为真实重试，断言强度不降。
+  await expect
+    .poll(() => page.title(), { timeout: 10000 })
+    .toContain("Brand174 Mail");
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
+        ),
+      { timeout: 10000 },
+    )
+    .toBe("#f70");
 
   // CSS 残留检查：回退默认面后上一品牌样式不得残留（ThemeInjector cleanup 契约）
   await page.goto(new URL("/webmail", baseURL as string).href);
@@ -95,9 +103,6 @@ test("W3 pre-login webmail login page face recorded", async ({ page, baseURL }) 
   url.searchParams.set("brand", "mail174");
   await page.goto(url.href);
   const title = await page.title();
-  const primary = await page.evaluate(
-    () => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
-  );
   const brandApi = await page.evaluate(async () => {
     const r = await fetch("/api/v1/branding?brand=mail174");
     return { status: r.status, body: await r.text() };
