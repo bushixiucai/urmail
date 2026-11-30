@@ -10,11 +10,13 @@ package eas
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -365,18 +367,32 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 		srv.HandleCommand(c)
 	})
 
-	// dumpAll snapshots every row VALUE of the four tables (not just
-	// counts) so a same-count rewrite is caught by the byte comparison.
-	// dumpAll snapshots every row VALUE of the four tables with
-	// deterministic ordering and unambiguous encoding. Column names and
-	// Rows.Err() are checked — a query/iteration error t.Fatalf fails the
-	// test (never swallowed).
+	// encodeSnapshotValue is type-preserving: NULL, exact integers, and
+	// byte strings never collide (a %q integer would encode per-character).
+	encodeSnapshotValue := func(v any) string {
+		if v == nil {
+			return "NULL"
+		}
+		switch x := v.(type) {
+		case int64:
+			return "int:" + strconv.FormatInt(x, 10)
+		case float64:
+			return "float:" + strconv.FormatFloat(x, 'g', -1, 64)
+		case []byte:
+			return "bytes:" + hex.EncodeToString(x)
+		case string:
+			return "str:" + strconv.Quote(x)
+		default:
+			return fmt.Sprintf("%T:%v", v, v)
+		}
+	}
+	// dumpAll snapshots every row of the FOUR FULL TABLES (no tenant/
+	// mailbox/device filter — the test DB is exclusive synthetic) with
+	// deterministic ordering and type-preserving encoding. Column errors
+	// and Rows.Err() t.Fatalf — a query/iteration error is never swallowed.
 	dumpAll := func() string {
 		var out strings.Builder
 		for _, table := range []string{"mailbox_eas_devices", "mailbox_eas_collection_state", "mailbox_eas_item_state", "mailbox_eas_folder_state"} {
-			// Fixed column list per table makes the snapshot order stable
-			// regardless of SQLite column order; %q on each value removes
-			// delimiter ambiguity.
 			var cols []string
 			switch table {
 			case "mailbox_eas_devices":
@@ -388,11 +404,12 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 			case "mailbox_eas_folder_state":
 				cols = []string{"id", "tenant_id", "mailbox_id", "device_id", "folder_id", "parent_id", "display_name", "folder_type", "folder_class", "change_seq"}
 			}
+			quoted := make([]string, len(cols))
 			for i, c := range cols {
-				cols[i] = "\"" + c + "\""
+				quoted[i] = "\"" + c + "\""
 			}
-			query := `SELECT ` + strings.Join(cols, ",") + ` FROM ` + table +
-				` WHERE tenant_id = 1 AND mailbox_id = 1 AND device_id = 'devRJ' ORDER BY ` + strings.Join(cols, ",")
+			query := `SELECT ` + strings.Join(quoted, ",") + ` FROM ` + table +
+				` ORDER BY ` + strings.Join(quoted, ",")
 			rows, err := h.Query(query)
 			if err != nil {
 				t.Fatalf("dump %s query: %v", table, err)
@@ -415,7 +432,8 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 					t.Fatalf("dump %s scan: %v", table, err)
 				}
 				for _, v := range vals {
-					fmt.Fprintf(&out, "%q|", v)
+					out.WriteString(encodeSnapshotValue(v))
+					out.WriteString("|")
 				}
 				out.WriteString("\n")
 			}
@@ -425,6 +443,40 @@ func TestM3CommandRejectionsZeroSideEffects(t *testing.T) {
 			rows.Close()
 		}
 		return out.String()
+	}
+	// Snapshot self-check: (a) type-preserving encodings of NULL, an
+	// exact integer, a byte string and an empty string are all distinct;
+	// (b) changing an OTHER device's row and an integer value are both
+	// reflected in the full-table snapshot (a filtered snapshot or a
+	// character-encoded integer would miss them).
+	enc := []string{
+		encodeSnapshotValue(nil),
+		encodeSnapshotValue(int64(12)),
+		encodeSnapshotValue([]byte{0x01}),
+		encodeSnapshotValue(""),
+	}
+	if enc[0] == enc[1] || enc[1] == enc[2] || enc[2] == enc[3] || enc[0] == enc[3] {
+		t.Fatalf("snapshot encodings collide: %v", enc)
+	}
+	if !strings.Contains(encodeSnapshotValue(int64(12345)), "12345") {
+		t.Fatalf("integer encoding is not exact: %s", encodeSnapshotValue(int64(12345)))
+	}
+	if _, err := h.Exec(`INSERT INTO mailbox_eas_devices(tenant_id,mailbox_id,device_id,protocol_version,user_agent,policy_key,provisioned) VALUES(1,1,'otherDev','14.1','other-key-seed',777,0)`); err != nil {
+		t.Fatalf("other-key seed: %v", err)
+	}
+	probeBefore := dumpAll()
+	if _, err := h.Exec(`UPDATE mailbox_eas_devices SET policy_key=778 WHERE device_id='otherDev'`); err != nil {
+		t.Fatalf("other-key update: %v", err)
+	}
+	probeAfter := dumpAll()
+	if probeAfter == probeBefore {
+		t.Fatal("snapshot cannot detect a change to a different tenant/mailbox/device row")
+	}
+	if !strings.Contains(probeAfter, "int:778") || strings.Contains(probeAfter, "int:777") {
+		t.Fatalf("snapshot cannot distinguish integer values 777/778")
+	}
+	if _, err := h.Exec(`UPDATE mailbox_eas_devices SET policy_key=777 WHERE device_id='otherDev'`); err != nil {
+		t.Fatalf("other-key restore: %v", err)
 	}
 	before := dumpAll()
 	if !strings.Contains(before, "\"devRJ\"") {
