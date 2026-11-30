@@ -76,10 +76,19 @@ type SyncBackend struct {
 	pgPool *db.Pool
 	// Mail builds the per-request IMAP source.
 	Mail MailSourceFactory
+	// AllowedFolders resolves the session-exposed email folder id set for
+	// the §3 ownership check. nil keeps the legacy behavior (no check) on
+	// the PG runtime; the slice runtime always wires it.
+	AllowedFolders func(ctx context.Context, sess Session) (map[string]bool, error)
 	// MaxItems clamps the client window per collection. Zero uses DefaultMaxItems.
 	MaxItems int
 	// MaxResponseBytes bounds the emitted response. Zero uses the default.
 	MaxResponseBytes int
+	// claimErr carries a storage error (e.g. SQLITE_BUSY after bounded
+	// retries) out of applyEmailCommands so the caller answers server-error
+	// instead of InvalidKey — §4's fail-closed distinction. Read by
+	// syncEmailCollection right after the claim; reset per call.
+	claimErr error
 }
 
 // wantsMail tells the transport this backend consumes the per-request email
@@ -257,6 +266,18 @@ func parseCollection(col *Node) parsedCollection {
 // collection ids answer Status 8 (fail closed: a foreign collection never
 // resolves inside this mailbox's RLS scope).
 func (b *SyncBackend) handleCollection(ctx context.Context, req *SyncRequest, p parsedCollection, maxItems int, budget *syncBudget) collectionResult {
+	// §3 ownership check (slice runtime): the email folder must belong to
+	// the session-exposed set — checked BEFORE the generation claim so a
+	// foreign folder costs zero side effects.
+	if !b.PG && b.AllowedFolders != nil && strings.HasPrefix(p.collectionID, "e:") {
+		ids, err := b.AllowedFolders(ctx, req.Session)
+		if err != nil {
+			return collectionResult{status: syncStatusServerError}
+		}
+		if !ids[strings.TrimPrefix(p.collectionID, "e:")] {
+			return collectionResult{status: syncStatusInvalidKey}
+		}
+	}
 	switch {
 	case strings.HasPrefix(p.collectionID, "e:"):
 		return b.syncEmailCollection(ctx, req, p, maxItems, budget)
@@ -293,6 +314,16 @@ func renderCollection(collectionID string, r collectionResult) *Node {
 		col.Add(Element(pageAirSync, tokMoreAvailable))
 	}
 	return col
+}
+
+// isBusyError reports SQLITE_BUSY/locked storage errors for the bounded
+// retry path (contract §4).
+func isBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "database is locked") || strings.Contains(s, "SQLITE_BUSY") || strings.Contains(s, "busy")
 }
 
 // addCommand builds a server-side Add/Change/Delete command element.

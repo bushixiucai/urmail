@@ -20,7 +20,10 @@ func (s *sqliteStore) CommitPhase3(ctx context.Context, sess Session, deviceID, 
 	if err := s.saveCollectionStateTx(ctx, tx, sess, deviceID, folderID, st, guard); err != nil {
 		return err
 	}
-	if len(items) > 0 {
+	// items != nil semantics (matching the PG mirror): an empty-but-present
+	// map MUST clear the folder's items (a folder emptied by deletes), while
+	// nil leaves the stored set untouched.
+	if items != nil {
 		if err := s.replaceItemsTx(ctx, tx, sess, deviceID, folderID, items); err != nil {
 			return err
 		}

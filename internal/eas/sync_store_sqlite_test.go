@@ -216,8 +216,8 @@ func TestSQLiteSyncStoreDevicesAndFolders(t *testing.T) {
 	if len(snap) != 1 || snap[0].ID != "f3" {
 		t.Fatalf("snapshot after replace = %+v (delete-all+insert required)", snap)
 	}
-	if _, err := st.loadFolderSnapshot(ctx, other, dev); err != nil || len(snap) != 0 && len(snap) > 0 {
-		// cross-tenant snapshot must be empty (four-tuple binding)
-		t.Logf("cross-tenant snapshot = %+v err=%v", snap, err)
+	otherSnap, otherErr := st.loadFolderSnapshot(ctx, other, dev)
+	if otherErr != nil || len(otherSnap) != 0 {
+		t.Fatalf("cross-tenant snapshot = %+v err=%v, want empty success", otherSnap, otherErr)
 	}
 }

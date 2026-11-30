@@ -75,6 +75,9 @@ type Server struct {
 	// email collections answer the documented server-error status and
 	// collab collections keep working.
 	Mail MailSourceFactory
+	// AllowedFolders resolves the session-exposed email folder id set for
+	// the §3 ownership check (slice runtime; nil keeps legacy PG behavior).
+	AllowedFolders func(ctx context.Context, sess Session) (map[string]bool, error)
 	// PingBudget caps the Ping long poll; the request heartbeat is clamped to
 	// this. Zero uses DefaultPingBudget.
 	PingBudget time.Duration
@@ -105,7 +108,15 @@ func NewServer(pool *db.Pool) *Server {
 // HandleOptions advertises exactly the negotiated versions and commands this
 // transport accepts (MS-ASHTTP capability negotiation).
 func (s *Server) HandleOptions(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	if _, ok := s.requireSession(c); !ok {
+		return
+	}
+	if s.SliceEAS {
+		// Advertise exactly the whitelisted slice commands (contract §0).
+		c.Header(headerVersions, AdvertisedVersions)
+		c.Header(headerCommands, "Provision,FolderSync,Ping,Sync")
+		c.Status(http.StatusOK)
 		return
 	}
 	c.Header(headerVersions, AdvertisedVersions)
@@ -144,31 +155,35 @@ func (s *Server) HandleCommand(c *gin.Context) {
 		c.String(http.StatusBadRequest, "DeviceId required")
 		return
 	}
-	if refusedCommands[cmd] {
-		// Slice runtime: clean protocol-visible rejections (contract §0) —
-		// command-level Status for the compose family, per-item Status for
-		// ItemOperations — with zero storage/Maildir side effects. The
-		// rejection happens before any device-state write.
-		if s.SliceEAS {
-			switch cmd {
-			case CmdItemOperations:
-				body, err := readBody(c)
-				if err != nil {
-					c.String(http.StatusBadRequest, "unreadable body")
-					return
-				}
-				req, err := Decode(body)
-				if err != nil {
-					c.String(http.StatusBadRequest, "undecodable WBXML")
-					return
-				}
-				s.handleItemOperationsRefused(c, req)
-				return
-			default:
-				s.handleCommandLevelRefused(c, cmd)
+	// Slice runtime (contract §0): the four out-of-scope commands answer
+	// clean protocol-visible rejections BEFORE any device-state write —
+	// command-level Status for the compose family, per-item Status for
+	// ItemOperations (the latter reads/validates the request first; empty or
+	// undecodable bodies keep their own 400 semantics). Zero storage and
+	// zero Maildir side effects.
+	if s.SliceEAS {
+		switch cmd {
+		case CmdSendMail, CmdSmartReply, CmdSmartForward:
+			s.handleCommandLevelRefused(c, cmd)
+			return
+		case CmdItemOperations:
+			body, err := readBody(c)
+			if err != nil {
+				c.String(http.StatusBadRequest, "unreadable body")
 				return
 			}
+			req, derr := Decode(body)
+			if derr != nil {
+				// An undecodable ItemOperations request keeps the protocol's
+				// own error semantics: a per-item Status 4 response.
+				s.handleItemOperationsRefused(c, nil)
+				return
+			}
+			s.handleItemOperationsRefused(c, req)
+			return
 		}
+	}
+	if refusedCommands[cmd] {
 		// Outside the implemented subset: refuse without device state writes
 		// and without any protocol success. 403 per MS-ASHTTP server refusal.
 		s.logWarn("refused command", "cmd", cmd, "device", deviceID)
@@ -181,6 +196,28 @@ func (s *Server) HandleCommand(c *gin.Context) {
 		c.String(http.StatusBadRequest, "unknown command")
 		return
 	}
+	// Slice runtime reads the body ONCE here and reuses it for the
+	// contacts/calendar pre-scan and the command decode — a second readBody
+	// would hit EOF and degrade every Sync into a 400 undecodable.
+	var body []byte
+	if s.SliceEAS {
+		var err error
+		body, err = readBody(c)
+		if err != nil {
+			c.String(http.StatusBadRequest, "unreadable body")
+			return
+		}
+		// Contacts/calendar sync collections stay at HTTP 503 on the slice
+		// runtime (contract §0 — the collab mechanism is PG-face only):
+		// reject BEFORE any device-state write so ab:/cal: costs zero side
+		// effects.
+		if cmd == CmdSync {
+			if req0, derr0 := Decode(body); derr0 == nil && syncHasCollabCollections(req0) {
+				featureUnavailable503(c)
+				return
+			}
+		}
+	}
 	// Persist/refresh device state inside the session mailbox scope. A device
 	// id therefore never gains access to another mailbox's rows.
 	ua := c.GetHeader("User-Agent")
@@ -192,19 +229,30 @@ func (s *Server) HandleCommand(c *gin.Context) {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
-	body, err := readBody(c)
-	if err != nil {
-		c.String(http.StatusBadRequest, "unreadable body")
-		return
+	if !s.SliceEAS {
+		var err error
+		body, err = readBody(c)
+		if err != nil {
+			c.String(http.StatusBadRequest, "unreadable body")
+			return
+		}
 	}
 	var req *Node
 	if cmd == CmdPing && len(body) == 0 {
 		req = Element(pagePing, tokPing)
 	} else {
-		req, err = Decode(body)
+		var derr error
+		req, derr = Decode(body)
+		if derr != nil {
+			s.logWarn("bad wbxml", "cmd", cmd, "err", derr)
+			c.String(http.StatusBadRequest, "undecodable WBXML")
+			return
+		}
 	}
-	if err != nil {
-		s.logWarn("bad wbxml", "cmd", cmd, "err", err)
+	var derr error
+	req, derr = Decode(body)
+	if derr != nil {
+		s.logWarn("bad wbxml", "cmd", cmd, "err", derr)
 		c.String(http.StatusBadRequest, "undecodable WBXML")
 		return
 	}
@@ -213,6 +261,7 @@ func (s *Server) HandleCommand(c *gin.Context) {
 		return
 	}
 	var resp *Node
+	var err error
 	switch cmd {
 	case CmdItemOperations:
 		resp, err = s.handleItemOperations(c.Request.Context(), sess, deviceID, req)
