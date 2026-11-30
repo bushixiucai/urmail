@@ -305,12 +305,16 @@ func TestSlice1SQLiteMailboxRuntime(t *testing.T) {
 		t.Fatalf("count sessions: %v", err)
 	}
 	// Valid Basic credentials: validation passes (rate limiter counts a
-	// success), but NO session row is written and EAS answers
-	// FEATURE_UNAVAILABLE — never the 200/501 protocol handler.
+	// success), but NO session row is written and — with the compose-v2 EAS
+	// unlock (contract v4 §0, #180 M2 wiring) passing the gate — the
+	// transport's requireSession answers 401: slice protocol auth is
+	// validate-only, so a mailbox session never materializes here. The
+	// FEATURE_UNAVAILABLE gate semantics are gone; side-effect-freedom
+	// (no mailbox_sessions rows) is the invariant this asserts.
 	for _, easPath := range []string{"/api/v1/eas", "/Microsoft-Server-ActiveSync"} {
 		code, body = rawRequest(http.MethodPost, easPath, true, nil)
-		if code != http.StatusServiceUnavailable || !strings.Contains(body, "FEATURE_UNAVAILABLE") {
-			t.Fatalf("EAS Basic %s = %d %s, want 503 FEATURE_UNAVAILABLE", easPath, code, body)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("EAS Basic %s = %d %s, want 401 (validate-only session face)", easPath, code, body)
 		}
 	}
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM mailbox_sessions`).Scan(&sessionsAfter); err != nil || sessionsAfter != sessionsBefore {
@@ -635,9 +639,14 @@ func TestSlice1SQLiteBrandHostBoundary(t *testing.T) {
 		}
 		return resp.StatusCode, string(raw)
 	}
+	// Post-unlock (contract v4 §0, #180 M2): the brand-scoped EAS face
+	// passes the gate; the brand boundary is still enforced downstream by
+	// ProtocolAuth brand matching, so a valid same-brand credential on the
+	// brand host reaches the transport (401 validate-only session face —
+	// the EAS transport never mints a mailbox session here).
 	code, body = basicAuth("acme.example.test", "dave@d.acme.example.test")
-	if code != http.StatusServiceUnavailable || !strings.Contains(body, "FEATURE_UNAVAILABLE") {
-		t.Fatalf("brand EAS Basic = %d %s, want 503 FEATURE_UNAVAILABLE", code, body)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("brand EAS Basic = %d %s, want 401 (validate-only session face)", code, body)
 	}
 	code, body = basicAuth("acme.example.test", "alice@a.example.test")
 	if code != http.StatusForbidden {

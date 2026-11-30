@@ -426,6 +426,18 @@ func New(opts Options) *gin.Engine {
 		easServer.Mail = eas.MailSourceFromDialer(mailboxNative.Dialer, webmailVault)
 		mailboxNative.EAS = easServer
 	}
+	// Compose v2 unlock (contract r3, M2 wiring): when the slice store is
+	// present the EAS transport face is served by the SQLite EAS server; the
+	// per-command whitelist and clean rejections live inside the transport.
+	if sqliteMode && opts.SQLiteStore != nil && protocolEnabled(opts.EASEnabled) {
+		easServer := eas.NewServerSQLite(
+			eas.NewSQLiteSyncStorage(opts.SQLiteStore),
+			eas.MailSourceFromDialer(mailboxNative.Dialer, webmailVault),
+			eas.EmailFoldersFrom(mailboxNative.Dialer, webmailVault),
+			mailboxNative.Submitter, mailboxNative.Dialer, webmailVault,
+			mailboxNative.MaySend, mailboxNative.SelfSettings.SenderIdentityAllowed)
+		mailboxNative.EAS = easServer
+	}
 	// AI methods get their own pool without moving core mailbox operations.
 	mailboxNativeAI := *mailboxNative
 	mailboxNativeAI.Pool = opts.AIPlatformPool
@@ -492,6 +504,14 @@ func New(opts Options) *gin.Engine {
 	// Retry-After, no fallback. PG mode never sees the gate.
 	sqliteNativeGate := func(c *gin.Context) {
 		if !sqliteMode {
+			c.Next()
+			return
+		}
+		// Compose v2 unlock: the EAS transport face passes the gate once the
+		// SQLite EAS server is wired — the per-command whitelist and clean
+		// rejections are enforced inside the transport (contract r3 §0).
+		if opts.SQLiteStore != nil && protocolEnabled(opts.EASEnabled) &&
+			(c.Request.URL.Path == "/api/v1/eas" || c.Request.URL.Path == "/Microsoft-Server-ActiveSync") {
 			c.Next()
 			return
 		}
