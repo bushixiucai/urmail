@@ -82,6 +82,11 @@ type Server struct {
 	PollInterval time.Duration
 	// Logger receives transport-level errors.
 	Logger *slog.Logger
+	// Store is the extracted storage seam. When set (slice runtime), all
+	// storage operations go through it and SliceEAS enables the per-command
+	// whitelist faces; the PG pool faces stay untouched.
+	Store    SyncStorage
+	SliceEAS bool
 }
 
 // DefaultPingBudget matches the task requirement of a ~10s server-side wait.
@@ -91,7 +96,7 @@ const DefaultPingBudget = 10 * time.Second
 func NewServer(pool *db.Pool) *Server {
 	return &Server{
 		Pool:         pool,
-		Sync:         &SyncBackend{Pool: pool, MaxItems: DefaultMaxItems, MaxResponseBytes: DefaultMaxResponseBytes},
+		Sync:         NewSyncBackend(pool),
 		PingBudget:   DefaultPingBudget,
 		PollInterval: 500 * time.Millisecond,
 	}
@@ -120,6 +125,8 @@ func (s *Server) requireSession(c *gin.Context) (Session, bool) {
 // HandleCommand serves the single EAS POST endpoint. Order of checks follows
 // MS-ASHTTP: session, protocol version, then command routing.
 func (s *Server) HandleCommand(c *gin.Context) {
+	// EAS response face carries the privacy header (acceptance sheet).
+	c.Header("Cache-Control", "no-store")
 	sess, ok := s.requireSession(c)
 	if !ok {
 		return
@@ -138,6 +145,30 @@ func (s *Server) HandleCommand(c *gin.Context) {
 		return
 	}
 	if refusedCommands[cmd] {
+		// Slice runtime: clean protocol-visible rejections (contract §0) —
+		// command-level Status for the compose family, per-item Status for
+		// ItemOperations — with zero storage/Maildir side effects. The
+		// rejection happens before any device-state write.
+		if s.SliceEAS {
+			switch cmd {
+			case CmdItemOperations:
+				body, err := readBody(c)
+				if err != nil {
+					c.String(http.StatusBadRequest, "unreadable body")
+					return
+				}
+				req, err := Decode(body)
+				if err != nil {
+					c.String(http.StatusBadRequest, "undecodable WBXML")
+					return
+				}
+				s.handleItemOperationsRefused(c, req)
+				return
+			default:
+				s.handleCommandLevelRefused(c, cmd)
+				return
+			}
+		}
 		// Outside the implemented subset: refuse without device state writes
 		// and without any protocol success. 403 per MS-ASHTTP server refusal.
 		s.logWarn("refused command", "cmd", cmd, "device", deviceID)
@@ -156,7 +187,7 @@ func (s *Server) HandleCommand(c *gin.Context) {
 	if len(ua) > 200 {
 		ua = ua[:200]
 	}
-	if err := UpsertDevice(c.Request.Context(), s.Pool, sess, Device{DeviceID: deviceID, ProtocolVersion: version, UserAgent: ua}); err != nil {
+	if err := s.st().UpsertDevice(c.Request.Context(), sess, Device{DeviceID: deviceID, ProtocolVersion: version, UserAgent: ua}); err != nil {
 		s.logError(c, "persist device", err)
 		c.Status(http.StatusInternalServerError)
 		return
@@ -186,12 +217,24 @@ func (s *Server) HandleCommand(c *gin.Context) {
 	case CmdItemOperations:
 		resp, err = s.handleItemOperations(c.Request.Context(), sess, deviceID, req)
 	case CmdFolderSync:
-		resp, err = s.handleFolderSync(c.Request.Context(), sess, deviceID, req)
+		if s.SliceEAS {
+			resp, err = s.handleFolderSyncSlice(c.Request.Context(), sess, deviceID, req)
+		} else {
+			resp, err = s.handleFolderSync(c.Request.Context(), sess, deviceID, req)
+		}
 	case CmdProvision:
 		resp, err = s.handleProvision(c.Request.Context(), sess, deviceID, req)
 	case CmdPing:
-		resp, err = s.handlePing(c.Request.Context(), sess, deviceID, req)
+		if s.SliceEAS {
+			resp, err = s.handlePingSlice(c.Request.Context(), sess, deviceID, req)
+		} else {
+			resp, err = s.handlePing(c.Request.Context(), sess, deviceID, req)
+		}
 	case CmdSync:
+		if s.SliceEAS && syncHasCollabCollections(req) {
+			featureUnavailable503(c)
+			return
+		}
 		var mail MailSource
 		if s.Sync != nil {
 			if backend, ok := s.Sync.(interface{ wantsMail() bool }); ok && backend.wantsMail() && s.Mail != nil {

@@ -61,7 +61,19 @@ type SyncRequest struct {
 
 // SyncBackend is the EAS-003 Sync handler.
 type SyncBackend struct {
-	Pool *db.Pool
+	// Store is the extracted storage seam (contract v4 §2). Construct with
+	// NewSyncBackend (PG adapter over the original package functions — zero
+	// behavior change) or NewSyncBackendSQLite (slice mirror).
+	Store SyncStorage
+	// PG marks the original PG runtime: it enables the PG-only faces the
+	// contract keeps out of the slice mirror (the dedicated guard connection
+	// with its advisory lock and the PlatformRestoreSyncEpoch read). The
+	// slice runtime serializes through SQLite's single writer instead; the
+	// observable outcomes are identical (contract §4 BUSY/replay rows).
+	PG bool
+	// pgPool is the PG pool for the PG-only faces (guard connection and
+	// PlatformRestoreSyncEpoch). nil on the slice runtime.
+	pgPool *db.Pool
 	// Mail builds the per-request IMAP source.
 	Mail MailSourceFactory
 	// MaxItems clamps the client window per collection. Zero uses DefaultMaxItems.
@@ -74,9 +86,15 @@ type SyncBackend struct {
 // source. Kept unexported: it is transport wiring, not API.
 func (b *SyncBackend) wantsMail() bool { return true }
 
-// NewSyncBackend returns a backend with defaults applied.
+// NewSyncBackend returns a backend with defaults applied (PG runtime).
 func NewSyncBackend(pool *db.Pool) *SyncBackend {
-	return &SyncBackend{Pool: pool, MaxItems: DefaultMaxItems, MaxResponseBytes: DefaultMaxResponseBytes}
+	return &SyncBackend{Store: NewPGSyncStorage(pool), PG: true, pgPool: pool, MaxItems: DefaultMaxItems, MaxResponseBytes: DefaultMaxResponseBytes}
+}
+
+// NewSyncBackendSQLite returns the slice-runtime backend over the SQLite
+// storage mirror (contract v4 §1/§2).
+func NewSyncBackendSQLite(store SyncStorage) *SyncBackend {
+	return &SyncBackend{Store: store, MaxItems: DefaultMaxItems, MaxResponseBytes: DefaultMaxResponseBytes}
 }
 
 // collectionResult is one collection's outcome.
@@ -103,7 +121,7 @@ func (b *SyncBackend) HandleSync(ctx context.Context, req *SyncRequest) (*Node, 
 		resp.Add(Text(pageAirSync, tokStatus, syncStatusProtocolError))
 		return resp, nil
 	}
-	if b.Pool == nil {
+	if b.Store == nil {
 		return resp.Add(Text(pageAirSync, tokStatus, syncStatusServerError)), nil
 	}
 	// A guard must not occupy the business pool: all collection helpers use
@@ -116,26 +134,33 @@ func (b *SyncBackend) HandleSync(ctx context.Context, req *SyncRequest) (*Node, 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	guardConn, err := pgx.ConnectConfig(ctx, b.Pool.Config().ConnConfig.Copy())
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = guardConn.Close(cleanup)
-	}()
-	guard, err := guardConn.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = guard.Rollback(cleanup)
-	}()
-	if err = db.Queries(guard).LockMailboxEASSync(ctx, store.LockMailboxEASSyncParams{TenantID: strconv.FormatInt(req.Session.TenantID, 10), MailboxID: strconv.FormatInt(req.Session.MailboxID, 10), DeviceID: req.DeviceID}); err != nil {
-		return nil, err
+	// PG runtime: the dedicated guard connection holds the per-mailbox EAS
+	// advisory lock across the whole machine run. Slice runtime: SQLite's
+	// single writer serializes the same critical section (each storage op is
+	// its own transaction; the claim CAS + guarded P3 commit give the same
+	// consume-or-replay outcomes, contract §4) — declared mirror difference.
+	if b.PG {
+		guardConn, err := pgx.ConnectConfig(ctx, b.pgPool.Config().ConnConfig.Copy())
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = guardConn.Close(cleanup)
+		}()
+		guard, err := guardConn.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = guard.Rollback(cleanup)
+		}()
+		if err = db.Queries(guard).LockMailboxEASSync(ctx, store.LockMailboxEASSyncParams{TenantID: strconv.FormatInt(req.Session.TenantID, 10), MailboxID: strconv.FormatInt(req.Session.MailboxID, 10), DeviceID: req.DeviceID}); err != nil {
+			return nil, err
+		}
 	}
 
 	maxItems := b.MaxItems
@@ -303,27 +328,34 @@ const tokCommands = byte(0x16)
 // working state, whether this is a full sync, and the status to answer with
 // (success when valid, Status 9 after invalidating the stored state).
 func (b *SyncBackend) keyCheck(ctx context.Context, req *SyncRequest, folderID, key string) (collectionState, map[string]itemRow, bool, string, error) {
-	if b.Pool == nil {
+	if b.Store == nil {
 		return collectionState{}, nil, false, syncStatusServerError, nil
 	}
 	var state collectionState
 	stateExists := false
 	var items map[string]itemRow
-	st, err := loadCollectionState(ctx, b.Pool, req.Session, req.DeviceID, folderID)
+	st, err := b.Store.LoadCollectionState(ctx, req.Session, req.DeviceID, folderID)
 	switch {
 	case err == nil:
 		stateExists = true
 		state = st
 	case errors.Is(err, ErrNotFound):
-		epoch, epochErr := db.Queries(b.Pool.Pool).PlatformRestoreSyncEpoch(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}))
-		if epochErr != nil {
-			return state, nil, false, syncStatusServerError, epochErr
+		// Slice runtime: the PG PlatformRestoreSyncEpoch face is not ported.
+		// With no stored state every non-full client key answers Status 9
+		// regardless of the seed epoch, so epoch 0 is observably identical.
+		if b.PG {
+			epoch, epochErr := db.Queries(b.pgPool.Pool).PlatformRestoreSyncEpoch(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}))
+			if epochErr != nil {
+				return state, nil, false, syncStatusServerError, epochErr
+			}
+			state = collectionState{Epoch: epoch}
+		} else {
+			state = collectionState{}
 		}
-		state = collectionState{Epoch: epoch}
 	default:
 		return state, nil, false, syncStatusServerError, err
 	}
-	if items, err = loadItems(ctx, b.Pool, req.Session, req.DeviceID, folderID); err != nil {
+	if items, err = b.Store.LoadItems(ctx, req.Session, req.DeviceID, folderID); err != nil {
 		return state, nil, false, syncStatusServerError, err
 	}
 	epoch, seq, fullSync, ok := parseSyncKey(key)
