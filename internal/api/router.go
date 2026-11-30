@@ -1066,6 +1066,46 @@ func New(opts Options) *gin.Engine {
 
 		aiProtected := workloadTenantGroup(v1, opts, authStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, opts.MarketingAppPool)
+		// #174 Console (brand174-l3w1-takeover F1): slice 模式下 protected 组挂
+		// PG authStore/AppPool（slice 均为 nil）→ 合法 SQLite 会话在
+		// /tenants/current 被 RequireAuth(nil) 快拒 401 SESSION_EXPIRED，并吞掉
+		// 无成员会话的 NO_TENANT_CONTEXT 正确拒绝语义。仅此已迁移只读入口沿 b7
+		// 模式接 effectiveAuthStore（真实 SQLite 会话校验，含过期/撤销/来源与
+		// 品牌匹配分支），并复用 tenantHandler 的权威租户读取（会话携带的
+		// current_tenant_id 平台域读本租户，404/500 分支原样）。protected 组内
+		// 其余路由、写面（PATCH 等）与未迁移组一律不动——未迁移面保持安全拒绝；
+		// PG 模式 effectiveAuthStore==authStore，行为零改动。
+		currentTenantRead := v1.Group("")
+		currentTenantRead.Use(middleware.RequireAuth(effectiveAuthStore))
+		currentTenantRead.Use(middleware.RequireCSRF())
+		// Dedicated handler instance: slice 模式下共享 appQueries 为 nil（仅 PG
+		// 池赋值），此处以权威 SQLiteStore 派生本入口专用的 Queries——影响面收敛
+		// 于 /tenants/current 一条只读路由；PG 模式沿用共享 appQueries 零改动。
+		currentTenantQueries := appQueries
+		if currentTenantQueries == nil && opts.SQLiteStore != nil {
+			// 沿 u178 formal 先例：*sql.DB 经 NewSQLitePool 适配 store.DBTX。
+			if pool, poolErr := db.NewSQLitePool(opts.SQLiteStore, isolation.ScopePlatform); poolErr == nil {
+				currentTenantQueries = db.Queries(pool)
+			}
+		}
+		// PG 模式沿用原 handler（Platform 主题面零改动）；仅 slice 模式使用
+		// 专用 handler 并省略 Platform——platformQueries 为 typed-nil（*store.Queries
+		// 空指针装接口后 != nil），传给 NewTenantHandler 会让 theme 分支 panic；
+		// Platform=nil 时该分支按既有 nil 守卫跳过。
+		currentTenantHandler := tenantHandler
+		if opts.SQLiteStore != nil {
+			currentTenantHandler = &handlers.TenantHandler{Store: currentTenantQueries}
+		}
+		{
+			if currentTenantQueries != nil {
+				currentTenantRead.GET("/tenants/current", currentTenantHandler.Current)
+			} else {
+				// fail-closed：派生失败（不应发生）→ 503，绝不退回 401 冒充会话失效。
+				currentTenantRead.GET("/tenants/current", func(c *gin.Context) {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "TRANSPORT_UNAVAILABLE"}})
+				})
+			}
+		}
 		protected := v1.Group("")
 		if opts.Audit != nil {
 			protected.Use(middleware.Audit(opts.Audit, opts.Logger))
@@ -1078,7 +1118,6 @@ func New(opts Options) *gin.Engine {
 		handlers.RegisterMarketingReportRoutes(marketingProtected, marketingAppQueries)
 		{
 			// Tenants
-			protected.GET("/tenants/current", tenantHandler.Current)
 			protected.GET("/onboarding/tasks", onboardingHandler.List)
 			protected.GET("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), dnsPlanHandler.Credentials)
 			protected.DELETE("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.RevokeCredential)
