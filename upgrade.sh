@@ -81,6 +81,27 @@ main() {
     printf '%s' "$V" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "version must look like vX.Y.Z (got: $V)"
     validate_writers_congruence "$WRITERS_STOPPED"
 
+    # ---- 0. upgrade protocol gate (P1 return: PM c8185cfa; QA 1c891226) ----
+    # The default compose-native protocol has NO v2 readiness/release path:
+    # the in-container urmailctl rejects legacy v1 fences for readiness-record
+    # AND release (cmd/urmailctl/upgrade.go: fenceV2, :303-307). Refusal must
+    # sit at the EARLIEST side-effect-free point — BEFORE the TMPDIR
+    # self-rewrite, the one-off pre-flight container (urmailctl upgrade fence
+    # has SERVER-SIDE side effects on success: lock, write protection,
+    # reload, persistent hold, writer stop; its || true swallows exits), the
+    # native fence, and ANY write/service operation. The exit clears the
+    # failure traps explicitly: nothing has been started or stopped, so there
+    # is nothing to restore. Bypass requires the explicit rig switch
+    # (URMAIL_ALLOW_RECORDLESS_RIG=1) — a test-isolation path, never
+    # production authorization. A real v2 protocol path with approved
+    # same-generation signed evidence is NOT implemented and is the
+    # precondition for any default auto-complete (No-go until then).
+    if [ "${URMAIL_ALLOW_RECORDLESS_RIG:-0}" != "1" ]; then
+        trap - EXIT ERR INT TERM
+        printf '[upgrade] ABORT: default compose upgrade refused at the earliest side-effect-free point — no v2 readiness/release protocol path is wired (in-container urmailctl rejects legacy v1 fences for readiness-record and release). Nothing has run: no pre-flight container, no fence, no hold, no writers stop/start, no writes. Missing runtime condition: an approved v2 readiness/release protocol path with same-generation signed evidence.\n' >&2
+        exit 4
+    fi
+
     # Self-rewrite guard (QA): `git checkout $V` rewrites this very script
     # while bash may still be reading it (undefined behaviour). Re-exec from
     # a private copy in TMPDIR before entering the gated section.
@@ -206,6 +227,11 @@ PLAN
     note "fresh-backup pre-flight passed"
 
     # ---- 3. native compose fence -------------------------------------------
+    # (P1 return: the default-path protocol refusal now lives at section 0,
+    # BEFORE the pre-flight container and this fence — pre-flight
+    # `urmailctl upgrade fence` has server-side side effects and must never
+    # run on the unsupported default topology. This section is reachable only
+    # via the explicit rig switch.)
     T0=$(date +%s)
     mkdir -p "$(dirname "$HOLD")"
     printf 'compose upgrade %s (%s)\n' "$V" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$HOLD"
