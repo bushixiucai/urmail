@@ -276,10 +276,14 @@ func TestBrand174PageAcceptance(t *testing.T) {
 	)
 	out, pwErr := pw.CombinedOutput()
 	_ = os.WriteFile(filepath.Join(shotDir, "playwright-run.log"), out, 0o644)
-	t.Logf("playwright rc=%v (details in shot dir log)", pwErr)
+	// PM 938cfb2a: a Playwright non-zero exit is a REAL acceptance failure —
+	// the harness must never absorb it into a log line (the old log-only
+	// path turned a red browser round into a green Go test).
 	if pwErr != nil {
-		t.Logf("playwright output tail: %s", tailBytes(out, 1200))
+		t.Logf("playwright output tail: %s", tailBytes(out, 2000))
+		t.Fatalf("playwright non-zero: %v (full log: %s/playwright-run.log)", pwErr, shotDir)
 	}
+	t.Logf("playwright rc=0 (details in shot dir log)")
 }
 
 func tailBytes(b []byte, n int) string {
