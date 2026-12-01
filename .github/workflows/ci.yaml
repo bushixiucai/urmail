@@ -579,11 +579,12 @@ jobs:
         if: failure()
         working-directory: web
         run: |
-          # Seal the failure-time page state into the job log (QA G5 verdict
-          # evidence gap: W1/W2 timeouts had no screenshot/console/URL).
-          if [ -d test-results ]; then
-            find test-results -name 'error-context.md' -print -exec sed -n '1,200p' {} \;
-          fi
+          # Allowlisted, non-secret status only (G5 hardening): failed test
+          # titles plus a sanitized live probe of the login route (path-only
+          # URL, login-form presence booleans, mailbox status endpoint code).
+          # No DOM snapshots, headers, query params, storage values, or repo
+          # file contents reach the public log.
+          node ../scripts/ci-browser-diagnostics.mjs || true
       - name: Stop development stack
         if: always()
         run: make dev-down

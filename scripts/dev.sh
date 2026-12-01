@@ -50,7 +50,10 @@ URMAIL_SETUP_PASSWORD="$(cat "$STATE/admin-password")" go run ./cmd/urmailctl se
 # behavior is unchanged.
 if [ "${URMAIL_DEV_SEED_BRAND174:-0}" = "1" ]; then
   export URMAIL_WEBMAIL_NATIVE=true
-  go run ./cmd/devseed -database-url "$URMAIL_DATABASE_URL" -migrations-root "$ROOT"
+  # devseed reads the target DSN from URMAIL_DATABASE_URL (already exported
+  # above) — the DSN never travels through argv or logs, and the tool
+  # fail-closed-validates the target itself before connecting.
+  go run ./cmd/devseed -migrations-root "$ROOT"
 fi
 go build -o "$STATE/urmaild" ./cmd/urmaild
 if [ ! -d web/node_modules ]; then (cd web && npm ci); fi
