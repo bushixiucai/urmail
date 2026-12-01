@@ -133,6 +133,21 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
+      # #174 G5 fix: the Go suite serves the embedded frontend (webmail index
+      # 503 without it). Standard same-version FE build + embed, per the
+      # frontend job's own steps; no committed artifacts, no skips.
+      - name: Build the frontend (standard same-version supply)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Embed the frontend
+        run: |
+          rm -rf internal/web/dist
+          cp -R web/dist internal/web/dist
+          touch internal/web/dist/.gitkeep
+
 
       - uses: ./.github/actions/setup-node-toolchain
         with:
@@ -329,6 +344,21 @@ jobs:
           python3 scripts/ci-integration-shards.py --check
           python3 scripts/ci-integration-shards.py --shard "${{ matrix.shard }}" > /tmp/shard-packages.txt
           wc -l /tmp/shard-packages.txt
+
+      # #174 G5 fix: the Integration shards compile the embedded frontend;
+      # the core shard exercises the webmail faces that 503 without it.
+      # Standard same-version FE build + embed (no committed artifacts).
+      - name: Build the frontend (standard same-version supply)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Embed the frontend
+        run: |
+          rm -rf internal/web/dist
+          cp -R web/dist internal/web/dist
+          touch internal/web/dist/.gitkeep
 
       - name: Test against PostgreSQL
         env:
