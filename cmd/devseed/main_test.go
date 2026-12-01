@@ -20,7 +20,7 @@ const secretMarker = "s3cret-password-marker"
 // connections, so tests can prove a refused target never dialed.
 func loopbackListener(t *testing.T) (addr string, accepted func() int, closeFn func()) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestRefusedPGTargetsNeverDial(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tgt, err := validateTarget(tc.dsn)
+			tgt, err := validateTarget(context.Background(), tc.dsn)
 			if err == nil {
 				t.Fatalf("expected refusal for %s, got endpoint %q", tc.name, tgt.endpoint)
 			}
@@ -107,7 +107,7 @@ func TestAcceptedPGTargetIsTheDevEntry(t *testing.T) {
 		"postgres://urmail:pw@[::1]:56002/urmail_development",
 	}
 	for _, dsn := range legal {
-		tgt, err := validateTarget(dsn)
+		tgt, err := validateTarget(context.Background(), dsn)
 		if err != nil {
 			t.Fatalf("dev entry %q must be accepted: %v", dsn, err)
 		}
@@ -142,7 +142,7 @@ func TestSQLiteIsolation(t *testing.T) {
 	outside := filepath.Join(outsideDir, "outside.db")
 
 	t.Run("fresh inside root accepted", func(t *testing.T) {
-		tgt, err := validateTarget(filepath.Join(root, "fresh.db"))
+		tgt, err := validateTarget(context.Background(), filepath.Join(root, "fresh.db"))
 		if err != nil {
 			t.Fatalf("fresh file inside root must be accepted: %v", err)
 		}
@@ -152,7 +152,7 @@ func TestSQLiteIsolation(t *testing.T) {
 	})
 
 	t.Run("outside root refused", func(t *testing.T) {
-		if _, err := validateTarget(outside); err == nil {
+		if _, err := validateTarget(context.Background(), outside); err == nil {
 			t.Fatalf("path outside isolation roots must be refused")
 		}
 	})
@@ -165,13 +165,53 @@ func TestSQLiteIsolation(t *testing.T) {
 		if err := os.Symlink(outside, link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		if _, err := validateTarget(link); err == nil {
+		if _, err := validateTarget(context.Background(), link); err == nil {
 			t.Fatalf("symlink escape must be refused")
 		}
 	})
 
+	// A symlink INSIDE the root is refused too — even when its target is a
+	// devseed-managed database inside the same root. Links are not accepted
+	// anywhere in the path; opening always goes through the confined
+	// construction, never the caller's link path.
+	t.Run("in-root final symlink to managed database refused", func(t *testing.T) {
+		managed := filepath.Join(root, "managed.db")
+		mdb, err := sql.Open("sqlite", managed)
+		if err != nil {
+			t.Fatalf("open managed: %v", err)
+		}
+		if _, err := mdb.ExecContext(context.Background(),
+			"CREATE TABLE IF NOT EXISTS "+markerTable+" (created_at_utc TEXT NOT NULL)"); err != nil {
+			t.Fatalf("marker: %v", err)
+		}
+		mdb.Close()
+		link := filepath.Join(root, "alias.db")
+		if err := os.Symlink(managed, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := validateTarget(context.Background(), link); err == nil {
+			t.Fatalf("in-root symlink to a managed database must be refused")
+		}
+	})
+
+	// An intermediate directory symlink is refused before any component of
+	// the path is opened.
+	t.Run("in-root intermediate directory symlink refused", func(t *testing.T) {
+		inner := filepath.Join(root, "realdir")
+		if err := os.MkdirAll(inner, 0o700); err != nil {
+			t.Fatalf("mkdir inner: %v", err)
+		}
+		dirLink := filepath.Join(root, "dirlink")
+		if err := os.Symlink(inner, dirLink); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := validateTarget(context.Background(), filepath.Join(dirLink, "dev.db")); err == nil {
+			t.Fatalf("intermediate directory symlink must be refused")
+		}
+	})
+
 	t.Run("relative path refused", func(t *testing.T) {
-		if _, err := validateTarget("relative/dev.db"); err == nil {
+		if _, err := validateTarget(context.Background(), "relative/dev.db"); err == nil {
 			t.Fatalf("relative sqlite path must be refused")
 		}
 	})
@@ -190,7 +230,7 @@ func TestSQLiteIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read: %v", err)
 		}
-		if _, err := validateTarget(foreign); err == nil {
+		if _, err := validateTarget(context.Background(), foreign); err == nil {
 			t.Fatalf("foreign database without marker must be refused")
 		}
 		after, err := os.ReadFile(foreign)
@@ -214,7 +254,7 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 	// Mirror the main flow's real ordering: validate the fresh target first,
 	// then open + migrate + marker, seed, and finally prove a re-open of the
 	// now non-empty database is authorized by the marker.
-	if _, err := validateTarget(file); err != nil {
+	if _, err := validateTarget(context.Background(), file); err != nil {
 		t.Fatalf("fresh target must validate: %v", err)
 	}
 	db, err := sql.Open("sqlite", file)
@@ -229,25 +269,25 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 	if err := sqlitedb.Migrate(ctx, db, os.DirFS(repoRoot), "migrations_sqlite"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS " + markerTable + " (created_at_utc TEXT NOT NULL)"); err != nil {
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+markerTable+" (created_at_utc TEXT NOT NULL)"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	if err := seedFixtures(ctx, db); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	// Re-open scenario: the non-empty managed database must validate again.
-	if _, err := validateTarget(file); err != nil {
+	if _, err := validateTarget(context.Background(), file); err != nil {
 		t.Fatalf("managed database must re-validate: %v", err)
 	}
 	var brands int
-	if err := db.QueryRow("SELECT count(*) FROM brands WHERE id IN (40,41,42)").Scan(&brands); err != nil {
+	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM brands WHERE id IN (40,41,42)").Scan(&brands); err != nil {
 		t.Fatalf("count brands: %v", err)
 	}
 	if brands != 3 {
 		t.Fatalf("expected 3 brands, got %d", brands)
 	}
 	var mailboxes int
-	if err := db.QueryRow("SELECT count(*) FROM mailboxes WHERE address='alice@brand174.test'").Scan(&mailboxes); err != nil {
+	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM mailboxes WHERE address='alice@brand174.test'").Scan(&mailboxes); err != nil {
 		t.Fatalf("count mailboxes: %v", err)
 	}
 	if mailboxes != 1 {
@@ -256,7 +296,7 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 	if err := seedFixtures(ctx, db); err != nil {
 		t.Fatalf("second seed (idempotent): %v", err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM brands WHERE id IN (40,41,42)").Scan(&brands); err != nil {
+	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM brands WHERE id IN (40,41,42)").Scan(&brands); err != nil {
 		t.Fatalf("recount brands: %v", err)
 	}
 	if brands != 3 {
