@@ -585,6 +585,10 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
       - name: Start development stack
+        env:
+          # Opt into the browser-e2e fixture mode: native webmail face plus the
+          # brand174 fixtures (scripts/dev.sh, cmd/devseed — harness recipe).
+          URMAIL_DEV_SEED_BRAND174: "1"
         run: |
           make dev > /tmp/urmail-dev.log 2>&1 &
           for attempt in $(seq 1 180); do
@@ -601,6 +605,16 @@ jobs:
           cd web
           URMAIL_E2E_BASE_URL=http://127.0.0.1:5173 URMAIL_E2E_EMAIL="$URMAIL_ACCEPTANCE_EMAIL" URMAIL_E2E_PASSWORD="$URMAIL_ACCEPTANCE_PASSWORD" npx playwright test
           npm run lint
+      - name: Publish browser failure diagnostics
+        if: failure()
+        working-directory: web
+        run: |
+          # Allowlisted, non-secret status only (G5 hardening): failed test
+          # titles plus a sanitized live probe of the login route (path-only
+          # URL, login-form presence booleans, mailbox status endpoint code).
+          # No DOM snapshots, headers, query params, storage values, or repo
+          # file contents reach the public log.
+          node ../scripts/ci-browser-diagnostics.mjs || true
       - name: Stop development stack
         if: always()
         run: make dev-down

@@ -44,6 +44,17 @@ if [ ! -f "$STATE/admin-password" ]; then (umask 077; openssl rand -hex 16 >"$ST
 go run ./cmd/urmailctl bootstrap --database-url "$URMAIL_DATABASE_URL"
 go run ./cmd/urmailctl migrate up
 URMAIL_SETUP_PASSWORD="$(cat "$STATE/admin-password")" go run ./cmd/urmailctl setup --email admin@example.test
+# Browser-e2e fixture mode (opt-in; the CI browser job sets this): enable the
+# native webmail face and seed the brand174 fixtures the browser specs
+# consume (the internal/api harness recipe, idempotent). Default `make dev`
+# behavior is unchanged.
+if [ "${URMAIL_DEV_SEED_BRAND174:-0}" = "1" ]; then
+  export URMAIL_WEBMAIL_NATIVE=true
+  # devseed reads the target DSN from URMAIL_DATABASE_URL (already exported
+  # above) — the DSN never travels through argv or logs, and the tool
+  # fail-closed-validates the target itself before connecting.
+  go run ./cmd/devseed -migrations-root "$ROOT"
+fi
 go build -o "$STATE/urmaild" ./cmd/urmaild
 if [ ! -d web/node_modules ]; then (cd web && npm ci); fi
 trap stop EXIT INT TERM
