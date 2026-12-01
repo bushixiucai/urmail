@@ -303,3 +303,99 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 		t.Fatalf("idempotent run changed row set: %d brands", brands)
 	}
 }
+
+// A setup-initialized dev database already holds slug='default' (name
+// 'default', id != 42) from cmd/urmailctl setup before the seeder runs. The
+// negative leg proves that constraint is real: inserting the fixture brand 42
+// row blindly violates brands_slug_key — the exact CI first-error. The
+// positive leg proves seeding survives it: no dial-out, the setup row keeps
+// its id, only the display name the browser specs assert on is taken over,
+// the remaining fixtures still land, and a second run stays idempotent.
+func TestSeedSurvivesSetupDefaultBrandRow(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(sqliteRootsVar, root)
+	file := filepath.Join(root, "dev.db")
+
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("abs repo root: %v", err)
+	}
+	if err := sqlitedb.Migrate(ctx, db, os.DirFS(repoRoot), "migrations_sqlite"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+markerTable+" (created_at_utc TEXT NOT NULL)"); err != nil {
+		t.Fatalf("marker: %v", err)
+	}
+
+	// Negative leg: seed the product setup row exactly as cmd/urmailctl
+	// setup would have left it, then prove the blind fixture INSERT is the
+	// recorded CI failure against the slug unique constraint.
+	if _, err := db.ExecContext(ctx, "INSERT INTO brands(slug,name) VALUES('default','default')"); err != nil {
+		t.Fatalf("seed setup row: %v", err)
+	}
+	_, err = db.ExecContext(ctx, "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(42,'default','Default174 Brand','{}',NULL,NULL,NULL,'active')")
+	if err == nil {
+		t.Fatalf("blind fixture insert must violate the slug unique constraint (the CI first-error), got nil error")
+	}
+	// Clean the partial insert if the engine wrote nothing; on SQLite a
+	// failed insert leaves no row, but assert rather than assume.
+	var partial int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM brands WHERE id=42").Scan(&partial); err != nil {
+		t.Fatalf("count partial: %v", err)
+	}
+	if partial != 0 {
+		t.Fatalf("failed insert must leave no row, found %d", partial)
+	}
+
+	// Positive leg: the seeder survives the setup-owned slug.
+	if err := seedFixtures(ctx, db); err != nil {
+		t.Fatalf("seed on setup-initialized database: %v", err)
+	}
+	var setupID int64
+	var setupName string
+	if err := db.QueryRowContext(ctx, "SELECT id, name FROM brands WHERE slug='default'").Scan(&setupID, &setupName); err != nil {
+		t.Fatalf("read default brand: %v", err)
+	}
+	if setupID == 42 {
+		t.Fatalf("setup row id must survive, got the fixture id 42")
+	}
+	if setupName != "Default174 Brand" {
+		t.Fatalf("fixture must take over the display name, got %q", setupName)
+	}
+	var fixtureBrands int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM brands WHERE id IN (40,41)").Scan(&fixtureBrands); err != nil {
+		t.Fatalf("count fixture brands: %v", err)
+	}
+	if fixtureBrands != 2 {
+		t.Fatalf("expected fixture brands 40 and 41, got %d", fixtureBrands)
+	}
+	var totalBrands int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM brands").Scan(&totalBrands); err != nil {
+		t.Fatalf("count all brands: %v", err)
+	}
+	if totalBrands != 3 {
+		t.Fatalf("expected setup row + brands 40/41 = 3 rows, got %d", totalBrands)
+	}
+	var mailboxes int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM mailboxes WHERE address='alice@brand174.test'").Scan(&mailboxes); err != nil {
+		t.Fatalf("count mailboxes: %v", err)
+	}
+	if mailboxes != 1 {
+		t.Fatalf("expected 1 mailbox, got %d", mailboxes)
+	}
+	if err := seedFixtures(ctx, db); err != nil {
+		t.Fatalf("second seed (idempotent): %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM brands WHERE slug='default' AND name='Default174 Brand'").Scan(&totalBrands); err != nil {
+		t.Fatalf("recount default brand: %v", err)
+	}
+	if totalBrands != 1 {
+		t.Fatalf("idempotent run changed the default brand: %d", totalBrands)
+	}
+}

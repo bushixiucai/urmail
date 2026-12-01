@@ -360,9 +360,26 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(41,'mail174','Brand174 Mail','{\"primary\":\"#f70\"}','https://cdn.test/mail174.png',NULL,'#f70','active')",
 		},
 		{
+			// The product setup path (cmd/urmailctl setup) upserts
+			// slug='default' before this tool runs on a dev database, so the
+			// existence check must cover the slug, not only the fixture id:
+			// checking id=42 alone would INSERT into the brands_slug_key
+			// unique constraint (CI first-error, SQLSTATE 23505).
 			name:   "brand 42 default",
-			check:  "SELECT count(*) FROM brands WHERE id=42",
+			check:  "SELECT count(*) FROM brands WHERE id=42 OR slug='default'",
 			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(42,'default','Default174 Brand','{}',NULL,NULL,NULL,'active')",
+		},
+		{
+			// When the setup row already owns slug='default' the entry above
+			// is skipped and the browser-spec default fallback row is that
+			// setup row. Take over only its display name (the specs assert
+			// the "Default174 Brand" title), leaving its id and every other
+			// column untouched, so the setup record survives. Explicit
+			// check-then-UPDATE only: no UPSERT, and any other conflict
+			// still fails closed.
+			name:   "brand default display name",
+			check:  "SELECT count(*) FROM brands WHERE slug='default' AND name='Default174 Brand'",
+			insert: "UPDATE brands SET name='Default174 Brand' WHERE slug='default'",
 		},
 		{
 			name:   "brand host mail.brand174.test",

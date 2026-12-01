@@ -610,11 +610,15 @@ jobs:
         working-directory: web
         run: |
           # Allowlisted, non-secret status only (G5 hardening): failed test
-          # titles plus a sanitized live probe of the login route (path-only
-          # URL, login-form presence booleans, mailbox status endpoint code).
+          # count plus a sanitized live probe of the login route (fixed route
+          # enum, login-form presence booleans, mailbox status endpoint code).
           # No DOM snapshots, headers, query params, storage values, or repo
-          # file contents reach the public log.
-          node ../scripts/ci-browser-diagnostics.mjs || true
+          # file contents reach the public log. The outer `timeout -k 5 30`
+          # sends TERM at 30s and KILL at 35s (GNU coreutils timeout), so a
+          # child that swallows TERM is still killed. This bounds the entire
+          # script (including browser.close hang) so the `if: always()` stop
+          # step is never blocked.
+          timeout -k 5 30 node ../scripts/ci-browser-diagnostics.mjs || true
       - name: Stop development stack
         if: always()
         run: make dev-down
