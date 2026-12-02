@@ -100,23 +100,27 @@ type Config struct {
 	TargetPGURL string
 	// BaselinePKs stores existing single-column text keys or composite pkv1:
 	// typed JSON tuple keys in PostgreSQL primary-key column order.
-	BaselinePKs         map[string]map[string]bool
-	SrcMaildir          string
-	TgtMaildir          string
-	QuarantineDir       string
-	AllowSharedMaildir  bool
-	SrcQueueItems       []QueueItem
-	TgtQueueItems       []QueueItem
-	DeliveredMIMEHashes map[string]bool
-	OutQueueDir         string
-	SrcTLSCert          string
-	SrcTLSKey           string
-	TgtTLSCert          string
-	TgtTLSKey           string
-	TLSBackupDir        string
-	ZoneFiles           []string
-	ManagedZoneChanged  bool
-	Now                 time.Time
+	BaselinePKs               map[string]map[string]bool
+	BackupManifestPath        string
+	SrcMaildir                string
+	TgtMaildir                string
+	QuarantineDir             string
+	AllowSharedMaildir        bool
+	SrcQueueItems             []QueueItem
+	TgtQueueItems             []QueueItem
+	SrcQueueInspected         bool
+	TgtQueueInspected         bool
+	DeliveredMIMEHashes       map[string]bool
+	OutQueueDir               string
+	SrcTLSCert                string
+	SrcTLSKey                 string
+	TgtTLSCert                string
+	TgtTLSKey                 string
+	TLSBackupDir              string
+	ZoneFiles                 []string
+	ManagedZoneChanged        bool
+	ExternalDNSNoManagedZones bool
+	Now                       time.Time
 }
 
 // Report is the structured JSON outcome of E7 reverse migration or dry-run.
@@ -126,6 +130,7 @@ type Report struct {
 	NoSLACommitment bool                  `json:"no_sla_commitment"`
 	RetentionNote   string                `json:"retention_note"`
 	Isolation       IsolationReport       `json:"isolation"`
+	Backup          *BackupManifestReport `json:"backup,omitempty"`
 	DB              *DBReport             `json:"db,omitempty"`
 	Maildir         *MaildirReport        `json:"maildir,omitempty"`
 	IMAP            *IMAPReport           `json:"imap,omitempty"`
