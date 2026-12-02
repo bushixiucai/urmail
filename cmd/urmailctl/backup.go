@@ -444,7 +444,7 @@ func postfixQueueLayout(cfg *config.Config) (string, string, error) {
 		// The checked-in Compose maintenance coordinator runs the pinned CLI on
 		// the host and maps its fixed site data root into Postfix's queue mount.
 		return "/home/user-data/config/spool", "home/user-data/config/spool", nil
-	case "/srv/urmail/data/mail":
+	case "/srv/urmail/data", "/srv/urmail/data/mail":
 		if filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) != "/srv/urmail/config" {
 			return "", "", errors.New("Compose Postfix queue path is not bound to the expected config root")
 		}
