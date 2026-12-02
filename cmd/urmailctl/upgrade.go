@@ -53,6 +53,7 @@ const upgradeUsage = "urmailctl upgrade — manage upgrade lock, write fence and
 	"  urmailctl upgrade check-installer-lease\n" +
 	"  urmailctl upgrade status [--json]\n" +
 	"  urmailctl upgrade backup-preflight --run-id ID --since RFC3339\n" +
+	"  urmailctl upgrade dashboard begin|apply|observe [--round N] [--run-id ID]\n" +
 	"  urmailctl upgrade resume [--timeout DURATION]\n" +
 	"  urmailctl upgrade rollback [--checkpoint DIR]\n" +
 	"  urmailctl upgrade compose-control --verb ps|stop|start [--project NAME] [--services s1,s2] [--lock-held] [--read-only] [--hold-active] [--temp-start-approved s1,s2] [--json]\n"
@@ -84,6 +85,8 @@ func runUpgrade(ctx context.Context, args []string) error {
 		return runUpgradeRollback(ctx, args[1:])
 	case "backup-preflight":
 		return runUpgradeBackupPreflight(ctx, args[1:], os.Stdout)
+	case "dashboard":
+		return runDashboardRelease(ctx, args[1:])
 	case "compose-control":
 		return runUpgradeComposeControl(ctx, args[1:])
 	case "help", "-h", "--help":

@@ -153,6 +153,25 @@ func (r *ConsumptionRegistry) Consume(rec ConsumptionRecord) error {
 	})
 }
 
+// Find returns a copy of the admission record under the registry lock.
+func (r *ConsumptionRegistry) Find(nonce string) (*ConsumptionRecord, error) {
+	var found *ConsumptionRecord
+	err := r.withFileLock(func() error {
+		records, err := r.loadLocked()
+		if err != nil {
+			return err
+		}
+		for _, rec := range records {
+			if rec.Nonce == nonce {
+				found = &rec
+				break
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
 // Has reports whether a nonce was already consumed (under the same .lock flock
 // as Consume to prevent concurrent read/write races).
 func (r *ConsumptionRegistry) Has(nonce string) (bool, error) {
