@@ -136,6 +136,8 @@ type Report struct {
 
 // DBReport summarizes SQLite -> PG reverse table migration and hard-delete sync.
 type DBReport struct {
+	Blockers        []string `json:"blockers,omitempty"`
+	RowsVerified    int      `json:"rows_verified"`
 	TablesProcessed int      `json:"tables_processed"`
 	RowsUpserted    int      `json:"rows_upserted"`
 	RowsDeleted     int      `json:"rows_deleted"`
