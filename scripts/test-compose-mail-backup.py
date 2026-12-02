@@ -539,9 +539,14 @@ class ComposeBackupTests(unittest.TestCase):
         override_yml = project/"compose.override.yml"
         self.assertEqual(backup.TOPOLOGY_TARGETS[str(override_yml)],
                          ("compose/project/compose.override.yml", "file"))
+        observability_override = project/"compose.observability.override.yaml"
+        self.assertEqual(backup.TOPOLOGY_TARGETS[str(observability_override)],
+                         ("compose/project/compose.observability.override.yaml", "file"))
         paths = [project/name for name in backup.PROJECT_ENV_FILES]
-        paths.append(override)
+        paths.extend([override, observability_override])
         expected["compose.override.yaml"] = ("compose/project/compose.override.yaml", "file")
+        expected["compose.observability.override.yaml"] = (
+            "compose/project/compose.observability.override.yaml", "file")
         self.assertEqual(backup.topology_targets_for_paths(paths), {
             str(project/name): slot for name, slot in expected.items()
         })
@@ -584,6 +589,8 @@ class ComposeBackupTests(unittest.TestCase):
                 ("compose/project/compose.yaml", b"services: {}\n"),
             "/root/p4-cutover/checkout/compose.override.yaml":
                 ("compose/project/compose.override.yaml", b"services: {}\n"),
+            "/root/p4-cutover/checkout/compose.observability.override.yaml":
+                ("compose/project/compose.observability.override.yaml", b"services: {}\n"),
             "/root/p4-cutover/checkout/.env":
                 ("compose/project/env", b"URMAIL_IMAGE_VERSION=fixture\n"),
             "/root/p4-cutover/checkout/urmail.env":
