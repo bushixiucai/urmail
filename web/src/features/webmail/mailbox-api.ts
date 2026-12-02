@@ -61,7 +61,7 @@ export interface MessageSummary {
   /** Degraded-contract marker (#119): the server could not verify this
    * candidate group; thread_id/thread_count are omitted for the row and
    * it must be rendered/handled as a single, independently-addressable
-   * mail with a "conversation unverified" hint. */
+   * mail. The list explains this fallback once. */
   thread_verification?: "unverified";
   /** Giant-thread marker (产品决策 C1, server weak_aggregation stamp): the
    * group aggregates only the newest window; the UI renders the weakened

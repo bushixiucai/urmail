@@ -37,6 +37,10 @@ export function MailboxScheduledDialog({
   const [receipts, setReceipts] = useState<SendReceipt[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [listState, setListState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const [reloadAttempt, setReloadAttempt] = useState(0);
   const [offset, setOffset] = useState(0);
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
@@ -44,6 +48,7 @@ export function MailboxScheduledDialog({
 
   const reload = useCallback(
     async (signal?: AbortSignal) => {
+      setListState("loading");
       setError(null);
       setBusy(true);
       try {
@@ -54,9 +59,11 @@ export function MailboxScheduledDialog({
         if (!signal?.aborted) {
           setItems(res.items ?? []);
           setReceipts(receiptRes.items ?? []);
+          setListState("ready");
         }
       } catch (err: unknown) {
         if (signal?.aborted) return;
+        setListState("failed");
         if (err instanceof ApiRequestError) {
           setError(
             t(`error.${err.code}`, {
@@ -76,12 +83,13 @@ export function MailboxScheduledDialog({
   useEffect(() => {
     if (!open) {
       setOffset(0);
+      setListState("loading");
       return;
     }
     const ac = new AbortController();
     void reload(ac.signal);
     return () => ac.abort();
-  }, [open, reload]);
+  }, [open, reload, reloadAttempt]);
 
   const onCancel = async (id: number) => {
     setBusy(true);
@@ -174,6 +182,9 @@ export function MailboxScheduledDialog({
     }
   };
 
+  const visibleReceipts = listState === "ready" ? receipts : [];
+  const visibleItems = listState === "ready" ? items : [];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md max-h-[80vh] overflow-y-auto">
@@ -190,18 +201,33 @@ export function MailboxScheduledDialog({
             {error}
           </p>
         )}
+        {listState === "loading" && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("state.loading")}
+          </p>
+        )}
+        {listState === "failed" && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setReloadAttempt((attempt) => attempt + 1)}
+          >
+            {t("action.retry")}
+          </Button>
+        )}
         <section
           aria-label={t("page.webmail.receipts_title")}
           className="space-y-2"
         >
           <h3 className="font-medium">{t("page.webmail.receipts_title")}</h3>
-          {receipts.length === 0 && (
+          {listState === "ready" && receipts.length === 0 && (
             <p className="text-sm text-muted-foreground">
               {t("page.webmail.receipts_empty")}
             </p>
           )}
           <ul className="space-y-3 text-sm">
-            {receipts.map((receipt) => (
+            {visibleReceipts.map((receipt) => (
               <li
                 key={receipt.id}
                 className="flex items-start justify-between gap-2 border-b border-border pb-2"
@@ -258,13 +284,13 @@ export function MailboxScheduledDialog({
         <h3 className="font-medium">
           {t("page.webmail.scheduled_section_title")}
         </h3>
-        {items.length === 0 && !error ? (
+        {listState === "ready" && items.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {t("page.webmail.scheduled_empty")}
           </p>
         ) : (
           <ul className="space-y-2 text-sm">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <li
                 key={item.id}
                 className="flex items-start justify-between gap-2 border-b border-border pb-2"
@@ -389,7 +415,9 @@ export function MailboxScheduledDialog({
             type="button"
             variant="outline"
             disabled={
-              busy || (items.length < PAGE_SIZE && receipts.length < PAGE_SIZE)
+              busy ||
+              listState !== "ready" ||
+              (items.length < PAGE_SIZE && receipts.length < PAGE_SIZE)
             }
             onClick={() => setOffset(offset + PAGE_SIZE)}
           >

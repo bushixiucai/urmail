@@ -4,11 +4,13 @@ import { useTranslation } from "react-i18next";
 interface WebmailAICueStripProps {
   onTriggerSummary: () => void;
   isLoading?: boolean;
+  longMessage: boolean;
 }
 
 export function WebmailAICueStrip({
   onTriggerSummary,
   isLoading,
+  longMessage,
 }: WebmailAICueStripProps) {
   const { t } = useTranslation();
 
@@ -21,7 +23,13 @@ export function WebmailAICueStrip({
         <span className="text-[var(--vellum-ai-accent)]">
           <Sparkles className="w-4 h-4" />
         </span>
-        <span>{t("webmail_next.ai_cue_long_mail")}</span>
+        <span>
+          {t(
+            longMessage
+              ? "webmail_next.ai_cue_long_mail"
+              : "webmail_next.ai_cue_foreign_mail",
+          )}
+        </span>
       </div>
       <div className="flex items-center gap-2">
         <button

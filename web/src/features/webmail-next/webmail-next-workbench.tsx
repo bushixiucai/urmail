@@ -413,9 +413,9 @@ export function WebmailNextWorkbench({
     document.title = title;
   }, [inboxUnseen, t, brand]);
 
-  const { data: scheduledData } = useQuery({
+  const scheduledQuery = useQuery({
     queryKey: ["webmail", "scheduled"],
-    queryFn: () => listScheduledSends(),
+    queryFn: ({ signal }) => listScheduledSends(signal),
     enabled: isScheduledView,
     staleTime: 10_000,
   });
@@ -1987,16 +1987,33 @@ export function WebmailNextWorkbench({
                 data-testid="webmail-scheduled-list"
                 className="p-4 text-xs text-[var(--vellum-ink-secondary)]"
               >
-                {(scheduledData?.items ?? []).length === 0
-                  ? t("webmail_next.scheduled_empty")
-                  : (scheduledData?.items ?? []).map((item) => (
-                      <div
-                        key={item.id}
-                        className="py-2 border-b border-[var(--vellum-border)]"
-                      >
-                        {item.send_at}
-                      </div>
-                    ))}
+                {scheduledQuery.isError && (
+                  <div role="alert" className="flex items-center gap-2">
+                    {t("page.webmail.scheduled_list_failed")}
+                    <button
+                      type="button"
+                      className="underline"
+                      disabled={scheduledQuery.isFetching}
+                      onClick={() => void scheduledQuery.refetch()}
+                    >
+                      {t("action.retry")}
+                    </button>
+                  </div>
+                )}
+                {scheduledQuery.isPending && (
+                  <span role="status">{t("state.loading")}</span>
+                )}
+                {scheduledQuery.isSuccess &&
+                  scheduledQuery.data.items.length === 0 &&
+                  t("webmail_next.scheduled_empty")}
+                {scheduledQuery.data?.items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="py-2 border-b border-[var(--vellum-border)]"
+                  >
+                    {item.send_at}
+                  </div>
+                ))}
               </div>
             ) : (
               <WebmailMessageList
