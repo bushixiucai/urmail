@@ -676,10 +676,13 @@ class ComposeBackupTests(unittest.TestCase):
         migration = migration[:migration.index("\n  fi\nfi")]
         old_disable = migration.index("systemctl disable --now urmail-backup-auto.timer")
         old_stop = migration.index("systemctl stop urmail-backup-auto.service")
+        preflight = migration.index("compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json")
         new_enable = migration.index("systemctl enable --now urmail-compose-backup.timer")
         failure_cleanup = migration[migration.index("else") :]
         self.assertLess(old_disable,old_stop)
-        self.assertLess(old_stop,new_enable)
+        self.assertLess(old_stop,preflight)
+        self.assertLess(preflight,new_enable)
+        self.assertIn("Compose backup preflight or schedule migration failed",failure_cleanup)
         self.assertIn("compose_backup_disable_schedules || exit 1",failure_cleanup)
         cleanup = build_text[build_text.index("compose_backup_disable_schedules() {"):]
         self.assertIn("systemctl disable --now urmail-compose-backup.timer",cleanup)
@@ -713,6 +716,7 @@ class ComposeBackupTests(unittest.TestCase):
         self.assertIn('&& mv -Tf "$CLI_TMP" "$CLI_LINK" \\',postinst)
         self.assertIn('rm -f "$CLI_TMP" || CLI_READY=0',postinst)
         self.assertIn('if [ "$CLI_READY" -eq 1 ] \\',postinst)
+        self.assertIn('compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json',postinst)
         cli_pin_failure = postinst[postinst.index('if [ "$CLI_READY" -eq 1'):]
         self.assertIn('else\n    echo "ERROR: Compose CLI selection or pinned-plan validation failed',cli_pin_failure)
         self.assertIn("compose_backup_disable_schedules || exit 1",cli_pin_failure)
