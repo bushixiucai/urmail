@@ -44,7 +44,11 @@ func corpusHTMLPart(t *testing.T, raw []byte) string {
 	if !ok {
 		t.Fatalf("no text/html part")
 	}
-	return string(decodeCharset(decodeTransferEncoding(part, cte), charset))
+	decoded, err := decodeMIMEText(decodeTransferEncoding(part, cte), charset, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decoded
 }
 
 func corpusFindHTMLPart(body []byte, mediaType string, params map[string]string, fields map[string]string, depth int) ([]byte, string, string, bool) {

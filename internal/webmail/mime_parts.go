@@ -13,6 +13,9 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -32,7 +35,7 @@ var (
 
 type mimeLeaf struct {
 	id, filename, contentType string
-	contentID                 string
+	contentID, charset        string
 	inline                    bool
 	attachmentContentType     string
 	attachment                bool
@@ -126,12 +129,44 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	}
 	delete(params, "name")
 	attachment := disp == "attachment" || filename != "" || (media != "text/plain" && media != "text/html")
-	return visit(mimeLeaf{id: id, filename: filename, contentType: media, contentID: contentID, inline: disp == "inline", attachmentContentType: mime.FormatMediaType(media, params), attachment: attachment, body: data})
+	return visit(mimeLeaf{id: id, filename: filename, contentType: media, charset: params["charset"], contentID: contentID, inline: disp == "inline", attachmentContentType: mime.FormatMediaType(media, params), attachment: attachment, body: data})
+}
+
+// decodeMIMEText receives transfer-decoded bytes from one displayable leaf.
+// A BOM takes precedence over MIME, followed by an HTML charset declaration.
+// Plain text is never inspected for markup. Undeclared plain text uses UTF-8.
+func decodeMIMEText(body []byte, label string, isHTML bool) (string, error) {
+	probe := body
+	if !isHTML && len(probe) > 3 {
+		probe = probe[:3] // Enough for the UTF-8 and UTF-16 BOMs.
+	}
+	contentType := mime.FormatMediaType("text/plain", map[string]string{"charset": label})
+	enc, name, certain := charset.DetermineEncoding(probe, contentType)
+	// ASCII declarations are common on otherwise valid UTF-8 mail. HTML's
+	// Windows-1252 fallback can also miss UTF-8 beyond its 1024-byte prescan.
+	if !certain && !isHTML {
+		enc, name = charset.Lookup("utf-8")
+	}
+	asciiLabel := strings.EqualFold(label, "us-ascii") || strings.EqualFold(label, "ascii")
+	ambiguousLatin := name == "windows-1252" && (!certain || asciiLabel)
+	if (name == "utf-8" || ambiguousLatin) && utf8.Valid(body) {
+		return string(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))), nil
+	}
+	r := enc.NewDecoder().Reader(bytes.NewReader(body))
+	decoded, err := io.ReadAll(io.LimitReader(r, maxDecodedMIMEBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("%w: text charset", ErrInvalidMIME)
+	}
+	if len(decoded) > maxDecodedMIMEBytes {
+		return "", fmt.Errorf("%w: decoded text limit", ErrInvalidMIME)
+	}
+	return string(bytes.TrimPrefix(decoded, []byte("\xef\xbb\xbf"))), nil
 }
 
 func parseMIMEBodyStrict(raw []byte) (text, html string, atts []AttachmentMeta, err error) {
 	atts = []AttachmentMeta{}
 	err = visitMIME(raw, func(part mimeLeaf) error {
+		var decodeErr error
 		switch {
 		case part.attachment:
 			// Surfaced attachment list is capped (WEBMAIL-007); downloads of
@@ -140,11 +175,11 @@ func parseMIMEBodyStrict(raw []byte) (text, html string, atts []AttachmentMeta, 
 				atts = append(atts, AttachmentMeta{PartID: part.id, Filename: part.filename, ContentType: part.attachmentContentType, Inline: part.inline, Size: int64(len(part.body)), ContentID: part.contentID})
 			}
 		case part.contentType == "text/plain" && text == "":
-			text = string(part.body)
+			text, decodeErr = decodeMIMEText(part.body, part.charset, false)
 		case part.contentType == "text/html" && html == "":
-			html = string(part.body)
+			html, decodeErr = decodeMIMEText(part.body, part.charset, true)
 		}
-		return nil
+		return decodeErr
 	})
 	return
 }
