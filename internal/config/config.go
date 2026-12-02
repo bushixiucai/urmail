@@ -249,10 +249,15 @@ func load(legacyPath string) (*Config, error) {
 		engine = legacy
 	}
 	values["URMAIL_DB_ENGINE"] = engine
-	if legacyPath != "" && (engine == "" || engine == "sqlite") && values["URMAIL_SQLITE_PATH"] == "" &&
-		values["URMAIL_DATABASE_URL"] == "" && values["URMAIL_DATABASE_URL_PLATFORM"] == "" &&
-		values["URMAIL_DATABASE_URL_MIGRATE"] == "" && values["URMAIL_DATABASE_URL_DOVECOT"] == "" {
+	if legacyPath != "" && values["URMAIL_SQLITE_PATH"] == "" {
 		if _, err := os.Lstat(legacyPath); err == nil {
+			// The legacy mount is ambiguous unless the operator explicitly
+			// selects SQLite. This prevents a fresh PostgreSQL Compose config
+			// from silently taking over an old SQLite data root.
+			if engine != "sqlite" || values["URMAIL_DATABASE_URL"] != "" || values["URMAIL_DATABASE_URL_PLATFORM"] != "" ||
+				values["URMAIL_DATABASE_URL_MIGRATE"] != "" || values["URMAIL_DATABASE_URL_DOVECOT"] != "" {
+				return nil, errors.New("mounted SQLite database requires explicit SQLite configuration and no PostgreSQL URLs")
+			}
 			values["URMAIL_SQLITE_PATH"] = legacyPath
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err

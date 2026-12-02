@@ -15,16 +15,24 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${URMAIL_PG_USER:-urmail}
-      POSTGRES_PASSWORD: ${URMAIL_PG_PASSWORD:?set URMAIL_PG_PASSWORD in .env}
+      # This cluster superuser is used only during database initialization and
+      # the one-time bootstrap. Runtime connections use the four least-privilege roles.
+      POSTGRES_USER: ${URMAIL_PG_SUPERUSER:-urmail_admin}
+      POSTGRES_PASSWORD: ${URMAIL_PG_SUPERUSER_PASSWORD:?set URMAIL_PG_SUPERUSER_PASSWORD in .env}
       POSTGRES_DB: ${URMAIL_PG_DB:-urmail}
+      URMAIL_PG_APP_PASSWORD: ${URMAIL_PG_APP_PASSWORD:?set URMAIL_PG_APP_PASSWORD in .env}
+      URMAIL_PG_PLATFORM_PASSWORD: ${URMAIL_PG_PLATFORM_PASSWORD:?set URMAIL_PG_PLATFORM_PASSWORD in .env}
+      URMAIL_PG_MIGRATE_PASSWORD: ${URMAIL_PG_MIGRATE_PASSWORD:?set URMAIL_PG_MIGRATE_PASSWORD in .env}
+      URMAIL_PG_DOVECOT_PASSWORD: ${URMAIL_PG_DOVECOT_PASSWORD:?set URMAIL_PG_DOVECOT_PASSWORD in .env}
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/db/pg:/var/lib/postgresql/data
       # 集群角色一次性引导（urmail_migrate/app/platform/dovecot，幂等）；
       # 迁移 0001 依赖这些角色存在（internal/db/bootstrap.sql）。
       - ./internal/db/bootstrap.sql:/docker-entrypoint-initdb.d/01-bootstrap.sql:ro
+      # Set distinct LOGIN passwords once, using the cluster superuser.
+      - ./compose/postgresql/02-runtime-roles.sh:/docker-entrypoint-initdb.d/02-runtime-roles.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${URMAIL_PG_USER:-urmail} -d ${URMAIL_PG_DB:-urmail}"]
+      test: ["CMD-SHELL", "pg_isready -U ${URMAIL_PG_SUPERUSER:-urmail_admin} -d ${URMAIL_PG_DB:-urmail}"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -55,13 +63,13 @@ services:
       # "-" (not ":-"): an explicitly empty value must reach setup so it can
       # reject it; only an unset variable falls back to the default.
       URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
-      URMAIL_DB_ENGINE: ${URMAIL_DB_ENGINE:-postgres}
+      URMAIL_DB_ENGINE:
       DB_ENGINE:
       URMAIL_SQLITE_PATH:
-      URMAIL_DATABASE_URL: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
-      URMAIL_DATABASE_URL_PLATFORM: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
-      URMAIL_DATABASE_URL_MIGRATE: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
-      URMAIL_DATABASE_URL_DOVECOT: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_PLATFORM: postgres://urmail_platform:${URMAIL_PG_PLATFORM_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_MIGRATE: postgres://urmail_migrate:${URMAIL_PG_MIGRATE_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_DOVECOT: postgres://urmail_dovecot:${URMAIL_PG_DOVECOT_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_AUTO_MIGRATE: ${URMAIL_AUTO_MIGRATE:-1}
       URMAIL_POLICY_ENABLED: "true"
       # policy sock 挪进 5000 可写卷（默认 /run/urmail-policy 对非 root 不可写）

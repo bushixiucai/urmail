@@ -70,11 +70,11 @@ printf '%s\\n' "$*" >> "$TRACE"''')
     def test_empty_or_old_sqlite_preserved(self):
         self.db.parent.mkdir()
         self.db.touch()
-        self.start(URMAIL_SQLITE_PATH=str(self.db))
+        self.start()
         self.assertEqual(self.db.read_bytes(), b"")
         subprocess.run(["sqlite3", self.db, "PRAGMA user_version=7"], check=True)
         original = self.db.read_bytes()
-        self.start(URMAIL_SQLITE_PATH=str(self.db))
+        self.start(DB_ENGINE="sqlite")
         self.assertEqual(self.db.read_bytes(), original)
         self.assertEqual(list(self.db.parent.iterdir()), [self.db])
 
@@ -120,7 +120,7 @@ printf '%s\\n' "$*" >> "$TRACE"''')
             log = run.stdout + run.stderr
             self.assertEqual(run.returncode, 0, log.replace(secret, "[redacted]"))
             self.assertNotIn(secret, log)
-            self.assertIn("PG password source: " + source, log)
+            self.assertIn("PG superuser password source: " + source, log)
         self.db.parent.mkdir()
         self.db.touch()
         refused = subprocess.run(command, cwd=self.directory, env=self.env,

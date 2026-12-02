@@ -13,7 +13,7 @@ Linux x86_64/arm64、Docker 24+ 与 **docker compose v2.20+**（depends_on `requ
 ## 快速开始
 
 ```sh
-cp .env.example .env                 # 修改 URMAIL_MYHOSTNAME/URMAIL_PRIMARY_DOMAIN 与 URMAIL_PG_PASSWORD
+cp .env.example .env                 # 修改域名，并为五个 PG 密码分别生成独立值
 for d in db mail certs config backup; do
   install -d -o 5000 -g 5000 -m 0750 "${URMAIL_DATA_ROOT:-data}/$d"
 done
@@ -26,7 +26,11 @@ docker compose exec urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz
 # 期望 {"status":"ok",...}（现行 config 强制 HTTP 回环绑定，故用 exec 口径而非宿主端口）
 ```
 
-新装使用 PostgreSQL。容器入口读取进程环境和 `URMAIL_ENV_FILE`，显式的 `URMAIL_DB_ENGINE` 与旧配置 `DB_ENGINE` 必须一致。已有 SQLite 部署可在迁移前使用登记的现存路径；容器检查 schema 和完整性，不执行 SQLite 初始化或自动迁移。开发夹具仍可显式使用 `urmailctl sqlite migrate up`。
+新装使用 PostgreSQL。基础 Compose 从其 PG 服务取得连接配置。对于已有的 SQLite 部署，需要沿用该部署的 Compose override。它须清空应用服务的四条 `URMAIL_DATABASE_URL` 系列连接，保留原数据库挂载和实际文件路径；如同时设置 `DB_ENGINE` 和 `URMAIL_DB_ENGINE`，两者须一致。单独启用 `sqlite` profile 仅涉及 Litestream。入口检查旧库 schema 和完整性，开发夹具可显式执行 `urmailctl sqlite migrate up`。
+
+迁移后的 PostgreSQL 服务使用单独的目标挂载。应用容器若仍能从标准路径 `/srv/urmail/data/db/urmail.sqlite` 看到旧库，启动会拒绝 PG 配置。备份、迁移和恢复工具可以只读挂载保留的源库。
+
+安装脚本按照 `--data-root`、进程的 `URMAIL_DATA_ROOT`、现有 `.env`、`./data` 的顺序选择根目录。相对路径按运行安装命令的项目目录解析为绝对路径，允许路径含空格。同一路径写入项目 `.env`，供后续 Compose 命令使用。
 
 服务明细见 `compose.yaml` 注释；数据布局见 §1.2：`${URMAIL_DATA_ROOT}` 单根下
 `db/ mail/ certs/ config/ backup/`，迁移=拷目录。
@@ -149,11 +153,13 @@ recordless 旁路等于跳过升级凭证落盘，未验证新栈即放行写者
 compose 形态不是“起容器就完事”：PostgreSQL 首次初始化依赖集群角色脚本，迁移 0001
 在角色缺失时会直接失败（`schema_migrations` 记 `1|dirty`）。
 
-1. **`.env`**：`cp .env.example .env` 后至少替换 `URMAIL_PG_PASSWORD`（`openssl rand -hex 24`），
+1. **`.env`**：`cp .env.example .env` 后为 `URMAIL_PG_SUPERUSER_PASSWORD`、
+   `URMAIL_PG_APP_PASSWORD`、`URMAIL_PG_PLATFORM_PASSWORD`、`URMAIL_PG_MIGRATE_PASSWORD`、
+   `URMAIL_PG_DOVECOT_PASSWORD` 分别生成独立值（每个执行一次 `openssl rand -hex 24`），
    并按部署调整 `URMAIL_DATA_ROOT` / `URMAIL_MYHOSTNAME` / `URMAIL_PRIMARY_DOMAIN`；
-   `.env` 权限 0600，不得入库。缺 `URMAIL_PG_PASSWORD` 时 compose 会以
-   `required variable URMAIL_PG_PASSWORD is missing a value` 拒绝插值，`upgrade.sh` 的 preflight
-   随之报 `pre-flight verdict unreadable` 并中止（fail-closed）。
+   `.env` 权限 0600，不得入库。缺 `URMAIL_PG_SUPERUSER_PASSWORD` 或任一 runtime 密码时 compose 会以
+   Compose required-variable 错误拒绝插值，`upgrade.sh` 的 preflight 随之报
+   `pre-flight verdict unreadable` 并中止（fail-closed）。
 2. **bootstrap.sql**：`compose.yaml` 把它挂到 `/docker-entrypoint-initdb.d/01-bootstrap.sql`，
    **仅在新数据目录的首次初始化时执行**。PostgreSQL 容器以 uid 70 运行，宿主文件必须可读：
    检出 umask 为 077 时 `internal/db/bootstrap.sql` 会变成 0600，初始化会失败并以
@@ -165,3 +171,39 @@ compose 形态不是“起容器就完事”：PostgreSQL 首次初始化依赖�
    宿主 `127.0.0.1:8080` 属 caddy，不是 urmaild。
 4. bootstrap 是一次性的：角色已存在时重复执行是幂等的；若 `schema_migrations` 已变 `dirty`，
    先诊断失败迁移，不要直接删表重来。
+5. **连接角色**：PostgreSQL `POSTGRES_USER`（默认 `urmail_admin`）只用于 PG 初始化和一次性设置。
+   初始化脚本用它创建四个有独立密码的 LOGIN 角色。`urmaild` 的四条数据库连接分别使用
+   `urmail_app`、`urmail_platform`、`urmail_migrate`、`urmail_dovecot`，权限与 native installer 约定相同；
+   superuser 凭据不注入应用容器。PostgreSQL 镜像仅在空数据目录首次初始化时读取这些值，
+   修改 `.env` 不会轮换已初始化集群中的角色密码。
+
+### 已初始化的旧 Compose PostgreSQL 卷
+
+旧版本 Compose 共用 `URMAIL_PG_USER` / `URMAIL_PG_PASSWORD` 运行连接。升级后的 Compose 改为四个独立角色；
+PostgreSQL 官方镜像不会在已有数据卷上重跑 `/docker-entrypoint-initdb.d`。因此旧卷不能只改代码后直接
+`docker compose up`：缺少新变量时配置校验会失败，或新健康检查/应用角色无法登录。请先完成这次一次性角色升级：
+
+1. 核对旧 PG 容器的数据挂载仍指向原来的 `${URMAIL_DATA_ROOT}/db/pg`，并在运行中的旧容器确认
+   `POSTGRES_USER` 是 superuser，且 `urmail_app`、`urmail_platform`、`urmail_migrate`、`urmail_dovecot`
+   已由早期 bootstrap 建立。不要更换 `URMAIL_DATA_ROOT`、PGDATA 或 Compose 项目名。
+2. 备份 `.env` 并保持权限 0600。在 `.env` 中设置 `URMAIL_PG_SUPERUSER` 为旧 `URMAIL_PG_USER`，
+   `URMAIL_PG_SUPERUSER_PASSWORD` 为旧 `URMAIL_PG_PASSWORD`；为四个 `URMAIL_PG_*_PASSWORD` runtime
+   变量分别生成互不相同的 48 位十六进制值。保留原数据卷。先执行 `docker compose config --quiet`。
+3. 停止 `urmaild` 写入者，随后只重建 PG 容器：`docker compose stop urmaild`、`docker compose up -d pg`。
+   该步骤必须继续挂载原有 PG 数据卷。它不会对非空卷自动执行初始化脚本。
+4. 在 PG 容器中手动运行已挂载的一次性角色脚本：
+   `docker compose exec -T pg /docker-entrypoint-initdb.d/02-runtime-roles.sh`。
+   脚本用容器的 `POSTGRES_USER` 登录，只给四个既有 runtime 角色设置独立 LOGIN 密码；它不改邮件行数据。
+   若脚本失败，保持 `urmaild` 停止，使用相同 `.env` 重跑脚本，直到成功。
+5. 查询四个角色的状态，期望 `urmail_app|t|f|f`、`urmail_platform|t|f|t`、
+   `urmail_migrate|t|f|f`、`urmail_dovecot|t|f|t`：
+
+   ```sh
+   docker compose exec -T pg sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT rolname,rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname IN ('\''urmail_app'\'','\''urmail_platform'\'','\''urmail_migrate'\'','\''urmail_dovecot'\'') ORDER BY rolname"'
+   ```
+
+   然后启动应用并验证 PostgreSQL、`urmaild` readiness 和 Webmail/API。确认稳定后才清理旧
+   `URMAIL_PG_USER` / `URMAIL_PG_PASSWORD`。
+
+若角色缺失、旧 superuser 无法登录或数据卷无法确定，停止升级并先制作隔离副本演练；不要用空卷初始化替代旧卷。
+此流程仅处理 Compose PostgreSQL 连接角色，不代替 SQLite → PostgreSQL 全量迁移、邮件目录/队列一致性核对或恢复演练。

@@ -342,20 +342,32 @@ func TestComposeStartupLegacyDefaultNeedsExistingFileAndNoPostgres(t *testing.T)
 	if _, err := LoadForComposeStartup(legacy); err == nil {
 		t.Fatal("new installation accepted without PostgreSQL configuration")
 	}
-	if err := os.WriteFile(legacy, []byte("fixture"), 0600); err != nil {
+	if err := os.WriteFile(legacy, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := LoadForComposeStartup(legacy); err == nil || !strings.Contains(err.Error(), "requires explicit SQLite configuration") {
+		t.Fatalf("existing SQLite without an explicit override should fail closed, got %v", err)
+	}
+	t.Setenv("URMAIL_DB_ENGINE", "sqlite")
 	cfg, err := LoadForComposeStartup(legacy)
 	if err != nil || !cfg.IsSQLite() || cfg.SQLitePath != legacy {
-		t.Fatalf("existing legacy selection = %v, sqlite = %v", err, cfg != nil && cfg.IsSQLite())
+		t.Fatalf("explicit legacy SQLite selection = %v, sqlite = %v", err, cfg != nil && cfg.IsSQLite())
 	}
+	t.Setenv("URMAIL_DB_ENGINE", "")
 	t.Setenv("URMAIL_DATABASE_URL", "postgres://app@pg/fixture")
 	if _, err := LoadForComposeStartup(legacy); err == nil {
 		t.Fatal("partial PostgreSQL configuration fell back to SQLite")
 	}
 	t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "postgres://platform@pg/fixture")
-	cfg, err = LoadForComposeStartup(legacy)
+	for _, engine := range []string{"sqlite", "postgres"} {
+		t.Setenv("URMAIL_DB_ENGINE", engine)
+		if _, err := LoadForComposeStartup(legacy); err == nil || !strings.Contains(err.Error(), "mounted SQLite database") {
+			t.Fatalf("PostgreSQL plus mounted source should be refused; engine %q, err %v", engine, err)
+		}
+	}
+	t.Setenv("URMAIL_DB_ENGINE", "postgres")
+	cfg, err = LoadForComposeStartup(filepath.Join(dir, "independent", "urmail.sqlite"))
 	if err != nil || cfg.IsSQLite() || cfg.SQLitePath != "" {
-		t.Fatal("configured PostgreSQL was displaced by the legacy file")
+		t.Fatal("separate PostgreSQL target was refused")
 	}
 }
