@@ -208,10 +208,7 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 		t.Fatalf("slice-mode login wrong-password body lacks INVALID_CREDENTIALS semantics: %s", authBody)
 	}
 
-	// 3b. Unmigrated / PG-only routes stay explicitly fail-closed (no panic, no
-	// PG fallback): /auth/me sits behind sliceUnmigratedGate (router.go:984-989,
-	// ahead of RequireAuth) and must answer 503 FEATURE_UNAVAILABLE even with a
-	// legal synthetic session attached.
+	// The mailbox bearer can read its own mailbox, but cannot restore a panel identity.
 	meReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/auth/me", nil)
 	meReq.Header.Set("Authorization", "Bearer "+loginPayload.Token)
 	meResp, err := ts.Client().Do(meReq)
@@ -220,11 +217,8 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 	}
 	meBody, _ := io.ReadAll(meResp.Body)
 	_ = meResp.Body.Close()
-	if meResp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("gated /api/v1/auth/me = %d (%s), want 503 FEATURE_UNAVAILABLE", meResp.StatusCode, meBody)
-	}
-	if !strings.Contains(string(meBody), "FEATURE_UNAVAILABLE") {
-		t.Fatalf("gated /api/v1/auth/me body lacks FEATURE_UNAVAILABLE semantics: %s", meBody)
+	if meResp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(meBody), "SESSION_EXPIRED") {
+		t.Fatalf("mailbox bearer at /api/v1/auth/me = %d (%s), want panel authentication rejection", meResp.StatusCode, meBody)
 	}
 
 	folderReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/mailbox/folders", nil)
