@@ -286,11 +286,12 @@ if [ -f /root/p4-cutover/checkout/.env ]; then
       && systemctl stop urmail-backup-auto.service >/dev/null 2>&1 \
       && timer_is_disabled urmail-backup-auto.timer \
       && service_is_stopped urmail-backup-auto.service \
+      && /usr/bin/python3 /usr/libexec/urmail/compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json >/dev/null 2>&1 \
       && systemctl enable --now urmail-compose-backup.timer >/dev/null 2>&1 \
       && timer_is_enabled_and_active urmail-compose-backup.timer; then
       :
     else
-      echo "ERROR: Compose backup schedule migration failed; disabling both schedules" >&2
+      echo "ERROR: Compose backup preflight or schedule migration failed; disabling both schedules" >&2
       compose_backup_disable_schedules || exit 1
     fi
   else
