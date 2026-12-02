@@ -44,16 +44,25 @@ export function MailboxSecurityDetails({
   const proofProblem =
     reason === "receive_proof_content_changed" ||
     reason === "receive_proof_invalid";
-  const alert = highRisk || failed || proofProblem;
-  const label = failed
-    ? "page.webmail.auth_dkim_fail"
-    : highRisk
-      ? "page.webmail.security_high_risk"
-      : proofProblem
-        ? `page.webmail.auth_reason_${reason}`
-        : record?.status === "pass"
+  const warnings: string[] = [];
+  if (failed) warnings.push(t("page.webmail.auth_dkim_fail"));
+  else if (proofProblem) warnings.push(t(`page.webmail.auth_reason_${reason}`));
+  if (highRisk) warnings.push(t("page.webmail.security_high_risk"));
+  const alert = warnings.length > 0;
+  const label = alert
+    ? warnings.join(" · ")
+    : t(
+        record?.status === "pass"
           ? "page.webmail.auth_dkim_pass"
-          : "page.webmail.auth_details";
+          : "page.webmail.auth_details",
+      );
+  const detailRiskLevel = highRisk
+    ? riskLevel === "critical"
+      ? "critical"
+      : "high"
+    : riskLevel === "low" || riskLevel === "medium"
+      ? riskLevel
+      : undefined;
 
   return (
     <div className="min-w-0 text-xs">
@@ -70,7 +79,7 @@ export function MailboxSecurityDetails({
         ) : record?.status === "pass" ? (
           <ShieldCheck className="size-3.5" aria-hidden />
         ) : null}
-        {t(label)}
+        {label}
         <ChevronDown
           className={`size-3 ${expanded ? "rotate-180" : ""}`}
           aria-hidden
@@ -107,8 +116,13 @@ export function MailboxSecurityDetails({
             })}
           </div>
           <div>{t("page.webmail.auth_spf_unknown")}</div>
-          {riskLevel && (
-            <div>{t(`page.webmail.security_risk_${riskLevel}`)}</div>
+          {detailRiskLevel && (
+            <div>{t(`page.webmail.security_risk_${detailRiskLevel}`)}</div>
+          )}
+          {score !== undefined && (
+            <div>
+              {t("webmail_next.ai_phishing_score", { score: score.toFixed(2) })}
+            </div>
           )}
           {indicators && indicators.length > 0 && (
             <ul className="list-disc list-inside">
