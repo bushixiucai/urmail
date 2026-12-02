@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -12,7 +13,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -443,7 +443,7 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 	}
 	ctx := authScopeContext(c)
 	session, err := h.Store.GetSessionByID(ctx, middleware.HashSessionToken(token))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", http.StatusUnauthorized
 	}
 	if err != nil {

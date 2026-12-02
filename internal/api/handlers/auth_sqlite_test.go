@@ -75,8 +75,12 @@ func newB7TestServer(t *testing.T) (*sql.DB, *httptest.Server) {
 			t.Fatalf("seed: %v\nstmt: %s", err, s)
 		}
 	}
+	opts := api.Options{SQLiteStore: db, Secrets: b7Secrets, PrimaryDomain: "box.urmail.cn"}
+	srv := httptest.NewServer(api.New(opts))
+	t.Cleanup(srv.Close)
+	// Seed cookies with the same origin that a login on this test server records.
 	seedSession := func(token string, user int64, exp, created, csrf string) {
-		if _, err = db.ExecContext(t.Context(), `INSERT INTO sessions(id,user_id,tenant_id,csrf_token,expires_at,created_at,kind,credential_version,origin_host) VALUES(?1,?2,NULL,?5,?3,?4,'panel',1,'box.urmail.cn')`, sid(token), user, exp, created, csrf); err != nil {
+		if _, err = db.ExecContext(t.Context(), `INSERT INTO sessions(id,user_id,tenant_id,csrf_token,expires_at,created_at,kind,credential_version,origin_host) VALUES(?1,?2,NULL,?5,?3,?4,'panel',1,?6)`, sid(token), user, exp, created, csrf, srv.Listener.Addr().String()); err != nil {
 			t.Fatalf("seed session %s: %v", token, err)
 		}
 	}
@@ -85,9 +89,6 @@ func newB7TestServer(t *testing.T) (*sql.DB, *httptest.Server) {
 	seedSession("s2-revoked", 100, expUsText, nowUsText, "csrf2")
 	seedSession("s4-nonadmin", 101, expUsText, nowUsText, "csrf4")
 	t.Cleanup(func() {})
-	opts := api.Options{SQLiteStore: db, Secrets: b7Secrets, PrimaryDomain: "box.urmail.cn"}
-	srv := httptest.NewServer(api.New(opts))
-	t.Cleanup(srv.Close)
 	return db, srv
 }
 
@@ -556,5 +557,32 @@ func TestB7LogoutWrongCSRFKeepsSession(t *testing.T) {
 		}
 	} else {
 		t.Error("session deleted despite CSRF rejection — must keep")
+	}
+}
+
+func TestDashboardSQLiteBrowserStatus(t *testing.T) {
+	_, srv := newB7TestServer(t)
+	for _, tc := range []struct {
+		name, cookie string
+		status       int
+		ready        bool
+	}{
+		{"platform admin", "s3-valid-admin", 200, true},
+		{"member", "s4-nonadmin", 403, false},
+		{"expired", "s1-expired", 401, false},
+		{"unknown", "not-a-session", 401, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := b7Get(t, srv, "/api/v1/auth/dashboard", "urmail_panel_session="+tc.cookie)
+			if resp.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d", resp.StatusCode, tc.status)
+			}
+			if tc.ready && body != `{"browser_session_ready":true}` {
+				t.Fatal("expected the active browser session")
+			}
+			if !tc.ready && len(body) != 0 {
+				t.Fatal("denied probe returned a body")
+			}
+		})
 	}
 }
