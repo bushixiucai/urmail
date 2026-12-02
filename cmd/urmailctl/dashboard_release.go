@@ -32,6 +32,7 @@ type dashboardReadiness struct {
 	Candidate  string                      `json:"candidate"`
 	Started    time.Time                   `json:"started"`
 	Plan       dashboardCutoverPlan        `json:"cutover"`
+	Mail       dashboardMailRepairPlan     `json:"isolated_mail_repair"`
 	Supplement dashboardSupplementEvidence `json:"supplement"`
 	Backup     dashboardBackupEvidence     `json:"backup"`
 }
@@ -186,6 +187,9 @@ func runDashboardRelease(ctx context.Context, args []string) error {
 		if _, err := prepareDashboardCutover(ctx); err != nil {
 			return err
 		}
+		if _, err := prepareDashboardMailRepair(ctx); err != nil {
+			return err
+		}
 		if _, err := dashboardRuntimeProbe(ctx, "baseline"); err != nil {
 			return fmt.Errorf("baseline protocol checks: %w", err)
 		}
@@ -239,11 +243,15 @@ func applyDashboardRound(ctx context.Context, root, dir string, round uint64, si
 		if _, probeErr := dashboardRuntimeProbe(ctx, "baseline"); probeErr != nil {
 			return probeErr
 		}
+		mail, err := prepareDashboardMailRepair(ctx)
+		if err != nil {
+			return err
+		}
 		supplement, supplementErr := storeDashboardSupplement(ctx, backup, since)
 		if supplementErr != nil {
 			return supplementErr
 		}
-		approval.Ready = dashboardReadiness{Generation: round, Candidate: dashboardCandidate, Started: since, Plan: plan, Backup: backup, Supplement: supplement}
+		approval.Ready = dashboardReadiness{Generation: round, Candidate: dashboardCandidate, Started: since, Plan: plan, Mail: mail, Backup: backup, Supplement: supplement}
 		state, marshalErr := json.Marshal(approval.Ready)
 		if marshalErr != nil {
 			return marshalErr
@@ -314,10 +322,16 @@ func applyDashboardRound(ctx context.Context, root, dir string, round uint64, si
 			return errors.New("prior receipt consumption belongs to a different attempt")
 		}
 	}
+	if err := applyDashboardMailRepair(ctx, ready.Mail); err != nil {
+		return err
+	}
 	if err := applyDashboardCutover(ctx, ready.Plan); err != nil {
 		return err
 	}
 	if err := verifyDashboardCutover(ctx, ready.Plan); err != nil {
+		return err
+	}
+	if err := verifyDashboardMailRepair(ctx, ready.Mail); err != nil {
 		return err
 	}
 	probes, err := dashboardRuntimeProbe(ctx, "cutover")

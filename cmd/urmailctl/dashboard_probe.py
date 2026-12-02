@@ -73,8 +73,19 @@ class LocalIMAP(imaplib.IMAP4_SSL):
         return self.ssl_context.wrap_socket(raw, server_hostname=self.host)
 
 
+class LocalSMTP(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        return socket.create_connection(("127.0.0.1", port), timeout)
+
+
 def mail_probe(qa, delivery):
     address = qa["QA_MBOX_EMAIL"]
+    with LocalSMTP(HOST, 25, timeout=8) as smtp:
+        smtp.ehlo()
+        check(smtp.mail(address)[0] == 250, "SMTP envelope sender")
+        unknown = "urmail-nonexistent-" + uuid.uuid4().hex + "@" + address.rsplit("@", 1)[1]
+        check(500 <= smtp.rcpt(unknown)[0] <= 599, "SMTP refusal of unknown local recipient")
+        smtp.rset()
     with LocalIMAP(HOST, 993, timeout=8, ssl_context=ssl.create_default_context()) as imap:
         check(imap.login(address, qa["QA_MBOX_PASSWORD"])[0] == "OK", "isolated IMAPS login")
         check(imap.select("INBOX", readonly=True)[0] == "OK", "isolated IMAPS examine")
@@ -86,7 +97,11 @@ def mail_probe(qa, delivery):
         msg["From"] = msg["To"] = address
         msg["Subject"] = "urMail release verification"
         msg.set_content("urMail synthetic probe " + marker)
-        with smtplib.SMTP("127.0.0.1", 25, timeout=12) as sender:
+        with LocalSMTP(HOST, 587, timeout=12) as sender:
+            sender.ehlo()
+            sender.starttls(context=ssl.create_default_context())
+            sender.ehlo()
+            sender.login(address, qa["QA_MBOX_PASSWORD"])
             check(not sender.send_message(msg), "SMTP test delivery")
         for _ in range(25):
             status, matches = imap.uid("search", None, "HEADER", "Message-ID", str(msg["Message-ID"]))
