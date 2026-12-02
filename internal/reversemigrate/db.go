@@ -1223,10 +1223,33 @@ func pgTableGuardColumns(ctx context.Context, tx pgx.Tx, table string) (bool, ma
 }
 
 func probeMailboxGuard(ctx context.Context, tx pgx.Tx) error {
+	var existingID int64
+	err := queryPGTriggerProbeRow(ctx, tx, `SELECT id FROM mailboxes ORDER BY id LIMIT 1`, &existingID)
+	if err == nil {
+		return probePGTriggerRejects(ctx, tx, "mailbox_password_version_guard", "42501", "MAILBOX_PASSWORD_VERSION_IMMUTABLE", func() error {
+			_, execErr := tx.Exec(ctx, `UPDATE mailboxes SET password_version = CASE WHEN password_version = 0 THEN 1 ELSE 0 END WHERE id = $1`, existingID)
+			return execErr
+		})
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("load mailbox_password_version_guard probe row: %w", err)
+	}
 	return probePGTriggerRejects(ctx, tx, "mailbox_password_version_guard", "23514", "MAILBOX_PASSWORD_VERSION_EXHAUSTED", func() error {
 		var domainID, tenantID int64
-		if err := tx.QueryRow(ctx, `SELECT id, tenant_id FROM domains ORDER BY id LIMIT 1`).Scan(&domainID, &tenantID); err != nil {
-			return fmt.Errorf("find domain fixture for mailbox guard probe: %w", err)
+		var fqdn string
+		_, domainCols, colErr := pgTableGuardColumns(ctx, tx, "domains")
+		if colErr != nil {
+			return fmt.Errorf("inspect domains schema for mailbox guard probe: %w", colErr)
+		}
+		if domainCols["fqdn"] {
+			if err := tx.QueryRow(ctx, `SELECT id, tenant_id, fqdn FROM domains ORDER BY id LIMIT 1`).Scan(&domainID, &tenantID, &fqdn); err != nil {
+				return fmt.Errorf("find domain fixture for mailbox guard probe: %w", err)
+			}
+		} else {
+			if err := tx.QueryRow(ctx, `SELECT id, tenant_id FROM domains ORDER BY id LIMIT 1`).Scan(&domainID, &tenantID); err != nil {
+				return fmt.Errorf("find domain fixture for mailbox guard probe: %w", err)
+			}
+			fqdn = "invalid.example"
 		}
 		var probeID int64
 		if err := tx.QueryRow(ctx, `SELECT candidate FROM generate_series(-9223372036854775807::bigint,-9223372036854775800::bigint) AS s(candidate)
@@ -1234,7 +1257,7 @@ func probeMailboxGuard(ctx context.Context, tx pgx.Tx) error {
 			return fmt.Errorf("find unused mailbox id for guard probe: %w", err)
 		}
 		localPart := fmt.Sprintf("__e7_guard_probe_%d", probeID)
-		address := localPart + "@invalid.example"
+		address := localPart + "@" + fqdn
 		if _, err := tx.Exec(ctx, `INSERT INTO mailboxes(id,tenant_id,domain_id,local_part,address,password_hash,password_version,password_revoke_pending)
 			OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,'probe',$6,false)`, probeID, tenantID, domainID, localPart, address, int64(math.MaxInt64)); err != nil {
 			return fmt.Errorf("insert mailbox guard probe fixture: %w", err)
