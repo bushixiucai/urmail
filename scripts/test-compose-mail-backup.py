@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline regression tests for the Compose native backup window."""
+import contextlib
 import copy
 import fcntl
 import importlib.util
@@ -319,6 +320,7 @@ class ComposeBackupTests(unittest.TestCase):
         self.addCleanup(writer.close)
         writer.execute("pragma journal_mode=wal")
         writer.execute("create table sample (id integer)")
+        writer.execute("insert into sample values(42)")
         writer.commit()
         site = self.root/"site"
         site.mkdir()
@@ -338,11 +340,18 @@ class ComposeBackupTests(unittest.TestCase):
                 stamp, stage = argv[5], Path(argv[7])
                 artifacts = []
                 snapshot = stage/f"urmail-{stamp}.sqlite"
-                writer.execute("vacuum into ?",(str(snapshot),))
+                native_input = Path(env["URMAIL_SQLITE_PATH"])
+                self.assertNotEqual(native_input, db)
+                self.assertEqual(native_input.parent.stat().st_mode & 0o777, 0o700)
+                with contextlib.closing(sqlite3.connect(native_input)) as native:
+                    self.assertEqual(native.execute("select id from sample").fetchall(), [(42,)])
+                    native.execute("pragma journal_mode=wal")
+                    native.execute("pragma wal_checkpoint(truncate)").fetchone()
+                    native.execute("vacuum into ?", (str(snapshot),))
                 for suffix in ("mail","config"):
                     (stage/f"urmail-{suffix}-{stamp}.tar.gz").write_bytes(suffix.encode())
                 for path in stage.iterdir():
-                    if "topology" not in path.name:
+                    if path.is_file() and "topology" not in path.name:
                         artifacts.append({"name":path.name,"size":path.stat().st_size,"sha256":backup.file_hash(path)})
                 (stage/f"urmail-{stamp}.sha256").write_text("".join(a["sha256"]+"  "+a["name"]+"\n" for a in artifacts))
                 (stage/f"urmail-{stamp}.manifest.json").write_text(json.dumps({
