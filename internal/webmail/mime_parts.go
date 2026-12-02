@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
 
@@ -148,7 +149,7 @@ func decodeMIMEText(body []byte, label string, isHTML bool) (string, error) {
 		enc, name = charset.Lookup("utf-8")
 	}
 	asciiLabel := strings.EqualFold(label, "us-ascii") || strings.EqualFold(label, "ascii")
-	ambiguousLatin := name == "windows-1252" && (!certain || asciiLabel)
+	ambiguousLatin := name == "windows-1252" && (asciiLabel || (!certain && !htmlDeclaresCharset(probe)))
 	if (name == "utf-8" || ambiguousLatin) && utf8.Valid(body) {
 		return string(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))), nil
 	}
@@ -161,6 +162,45 @@ func decodeMIMEText(body []byte, label string, isHTML bool) (string, error) {
 		return "", fmt.Errorf("%w: decoded text limit", ErrInvalidMIME)
 	}
 	return string(bytes.TrimPrefix(decoded, []byte("\xef\xbb\xbf"))), nil
+}
+
+// DetermineEncoding reports both an HTML meta declaration and its unlabelled
+// Windows-1252 fallback as uncertain. Only the latter may yield to valid UTF-8.
+func htmlDeclaresCharset(data []byte) bool {
+	z := html.NewTokenizer(bytes.NewReader(data[:min(1024, len(data))]))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return false
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag, _ := z.TagName()
+			if !bytes.Equal(tag, []byte("meta")) {
+				continue
+			}
+			var pragma, hasContentCharset bool
+			for {
+				key, value, more := z.TagAttr()
+				switch string(key) {
+				case "charset":
+					if e, _ := charset.Lookup(string(value)); e != nil {
+						return true
+					}
+				case "http-equiv":
+					pragma = strings.EqualFold(string(value), "content-type")
+				case "content":
+					_, params, _ := mime.ParseMediaType(string(value))
+					e, _ := charset.Lookup(params["charset"])
+					hasContentCharset = e != nil
+				}
+				if !more {
+					break
+				}
+			}
+			if pragma && hasContentCharset {
+				return true
+			}
+		}
+	}
 }
 
 func parseMIMEBodyStrict(raw []byte) (text, html string, atts []AttachmentMeta, err error) {
