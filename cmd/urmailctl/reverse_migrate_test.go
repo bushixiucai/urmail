@@ -30,6 +30,8 @@ func TestCutoverReverseMigrateCLIDryRunAndFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A configured database endpoint does not turn a Maildir-only preview into a DB operation.
+	t.Setenv("URMAIL_REVERSE_TARGET_PG_URL", "unused-in-this-preview")
 	var out bytes.Buffer
 	err := runCutoverWithWriter(context.Background(), []string{
 		"reverse-migrate",
@@ -49,7 +51,7 @@ func TestCutoverReverseMigrateCLIDryRunAndFailClosed(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("decode report: %v", err)
 	}
-	if !rep.DryRun || !rep.NoSLACommitment || rep.Maildir == nil || rep.Maildir.FilesCopied != 1 {
+	if rep.DB != nil || !rep.DryRun || !rep.NoSLACommitment || rep.Maildir == nil || rep.Maildir.FilesCopied != 1 {
 		t.Fatalf("unexpected CLI report: %+v", rep)
 	}
 	if _, err := os.Stat(filepath.Join(tgtMail, "u1/Maildir/cur/m1:2,S")); !os.IsNotExist(err) {
@@ -131,5 +133,35 @@ func TestCutoverReverseMigrateBaselinePKsJSONAndDualWriteDetection(t *testing.T)
 		"--baseline-pks-json", filepath.Join(dir, "missing.json"),
 	}, &out); err == nil {
 		t.Fatalf("expected error on missing --baseline-pks-json")
+	}
+}
+
+func TestCutoverReverseMigrateRequiresDatabaseForApply(t *testing.T) {
+	hold := filepath.Join(t.TempDir(), "upgrade.hold")
+	if err := os.WriteFile(hold, []byte("test-generation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"reverse-migrate", "--hold-file", hold, "--listeners-stopped", "--writers-stopped", "--sqlite-wal-clean", "--pg-writers-zero", "--target-pg-env", "URMAIL_TEST_REVERSE_TARGET"}
+	for _, tc := range []struct {
+		name, dsn string
+		extra     []string
+	}{
+		{name: "both missing"},
+		{name: "only source", extra: []string{"--sqlite", filepath.Join(t.TempDir(), "absent.sqlite")}},
+		{name: "only target", dsn: "unused"},
+		{name: "dry run with unpaired source", extra: []string{"--dry-run", "--sqlite", filepath.Join(t.TempDir(), "absent.sqlite")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("URMAIL_TEST_REVERSE_TARGET", tc.dsn)
+			var out bytes.Buffer
+			err := runCutoverWithWriter(context.Background(), append(append([]string(nil), args...), tc.extra...), &out)
+			if err == nil || !strings.Contains(err.Error(), "requires both") {
+				t.Fatalf("unexpected validation result: %v", err)
+			}
+			var rep reversemigrate.Report
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.DB != nil || rep.Reconciliation != nil {
+				t.Fatalf("unexpected report: %+v, err=%v", rep, err)
+			}
+		})
 	}
 }

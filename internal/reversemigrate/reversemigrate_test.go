@@ -662,3 +662,92 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 		t.Fatalf("expected restored alias_sender_logins_guard (23514), got %v", err)
 	}
 }
+
+func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
+	dsn := os.Getenv("URMAIL_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set URMAIL_TEST_DATABASE_URL for the isolated PG16 test")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	schema := fmt.Sprintf("e7_delete_test_%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	target, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	source, err := sqlitedb.Open(ctx, filepath.Join(t.TempDir(), "source.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	if _, err = source.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1); CREATE TABLE members (t INTEGER, m INTEGER, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = target.Exec(ctx, "CREATE TABLE items (id bigint PRIMARY KEY); INSERT INTO items VALUES (1),(2); CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)"); err != nil {
+		t.Fatal(err)
+	}
+	items := datamigrate.TypeMap{"items": {"id": {Table: "items", Column: "id", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
+	empty := map[string]map[string]bool{"items": {}}
+	for _, tc := range []struct {
+		name     string
+		baseline map[string]map[string]bool
+		wantErr  string
+	}{
+		{"no baseline", nil, "without a pre-cutover"},
+		{"unlisted table", map[string]map[string]bool{"another": {"2": true}}, "without a pre-cutover"},
+		{"unrecognized key", empty, "dual-write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := MigrateDBSQLiteToPG(ctx, source, target, items, tc.baseline, false)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var found bool
+			if err := target.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM items WHERE id=2)").Scan(&found); err != nil || !found {
+				t.Fatalf("target row lost: found=%v err=%v", found, err)
+			}
+		})
+	}
+	rep, err := MigrateDBSQLiteToPG(ctx, source, target, items, nil, true)
+	if err != nil || rep.RowsDeleted != 1 || !strings.Contains(strings.Join(rep.Actions, " "), "baseline before apply") {
+		t.Fatalf("preview: %+v, err=%v", rep, err)
+	}
+	rep, err = MigrateDBSQLiteToPG(ctx, source, target, items, map[string]map[string]bool{"items": {"2": true}}, false)
+	if err != nil || rep.RowsDeleted != 1 {
+		t.Fatalf("known baseline: %+v, err=%v", rep, err)
+	}
+	var remaining int
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM items").Scan(&remaining); err != nil || remaining != 1 {
+		t.Fatalf("unexpected target count: %d, err=%v", remaining, err)
+	}
+	members := datamigrate.TypeMap{"members": {"t": {Table: "members", Column: "t", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}, "m": {Table: "members", Column: "m", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
+	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, true)
+	if err != nil || !strings.Contains(strings.Join(rep.Actions, " "), "full-key") {
+		t.Fatalf("composite preview: %+v, err=%v", rep, err)
+	}
+	_, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "full-key") {
+		t.Fatalf("composite apply: err=%v", err)
+	}
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM members").Scan(&remaining); err != nil || remaining != 2 {
+		t.Fatalf("composite rows changed: count=%d, err=%v", remaining, err)
+	}
+	_, err = MigrateDBSQLiteToPG(ctx, source, target, nil, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "no mapped tables") {
+		t.Fatalf("empty mapping: err=%v", err)
+	}
+}

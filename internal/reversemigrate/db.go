@@ -263,21 +263,31 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 	tableDeletes := make(map[string][]string, len(tables))
 
 	for _, tbl := range tables {
-		pkCol, cols, hasAlwaysIdentity, pgSet, err := readPGTableMetaAndPKs(ctx, tx, tbl)
+		pkCols, cols, hasAlwaysIdentity, pgSet, err := readPGTableMetaAndPKs(ctx, tx, tbl)
 		if err != nil {
 			return rep, err
 		}
-		if pkCol == "" || len(cols) == 0 {
+		if len(pkCols) == 0 || len(cols) == 0 {
+			continue
+		}
+		pkCol := pkCols[0]
+		sqliteSet, err := readSQLitePKSet(ctx, sqliteDB, tbl, pkCol)
+		if err != nil {
+			return rep, err
+		}
+		if len(pkCols) > 1 {
+			if len(pgSet) != 0 || len(sqliteSet) != 0 {
+				if !dryRun {
+					return rep, fmt.Errorf("table %s: populated composite primary key requires a full-key migration", tbl)
+				}
+				rep.Actions = append(rep.Actions, fmt.Sprintf("table %s: populated composite primary key requires a full-key migration before apply", tbl))
+			}
 			continue
 		}
 		tablePKs[tbl] = pkCol
 		tableCols[tbl] = cols
 		tableAlwaysIdentity[tbl] = hasAlwaysIdentity
 
-		sqliteSet, err := readSQLitePKSet(ctx, sqliteDB, tbl, pkCol)
-		if err != nil {
-			return rep, err
-		}
 		var baseSet map[string]bool
 		if baselinePKs != nil {
 			baseSet = baselinePKs[tbl]
@@ -287,6 +297,12 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 			return rep, err
 		}
 		if len(delKeys) > 0 {
+			if baseSet == nil {
+				if !dryRun {
+					return rep, fmt.Errorf("table %s: refusing to delete PostgreSQL-only rows without a pre-cutover primary-key baseline", tbl)
+				}
+				rep.Actions = append(rep.Actions, fmt.Sprintf("table %s: proposed deletions require a pre-cutover primary-key baseline before apply", tbl))
+			}
 			tableDeletes[tbl] = delKeys
 			rep.Actions = append(rep.Actions, fmt.Sprintf("delete %d hard-deleted row(s) from PG table %s", len(delKeys), tbl))
 		}
@@ -298,6 +314,10 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 			rep.RowsDeleted += len(del)
 		}
 		return rep, nil
+	}
+
+	if len(tablePKs) == 0 {
+		return rep, fmt.Errorf("no mapped tables with a supported PostgreSQL primary key")
 	}
 
 	// Suspend non-internal PG triggers inside this transaction so bulk reverse copy
@@ -400,16 +420,19 @@ func readPGForeignKeys(ctx context.Context, tx pgx.Tx) (map[string][]string, err
 	return out, rows.Err()
 }
 
-func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) (string, []string, bool, map[string]bool, error) {
-	var pkCol string
+func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) ([]string, []string, bool, map[string]bool, error) {
+	var pkCols []string
 	err := tx.QueryRow(ctx, `
-		SELECT a.attname
-		FROM pg_index i
-		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-		WHERE i.indrelid = to_regclass($1) AND i.indisprimary
-		LIMIT 1`, tbl).Scan(&pkCol)
-	if err != nil || pkCol == "" {
-		return "", nil, false, nil, nil
+		SELECT ARRAY(
+			SELECT a.attname::text
+			FROM pg_index i
+			CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, pos)
+			JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+			WHERE i.indrelid = to_regclass($1) AND i.indisprimary AND k.pos <= i.indnkeyatts
+			ORDER BY k.pos
+		)`, tbl).Scan(&pkCols)
+	if err != nil || len(pkCols) == 0 {
+		return nil, nil, false, nil, err
 	}
 
 	colRows, err := tx.Query(ctx, `
@@ -418,7 +441,7 @@ func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) (string, 
 		WHERE table_schema = current_schema() AND table_name = $1
 		ORDER BY ordinal_position`, tbl)
 	if err != nil {
-		return "", nil, false, nil, err
+		return nil, nil, false, nil, err
 	}
 	var cols []string
 	hasAlwaysIdentity := false
@@ -427,30 +450,33 @@ func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) (string, 
 		var isAlways bool
 		if err := colRows.Scan(&c, &isAlways); err != nil {
 			colRows.Close()
-			return "", nil, false, nil, err
+			return nil, nil, false, nil, err
 		}
 		if isAlways {
 			hasAlwaysIdentity = true
 		}
 		cols = append(cols, c)
 	}
+	if err := colRows.Err(); err != nil {
+		return nil, nil, false, nil, err
+	}
 	colRows.Close()
 
-	pkRows, err := tx.Query(ctx, fmt.Sprintf(`SELECT "%s"::text FROM "%s"`, pkCol, tbl))
+	pkRows, err := tx.Query(ctx, fmt.Sprintf(`SELECT "%s"::text FROM "%s"`, pkCols[0], tbl))
 	if err != nil {
-		return "", nil, false, nil, err
+		return nil, nil, false, nil, err
 	}
 	pkSet := map[string]bool{}
 	for pkRows.Next() {
 		var k string
 		if err := pkRows.Scan(&k); err != nil {
 			pkRows.Close()
-			return "", nil, false, nil, err
+			return nil, nil, false, nil, err
 		}
 		pkSet[k] = true
 	}
 	pkRows.Close()
-	return pkCol, cols, hasAlwaysIdentity, pkSet, nil
+	return pkCols, cols, hasAlwaysIdentity, pkSet, pkRows.Err()
 }
 
 func readSQLitePKSet(ctx context.Context, db *sql.DB, tbl, pkCol string) (map[string]bool, error) {
