@@ -1,6 +1,12 @@
 import { lazy, Suspense, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
+import {
+  BrowserRouter,
+  Route,
+  Routes,
+  Navigate,
+  useMatch,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { I18nProvider } from "@/app/providers";
 import { AuthProvider, useAuth } from "@/app/auth-context";
@@ -11,6 +17,11 @@ import { isWebmailNextEnabled } from "@/features/webmail-next/feature-flag";
 
 const LoginPage = lazy(() =>
   import("@/features/auth/login-page").then((m) => ({ default: m.LoginPage })),
+);
+const MonitoringAccessPage = lazy(() =>
+  import("@/features/dashboard/monitoring-access").then((m) => ({
+    default: m.MonitoringAccessPage,
+  })),
 );
 const DashboardPage = lazy(() =>
   import("@/features/dashboard/dashboard-page").then((m) => ({
@@ -240,13 +251,31 @@ function WebmailInboxRoute() {
   return <MailboxInboxPage />;
 }
 
+// The monitoring entry verifies the browser and mailbox sessions itself.
+// Avoid mounting the console bootstrap and its credential cleanup on this route.
+function RouteSession({ children }: { children: React.ReactNode }) {
+  return useMatch("/dashboard/*") ? (
+    children
+  ) : (
+    <AuthProvider>{children}</AuthProvider>
+  );
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <AuthProvider>
-          <BrowserRouter>
+        <BrowserRouter>
+          <RouteSession>
             <Routes>
+              <Route
+                path="/dashboard/*"
+                element={
+                  <LazyPage>
+                    <MonitoringAccessPage />
+                  </LazyPage>
+                }
+              />
               <Route
                 path="/ai"
                 element={
@@ -522,8 +551,8 @@ export function App() {
                 }
               />
             </Routes>
-          </BrowserRouter>
-        </AuthProvider>
+          </RouteSession>
+        </BrowserRouter>
       </I18nProvider>
     </QueryClientProvider>
   );

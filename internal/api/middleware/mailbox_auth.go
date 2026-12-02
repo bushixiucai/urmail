@@ -67,7 +67,7 @@ func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.Credentia
 			return
 		}
 		brand, branded := c.Get(ContextBrandID)
-		if !sessionOriginAllowed(c, session.OriginHost) {
+		if !SessionOriginAllowed(c, session.OriginHost) {
 			c.AbortWithStatusJSON(401, gin.H{"error": gin.H{"code": "SESSION_ORIGIN_MISMATCH", "message": "error.SESSION_ORIGIN_MISMATCH"}})
 			return
 		}

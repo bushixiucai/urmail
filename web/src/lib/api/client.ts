@@ -148,15 +148,15 @@ export function setCSRFToken(csrf: string, remember = true): void {
   }
 }
 
-export function clearAuth(): void {
+export function clearAuth({ keepMailbox = false } = {}): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
     window.localStorage.removeItem(CSRF_TOKEN_KEY);
-    window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
+    if (!keepMailbox) window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
     window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
     window.sessionStorage.removeItem(CSRF_TOKEN_KEY);
-    window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
+    if (!keepMailbox) window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
   } catch {
     // Ignore storage errors
   }

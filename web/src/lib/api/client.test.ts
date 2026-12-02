@@ -189,6 +189,15 @@ describe("API error contracts", () => {
       expect(window.localStorage.getItem("urmail.csrf-token")).toBeNull();
     });
 
+    it("keeps the independent mailbox session when panel validation expires", () => {
+      setSessionToken("expired");
+      setCSRFToken("csrf");
+      sessionStorage.setItem("urmail.mailbox-token", "mailbox");
+      clearAuth({ keepMailbox: true });
+      expect(getSessionToken()).toBeNull();
+      expect(sessionStorage.getItem("urmail.mailbox-token")).toBe("mailbox");
+    });
+
     it("clearAuth cleans both localStorage, sessionStorage and mailbox token", () => {
       window.localStorage.setItem("urmail.session-token", "tok1");
       window.localStorage.setItem("urmail.csrf-token", "csrf1");

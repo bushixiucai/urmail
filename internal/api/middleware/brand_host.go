@@ -152,7 +152,8 @@ func legacyOriginAllowed(c *gin.Context) bool {
 	return strings.TrimSuffix(actual, ".") == canonical
 }
 
-func sessionOriginAllowed(c *gin.Context, origin string) bool {
+// SessionOriginAllowed checks a stored browser session against the request origin.
+func SessionOriginAllowed(c *gin.Context, origin string) bool {
 	if origin != "" {
 		return origin == OriginHost(c.Request.Host)
 	}

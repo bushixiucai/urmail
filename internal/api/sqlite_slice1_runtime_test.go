@@ -714,3 +714,36 @@ func TestSlice1SQLiteBrandLookupFailureFailsClosed(t *testing.T) {
 		t.Fatalf("restored brand settings = %d %s", code, body)
 	}
 }
+
+func TestDashboardMailboxSessionAndSQLiteGate(t *testing.T) {
+	_, server := newSlice1Server(t)
+	client := &slice1Client{t: t, server: server}
+	for _, token := range []string{"", "invalid"} {
+		client.token = token
+		if code, body := client.do(http.MethodHead, "/api/v1/mailbox/session", ""); code != 401 || body != "" {
+			t.Fatalf("anonymous mailbox probe: %d", code)
+		}
+	}
+	client.token = ""
+	code, body := client.do(http.MethodPost, "/api/v1/mailbox/session", `{"email":"alice@a.example.test","password":"slice1-mailbox-password"}`)
+	var session struct {
+		Token string `json:"token"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &session) != nil || session.Token == "" {
+		t.Fatalf("fixture mailbox login: %d", code)
+	}
+	client.token = session.Token
+	if code, body := client.do(http.MethodHead, "/api/v1/mailbox/session", ""); code != 204 || body != "" {
+		t.Fatalf("mailbox probe: %d", code)
+	}
+	for _, path := range []string{"/api/v1/auth/check", "/api/v1/auth/dashboard"} {
+		if code, body := client.do(http.MethodGet, path, ""); code != 503 || !strings.Contains(body, "FEATURE_UNAVAILABLE") {
+			t.Fatalf("SQLite platform gate %s: %d", path, code)
+		}
+	}
+	for _, path := range []string{"/dashboard/api/search", "/dashboard/public/build/app.js"} {
+		if code, _ := client.do(http.MethodGet, path, ""); code != 404 {
+			t.Fatalf("direct app fallback %s: %d", path, code)
+		}
+	}
+}

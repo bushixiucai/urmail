@@ -4,8 +4,9 @@ import {
   usePublicBrand,
 } from "@/components/brand/public-brand";
 import { useState, FormEvent } from "react";
+import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Mail, Lock, AlertCircle, ArrowRight, Info } from "lucide-react";
 import { useAuth, User, TenantInfo } from "@/app/auth-context";
@@ -53,6 +54,28 @@ export function LoginPage() {
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
 
+  const [params] = useSearchParams();
+  const finishLogin = (data: LoginResponse) => {
+    login(
+      data.token,
+      data.csrf_token,
+      data.user,
+      data.tenants,
+      data.is_admin,
+      data.current_tenant_id,
+      remember,
+    );
+    setLocale(data.user.locale || "zh-CN");
+    if (params.has("returnTo")) {
+      navigate(monitoringTarget(params.get("returnTo")), {
+        replace: true,
+        state: { dashboardLogin: true },
+      });
+    } else {
+      navigate("/console");
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -70,17 +93,7 @@ export function LoginPage() {
         return;
       }
 
-      login(
-        data.token,
-        data.csrf_token,
-        data.user,
-        data.tenants,
-        data.is_admin,
-        data.current_tenant_id,
-        remember,
-      );
-      setLocale(data.user.locale || "zh-CN");
-      navigate("/console");
+      finishLogin(data);
     } catch (err: unknown) {
       if (
         err instanceof ApiRequestError &&
@@ -111,17 +124,7 @@ export function LoginPage() {
         method: "POST",
         body: { mfa_token: mfaToken, code: mfaCode },
       });
-      login(
-        data.token,
-        data.csrf_token,
-        data.user,
-        data.tenants,
-        data.is_admin,
-        data.current_tenant_id,
-        remember,
-      );
-      setLocale(data.user.locale || "zh-CN");
-      navigate("/console");
+      finishLogin(data);
     } catch (err: unknown) {
       if (err instanceof ApiRequestError) {
         setError(
