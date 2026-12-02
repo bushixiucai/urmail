@@ -3,6 +3,7 @@ package reversemigrate
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/datamigrate"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -370,6 +372,185 @@ func TestPG16ReverseMigrationTriggerModesPreserved(t *testing.T) {
 		if visible != 2 {
 			t.Fatalf("platform owner sees %d rows after reverse migration, want 2", visible)
 		}
+	}
+}
+
+func seedEmptyGuardTables(t *testing.T, target *pgxpool.Pool, mailboxTrigger, aliasTrigger string) {
+	t.Helper()
+	if _, err := target.Exec(t.Context(), `DO $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='urmail_platform') THEN
+			CREATE ROLE urmail_platform NOLOGIN;
+		END IF;
+	END $$`); err != nil {
+		t.Fatal(err)
+	}
+	seedReversePair(t, nil, target, "", `
+		CREATE TABLE domains(id bigint PRIMARY KEY, tenant_id bigint NOT NULL);
+		INSERT INTO domains(id,tenant_id) VALUES(1,1);
+		CREATE TABLE mailboxes(
+			id bigint PRIMARY KEY, tenant_id bigint NOT NULL, domain_id bigint NOT NULL,
+			local_part text NOT NULL, address text NOT NULL UNIQUE, password_hash text NOT NULL,
+			password_version bigint NOT NULL, password_revoke_pending boolean NOT NULL);
+		CREATE TABLE mailbox_aliases(
+			id bigint PRIMARY KEY, tenant_id bigint NOT NULL, domain_id bigint NOT NULL,
+			local_part text NOT NULL, target text NOT NULL, kind text NOT NULL, sender_logins text[] NOT NULL);
+		CREATE FUNCTION mailbox_guard_probe() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE trusted boolean;
+		BEGIN
+			trusted := current_setting('role',true)='urmail_platform';
+			IF TG_OP='INSERT' THEN
+				IF NOT trusted AND NEW.password_version<>0 THEN
+					RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_IMMUTABLE' USING ERRCODE='42501';
+				END IF;
+				RETURN NEW;
+			END IF;
+			IF NEW.password_hash IS DISTINCT FROM OLD.password_hash THEN
+				IF OLD.password_version=9223372036854775807 THEN
+					RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_EXHAUSTED' USING ERRCODE='23514';
+				END IF;
+				NEW.password_version:=OLD.password_version+1;
+			ELSIF NEW.password_version<>OLD.password_version THEN
+				RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_IMMUTABLE' USING ERRCODE='42501';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE FUNCTION alias_guard_probe() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF '__e7_probe_invalid__'=ANY(NEW.sender_logins) THEN
+				RAISE EXCEPTION 'ALIAS_SENDER_LOGIN_NOT_TENANT_MAILBOX' USING ERRCODE='23514';
+			END IF;
+			RETURN NEW;
+		END $$;
+		`+mailboxTrigger+aliasTrigger)
+	var schema string
+	if err := target.QueryRow(t.Context(), "SELECT current_schema()").Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+	if _, err := target.Exec(t.Context(), fmt.Sprintf(`
+		ALTER SCHEMA %s OWNER TO urmail_platform;
+		ALTER TABLE %s.domains OWNER TO urmail_platform;
+		ALTER TABLE %s.mailboxes OWNER TO urmail_platform;
+		ALTER TABLE %s.mailbox_aliases OWNER TO urmail_platform;
+		ALTER FUNCTION %s.mailbox_guard_probe() OWNER TO urmail_platform;
+		ALTER FUNCTION %s.alias_guard_probe() OWNER TO urmail_platform;`, quotedSchema, quotedSchema, quotedSchema, quotedSchema, quotedSchema, quotedSchema)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const mailboxGuardTriggerDDL = `CREATE TRIGGER mailbox_password_version_guard BEFORE INSERT OR UPDATE ON mailboxes FOR EACH ROW EXECUTE FUNCTION mailbox_guard_probe();`
+const aliasGuardTriggerDDL = `CREATE TRIGGER alias_sender_logins_guard BEFORE INSERT OR UPDATE ON mailbox_aliases FOR EACH ROW EXECUTE FUNCTION alias_guard_probe();`
+
+func TestPG16ReverseMigrationEmptyMailboxAndAliasGuardProbes(t *testing.T) {
+	_, target := isolatedReversePair(t)
+	seedEmptyGuardTables(t, target, mailboxGuardTriggerDDL, aliasGuardTriggerDDL)
+	tx, err := target.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE urmail_platform"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := snapshotPGTriggers(t.Context(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err != nil {
+		t.Fatalf("valid guards should be exercised with rollback-only fixtures on empty tables: %v", err)
+	}
+	for _, table := range []string{"mailboxes", "mailbox_aliases"} {
+		var count int
+		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("probe fixture leaked into %s: count=%d err=%v", table, count, err)
+		}
+	}
+}
+
+func TestPG16ReverseMigrationMissingAndDamagedGuardRejected(t *testing.T) {
+	t.Run("partial_guard_schema", func(t *testing.T) {
+		_, target := isolatedReversePair(t)
+		seedReversePair(t, nil, target, "", `
+			CREATE TABLE mailboxes(id bigint PRIMARY KEY, password_version bigint NOT NULL);
+			CREATE TABLE mailbox_aliases(marker bigint PRIMARY KEY);`)
+		tx, err := target.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		saved, err := snapshotPGTriggers(t.Context(), tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err == nil || !strings.Contains(err.Error(), "incomplete PostgreSQL guard schema for mailboxes: missing columns password_hash, password_revoke_pending") {
+			t.Fatalf("partial guard schema must be rejected, got %v", err)
+		}
+	})
+	t.Run("missing_guard", func(t *testing.T) {
+		_, target := isolatedReversePair(t)
+		seedEmptyGuardTables(t, target, "", aliasGuardTriggerDDL)
+		tx, err := target.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		saved, err := snapshotPGTriggers(t.Context(), tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err == nil || !strings.Contains(err.Error(), "required PostgreSQL guard trigger mailbox_password_version_guard is missing") {
+			t.Fatalf("missing guard must block reconciliation, got %v", err)
+		}
+	})
+	t.Run("wrong_message_same_sqlstate", func(t *testing.T) {
+		_, target := isolatedReversePair(t)
+		seedEmptyGuardTables(t, target, mailboxGuardTriggerDDL, `
+			CREATE OR REPLACE FUNCTION alias_guard_probe() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF '__e7_probe_invalid__'=ANY(NEW.sender_logins) THEN
+					RAISE EXCEPTION 'ALIAS_SENDER_LOGIN_NOT_TENANT_MAILBOX: spoof' USING ERRCODE='23514';
+				END IF;
+				RETURN NEW;
+			END $$;
+			`+aliasGuardTriggerDDL)
+		tx, err := target.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		saved, err := snapshotPGTriggers(t.Context(), tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err == nil || !strings.Contains(err.Error(), "returned SQLSTATE 23514; expected SQLSTATE 23514") || strings.Contains(err.Error(), "spoof") {
+			t.Fatalf("unrelated constraint error must not certify the alias guard, got %v", err)
+		}
+	})
+}
+
+func TestPG16ReverseMigrationGuardProbeLookupErrorsRejected(t *testing.T) {
+	_, target := isolatedReversePair(t)
+	seedReversePair(t, nil, target, "", `
+		CREATE TABLE mailboxes(marker bigint PRIMARY KEY);
+		CREATE TABLE mailbox_aliases(marker bigint PRIMARY KEY);
+		CREATE FUNCTION mailbox_guard_probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+		CREATE FUNCTION alias_guard_probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+		CREATE TRIGGER mailbox_password_version_guard BEFORE UPDATE ON mailboxes FOR EACH ROW EXECUTE FUNCTION mailbox_guard_probe();
+		CREATE TRIGGER alias_sender_logins_guard BEFORE UPDATE ON mailbox_aliases FOR EACH ROW EXECUTE FUNCTION alias_guard_probe();`)
+	tx, err := target.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	saved, err := snapshotPGTriggers(t.Context(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err == nil ||
+		!strings.Contains(err.Error(), "mailbox_password_version_guard returned SQLSTATE 42P01") ||
+		!strings.Contains(err.Error(), "load alias_sender_logins_guard probe row: PostgreSQL lookup failed (SQLSTATE 42703)") ||
+		strings.Contains(err.Error(), "column \"id\" does not exist") {
+		t.Fatalf("expected every guard lookup error to reject reconciliation, got %v", err)
 	}
 }
 

@@ -559,9 +559,13 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	defer func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE") }()
 
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE %s.domains (id bigint PRIMARY KEY, tenant_id bigint NOT NULL);
+		INSERT INTO %s.domains(id,tenant_id) VALUES(1,1);
 		CREATE TABLE %s.mailboxes (
 			id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 			tenant_id bigint NOT NULL,
+			domain_id bigint NOT NULL,
+			local_part text NOT NULL,
 			address text NOT NULL,
 			status text NOT NULL,
 			password_hash text NOT NULL DEFAULT '',
@@ -587,10 +591,13 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 				END IF;
 				RETURN NEW;
 			END IF;
-			IF NEW.password_hash IS NOT DISTINCT FROM OLD.password_hash THEN
-				IF NEW.password_version <> OLD.password_version OR (NEW.password_revoke_pending IS DISTINCT FROM OLD.password_revoke_pending) THEN
-					RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_IMMUTABLE' USING ERRCODE = '42501';
+			IF NEW.password_hash IS DISTINCT FROM OLD.password_hash THEN
+				IF OLD.password_version = 9223372036854775807 THEN
+					RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_EXHAUSTED' USING ERRCODE = '23514';
 				END IF;
+				NEW.password_version := OLD.password_version + 1;
+			ELSIF NEW.password_version <> OLD.password_version OR (NEW.password_revoke_pending IS DISTINCT FROM OLD.password_revoke_pending) THEN
+				RAISE EXCEPTION 'MAILBOX_PASSWORD_VERSION_IMMUTABLE' USING ERRCODE = '42501';
 			END IF;
 			RETURN NEW;
 		END $$;
@@ -607,7 +614,7 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 			RETURN NEW;
 		END $$;
 		CREATE TRIGGER alias_sender_logins_guard BEFORE INSERT OR UPDATE OF tenant_id, sender_logins ON %s.mailbox_aliases FOR EACH ROW EXECUTE FUNCTION %s.alias_guard();
-	`, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema)); err != nil {
+	`, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema)); err != nil {
 		t.Fatalf("seed pg schema: %v", err)
 	}
 
@@ -665,14 +672,16 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 		CREATE TABLE mailboxes (
 			id INTEGER PRIMARY KEY,
 			tenant_id INTEGER NOT NULL,
+			domain_id INTEGER NOT NULL,
+			local_part TEXT NOT NULL,
 			address TEXT NOT NULL,
 			status TEXT NOT NULL,
 			password_hash TEXT NOT NULL,
 			password_version INTEGER NOT NULL,
 			password_revoke_pending INTEGER NOT NULL
 		);
-		INSERT INTO mailboxes(id, tenant_id, address, status, password_hash, password_version, password_revoke_pending)
-		VALUES(1, 1, 'user-a@example.test', 'active', 'hash1', 2, 1);
+		INSERT INTO mailboxes(id, tenant_id, domain_id, local_part, address, status, password_hash, password_version, password_revoke_pending)
+		VALUES(1, 1, 1, 'user-a', 'user-a@example.test', 'active', 'hash1', 2, 1);
 
 		CREATE TABLE mailbox_scheduled_sends (
 			id INTEGER PRIMARY KEY,
@@ -696,6 +705,8 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 		"mailboxes": {
 			"id":                      {Table: "mailboxes", Column: "id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
 			"tenant_id":               {Table: "mailboxes", Column: "tenant_id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
+			"domain_id":               {Table: "mailboxes", Column: "domain_id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
+			"local_part":              {Table: "mailboxes", Column: "local_part", PGType: "text", SQLiteType: "TEXT", Encoding: datamigrate.EncodingPassthrough},
 			"address":                 {Table: "mailboxes", Column: "address", PGType: "text", SQLiteType: "TEXT", Encoding: datamigrate.EncodingPassthrough},
 			"status":                  {Table: "mailboxes", Column: "status", PGType: "text", SQLiteType: "TEXT", Encoding: datamigrate.EncodingPassthrough},
 			"password_hash":           {Table: "mailboxes", Column: "password_hash", PGType: "text", SQLiteType: "TEXT", Encoding: datamigrate.EncodingPassthrough},
