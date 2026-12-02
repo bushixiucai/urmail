@@ -187,8 +187,8 @@ def main(mode):
     qa = identity()
     panel(qa, baseline)
     print("isolated platform login, Grafana and logout: ok", flush=True)
-    mail_probe(qa, mode == "cutover")
-    print("isolated IMAPS: ok" if mode != "cutover" else "isolated SMTP delivery and IMAPS body readback: ok", flush=True)
+    mail_probe(qa, not baseline)
+    print("isolated IMAPS: ok" if baseline else "isolated SMTP delivery and IMAPS body readback: ok", flush=True)
 
 
 if __name__ == "__main__":
