@@ -115,6 +115,17 @@ func inspectPGTables(ctx context.Context, tx pgx.Tx) (map[string]tablePresence, 
 	return tables, nil
 }
 
+// sqliteOnlyDefaultColumnChecks maps documented SQLite-only columns (added in
+// migrations_sqlite/0001_init.sql:2053-2055 for the SQLite scheduler) to fixed
+// literal queries that verify every row still carries the inert default value.
+var sqliteOnlyDefaultColumnChecks = map[string]map[string]string{
+	"mailbox_scheduled_sends": {
+		"scheduled_at": `SELECT count(*) FROM "mailbox_scheduled_sends" WHERE "scheduled_at" IS NOT NULL`,
+		"slot_tz":      `SELECT count(*) FROM "mailbox_scheduled_sends" WHERE "slot_tz" IS NULL OR "slot_tz" <> 'UTC'`,
+		"retry_count":  `SELECT count(*) FROM "mailbox_scheduled_sends" WHERE "retry_count" IS NULL OR "retry_count" <> 0`,
+	},
+}
+
 func validateColumnCoverage(ctx context.Context, source *sql.Tx, table string, targetCols []string, mapping map[string]datamigrate.ColumnMap) error {
 	rows, err := source.QueryContext(ctx, "SELECT name FROM pragma_table_xinfo(?)", table)
 	if err != nil {
@@ -122,6 +133,10 @@ func validateColumnCoverage(ctx context.Context, source *sql.Tx, table string, t
 	}
 	defer rows.Close()
 	var sourceCols []string
+	var pendingDefaultChecks []struct {
+		col   string
+		query string
+	}
 	for rows.Next() {
 		var col string
 		if err := rows.Scan(&col); err != nil {
@@ -129,11 +144,27 @@ func validateColumnCoverage(ctx context.Context, source *sql.Tx, table string, t
 		}
 		sourceCols = append(sourceCols, col)
 		if _, ok := mapping[col]; !ok || !slices.Contains(targetCols, col) {
+			if q, allowed := sqliteOnlyDefaultColumnChecks[table][col]; allowed {
+				pendingDefaultChecks = append(pendingDefaultChecks, struct {
+					col   string
+					query string
+				}{col: col, query: q})
+				continue
+			}
 			return fmt.Errorf("table %s: source column %s lacks a mapped target", table, col)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	for _, chk := range pendingDefaultChecks {
+		var nonDefaultCount int
+		if err := source.QueryRowContext(ctx, chk.query).Scan(&nonDefaultCount); err != nil {
+			return fmt.Errorf("table %s: verify SQLite-only column %s: %w", table, chk.col, err)
+		}
+		if nonDefaultCount > 0 {
+			return fmt.Errorf("table %s: SQLite-only column %s contains %d non-default rows", table, chk.col, nonDefaultCount)
+		}
 	}
 	for _, col := range targetCols {
 		if !slices.Contains(sourceCols, col) {
