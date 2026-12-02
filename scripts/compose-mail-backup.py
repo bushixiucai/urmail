@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 SERVICES = ("urmaild", "postfix", "dovecot", "urmail-signer")
 LABEL = "com.docker.compose."
@@ -890,8 +891,17 @@ def collect(plan, state, guard, lockfd, persist):
                                                   Path(plan["storage_root"]) / "archive",
                                                   Path(plan["storage_root"]) / "mail"))
         cli = root_binary(plan["cli"], plan["cli_sha256"])
-        monitored([str(cli), "backup", "--include-mail", "--maintenance", "--stamp", stamp,
-                   "--out-dir", str(stage)], env_inputs(plan), guard, lockfd)
+        # The native CLI checkpoints its input before VACUUM INTO. Even an
+        # empty WAL truncate advances data_version on a separate reader. Give
+        # it a page-consistent copy, keeping the live observer on the same
+        # connection throughout capture so every external commit is rejected.
+        with tempfile.TemporaryDirectory(dir=stage, prefix=".sqlite-input-") as isolated:
+            native_input = Path(isolated) / "source.sqlite"
+            with contextlib.closing(sqlite3.connect(native_input)) as replica:
+                observer.backup(replica)
+            env = {**env_inputs(plan), "URMAIL_SQLITE_PATH": str(native_input)}
+            monitored([str(cli), "backup", "--include-mail", "--maintenance", "--stamp", stamp,
+                       "--out-dir", str(stage)], env, guard, lockfd)
         require(first_inputs == input_fingerprint(inputs), "backup inputs changed while writers were stopped")
         require(os.path.samestat(original_db, Path(plan["sqlite"]).stat()), "SQLite file replaced during backup")
         require(data_version() == first_version, "a separate SQLite writer committed during backup")
