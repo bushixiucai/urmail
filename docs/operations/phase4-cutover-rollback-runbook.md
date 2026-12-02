@@ -1,134 +1,70 @@
-# Phase 4 同机原地切换与回滚 Runbook
+# SQLite → PostgreSQL 生产迁移 Runbook
 
-> **状态：`DRAFT（未演练）——禁止据此直接执行生产切换；每条标 [待实装核定] 的步骤须由 DevOps 在隔离环境实跑并签字后转正式版`**
+> **状态：DRAFT，尚不可执行生产切换。** 当前 `urmailctl cutover reverse-migrate` 是数据合并原语，不是生产切换协调器。只有前向协调器、隔离全栈演练和独立复核完成后，才可开始生产迁移。
 >
-> 基线提交：`813e74d2bfafd6db7ca3efedff121d62a3f9b7cb`（已合入 S5 迁移器 CLI、S6 auth 快照遥测、S7.5 SQLite 恢复全链；本 S8 切片新增 `internal/cutover` + `urmailctl cutover` + `scripts/test-s8-cutover-drill.py`）
-> 依据文档：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md`（§1.6、§3 Phase 4、§4）、`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md`（§5.4、§7 S8、§9.2）
+> **当前应用版本范围：** 本次生产版本可以继续使用现有 SQLite runtime；本草案不授权、也不要求本次生产切换数据库。PostgreSQL-only 是后续迁移门禁。启动迁移后，SQLite 将作为冻结源和受保护证据保留。
 
----
+## 1. 发布门禁
 
-## 1. 前置门禁
+以下门禁全部必需。缺少、过期或含义不明的证明都会阻断切换，不得为赶维护窗口绕过。
 
-切换前必须全部满足以下前置条件；**新鲜完整备份未通过不得开始任何停写或切换操作，且切换前严禁使用 `--skip-preflight`**（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4；`cmd/urmailctl/upgrade.go:111,932-995`）。
+1. **源、目标身份**
+   - 固定经复核的完整源码 SHA 和目标机。源码与磁盘预检通过后只在获准目标机上构建；记录源码 SHA、镜像 digest、runtime Compose project 和配置身份。
+   - 新建独立空 PostgreSQL 数据卷，使用精确复核过的 schema 和 roles。不得复用或清理现有 staging 卷 `urmail-m8-cutover-pg` 及其 bind mount 数据。
+   - 保留生产 SQLite 数据库及其 WAL/SHM 文件作为冻结源。不得用较早快照覆盖线上数据库。
 
-1. **唯一硬门禁：新鲜完整备份 + S3 双落点核验**
-   - 核验最新一条 `backup_runs` 为 `state='success'` 且 `scope='local-mail-and-metadata'`，未超新鲜度窗口（默认 24h），且存在有效 `offsite_state='uploaded'` 与 `offsite_uri`（来源：`cmd/urmailctl/upgrade.go:971-995`；`upgrade.sh:153-185`）。
-   - 执行只读远端核验（不改本地状态）：
-     ```bash
-     urmailctl backup verify-offsite --manifest <MANIFEST_FILE> --uri <OFFSITE_URI> --identity <AGE_IDENTITY_FILE>
-     ```
-     （来源：`cmd/urmailctl/backup_offsite.go:25,241-279`）
-   - 禁止传入 `--skip-preflight` 或设置 `URMAIL_SKIP_FRESH_BACKUP_PREFLIGHT=1`（来源：`cmd/urmailctl/upgrade.go:111,125-126`）。
+2. **新鲜完整备份**
+   - 要求一份同代、通过本地校验和异地校验的完整备份，覆盖冻结 SQLite snapshot、Maildir、Dovecot IMAP UID metadata、Postfix queue、配置、master key，以及必需的 TLS/DKIM material。
+   - Postfix queue 工件及其他必需工件必须列在同一完整 manifest generation 中。较早的 app-only 备份、只有成功状态而没有匹配工件的记录，或定时任务“未到期、正常跳过”都不满足此门禁。
+   - 切换前必须从这代备份完成解密和完整隔离恢复。不得查看普通用户邮件内容；验收只使用合成邮件和隔离测试邮箱。
 
-2. **磁盘预算检查（对 56G 空闲空间核算）**
-   - 宿主机基线：129G 已用 / 56G 空闲（70%），旧镜像回收后约 46G 空闲（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-   - 预算必须覆盖：`PG × 1.1` + `SQLite × 2` + Dovecot auth/备份快照 + Docker build cache + 10 份全量备份 + litestream 缓冲；使用代码前置门 `urmailctl cutover disk-budget --pg-bytes <PG> --sqlite-bytes <SQLITE> --snapshot-bytes <SNAP> --path /srv/urmail` 校验（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行；`internal/cutover/cutover.go`、`cmd/urmailctl/cutover.go`）。
-   - `[待实装核定 #1]`：生产切换前在目标宿主机采集真实 `PG/SQLite/快照` 字节数并执行 `urmailctl cutover disk-budget` 签字放行（需 **DevOps** 在隔离演练机与切换窗口前核定）。
+3. **容量和隔离**
+   - 在目标机实测 SQLite、Maildir、queue、目标 PG、恢复、备份和构建工作区占用。对同一文件系统的路径计算峰值，峰值时至少保留 3 GiB 空闲；同时满足实测预算和项目现行最低要求中更严格者。
+   - 在独立、无 egress 的 Compose project 中演练，使用独立 network、volumes 和 ports。不得将生产数据路径以可写方式挂入演练环境；保留现有 staging PostgreSQL 卷。
 
-3. **构建溯源与工作树检查**
-   - 拒绝脏工作树与非 release tag HEAD；构建后校验内嵌 tag+SHA 与镜像 digest（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.8；`upgrade.sh:8`）。
-   - `[待实装核定 #2]`：目标 release tag 的全栈 Compose 镜像在干净隔离环境 `docker compose build && up -d` 全绿并记录镜像 digest（需 **DevOps** 在 S7.5/Compose 全栈就绪后实跑签字）。
+4. **自动预检**
+   - 生产协调器必须校验备份 generation 及全部工件哈希、目标 PG 空库/schema/roles、SQLite schema 和 WAL 冻结状态、Compose writer 身份、入站 listener 状态以及磁盘预算。
+   - 仅由操作员传入布尔值不能证明服务已停止。探针缺失或不可读时必须 fail closed。
+   - 禁止使用 `--skip-preflight` 或等价绕过参数。
 
----
+## 2. SQLite → PostgreSQL 前向迁移顺序
 
-## 2. 停写与迁移
+以下描述目标行为，当前还不是可执行命令流程。生产协调器和隔离演练完成、复核前，不得按此直接切换。
 
-执行顺序严格如下（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行；`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4）：
+1. 建立带 generation 的维护围栏。停止入站与 HTTP writer、Postfix、Dovecot、urmaild、signer、scheduler 以及其他可能写 SQLite、Maildir 或 queue 的进程。核验所有固定服务已停止，且 SQLite 和 PG 都没有业务 writer。
+2. checkpoint SQLite WAL，冻结源数据库及关联文件，并记录其身份与校验值。迁移和验收期间保持源不变。
+3. 将新 PostgreSQL target 初始化到复核过的 migration head。导入业务数据前校验 roles、最小权限、RLS policies、triggers、sequences、extensions 和 schema version。
+4. 以事务方式迁移 SQLite rows，包括 composite-key tables 和 v8 auxiliary state。要求表覆盖、foreign-key 完整性、sequence 水位及零差异 readback。任何有数据但未映射的表或含糊值都必须中止并保留围栏。
+5. 对账 Maildir 和 Dovecot UID metadata，保持 UIDVALIDITY；按已捕获的 Postfix queue 做去重和 handoff，不能丢信或重复投递；校验 TLS/DKIM material 和 managed DNS zone 状态。每项检查都必须关联到同一获准 generation。
+6. 渲染 PostgreSQL-only runtime 配置，以只读 canary 模式启动复核过的 Compose stack。canary 期间保持入站 SMTP 暂缓，并实测 4xx 响应。验证 PostgreSQL/application readiness、IMAPS 认证、Webmail 只读访问、Grafana 管理员会话行为以及 Prometheus targets。
+7. 全部 canary 检查通过后才放行生产 writers。记录 generation 和放行时间，然后开始稳定观察计时。
 
-1. **复用 `upgrade fence` + `fresh-backup pre-flight`**：
-   - 使用 `urmailctl upgrade fence --reason "<cutover-reason>"` 校验新鲜完整备份并进入停写围栏（来源：`cmd/urmailctl/upgrade.go:48,932-995`；`upgrade.sh:157-185`）。
-2. **停写窗口（设计目标：连续停写 ≤60s、单次邮件中断 ≤60s）**：
-   - 停止旧栈写者（`urmaild`、Postfix、Dovecot 等），保留 PG 容器 `urmail-m8-cutover-pg` 供迁移与回滚读取（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6、§3 Phase 4；`upgrade.sh:122,201`）。
-   - `[待实装核定 #3]`：实测连续停写窗口与单次邮件中断时长是否 ≤60s（需 **DevOps + QA** 在隔离全栈演练机执行 `urmailctl upgrade fence`（`cmd/urmailctl/upgrade.go:48`）+ 停写编排实测计时）。
-3. **迁移器五关（PG → SQLite）**：
-   - 执行 S5 迁移器五关校验与导入：`urmailctl sqlite import --target /srv/urmail/data/db/urmail.sqlite`（源 DSN 通过环境变量 `URMAIL_MIGRATE_SOURCE_URL` 传入）及 `urmailctl sqlite verify-import --target /srv/urmail/data/db/urmail.sqlite`，确认 `zero_diff=true`、`PRAGMA foreign_key_check = 0`、`PRAGMA integrity_check = ok`、`PRAGMA user_version = 7`（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S5/S8 行；`cmd/urmailctl/s5_migrate.go`、`internal/sqlitedb/open.go:34,236-328`）。
-   - `[待实装核定 #4]`：在隔离环境对生产脱敏/样本库实跑 `urmailctl sqlite import` 与 `verify-import` 0-diff 核定（需 **DevOps + QA** 实跑签字；Backend 代码入口已就绪）。
-4. **切配置与拉起新栈（只读 Canary 阶段）**：
-   - 通过 `urmailctl config prepare --first-boot` 渲染离线首启配置，并执行 `urmailctl cutover canary` 锁定 Canary 期 `450 4.3.2` 入站暂缓策略（来源：`cmd/urmailctl/config_prepare.go:22-88`、`cmd/urmailctl/cutover.go`）。
-   - `[待实装核定 #5]`：基于 `compose.yaml` 执行 `docker compose up -d` 并以只读 canary 模式验证 `healthz`（`GET /api/v1/healthz` 已存在于 `internal/api/router.go:484`）及只读查询（需 **DevOps** 在隔离环境实跑核定）。
-5. **只读 Canary 验收通过后放行生产写入**：
-   - 执行 `urmailctl cutover release`（记录 `first_prod_write_at`，正式关闭零丢失回滚窗口）并调用 `urmailctl upgrade release`（`cmd/urmailctl/upgrade.go:75`）解除维护围栏、放行入站/Webmail 写入。
-   - `[待实装核定 #6]`：隔离演练机放行生产写入的实测验收判据（需 **DevOps + QA** 实跑核定）。
+## 3. 故障处理
 
----
+- 任一切换或验证步骤失败，保持维护围栏和所有生产 writers 停止；保全冻结 SQLite 源、新 PostgreSQL target、备份工件和去敏诊断证据。
+- 在围栏内对复核过的目标和源向前修复。不得启动旧镜像、路由回旧栈，也不得把旧快照恢复覆盖到更新后的生产数据库。
+- 若不能安全向前修复，保持停写并制定新的复核恢复方案。不得临场尝试可能覆盖较新生产状态的回滚。
+- 不得在清理时删除 staging PG 卷或源数据。只有部署证据完成后，才可考虑清理逐项确认过的未使用构建工件。
 
-## 3. Canary 期入站 MTA 处置（写死口径）
+## 4. 验收与移交
 
-- **默认策略（强制）**：Canary 期间，MX 侧对入站 SMTP 返回 **4xx 暂缓**（远端 MTA 按 SMTP 协议自动重试，实现**零写入、零丢失**）（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行）。
-- **备选策略约束**：若采用「旧 PG 栈继续收件」，会引入 PG 侧新写入、直接破坏零丢失语义；**如必须采用，必须在切换单中显式签字弃权，并事先定义该批过渡期信件的人工/增量归属与合流流程**（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行）。
-- `[待实装核定 #7]`：Canary 期间 MX/Postfix 4xx 暂缓配置切换与恢复接管的实际命令及验证脚本（需 **DevOps** 在隔离环境实跑验证）。
+只有在已部署 SHA 和镜像 digest 上取得以下证据，生产部署才算完成：
 
----
+- 使用隔离测试邮箱的合成 SMTP 投递和 IMAPS 读回成功；不查看普通邮件。
+- Webmail 和 Dashboard 登录/MFA 回跳通过；非管理员明确收到无监控权限提示；只有有效管理员浏览器会话就绪后才能进入 Grafana。
+- 未授权 Grafana API 和静态资源访问仍被拒绝；Grafana 与 Prometheus targets/alerts 健康。
+- 定时器生成新的同代完整备份，异地上传和远端校验成功，恢复校验仍有效。
+- 最后一次部署或修复重启后连续稳定运行**至少一小时**。期间每次重启或修复变更都重新开始计时。
 
-## 4. 零丢失回滚窗口与 14 天保留期口径
+记录精确测试命令、完整源码 SHA、镜像 digest、退出码和原始输出。移交时分开陈述本地候选冻结、独立复核、生产部署和生产验收。不得用本地测试或隔离演练代替生产验证。
 
-- **零丢失回滚窗口 = 首次生产写入放行前**（Canary 为小时级观察窗口）：
-  - 窗内（尚无生产写入落入 SQLite）回滚 = 执行 `urmailctl cutover rollback` 后直接切回 PG 配置并拉起旧栈，**零丢失**（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行；`cmd/urmailctl/cutover.go`）。
-  - **首次生产写入放行即窗口关闭**：`urmailctl cutover release` 放行后 SQLite 已产生新写入，此后 `urmailctl cutover rollback` 自动 fail-closed 拒绝，仅剩人工 break-glass 反向薄通道（`urmailctl cutover break-glass --sqlite ... --out ...`，SQLite → PG 逆向导出档，**不做 SLA 承诺**）（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行；`internal/cutover/cutover.go`）。
-- **14 天 = PG 卷保留期（仅用于磁盘预算与事故取证），不是回滚 SLA**——严禁将 14 天误读为「14 天内可无损回滚」（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §7 S8 行）。
+## 5. 当前实现边界
 
----
+`internal/reversemigrate.Run` 当前提供 fail-closed 数据合并原语。它不会创建目标数据库、冻结 live Compose services、切换 routes、放行 writers，也不校验同代完整备份/queue manifest。除非所有生产证据均被显式接收并校验，其 reconciliation 报告必须保持 `passed=false`。在真实前向协调器和隔离全栈演练完成前，本文件保持草案状态。
 
-## 5. 回滚操作序列与实测口径
+独立源码复核还列出两项 PostgreSQL 切换实现门禁，必须在实现前向协调器前关闭：
 
-- **耗时预期（非秒级）**：QA 实测口径为 **30–60 分钟**（含反向 delta 拷贝 Maildir、排除/重建 Dovecot 索引、停新栈、拉起旧栈）（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4、§4）。
-- **硬性约束（违反将导致邮件认证或客户端崩溃）**：
-  1. **DKIM 私钥必须原样导入，不得重新生成**（否则 DNS selector 失效）（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4、§4）。
-  2. **`dovecot-uidlist` 必须一并拷贝**（否则全部 IMAP 客户端触发全量重同步）（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4、§4）。
-  3. **端口 25/80/443 独占与证书双签冲突**：拉起旧栈（systemd + nginx/postfix/dovecot）前必须先完全停止 Compose 新栈释放 25/80/443，且不得同时让 Caddy 与 certbot/nginx 竞争签发证书（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6、§3 Phase 4）。
-- **数据库侧序列（按 §9.2 三件套语义）**：
-  - 若执行 SQLite 快照恢复或回退，停写 fence 内必须连带处理 `<db>`、`<db>-wal`、`<db>-shm` 三件：`PRAGMA wal_checkpoint(TRUNCATE)` → 确认/清除残留 `-wal`/`-shm` → 校验 `integrity_check=ok`、`user_version=7`、`foreign_key_check=0` → 原子替换（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §9.2；`cmd/urmailctl/restore_database_sqlite.go:27-78`）。
-  - 恢复后**强制全量重建 Dovecot auth 快照**（来源：`PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §5.4 第 7 条、§9.2 第 3 条）。
-  - `[待实装核定 #8]`：完整 SQLite restore 执行器（`cmd/urmailctl/restore.go:183` 当前对 SQLite fail-closed 拒绝）与 S6 `dovecotauth` 重建命令，以及 30–60 分钟反向回滚全流程演练计时（需 **Backend + DevOps + QA** 在 S6/S7.5 合入后于隔离环境实跑核定）。
+- SQLite v8 辅助表 schema 检查必须拒绝未建模的 hidden/generated columns；增加 `TestSQLiteV8AuxiliaryUnknownGeneratedColumnRejected`。
+- PostgreSQL guard-trigger 探针不能因目标表为空或读取异常而跳过；读取异常必须中止，空表需使用独立 savepoint 中可回滚的最小记录验证拒绝路径；增加 `TestPG16ReverseMigrationEmptyTableStillProbesGuardTriggers`。
 
----
-
-## 6. 切换后动作（现状处置与遗留清理）
-
-依据 `ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6 现状处置矩阵与 §3 Phase 4：
-
-1. **Maildir 迁移与保留**：
-   - 将 `/home/user-data/mail`（约 2.4GB）在 fence 停写后 delta 拷贝对齐至 `/srv/urmail/data/mail`；**旧目录原封保留 14 天**，不得立即删除（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-2. **旧栈停用但保留（可回滚）**：
-   - `urmail` deb（`urmaild` / `urmaild-agent` / `urmailctl`）+ 8 个 systemd 单元 + 4 个 timer：执行 `stop + disable`，包与单元保留，purge 延后 14 天（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-   - 容器 PG `urmail-m8-cutover-pg`：切换后立即 `docker stop` 但**不删除**，保留 14 天作为取证/逆向源（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-   - `nginx` / `opendkim` / `opendmarc` / `certbot`：`stop + disable`，观察期后 purge（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-   - `[待实装核定 #9]`：宿主机 8 个 systemd 单元与 4 个 timer 的精确名称清单、`stop`/`disable` 批处理命令及验证结果（需 **DevOps** 在目标宿主机只读核对并签字）。
-3. **切换确认成功后清理非 urMail 遗留（回收约 9.4GB 空间）**：
-   - 清理崩溃循环中的 portainer 边缘代理、traffmonetizer、6 个退出容器及约 9.4GB 旧构建镜像（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6、§3 Phase 4）。
-   - `[待实装核定 #10]`：清理目标容器/镜像 ID 清单与回收后可用磁盘空间实测（需 **DevOps** 在切换成功后核对执行）。
-4. **严禁触碰的归档与保留项**：
-   - ownCloud 数据、MIAB 遗留（`mailinabox.version`、`settings.yaml` 等）、`/root/upgrade-pre-*`、`/root/urmail-l1-backup` **一律归档不动**（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §1.6）。
-
----
-
-## 7. 48 小时观察清单
-
-> **计时口径：48 小时自切换成功放行起算；观察期内出现任何 P0/P1 阻断故障或修复重启，48 小时计时归零重新计算**（来源：`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4 DoD）。
-
-| 观察项 | 核验内容与判定口径 | 来源 / 状态 |
-|---|---|---|
-| Compose 服务与健康探针 | `docker compose ps` 全部核心服务 healthy；`curl -fsS http://127.0.0.1:8080/api/v1/healthz` 返回 200 | `ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4；`install.sh:219,226` |
-| SMTP / IMAP 通路 | 25/465/587 入出站投递、993 IMAPS 登录、合成账号收发闭环与线程视图正常 | `ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §3 Phase 4、§5A；`[待实装核定 #11]`（需 **DevOps + QA** 待 Compose 正式配置就绪后在隔离机实跑 `scripts/native-webmail-protocol-acceptance.py` 与 `scripts/mail-client-smoke.py`） |
-| Auth 快照 staleness 与 `snapshot_dirty` | 改密/停用/删域后 `dovecot_auth_snapshot_dirty == 0`、`dovecot_auth_snapshot_staleness_seconds < 60`（告警 `telemetry_auth_snapshot_dirty` / `telemetry_auth_snapshot_stale`，兜底重建周期 24h） | `PHASE1-ISOLATION-DESIGN-20261119-V3.2.md` §5.4 第 6 条；`internal/dovecotauth/metrics.go`、`internal/telemetry/observability.go`；`[待实装核定 #12]`（Backend 指标已落地，48h 巡检阈值与查询命令待 **DevOps** 实跑核定） |
-| 备份新鲜度与异地同步 | 定时 `local-mail-and-metadata` 完整备份按期成功、`offsite_state='uploaded'`、`verify-offsite` 通过；Litestream 副本无持续落后 | `cmd/urmailctl/backup_offsite.go:244-279`；`compose/litestream.yml:1-9`；`ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §5A |
-| Fence 状态 | 无残留活跃升级/恢复围栏（`IsUpgradeHeld == false`），readiness 正常 | `cmd/urmailctl/config_prepare.go:38`；`upgrade.sh:264` |
-| 磁盘增长与 WAL 水位 | 数据根与备份目录剩余空间安全、SQLite `-wal` 文件无异常膨胀 | `ARCH-PLAN-SQLITE-COMPOSE-20261119.md` §4、§5A |
-
----
-
-## 8. `[待实装核定]` 条目汇总
-
-本草稿共标记 **12 项 `[待实装核定]`**，均因 Compose 全栈未完成实装或 S5/S6/S7.5 代码尚未合入，严禁未经实跑直接用于生产：
-- `#1` 宿主机 56G 空间逐项体积核算命令与放行阈值（DevOps）
-- `#2` release tag 全栈 Compose 镜像构建与 digest 记录（DevOps）
-- `#3` 连续停写 ≤60s 与邮件中断 ≤60s 隔离实测计时（DevOps + QA）
-- `#4` S5 正式五关迁移器 CLI 命令与 0-diff 校验入口（Backend + DevOps）
-- `#5` Compose 全栈 `up -d` 与只读 canary 校验命令（DevOps）
-- `#6` 只读 canary 放行生产写入的命令与判据（DevOps + QA）
-- `#7` Canary 期 MX/Postfix 4xx 暂缓切换与恢复命令（DevOps）
-- `#8` S6/S7.5 SQLite restore 执行器、auth 快照重建及 30–60 分钟回滚计时演练（Backend + DevOps + QA）
-- `#9` 宿主机 8 systemd 单元 + 4 timer 精确名称与停用批处理命令（DevOps）
-- `#10` 非 urMail 遗留容器/镜像清理 ID 清单与磁盘回收实测（DevOps）
-- `#11` Compose 栈 SMTP/IMAPS 协议冒烟脚本与断言（DevOps + QA）
-- `#12` S6 auth 快照 staleness 与 `snapshot_dirty` 48h 巡检指标读取命令（Backend + DevOps）
+这些用例和目标 PostgreSQL 运行时验证通过前，reverse-migration primitive 不能作为生产 cutover 依据。

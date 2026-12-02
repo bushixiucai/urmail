@@ -20,6 +20,9 @@ type tablePresence struct {
 }
 
 func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tablePresence, error) {
+	if err := validateDatamigrateMeta(ctx, source); err != nil {
+		return nil, fmt.Errorf("datamigrate_meta: %w", err)
+	}
 	rows, err := source.QueryContext(ctx, "SELECT name, type FROM pragma_table_list WHERE schema='main' AND type <> 'view'")
 	if err != nil {
 		return nil, err
@@ -31,7 +34,7 @@ func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tableP
 			rows.Close()
 			return nil, err
 		}
-		if excludedMetadataTables[name] || name == "sqlite_schema" || name == "sqlite_stat1" || name == "sqlite_stat4" {
+		if excludedMetadataTables[name] || name == "datamigrate_meta" || name == "sqlite_schema" || name == "sqlite_stat1" || name == "sqlite_stat4" {
 			continue
 		}
 		// Only the archive FTS indexes rebuilt by migrations 0004/0005 are derived.
@@ -143,7 +146,11 @@ func validateColumnCoverage(ctx context.Context, source *sql.Tx, table string, t
 // verifyCopiedTable reads destination values after all tables and triggers have
 // been restored. PostgreSQL decodes the expected parameters in the destination
 // column types. JSONB comparison handles NULLs, arrays, JSON and binary values.
-func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table, pk string, cols []string, mapping map[string]datamigrate.ColumnMap) (int, error) {
+func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table string, pkCols, cols []string, mapping map[string]datamigrate.ColumnMap) (int, error) {
+	return verifyCopiedTableWithExtraRows(ctx, source, target, table, pkCols, cols, mapping, 0)
+}
+
+func verifyCopiedTableWithExtraRows(ctx context.Context, source *sql.Tx, target pgx.Tx, table string, pkCols, cols []string, mapping map[string]datamigrate.ColumnMap, extraRows int) (int, error) {
 	name := pgx.Identifier{table}.Sanitize()
 	var total int
 	if err := target.QueryRow(ctx, "SELECT count(*) FROM "+name).Scan(&total); err != nil {
@@ -151,7 +158,7 @@ func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table
 	}
 	var checks []string
 	var mapped []string
-	var key string
+	var keys []string
 	for _, col := range cols {
 		if _, ok := mapping[col]; !ok {
 			continue
@@ -161,14 +168,14 @@ func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table
 		param := fmt.Sprintf("$%d", len(mapped))
 		// The CASE supplies the PG type, including array and domain types.
 		checks = append(checks, "to_jsonb("+field+") IS NOT DISTINCT FROM to_jsonb(CASE WHEN false THEN "+field+" ELSE "+param+" END)")
-		if col == pk {
-			key = field + " = " + param
+		if slices.Contains(pkCols, col) {
+			keys = append(keys, field+" = "+param)
 		}
 	}
-	if key == "" {
+	if len(keys) != len(pkCols) || len(keys) == 0 {
 		return 0, fmt.Errorf("table %s: unmapped primary key", table)
 	}
-	query := "SELECT " + strings.Join(checks, " AND ") + " FROM " + name + " WHERE " + key
+	query := "SELECT " + strings.Join(checks, " AND ") + " FROM " + name + " WHERE " + strings.Join(keys, " AND ")
 	count, err := eachSourceRow(ctx, source, table, mapped, mapping, func(args []any) error {
 		var matches bool
 		err := target.QueryRow(ctx, query, args...).Scan(&matches)
@@ -177,8 +184,8 @@ func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table
 		}
 		return err
 	})
-	if err == nil && count != total {
-		return count, fmt.Errorf("table %s: verified %d source rows but target has %d", table, count, total)
+	if err == nil && count+extraRows != total {
+		return count, fmt.Errorf("table %s: verified %d source rows plus %d converted rows but target has %d", table, count, extraRows, total)
 	}
 	return count, err
 }

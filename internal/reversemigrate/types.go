@@ -94,10 +94,12 @@ func VerifyIsolation(in IsolationCheckInput, now time.Time) (IsolationReport, er
 
 // Config configures one E7 reverse-migration / dry-run execution.
 type Config struct {
-	DryRun              bool
-	Isolation           IsolationCheckInput
-	SQLitePath          string
-	TargetPGURL         string
+	DryRun      bool
+	Isolation   IsolationCheckInput
+	SQLitePath  string
+	TargetPGURL string
+	// BaselinePKs stores existing single-column text keys or composite pkv1:
+	// typed JSON tuple keys in PostgreSQL primary-key column order.
 	BaselinePKs         map[string]map[string]bool
 	SrcMaildir          string
 	TgtMaildir          string

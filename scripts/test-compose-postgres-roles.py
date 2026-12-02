@@ -138,12 +138,20 @@ GRANT SELECT ON public.compose_role_rls TO urmail_app, urmail_dovecot;
                                  PGPASSWORD=passwords[ROLES["urmail_migrate"]])
             migration_tests = [
                 "TestPG16ReverseMigrationDeleteBoundaries",
+                "TestPG16LiveCompositeMailboxUsageDate",
+                "TestPG16LiveCompositeDeliveryQueueContexts",
                 "TestPG16ReverseMigrationObjectCoverage",
                 "TestPG16ReverseMigrationBooleanKeyAndDerivedObjects",
                 "TestPG16ReverseMigrationValueMismatchRollsBackSequence",
                 "TestPG16ReverseMigrationSequenceProgression",
                 "TestPG16ReverseMigrationJSONArrayNullElements",
                 "TestPG16ReverseMigrationTriggerModesPreserved",
+                "TestSQLiteV8MetaMarkerValidation",
+                "TestSQLiteV8AuxiliaryMigrationSuccess",
+                "TestSQLiteV8SendLedgerConflictRejected",
+                "TestSQLiteV8SendLedgerInvalidRequestHashRejected",
+                "TestSQLiteV8ClaimedDraftJournalRejected",
+                "TestSQLiteV8DraftJournalInvalidResultRejected",
             ]
             result = subprocess.run(
                 ["go", "test", "-count=1", "-v", "./internal/reversemigrate", "-run",

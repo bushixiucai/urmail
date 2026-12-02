@@ -3,9 +3,15 @@ package reversemigrate
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
+	"net/netip"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +20,202 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/datamigrate"
 )
+
+type rowKey struct {
+	canonical string
+	values    []any
+}
+
+type compositeKeyPart struct {
+	TypeName string `json:"type"`
+	Value    string `json:"value"`
+}
+
+// canonicalCompositeRowKey produces a typed, length-safe JSON tuple for
+// baseline reconciliation. Type tags and JSON escaping keep shared prefixes
+// and cross-type values distinct; unsupported or ambiguous source values fail
+// closed instead of being stringified permissively.
+func canonicalCompositeRowKey(table string, cols []string, values []any, mapping map[string]datamigrate.ColumnMap) (string, error) {
+	if len(cols) < 2 || len(values) != len(cols) {
+		return "", fmt.Errorf("table %s: invalid composite primary key arity", table)
+	}
+	parts := make([]compositeKeyPart, len(cols))
+	for i, col := range cols {
+		cm, ok := mapping[col]
+		if !ok {
+			return "", fmt.Errorf("table %s: composite primary key column %s is unmapped", table, col)
+		}
+		if values[i] == nil {
+			return "", fmt.Errorf("table %s: composite primary key column %s contains NULL", table, col)
+		}
+		decoded, err := DecodeSQLiteValue(cm, values[i])
+		if err != nil {
+			return "", fmt.Errorf("table %s: composite primary key column %s: %w", table, col, err)
+		}
+		canonical, err := canonicalCompositeKeyValue(cm, decoded)
+		if err != nil {
+			return "", fmt.Errorf("table %s: composite primary key column %s: %w", table, col, err)
+		}
+		parts[i] = compositeKeyPart{TypeName: cm.PGType, Value: canonical}
+	}
+	encoded, err := json.Marshal(parts)
+	if err != nil {
+		return "", fmt.Errorf("table %s: encode composite primary key: %w", table, err)
+	}
+	return "pkv1:" + string(encoded), nil
+}
+
+func canonicalCompositeKeyValue(cm datamigrate.ColumnMap, value any) (string, error) {
+	switch cm.PGType {
+	case "boolean":
+		v, ok := value.(bool)
+		if !ok {
+			return "", fmt.Errorf("ambiguous boolean key value %T", value)
+		}
+		return strconv.FormatBool(v), nil
+	case "smallint", "integer", "bigint":
+		v, ok := asInt64(value)
+		if !ok {
+			return "", fmt.Errorf("ambiguous integer key value %T", value)
+		}
+		return strconv.FormatInt(v, 10), nil
+	case "text", "character varying", "varchar", "character", "char", "bpchar", "citext", "pg_type":
+		v, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("ambiguous text key value %T", value)
+		}
+		return v, nil
+	case "uuid":
+		v, ok := value.(string)
+		if !ok || !validCanonicalUUID(v) {
+			return "", fmt.Errorf("ambiguous UUID key value %T", value)
+		}
+		return strings.ToLower(v), nil
+	case "bytea":
+		v, ok := value.([]byte)
+		if !ok {
+			return "", fmt.Errorf("ambiguous bytea key value %T", value)
+		}
+		return base64.RawStdEncoding.EncodeToString(v), nil
+	case "numeric", "decimal":
+		var text string
+		switch v := value.(type) {
+		case string:
+			text = v
+		case int64:
+			text = strconv.FormatInt(v, 10)
+		case int32:
+			text = strconv.FormatInt(int64(v), 10)
+		default:
+			return "", fmt.Errorf("ambiguous numeric key value %T", value)
+		}
+		rational, ok := new(big.Rat).SetString(text)
+		if !ok {
+			return "", fmt.Errorf("ambiguous numeric key value")
+		}
+		return rational.RatString(), nil
+	case "real", "double precision":
+		var v float64
+		bits := 64
+		switch f := value.(type) {
+		case float32:
+			v, bits = float64(f), 32
+		case float64:
+			v = f
+		default:
+			return "", fmt.Errorf("ambiguous floating-point key value %T", value)
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "", fmt.Errorf("ambiguous floating-point key value %T", value)
+		}
+		return strconv.FormatFloat(v, 'g', -1, bits), nil
+	case "date":
+		v, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("ambiguous date key value %T", value)
+		}
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return "", fmt.Errorf("ambiguous date key value")
+		}
+		return v, nil
+	case "timestamp with time zone":
+		v, ok := value.(time.Time)
+		if !ok {
+			if s, ok := value.(string); ok && (s == "infinity" || s == "-infinity") {
+				return s, nil
+			}
+			return "", fmt.Errorf("ambiguous timestamp key value %T", value)
+		}
+		return v.UTC().Format(time.RFC3339Nano), nil
+	case "timestamp without time zone", "timestamp":
+		switch v := value.(type) {
+		case time.Time:
+			return v.Format("2006-01-02T15:04:05.999999999"), nil
+		case string:
+			parsed, err := time.ParseInLocation("2006-01-02 15:04:05.999999999", v, time.UTC)
+			if err != nil {
+				return "", fmt.Errorf("ambiguous timestamp key value")
+			}
+			return parsed.Format("2006-01-02T15:04:05.999999999"), nil
+		default:
+			return "", fmt.Errorf("ambiguous timestamp key value %T", value)
+		}
+	case "jsonb":
+		v, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("ambiguous JSON key value %T", value)
+		}
+		canonical, err := datamigrate.ConvertJSONText(v)
+		if err != nil {
+			return "", err
+		}
+		s, ok := canonical.(string)
+		if !ok {
+			return "", fmt.Errorf("ambiguous JSON key value")
+		}
+		return s, nil
+	case "text[]", "bigint[]":
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		return string(encoded), nil
+	case "inet", "cidr":
+		v, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("ambiguous network key value %T", value)
+		}
+		prefix, err := netip.ParsePrefix(v)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(v)
+			if addrErr != nil {
+				return "", fmt.Errorf("ambiguous network key value")
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		return prefix.String(), nil
+	default:
+		return "", fmt.Errorf("unsupported composite primary key type %q", cm.PGType)
+	}
+}
+
+func validCanonicalUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i, r := range value {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if r != '-' {
+				return false
+			}
+			continue
+		}
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
 
 // DecodeSQLiteValue inverts datamigrate.ConvertValue using migrations_sqlite/type-map.tsv
 // so SQLite values map back into PostgreSQL parameter types.
@@ -91,6 +293,10 @@ func asInt64(v any) (int64, bool) {
 	case int64:
 		return n, true
 	case int32:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int8:
 		return int64(n), true
 	case int:
 		return int64(n), true
@@ -281,15 +487,20 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 	if err != nil {
 		return rep, err
 	}
-	tablePKs := make(map[string]string, len(tables))
+	tablePKs := make(map[string][]string, len(tables))
 	tableCols := make(map[string][]string, len(tables))
 	tableAlwaysIdentity := make(map[string]bool, len(tables))
-	tableDeletes := make(map[string][]string, len(tables))
+	tableDeletes := make(map[string][]rowKey, len(tables))
 
 	sourceTables, err := inspectSourceTables(ctx, source)
 	if err != nil {
 		return rep, err
 	}
+	v8Plan, v8Blockers, err := prepareSQLiteV8Plan(ctx, source, tx, tm)
+	if err != nil {
+		return rep, fmt.Errorf("prepare SQLite v8 tables: %w", err)
+	}
+	rep.Blockers = append(rep.Blockers, v8Blockers...)
 	targetTables, err := inspectPGTables(ctx, tx)
 	if err != nil {
 		return rep, err
@@ -300,13 +511,16 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		}
 	}
 	for _, info := range sourceTables {
+		if v8Plan.HandledTables[info.name] {
+			continue
+		}
 		if info.populated && len(tm[info.name]) == 0 {
 			rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated SQLite table has no mapping", info.name))
 		}
 	}
 	for _, tbl := range tables {
 		info, exists := sourceTables[tbl]
-		pkCols, cols, hasAlwaysIdentity, pgSet, err := readPGTableMetaAndPKs(ctx, tx, tbl)
+		pkCols, cols, hasAlwaysIdentity, pgSet, err := readPGTableMetaAndPKs(ctx, tx, tbl, tm[tbl])
 		if err != nil {
 			return rep, err
 		}
@@ -328,18 +542,31 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 				continue
 			}
 		}
-		pkCol := pkCols[0]
-		sqliteSet, err := readSQLitePKSet(ctx, source, tbl, pkCol, tm[tbl][pkCol])
+		missingPKMap := false
+		for _, pkCol := range pkCols {
+			if _, ok := tm[tbl][pkCol]; !ok {
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: primary key column %s is unmapped", tbl, pkCol))
+				missingPKMap = true
+			}
+		}
+		if missingPKMap {
+			continue
+		}
+		sqlitePKCols, err := readSQLitePKColumns(ctx, source, tbl)
 		if err != nil {
 			return rep, err
 		}
-		if len(pkCols) > 1 {
-			if len(pgSet) != 0 || len(sqliteSet) != 0 {
-				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated composite primary key requires a full-key migration before apply", tbl))
-			}
+		if !sameColumnSet(pkCols, sqlitePKCols) {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: source and target primary key columns do not match", tbl))
 			continue
 		}
-		tablePKs[tbl] = pkCol
+		// readSQLitePKSet selects these columns in PostgreSQL PK order, so an
+		// equivalent SQLite key declared in a different order canonicalizes identically.
+		sqliteSet, err := readSQLitePKSet(ctx, source, tbl, pkCols, tm[tbl])
+		if err != nil {
+			return rep, err
+		}
+		tablePKs[tbl] = pkCols
 		tableCols[tbl] = cols
 		tableAlwaysIdentity[tbl] = hasAlwaysIdentity
 
@@ -347,7 +574,7 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		if baselinePKs != nil {
 			baseSet = baselinePKs[tbl]
 		}
-		delKeys, err := ReconcileTableDelta(tbl, baseSet, pgSet, sqliteSet)
+		delKeys, err := ReconcileTableDelta(tbl, baseSet, rowKeySet(pgSet), rowKeySet(sqliteSet))
 		if err != nil {
 			return rep, err
 		}
@@ -355,7 +582,9 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 			if baseSet == nil {
 				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: refusing to delete PostgreSQL-only rows without a pre-cutover primary-key baseline before apply", tbl))
 			}
-			tableDeletes[tbl] = delKeys
+			for _, key := range delKeys {
+				tableDeletes[tbl] = append(tableDeletes[tbl], pgSet[key])
+			}
 			rep.Actions = append(rep.Actions, fmt.Sprintf("delete %d hard-deleted row(s) from PG table %s", len(delKeys), tbl))
 		}
 	}
@@ -392,10 +621,22 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		if len(delKeys) == 0 {
 			continue
 		}
-		pkCol := tablePKs[tbl]
+		pkCols := tablePKs[tbl]
 		for _, k := range delKeys {
-			if _, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM "%s" WHERE "%s"::text = $1`, tbl, pkCol), k); err != nil {
-				return rep, fmt.Errorf("delete %s(%s=%s): %w", tbl, pkCol, k, err)
+			conditions := make([]string, len(pkCols))
+			args := make([]any, len(pkCols))
+			if len(pkCols) == 1 {
+				conditions[0] = pgx.Identifier{pkCols[0]}.Sanitize() + `::text = $1`
+				args[0] = k.canonical
+			} else {
+				for i, col := range pkCols {
+					conditions[i] = pgx.Identifier{col}.Sanitize() + fmt.Sprintf(" = $%d", i+1)
+					args[i] = k.values[i]
+				}
+			}
+			stmt := "DELETE FROM " + pgx.Identifier{tbl}.Sanitize() + " WHERE " + strings.Join(conditions, " AND ")
+			if _, err := tx.Exec(ctx, stmt, args...); err != nil {
+				return rep, fmt.Errorf("delete %s primary key %s: %w", tbl, k.canonical, err)
 			}
 			rep.RowsDeleted++
 		}
@@ -403,19 +644,19 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 
 	// 2. Upsert all SQLite rows into PG.
 	for _, tbl := range tables {
-		pkCol := tablePKs[tbl]
-		if pkCol == "" {
+		pkCols := tablePKs[tbl]
+		if len(pkCols) == 0 {
 			continue
 		}
 		cols := tableCols[tbl]
-		upserted, err := upsertTableFromSQLite(ctx, source, tx, tbl, pkCol, cols, tableAlwaysIdentity[tbl], tm[tbl])
+		upserted, err := upsertTableFromSQLite(ctx, source, tx, tbl, pkCols, cols, tableAlwaysIdentity[tbl], tm[tbl])
 		if err != nil {
 			return rep, fmt.Errorf("upsert %s: %w", tbl, err)
 		}
 		rep.RowsUpserted += upserted
 		rep.TablesProcessed++
 
-		advanced, err := advancePGSequence(ctx, tx, tbl, pkCol, sourceTables[tbl].allocated)
+		advanced, err := advancePGSequence(ctx, tx, tbl, pkCols[0], sourceTables[tbl].allocated)
 		if err != nil {
 			return rep, fmt.Errorf("sequence for %s: %w", tbl, err)
 		}
@@ -423,6 +664,12 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 			rep.SequencesReset++
 		}
 	}
+
+	convertedReceipts, convertedDrafts, err := applySQLiteV8Plan(ctx, source, tx, v8Plan)
+	if err != nil {
+		return rep, fmt.Errorf("migrate SQLite v8 auxiliary tables: %w", err)
+	}
+	rep.RowsUpserted += convertedReceipts + convertedDrafts
 
 	if err := restoreAndVerifyPGTriggers(ctx, tx, savedPGTrigs); err != nil {
 		return rep, err
@@ -444,15 +691,31 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 	}
 
 	for _, tbl := range tables {
-		if tablePKs[tbl] == "" {
+		if len(tablePKs[tbl]) == 0 {
 			continue
 		}
-		verified, err := verifyCopiedTable(ctx, source, tx, tbl, tablePKs[tbl], tableCols[tbl], tm[tbl])
+		extraRows := 0
+		if tbl == "mailbox_send_receipts" {
+			for _, row := range v8Plan.Receipts {
+				if !row.skip {
+					extraRows++
+				}
+			}
+		}
+		if tbl == "mailbox_jobs" {
+			for _, row := range v8Plan.Drafts {
+				if !row.skip {
+					extraRows++
+				}
+			}
+		}
+		verified, err := verifyCopiedTableWithExtraRows(ctx, source, tx, tbl, tablePKs[tbl], tableCols[tbl], tm[tbl], extraRows)
 		if err != nil {
 			return rep, err
 		}
 		rep.RowsVerified += verified
 	}
+	rep.RowsVerified += convertedReceipts + convertedDrafts
 	if rep.TablesProcessed == 0 || rep.RowsVerified != rep.RowsUpserted {
 		return rep, fmt.Errorf("database readback did not cover all copied rows")
 	}
@@ -490,7 +753,7 @@ func readPGForeignKeys(ctx context.Context, tx pgx.Tx) (map[string][]string, err
 	return out, rows.Err()
 }
 
-func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) ([]string, []string, bool, map[string]bool, error) {
+func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string, mapping map[string]datamigrate.ColumnMap) ([]string, []string, bool, map[string]rowKey, error) {
 	var pkCols []string
 	err := tx.QueryRow(ctx, `
 		SELECT ARRAY(
@@ -532,46 +795,154 @@ func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) ([]string
 	}
 	colRows.Close()
 
-	pkRows, err := tx.Query(ctx, fmt.Sprintf(`SELECT "%s"::text FROM "%s"`, pkCols[0], tbl))
+	selectPK := make([]string, len(pkCols))
+	for i, col := range pkCols {
+		selectPK[i] = pgx.Identifier{col}.Sanitize()
+	}
+	query := "SELECT " + strings.Join(selectPK, ", ") + " FROM " + pgx.Identifier{tbl}.Sanitize()
+	if len(pkCols) == 1 {
+		query = "SELECT " + selectPK[0] + "::text FROM " + pgx.Identifier{tbl}.Sanitize()
+	}
+	pkRows, err := tx.Query(ctx, query)
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	pkSet := map[string]bool{}
+	pkSet := map[string]rowKey{}
 	for pkRows.Next() {
-		var k string
-		if err := pkRows.Scan(&k); err != nil {
-			pkRows.Close()
-			return nil, nil, false, nil, err
+		var key string
+		var values []any
+		if len(pkCols) == 1 {
+			if err := pkRows.Scan(&key); err != nil {
+				pkRows.Close()
+				return nil, nil, false, nil, err
+			}
+		} else {
+			var err error
+			values, err = pkRows.Values()
+			if err != nil {
+				pkRows.Close()
+				return nil, nil, false, nil, err
+			}
+			key, err = canonicalPGCompositeRowKey(tbl, pkCols, values, mapping)
+			if err != nil {
+				pkRows.Close()
+				return nil, nil, false, nil, err
+			}
 		}
-		pkSet[k] = true
+		pkSet[key] = rowKey{canonical: key, values: values}
 	}
+	rowsErr := pkRows.Err()
 	pkRows.Close()
-	return pkCols, cols, hasAlwaysIdentity, pkSet, pkRows.Err()
+	return pkCols, cols, hasAlwaysIdentity, pkSet, rowsErr
 }
 
-func readSQLitePKSet(ctx context.Context, db *sql.Tx, tbl, pkCol string, mapping datamigrate.ColumnMap) (map[string]bool, error) {
-	col := pgx.Identifier{pkCol}.Sanitize()
-	key := "CAST(" + col + " AS TEXT)"
-	if mapping.PGType == "boolean" {
-		key = "CASE " + col + " WHEN 1 THEN 'true' WHEN 0 THEN 'false' END"
+func canonicalPGCompositeRowKey(table string, cols []string, values []any, mapping map[string]datamigrate.ColumnMap) (string, error) {
+	if len(cols) != len(values) {
+		return "", fmt.Errorf("table %s: invalid PostgreSQL composite primary key arity", table)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+key+" FROM "+pgx.Identifier{tbl}.Sanitize()) // #nosec G202,G701 -- validated type-map identifiers
+	normalized := make([]any, len(values))
+	for i, col := range cols {
+		cm, ok := mapping[col]
+		if !ok {
+			return "", fmt.Errorf("table %s: composite primary key column %s is unmapped", table, col)
+		}
+		sqliteValue, err := datamigrate.ConvertValue(cm, values[i])
+		if err != nil {
+			return "", fmt.Errorf("table %s: normalize PostgreSQL key column %s: %w", table, col, err)
+		}
+		normalized[i] = sqliteValue
+	}
+	return canonicalCompositeRowKey(table, cols, normalized, mapping)
+}
+
+func rowKeySet(keys map[string]rowKey) map[string]bool {
+	set := make(map[string]bool, len(keys))
+	for key := range keys {
+		set[key] = true
+	}
+	return set
+}
+
+func readSQLitePKColumns(ctx context.Context, db *sql.Tx, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var col string
+		if err := rows.Scan(&col); err != nil {
+			return nil, err
+		}
+		cols = append(cols, col)
+	}
+	return cols, rows.Err()
+}
+
+func sameColumnSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	seen := make(map[string]bool, len(left))
+	for _, col := range left {
+		seen[col] = true
+	}
+	for _, col := range right {
+		if !seen[col] {
+			return false
+		}
+	}
+	return true
+}
+
+func readSQLitePKSet(ctx context.Context, db *sql.Tx, tbl string, pkCols []string, mappings map[string]datamigrate.ColumnMap) (map[string]rowKey, error) {
+	cols := make([]string, len(pkCols))
+	for i, pkCol := range pkCols {
+		cols[i] = pgx.Identifier{pkCol}.Sanitize()
+	}
+	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + pgx.Identifier{tbl}.Sanitize()
+	if len(pkCols) == 1 {
+		col := cols[0]
+		key := "CAST(" + col + " AS TEXT)"
+		if mappings[pkCols[0]].PGType == "boolean" {
+			key = "CASE " + col + " WHEN 1 THEN 'true' WHEN 0 THEN 'false' END"
+		}
+		query = "SELECT " + key + " FROM " + pgx.Identifier{tbl}.Sanitize()
+	}
+	rows, err := db.QueryContext(ctx, query) // #nosec G202,G701 -- validated type-map identifiers
 	if err != nil {
 		return nil, fmt.Errorf("read sqlite pks %s: %w", tbl, err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]bool{}
+	out := map[string]rowKey{}
 	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
+		if len(pkCols) == 1 {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return nil, err
+			}
+			out[key] = rowKey{canonical: key}
+			continue
+		}
+		values := make([]any, len(pkCols))
+		ptrs := make([]any, len(pkCols))
+		for i := range values {
+			ptrs[i] = &values[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
-		out[k] = true
+		key, err := canonicalCompositeRowKey(tbl, pkCols, values, mappings)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = rowKey{canonical: key}
 	}
 	return out, rows.Err()
 }
 
-func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.Tx, tx pgx.Tx, tbl, pkCol string, cols []string, alwaysIdentity bool, cm map[string]datamigrate.ColumnMap) (int, error) {
+func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.Tx, tx pgx.Tx, tbl string, pkCols, cols []string, alwaysIdentity bool, cm map[string]datamigrate.ColumnMap) (int, error) {
 	var mappedCols []string
 	for _, c := range cols {
 		if _, ok := cm[c]; ok {
@@ -587,7 +958,7 @@ func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.Tx, tx pgx.Tx, tbl
 	for i, c := range mappedCols {
 		quoted[i] = `"` + c + `"`
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		if c != pkCol {
+		if !slices.Contains(pkCols, c) {
 			updates = append(updates, fmt.Sprintf(`"%s" = EXCLUDED."%s"`, c, c))
 		}
 	}
@@ -597,8 +968,12 @@ func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.Tx, tx pgx.Tx, tbl
 	if alwaysIdentity {
 		overridingClause = " OVERRIDING SYSTEM VALUE"
 	}
-	upsertSQL := fmt.Sprintf(`INSERT INTO "%s" (%s)%s VALUES (%s) ON CONFLICT ("%s") DO `,
-		tbl, strings.Join(quoted, ", "), overridingClause, strings.Join(placeholders, ", "), pkCol)
+	quotedPK := make([]string, len(pkCols))
+	for i, col := range pkCols {
+		quotedPK[i] = pgx.Identifier{col}.Sanitize()
+	}
+	upsertSQL := fmt.Sprintf(`INSERT INTO %s (%s)%s VALUES (%s) ON CONFLICT (%s) DO `,
+		pgx.Identifier{tbl}.Sanitize(), strings.Join(quoted, ", "), overridingClause, strings.Join(placeholders, ", "), strings.Join(quotedPK, ", "))
 	if len(updates) > 0 {
 		upsertSQL += "UPDATE SET " + strings.Join(updates, ", ")
 	} else {
