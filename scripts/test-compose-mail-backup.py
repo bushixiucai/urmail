@@ -495,6 +495,28 @@ class ComposeBackupTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["phase"], "complete")
         self.assertFalse(path.with_suffix(".new").exists())
 
+    def test_project_service_env_is_pinned_and_restore_allowlisted(self):
+        project = Path("/root/p4-cutover/checkout")
+        expected = {
+            ".env": ("compose/project/env", "file"),
+            "urmail.env": ("compose/project/urmail.env", "file"),
+        }
+        self.assertEqual(set(backup.PROJECT_ENV_FILES), set(expected))
+        for name, slot in expected.items():
+            target = project/name
+            self.assertEqual(backup.TOPOLOGY_TARGETS[str(target)], slot)
+        paths = [project/name for name in backup.PROJECT_ENV_FILES]
+        self.assertEqual(backup.topology_targets_for_paths(paths), {
+            str(project/name): slot for name, slot in expected.items()
+        })
+        inputs = backup.tar_inputs({
+            "storage_root": "/home/user-data",
+            "compose_files": [],
+            "compose_env_files": [str(path) for path in paths],
+            "env_files": [],
+        })
+        self.assertIn(project/"urmail.env", inputs)
+
     def test_topology_manifest_adds_only_fixed_slots_and_checksum(self):
         stamp = "20261202T120000Z"
         bundle = self.root/f"urmail-topology-{stamp}.tar.gz"
