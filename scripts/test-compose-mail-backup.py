@@ -495,6 +495,28 @@ class ComposeBackupTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["phase"], "complete")
         self.assertFalse(path.with_suffix(".new").exists())
 
+    def test_project_service_env_is_pinned_and_restore_allowlisted(self):
+        project = Path("/root/p4-cutover/checkout")
+        expected = {
+            ".env": ("compose/project/env", "file"),
+            "urmail.env": ("compose/project/urmail.env", "file"),
+        }
+        self.assertEqual(set(backup.PROJECT_ENV_FILES), set(expected))
+        for name, slot in expected.items():
+            target = project/name
+            self.assertEqual(backup.TOPOLOGY_TARGETS[str(target)], slot)
+        paths = [project/name for name in backup.PROJECT_ENV_FILES]
+        self.assertEqual(backup.topology_targets_for_paths(paths), {
+            str(project/name): slot for name, slot in expected.items()
+        })
+        inputs = backup.tar_inputs({
+            "storage_root": "/home/user-data",
+            "compose_files": [],
+            "compose_env_files": [str(path) for path in paths],
+            "env_files": [],
+        })
+        self.assertIn(project/"urmail.env", inputs)
+
     def test_topology_manifest_adds_only_fixed_slots_and_checksum(self):
         stamp = "20261202T120000Z"
         bundle = self.root/f"urmail-topology-{stamp}.tar.gz"
@@ -521,33 +543,42 @@ class ComposeBackupTests(unittest.TestCase):
         stage_root = self.root/"restore-stage"
         backup.RESTORE_STAGE_ROOT = stage_root
         self.addCleanup(setattr,backup,"RESTORE_STAGE_ROOT",old_root)
-        target = "/root/p4-cutover/checkout/compose.yml"
-        slot_name = "compose/project/compose.yml"
-        archive_name = target.lstrip("/")
+        files = {
+            "/root/p4-cutover/checkout/compose.yaml":
+                ("compose/project/compose.yaml", b"services: {}\n"),
+            "/root/p4-cutover/checkout/.env":
+                ("compose/project/env", b"URMAIL_IMAGE_VERSION=fixture\n"),
+            "/root/p4-cutover/checkout/urmail.env":
+                ("compose/project/urmail.env", b"URMAIL_CONFIG_DIR=/fixture\n"),
+        }
         tar_path = self.root/"urmail-topology-20261202T120000Z.tar.gz"
         with tarfile.open(tar_path,"w:gz") as output:
-            info = tarfile.TarInfo(archive_name)
-            body = b"services: {}\n"
-            info.size = len(body)
-            info.mode = 0o600
-            output.addfile(info,io.BytesIO(body))
+            for target, (_, body) in files.items():
+                info = tarfile.TarInfo(target.lstrip("/"))
+                info.size = len(body)
+                info.mode = 0o600
+                output.addfile(info,io.BytesIO(body))
         artifact = {"name":"urmail-topology-20261202T120000Z.tar.gz","kind":"compose_topology_tar",
                     "size":tar_path.stat().st_size,"sha256":backup.file_hash(tar_path)}
         manifest_path = self.root/"manifest.json"
+        targets = {target:(slot,"file") for target,(slot,_) in files.items()}
         manifest_path.write_text(json.dumps({"version":3,"layout_version":1,"artifacts":[artifact],"slots":{
-            slot_name:{"artifact":artifact["name"],"archive_path":archive_name,"target_path":target,"kind":"file"}}}))
+            slot:{"artifact":artifact["name"],"archive_path":target.lstrip("/"),
+                  "target_path":target,"kind":"file"}
+            for target,(slot,_) in files.items()}}))
         def open_test_root(path,create):
             path.mkdir(mode=0o700,parents=True,exist_ok=True)
             return os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         with patch.object(backup,"secure",side_effect=trusted), patch.object(backup,"open_fixed_directory",side_effect=open_test_root), \
                 patch.object(backup,"verify_private_root_fd",return_value=None), \
-                patch.dict(backup.TOPOLOGY_TARGETS,{target:(slot_name,"file")}):
+                patch.dict(backup.TOPOLOGY_TARGETS,targets):
             stage = stage_root/"20261202T120000Z"
             backup.restore_stage(manifest_path,tar_path,stage)
-            self.assertEqual((stage/"compose_project_compose.yml").read_bytes(),b"services: {}\n")
+            for target,(slot,body) in files.items():
+                self.assertEqual((stage/slot.replace("/","_")).read_bytes(),body)
             self.assertEqual(stage.stat().st_mode & 0o777,0o700)
             malicious = json.loads(manifest_path.read_text())
-            malicious["slots"][slot_name]["target_path"] = "/etc/cron.d/pwn"
+            malicious["slots"]["compose/project/env"]["target_path"] = "/etc/cron.d/pwn"
             manifest_path.write_text(json.dumps(malicious))
             with self.assertRaisesRegex(backup.Refusal,"fixed allowlist"):
                 backup.restore_stage(manifest_path,tar_path,stage_root/"20261202T120001Z")
@@ -645,10 +676,14 @@ class ComposeBackupTests(unittest.TestCase):
         migration = migration[:migration.index("\n  fi\nfi")]
         old_disable = migration.index("systemctl disable --now urmail-backup-auto.timer")
         old_stop = migration.index("systemctl stop urmail-backup-auto.service")
+        preflight = migration.index("compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json")
         new_enable = migration.index("systemctl enable --now urmail-compose-backup.timer")
         failure_cleanup = migration[migration.index("else") :]
         self.assertLess(old_disable,old_stop)
-        self.assertLess(old_stop,new_enable)
+        self.assertLess(old_stop,preflight)
+        self.assertLess(preflight,new_enable)
+        self.assertIn("Compose backup preflight or schedule migration failed",failure_cleanup)
+        self.assertRegex(failure_cleanup,r"compose_backup_disable_schedules \|\| exit 1\n\s+exit 1")
         self.assertIn("compose_backup_disable_schedules || exit 1",failure_cleanup)
         cleanup = build_text[build_text.index("compose_backup_disable_schedules() {"):]
         self.assertIn("systemctl disable --now urmail-compose-backup.timer",cleanup)
@@ -682,9 +717,12 @@ class ComposeBackupTests(unittest.TestCase):
         self.assertIn('&& mv -Tf "$CLI_TMP" "$CLI_LINK" \\',postinst)
         self.assertIn('rm -f "$CLI_TMP" || CLI_READY=0',postinst)
         self.assertIn('if [ "$CLI_READY" -eq 1 ] \\',postinst)
+        self.assertIn('compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json',postinst)
+        self.assertIn('compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json >/dev/null \\',postinst)
         cli_pin_failure = postinst[postinst.index('if [ "$CLI_READY" -eq 1'):]
         self.assertIn('else\n    echo "ERROR: Compose CLI selection or pinned-plan validation failed',cli_pin_failure)
         self.assertIn("compose_backup_disable_schedules || exit 1",cli_pin_failure)
+        self.assertIn("compose_backup_disable_schedules || exit 1\n    exit 1\n  fi",cli_pin_failure)
         self.assertIn("timer_is_disabled urmail-backup-auto.timer",postinst)
         self.assertIn("timer_is_disabled urmail-compose-backup.timer",postinst)
         self.assertIn("service_is_stopped urmail-backup-auto.service",postinst)

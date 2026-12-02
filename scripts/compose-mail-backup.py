@@ -10,7 +10,8 @@ window; docker and systemd are observed throughout, not globally disabled.
 Plan fields: project_dir, cli, cli_sha256, maintenance_root, spool, sqlite,
 storage_root, master_key, env_files (ordered paths), db_in_urmaild,
 mail_in_dovecot, postfix_spool, caddyfile, compose_files (ordered list),
-compose_env_files, caddy (full id and image), and containers
+compose_env_files (all Compose interpolation and service env files), caddy
+(full id and image), and containers
 (an object mapping each of the four service names to its full ID and image ID
 under keys "id" and "image"). compose_files is the ordered union of the inputs
 labelled by the four writers and Caddy. The supplemental tar also contains the
@@ -54,11 +55,13 @@ COMPOSE_BACKUP_SERVICE = "urmail-compose-backup.service"
 COMPOSE_BACKUP_TIMER = "urmail-compose-backup.timer"
 PINNED_PLAN = Path("/etc/urmail/compose-backup-plan.json")
 RESTORE_STAGE_ROOT = Path("/var/lib/urmail-compose-backup/restore-stage")
+PROJECT_ENV_FILES = (".env", "urmail.env")
 TOPOLOGY_TARGETS = {
     "/home/user-data/config": ("compose/config", "dir"),
     "/etc/urmail/urmaild.env": ("compose/env/urmaild", "file"),
     "/etc/urmail/agent.env": ("compose/env/agent", "file"),
     "/root/p4-cutover/checkout/.env": ("compose/project/env", "file"),
+    "/root/p4-cutover/checkout/urmail.env": ("compose/project/urmail.env", "file"),
     **{f"/root/p4-cutover/checkout/{name}": (f"compose/project/{name}", "file")
        for name in ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml",
                     "docker-compose.override.yml", "docker-compose.override.yaml",
@@ -415,7 +418,8 @@ def discover(rows):
     postfix = postfix_inputs(selected["postfix"])
     plan = {"cli": str(base_cli), "cli_sha256": digest, "maintenance_root": "/var/lib/urmail-backup",
             "spool": "/var/backups/urmail", "storage_root": base, "db_engine": engine, "project_dir": project,
-            "master_key": "/etc/urmail/master.key", "env_files": env_files, "compose_env_files": [project+"/.env"],
+            "master_key": "/etc/urmail/master.key", "env_files": env_files,
+            "compose_env_files": [project+"/"+name for name in PROJECT_ENV_FILES],
             "db_in_urmaild": db_in_app, "mail_in_dovecot": dove_mail_mount(selected["dovecot"], base + "/mail"),
             "postfix_spool": postfix["queue"], "postfix_configs": [postfix["main"], postfix["master"]],
             "caddyfile": mount_translation(selected["caddy"]["Mounts"], "/etc/caddy/Caddyfile", reverse=True),
