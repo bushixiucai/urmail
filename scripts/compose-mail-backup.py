@@ -141,6 +141,41 @@ def check_same(host, container):
             f"host/container device and inode differ: {host} vs {container}")
 
 
+def stable_file_digest(path):
+    path = Path(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode), f"expected a regular file: {path}")
+        digest = hashlib.sha256()
+        with os.fdopen(os.dup(fd), "rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        after = os.fstat(fd)
+        current = path.stat()
+        identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+        require(identity(before) == identity(after) == identity(current),
+                f"file changed while being checked: {path}")
+        return before.st_size, digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def check_file_bytes_same(host, container):
+    host, container = Path(host), Path(container)
+    require(stable_file_digest(host) == stable_file_digest(container),
+            f"host/container file contents differ: {host} vs {container}")
+
+
+def check_readonly_bind_file(row, destination, source):
+    mounts = [mount for mount in row["Mounts"] if mount.get("Destination") == destination]
+    require(len(mounts) == 1, f"expected one bind mount for {destination}")
+    mount = mounts[0]
+    require(mount.get("Type") == "bind" and Path(mount.get("Source", "")) == Path(source)
+            and not mount.get("RW") and "ro" in mount.get("Mode", "").split(","),
+            f"expected a read-only bind mount for {destination}")
+
+
 def container_file(row, path):
     path = Path(path)
     require(path.is_absolute() and ".." not in path.parts, f"invalid container path {path}")
@@ -514,7 +549,10 @@ def check_paths(plan, rows, writers):
     check_compose_files(plan, selected)
     require(sorted(plan.get("config_mounts", [])) == live_config_mounts(plan, selected),
             "site configuration mounts differ from the pinned supplement")
-    check_same(plan["caddyfile"], container_file(caddies[0], "/etc/caddy/Caddyfile"))
+    check_readonly_bind_file(caddies[0], "/etc/caddy/Caddyfile", plan["caddyfile"])
+    # Caddy's bind-mounted file may retain an older inode after atomic host replacement.
+    # Backup the host path only when its stable bytes still equal the container-visible input.
+    check_file_bytes_same(plan["caddyfile"], container_file(caddies[0], "/etc/caddy/Caddyfile"))
     live_lease(plan, app)
     check_live_bindings(plan, writers)
     live_root = Path(plan["storage_root"])
