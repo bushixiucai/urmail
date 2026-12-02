@@ -4,8 +4,8 @@
 
 ## 1. 发布和回退
 
-- 发布候选绑定完整 Git SHA、go.sum/package-lock 摘要、schema 版本、四个二进制/deb 摘要及签名 manifest。相同 SHA 必须已位于 main 历史，并由 main 的手动 CI 或仍指向该 SHA 的 v* tag push CI 全部成功验证，包含 Security dependencies 和三个 Linux 安装任务；缺失、跳过、失败、取消或其他 SHA 一律拒绝发布。
-- CI 仅 v* tag 自动触发，保留 workflow_dispatch；分支 push 不自动触发。CI action 固定 SHA，workflow 默认只读权限；仅发布 job 具备 contents write，签名密钥仅在签名 step 可见。维护签名 key 的人员权限、二次审批和 branch/tag protection 仍需仓库管理员核实。
+- 正式 Release 分发已合入远端 `main` 的冻结源码。目标机获取并检出核准的完整 Git SHA，在目标机构建。部署使用当轮独立复核、完整备份、预检和批准记录。Release 不编译或上传构建产物。
+- CI、Package 和升级演练仅通过 `workflow_dispatch` 启动。需要独立核验构建包时，沿用同一 SHA 的依赖锁、schema、二进制或 deb 摘要及签名 manifest 检查；手动 Package 校验该提交的 CI 结果，包含 Security dependencies 和三个 Linux 安装任务。缺失、跳过、失败、取消或其他 SHA 均不计为通过。工作流的 action 固定到完整 SHA，签名密钥及仓库保护规则由维护者管理。
 - 面板密码开始写 Argon2id 后，旧版不支持该格式的二进制不能直接回退。凭据版本/撤销 schema 启用后，旧版忽略版本的应用不能继续运行。保留支持双格式读取和新 schema 的兼容回退包；否则停止写入后按受控恢复计划处理。
 - down 迁移仅是结构回退工具，不能恢复已经删除的 session、被清理的未验签正文或撤销事实；不能通过 down 将 uncertain/held 的资金或邮件任务重新激活。先备份最新状态并评估发布后的业务写入。
 

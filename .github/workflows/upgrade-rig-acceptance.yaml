@@ -2,21 +2,11 @@ name: Upgrade rig acceptance
 
 # Phase 2 QA: run the upgrade-chain acceptance suite on a clean
 # ubuntu-24.04 runner (no host port conflicts, no nested docker namespaces).
-# Triggers on push to fix/phase2-scripts and via workflow_dispatch.
+# Run manually via workflow_dispatch.
 # NOT part of the tag release chain, NOT in verify-release-ci REQUIRED_JOBS.
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - fix/phase2-scripts
-    paths:
-      - 'scripts/upgrade-rig-acceptance.sh'
-      - 'upgrade.sh'
-      - 'compose.yaml'
-      - 'Dockerfile'
-      - 'docker-entrypoint.sh'
-      - '.github/workflows/upgrade-rig-acceptance.yaml'
 
 permissions:
   contents: read
