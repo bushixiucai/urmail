@@ -31,6 +31,7 @@ const (
 var dashMapFiles = [2]string{"virtual_mailbox.map", "sender_login.map"}
 
 type dashboardMailRepairPlan struct {
+	MapDirID    dashboardFileID         `json:"maps_dir_id"`
 	ContainerID string                  `json:"container_id"`
 	AddressSHA  string                  `json:"isolated_address_sha256"`
 	EligibleSHA string                  `json:"eligible_sha256"`
@@ -336,6 +337,13 @@ func inspectDashboardMailRepair(ctx context.Context, signed *dashboardMailRepair
 	if err != nil {
 		return p, state, err
 	}
+	p.MapDirID, err = dashMatchMountDir(ctx, p.ContainerID, dashPostfixConfig+"/urmail", dashPostfixRoot+"/urmail")
+	if err != nil {
+		return p, state, err
+	}
+	if err := dashStageDevice(p.MapDirID); err != nil {
+		return p, state, err
+	}
 	qa, err := dashIsolatedAddress()
 	if err != nil {
 		return p, state, err
@@ -345,7 +353,7 @@ func inspectDashboardMailRepair(ctx context.Context, signed *dashboardMailRepair
 		return p, state, err
 	}
 	p.AddressSHA, p.EligibleSHA = dashboardDigest([]byte(qa)), dashRowsHash(eligible)
-	if signed != nil && (p.ContainerID != signed.ContainerID || p.AddressSHA != signed.AddressSHA || p.EligibleSHA != signed.EligibleSHA) {
+	if signed != nil && (p.MapDirID != signed.MapDirID || p.ContainerID != signed.ContainerID || p.AddressSHA != signed.AddressSHA || p.EligibleSHA != signed.EligibleSHA) {
 		return p, state, errors.New("Postfix repair host, identity or eligibility drifted")
 	}
 	for i, name := range dashMapFiles {
@@ -431,12 +439,12 @@ func applyDashboardMailRepair(ctx context.Context, plan dashboardMailRepairPlan)
 					if len(compiled[i]) == 0 {
 						return errors.New("previously completed Postfix map regressed")
 					}
-					if err := dashboardReplace(path+".db", plan.Maps[i].BeforeDB, compiled[i]); err != nil {
+					if err := dashPublishProduction(path+".db", plan.Maps[i].BeforeDB, compiled[i], plan.MapDirID); err != nil {
 						return err
 					}
 				}
 			} else if !current[i].sourceDone {
-				if err := dashboardReplace(path, plan.Maps[i].BeforeSource, state[i].nextSource); err != nil {
+				if err := dashPublishProduction(path, plan.Maps[i].BeforeSource, state[i].nextSource, plan.MapDirID); err != nil {
 					return err
 				}
 			}
