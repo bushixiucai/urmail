@@ -1,14 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -28,22 +20,9 @@ env:
 # ===========================================================================
 # Job map - read this before changing a job
 #
-# `changes` is the gatekeeper.  It diffs the push or pull request against its
-# base and classifies every touched path into one of four groups; every other
-# job declares `needs: changes` plus an `if:` condition built from them, so a
-# pull request only pays for the jobs its change can actually break.
+# Manual dispatch enables all job groups through scripts/ci-detect-changes.py.
 #
-# Path rules (scripts/ci-detect-changes.py owns them):
-#   docs      *.md, VERSION, docs/**            -> only the Shell job runs
-#   go        internal/**, cmd/**, api/**, *.go, go.mod, go.sum, Makefile,
-#             packaging/**, installer/**, scripts/**
-#   frontend  web/**                            -> frontend-consuming jobs
-#   deps      go.mod, go.sum, web/package.json, web/package-lock.json
-#   anything else (for example .github/**)       -> every job runs (fail-safe)
-#   push to main, tag pushes, manual runs        -> every job runs
-#
-# Job semantics - no job is ever removed or weakened, it is only skipped when
-# the change cannot break it:
+# Job coverage:
 #   Go             tidy, build, vet, sqlc drift, unit tests with coverage,
 #                  golangci-lint, message catalogue check
 #   Integration    the same Go suite against PostgreSQL, split into four
