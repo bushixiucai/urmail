@@ -61,6 +61,7 @@ services:
     environment:
       # urmaild 在 hold 期间必须可启动（探针/readiness-record 需要），故不设 hold 门
       URMAIL_HOLD_GUARD: "0"
+      URMAIL_ENV_FILE: /srv/urmail/config/urmail.env
       URMAIL_MAINTENANCE_ROOT: /srv/urmail/data/maintenance
       URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_HTTP_PORT:-8080}
       # "-" (not ":-"): an explicitly empty value must reach setup so it can
