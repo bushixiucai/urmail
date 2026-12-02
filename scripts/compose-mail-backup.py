@@ -176,6 +176,29 @@ def check_readonly_bind_file(row, destination, source):
             f"expected a read-only bind mount for {destination}")
 
 
+def current_caddy(plan):
+    rows = json.loads(run(DOCKER + ["inspect", "--type", "container", plan["caddy"]["id"]]))
+    require(len(rows) == 1, "cannot re-inspect the pinned Caddy container")
+    row = rows[0]
+    labels = row["Config"]["Labels"] or {}
+    require(row["Id"] == plan["caddy"]["id"] and row["Image"] == plan["caddy"]["image"]
+            and status(row) == "running" and not row["State"]["Paused"]
+            and row["State"]["StartedAt"] == plan["caddy"]["started_at"]
+            and labels.get(LABEL + "project") == "urmail"
+            and labels.get(LABEL + "service") == "caddy",
+            "pinned Caddy identity or state changed")
+    return row
+
+
+def verified_capture_inputs(plan, inputs):
+    first = input_fingerprint(inputs)
+    row = current_caddy(plan)
+    check_readonly_bind_file(row, "/etc/caddy/Caddyfile", plan["caddyfile"])
+    check_file_bytes_same(plan["caddyfile"], container_file(row, "/etc/caddy/Caddyfile"))
+    require(first == input_fingerprint(inputs), "backup inputs changed before topology capture")
+    return first
+
+
 def container_file(row, path):
     path = Path(path)
     require(path.is_absolute() and ".." not in path.parts, f"invalid container path {path}")
@@ -1360,7 +1383,7 @@ def collect(plan, state, guard, lockfd, persist):
         def data_version():
             return observer.execute("PRAGMA data_version").fetchone()[0]
         first_version = data_version()
-        first_inputs = input_fingerprint(inputs)
+        first_inputs = verified_capture_inputs(plan, inputs)
         guard()
         with bundle.open("xb") as f:
             os.fchmod(f.fileno(), 0o600)
@@ -1412,7 +1435,7 @@ def collect_postgres(plan, state, guard, lockfd, persist, roots, stage, bundle, 
     stamp = state["stamp"]
     spool = secure(plan["spool"], directory=True, private=True)
     inputs = list(roots)
-    first_inputs = input_fingerprint(inputs)
+    first_inputs = verified_capture_inputs(plan, inputs)
     assert_no_open_writers(roots)
     env = env_inputs(plan)
     guard()

@@ -230,6 +230,24 @@ class ComposeBackupTests(unittest.TestCase):
         os.link(first, second)
         backup.check_same(first, second)
 
+    def test_caddyfile_replacement_after_input_fingerprint_is_rejected(self):
+        host, mounted = self.root/"Caddyfile", self.root/"mounted-Caddyfile"
+        host.write_text("old config")
+        mounted.write_text("old config")
+        row = {"Mounts":[{"Type":"bind", "Source":str(host), "Destination":"/etc/caddy/Caddyfile",
+                          "RW":False, "Mode":"ro"}]}
+        plan = {"caddyfile":str(host), "caddy":{"id":"pinned", "image":"pinned", "started_at":"original"}}
+
+        def replaced_after_fingerprint(_plan):
+            host.write_text("new config")
+            return row
+
+        with patch.object(backup, "input_fingerprint", side_effect=["fingerprint-before", "fingerprint-after"]), \
+                patch.object(backup, "current_caddy", side_effect=replaced_after_fingerprint), \
+                patch.object(backup, "container_file", return_value=mounted):
+            with self.assertRaisesRegex(backup.Refusal, "contents differ"):
+                backup.verified_capture_inputs(plan, [host])
+
     def test_supplement_enumerates_native_separate_current_archives_and_detects_missing_member(self):
         current = self.root/"archive"
         current.mkdir()
