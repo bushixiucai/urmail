@@ -14,6 +14,8 @@ services:
   pg:
     image: postgres:16-alpine
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${URMAIL_PG_HOST_PORT:-5432}:5432"
     environment:
       # This cluster superuser is used only during database initialization and
       # the one-time bootstrap. Runtime connections use the four least-privilege roles.
@@ -48,6 +50,9 @@ services:
         NO_PROXY: ${COMPOSE_BUILD_no_proxy:-}
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     restart: unless-stopped
+    network_mode: host
+    extra_hosts:
+      - "pg:127.0.0.1"
     # 非 root 运行（QA P1-5）：uid=数据目录属主（install 侧需 chown 5000:5000）
     user: "5000:5000"
     depends_on:
@@ -57,9 +62,7 @@ services:
       # urmaild 在 hold 期间必须可启动（探针/readiness-record 需要），故不设 hold 门
       URMAIL_HOLD_GUARD: "0"
       URMAIL_MAINTENANCE_ROOT: /srv/urmail/data/maintenance
-      # 现行 config.Load 强制 HTTP 绑回环（安全位）；跨容器反代接入是
-      # 配置生成器阶段的监听规则改造点（ARCH-PLAN §1.1 internal :8080）。
-      URMAIL_LISTEN_ADDR: 127.0.0.1:8080
+      URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_HTTP_PORT:-8080}
       # "-" (not ":-"): an explicitly empty value must reach setup so it can
       # reject it; only an unset variable falls back to the default.
       URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
@@ -77,7 +80,12 @@ services:
       # Loopback-only machine metrics credential for Prometheus (§1.1).
       # Empty = /internal/metrics stays 403 (MetricsAccess requires >=32 chars).
       URMAIL_METRICS_TOKEN: ${URMAIL_METRICS_TOKEN:-}
-      URMAIL_STORAGE_ROOT: /srv/urmail/data/mail
+      URMAIL_STORAGE_ROOT: /srv/urmail/data
+      URMAIL_RENDERED_CONFIG_DIR: /srv/urmail/config
+      URMAIL_AGENT_STATE_ROOT: /var/lib/urmail-agent
+      URMAIL_MAIL_USER: ${URMAIL_MAIL_USER:-mail}
+      URMAIL_MAIL_GROUP: ${URMAIL_MAIL_GROUP:-mail}
+      URMAIL_GRAFANA_HOSTNAME: ${URMAIL_GRAFANA_HOSTNAME:-${URMAIL_MYHOSTNAME:-urmail.local}}
       URMAIL_PRIMARY_DOMAIN: ${URMAIL_PRIMARY_DOMAIN:-urmail.local}
       # P3-DW-01 single-writer lease: one urmaild per data root.  The lease is
       # an exclusive flock on <DATA_ROOT>/.urmail-writer.lease, taken by the
@@ -91,14 +99,16 @@ services:
       # 容器内挂载点为固定路径（与宿主 URMAIL_DATA_ROOT 无关，勿插值化）
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
       - ${URMAIL_DATA_ROOT:-./data}/db:/srv/urmail/data/db
+      - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
       - ${URMAIL_DATA_ROOT:-./data}/backup:/srv/urmail/data/backup
       # readiness-record 的 maintenance 根（独立子目录，不进 backup 卷枚举面）
       - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/data/maintenance
       # archive 工作根（代码固定 /var/lib/urmail/archive[-spool]；不挂则 uid
       # 5000 在 /var/lib 下建目录被拒，见 firstboot-urmaild.log 的历史缺陷）
       - ${URMAIL_DATA_ROOT:-./data}/archive:/var/lib/urmail
-      # privileged agent 的 unix socket 目录（agent 以 profile 延后启用）
+      # privileged agent 的 unix socket 目录
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
+      - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       # P3-DW-01: the whole data root (rw) so the writer lease lives at
       # <DATA_ROOT>/.urmail-writer.lease.  Only urmaild gets this mount; the
       # MTA/IMAP containers keep their narrow per-directory mounts.
@@ -110,21 +120,16 @@ services:
       retries: 24
       start_period: 30s
 
-  # DKIM 签名 milter（§1.1）：需要 urmail-milter sign 二进制（Phase 2 后续），
-  # 当前镜像内尚无该二进制，故 profile 延后启用。
+  # DKIM 签名 milter（§1.1）：默认随主栈启动，仅监听宿主回环 127.0.0.1:12301。
   urmail-signer:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
-    # Own profile: urmail-spam shares the urmail-milter binary with the
-    # "spam" subcommand but stays on the "milter" profile; enabling "milter"
-    # alone must not start a signer (pm-signer-wiring-fix-2 item 3).
-    profiles: ["signer"]
     command: ["urmail-milter", "sign"]
     restart: unless-stopped
     # Loopback-only publish (pm-signer-wiring-1 Option Y): the host-network
     # Postfix reaches the signer at inet:127.0.0.1:12301 through this host
     # loopback binding; no public exposure.
     ports:
-      - "127.0.0.1:12301:12301"
+      - "127.0.0.1:${URMAIL_SIGNER_PORT:-12301}:12301"
     healthcheck:
       test: ["CMD", "urmail-milter", "healthcheck"]
       interval: 30s
@@ -153,45 +158,66 @@ services:
       # to start this service (non-zero exit, visible at compose up).
       URMAIL_RECEIVE_AUTH_MILTER_LISTEN: ${URMAIL_RECEIVE_AUTH_MILTER_LISTEN:-}
 
-  # 特权代理（§1.1）：只写配置卷，绝不挂 docker sock；真实启用需 agent 渲染的
-  # 配置生成器（Backend 负责），当前以 profile 延后。
+  # 特权代理（§1.1）：只写配置卷与私有状态目录，绝不挂 docker sock。
   urmail-agent:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
-    profiles: ["agent"]
     command: ["urmaild-agent"]
     # §1.1: the agent is the privileged helper; it refuses to start unless
     # euid==0 (cmd/urmaild-agent/main.go) and writes rendered config only.
     user: "0:0"
     network_mode: host
+    extra_hosts:
+      - "pg:127.0.0.1"
+    depends_on:
+      pg:
+        condition: service_healthy
     restart: unless-stopped
     environment:
       URMAIL_CONFIG_DIR: /srv/urmail/config
-      URMAIL_ENV_FILE: /srv/urmail/config/urmail.env
+      URMAIL_ENV_FILE: /etc/urmail/agent.env
+      URMAIL_RENDERED_CONFIG_DIR: /srv/urmail/config
+      URMAIL_AGENT_STATE_ROOT: /var/lib/urmail-agent
+      URMAIL_STORAGE_ROOT: /srv/urmail/data
+      URMAIL_MAINTENANCE_ROOT: /srv/urmail/data/maintenance
+      URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
+      URMAIL_PRIMARY_DOMAIN: ${URMAIL_PRIMARY_DOMAIN:-urmail.local}
+      URMAIL_GRAFANA_HOSTNAME: ${URMAIL_GRAFANA_HOSTNAME:-${URMAIL_MYHOSTNAME:-urmail.local}}
+      URMAIL_MAIL_USER: ${URMAIL_MAIL_USER:-mail}
+      URMAIL_MAIL_GROUP: ${URMAIL_MAIL_GROUP:-mail}
+      URMAIL_POLICY_ENABLED: "true"
+      URMAIL_POLICY_SOCKET: /srv/urmail/config/run/policy.sock
+      URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_PLATFORM: postgres://urmail_platform:${URMAIL_PG_PLATFORM_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_DOVECOT: postgres://urmail_dovecot:${URMAIL_PG_DOVECOT_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
-      - ${URMAIL_DATA_ROOT:-./data}/db:/srv/urmail/data/db
+      - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/backup:/srv/urmail/data/backup
+      - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/data/maintenance
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
+      - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent
+      - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
 
-  # host network：保源 IP 与投递语义（plan 裁定⑥）。配置为静态占位件，
-  # agent 配置生成器落地后由 data/config/postfix 渲染卷替换。
+  # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     network_mode: host
     restart: unless-stopped
+    environment:
+      URMAIL_CONFIG_WATCH: "1"
     command: ["postfix", "-c", "/srv/urmail/config/postfix", "start-fg"]
     depends_on:
       urmail-signer:
-        # milter profile 未启用时不阻塞 postfix（required=false；启用后变为硬依赖）
         condition: service_started
-        required: false
       urmail-spam:
         condition: service_started
         required: false
     volumes:
-      - ./compose/postfix:/srv/urmail/config/postfix:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
+      - ${URMAIL_DATA_ROOT:-./data}/config/run:/srv/urmail/config/run
+      - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       # hold 门（QA 终判③+复审 CONDITION）：只 ro 挂 holds/ 子目录，
       # 绝不把含 master.key/db 的整数据根暴露给 MTA 容器
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
@@ -201,16 +227,24 @@ services:
       timeout: 10s
       retries: 3
 
-  # host network；占位配置仅监听 127.0.0.1 且 ssl=no（骨架安全性优先，
-  # 真实证书/993 由配置生成器渲染）。
+  # host network；使用 agent 渲染配置卷，并通过 extra_hosts 访问 PG。
   dovecot:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     network_mode: host
+    extra_hosts:
+      - "pg:127.0.0.1"
     restart: unless-stopped
+    environment:
+      URMAIL_CONFIG_WATCH: "1"
+    depends_on:
+      pg:
+        condition: service_healthy
     command: ["dovecot", "-F", "-c", "/srv/urmail/config/dovecot/dovecot.conf"]
     volumes:
-      - ./compose/dovecot:/srv/urmail/config/dovecot:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/dovecot:/srv/urmail/config/dovecot:ro
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
+      - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
+      - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
     healthcheck:
       # doveadm process status talks to the running master; Dovecot 2.3 has
@@ -220,18 +254,23 @@ services:
       timeout: 10s
       retries: 3
 
-  # host network；Caddyfile 为静态占位（渲染归 Go 配置生成器，Backend 负责）。
+  # host network；等待 agent 渲染 Caddyfile 并开启 --watch 热重载。
   caddy:
     image: caddy:2
     network_mode: host
     restart: unless-stopped
-    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile"]
+    command:
+      - /bin/sh
+      - -ec
+      - "while [ ! -s /srv/urmail/config/caddy/Caddyfile ]; do echo '[caddy] waiting for rendered Caddyfile'; sleep 1; done; exec caddy run --config /srv/urmail/config/caddy/Caddyfile --watch"
     volumes:
-      - ./compose/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/config/caddy:ro
+      - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
-      - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/data/config/caddy
+      - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
+      - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:
-      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      test: ["CMD", "caddy", "validate", "--config", "/srv/urmail/config/caddy/Caddyfile"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -249,6 +288,16 @@ services:
   prometheus:
     image: prom/prometheus:v2.53.0
     restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.console.libraries=/usr/share/prometheus/console_libraries
+      - --web.console.templates=/usr/share/prometheus/consoles
+      - --web.listen-address=127.0.0.1:${URMAIL_PROMETHEUS_PORT:-9090}
+    extra_hosts:
+      - "urmaild:127.0.0.1"
+      - "alertmanager:127.0.0.1"
     volumes:
       - ./compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./compose/prometheus/rules:/etc/prometheus/rules:ro
@@ -312,8 +361,54 @@ services:
   alertmanager:
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=127.0.0.1:${URMAIL_ALERTMANAGER_PORT:-9093}
+      - --cluster.listen-address=
+    extra_hosts:
+      - "prometheus:127.0.0.1"
+      - "urmaild:127.0.0.1"
     volumes:
       - ./compose/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: "127.0.0.1"
+      GF_SERVER_HTTP_PORT: "${URMAIL_GRAFANA_PORT:-3000}"
+      GF_SERVER_ROOT_URL: "https://${URMAIL_GRAFANA_HOSTNAME:-${URMAIL_MYHOSTNAME:-urmail.local}}/dashboard"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_HEADER_NAME: "X-WEBAUTH-USER"
+      GF_AUTH_PROXY_HEADERS: "Name:X-WEBAUTH-USER;Role:X-WEBAUTH-ROLE"
+      GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
+      GF_AUTH_PROXY_HEADER_PROPERTY: "username"
+      GF_AUTH_PROXY_WHITELIST: "127.0.0.1"
+      GF_AUTH_PROXY_SYNC_TTL: "60"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_COOKIE_SECURE: "true"
+      GF_COOKIE_SAMESITE: "lax"
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "${URMAIL_GRAFANA_ADMIN_PASSWORD:?set URMAIL_GRAFANA_ADMIN_PASSWORD in .env}"
+    volumes:
+      - ./compose/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ${URMAIL_DATA_ROOT:-./data}/grafana:/var/lib/grafana
+    extra_hosts:
+      - "prometheus:127.0.0.1"
+      - "alertmanager:127.0.0.1"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${URMAIL_GRAFANA_PORT:-3000}/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
 # W1 (compose v2 clause2): the pushgateway write endpoint lives ONLY on this
 # isolated network (internal: true, no external route). Containers on other

@@ -293,7 +293,7 @@ func composeBackupRuntime(cfg *config.Config) bool {
 	if root == "/home/user-data" {
 		return true
 	}
-	return root == "/srv/urmail/data/mail" && filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) == "/srv/urmail/config"
+	return (root == "/srv/urmail/data" || root == "/srv/urmail/data/mail") && filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) == "/srv/urmail/config"
 }
 
 var composeProjectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)

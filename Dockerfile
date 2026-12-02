@@ -64,8 +64,10 @@ RUN apt-get update \
 RUN groupadd -g 5000 vmail && useradd -u 5000 -g 5000 -M -N -s /usr/sbin/nologin vmail \
     && useradd -o -u 5000 -g 5000 -M -N -s /usr/sbin/nologin mailinabox \
     && test "$(id -u mailinabox)" = "5000" && getent passwd mailinabox >/dev/null \
-    && mkdir -p /srv/urmail/config /srv/urmail/data /var/lib/urmail /run/urmail \
-    && mkdir -p /run/urmail-policy && chown 5000:5000 /run/urmail-policy /run/urmail /var/lib/urmail
+    && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /var/lib/urmail /var/lib/urmail-agent /run/urmail \
+    && mkdir -p /run/urmail-policy && chown 5000:5000 /run/urmail-policy /run/urmail /var/lib/urmail \
+    && install -d -o 0 -g 0 -m 0700 /etc/urmail \
+    && install -o 0 -g 0 -m 0600 /dev/null /etc/urmail/agent.env
 
 COPY --from=build /out/bin/urmaild /usr/local/bin/urmaild
 # The cluster bootstrap SQL is read by the PostgreSQL process (uid 70) from a
@@ -84,7 +86,8 @@ COPY migrations_sqlite /usr/local/share/urmail/migrations_sqlite
 RUN chmod 0644 /usr/local/share/urmail/migrations_sqlite/*.sql
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/urmaild \
-    /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent
+    /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent \
+    && ln -sf /usr/local/bin/urmailctl /usr/bin/urmailctl
 
 ENV URMAIL_CONFIG_DIR=/srv/urmail/config
 WORKDIR /srv/urmail
