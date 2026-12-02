@@ -446,10 +446,47 @@ func (q *Queries) mailboxDailySent(ctx context.Context, address string, dest ...
 	return q.db.QueryRow(ctx, mailboxDailySentSQL, address, day).Scan(dest...)
 }
 
+const getMailboxDailySentPGSQL = `-- name: GetMailboxDailySent :one
+SELECT COALESCE(u.messages_sent, 0) AS messages_sent,
+       m.id AS mailbox_id,
+       m.tenant_id,
+       COALESCE((
+           SELECT (s.value #>> '{}')::int
+           FROM settings s
+           WHERE s.key = 'mailbox_daily_send_limit'
+             AND ((s.scope = 'tenant' AND s.scope_id = m.tenant_id) OR (s.scope = 'platform' AND s.scope_id = 0))
+           ORDER BY CASE WHEN s.scope = 'tenant' THEN 0 ELSE 1 END
+           LIMIT 1
+       ), -1)::int AS daily_send_limit
+FROM mailboxes m
+LEFT JOIN mailbox_usage u ON m.id = u.mailbox_id AND u.day = urmail_quota_day(m.tenant_id)
+WHERE m.address = $1 AND m.status = 'active' AND urmail_mail_allowed(m.tenant_id) AND urmail_domain_mail_ready(m.tenant_id,m.domain_id)`
+
+const getMailboxDailySentForUpdatePGSQL = `-- name: GetMailboxDailySentForUpdate :one
+SELECT COALESCE(u.messages_sent, 0) AS messages_sent,
+       m.id AS mailbox_id,
+       m.tenant_id,
+       COALESCE((
+           SELECT (s.value #>> '{}')::int
+           FROM settings s
+           WHERE s.key = 'mailbox_daily_send_limit'
+             AND ((s.scope = 'tenant' AND s.scope_id = m.tenant_id) OR (s.scope = 'platform' AND s.scope_id = 0))
+           ORDER BY CASE WHEN s.scope = 'tenant' THEN 0 ELSE 1 END
+           LIMIT 1
+       ), -1)::int AS daily_send_limit
+FROM mailboxes m
+LEFT JOIN mailbox_usage u ON m.id = u.mailbox_id AND u.day = urmail_quota_day(m.tenant_id)
+WHERE m.address = $1 AND m.status = 'active' AND urmail_mail_allowed(m.tenant_id) AND urmail_domain_mail_ready(m.tenant_id,m.domain_id)
+FOR UPDATE OF m`
+
 // GetMailboxDailySent returns today's sent count and the daily limit for a
 // mailbox address (policy service, platform scope).
 func (q *Queries) GetMailboxDailySent(ctx context.Context, address string) (GetMailboxDailySentRow, error) {
 	var i GetMailboxDailySentRow
+	if !isSQLiteDBTX(q.db) {
+		err := q.db.QueryRow(ctx, getMailboxDailySentPGSQL, address).Scan(&i.MessagesSent, &i.MailboxID, &i.TenantID, &i.DailySendLimit)
+		return i, err
+	}
 	err := q.mailboxDailySent(ctx, address, []any{&i.MessagesSent, &i.MailboxID, &i.TenantID, &i.DailySendLimit})
 	return i, err
 }
@@ -468,9 +505,21 @@ type GetMailboxDailySentForUpdateRow struct {
 // consistent inside the caller's transaction, so no row lock exists.
 func (q *Queries) GetMailboxDailySentForUpdate(ctx context.Context, address string) (GetMailboxDailySentForUpdateRow, error) {
 	var i GetMailboxDailySentForUpdateRow
+	if !isSQLiteDBTX(q.db) {
+		err := q.db.QueryRow(ctx, getMailboxDailySentForUpdatePGSQL, address).Scan(&i.MessagesSent, &i.MailboxID, &i.TenantID, &i.DailySendLimit)
+		return i, err
+	}
 	err := q.mailboxDailySent(ctx, address, []any{&i.MessagesSent, &i.MailboxID, &i.TenantID, &i.DailySendLimit})
 	return i, err
 }
+
+const incrementMailboxDailySentPGSQL = `-- name: IncrementMailboxDailySent :one
+INSERT INTO mailbox_usage (mailbox_id, tenant_id, day, messages_sent)
+VALUES ($1, $2, urmail_quota_day($2), 1)
+ON CONFLICT (mailbox_id, day)
+DO UPDATE SET messages_sent = mailbox_usage.messages_sent + 1
+WHERE mailbox_usage.messages_sent < $3
+RETURNING messages_sent`
 
 const incrementMailboxDailySentSQL = `INSERT INTO mailbox_usage (mailbox_id, tenant_id, day, messages_sent)
 VALUES (?1, ?2, ?3, 1)
@@ -490,6 +539,12 @@ type IncrementMailboxDailySentParams struct {
 // IncrementMailboxDailySent atomically advances the daily sent counter while
 // it stays below the limit; returns pgx.ErrNoRows when the limit is reached.
 func (q *Queries) IncrementMailboxDailySent(ctx context.Context, arg IncrementMailboxDailySentParams) (int32, error) {
+	if !isSQLiteDBTX(q.db) {
+		var messagesSent int32
+		err := q.db.QueryRow(ctx, incrementMailboxDailySentPGSQL,
+			arg.MailboxID, arg.TenantID, arg.MessagesSent).Scan(&messagesSent)
+		return messagesSent, err
+	}
 	day, err := q.quotaDay(ctx, arg.TenantID)
 	if err != nil {
 		return 0, err
@@ -524,10 +579,18 @@ type PlatformTakeMailboxDailyQuotaParams struct {
 	MailboxID int64 `json:"mailbox_id"`
 }
 
+const platformTakeMailboxDailyQuotaPGSQL = `-- name: PlatformTakeMailboxDailyQuota :one
+SELECT urmail_take_mailbox_quota($1::bigint,$2::bigint)::boolean AS allowed`
+
 // PlatformTakeMailboxDailyQuota is the atomic send-quota gate used by the
 // SMTP policy service (mirrors urmail_take_mailbox_quota). The advisory lock
 // is replaced by SQLite's single-writer serialization.
 func (q *Queries) PlatformTakeMailboxDailyQuota(ctx context.Context, arg PlatformTakeMailboxDailyQuotaParams) (bool, error) {
+	if !isSQLiteDBTX(q.db) {
+		var allowed bool
+		err := q.db.QueryRow(ctx, platformTakeMailboxDailyQuotaPGSQL, arg.TenantID, arg.MailboxID).Scan(&allowed)
+		return allowed, err
+	}
 	var limit int64
 	if err := q.db.QueryRow(ctx, settingLimitSQL, arg.TenantID, "mailbox_daily_send_limit").Scan(&limit); err != nil {
 		return false, err
