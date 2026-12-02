@@ -63,7 +63,8 @@ TOPOLOGY_TARGETS = {
     "/root/p4-cutover/checkout/.env": ("compose/project/env", "file"),
     "/root/p4-cutover/checkout/urmail.env": ("compose/project/urmail.env", "file"),
     **{f"/root/p4-cutover/checkout/{name}": (f"compose/project/{name}", "file")
-       for name in ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml",
+       for name in ("compose.yml", "compose.yaml", "compose.override.yml", "compose.override.yaml",
+                    "docker-compose.yml", "docker-compose.yaml",
                     "docker-compose.override.yml", "docker-compose.override.yaml",
                     "docker-compose.observability.yml", "docker-compose.observability.yaml")},
 }
