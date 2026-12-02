@@ -21,10 +21,14 @@
 
 ## 2. 当前入口和能力边界
 
-- 新 PG 目标的 schema 由 `urmailctl migrate up` 初始化，用 `urmailctl migrate version` 读取结果。见 `cmd/urmailctl/main.go` 的 `runMigrate`。发行配置显式指定 `URMAIL_DB_ENGINE=postgres`，清除 `URMAIL_SQLITE_PATH`，通过受保护的配置注入 `URMAIL_DATABASE_URL`、`URMAIL_DATABASE_URL_PLATFORM`、`URMAIL_DATABASE_URL_MIGRATE` 和 `URMAIL_DATABASE_URL_DOVECOT`。基础 `compose.yaml` 的四条 URL 使用相同账号。新装应分别绑定正确权限，检查普通应用账户的 RLS，凭据不写入命令行或证据。
-- `urmailctl cutover reverse-migrate` 是现有的 SQLite → PG 写入命令，读取 `--sqlite` 指定的源文件及 `--target-pg-env` 指定的环境变量名。它可选处理 Maildir、队列清单、TLS 和 DNS。数据库单独提交，后续文件步骤失败时 PG 已可能写入。需要能断点续查的发布记录。本版对支持的单列主键和映射列，在 PG 提交前逐行读回目标并核对总数；有数据的缺表、缺列或无映射情况阻止签收。数据库的 `ZeroDiff` 不覆盖邮件、队列、历史账本转换或整个生产部署，仍须做独立全量复核。实现见 `cmd/urmailctl/reverse_migrate.go` 和 `internal/reversemigrate/`。
+- 新 PG 目标的 schema 由 `urmailctl migrate up` 初始化，用 `urmailctl migrate version` 读取结果。见 `cmd/urmailctl/main.go` 的 `runMigrate`。发行配置显式指定 `URMAIL_DB_ENGINE=postgres`，清除 `URMAIL_SQLITE_PATH`，通过受保护的配置注入 `URMAIL_DATABASE_URL`、`URMAIL_DATABASE_URL_PLATFORM`、`URMAIL_DATABASE_URL_MIGRATE` 和 `URMAIL_DATABASE_URL_DOVECOT`。基础 `compose.yaml` 为四条 URL 分别绑定 `urmail_app`、`urmail_platform`、`urmail_migrate`、`urmail_dovecot`。新装应使用独立凭据并验证普通应用账户的 RLS，凭据不写入命令行或证据。PostgreSQL cluster superuser 只供首次初始化；原生安装器的本机 `postgres` 管理操作与这四条运行时连接保持相同角色约定。
+- `urmailctl cutover reverse-migrate` 是现有的 SQLite → PG 写入命令，读取 `--sqlite` 指定的源文件及 `--target-pg-env` 指定的环境变量名。它可选处理 Maildir、队列清单、TLS 和 DNS。数据库单独提交，后续文件步骤失败时 PG 已可能写入。需要能断点续查的发布记录。数据库事务要求以 `urmail_migrate` 登录，并在本事务内 `SET LOCAL ROLE urmail_platform`，以完整读取和回放 FORCE RLS 表；提交/回滚后角色作用域自动消失。若连接用户不匹配或不能切换角色，立即拒绝。数据库提交前会逐行读回映射列并核对总数；有数据的缺表、缺列或无映射情况阻止签收。数据库的 `ZeroDiff` 不覆盖邮件、队列、历史账本转换或整个生产部署，仍须做独立全量复核。实现见 `cmd/urmailctl/reverse_migrate.go` 和 `internal/reversemigrate/`。
 - `urmailctl cutover break-glass` 生成 SQLite 行数据的 JSON 导出。`urmailctl sqlite import` 服务于相反的 PG → SQLite 方向。`urmailctl cutover canary` 和 `release` 记录切换状态；真实 SMTP 暂缓、实际业务写入和围栏释放须由服务及独立探针证明。
 - 已验收的 `upgrade.sh dashboard` 固定上一轮应用与镜像，只完成 Dashboard 切换。全栈版本入口的签名门禁仍须通过，开发演练标记不进入生产。目标机 Git 源码目录与容器的 Compose 工作目录分别盘点，按每个容器的项目、镜像 ID、启动时间、实际覆盖文件、挂载设备号/inode 核实。
+
+### Existing Compose PostgreSQL installations
+
+New installations use four independent LOGIN roles. Existing Compose PostgreSQL volumes were initialized with a shared superuser login and do not rerun the image's init scripts. Such a volume requires the one-time role transition in `compose/README.md` before starting the new application configuration. This transition updates role credentials only; it is not a schema/data migration and does not prove that an existing volume is backed up or restorable. Keep the old superuser available for PG health checks until the new roles and application readiness are verified.
 - 本版开发改动已要求 apply 同时提供源和目标，并禁止凭缺失基线删除目标独有行。仅作文件预览的 dry-run 可继续不接数据库。有数据的复合主键表会阻止 apply，dry-run 列出待处理项并将数据库对账标为未通过。空方案同样不能签收。正式全库迁移仍须完成第 3 节后再发布。
 
 以下是隔离副本的 CLI 预检模板。变量指向演练的冻结副本和经过独立验证的围栏证据；四个布尔标记只表述已成立的事实。目标 PG 连接串仅存在于指定环境变量。预检输出若含待处理项即停止，当前版本不可凭返回码直接转 apply。

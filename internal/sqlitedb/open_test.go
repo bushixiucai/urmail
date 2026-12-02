@@ -5,6 +5,7 @@ package sqlitedb_test
 // PG's md5(text) (see PHASE1-S2-PG-BUILTIN-FUNCS-AUDIT-20261120.md).
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -94,6 +95,10 @@ func TestOpenExistingStartupVerification(t *testing.T) {
 	if err := sqlitedb.Migrate(ctx, validDB, migrations, "."); err != nil {
 		t.Fatalf("migrate valid: %v", err)
 	}
+	frozen := filepath.Join(dir, "frozen.sqlite")
+	if _, err := validDB.ExecContext(ctx, "VACUUM INTO ?", frozen); err != nil {
+		t.Fatalf("copy valid database: %v", err)
+	}
 	_ = validDB.Close()
 
 	link := filepath.Join(dir, "link.sqlite")
@@ -139,5 +144,29 @@ func TestOpenExistingStartupVerification(t *testing.T) {
 	defer func() { _ = checked.Close() }()
 	if err := sqlitedb.AssertPragmas(ctx, checked); err != nil {
 		t.Fatalf("AssertPragmas: %v", err)
+	}
+	raw, err := sql.Open("sqlite", frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+	before, err := os.ReadFile(frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := sqlitedb.OpenFrozen(ctx, frozen, sqlitedb.ExpectedSchemaVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.ExecContext(ctx, "INSERT INTO brands(slug,name) VALUES('frozen','Frozen')"); err == nil {
+		t.Fatal("frozen source accepted a write")
+	}
+	_ = snapshot.Close()
+	after, err := os.ReadFile(frozen)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("frozen source changed: %v", err)
 	}
 }

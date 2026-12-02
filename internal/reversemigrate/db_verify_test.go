@@ -21,7 +21,26 @@ func seedReversePair(t *testing.T, source *sql.DB, target *pgxpool.Pool, sq, pg 
 		}
 	}
 	if pg != "" {
-		if _, err := target.Exec(t.Context(), pg); err != nil {
+		var currentUser string
+		if err := target.QueryRow(t.Context(), "SELECT current_user").Scan(&currentUser); err != nil {
+			t.Fatal(err)
+		}
+		if currentUser == "urmail_migrate" {
+			tx, err := target.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE urmail_platform"); err == nil {
+				_, err = tx.Exec(t.Context(), pg)
+			}
+			if err != nil {
+				_ = tx.Rollback(t.Context())
+				t.Fatal(err)
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := target.Exec(t.Context(), pg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,6 +110,107 @@ func TestPG16ReverseMigrationBooleanKeyAndDerivedObjects(t *testing.T) {
 	}
 }
 
+func TestPG16ReverseMigrationJSONArrayNullElements(t *testing.T) {
+	source, target := isolatedReversePair(t)
+	seedReversePair(t, source, target,
+		`CREATE TABLE items(id INTEGER PRIMARY KEY, labels TEXT NOT NULL); INSERT INTO items VALUES(1,'["read",null,"write"]')`,
+		`CREATE TABLE items(id bigint PRIMARY KEY, labels text[])`)
+	tm := datamigrate.TypeMap{"items": {
+		"id":     {Table: "items", Column: "id", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough},
+		"labels": {Table: "items", Column: "labels", PGType: "text[]", Encoding: datamigrate.EncodingJSONArray},
+	}}
+	rep, err := MigrateDBSQLiteToPG(t.Context(), source, target, tm, nil, false)
+	if err != nil || !rep.ZeroDiff {
+		t.Fatalf("migration report %+v, error %v", rep, err)
+	}
+	var first, third string
+	var nullElement bool
+	if err := target.QueryRow(t.Context(), `SELECT labels[1], labels[2] IS NULL, labels[3] FROM items WHERE id=1`).Scan(&first, &nullElement, &third); err != nil {
+		t.Fatal(err)
+	}
+	if first != "read" || !nullElement || third != "write" {
+		t.Fatalf("stored text[] = [%q, NULL=%v, %q]", first, nullElement, third)
+	}
+}
+
+func TestPG16ReverseMigrationTriggerModesPreserved(t *testing.T) {
+	source, target := isolatedReversePair(t)
+	seedReversePair(t, source, target,
+		"CREATE TABLE items(id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, payload TEXT NOT NULL); INSERT INTO items VALUES(1,'tenant-a','a'),(2,'tenant-b','b')",
+		`CREATE TABLE items(id bigint PRIMARY KEY, tenant_id text NOT NULL, payload text NOT NULL);
+		INSERT INTO items VALUES(1,'tenant-a','a'),(2,'tenant-b','b');
+		ALTER TABLE items ENABLE ROW LEVEL SECURITY;
+		ALTER TABLE items FORCE ROW LEVEL SECURITY;
+		CREATE POLICY tenant_scope ON items USING (tenant_id=current_setting('urmail.tenant_id',true)) WITH CHECK (tenant_id=current_setting('urmail.tenant_id',true));
+		CREATE FUNCTION keep_trigger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+		CREATE TRIGGER always_trigger BEFORE INSERT ON items FOR EACH ROW EXECUTE FUNCTION keep_trigger();
+		ALTER TABLE items ENABLE ALWAYS TRIGGER always_trigger;
+		CREATE TRIGGER disabled_trigger BEFORE INSERT ON items FOR EACH ROW EXECUTE FUNCTION keep_trigger();
+		ALTER TABLE items DISABLE TRIGGER disabled_trigger`)
+	var currentUser string
+	if err := target.QueryRow(t.Context(), "SELECT current_user").Scan(&currentUser); err != nil {
+		t.Fatal(err)
+	}
+	if currentUser == "urmail_migrate" {
+		if _, err := target.Exec(t.Context(), "ALTER TABLE items OWNER TO urmail_platform; ALTER FUNCTION keep_trigger() OWNER TO urmail_platform"); err != nil {
+			t.Fatalf("migration role could not prepare platform-owned fixture: %v", err)
+		}
+	}
+	tm := reverseMap("items", map[string]string{"id": "bigint", "tenant_id": "text", "payload": "text"})
+	rep, err := MigrateDBSQLiteToPG(t.Context(), source, target, tm, nil, false)
+	if err != nil || !rep.ZeroDiff {
+		t.Fatalf("migration report %+v, error %v", rep, err)
+	}
+	rows, err := target.Query(t.Context(), `SELECT tgname,tgenabled FROM pg_trigger WHERE tgrelid='items'::regclass AND NOT tgisinternal ORDER BY tgname`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	want := map[string]string{"always_trigger": "A", "disabled_trigger": "D"}
+	for rows.Next() {
+		var name, mode string
+		if err := rows.Scan(&name, &mode); err != nil {
+			t.Fatal(err)
+		}
+		if want[name] != mode {
+			t.Errorf("trigger %s mode = %q, want %q", name, mode, want[name])
+		}
+		delete(want, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing triggers after migration: %v", want)
+	}
+	var hidden int
+	if err := target.QueryRow(t.Context(), "SELECT count(*) FROM items").Scan(&hidden); err != nil {
+		t.Fatal(err)
+	}
+	if currentUser == "urmail_migrate" && hidden != 0 {
+		t.Fatalf("migration role unexpectedly bypassed forced RLS after transaction: %d rows", hidden)
+	}
+	if currentUser == "urmail_migrate" {
+		verifyTx, err := target.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyTx.Exec(t.Context(), "SET LOCAL ROLE urmail_platform"); err != nil {
+			_ = verifyTx.Rollback(t.Context())
+			t.Fatal(err)
+		}
+		var visible int
+		if err := verifyTx.QueryRow(t.Context(), "SELECT count(*) FROM items").Scan(&visible); err != nil {
+			_ = verifyTx.Rollback(t.Context())
+			t.Fatal(err)
+		}
+		_ = verifyTx.Rollback(t.Context())
+		if visible != 2 {
+			t.Fatalf("platform owner sees %d rows after reverse migration, want 2", visible)
+		}
+	}
+}
+
 func TestPG16ReverseMigrationValueMismatchRollsBackSequence(t *testing.T) {
 	source, target := isolatedReversePair(t)
 	seedReversePair(t, source, target, `CREATE TABLE items(id integer PRIMARY KEY, value real); INSERT INTO items VALUES(101,1.25)`,
@@ -113,16 +233,17 @@ func TestPG16ReverseMigrationValueMismatchRollsBackSequence(t *testing.T) {
 
 func TestPG16ReverseMigrationSequenceProgression(t *testing.T) {
 	for _, tc := range []struct {
-		name, sequenceSetup, sourceID string
-		next                          int64
+		name, sequenceSetup, sourceSQL string
+		next                           int64
 	}{
-		{"ascending", "START 7 INCREMENT 5", "23", 27},
-		{"descending", "START -7 INCREMENT -5", "-23", -27},
-		{"allocated ahead", "START 7 INCREMENT 5", "2", 12},
+		{"ascending", "START 7 INCREMENT 5", "CREATE TABLE items(id integer PRIMARY KEY); INSERT INTO items VALUES(23)", 27},
+		{"descending", "START -7 INCREMENT -5", "CREATE TABLE items(id integer PRIMARY KEY); INSERT INTO items VALUES(-23)", -27},
+		{"allocated ahead", "START 7 INCREMENT 5", "CREATE TABLE items(id integer PRIMARY KEY); INSERT INTO items VALUES(2)", 12},
+		{"SQLite AUTOINCREMENT high-water", "START 1 INCREMENT 1", "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT); INSERT INTO items DEFAULT VALUES; INSERT INTO items(id) VALUES(100); DELETE FROM items; INSERT INTO items(id) VALUES(1);", 101},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, target := isolatedReversePair(t)
-			seedReversePair(t, source, target, "CREATE TABLE items(id integer PRIMARY KEY); INSERT INTO items VALUES("+tc.sourceID+")", "CREATE TABLE items(id bigint GENERATED ALWAYS AS IDENTITY ("+tc.sequenceSetup+") PRIMARY KEY); SELECT nextval('items_id_seq')")
+			seedReversePair(t, source, target, tc.sourceSQL, "CREATE TABLE items(id bigint GENERATED ALWAYS AS IDENTITY ("+tc.sequenceSetup+") PRIMARY KEY); SELECT nextval('items_id_seq')")
 			rep, err := MigrateDBSQLiteToPG(t.Context(), source, target, reverseMap("items", map[string]string{"id": "bigint"}), nil, false)
 			if err != nil || !rep.ZeroDiff {
 				t.Fatalf("apply: %+v %v", rep, err)

@@ -55,17 +55,9 @@ func DecodeSQLiteValue(cm datamigrate.ColumnMap, v any) (any, error) {
 			return nil, fmt.Errorf("json array: unsupported %T", v)
 		}
 		if cm.PGType == "bigint[]" {
-			var out []int64
-			if err := json.Unmarshal([]byte(raw), &out); err != nil {
-				return nil, fmt.Errorf("decode bigint[]: %w", err)
-			}
-			return out, nil
+			return decodeArray[int64](raw)
 		}
-		var out []string
-		if err := json.Unmarshal([]byte(raw), &out); err != nil {
-			return nil, fmt.Errorf("decode text[]: %w", err)
-		}
-		return out, nil
+		return decodeArray[string](raw)
 	case datamigrate.EncodingPassthrough:
 		if cm.PGType == "boolean" {
 			n, ok := asInt64(v)
@@ -81,6 +73,17 @@ func DecodeSQLiteValue(cm datamigrate.ColumnMap, v any) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown encoding %q", cm.Encoding)
 	}
+}
+
+func decodeArray[T string | int64](raw string) ([]*T, error) {
+	var elements []*T
+	if err := json.Unmarshal([]byte(raw), &elements); err != nil {
+		return nil, fmt.Errorf("invalid JSON array for PostgreSQL: %w", err)
+	}
+	if elements == nil {
+		return nil, fmt.Errorf("expected an array, got JSON null")
+	}
+	return elements, nil
 }
 
 func asInt64(v any) (int64, bool) {
@@ -256,6 +259,19 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		return rep, fmt.Errorf("begin pg reverse tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var sessionUser string
+	if err := tx.QueryRow(ctx, "SELECT session_user").Scan(&sessionUser); err != nil {
+		return rep, fmt.Errorf("read reverse migration login role: %w", err)
+	}
+	if sessionUser != "urmail_migrate" {
+		return rep, fmt.Errorf("reverse migration requires database login urmail_migrate, got %q", sessionUser)
+	}
+	// The migration role is deliberately NOBYPASSRLS. Switch only this
+	// transaction to the platform owner so full-table reconciliation sees rows
+	// hidden by tenant RLS; transaction-local scope prevents pool leakage.
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE urmail_platform"); err != nil {
+		return rep, fmt.Errorf("enter reverse migration platform role: %w", err)
+	}
 
 	pgFKs, err := readPGForeignKeys(ctx, tx)
 	if err != nil {
@@ -399,7 +415,7 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		rep.RowsUpserted += upserted
 		rep.TablesProcessed++
 
-		advanced, err := advancePGSequence(ctx, tx, tbl, pkCol)
+		advanced, err := advancePGSequence(ctx, tx, tbl, pkCol, sourceTables[tbl].allocated)
 		if err != nil {
 			return rep, fmt.Errorf("sequence for %s: %w", tbl, err)
 		}
@@ -685,8 +701,11 @@ func suspendPGTriggers(ctx context.Context, tx pgx.Tx) ([]pgTriggerDef, error) {
 		return nil, err
 	}
 	for _, tr := range trigs {
-		dropSQL := fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON %s`, pgx.Identifier{tr.name}.Sanitize(), pgx.Identifier{tr.table}.Sanitize()) // #nosec G202,G701 -- identifiers sanitized via pgx.Identifier
-		if _, err := tx.Exec(ctx, dropSQL); err != nil {
+		if tr.enabled == "D" {
+			continue
+		}
+		stmt := fmt.Sprintf("ALTER TABLE %s DISABLE TRIGGER %s", pgx.Identifier{tr.table}.Sanitize(), pgx.Identifier{tr.name}.Sanitize())
+		if _, err := tx.Exec(ctx, stmt); err != nil {
 			return nil, fmt.Errorf("suspend pg trigger %s on %s: %w", tr.name, tr.table, err)
 		}
 	}
@@ -699,8 +718,15 @@ func restoreAndVerifyPGTriggers(ctx context.Context, tx pgx.Tx, saved []pgTrigge
 	}
 	hasTrig := make(map[string]bool, len(saved))
 	for _, tr := range saved {
-		if _, err := tx.Exec(ctx, tr.ddl); err != nil {
-			return fmt.Errorf("restore pg trigger %s on %s: %w", tr.name, tr.table, err)
+		if tr.enabled != "D" {
+			mode := map[string]string{"O": "ENABLE", "R": "ENABLE REPLICA", "A": "ENABLE ALWAYS"}[tr.enabled]
+			if mode == "" {
+				return fmt.Errorf("unknown mode for trigger %s on %s", tr.name, tr.table)
+			}
+			stmt := fmt.Sprintf("ALTER TABLE %s %s TRIGGER %s", pgx.Identifier{tr.table}.Sanitize(), mode, pgx.Identifier{tr.name}.Sanitize())
+			if _, err := tx.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("restore pg trigger %s on %s: %w", tr.name, tr.table, err)
+			}
 		}
 		hasTrig[tr.name] = true
 	}
@@ -713,11 +739,8 @@ func restoreAndVerifyPGTriggers(ctx context.Context, tx pgx.Tx, saved []pgTrigge
 		return fmt.Errorf("pg trigger count mismatch after restore: got %d, want %d", len(after), len(saved))
 	}
 	for i := range saved {
-		if after[i].name != saved[i].name || after[i].table != saved[i].table || after[i].ddl != saved[i].ddl {
+		if after[i] != saved[i] {
 			return fmt.Errorf("pg trigger definition mismatch after restore for %s on %s", saved[i].name, saved[i].table)
-		}
-		if after[i].enabled != "O" && after[i].enabled != "A" {
-			return fmt.Errorf("pg trigger %s on %s not enabled after restore (tgenabled=%s)", after[i].name, after[i].table, after[i].enabled)
 		}
 	}
 

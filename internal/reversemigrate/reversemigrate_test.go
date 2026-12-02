@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/datamigrate"
@@ -26,6 +27,23 @@ import (
 )
 
 func boolPtr(b bool) *bool { return &b }
+
+func TestDecodeSQLiteJSONArrayPreservesNullElements(t *testing.T) {
+	cm := datamigrate.ColumnMap{PGType: "text[]", Encoding: datamigrate.EncodingJSONArray}
+	got, err := DecodeSQLiteValue(cm, `["read",null,"write"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, ok := got.([]*string)
+	if !ok || len(values) != 3 || values[0] == nil || *values[0] != "read" || values[1] != nil || values[2] == nil || *values[2] != "write" {
+		t.Fatalf("decoded array = %#v", got)
+	}
+	for _, invalid := range []string{"null", `{`, `{"read":true}`} {
+		if _, err := DecodeSQLiteValue(cm, invalid); err == nil {
+			t.Errorf("accepted invalid PostgreSQL array JSON %q", invalid)
+		}
+	}
+}
 
 func TestClass6IsolationAndResidualWriters(t *testing.T) {
 	dir := t.TempDir()
@@ -311,7 +329,7 @@ func TestOrchestratorDryRunAndEndToEnd(t *testing.T) {
 		TgtTLSCert: filepath.Join(dir, "tgt.crt"),
 		TgtTLSKey:  filepath.Join(dir, "tgt.key"),
 	})
-	if err != nil || !rep.DryRun || !rep.NoSLACommitment || !rep.Reconciliation.Passed {
+	if err != nil || !rep.DryRun || !rep.NoSLACommitment || rep.Reconciliation.Passed {
 		t.Fatalf("orchestrator dry-run failed: %+v err=%v", rep, err)
 	}
 }
@@ -680,6 +698,15 @@ func isolatedReversePair(t *testing.T) (*sql.DB, *pgxpool.Pool) {
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
+	var currentUser string
+	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&currentUser); err != nil {
+		t.Fatal(err)
+	}
+	if currentUser == "urmail_migrate" {
+		if _, err := pool.Exec(ctx, "ALTER SCHEMA "+pgx.Identifier{schema}.Sanitize()+" OWNER TO urmail_platform"); err != nil {
+			t.Fatalf("migration role could not prepare platform-owned schema: %v", err)
+		}
+	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -706,9 +733,7 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	if _, err = source.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = target.Exec(ctx, "CREATE TABLE items (id bigint PRIMARY KEY); INSERT INTO items VALUES (1),(2)"); err != nil {
-		t.Fatal(err)
-	}
+	seedReversePair(t, nil, target, "", "CREATE TABLE items (id bigint PRIMARY KEY); INSERT INTO items VALUES (1),(2)")
 	items := datamigrate.TypeMap{"items": {"id": {Table: "items", Column: "id", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
 	empty := map[string]map[string]bool{"items": {}}
 	for _, tc := range []struct {
@@ -746,9 +771,7 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	if _, err := source.ExecContext(ctx, "CREATE TABLE members (t INTEGER, m INTEGER, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Exec(ctx, "CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)"); err != nil {
-		t.Fatal(err)
-	}
+	seedReversePair(t, nil, target, "", "CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)")
 	members := datamigrate.TypeMap{"members": {"t": {Table: "members", Column: "t", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}, "m": {Table: "members", Column: "m", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
 	members["items"] = items["items"]
 	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, true)

@@ -16,6 +16,7 @@ import (
 type tablePresence struct {
 	name      string
 	populated bool
+	allocated int64
 }
 
 func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tablePresence, error) {
@@ -55,6 +56,32 @@ func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tableP
 			return nil, err
 		}
 		tables[name] = info
+	}
+	var hasSequence bool
+	if err := source.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sqlite_sequence')").Scan(&hasSequence); err != nil {
+		return nil, err
+	}
+	if hasSequence {
+		seq, err := source.QueryContext(ctx, "SELECT name,seq FROM sqlite_sequence WHERE seq>0")
+		if err != nil {
+			return nil, err
+		}
+		defer seq.Close()
+		for seq.Next() {
+			var name string
+			var high int64
+			if err := seq.Scan(&name, &high); err != nil {
+				return nil, err
+			}
+			if info, ok := tables[name]; ok {
+				info.allocated = max(info.allocated, high)
+				info.populated = true // The allocator has state even after every row is deleted.
+				tables[name] = info
+			}
+		}
+		if err := seq.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return tables, nil
 }
@@ -159,13 +186,16 @@ func verifyCopiedTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table
 // advancePGSequence preserves the allocation watermark, sign, increment and
 // current progression. ALTER SEQUENCE takes a transactional lock. Using the
 // existing cache size acquires it before reading last_value and is_called.
-func advancePGSequence(ctx context.Context, tx pgx.Tx, table, col string) (bool, error) {
+func advancePGSequence(ctx context.Context, tx pgx.Tx, table, col string, allocated int64) (bool, error) {
 	var schema, sequence string
 	var step, cache int64
 	err := tx.QueryRow(ctx, `SELECT n.nspname,c.relname,s.seqincrement,s.seqcache FROM pg_sequence s
 		JOIN pg_class c ON c.oid=s.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
 		WHERE s.seqrelid=pg_get_serial_sequence(format('%I.%I',current_schema(),$1::text),$2)::regclass`, table, col).Scan(&schema, &sequence, &step, &cache)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if allocated > 0 {
+			return false, errors.New("no PostgreSQL sequence for SQLite AUTOINCREMENT state")
+		}
 		return false, nil
 	}
 	if err != nil {
@@ -177,16 +207,23 @@ func advancePGSequence(ctx context.Context, tx pgx.Tx, table, col string) (bool,
 	}
 	aggregate := "max"
 	if step < 0 {
+		if allocated > 0 {
+			return false, errors.New("descending sequence cannot preserve SQLite AUTOINCREMENT progression")
+		}
 		aggregate = "min"
 	}
 	// Use NUMERIC for intermediate arithmetic at the bigint sequence limits.
 	stmt := fmt.Sprintf(`WITH s AS (SELECT last_value::numeric + CASE WHEN is_called THEN $1::numeric ELSE 0 END AS n FROM %s),
-	t AS (SELECT %s(%s)::numeric AS bound FROM %s)
+	t AS (SELECT greatest(%s(%s)::numeric, $2::numeric) AS bound FROM %s)
 	SELECT CASE WHEN (bound-n)*sign($1)>=0
 		THEN (n+(floor((bound-n)/$1)+1)*$1)::numeric(100,0)::text ELSE '' END FROM s,t`,
 		seq, aggregate, pgx.Identifier{col}.Sanitize(), pgx.Identifier{table}.Sanitize())
 	var restart string
-	if err := tx.QueryRow(ctx, stmt, step).Scan(&restart); err != nil {
+	var sourceBound any
+	if allocated > 0 {
+		sourceBound = allocated
+	}
+	if err := tx.QueryRow(ctx, stmt, step, sourceBound).Scan(&restart); err != nil {
 		return false, err
 	}
 	if restart == "" {
