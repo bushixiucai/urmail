@@ -334,6 +334,76 @@ func TestOrchestratorDryRunAndEndToEnd(t *testing.T) {
 	}
 }
 
+func TestOrchestratorDBOnlyIsBlockedBeforeMigration(t *testing.T) {
+	dir := t.TempDir()
+	hold := filepath.Join(dir, "upgrade.hold")
+	if err := os.WriteFile(hold, []byte("generation-1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Run(context.Background(), Config{
+		Isolation: IsolationCheckInput{
+			HoldFilePath:        hold,
+			ListenersStopped:    boolPtr(true),
+			WritersStopped:      boolPtr(true),
+			SQLiteWALClean:      boolPtr(true),
+			PGActiveWritersZero: boolPtr(true),
+		},
+		SQLitePath:  filepath.Join(dir, "must-not-open.sqlite"),
+		TargetPGURL: "postgres://urmail_migrate@127.0.0.1:5432/urmail",
+	})
+	if err == nil || !strings.Contains(err.Error(), "production reconciliation preflight blocked") {
+		t.Fatalf("expected production reconciliation preflight blocker, got %v", err)
+	}
+	if rep.DB != nil {
+		t.Fatalf("preflight blocker must happen before opening or migrating the database: %+v", rep.DB)
+	}
+	if rep.Reconciliation == nil || rep.Reconciliation.Passed {
+		t.Fatalf("DB-only run must not pass reconciliation: %+v", rep.Reconciliation)
+	}
+	for _, blocker := range []string{
+		"source and target Maildir plus IMAP UID metadata inputs are required",
+		"Postfix queue inventory evidence is required",
+		"source and target TLS keypair",
+		"managed DNS zone files are required",
+		"same-generation complete backup and Postfix queue manifest proof",
+	} {
+		if !strings.Contains(rep.Reconciliation.FailureCause, blocker) {
+			t.Errorf("missing reconciliation blocker %q in %q", blocker, rep.Reconciliation.FailureCause)
+		}
+	}
+}
+
+func TestReconciliationRequiresSameGenerationBackupManifest(t *testing.T) {
+	cfg := Config{
+		SQLitePath:    "/source.sqlite",
+		TargetPGURL:   "postgres://urmail_migrate@127.0.0.1:5432/urmail",
+		SrcMaildir:    "/source/mail",
+		TgtMaildir:    "/target/mail",
+		SrcQueueItems: []QueueItem{{QueueID: "source-queue-item"}},
+		TgtQueueItems: []QueueItem{{QueueID: "target-queue-item"}},
+		SrcTLSCert:    "/source/tls.crt",
+		SrcTLSKey:     "/source/tls.key",
+		TgtTLSCert:    "/target/tls.crt",
+		TgtTLSKey:     "/target/tls.key",
+		TLSBackupDir:  "/protected/tls-backup",
+		ZoneFiles:     []string{"/etc/nsd/urmail.zone"},
+	}
+	rep := Report{
+		Isolation: IsolationReport{State: LockStateLocked},
+		DB:        &DBReport{ZeroDiff: true},
+		Maildir:   &MaildirReport{},
+		IMAP:      &IMAPReport{UIDValidityMatch: true},
+		Queue:     &QueueReport{},
+		TLS:       &TLSReport{Verified: true},
+		DNS:       &DNSReport{Verified: true, ZonesChecked: 1},
+	}
+	blockers := productionReconciliationBlockers(cfg, rep)
+	if len(blockers) != 1 || !strings.Contains(blockers[0], "same-generation complete backup and Postfix queue manifest proof") {
+		t.Fatalf("all other evidence without the backup manifest must remain blocked, got %v", blockers)
+	}
+}
+
 func TestOrderTablesForPGAndMetadataExclusion(t *testing.T) {
 	tm, err := datamigrate.ParseTypeMap(bytes.NewReader(sqlmigrations.TypeMapTSV), "migrations_sqlite/type-map.tsv")
 	if err != nil {
@@ -774,15 +844,23 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	seedReversePair(t, nil, target, "", "CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)")
 	members := datamigrate.TypeMap{"members": {"t": {Table: "members", Column: "t", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}, "m": {Table: "members", Column: "m", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
 	members["items"] = items["items"]
-	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, true)
-	if err != nil || !strings.Contains(strings.Join(rep.Actions, " "), "full-key") {
+	deletedMemberKey, err := canonicalCompositeRowKey("members", []string{"t", "m"}, []any{int64(1), int64(2)}, members["members"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := map[string]map[string]bool{
+		"items":   {"2": true},
+		"members": {deletedMemberKey: true},
+	}
+	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, baseline, true)
+	if err != nil || len(rep.Blockers) != 0 || rep.RowsDeleted != 1 {
 		t.Fatalf("composite preview: %+v, err=%v", rep, err)
 	}
-	_, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, false)
-	if err == nil || !strings.Contains(err.Error(), "full-key") {
-		t.Fatalf("composite apply: err=%v", err)
+	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, baseline, false)
+	if err != nil || !rep.ZeroDiff || rep.RowsDeleted != 1 || rep.RowsVerified != 2 {
+		t.Fatalf("composite apply: %+v, err=%v", rep, err)
 	}
-	if err := target.QueryRow(ctx, "SELECT count(*) FROM members").Scan(&remaining); err != nil || remaining != 2 {
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM members").Scan(&remaining); err != nil || remaining != 1 {
 		t.Fatalf("composite rows changed: count=%d, err=%v", remaining, err)
 	}
 	_, err = MigrateDBSQLiteToPG(ctx, source, target, nil, nil, false)

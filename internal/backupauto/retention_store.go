@@ -79,7 +79,7 @@ func retentionManifest(raw []byte, stamp string, now time.Time) (*Manifest, erro
 	if decoder.Decode(new(any)) != io.EOF {
 		return nil, fmt.Errorf("retention manifest trailing data")
 	}
-	if (m.Version != ManifestVersion2 && m.Version != ManifestVersion3) || m.Scope != ScopeComplete || !m.Consistent || m.CreatedAt.IsZero() || m.CreatedAt.After(now) || StampFor(m.CreatedAt) != stamp || m.Encryption == nil || m.Encryption.Algorithm != EncryptionAlgorithmAge || len(m.Artifacts) != 3 {
+	if (m.Version != ManifestVersion2 && m.Version != ManifestVersion3) || m.Scope != ScopeComplete || !m.Consistent || m.CreatedAt.IsZero() || m.CreatedAt.After(now) || StampFor(m.CreatedAt) != stamp || m.Encryption == nil || m.Encryption.Algorithm != EncryptionAlgorithmAge || (len(m.Artifacts) != 3 && len(m.Artifacts) != 4) {
 		return nil, fmt.Errorf("retention requires a complete nonfuture stamp-bound encrypted manifest")
 	}
 	if m.Version == ManifestVersion3 {
@@ -97,13 +97,23 @@ func retentionManifest(raw []byte, stamp string, now time.Time) (*Manifest, erro
 		if !ok || a.Kind != kind || a.Size <= 0 || a.Mode != 0o600 || !retentionHash.MatchString(a.SHA256) || a.EncryptedName != EncryptedName(a.Name) || a.Algorithm != EncryptionAlgorithmAge || a.EncryptedSize <= 0 || !retentionHash.MatchString(a.EncryptedSHA256) {
 			return nil, fmt.Errorf("retention artifact identity, kind or integrity metadata invalid")
 		}
+		if seen[a.Name] {
+			return nil, fmt.Errorf("retention manifest contains duplicate artifacts")
+		}
 		seen[a.Name] = true
 		if a.Kind == KindPgDump || a.Kind == KindSqliteSnapshot {
 			dbArtifacts++
 		}
 	}
-	if dbArtifacts != 1 || !seen["urmail-config-"+stamp+".tar.gz"] || !seen["urmail-mail-"+stamp+".tar.gz"] {
+	queuePresent := seen["urmail-postfix-queue-"+stamp+".tar.gz"]
+	if dbArtifacts != 1 || !seen["urmail-config-"+stamp+".tar.gz"] || !seen["urmail-mail-"+stamp+".tar.gz"] || (queuePresent && len(m.Artifacts) != 4) || (!queuePresent && len(m.Artifacts) != 3) {
 		return nil, fmt.Errorf("retention required artifacts missing")
+	}
+	if m.Version == ManifestVersion3 {
+		_, queueSlot := m.Slots[SlotMailPostfixQueue]
+		if queueSlot != queuePresent {
+			return nil, fmt.Errorf("retention queue slot does not match generation artifacts")
+		}
 	}
 	return &m, nil
 }
@@ -255,16 +265,22 @@ func completeLocalArtifacts(stamp string, artifacts []LocalArtifact) error {
 
 // VerifyCompleteArtifactSet is the single completeness predicate for a
 // generation: exactly one database artifact (pg_dump or sqlite-snapshot), the
-// configuration archive and the mail archive, each with its expected kind, a
+// configuration, mail and Postfix queue archives, each with its expected kind, a
 // positive size and a well-formed sha256. The upgrade fence reuses it so a
 // manifest that lists only some of them can never authorize a cut-over.
 func VerifyCompleteArtifactSet(stamp string, artifacts []LocalArtifact) error {
+	if len(artifacts) != 4 {
+		return fmt.Errorf("complete backup generation %s must carry exactly four artifacts, got %d", stamp, len(artifacts))
+	}
 	seen := map[string]bool{}
 	dbArtifacts := 0
 	for _, artifact := range artifacts {
 		kind, ok := expectedArtifactKind(stamp, artifact.Name)
 		if !ok {
 			return fmt.Errorf("complete backup artifact %q is not part of generation %s", artifact.Name, stamp)
+		}
+		if seen[artifact.Name] {
+			return fmt.Errorf("complete backup artifact %q is duplicated", artifact.Name)
 		}
 		if artifact.Kind != kind {
 			return fmt.Errorf("complete backup artifact %q has kind %q, want %q", artifact.Name, artifact.Kind, kind)
@@ -289,6 +305,9 @@ func VerifyCompleteArtifactSet(stamp string, artifacts []LocalArtifact) error {
 	if !seen["urmail-mail-"+stamp+".tar.gz"] {
 		return fmt.Errorf("complete backup generation %s is missing its mail_tar artifact", stamp)
 	}
+	if !seen["urmail-postfix-queue-"+stamp+".tar.gz"] {
+		return fmt.Errorf("complete backup generation %s is missing its Postfix queue artifact", stamp)
+	}
 	return nil
 }
 
@@ -305,6 +324,8 @@ func expectedArtifactKind(stamp, name string) (string, bool) {
 		return KindConfigTar, true
 	case "urmail-mail-" + stamp + ".tar.gz":
 		return KindMailTar, true
+	case "urmail-postfix-queue-" + stamp + ".tar.gz":
+		return KindPostfixQueueTar, true
 	}
 	return "", false
 }

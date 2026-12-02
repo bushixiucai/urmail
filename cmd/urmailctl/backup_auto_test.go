@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/config"
 )
 
 func TestAutomaticBackupWriterBoundaryAndReceiptValidation(t *testing.T) {
@@ -51,5 +53,19 @@ func TestAutomaticBackupEntrypointsRejectArguments(t *testing.T) {
 	}
 	if runBackupAutoResume(t.Context(), []string{"other.service"}) == nil {
 		t.Fatal("automatic resume accepts caller units")
+	}
+}
+
+func TestComposeBackupAutoDelegatesToHostWithoutTouchingWorkerState(t *testing.T) {
+	oldUID, oldLoad := backupAutoEffectiveUID, backupAutoLoadConfig
+	backupAutoEffectiveUID = func() int { return 0 }
+	backupAutoLoadConfig = func() (*config.Config, error) {
+		return &config.Config{StorageRoot: "/home/user-data"}, nil
+	}
+	t.Cleanup(func() {
+		backupAutoEffectiveUID, backupAutoLoadConfig = oldUID, oldLoad
+	})
+	if err := runBackupAuto(t.Context(), nil); err != nil {
+		t.Fatalf("Compose backup worker did not no-op: %v", err)
 	}
 }

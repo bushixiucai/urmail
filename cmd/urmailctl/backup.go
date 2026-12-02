@@ -83,6 +83,13 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	queueRoot, queueArchivePath := "", ""
+	if includeMail {
+		queueRoot, queueArchivePath, err = postfixQueueBackupPath(cfg)
+		if err != nil {
+			return err
+		}
+	}
 	// A full archive includes FORCE-RLS tables and the isolated Roundcube schema.
 	// Root peer authentication supplies both without widening runtime roles.
 	if err := os.MkdirAll(outDir, 0o700); err != nil { // #nosec G703 -- destination is explicitly selected by the root administrator and checked as a real private directory.
@@ -98,7 +105,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		return err
 	}
 	if maintenance {
-		resume, err := pauseBackupWriters(ctx)
+		resume, err := pauseBackupWritersForGeneration(ctx, cfg, stamp)
 		if err != nil {
 			return err
 		}
@@ -226,6 +233,32 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 				}
 			}
 		}
+		if err = validatePostfixQueuePath(queueRoot); err != nil {
+			return err
+		}
+		queueArchive := filepath.Join(outDir, "urmail-postfix-queue-"+stamp+".tar.gz")
+		queueTarPath := queueArchivePath
+		cmd = exec.CommandContext(ctx, "tar", "-czf", queueArchive, "-C", "/", "--", queueTarPath) // #nosec G204 G702 -- queue root is selected from the fixed native/Compose installation layouts.
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err = cmd.Run(); err != nil {
+			return fmt.Errorf("tar postfix queue: %w", err)
+		}
+		if err = os.Chmod(queueArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
+			return err
+		}
+		artifacts = append(artifacts, queueArchive)
+		slots[backupauto.SlotMailPostfixQueue] = backupauto.Slot{
+			Artifact:    filepath.Base(queueArchive),
+			ArchivePath: queueTarPath,
+			TargetPath:  queueRoot,
+			Kind:        "dir",
+		}
+	}
+	if includeMail && composeBackupRuntime(cfg) {
+		if err = verifyComposeBackupWritersReceipt(currentMaintenanceRoot(), stamp, time.Now()); err != nil {
+			return fmt.Errorf("Compose writers-stopped receipt was not held through queue snapshot: %w", err)
+		}
 	}
 	manifest := filepath.Join(outDir, "urmail-"+stamp+".manifest.json")
 	if err = writeBackupManifest(manifest, scope, maintenance, artifacts, slots); err != nil {
@@ -328,6 +361,8 @@ func writeBackupManifest(path, scope string, consistent bool, files []string, sl
 			kind = backupauto.KindSqliteSnapshot
 		case strings.Contains(base, "config") && strings.HasSuffix(base, ".tar.gz"):
 			kind = backupauto.KindConfigTar
+		case strings.Contains(base, "postfix-queue") && strings.HasSuffix(base, ".tar.gz"):
+			kind = backupauto.KindPostfixQueueTar
 		case strings.Contains(base, "mail") && strings.HasSuffix(base, ".tar.gz"):
 			kind = backupauto.KindMailTar
 		}
@@ -379,6 +414,60 @@ func validateBackupInputs(paths []string) error {
 		absolute := filepath.Join("/", name)
 		if _, err := os.Stat(absolute); err != nil {
 			return fmt.Errorf("required backup input %s: %w", absolute, err)
+		}
+	}
+	return nil
+}
+
+// postfixQueueBackupPath allows only the two checked-in installation layouts:
+// native systemd installs use Postfix's standard queue_directory, while the
+// Compose agent reads the exact host bind mount exposed under config/spool.
+func postfixQueueBackupPath(cfg *config.Config) (string, string, error) {
+	root, archivePath, err := postfixQueueLayout(cfg)
+	if err != nil {
+		return "", "", err
+	}
+	if err := validatePostfixQueuePath(root); err != nil {
+		return "", "", err
+	}
+	return root, archivePath, nil
+}
+
+func postfixQueueLayout(cfg *config.Config) (string, string, error) {
+	if cfg == nil {
+		return "", "", errors.New("Postfix queue backup requires loaded configuration")
+	}
+	switch filepath.Clean(cfg.StorageRoot) {
+	case "/var/mail":
+		return "/var/spool/postfix", "var/spool/postfix", nil
+	case "/home/user-data":
+		// The checked-in Compose maintenance coordinator runs the pinned CLI on
+		// the host and maps its fixed site data root into Postfix's queue mount.
+		return "/home/user-data/config/spool", "home/user-data/config/spool", nil
+	case "/srv/urmail/data/mail":
+		if filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) != "/srv/urmail/config" {
+			return "", "", errors.New("Compose Postfix queue path is not bound to the expected config root")
+		}
+		return "/srv/urmail/config/spool", "srv/urmail/config/spool", nil
+	default:
+		return "", "", errors.New("Postfix queue backup does not support this storage/install layout")
+	}
+}
+
+func validatePostfixQueuePath(queueRoot string) error {
+	clean := filepath.Clean(queueRoot)
+	if clean != "/var/spool/postfix" && clean != "/srv/urmail/config/spool" && clean != "/home/user-data/config/spool" {
+		return errors.New("Postfix queue path is outside the supported installation layouts")
+	}
+	current := string(filepath.Separator)
+	for _, component := range strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator)) {
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return fmt.Errorf("required Postfix queue input %s: %w", current, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("Postfix queue path components must be real directories")
 		}
 	}
 	return nil

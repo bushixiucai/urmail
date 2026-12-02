@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +35,15 @@ type backupMaintenanceReceipt struct {
 	Version   int       `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
 	Units     []string  `json:"original_active_units"`
+}
+type composeBackupWritersReceipt struct {
+	Version               int       `json:"version"`
+	Generation            string    `json:"generation"`
+	CreatedAt             time.Time `json:"created_at"`
+	Project               string    `json:"project"`
+	CoordinatorPID        int       `json:"coordinator_pid"`
+	CoordinatorStartTicks uint64    `json:"coordinator_start_ticks"`
+	StoppedServices       []string  `json:"stopped_services"`
 }
 type backupUnitAction func(context.Context, string, string) (bool, error)
 
@@ -133,6 +144,21 @@ func prepareBackupMaintenanceRoot(directory string) error {
 		return err
 	}
 	return syncBackupReceiptDirectory(filepath.Dir(directory))
+}
+
+func validateComposeReceiptDirectory(directory string) error {
+	if os.Getenv("URMAIL_ALLOW_TEST_USER") == "" {
+		return validatePrivateBackupDirectory(directory)
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("test Compose receipt directory must be private and owned by the test user")
+	}
+	return nil
 }
 func backupLock(directory, name string) (*os.File, error) {
 	if err := prepareBackupMaintenanceRoot(directory); err != nil {
@@ -238,6 +264,117 @@ func resumeBackupWritersLocked(ctx context.Context, directory string, action bac
 	}
 	return syncBackupReceiptDirectory(directory)
 }
+
+// pauseBackupWritersForGeneration keeps the native systemd stop-and-receipt
+// path. Compose containers cannot be controlled by the systemd allowlist; a
+// Compose backup may proceed only when its external coordinator leaves a
+// private, generation-bound receipt proving all data writers are stopped.
+func pauseBackupWritersForGeneration(ctx context.Context, cfg *config.Config, generation string) (func() error, error) {
+	if !composeBackupRuntime(cfg) {
+		return pauseBackupWriters(ctx)
+	}
+	if err := verifyComposeBackupWritersReceipt(currentMaintenanceRoot(), generation, time.Now()); err != nil {
+		return nil, err
+	}
+	// The Compose coordinator owns the stopped services and restarts them after
+	// this command returns. Recheck the generation receipt at exit; this process
+	// never starts/stops Compose services or claims they resumed.
+	directory := currentMaintenanceRoot()
+	return func() error {
+		return verifyComposeBackupWritersReceipt(directory, generation, time.Now())
+	}, nil
+}
+
+func composeBackupRuntime(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	root := filepath.Clean(cfg.StorageRoot)
+	if root == "/home/user-data" {
+		return true
+	}
+	return root == "/srv/urmail/data/mail" && filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) == "/srv/urmail/config"
+}
+
+var composeProjectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+func verifyComposeBackupWritersReceipt(directory, generation string, now time.Time) error {
+	return verifyComposeBackupWritersReceiptWithProcess(directory, generation, now, os.Getpid(), os.Getppid(), linuxProcessStartTicks)
+}
+
+func verifyComposeBackupWritersReceiptWithProcess(directory, generation string, now time.Time, processPID, parentPID int, processStartTicks func(int) (uint64, error)) error {
+	if _, err := time.Parse("20060102T150405Z", generation); err != nil {
+		return errors.New("Compose backup generation is invalid")
+	}
+	if err := validateComposeReceiptDirectory(directory); err != nil {
+		return errors.New("Compose backup maintenance directory is not private")
+	}
+	fd, err := syscall.Open(filepath.Join(directory, "compose-writers-stopped.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return errors.New("Compose backup requires a generation-bound writers-stopped receipt")
+	}
+	file := os.NewFile(uintptr(fd), "compose-writers-stopped.json")
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return errors.New("Compose backup writers-stopped receipt cannot be inspected")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || (stat.Uid != 0 && os.Getenv("URMAIL_ALLOW_TEST_USER") == "") || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 16384 {
+		return errors.New("Compose backup writers-stopped receipt has unsafe ownership, mode or size")
+	}
+	var receipt composeBackupWritersReceipt
+	decoder := json.NewDecoder(io.LimitReader(file, 16385))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&receipt); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return errors.New("Compose backup writers-stopped receipt is invalid")
+	}
+	if receipt.Version != 1 || receipt.Generation != generation || receipt.CreatedAt.IsZero() ||
+		receipt.CreatedAt.After(now.Add(30*time.Second)) ||
+		!composeProjectName.MatchString(receipt.Project) || receipt.CoordinatorPID < 2 || receipt.CoordinatorStartTicks == 0 {
+		return errors.New("Compose backup writers-stopped receipt is invalid or belongs to another generation")
+	}
+	if receipt.CoordinatorPID != parentPID || processPID == receipt.CoordinatorPID {
+		return errors.New("Compose backup coordinator is not the current parent process")
+	}
+	startTicks, err := processStartTicks(receipt.CoordinatorPID)
+	if err != nil || startTicks != receipt.CoordinatorStartTicks {
+		return errors.New("Compose backup coordinator process identity is stale or unavailable")
+	}
+	need := map[string]bool{"urmaild": true, "postfix": true, "dovecot": true, "urmail-signer": true}
+	for _, service := range receipt.StoppedServices {
+		if !need[service] {
+			return errors.New("Compose backup writers-stopped receipt has an unexpected service")
+		}
+		delete(need, service)
+	}
+	if len(need) != 0 {
+		return errors.New("Compose backup writers-stopped receipt does not cover every data writer")
+	}
+	return nil
+}
+
+func linuxProcessStartTicks(pid int) (uint64, error) {
+	if pid < 2 {
+		return 0, errors.New("invalid coordinator PID")
+	}
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, err
+	}
+	// The comm field is parenthesized and may itself contain spaces or ')'.
+	// Parse fields after its final ')' (field 2); starttime is field 22.
+	closeParen := strings.LastIndexByte(string(raw), ')')
+	if closeParen < 0 || closeParen+1 >= len(raw) {
+		return 0, errors.New("malformed proc stat")
+	}
+	fields := strings.Fields(string(raw[closeParen+1:]))
+	if len(fields) <= 19 {
+		return 0, errors.New("short proc stat")
+	}
+	return strconv.ParseUint(fields[19], 10, 64)
+}
+
 func pauseBackupWritersDurable(ctx context.Context, directory string, action backupUnitAction) (func() error, error) {
 	lock, err := backupLock(directory, "maintenance.lock")
 	if err != nil {

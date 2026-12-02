@@ -15,9 +15,18 @@ func TestCompleteLocalArtifactsAcceptsSQLiteSnapshot(t *testing.T) {
 		{Name: "urmail-" + stamp + ".sqlite", Kind: KindSqliteSnapshot, Size: 4096, SHA256: hash},
 		{Name: "urmail-config-" + stamp + ".tar.gz", Kind: KindConfigTar, Size: 512, SHA256: hash},
 		{Name: "urmail-mail-" + stamp + ".tar.gz", Kind: KindMailTar, Size: 512, SHA256: hash},
+		{Name: "urmail-postfix-queue-" + stamp + ".tar.gz", Kind: KindPostfixQueueTar, Size: 512, SHA256: hash},
 	}
 	if err := completeLocalArtifacts(stamp, artifacts); err != nil {
 		t.Fatalf("sqlite snapshot rejected as incomplete: %v", err)
+	}
+	withoutQueue := append([]LocalArtifact(nil), artifacts[:3]...)
+	if err := completeLocalArtifacts(stamp, withoutQueue); err == nil {
+		t.Fatal("complete backup without the Postfix queue was accepted")
+	}
+	duplicates := append(append([]LocalArtifact(nil), artifacts...), artifacts[2])
+	if err := completeLocalArtifacts(stamp, duplicates); err == nil {
+		t.Fatal("complete backup with duplicate artifacts was accepted")
 	}
 
 	wrongKind := append([]LocalArtifact(nil), artifacts...)

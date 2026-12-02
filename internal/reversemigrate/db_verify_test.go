@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/datamigrate"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,6 +53,167 @@ func reverseMap(table string, columns map[string]string) datamigrate.TypeMap {
 		m[col] = datamigrate.ColumnMap{Table: table, Column: col, PGType: typ, Encoding: datamigrate.EncodingPassthrough}
 	}
 	return datamigrate.TypeMap{table: m}
+}
+
+func TestCanonicalCompositeRowKeyBoundaries(t *testing.T) {
+	mapping := map[string]datamigrate.ColumnMap{
+		"left":  {Table: "items", Column: "left", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+		"right": {Table: "items", Column: "right", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+	}
+	keyAB, err := canonicalCompositeRowKey("items", []string{"left", "right"}, []any{"ab", "c"}, mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBC, err := canonicalCompositeRowKey("items", []string{"left", "right"}, []any{"a", "bc"}, mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keyAB == keyBC {
+		t.Fatalf("shared-prefix tuples collided: %q", keyAB)
+	}
+	for _, tc := range []struct {
+		name   string
+		values []any
+		want   string
+	}{
+		{name: "null component", values: []any{"x", nil}, want: "contains NULL"},
+		{name: "ambiguous typed value", values: []any{int64(1), "x"}, want: "ambiguous text key value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := canonicalCompositeRowKey("items", []string{"left", "right"}, tc.values, mapping); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q refusal, got %v", tc.want, err)
+			}
+		})
+	}
+	numericMapping := map[string]datamigrate.ColumnMap{
+		"left":  mapping["left"],
+		"right": {Table: "items", Column: "right", PGType: "numeric", Encoding: datamigrate.EncodingPassthrough},
+	}
+	numericOne, err := canonicalCompositeRowKey("items", []string{"left", "right"}, []any{"x", "1.0"}, numericMapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	numericOnePointZeroZero, err := canonicalCompositeRowKey("items", []string{"left", "right"}, []any{"x", "1.00"}, numericMapping)
+	if err != nil || numericOne != numericOnePointZeroZero {
+		t.Fatalf("numeric tuple canonicalization differs for equal values: %q %q err=%v", numericOne, numericOnePointZeroZero, err)
+	}
+	if _, err := canonicalCompositeRowKey("items", []string{"left", "right"}, []any{"x", float64(1)}, numericMapping); err == nil || !strings.Contains(err.Error(), "ambiguous numeric key value") {
+		t.Fatalf("expected ambiguous numeric key value refusal, got %v", err)
+	}
+}
+
+func TestCanonicalCompositeTimestamptzKey(t *testing.T) {
+	mapping := map[string]datamigrate.ColumnMap{
+		"tenant":  {Table: "items", Column: "tenant", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+		"created": {Table: "items", Column: "created", PGType: "timestamp with time zone", Encoding: datamigrate.EncodingUnixMicro},
+	}
+	created := time.Date(2026, time.December, 2, 3, 4, 5, 123456000, time.UTC)
+	sourceKey, err := canonicalCompositeRowKey("items", []string{"tenant", "created"}, []any{"t1", created.UnixMicro()}, mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgKey, err := canonicalPGCompositeRowKey("items", []string{"tenant", "created"}, []any{"t1", created}, mapping)
+	if err != nil || sourceKey != pgKey {
+		t.Fatalf("timestamptz source/PG keys differ: source=%q pg=%q err=%v", sourceKey, pgKey, err)
+	}
+	for _, sentinel := range []int64{datamigrate.MinUnixMicroSentinel, datamigrate.MaxUnixMicroSentinel} {
+		if _, err := canonicalCompositeRowKey("items", []string{"tenant", "created"}, []any{"t1", sentinel}, mapping); err != nil {
+			t.Fatalf("timestamptz infinity sentinel was rejected: %v", err)
+		}
+	}
+}
+
+func TestPG16ReverseMigrationCompositePrimaryKey(t *testing.T) {
+	source, target := isolatedReversePair(t)
+	ctx := t.Context()
+	mapping := map[string]datamigrate.ColumnMap{
+		"first":   {Table: "members", Column: "first", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+		"second":  {Table: "members", Column: "second", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+		"payload": {Table: "members", Column: "payload", PGType: "text", Encoding: datamigrate.EncodingPassthrough},
+	}
+	seedReversePair(t, source, target,
+		`CREATE TABLE members(first TEXT NOT NULL, second TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(second,first));
+		 INSERT INTO members VALUES('ab','c','sqlite-updated'),('a','bc','sqlite-second')`,
+		`CREATE TABLE members(first text NOT NULL, second text NOT NULL, payload text NOT NULL, PRIMARY KEY(first,second));
+		 INSERT INTO members VALUES('ab','c','pg-stale'),('pg-only','row','baseline-delete')`)
+	composite := datamigrate.TypeMap{"members": mapping}
+	deletedKey, err := canonicalCompositeRowKey("members", []string{"first", "second"}, []any{"pg-only", "row"}, mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := map[string]map[string]bool{"members": {deletedKey: true}}
+	rep, err := MigrateDBSQLiteToPG(ctx, source, target, composite, baseline, false)
+	if err != nil || !rep.ZeroDiff || rep.RowsUpserted != 2 || rep.RowsDeleted != 1 || rep.RowsVerified != 2 {
+		t.Fatalf("composite migration report %+v, error %v", rep, err)
+	}
+	var count int
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM members").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("composite delete sync count=%d err=%v", count, err)
+	}
+	var payload string
+	if err := target.QueryRow(ctx, "SELECT payload FROM members WHERE first='ab' AND second='c'").Scan(&payload); err != nil || payload != "sqlite-updated" {
+		t.Fatalf("composite upsert payload=%q err=%v", payload, err)
+	}
+	if err := target.QueryRow(ctx, "SELECT payload FROM members WHERE first='a' AND second='bc'").Scan(&payload); err != nil || payload != "sqlite-second" {
+		t.Fatalf("shared-prefix second row payload=%q err=%v", payload, err)
+	}
+
+	// The row-level readback gate detects drift independently of the successful upsert.
+	if _, err := target.Exec(ctx, "UPDATE members SET payload='corrupt' WHERE first='a' AND second='bc'"); err != nil {
+		t.Fatal(err)
+	}
+	sourceTx, err := source.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sourceTx.Rollback()
+	pgTx, err := target.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pgTx.Rollback(ctx)
+	if _, err := verifyCopiedTable(ctx, sourceTx, pgTx, "members", []string{"first", "second"}, []string{"first", "second", "payload"}, mapping); err == nil || !strings.Contains(err.Error(), "stored PostgreSQL row differs") {
+		t.Fatalf("expected composite readback mismatch, got %v", err)
+	}
+}
+
+func TestPG16ReverseMigrationCompositeKeyRejectsNullAndTypeAmbiguity(t *testing.T) {
+	for _, tc := range []struct {
+		name, sourceDDL, insert, targetDDL string
+		mapping                            datamigrate.TypeMap
+		want                               string
+	}{
+		{
+			name:      "null key component",
+			sourceDDL: "CREATE TABLE items (a TEXT, b TEXT, payload TEXT, PRIMARY KEY(a,b))",
+			insert:    "INSERT INTO items VALUES (NULL,'key','value')",
+			targetDDL: "CREATE TABLE items (a text NOT NULL, b text NOT NULL, payload text, PRIMARY KEY(a,b))",
+			mapping:   reverseMap("items", map[string]string{"a": "text", "b": "text", "payload": "text"}),
+			want:      "contains NULL",
+		},
+		{
+			name:      "ambiguous runtime type",
+			sourceDDL: "CREATE TABLE items (a BLOB, b TEXT, payload TEXT, PRIMARY KEY(a,b))",
+			insert:    "INSERT INTO items VALUES (1,'key','value')",
+			targetDDL: "CREATE TABLE items (a text NOT NULL, b text NOT NULL, payload text, PRIMARY KEY(a,b))",
+			mapping:   reverseMap("items", map[string]string{"a": "text", "b": "text", "payload": "text"}),
+			want:      "ambiguous text key value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, target := isolatedReversePair(t)
+			seedReversePair(t, source, target, tc.sourceDDL+"; "+tc.insert, tc.targetDDL)
+			tm := tc.mapping
+			rep, err := MigrateDBSQLiteToPG(t.Context(), source, target, tm, nil, false)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || rep.ZeroDiff {
+				t.Fatalf("expected fail-closed error containing %q, report=%+v err=%v", tc.want, rep, err)
+			}
+			var count int
+			if err := target.QueryRow(t.Context(), "SELECT count(*) FROM items").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("target changed after rejected key: count=%d err=%v", count, err)
+			}
+		})
+	}
 }
 
 func TestPG16ReverseMigrationObjectCoverage(t *testing.T) {

@@ -204,7 +204,10 @@ func checkRoundBackupManifest(spool, name string, generation, finished time.Time
 		return "", err
 	}
 	if manifest.Version == backupauto.ManifestVersion3 {
-		for _, required := range []string{backupauto.SlotMailStorage, backupauto.SlotConfigOperator, backupauto.SlotConfigMasterKey, backupauto.SlotConfigAgentCerts} {
+		if err := validatePostfixQueueManifestSlot(manifest, nil); err != nil {
+			return "", err
+		}
+		for _, required := range []string{backupauto.SlotMailStorage, backupauto.SlotMailPostfixQueue, backupauto.SlotConfigOperator, backupauto.SlotConfigMasterKey, backupauto.SlotConfigAgentCerts} {
 			if _, ok := manifest.Slots[required]; !ok {
 				return "", fmt.Errorf("missing required backup slot %s", required)
 			}
@@ -215,7 +218,9 @@ func checkRoundBackupManifest(spool, name string, generation, finished time.Time
 				return "", fmt.Errorf("backup slot %s has an invalid kind or archive path", slotName)
 			}
 			want := backupauto.KindConfigTar
-			if strings.HasPrefix(slotName, "mail/") {
+			if slotName == backupauto.SlotMailPostfixQueue {
+				want = backupauto.KindPostfixQueueTar
+			} else if strings.HasPrefix(slotName, "mail/") {
 				want = backupauto.KindMailTar
 			}
 			if artifacts[slot.Artifact].Kind != want {

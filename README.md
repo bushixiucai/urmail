@@ -132,7 +132,7 @@ cd web
 URMAIL_E2E_NATIVE_FIXTURE=1 npx playwright test e2e/native-webmail.spec.ts
 ```
 
-安装器最多等待 240 秒，覆盖三分钟的配置应用预算与启动准备；失败仍以非零退出。`urmailctl config status --wait 90s` 只有在首次配置应用完成、必要服务探针成功且 desired/applied generation 一致时才成功。`/api/v1/healthz` 用于进程与数据库存活检查，两者用途不同。
+安装器最多等待 240 秒，覆盖三分钟的配置应用预算与启动准备；失败仍以非零退出。使用 `urmailctl status` 检查 agent 状态，并核对 `/var/lib/urmail-agent/manifest.json` 中的 desired/applied generation。`/api/v1/healthz` 仅用于进程与数据库存活检查，两者用途不同。
 
 `urmailctl backup` 默认是 metadata-only；完整本机恢复需要显式包含邮件并暂停写入：
 
@@ -148,9 +148,10 @@ sudo urmailctl backup --include-mail --maintenance
 sudo systemctl stop urmail-cert-renew.timer urmail-usage-sync.timer
 sudo systemctl stop urmaild postfix dovecot urmaild-agent
 sudo urmailctl restore --dump DATABASE.dump --config CONFIG.tar.gz \
-  --mail MAIL.tar.gz --manifest BACKUP.manifest.json --force
+  --mail MAIL.tar.gz --queue POSTFIX-QUEUE.tar.gz \
+  --manifest BACKUP.manifest.json --force
 sudo systemctl start urmaild-agent dovecot postfix urmaild
-sudo urmailctl config status --wait 90s
+sudo urmailctl status
 sudo systemctl start urmail-cert-renew.timer urmail-usage-sync.timer
 ```
 

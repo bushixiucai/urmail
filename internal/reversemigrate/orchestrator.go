@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,9 +14,11 @@ import (
 	sqlmigrations "github.com/bushixiucai/urmail/migrations_sqlite"
 )
 
-// Run executes the E7 reverse migration pipeline (or --dry-run planning)
-// enforcing §3 isolation, §4 six-class merge, and §5 two-pass reconciliation.
-func Run(ctx context.Context, cfg Config) (Report, error) {
+// Run executes the E7 reverse-migration primitive (or --dry-run planning).
+// It is not a production cutover coordinator: a successful production
+// reconciliation also requires generation-bound backup and runtime evidence
+// that this primitive does not currently accept.
+func Run(ctx context.Context, cfg Config) (rep Report, runErr error) {
 	now := cfg.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -24,13 +27,33 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.DryRun {
 		mode = "dry-run"
 	}
-	rep := Report{
+	rep = Report{
 		Mode:            mode,
 		DryRun:          cfg.DryRun,
 		NoSLACommitment: true,
 		RetentionNote:   "14-day retention is data/evidence retention only, not an automatic rollback SLA",
 		PlanActions:     []string{},
 	}
+	var reconChecks []string
+	defer func() {
+		blockers := productionReconciliationBlockers(cfg, rep)
+		if cfg.DryRun {
+			blockers = append(blockers, "dry-run output does not prove an applied production reconciliation")
+		}
+		passed := runErr == nil && !cfg.DryRun && len(blockers) == 0
+		failureCause := strings.Join(blockers, "; ")
+		rep.Reconciliation = &ReconciliationReport{
+			Passed:       passed,
+			Checks:       reconChecks,
+			FailureCause: failureCause,
+		}
+		for _, blocker := range blockers {
+			rep.PlanActions = append(rep.PlanActions, "BLOCKED: "+blocker)
+		}
+		if !cfg.DryRun && runErr == nil && len(blockers) != 0 {
+			runErr = fmt.Errorf("production reconciliation is incomplete: %s", failureCause)
+		}
+	}()
 
 	iso, err := VerifyIsolation(cfg.Isolation, now)
 	rep.Isolation = iso
@@ -39,7 +62,11 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 	rep.PlanActions = append(rep.PlanActions, fmt.Sprintf("isolation verified (state=%s)", iso.State))
 
-	var reconChecks []string
+	if !cfg.DryRun {
+		if blockers := productionReconciliationInputBlockers(cfg); len(blockers) != 0 {
+			return rep, fmt.Errorf("production reconciliation preflight blocked: %s", strings.Join(blockers, "; "))
+		}
+	}
 
 	// 1. DB reverse migration (SQLite -> PG).
 	hasSQLite, hasPG := cfg.SQLitePath != "", cfg.TargetPGURL != ""
@@ -117,9 +144,53 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		reconChecks = append(reconChecks, fmt.Sprintf("dns_zones=%d zero_cutover=%v", dRep.ZonesChecked, dRep.ZeroDNSCutover))
 	}
 
-	rep.Reconciliation = &ReconciliationReport{
-		Passed: !cfg.DryRun && rep.DB != nil && rep.DB.ZeroDiff && len(reconChecks) > 0,
-		Checks: reconChecks,
-	}
 	return rep, nil
+}
+
+// productionReconciliationInputBlockers lists required evidence that must be
+// present before the migration primitive may write to PostgreSQL. The backup
+// manifest proof is intentionally blocked until Run accepts and validates an
+// exact-generation complete manifest containing the queue artifact.
+func productionReconciliationInputBlockers(cfg Config) []string {
+	var blockers []string
+	if cfg.SQLitePath == "" || cfg.TargetPGURL == "" {
+		blockers = append(blockers, "frozen SQLite source and PostgreSQL target are required")
+	}
+	if cfg.SrcMaildir == "" || cfg.TgtMaildir == "" {
+		blockers = append(blockers, "source and target Maildir plus IMAP UID metadata inputs are required")
+	}
+	if len(cfg.SrcQueueItems) == 0 && len(cfg.TgtQueueItems) == 0 {
+		blockers = append(blockers, "Postfix queue inventory evidence is required; empty lists do not prove an inspected empty queue")
+	}
+	if cfg.SrcTLSCert == "" || cfg.SrcTLSKey == "" || cfg.TgtTLSCert == "" || cfg.TgtTLSKey == "" || cfg.TLSBackupDir == "" {
+		blockers = append(blockers, "source and target TLS keypair plus a protected pre-change backup directory are required")
+	}
+	if len(cfg.ZoneFiles) == 0 {
+		blockers = append(blockers, "managed DNS zone files are required")
+	}
+	blockers = append(blockers, "same-generation complete backup and Postfix queue manifest proof is not wired into this primitive")
+	return blockers
+}
+
+func productionReconciliationBlockers(cfg Config, rep Report) []string {
+	blockers := productionReconciliationInputBlockers(cfg)
+	if rep.Isolation.State != LockStateLocked {
+		blockers = append(blockers, "writer/listener isolation was not verified")
+	}
+	if rep.DB == nil || !rep.DB.ZeroDiff {
+		blockers = append(blockers, "database migration did not produce a verified zero-diff report")
+	}
+	if rep.Maildir == nil || rep.IMAP == nil || !rep.IMAP.UIDValidityMatch {
+		blockers = append(blockers, "Maildir and IMAP UID metadata reconciliation was not verified")
+	}
+	if rep.Queue == nil {
+		blockers = append(blockers, "Postfix queue reconciliation was not verified")
+	}
+	if rep.TLS == nil || !rep.TLS.Verified {
+		blockers = append(blockers, "TLS certificate and key reconciliation was not verified")
+	}
+	if rep.DNS == nil || !rep.DNS.Verified || rep.DNS.ZonesChecked == 0 {
+		blockers = append(blockers, "managed DNS zone reconciliation was not verified")
+	}
+	return blockers
 }

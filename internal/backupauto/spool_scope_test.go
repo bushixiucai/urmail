@@ -20,6 +20,7 @@ func writeSpoolGeneration(t *testing.T, dir, stamp, scope string, mail bool) {
 	}
 	if mail {
 		kinds = append(kinds, struct{ kind, name string }{KindMailTar, "urmail-mail-" + stamp + ".tar.gz"})
+		kinds = append(kinds, struct{ kind, name string }{KindPostfixQueueTar, "urmail-postfix-queue-" + stamp + ".tar.gz"})
 	}
 	artifacts := make([]Artifact, 0, len(kinds))
 	for _, kind := range kinds {
@@ -48,7 +49,7 @@ func TestReadSpoolRequiresMailForCompleteGenerations(t *testing.T) {
 		t.Fatalf("complete generation without mail: %v", err)
 	}
 	writeSpoolGeneration(t, dir, "20261119T140001Z", ScopeComplete, true)
-	if _, artifacts, err := ReadSpool(dir, "20261119T140001Z"); err != nil || len(artifacts) != 3 {
+	if _, artifacts, err := ReadSpool(dir, "20261119T140001Z"); err != nil || len(artifacts) != 4 {
 		t.Fatalf("complete generation: artifacts=%d err=%v", len(artifacts), err)
 	}
 }

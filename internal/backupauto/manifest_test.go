@@ -71,7 +71,7 @@ func TestPlanBackupSetCoversCollaborationDataInDump(t *testing.T) {
 	for _, e := range entries {
 		kinds[e.Kind] = true
 	}
-	if !kinds[KindPgDump] || !kinds[KindConfigTar] || !kinds[KindMailTar] {
+	if !kinds[KindPgDump] || !kinds[KindConfigTar] || !kinds[KindMailTar] || !kinds[KindPostfixQueueTar] {
 		t.Fatalf("complete plan must cover dump+config+mail, got %v", entries)
 	}
 	// Contacts/calendars live in PG (migrations 0108-0111): no separate
