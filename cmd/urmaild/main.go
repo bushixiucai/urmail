@@ -387,9 +387,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			db.Queries(platformPool), platformPool.Pool, 0,
 		)
 		policyServer := policy.NewServer(cfg.PolicySocket, svc)
+		policyCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 		go func() {
 			logger.Info("policy service listening", zap.String("socket", cfg.PolicySocket))
-			if err := policyServer.Start(ctx); err != nil && ctx.Err() == nil {
+			if err := policyServer.Start(policyCtx); err != nil && ctx.Err() == nil {
 				logger.Error("policy service stopped", zap.Error(err))
 			}
 		}()
