@@ -81,6 +81,19 @@ services:
       # Loopback-only machine metrics credential for Prometheus (§1.1).
       # Empty = /internal/metrics stays 403 (MetricsAccess requires >=32 chars).
       URMAIL_METRICS_TOKEN: ${URMAIL_METRICS_TOKEN:-}
+      URMAIL_MASTER_KEY_PATH: ${URMAIL_MASTER_KEY_PATH:-/srv/urmail/config/master.key}
+      URMAIL_AI_CLOUD_ENDPOINTS: ${URMAIL_AI_CLOUD_ENDPOINTS:-}
+      URMAIL_PUBLIC_IPV4: ${URMAIL_PUBLIC_IPV4:-}
+      URMAIL_NAMESERVERS: ${URMAIL_NAMESERVERS:-}
+      URMAIL_QUOTE_HMAC_KEY: ${URMAIL_QUOTE_HMAC_KEY:-}
+      URMAIL_LOCALE: ${URMAIL_LOCALE:-zh-CN}
+      URMAIL_LOG_LEVEL: ${URMAIL_LOG_LEVEL:-info}
+      URMAIL_SMTP_ADDR: ${URMAIL_SMTP_ADDR:-127.0.0.1:587}
+      URMAIL_IMAP_ADDR: ${URMAIL_IMAP_ADDR:-127.0.0.1:993}
+      URMAIL_PRESERVE_EXTERNAL_NSD: ${URMAIL_PRESERVE_EXTERNAL_NSD:-true}
+      URMAIL_PRESERVE_EXTERNAL_WEB: ${URMAIL_PRESERVE_EXTERNAL_WEB:-true}
+      URMAIL_PRESERVE_EXTERNAL_OPENDKIM: ${URMAIL_PRESERVE_EXTERNAL_OPENDKIM:-false}
+      URMAIL_POSTFIX_V80_PRESERVE: ${URMAIL_POSTFIX_V80_PRESERVE:-false}
       URMAIL_STORAGE_ROOT: /srv/urmail/data
       URMAIL_RENDERED_CONFIG_DIR: /srv/urmail/config
       URMAIL_AGENT_STATE_ROOT: /var/lib/urmail-agent
@@ -99,6 +112,7 @@ services:
     volumes:
       # 容器内挂载点为固定路径（与宿主 URMAIL_DATA_ROOT 无关，勿插值化）
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
+      - ${URMAIL_DATA_ROOT:-./data}/config/run:/run/urmail-policy
       - ${URMAIL_DATA_ROOT:-./data}/db:/srv/urmail/data/db
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
       - ${URMAIL_DATA_ROOT:-./data}/backup:/srv/urmail/data/backup
@@ -187,14 +201,33 @@ services:
       URMAIL_MAIL_GROUP: ${URMAIL_MAIL_GROUP:-mail}
       URMAIL_POLICY_ENABLED: "true"
       URMAIL_POLICY_SOCKET: /srv/urmail/config/run/policy.sock
+      URMAIL_MASTER_KEY_PATH: ${URMAIL_MASTER_KEY_PATH:-/srv/urmail/config/master.key}
       URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_DATABASE_URL_PLATFORM: postgres://urmail_platform:${URMAIL_PG_PLATFORM_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_DATABASE_URL_MIGRATE: postgres://urmail_migrate:${URMAIL_PG_MIGRATE_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_DATABASE_URL_DOVECOT: postgres://urmail_dovecot:${URMAIL_PG_DOVECOT_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_BACKUP_MANAGED_TOPOLOGY: compose
+      URMAIL_BACKUP_MANAGED_PG_HOST: pg
+      URMAIL_PRESERVE_EXTERNAL_NSD: ${URMAIL_PRESERVE_EXTERNAL_NSD:-true}
+      URMAIL_PRESERVE_EXTERNAL_WEB: ${URMAIL_PRESERVE_EXTERNAL_WEB:-true}
+      URMAIL_PRESERVE_EXTERNAL_OPENDKIM: ${URMAIL_PRESERVE_EXTERNAL_OPENDKIM:-false}
+      URMAIL_POSTFIX_V80_PRESERVE: ${URMAIL_POSTFIX_V80_PRESERVE:-false}
+      URMAIL_BACKUP_OFFSITE_URI: ${URMAIL_BACKUP_OFFSITE_URI:-}
+      URMAIL_BACKUP_AGE_RECIPIENT: ${URMAIL_BACKUP_AGE_RECIPIENT:-}
+      URMAIL_BACKUP_S3_ENDPOINT: ${URMAIL_BACKUP_S3_ENDPOINT:-}
+      URMAIL_BACKUP_S3_REGION: ${URMAIL_BACKUP_S3_REGION:-}
+      URMAIL_BACKUP_S3_ACCESS_KEY_ID: ${URMAIL_BACKUP_S3_ACCESS_KEY_ID:-}
+      URMAIL_BACKUP_S3_SECRET_KEY: ${URMAIL_BACKUP_S3_SECRET_KEY:-}
+      URMAIL_BACKUP_KEEP_DAILY: ${URMAIL_BACKUP_KEEP_DAILY:-}
+      URMAIL_BACKUP_KEEP_WEEKLY: ${URMAIL_BACKUP_KEEP_WEEKLY:-}
+      URMAIL_BACKUP_KEEP_MONTHLY: ${URMAIL_BACKUP_KEEP_MONTHLY:-}
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/backup:/srv/urmail/data/backup
+      - ${URMAIL_DATA_ROOT:-./data}/archive:/var/lib/urmail
+      - ${URMAIL_BACKUP_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/backup}:/var/backups/urmail
       - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/data/maintenance
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent
@@ -243,7 +276,9 @@ services:
     command: ["dovecot", "-F", "-c", "/srv/urmail/config/dovecot/dovecot.conf"]
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot:/srv/urmail/config/dovecot:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/run:/run/urmail-policy
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
+      - ${URMAIL_DATA_ROOT:-./data}/sieve:/srv/urmail/data/sieve
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
