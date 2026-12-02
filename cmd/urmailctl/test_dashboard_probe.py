@@ -29,16 +29,21 @@ class DashboardProbeTests(unittest.TestCase):
         marker = "f" * 32
         imap.uid.side_effect = [("OK", [b"7"]), ("OK", [(b"", marker.encode())])]
         smtp.send_message.return_value = {}
-        with patch.object(probe, "LocalIMAP") as client, patch.object(probe.smtplib, "SMTP") as sender, patch.object(probe.uuid, "uuid4") as uid:
+        smtp.mail.return_value = (250, b"OK")
+        smtp.rcpt.return_value = (550, b"unknown")
+        with patch.object(probe, "LocalIMAP") as client, patch.object(probe, "LocalSMTP") as sender, patch.object(probe.uuid, "uuid4") as uid:
             client.return_value.__enter__.return_value = imap
             sender.return_value.__enter__.return_value = smtp
             uid.return_value.hex = marker
             probe.mail_probe(qa, False)
-            sender.assert_not_called()
+            smtp.send_message.assert_not_called()
+            smtp.login.assert_not_called()
             imap.uid.assert_not_called()
             probe.mail_probe(qa, True)
         imap.select.assert_called_with("INBOX", readonly=True)
         imap.login.assert_called_with(qa["QA_MBOX_EMAIL"], qa["QA_MBOX_PASSWORD"])
+        smtp.login.assert_called_once_with(qa["QA_MBOX_EMAIL"], qa["QA_MBOX_PASSWORD"])
+        smtp.starttls.assert_called_once()
         msg = smtp.send_message.call_args.args[0]
         self.assertEqual(msg["To"], qa["QA_MBOX_EMAIL"])
         self.assertEqual(msg["From"], msg["To"])
@@ -49,9 +54,12 @@ class DashboardProbeTests(unittest.TestCase):
         imap = MagicMock()
         imap.login.return_value = imap.select.return_value = ("OK", [])
         imap.uid.return_value = ("OK", [b"7 8"])
-        with patch.object(probe, "LocalIMAP") as client, patch.object(probe.smtplib, "SMTP") as sender:
+        with patch.object(probe, "LocalIMAP") as client, patch.object(probe, "LocalSMTP") as sender:
             client.return_value.__enter__.return_value = imap
-            sender.return_value.__enter__.return_value.send_message.return_value = {}
+            smtp = sender.return_value.__enter__.return_value
+            smtp.send_message.return_value = {}
+            smtp.mail.return_value = (250, b"OK")
+            smtp.rcpt.return_value = (550, b"unknown")
             with self.assertRaisesRegex(probe.ProbeFailure, "unique synthetic message"):
                 probe.mail_probe({"QA_MBOX_EMAIL": "isolated@example.test", "QA_MBOX_PASSWORD": "dummy"}, True)
         self.assertEqual(["search"], [call.args[0] for call in imap.uid.call_args_list])
