@@ -64,15 +64,19 @@ func verifyBackupArtifacts(spoolDir, manifestName string, sqliteEngine bool) err
 			return fmt.Errorf("backup manifest %s is a malformed v3 manifest (layout_version=%d slots=%d)", name, manifest.LayoutVersion, len(manifest.Slots))
 		}
 	}
-	if len(manifest.Artifacts) == 0 {
+	return verifyGenerationFiles(spoolDir, name, sqliteEngine, manifest.Artifacts, false)
+}
+
+func verifyGenerationFiles(spoolDir, name string, sqliteEngine bool, artifacts []backupauto.Artifact, strict bool) error {
+	if len(artifacts) == 0 {
 		return fmt.Errorf("backup manifest %s lists no artifacts", name)
 	}
 	stamp, err := manifestStamp(name)
 	if err != nil {
 		return err
 	}
-	local := make([]backupauto.LocalArtifact, 0, len(manifest.Artifacts))
-	for _, artifact := range manifest.Artifacts {
+	local := make([]backupauto.LocalArtifact, 0, len(artifacts))
+	for _, artifact := range artifacts {
 		local = append(local, backupauto.LocalArtifact{Name: artifact.Name, Kind: artifact.Kind, Size: artifact.Size, SHA256: artifact.SHA256})
 	}
 	if err := backupauto.VerifyCompleteArtifactSet(stamp, local); err != nil {
@@ -83,7 +87,7 @@ func verifyBackupArtifacts(spoolDir, manifestName string, sqliteEngine bool) err
 		wantKind = backupauto.KindSqliteSnapshot
 	}
 	found := false
-	for _, artifact := range manifest.Artifacts {
+	for _, artifact := range artifacts {
 		if artifact.Kind == wantKind {
 			found = true
 		}
@@ -91,18 +95,18 @@ func verifyBackupArtifacts(spoolDir, manifestName string, sqliteEngine bool) err
 	if !found {
 		return fmt.Errorf("backup manifest %s carries no %s database artifact for the configured engine", name, wantKind)
 	}
-	for _, artifact := range manifest.Artifacts {
+	for _, artifact := range artifacts {
 		if artifact.Name == "" || filepath.Base(artifact.Name) != artifact.Name {
 			return fmt.Errorf("backup manifest %s names an invalid artifact %q", name, artifact.Name)
 		}
-		if err := verifyArtifactFile(filepath.Join(spoolDir, artifact.Name), artifact.SHA256); err != nil {
+		if err := verifyArtifactFile(filepath.Join(spoolDir, artifact.Name), artifact.SHA256, artifact.Size, strict); err != nil {
 			return err
 		}
 		if artifact.EncryptedName != "" {
 			if filepath.Base(artifact.EncryptedName) != artifact.EncryptedName {
 				return fmt.Errorf("backup manifest %s names an invalid encrypted artifact %q", name, artifact.EncryptedName)
 			}
-			if err := verifyArtifactFile(filepath.Join(spoolDir, artifact.EncryptedName), artifact.EncryptedSHA256); err != nil {
+			if err := verifyArtifactFile(filepath.Join(spoolDir, artifact.EncryptedName), artifact.EncryptedSHA256, artifact.EncryptedSize, strict); err != nil {
 				return err
 			}
 		}
@@ -110,15 +114,25 @@ func verifyBackupArtifacts(spoolDir, manifestName string, sqliteEngine bool) err
 	return nil
 }
 
-func verifyArtifactFile(path, want string) error {
+func verifyArtifactFile(path, want string, size int64, strict bool) error {
 	if len(want) != 64 {
 		return fmt.Errorf("backup artifact %s has no usable sha256 in the manifest", filepath.Base(path))
 	}
-	file, err := os.Open(path) // #nosec G304 -- validated plain artifact name inside the spool.
+	flags := os.O_RDONLY
+	if strict {
+		flags |= syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	}
+	file, err := os.OpenFile(path, flags, 0) // #nosec G304 -- validated plain artifact name inside the spool.
 	if err != nil {
 		return fmt.Errorf("open backup artifact %s: %w", filepath.Base(path), err)
 	}
 	defer func() { _ = file.Close() }()
+	if strict {
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() || size <= 0 || info.Size() != size {
+			return fmt.Errorf("backup artifact %s has an unexpected file type or size", filepath.Base(path))
+		}
+	}
 	hasher := sha256.New()
 	if _, err = io.Copy(hasher, file); err != nil {
 		return fmt.Errorf("hash backup artifact %s: %w", filepath.Base(path), err)

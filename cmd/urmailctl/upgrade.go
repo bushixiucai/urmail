@@ -52,6 +52,7 @@ const upgradeUsage = "urmailctl upgrade — manage upgrade lock, write fence and
 	"  urmailctl upgrade run-installer --installer /trusted/absolute/install.sh -- [args...]\n" +
 	"  urmailctl upgrade check-installer-lease\n" +
 	"  urmailctl upgrade status [--json]\n" +
+	"  urmailctl upgrade backup-preflight --run-id ID --since RFC3339\n" +
 	"  urmailctl upgrade resume [--timeout DURATION]\n" +
 	"  urmailctl upgrade rollback [--checkpoint DIR]\n" +
 	"  urmailctl upgrade compose-control --verb ps|stop|start [--project NAME] [--services s1,s2] [--lock-held] [--read-only] [--hold-active] [--temp-start-approved s1,s2] [--json]\n"
@@ -81,6 +82,8 @@ func runUpgrade(ctx context.Context, args []string) error {
 		return runUpgradeResume(ctx, args[1:])
 	case "rollback":
 		return runUpgradeRollback(ctx, args[1:])
+	case "backup-preflight":
+		return runUpgradeBackupPreflight(ctx, args[1:], os.Stdout)
 	case "compose-control":
 		return runUpgradeComposeControl(ctx, args[1:])
 	case "help", "-h", "--help":
@@ -974,34 +977,9 @@ func preflightFreshBackup(ctx context.Context, window time.Duration) (string, er
 	case err != nil:
 		return degraded("read newest run: %v", err)
 	}
-	if health.State != backupauto.StateSuccess {
-		return "", fmt.Errorf("fresh-backup pre-flight: newest backup run %s is %q (%s); run a complete backup first, or pass --skip-preflight to record an explicit operator override",
-			health.RunUID, health.State, health.Error)
-	}
-	if health.Scope != backupauto.ScopeComplete {
-		return "", fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s is a %q backup; a complete maintenance backup is required, or pass --skip-preflight to record an explicit operator override",
-			health.RunUID, health.Scope)
-	}
-	// The destination disposition must be explicit. Historical rows carry '',
-	// which is NOT satisfied; an uploaded run must name its offsite object.
-	switch health.OffsiteState {
-	case backupauto.OffsiteStateUploaded:
-		if health.OffsiteURI == "" {
-			return "", fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s claims offsite_state=uploaded without an offsite_uri; run a complete backup first, or pass --skip-preflight to record an explicit operator override", health.RunUID)
-		}
-	case backupauto.OffsiteStatePendingLocalOnly:
-	default:
-		return "", fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s has offsite_state %q (want uploaded or pending_local_only); run a complete backup first, or pass --skip-preflight to record an explicit operator override", health.RunUID, health.OffsiteState)
-	}
-	// The generation's own clock is the stamp in the manifest name: a
-	// freshly re-uploaded old manifest must not count as a fresh backup.
-	age := time.Since(health.StartedAt)
-	if genAge, ok := backupauto.GenerationAge(health.ManifestName, time.Now()); ok {
-		age = genAge
-	}
-	if age > window {
-		return "", fmt.Errorf("fresh-backup pre-flight: newest complete backup generation %s is %s old (window %s); run a complete backup first, or pass --skip-preflight to record an explicit operator override",
-			health.ManifestName, age.Round(time.Minute), window)
+	age, err := checkFreshBackupRow(health, window, time.Now())
+	if err != nil {
+		return "", err
 	}
 	// The run row is metadata; the generation must still exist on disk with the
 	// hashes its manifest names, and the spool filesystem must have room for the
@@ -1016,4 +994,38 @@ func preflightFreshBackup(ctx context.Context, window time.Duration) (string, er
 	fmt.Printf("Fresh-backup pre-flight: newest complete successful run %s, generation %s (age %s; offsite=%s).\n",
 		health.RunUID, health.ManifestName, age.Round(time.Minute), health.OffsiteState)
 	return "", nil
+}
+
+// checkFreshBackupRow is shared by the system fence and the read-only verifier.
+func checkFreshBackupRow(health *backupauto.RunHealth, window time.Duration, now time.Time) (time.Duration, error) {
+	if health.State != backupauto.StateSuccess {
+		return 0, fmt.Errorf("fresh-backup pre-flight: newest backup run %s is %q (%s); run a complete backup first, or pass --skip-preflight to record an explicit operator override",
+			health.RunUID, health.State, health.Error)
+	}
+	if health.Scope != backupauto.ScopeComplete {
+		return 0, fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s is a %q backup; a complete maintenance backup is required, or pass --skip-preflight to record an explicit operator override",
+			health.RunUID, health.Scope)
+	}
+	// The destination disposition must be explicit. Historical rows carry '',
+	// which is NOT satisfied; an uploaded run must name its offsite object.
+	switch health.OffsiteState {
+	case backupauto.OffsiteStateUploaded:
+		if health.OffsiteURI == "" {
+			return 0, fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s claims offsite_state=uploaded without an offsite_uri; run a complete backup first, or pass --skip-preflight to record an explicit operator override", health.RunUID)
+		}
+	case backupauto.OffsiteStatePendingLocalOnly:
+	default:
+		return 0, fmt.Errorf("fresh-backup pre-flight: newest successful backup run %s has offsite_state %q (want uploaded or pending_local_only); run a complete backup first, or pass --skip-preflight to record an explicit operator override", health.RunUID, health.OffsiteState)
+	}
+	// The generation's own clock is the stamp in the manifest name: a
+	// freshly re-uploaded old manifest must not count as a fresh backup.
+	age := now.Sub(health.StartedAt)
+	if genAge, ok := backupauto.GenerationAge(health.ManifestName, now); ok {
+		age = genAge
+	}
+	if age > window {
+		return 0, fmt.Errorf("fresh-backup pre-flight: newest complete backup generation %s is %s old (window %s); run a complete backup first, or pass --skip-preflight to record an explicit operator override",
+			health.ManifestName, age.Round(time.Minute), window)
+	}
+	return age, nil
 }
