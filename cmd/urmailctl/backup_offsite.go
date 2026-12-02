@@ -63,17 +63,22 @@ func parseFlag(args []string, flag string) (string, []string, error) {
 // offsiteEnv builds offsite credentials from the environment so keys never
 // appear on a command line.
 func offsiteEnv() (backupauto.Credentials, error) {
+	return offsiteEnvFrom(os.LookupEnv)
+}
+
+func offsiteEnvFrom(lookup func(string) (string, bool)) (backupauto.Credentials, error) {
+	value := func(name string) string { v, _ := lookup(name); return v }
 	creds := backupauto.Credentials{
 		S3: backupauto.S3Credentials{
-			AccessKeyID: os.Getenv("URMAIL_BACKUP_S3_ACCESS_KEY_ID"),
-			SecretKey:   os.Getenv("URMAIL_BACKUP_S3_SECRET_KEY"),
-			Region:      os.Getenv("URMAIL_BACKUP_S3_REGION"),
-			Endpoint:    os.Getenv("URMAIL_BACKUP_S3_ENDPOINT"),
+			AccessKeyID: value("URMAIL_BACKUP_S3_ACCESS_KEY_ID"),
+			SecretKey:   value("URMAIL_BACKUP_S3_SECRET_KEY"),
+			Region:      value("URMAIL_BACKUP_S3_REGION"),
+			Endpoint:    value("URMAIL_BACKUP_S3_ENDPOINT"),
 		},
 		SFTP: backupauto.SFTPCredentials{
-			Password:           os.Getenv("URMAIL_BACKUP_SFTP_PASSWORD"),
-			PrivateKeyPath:     os.Getenv("URMAIL_BACKUP_SFTP_KEY"),
-			HostKeyFingerprint: os.Getenv("URMAIL_BACKUP_SFTP_HOST_KEY"),
+			Password:           value("URMAIL_BACKUP_SFTP_PASSWORD"),
+			PrivateKeyPath:     value("URMAIL_BACKUP_SFTP_KEY"),
+			HostKeyFingerprint: value("URMAIL_BACKUP_SFTP_HOST_KEY"),
 		},
 	}
 	if creds.S3.AccessKeyID == "" && creds.SFTP.PrivateKeyPath == "" && creds.SFTP.Password == "" {
@@ -94,6 +99,48 @@ func destinationFromEnv(uri string) (backupauto.OffsiteStore, error) {
 // is a root CLI, and tests stub the identity check the same way.
 var backupOffsiteEffectiveUID = os.Geteuid
 
+type backupUploadOptions struct {
+	ManifestPath string
+	URI          string
+	Recipient    string
+	Configured   bool
+}
+
+func parseBackupUploadOptions(args []string) (backupUploadOptions, error) {
+	args = dropFlag(args, "--execute")
+	configured := false
+	argsWithoutConfigured := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--configured-destination" {
+			if configured {
+				return backupUploadOptions{}, fmt.Errorf("--configured-destination may only be specified once")
+			}
+			configured = true
+			continue
+		}
+		argsWithoutConfigured = append(argsWithoutConfigured, arg)
+	}
+	manifestPath, remaining, err := parseFlag(argsWithoutConfigured, "--manifest")
+	if err != nil {
+		return backupUploadOptions{}, err
+	}
+	uri, remaining, err := parseFlag(remaining, "--uri")
+	if err != nil {
+		return backupUploadOptions{}, err
+	}
+	recipient, remaining, err := parseFlag(remaining, "--recipient")
+	if err != nil {
+		return backupUploadOptions{}, err
+	}
+	if len(remaining) != 0 {
+		return backupUploadOptions{}, fmt.Errorf("unexpected offsite upload arguments")
+	}
+	if manifestPath == "" || (configured && uri != "") || (!configured && uri == "") || (configured && recipient != "") {
+		return backupUploadOptions{}, fmt.Errorf("offsite upload requires --manifest FILE and either --uri URI or --configured-destination")
+	}
+	return backupUploadOptions{ManifestPath: manifestPath, URI: uri, Recipient: recipient, Configured: configured}, nil
+}
+
 // openPlatformPool loads the platform store for run recording on whichever
 // engine is configured. The manual offsite upload must record backup_runs
 // (R1) so the upgrade-fence pre-flight and the release gate see one source of
@@ -113,75 +160,117 @@ func openPlatformPool(ctx context.Context) (*db.Pool, func(), error) {
 func runBackupOffsiteUpload(ctx context.Context, args []string) (returnErr error) {
 	// --execute stays a documented no-op; drop it before flag parsing so an
 	// older operator script keeps working and never trips an unknown flag.
-	args = dropFlag(args, "--execute")
-	manifestPath, _, err := parseFlag(args, "--manifest")
+	opts, err := parseBackupUploadOptions(args)
 	if err != nil {
 		return err
 	}
-	uri, _, err := parseFlag(args, "--uri")
-	if err != nil {
-		return err
-	}
-	if manifestPath == "" || uri == "" {
-		return fmt.Errorf("offsite upload requires --manifest FILE and --uri URI")
-	}
+	manifestPath, uri, recipient, configured := opts.ManifestPath, opts.URI, opts.Recipient, opts.Configured
 	if backupOffsiteEffectiveUID() != 0 {
 		return fmt.Errorf("backup offsite upload must run as root")
 	}
-	store, err := destinationFromEnv(uri)
-	if err != nil {
-		return err
+	scope := backupauto.ScopeComplete
+	manifest, manifestErr := backupauto.LoadManifest(manifestPath)
+	if manifestErr == nil && manifest.Scope != "" {
+		scope = manifest.Scope
 	}
-	manifest, err := backupauto.LoadManifest(manifestPath)
-	if err != nil {
-		return err
-	}
-	recipient, _, err := parseFlag(args, "--recipient")
-	if err != nil {
-		return err
-	}
-	if manifest.Version == backupauto.ManifestVersion2 || manifest.Version == backupauto.ManifestVersion3 {
-		if recipient == "" && manifest.Encryption != nil {
-			recipient = manifest.Encryption.Recipient
-		}
-	}
-	if recipient == "" {
-		return fmt.Errorf("manifest carries no encryption metadata; pass --recipient KEY (the archive will be encrypted) ")
-	}
-
-	// R1 (v0.6.25): manual uploads record a backup_runs row, so the
-	// upgrade-fence fresh-backup pre-flight can trust one source of truth.
-	// The run is only success after the uploaded generation re-verifies
-	// remotely -- the same bar the scheduled worker must clear.
 	pool, closePool, err := openPlatformPool(ctx)
 	if err != nil {
 		return err
 	}
 	defer closePool()
 	recorder := &backupauto.StateRecorder{Pool: pool}
-	scope := backupauto.ScopeComplete
-	if manifest.Scope != "" {
-		scope = manifest.Scope
-	}
 	started := time.Now().UTC()
 	runUID, err := recorder.StartRun(ctx, scope, started)
 	if err != nil {
 		return fmt.Errorf("record offsite run: %w", err)
 	}
-	// The fresh-backup pre-flight only accepts uploaded or pending_local_only;
-	// a manual upload is by definition the uploaded disposition, so record it
-	// on the run it just opened instead of leaving a historical empty state.
-	if err = recorder.SetOffsiteState(ctx, runUID, backupauto.OffsiteStateUploaded); err != nil {
-		return fmt.Errorf("record offsite disposition: %w", err)
-	}
 	var uploadedBytes int64
 	var remoteManifestName string
 	defer func() {
-		finishErr := recorder.FinishRun(ctx, runUID, returnErr == nil, returnErr, uploadedBytes, time.Since(started), remoteManifestName, uri, 0)
+		finishErr := recorder.FinishRun(ctx, runUID, returnErr == nil, returnErr, uploadedBytes,
+			time.Since(started), remoteManifestName, uri, 0)
 		if returnErr == nil && finishErr != nil {
 			returnErr = finishErr
 		}
 	}()
+	if manifestErr != nil {
+		return manifestErr
+	}
+	configuredRecipient := ""
+	var store backupauto.OffsiteStore
+	var creds backupauto.Credentials
+	if configured {
+		cfg, loadErr := config.Load()
+		if loadErr != nil {
+			return fmt.Errorf("load configured backup destination: %w", loadErr)
+		}
+		values, loadErr := config.LoadEnvFile(os.Getenv("URMAIL_ENV_FILE"))
+		if loadErr != nil {
+			return fmt.Errorf("load backup environment: %w", loadErr)
+		}
+		get := func(name string) string {
+			if value, ok := os.LookupEnv(name); ok {
+				return value
+			}
+			return values[name]
+		}
+		uri = get("URMAIL_BACKUP_OFFSITE_URI")
+		if uri != "" {
+			creds, credErr := offsiteEnvFrom(func(name string) (string, bool) {
+				if value, ok := os.LookupEnv(name); ok {
+					return value, true
+				}
+				value, ok := values[name]
+				return value, ok
+			})
+			if credErr != nil {
+				return credErr
+			}
+			configuredRecipient = get("URMAIL_BACKUP_AGE_RECIPIENT")
+			store, err = backupauto.ParseDestination(uri, creds)
+		} else {
+			configuredRecipient, uri, creds, _, err = offsiteDestinationFromSettings(ctx, cfg, "")
+			if err == nil && uri == "" {
+				err = fmt.Errorf("no enabled offsite backup destination is configured")
+			}
+			if err == nil {
+				store, err = backupauto.ParseDestination(uri, creds)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("resolve configured backup destination: %w", err)
+		}
+	} else {
+		store, err = destinationFromEnv(uri)
+		if err != nil {
+			return err
+		}
+	}
+	if configured {
+		recipient = configuredRecipient
+	}
+	if manifest.Version == backupauto.ManifestVersion2 || manifest.Version == backupauto.ManifestVersion3 {
+		manifestRecipient := ""
+		if manifest.Encryption != nil {
+			manifestRecipient = manifest.Encryption.Recipient
+		}
+		if configured {
+			if configuredRecipient == "" {
+				return fmt.Errorf("configured backup destination has no age recipient")
+			}
+			if manifestRecipient != "" && manifestRecipient != configuredRecipient {
+				return fmt.Errorf("manifest encryption recipient differs from configured backup destination")
+			}
+			recipient = configuredRecipient
+		} else if recipient == "" {
+			recipient = manifestRecipient
+		}
+	} else if configured {
+		recipient = configuredRecipient
+	}
+	if recipient == "" {
+		return fmt.Errorf("manifest carries no encryption metadata; pass --recipient KEY (the archive will be encrypted) ")
+	}
 
 	base := dirOf(manifestPath)
 	for i, artifact := range manifest.Artifacts {
@@ -220,6 +309,9 @@ func runBackupOffsiteUpload(ctx context.Context, args []string) (returnErr error
 	}
 	if err := backupauto.VerifyUploadedGeneration(ctx, store, manifest, name, raw); err != nil {
 		return fmt.Errorf("%w", err)
+	}
+	if err = recorder.SetOffsiteState(ctx, runUID, backupauto.OffsiteStateUploaded); err != nil {
+		return fmt.Errorf("record offsite disposition: %w", err)
 	}
 	fmt.Printf("offsite upload complete: %d artifacts, %d ciphertext bytes, manifest %s (run %s verified and recorded)\n", len(manifest.Artifacts), uploadedBytes, name, runUID)
 	return nil

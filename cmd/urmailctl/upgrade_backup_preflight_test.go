@@ -56,6 +56,7 @@ func TestUpgradeBackupPreflightSelectsFreshSQLiteGeneration(t *testing.T) {
 	configName := "urmail-config-" + stamp + ".tar.gz"
 	m.Slots = map[string]backupauto.Slot{
 		backupauto.SlotMailStorage:      {ArchivePath: "var/mail", Artifact: "urmail-mail-" + stamp + ".tar.gz", Kind: "dir"},
+		backupauto.SlotMailPostfixQueue: {ArchivePath: "var/spool/postfix", Artifact: "urmail-postfix-queue-" + stamp + ".tar.gz", Kind: "dir"},
 		backupauto.SlotConfigOperator:   {ArchivePath: "etc/urmail", Artifact: configName, Kind: "dir"},
 		backupauto.SlotConfigMasterKey:  {ArchivePath: "etc/urmail/master.key", Artifact: configName, Kind: "file"},
 		backupauto.SlotConfigAgentCerts: {ArchivePath: "var/lib/urmail-agent/certs", Artifact: configName, Kind: "dir"},

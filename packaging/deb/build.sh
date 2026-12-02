@@ -33,6 +33,7 @@ done
 install -d "$STAGE/DEBIAN"
 install -d "$STAGE/usr/bin"
 install -d "$STAGE/usr/lib/urmail"
+install -d "$STAGE/usr/libexec/urmail"
 install -d "$STAGE/lib/systemd/system"
 install -d "$STAGE/etc/systemd/system/opendkim.service.d"
 install -d "$STAGE/etc/urmail"
@@ -50,6 +51,7 @@ install -m 0755 "$BIN_DIR/urmaild" "$STAGE/usr/bin/urmaild"
 install -m 0755 "$BIN_DIR/urmaild-agent" "$STAGE/usr/bin/urmaild-agent"
 install -m 0755 "$BIN_DIR/urmailctl" "$STAGE/usr/bin/urmailctl"
 install -m 0755 "$BIN_DIR/urmail-archive" "$STAGE/usr/lib/urmail/archive-pipe"
+install -m 0755 "$ROOT/scripts/compose-mail-backup.py" "$STAGE/usr/libexec/urmail/compose-mail-backup.py"
 
 install -m 0644 "$ROOT/packaging/systemd/urmaild.service" "$STAGE/lib/systemd/system/"
 install -m 0644 "$ROOT/packaging/systemd/urmaild-agent.service" "$STAGE/lib/systemd/system/"
@@ -58,6 +60,7 @@ install -m 0644 "$ROOT/packaging/systemd/urmail-cert-renew.timer" "$STAGE/lib/sy
 install -m 0644 "$ROOT/packaging/systemd/urmail-usage-sync.service" "$STAGE/lib/systemd/system/"
 install -m 0644 "$ROOT/packaging/systemd/urmail-usage-sync.timer" "$STAGE/lib/systemd/system/"
 install -m 0644 "$ROOT/packaging/systemd/urmail-backup-auto.service" "$ROOT/packaging/systemd/urmail-backup-auto.timer" "$STAGE/lib/systemd/system/"
+install -m 0644 "$ROOT/packaging/systemd/urmail-compose-backup.service" "$ROOT/packaging/systemd/urmail-compose-backup.timer" "$STAGE/lib/systemd/system/"
 install -m 0644 "$ROOT/packaging/systemd/urmail-prometheus.service" "$ROOT/packaging/systemd/urmail-alertmanager.service" "$STAGE/lib/systemd/system/"
 install -d "$STAGE/usr/share/urmail/observability"
 install -m 0644 "$ROOT/packaging/observability/"*.yml "$STAGE/usr/share/urmail/observability/"
@@ -211,6 +214,90 @@ systemctl enable urmaild-agent.service >/dev/null 2>&1 || true
 systemctl enable urmaild.service >/dev/null 2>&1 || true
 systemctl enable urmail-cert-renew.timer >/dev/null 2>&1 || true
 systemctl enable urmail-backup-auto.timer >/dev/null 2>&1 || true
+timer_is_disabled() {
+  state=$(systemctl show --property=ActiveState --value "$1") || return 1
+  file_state=$(systemctl show --property=UnitFileState --value "$1") || return 1
+  unit_has_no_job "$1" || return 1
+  [ "$state" = inactive ] || [ "$state" = failed ] || [ "$state" = not-found ] || return 1
+  case "$file_state" in
+    disabled|masked|static|indirect|generated|transient|not-found) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+service_is_stopped() {
+  state=$(systemctl show --property=ActiveState --value "$1") || return 1
+  unit_has_no_job "$1" || return 1
+  [ "$state" = inactive ] || [ "$state" = failed ] || [ "$state" = not-found ]
+}
+
+unit_has_no_job() {
+  job=$(systemctl show --property=Job --value "$1") || return 1
+  [ -z "$job" ] || [ "$job" = 0 ]
+}
+
+compose_backup_disable_schedules() {
+  systemctl disable --now urmail-backup-auto.timer >/dev/null 2>&1 || :
+  systemctl stop urmail-backup-auto.service >/dev/null 2>&1 || :
+  systemctl disable --now urmail-compose-backup.timer >/dev/null 2>&1 || :
+  systemctl stop urmail-compose-backup.service >/dev/null 2>&1 || :
+  if timer_is_disabled urmail-backup-auto.timer \
+    && service_is_stopped urmail-backup-auto.service \
+    && timer_is_disabled urmail-compose-backup.timer \
+    && service_is_stopped urmail-compose-backup.service; then
+    return 0
+  fi
+  echo "ERROR: could not confirm both automatic backup schedules and services are stopped" >&2
+  return 1
+}
+
+timer_is_enabled_and_active() {
+  state=$(systemctl show --property=ActiveState --value "$1") || return 1
+  file_state=$(systemctl show --property=UnitFileState --value "$1") || return 1
+  unit_has_no_job "$1" || return 1
+  [ "$state" = active ] && { [ "$file_state" = enabled ] || [ "$file_state" = enabled-runtime ]; }
+}
+
+# A live Compose inventory is required before the host-owned backup schedule
+# can replace the legacy in-process worker. Pin against the binary installed by
+# this package, not a stale versioned binary left by an earlier deployment.
+if [ -f /root/p4-cutover/checkout/.env ]; then
+  if [ ! -S /var/run/docker.sock ]; then
+    echo "ERROR: Compose marker exists but Docker socket is unavailable; disabling both backup schedules" >&2
+    compose_backup_disable_schedules || exit 1
+    exit 1
+  fi
+  CLI_LINK=/usr/local/bin/urmailctl-current
+  CLI_TMP="/usr/local/bin/.urmailctl-current.$$"
+  CLI_READY=0
+  if [ -x /usr/bin/urmailctl ] \
+    && { [ ! -e "$CLI_LINK" ] && [ ! -L "$CLI_LINK" ] || [ -L "$CLI_LINK" ]; }; then
+    if [ ! -e "$CLI_TMP" ] && [ ! -L "$CLI_TMP" ] \
+      && ln -s /usr/bin/urmailctl "$CLI_TMP" \
+      && mv -Tf "$CLI_TMP" "$CLI_LINK" \
+      && [ "$(readlink "$CLI_LINK")" = /usr/bin/urmailctl ]; then
+      CLI_READY=1
+    fi
+  fi
+  rm -f "$CLI_TMP" || CLI_READY=0
+  if [ "$CLI_READY" -eq 1 ] \
+    && /usr/bin/python3 /usr/libexec/urmail/compose-mail-backup.py pin --plan /etc/urmail/compose-backup-plan.json >/dev/null 2>&1; then
+    if systemctl disable --now urmail-backup-auto.timer >/dev/null 2>&1 \
+      && systemctl stop urmail-backup-auto.service >/dev/null 2>&1 \
+      && timer_is_disabled urmail-backup-auto.timer \
+      && service_is_stopped urmail-backup-auto.service \
+      && systemctl enable --now urmail-compose-backup.timer >/dev/null 2>&1 \
+      && timer_is_enabled_and_active urmail-compose-backup.timer; then
+      :
+    else
+      echo "ERROR: Compose backup schedule migration failed; disabling both schedules" >&2
+      compose_backup_disable_schedules || exit 1
+    fi
+  else
+    echo "ERROR: Compose CLI selection or pinned-plan validation failed; disabling both schedules" >&2
+    compose_backup_disable_schedules || exit 1
+  fi
+fi
 
 exit 0
 EOF
@@ -220,6 +307,8 @@ cat >"$STAGE/DEBIAN/prerm" <<'EOF'
 set -e
 systemctl disable --now urmail-backup-auto.timer >/dev/null 2>&1 || true
 systemctl stop urmail-backup-auto.service >/dev/null 2>&1 || true
+systemctl disable --now urmail-compose-backup.timer >/dev/null 2>&1 || true
+systemctl stop urmail-compose-backup.service >/dev/null 2>&1 || true
 systemctl disable --now urmaild.service >/dev/null 2>&1 || true
 systemctl disable --now urmaild-agent.service >/dev/null 2>&1 || true
 systemctl disable --now urmail-cert-renew.timer >/dev/null 2>&1 || true

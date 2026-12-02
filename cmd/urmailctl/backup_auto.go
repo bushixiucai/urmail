@@ -26,6 +26,11 @@ import (
 
 const automaticBackupSpool = "/var/backups/urmail"
 
+var (
+	backupAutoEffectiveUID = os.Geteuid
+	backupAutoLoadConfig   = config.Load
+)
+
 // openBackupPlatformPool opens the platform store for backup bookkeeping on
 // the configured engine. SQLite single-engine mode never builds a PostgreSQL
 // connection: the DSN does not exist there, and pingng it would fail every
@@ -110,8 +115,16 @@ func (rootBackupRunner) RunBackupManifest(ctx context.Context, stamp string) (*b
 	return backupauto.ReadSpool(automaticBackupSpool, stamp)
 }
 func runBackupAuto(ctx context.Context, args []string) error {
-	if os.Geteuid() != 0 || len(args) != 0 {
+	if backupAutoEffectiveUID() != 0 || len(args) != 0 {
 		return errors.New("backup-auto requires root and no arguments")
+	}
+	cfg, err := backupAutoLoadConfig()
+	if err != nil {
+		return err
+	}
+	if composeBackupRuntime(cfg) {
+		fmt.Println("automatic backup delegated to the host Compose backup coordinator")
+		return nil
 	}
 	if held, heldErr := backupWritersHeldChecked(); heldErr != nil {
 		return heldErr
@@ -155,10 +168,6 @@ func runBackupAuto(ctx context.Context, args []string) error {
 	// An explicit operator approval is the only way to record a local complete
 	// backup when no offsite destination exists. Empty without it.
 	localOnly := get("URMAIL_BACKUP_ALLOW_LOCAL_ONLY") == "1"
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 	if !cfg.BackgroundWorkersAllowed() {
 		fmt.Println("automatic backup disabled in development, maintenance hold or restore quarantine")
 		return nil

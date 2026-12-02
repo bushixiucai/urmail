@@ -30,7 +30,7 @@ func runRestore(ctx context.Context, args []string) error {
 		return runV80Restore(ctx, args, os.Stdout)
 	}
 	dumpPath, configPath, databaseURL := "", "", ""
-	mailPath, manifestPath, resumeID := "", "", ""
+	mailPath, queuePath, manifestPath, resumeID := "", "", "", ""
 	storageRoot, masterKeyPath, targetRootOverride := "", "", ""
 	var legacySlotMapArgs []string
 	force := false
@@ -49,6 +49,11 @@ func runRestore(ctx context.Context, args []string) error {
 		case "--mail":
 			if i+1 < len(args) {
 				mailPath = args[i+1]
+				i++
+			}
+		case "--queue":
+			if i+1 < len(args) {
+				queuePath = args[i+1]
 				i++
 			}
 		case "--manifest":
@@ -95,8 +100,11 @@ func runRestore(ctx context.Context, args []string) error {
 	if dumpPath == "" || !force {
 		return fmt.Errorf("restore requires --dump FILE and --force (it overwrites the target database)")
 	}
-	if manifestPath == "" || (mailPath != "" && configPath == "") {
+	if manifestPath == "" {
 		return fmt.Errorf("restore requires --manifest")
+	}
+	if (mailPath != "" || queuePath != "") && (configPath == "" || mailPath == "" || queuePath == "") {
+		return fmt.Errorf("complete mail restore requires --config, --mail and --queue together")
 	}
 	if targetRootOverride == "" && os.Geteuid() != 0 && os.Getenv("URMAIL_ALLOW_TEST_USER") == "" {
 		return fmt.Errorf("restore must run as root")
@@ -135,10 +143,7 @@ func runRestore(ctx context.Context, args []string) error {
 			return fmt.Errorf("restore requires the migration database role")
 		}
 	}
-	if manifestPath == "" || (mailPath != "" && configPath == "") {
-		return fmt.Errorf("restore requires --manifest")
-	}
-	if err := verifyBackupManifest(manifestPath, []string{dumpPath, configPath, mailPath}, mailPath != ""); err != nil {
+	if err := verifyBackupManifest(manifestPath, []string{dumpPath, configPath, mailPath, queuePath}, mailPath != ""); err != nil {
 		return err
 	}
 	var targetURLs map[string]string
@@ -175,14 +180,14 @@ func runRestore(ctx context.Context, args []string) error {
 	if masterKeyPath != "" {
 		activeCfg.MasterKeyPath = masterKeyPath
 	}
-	for _, archive := range []string{configPath, mailPath} {
+	for _, archive := range []string{configPath, mailPath, queuePath} {
 		if archive != "" {
 			if err := validateRestoreArchiveWithManifest(archive, filepath.Base(archive), restoreManifest, activeCfg, legacySlotMap); err != nil {
 				return err
 			}
 		}
 	}
-	fingerprint, err := restoreInputFingerprint(databaseURL, []string{dumpPath, configPath, mailPath, manifestPath})
+	fingerprint, err := restoreInputFingerprint(databaseURL, []string{dumpPath, configPath, mailPath, queuePath, manifestPath})
 	if err != nil {
 		return err
 	}
@@ -229,6 +234,11 @@ func runRestore(ctx context.Context, args []string) error {
 	fmt.Printf("restore quarantine id=%s resumed=%t; retained on every exit\n", state.ID, resumeID != "")
 	if err = stopRestoreWriters(ctx, stopSystemdRestoreWriter); err != nil {
 		return err
+	}
+	if queuePath != "" {
+		if err = ensurePostfixQueueRestoreTargetHasNoFiles(activeCfg, targetRootOverride); err != nil {
+			return err
+		}
 	}
 	if activeCfg.IsSQLite() {
 		if !databaseRestored {
@@ -289,7 +299,7 @@ func runRestore(ctx context.Context, args []string) error {
 		}
 	}
 
-	for _, archive := range []string{configPath, mailPath} {
+	for _, archive := range []string{configPath, mailPath, queuePath} {
 		if archive != "" {
 			if err := extractRestoreArchive(archive, filepath.Base(archive), restoreManifest, activeCfg, legacySlotMap, targetRootOverride); err != nil {
 				return fmt.Errorf("restore extract %s: %w", filepath.Base(archive), err)

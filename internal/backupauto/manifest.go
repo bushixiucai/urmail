@@ -39,6 +39,7 @@ const (
 	SlotMailStorage       = "mail/storage"
 	SlotMailArchive       = "mail/archive"
 	SlotMailSpool         = "mail/archive-spool"
+	SlotMailPostfixQueue  = "mail/postfix-queue"
 	SlotConfigMasterKey   = "config/master-key"
 	SlotConfigOperator    = "config/operator"
 	SlotConfigAgentCerts  = "config/agent-certs"

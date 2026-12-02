@@ -47,10 +47,22 @@ func newRetentionStore() *retentionStoreFixture {
 	return &retentionStoreFixture{memoryStore: newMemoryStore(), manifestReads: map[string]int{}}
 }
 func retentionGenerationFixture(t *testing.T, s *retentionStoreFixture, recipient string, created time.Time) (string, *Manifest, string) {
+	return retentionGenerationFixtureWithQueue(t, s, recipient, created, true)
+}
+func retentionGenerationFixtureWithQueue(t *testing.T, s *retentionStoreFixture, recipient string, created time.Time, includeQueue bool) (string, *Manifest, string) {
 	t.Helper()
 	stamp := StampFor(created)
 	m := &Manifest{Version: 2, Scope: ScopeComplete, Consistent: true, CreatedAt: created, Encryption: &EncryptionInfo{Algorithm: EncryptionAlgorithmAge, Recipient: recipient}}
 	entries, _ := PlanBackupSet(PlannerConfig{OutDir: t.TempDir(), Stamp: stamp, IncludeMail: true})
+	if !includeQueue {
+		filtered := entries[:0]
+		for _, entry := range entries {
+			if entry.Kind != KindPostfixQueueTar {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
+	}
 	r, e := ParseRecipient(recipient)
 	if e != nil {
 		t.Fatal(e)
@@ -78,6 +90,23 @@ func retentionGenerationFixture(t *testing.T, s *retentionStoreFixture, recipien
 	}
 	return name, m, text
 }
+
+func TestRetentionPrunesLegacyThreeArtifactV2Generation(t *testing.T) {
+	w, s, identity, _, _ := retentionWorkerFixture(t)
+	oldName, old, _ := retentionGenerationFixtureWithQueue(t, s, identity.Recipient().String(), w.now().Add(-72*time.Hour), false)
+	deleted, plan, err := w.applyRetention(t.Context())
+	if err != nil || deleted != 4 || len(plan.Delete) != 1 || plan.Delete[0] != strings.TrimSuffix(oldName, ".manifest.json") {
+		t.Fatalf("legacy retention deleted=%d plan=%+v err=%v", deleted, plan, err)
+	}
+	if _, ok := s.objects[oldName]; ok {
+		t.Fatal("legacy manifest was retained after the old generation was pruned")
+	}
+	for _, artifact := range old.Artifacts {
+		if _, ok := s.objects[artifact.EncryptedName]; ok {
+			t.Fatalf("legacy ciphertext %s was retained", artifact.EncryptedName)
+		}
+	}
+}
 func retentionWorkerFixture(t *testing.T) (*Worker, *retentionStoreFixture, *age.X25519Identity, string, *Manifest) {
 	t.Helper()
 	s := newRetentionStore()
@@ -96,10 +125,10 @@ func TestRetentionDownloadsCompleteAGEGenerationsAndDeletesOnlyOwnedObjects(t *t
 	unknown := strings.TrimSuffix(oldName, ".manifest.json") + ".unknown.age"
 	s.objects[unknown] = []byte("unknown must remain")
 	count, plan, e := w.applyRetention(t.Context())
-	if e != nil || count != 4 || len(plan.Delete) != 1 {
+	if e != nil || count != 5 || len(plan.Delete) != 1 {
 		t.Fatal(count, plan, e)
 	}
-	if len(s.deletes) != 4 || s.deletes[3] != oldName {
+	if len(s.deletes) != 5 || s.deletes[4] != oldName {
 		t.Fatal("manifest must be removed last", s.deletes)
 	}
 	for _, a := range old.Artifacts {
@@ -114,7 +143,7 @@ func TestRetentionDownloadsCompleteAGEGenerationsAndDeletesOnlyOwnedObjects(t *t
 		t.Fatal("unknown object removed")
 	}
 	results, e := VerifyOffsite(t.Context(), s, current, []age.Identity{identity})
-	if e != nil || len(results) != 3 {
+	if e != nil || len(results) != 4 {
 		t.Fatal(results, e)
 	}
 	for _, r := range results {
