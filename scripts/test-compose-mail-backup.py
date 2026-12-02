@@ -543,33 +543,42 @@ class ComposeBackupTests(unittest.TestCase):
         stage_root = self.root/"restore-stage"
         backup.RESTORE_STAGE_ROOT = stage_root
         self.addCleanup(setattr,backup,"RESTORE_STAGE_ROOT",old_root)
-        target = "/root/p4-cutover/checkout/compose.yml"
-        slot_name = "compose/project/compose.yml"
-        archive_name = target.lstrip("/")
+        files = {
+            "/root/p4-cutover/checkout/compose.yaml":
+                ("compose/project/compose.yaml", b"services: {}\n"),
+            "/root/p4-cutover/checkout/.env":
+                ("compose/project/env", b"URMAIL_IMAGE_VERSION=fixture\n"),
+            "/root/p4-cutover/checkout/urmail.env":
+                ("compose/project/urmail.env", b"URMAIL_CONFIG_DIR=/fixture\n"),
+        }
         tar_path = self.root/"urmail-topology-20261202T120000Z.tar.gz"
         with tarfile.open(tar_path,"w:gz") as output:
-            info = tarfile.TarInfo(archive_name)
-            body = b"services: {}\n"
-            info.size = len(body)
-            info.mode = 0o600
-            output.addfile(info,io.BytesIO(body))
+            for target, (_, body) in files.items():
+                info = tarfile.TarInfo(target.lstrip("/"))
+                info.size = len(body)
+                info.mode = 0o600
+                output.addfile(info,io.BytesIO(body))
         artifact = {"name":"urmail-topology-20261202T120000Z.tar.gz","kind":"compose_topology_tar",
                     "size":tar_path.stat().st_size,"sha256":backup.file_hash(tar_path)}
         manifest_path = self.root/"manifest.json"
+        targets = {target:(slot,"file") for target,(slot,_) in files.items()}
         manifest_path.write_text(json.dumps({"version":3,"layout_version":1,"artifacts":[artifact],"slots":{
-            slot_name:{"artifact":artifact["name"],"archive_path":archive_name,"target_path":target,"kind":"file"}}}))
+            slot:{"artifact":artifact["name"],"archive_path":target.lstrip("/"),
+                  "target_path":target,"kind":"file"}
+            for target,(slot,_) in files.items()}}))
         def open_test_root(path,create):
             path.mkdir(mode=0o700,parents=True,exist_ok=True)
             return os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         with patch.object(backup,"secure",side_effect=trusted), patch.object(backup,"open_fixed_directory",side_effect=open_test_root), \
                 patch.object(backup,"verify_private_root_fd",return_value=None), \
-                patch.dict(backup.TOPOLOGY_TARGETS,{target:(slot_name,"file")}):
+                patch.dict(backup.TOPOLOGY_TARGETS,targets):
             stage = stage_root/"20261202T120000Z"
             backup.restore_stage(manifest_path,tar_path,stage)
-            self.assertEqual((stage/"compose_project_compose.yml").read_bytes(),b"services: {}\n")
+            for target,(slot,body) in files.items():
+                self.assertEqual((stage/slot.replace("/","_")).read_bytes(),body)
             self.assertEqual(stage.stat().st_mode & 0o777,0o700)
             malicious = json.loads(manifest_path.read_text())
-            malicious["slots"][slot_name]["target_path"] = "/etc/cron.d/pwn"
+            malicious["slots"]["compose/project/env"]["target_path"] = "/etc/cron.d/pwn"
             manifest_path.write_text(json.dumps(malicious))
             with self.assertRaisesRegex(backup.Refusal,"fixed allowlist"):
                 backup.restore_stage(manifest_path,tar_path,stage_root/"20261202T120001Z")
