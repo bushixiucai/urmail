@@ -140,4 +140,75 @@ if [ "$cmd" = "urmaild" ] || [ "$cmd" = "serve" ]; then
     fi
 fi
 
+stamp_signature() {
+    s1=$(stat -c '%Y:%s' "$1" 2>/dev/null || echo none)
+    s2=$(stat -c '%Y:%s' "$2" 2>/dev/null || echo none)
+    printf '%s|%s\n' "$s1" "$s2"
+}
+
+watch_reload_stamps() {
+    svc="$1"
+    f1="$2"
+    f2="$3"
+    shift 3
+    last=$(stamp_signature "$f1" "$f2")
+    (
+        while :; do
+            sleep 0.5
+            cur=$(stamp_signature "$f1" "$f2")
+            if [ "$cur" != "$last" ]; then
+                last="$cur"
+                if "$@"; then
+                    echo "[entrypoint] reloaded $svc after config/cert stamp update"
+                else
+                    echo "[entrypoint] $svc reload failed" >&2
+                fi
+            fi
+        done
+    ) &
+}
+
+reload_postfix() {
+    postfix -c /srv/urmail/config/postfix reload >/dev/null 2>&1 && return 0
+    pidfile=/var/spool/postfix/pid/master.pid
+    if [ -s "$pidfile" ]; then
+        kill -HUP "$(cat "$pidfile")" 2>/dev/null && return 0
+    fi
+    return 1
+}
+
+if [ "${URMAIL_CONFIG_WATCH:-0}" = "1" ]; then
+    if [ "$cmd" = "postfix" ]; then
+        while [ ! -s /srv/urmail/config/postfix/main.cf ]; do
+            echo "[entrypoint] waiting for rendered /srv/urmail/config/postfix/main.cf"
+            sleep 1
+            if [ "$hold_guard" = "1" ] && [ -f "$hold_file" ]; then
+                while [ -f "$hold_file" ]; do
+                    echo "[entrypoint] upgrade hold active ($hold_file); waiting"
+                    sleep 5
+                done
+            fi
+        done
+        watch_reload_stamps postfix \
+            /srv/urmail/config/postfix/.reload-stamp \
+            /srv/urmail/config/postfix/.cert-reload-stamp \
+            reload_postfix
+    elif [ "$cmd" = "dovecot" ]; then
+        while [ ! -s /srv/urmail/config/dovecot/dovecot.conf ]; do
+            echo "[entrypoint] waiting for rendered /srv/urmail/config/dovecot/dovecot.conf"
+            sleep 1
+            if [ "$hold_guard" = "1" ] && [ -f "$hold_file" ]; then
+                while [ -f "$hold_file" ]; do
+                    echo "[entrypoint] upgrade hold active ($hold_file); waiting"
+                    sleep 5
+                done
+            fi
+        done
+        watch_reload_stamps dovecot \
+            /srv/urmail/config/dovecot/.reload-stamp \
+            /srv/urmail/config/dovecot/.cert-reload-stamp \
+            doveadm -c /srv/urmail/config/dovecot/dovecot.conf reload
+    fi
+fi
+
 exec "$@"

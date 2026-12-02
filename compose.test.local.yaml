@@ -17,10 +17,30 @@ networks:
     name: urmail-phase2-local-net
 
 services:
+  pg:
+    ports: !reset []
+    networks: [default]
+
+  urmaild:
+    network_mode: !reset null
+    extra_hosts: !reset []
+    networks: [default]
+
+  urmail-agent:
+    network_mode: !reset null
+    extra_hosts: !reset []
+    networks: [default]
+
+  urmail-signer:
+    ports: !reset []
+    networks: [default]
+
   postfix:
     # Base declares network_mode: host; reset it so `ports` works.
     network_mode: !reset null
     networks: [default]
+    environment:
+      URMAIL_CONFIG_WATCH: "0"
     ports:
       - "2025:25"
       - "2465:465"
@@ -44,7 +64,10 @@ services:
 
   dovecot:
     network_mode: !reset null
+    extra_hosts: !reset []
     networks: [default]
+    environment:
+      URMAIL_CONFIG_WATCH: "0"
     ports:
       - "1143:143"
       - "1993:993"
@@ -69,10 +92,31 @@ services:
     ports:
       - "8080:80"
       - "8443:443"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile"]
     volumes:
       - ./compose/test-local/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/data/config/caddy
+
+  prometheus:
+    network_mode: !reset null
+    extra_hosts: !reset []
+    networks: [default]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.console.libraries=/usr/share/prometheus/console_libraries
+      - --web.console.templates=/usr/share/prometheus/consoles
+
+  alertmanager:
+    network_mode: !reset null
+    extra_hosts: !reset []
+    networks: [default]
+
+  grafana:
+    network_mode: !reset null
+    extra_hosts: !reset []
+    networks: [default]
 
   # LOCAL TEST DKIM signer (OpenDKIM stand-in for the unbuilt urmail-milter).
   # Milter port 12301 is container-internal and never published.
