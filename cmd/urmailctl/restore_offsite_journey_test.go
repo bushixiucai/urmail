@@ -469,10 +469,13 @@ func TestOffsiteEncryptedRestoreJourney(t *testing.T) {
 	// Include actual configuration and Maildir tar archives in the complete set.
 	configPath := filepath.Join(spool, "journey-config.tar.gz")
 	mailPath := filepath.Join(spool, "journey-mail.tar.gz")
+	queuePath := filepath.Join(spool, "journey-postfix-queue.tar.gz")
 	configFacts := map[string]string{"etc/urmail/urmail.env": "URMAIL_NODE_FQDN=mail.journey.test\n", "etc/opendkim/keys/journey.test/mail.private": "synthetic-recovery-key\n"}
 	mailFacts := map[string]string{"var/mail/mail/mailboxes/journey.example.test/alice/new/recovered": "From: fixture@example.test\r\nSubject: original journey\r\n\r\nOriginal message bytes\r\n"}
+	queueFacts := map[string]string{"var/spool/postfix/active/queue-file": "queued-message-fixture"}
 	buildTarGz(t, configPath, configFacts)
 	buildTarGz(t, mailPath, mailFacts)
+	buildTarGz(t, queuePath, queueFacts)
 
 	// 2. Real backupauto pipeline: encrypt to age, upload, verify, record run.
 	platformPool, err := db.OpenPlatform(ctx, source)
@@ -482,7 +485,7 @@ func TestOffsiteEncryptedRestoreJourney(t *testing.T) {
 	defer platformPool.Close()
 	worker := &backupauto.Worker{
 		Pool:       platformPool,
-		Runner:     completeScopeRunner{dump: dumpPath, config: configPath, mail: mailPath},
+		Runner:     completeScopeRunner{dump: dumpPath, config: configPath, mail: mailPath, queue: queuePath},
 		Store:      dirOffsite{dir: offsite},
 		Recipient:  recipient,
 		OffsiteURI: "dir://" + offsite,

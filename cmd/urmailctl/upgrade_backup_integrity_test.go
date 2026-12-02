@@ -46,6 +46,7 @@ func completeArts(stamp string) []fixtureArtifact {
 		{name: "urmail-" + stamp + ".dump", data: "dump", kind: backupauto.KindPgDump},
 		{name: "urmail-config-" + stamp + ".tar.gz", data: "config", kind: backupauto.KindConfigTar},
 		{name: "urmail-mail-" + stamp + ".tar.gz", data: "mail", kind: backupauto.KindMailTar},
+		{name: "urmail-postfix-queue-" + stamp + ".tar.gz", data: "queue", kind: backupauto.KindPostfixQueueTar},
 	}
 }
 
@@ -115,6 +116,7 @@ func sqliteArts(stamp string) []fixtureArtifact {
 		{name: "urmail-" + stamp + ".sqlite", data: "snapshot", kind: backupauto.KindSqliteSnapshot},
 		{name: "urmail-config-" + stamp + ".tar.gz", data: "config", kind: backupauto.KindConfigTar},
 		{name: "urmail-mail-" + stamp + ".tar.gz", data: "mail", kind: backupauto.KindMailTar},
+		{name: "urmail-postfix-queue-" + stamp + ".tar.gz", data: "queue", kind: backupauto.KindPostfixQueueTar},
 	}
 }
 

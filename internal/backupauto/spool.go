@@ -18,16 +18,17 @@ func ReadSpool(dir, stamp string) (*Manifest, []LocalArtifact, error) {
 		{KindSqliteSnapshot, "urmail-" + stamp + ".sqlite"},
 		{KindConfigTar, "urmail-config-" + stamp + ".tar.gz"},
 		{KindMailTar, "urmail-mail-" + stamp + ".tar.gz"},
+		{KindPostfixQueueTar, "urmail-postfix-queue-" + stamp + ".tar.gz"},
 	}
 	var artifacts []LocalArtifact
-	includedMail, includedDB := false, false
+	includedMail, includedQueue, includedDB := false, false, false
 	for _, candidate := range names {
 		path := filepath.Join(dir, candidate.name)
 		info, err := os.Stat(path)
 		if err != nil {
 			// The engine supplies exactly one database artifact; the other kind
 			// is legitimately absent. The mail tar is absent for metadata-only.
-			if os.IsNotExist(err) && (candidate.kind == KindMailTar || candidate.kind == KindPgDump || candidate.kind == KindSqliteSnapshot) {
+			if os.IsNotExist(err) && (candidate.kind == KindMailTar || candidate.kind == KindPostfixQueueTar || candidate.kind == KindPgDump || candidate.kind == KindSqliteSnapshot) {
 				continue
 			}
 			return nil, nil, fmt.Errorf("backup artifact %s: %w", candidate.name, err)
@@ -52,6 +53,8 @@ func ReadSpool(dir, stamp string) (*Manifest, []LocalArtifact, error) {
 		switch candidate.kind {
 		case KindMailTar:
 			includedMail = true
+		case KindPostfixQueueTar:
+			includedQueue = true
 		case KindPgDump, KindSqliteSnapshot:
 			if includedDB {
 				return nil, nil, fmt.Errorf("backup spool %s contains both database artifact kinds", dir)
@@ -66,10 +69,15 @@ func ReadSpool(dir, stamp string) (*Manifest, []LocalArtifact, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, fmt.Errorf("read spool manifest: %w", err)
 	}
-	// A metadata-only generation legitimately omits the mail archive; a complete
-	// generation must carry it, or the spool is not a restorable backup.
-	if !includedMail && (manifest == nil || manifest.Scope == ScopeComplete) {
-		return nil, nil, fmt.Errorf("backup spool %s lacks the mail archive", dir)
+	// A metadata-only generation omits mail data; a complete generation must
+	// carry both Maildir and Postfix queue archives to be restorable.
+	if manifest == nil || manifest.Scope == ScopeComplete {
+		if !includedMail {
+			return nil, nil, fmt.Errorf("backup spool %s lacks the mail archive", dir)
+		}
+		if !includedQueue {
+			return nil, nil, fmt.Errorf("backup spool %s lacks the Postfix queue archive", dir)
+		}
 	}
 	return manifest, artifacts, nil
 }
