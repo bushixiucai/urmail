@@ -38,14 +38,16 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	s.listener = l
 
-	// The socket is 0660 and belongs to the postfix group so smtpd can
-	// connect; urmaild must be in that group (SupplementaryGroups=postfix).
-	_ = os.Chmod(s.SocketPath, 0o660)
+	// The socket is 0660 owned by the postfix group when urmaild can chgrp it
+	// (host/systemd); in unprivileged Compose (5000:5000) chown fails, so fall
+	// back to 0666 inside the private run dir so postfix smtpd can connect.
+	mode := os.FileMode(0o666)
 	if group, err := user.LookupGroup("postfix"); err == nil {
-		if gid, err := strconv.Atoi(group.Gid); err == nil {
-			_ = os.Chown(s.SocketPath, -1, gid)
+		if gid, err := strconv.Atoi(group.Gid); err == nil && os.Chown(s.SocketPath, -1, gid) == nil {
+			mode = 0o660
 		}
 	}
+	_ = os.Chmod(s.SocketPath, mode)
 
 	go func() {
 		<-ctx.Done()
