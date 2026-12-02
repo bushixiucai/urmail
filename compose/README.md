@@ -26,6 +26,8 @@ docker compose exec urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz
 # 期望 {"status":"ok",...}（现行 config 强制 HTTP 回环绑定，故用 exec 口径而非宿主端口）
 ```
 
+新装使用 PostgreSQL。容器入口读取进程环境和 `URMAIL_ENV_FILE`，显式的 `URMAIL_DB_ENGINE` 与旧配置 `DB_ENGINE` 必须一致。已有 SQLite 部署可在迁移前使用登记的现存路径；容器检查 schema 和完整性，不执行 SQLite 初始化或自动迁移。开发夹具仍可显式使用 `urmailctl sqlite migrate up`。
+
 服务明细见 `compose.yaml` 注释；数据布局见 §1.2：`${URMAIL_DATA_ROOT}` 单根下
 `db/ mail/ certs/ config/ backup/`，迁移=拷目录。
 
@@ -35,16 +37,16 @@ docker compose exec urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz
 |---|---|---|
 | urmail-signer / urmail-spam | `milter` | 需 `urmail-milter` 二进制（Phase 2 后续拆分；当前 spam milter 内嵌在 urmaild 进程） |
 | urmail-agent | `agent` | 需 agent 配置生成器（渲染 postfix/dovecot/caddy 配置，Backend 负责） |
-| litestream | `sqlite` | 需 SQLite 数据层（Phase 1；本轮 pg 容器占位） |
+| litestream | `sqlite` | 供已有 SQLite 部署在迁移过渡期使用 |
 
-启用示例：`docker compose --profile milter --profile agent --profile sqlite up -d`。
+启用示例：`docker compose --profile milter --profile agent up -d`。
 
 ## 占位件（Backend 接手后替换）
 
 - `compose/caddy/Caddyfile`：静态占位（`:80` 应答文本）；渲染归 Go 配置生成器。
 - `compose/postfix/main.cf`、`compose/dovecot/dovecot.conf`：最小占位（loopback/ssl=no，
   安全优先），真实证书/端口/映射由渲染卷替换。
-- pg 服务：SQLite Phase 1 接入后退役（§1.1 退役清单），数据卷 `data/db/pg` 一并移除。
+- PostgreSQL 的持久化数据卷为 `data/db/pg`。
 
 ## 构建代理（受限网络）
 
@@ -133,7 +135,7 @@ recordless 旁路等于跳过升级凭证落盘，未验证新栈即放行写者
 - **发布路径必须关闭自动迁移**：`upgrade.sh` 在 `compose up` 前设
   `URMAIL_AUTO_MIGRATE=0`，迁移仅允许在升级 fence 内经 `urmailctl migrate` 受控执行；
   首次引导（全新安装）才使用默认 `URMAIL_AUTO_MIGRATE=1`。
-- **禁止多副本**：全部服务单副本（SQLite 单写者 + Maildir 单挂载 +
+- **禁止多副本**：全部服务单副本（数据根单写者 + Maildir 单挂载 +
   host 网络端口独占），`docker compose up --scale` 不得使用。
 - **milter profile 启用时**，postfix 对 urmail-signer/urmail-spam 的
   `depends_on (required=false)` 变为硬依赖（此时才允许把 milter 服务写进

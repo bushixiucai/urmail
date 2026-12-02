@@ -220,6 +220,16 @@ var ErrMissing = errors.New("required configuration is missing")
 
 // Load resolves configuration from the environment file and the environment.
 func Load() (*Config, error) {
+	return load("")
+}
+
+// LoadForComposeStartup also recognizes the original container's mounted SQLite
+// file when the deployment predates explicit engine and path settings.
+func LoadForComposeStartup(legacyPath string) (*Config, error) {
+	return load(legacyPath)
+}
+
+func load(legacyPath string) (*Config, error) {
 	values, err := loadEnvFile(os.Getenv("URMAIL_ENV_FILE"))
 	if err != nil {
 		return nil, err
@@ -228,6 +238,24 @@ func Load() (*Config, error) {
 		name, value, found := strings.Cut(key, "=")
 		if found {
 			values[name] = value
+		}
+	}
+
+	engine := strings.ToLower(strings.TrimSpace(values["URMAIL_DB_ENGINE"]))
+	if legacy := strings.ToLower(strings.TrimSpace(values["DB_ENGINE"])); legacy != "" {
+		if engine != "" && engine != legacy {
+			return nil, errors.New("conflicting URMAIL_DB_ENGINE and DB_ENGINE settings")
+		}
+		engine = legacy
+	}
+	values["URMAIL_DB_ENGINE"] = engine
+	if legacyPath != "" && (engine == "" || engine == "sqlite") && values["URMAIL_SQLITE_PATH"] == "" &&
+		values["URMAIL_DATABASE_URL"] == "" && values["URMAIL_DATABASE_URL_PLATFORM"] == "" &&
+		values["URMAIL_DATABASE_URL_MIGRATE"] == "" && values["URMAIL_DATABASE_URL_DOVECOT"] == "" {
+		if _, err := os.Lstat(legacyPath); err == nil {
+			values["URMAIL_SQLITE_PATH"] = legacyPath
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
 	}
 

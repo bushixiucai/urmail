@@ -13,7 +13,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -294,39 +296,60 @@ func AssertPragmas(ctx context.Context, db *sql.DB) error {
 // missing paths, symlinks, non-regular files, PRAGMA contract mismatches,
 // dirty migration rows, and any PRAGMA user_version != expectedVersion.
 func OpenExisting(ctx context.Context, path string, expectedVersion int) (*sql.DB, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("sqlite path is empty")
+	if err := VerifyExisting(ctx, path, expectedVersion); err != nil {
+		return nil, err
 	}
-	if expectedVersion <= 0 {
-		return nil, fmt.Errorf("expected schema version must be positive, got %d", expectedVersion)
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat existing sqlite %s: %w", path, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing symlink sqlite path %s", path)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("sqlite path %s is not a regular file", path)
-	}
-
-	db, err := Open(ctx, path)
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
+	target := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=rw"}
+	return Open(ctx, target.String())
+}
 
+// VerifyExisting checks the persisted schema without applying write pragmas.
+func VerifyExisting(ctx context.Context, path string, expectedVersion int) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("sqlite path is empty")
+	}
+	if expectedVersion <= 0 {
+		return fmt.Errorf("expected schema version must be positive, got %d", expectedVersion)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("stat existing sqlite %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlink sqlite path %s", path)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("sqlite path %s is not a regular file", path)
+	}
+
+	if info.Size() == 0 {
+		return errors.New("empty SQLite file; refusing to initialize it")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	target := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro"}
+	RegisterConnectionHook()
+	db, err := sql.Open("sqlite", target.String())
+	if err != nil {
+		return err
+	}
+
+	defer db.Close()
 	cctx, cancel := context.WithTimeout(ctx, pragmaTimeout)
 	defer cancel()
 
 	var version int
 	if err := db.QueryRowContext(cctx, "PRAGMA user_version").Scan(&version); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("read sqlite user_version: %w", err)
+		return fmt.Errorf("read sqlite user_version: %w", err)
 	}
 	if version != expectedVersion {
-		_ = db.Close()
-		return nil, fmt.Errorf("sqlite schema user_version = %d, want %d (unmigrated or version gap; refusing to start)", version, expectedVersion)
+		return fmt.Errorf("sqlite schema user_version = %d, want %d (unmigrated or version gap; refusing to start)", version, expectedVersion)
 	}
 
 	var dirtyCount int
@@ -334,17 +357,11 @@ func OpenExisting(ctx context.Context, path string, expectedVersion int) (*sql.D
 		"SELECT count(*) FROM schema_migrations WHERE dirty <> 0",
 	).Scan(&dirtyCount)
 	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("verify schema_migrations table: %w", err)
+		return fmt.Errorf("verify schema_migrations table: %w", err)
 	}
 	if dirtyCount != 0 {
-		_ = db.Close()
-		return nil, fmt.Errorf("sqlite schema_migrations has %d dirty row(s); refusing to start", dirtyCount)
+		return fmt.Errorf("sqlite schema_migrations has %d dirty row(s); refusing to start", dirtyCount)
 	}
 
-	if err := AssertPragmas(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return nil
 }

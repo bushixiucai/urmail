@@ -49,6 +49,15 @@ DATA_ROOT=$(realpath -m "$DATA_ROOT")
 export URMAIL_DATA_ROOT="$DATA_ROOT"
 [ -n "$DOMAIN" ] || { [ "$DRY_RUN" = 1 ] && DOMAIN="example.test"; } || die "--domain (or URMAIL_MYHOSTNAME) is required"
 
+# This installer only provisions new PostgreSQL deployments. A mounted SQLite
+# deployment must go through its migration workflow and retain its database.
+if [ "${URMAIL_DB_ENGINE:-postgres}" != postgres ] || [ "${DB_ENGINE:-postgres}" != postgres ] || [ -n "${URMAIL_SQLITE_PATH:-}" ]; then
+    die "new installations require PostgreSQL"
+fi
+if [ -e "$DATA_ROOT/db/urmail.sqlite" ] || [ -L "$DATA_ROOT/db/urmail.sqlite" ]; then
+    die "existing SQLite data root requires migration"
+fi
+
 run() { # run <description> <cmd...> — honours --dry-run
     local desc=$1; shift
     if [ "$DRY_RUN" = 1 ]; then
@@ -104,9 +113,9 @@ if [ "$DRY_RUN" = 1 ]; then
     cat <<PLAN
 [dry-run] plan:
   1. write .env (chmod 600): URMAIL_MYHOSTNAME=$DOMAIN URMAIL_PRIMARY_DOMAIN=$PRIMARY_DOMAIN
-     admin=$ADMIN_EMAIL PG password: ${PG_PASSWORD:+from flag (hidden)}${PG_PASSWORD:-generated via openssl rand -hex 24 (hidden)}
+     admin=$ADMIN_EMAIL PG password source: ${PG_PW_SOURCE:-generated}
   2. install -d -o 5000 -g 5000 -m 0750 $DATA_ROOT/{db,mail,certs,config,backup,holds}
-  3. docker compose build${PROXY:+ with proxy $PROXY}
+  3. docker compose build${PROXY:+ with a configured proxy}
   4. docker compose up -d
   5. wait for urmaild health, then print admin bootstrap + DNS checklist
 PLAN
@@ -122,7 +131,8 @@ else
     chmod 600 .env
     if [ -z "$PG_PASSWORD" ] && [ -t 0 ]; then
         printf '[install] PG password (input hidden): '
-        read -r PG_PASSWORD
+        read -rs PG_PASSWORD
+        printf '\n'
         PG_PW_SOURCE="tty"
     fi
     if [ -z "$PG_PASSWORD" ]; then

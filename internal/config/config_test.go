@@ -331,3 +331,31 @@ func TestLoadSQLiteSingleEngineContract(t *testing.T) {
 		}
 	})
 }
+
+func TestComposeStartupLegacyDefaultNeedsExistingFileAndNoPostgres(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "urmail.sqlite")
+	t.Setenv("URMAIL_ENV_FILE", filepath.Join(dir, "missing.env"))
+	t.Setenv("URMAIL_POLICY_ENABLED", "true")
+	unsetEnvForTest(t, "DB_ENGINE", "URMAIL_DB_ENGINE", "URMAIL_SQLITE_PATH", "URMAIL_DATABASE_URL",
+		"URMAIL_DATABASE_URL_PLATFORM", "URMAIL_DATABASE_URL_DOVECOT", "URMAIL_DATABASE_URL_MIGRATE")
+	if _, err := LoadForComposeStartup(legacy); err == nil {
+		t.Fatal("new installation accepted without PostgreSQL configuration")
+	}
+	if err := os.WriteFile(legacy, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadForComposeStartup(legacy)
+	if err != nil || !cfg.IsSQLite() || cfg.SQLitePath != legacy {
+		t.Fatalf("existing legacy selection = %v, sqlite = %v", err, cfg != nil && cfg.IsSQLite())
+	}
+	t.Setenv("URMAIL_DATABASE_URL", "postgres://app@pg/fixture")
+	if _, err := LoadForComposeStartup(legacy); err == nil {
+		t.Fatal("partial PostgreSQL configuration fell back to SQLite")
+	}
+	t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "postgres://platform@pg/fixture")
+	cfg, err = LoadForComposeStartup(legacy)
+	if err != nil || cfg.IsSQLite() || cfg.SQLitePath != "" {
+		t.Fatal("configured PostgreSQL was displaced by the legacy file")
+	}
+}
