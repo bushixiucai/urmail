@@ -27,6 +27,7 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 
 	sqlitePath := flags.String("sqlite", "", "frozen source SQLite database path")
 	pgEnv := flags.String("target-pg-env", "URMAIL_REVERSE_TARGET_PG_URL", "environment variable holding target PostgreSQL URL")
+	backupManifest := flags.String("backup-manifest", "", "path to same-generation complete backup manifest JSON")
 	baselinePKsFile := flags.String("baseline-pks-json", "", "JSON file of pre-cutover PG baseline PKs (map[table][]pk) for dual-write detection")
 	srcMaildir := flags.String("src-maildir", "", "frozen source Maildir root")
 	tgtMaildir := flags.String("tgt-maildir", "", "target Maildir root")
@@ -45,9 +46,13 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 
 	zonesCSV := flags.String("zone-files", "", "comma-separated managed NSD zone files to syntax-verify")
 	managedDNSChanged := flags.Bool("managed-dns-changed", false, "assert managed DNS zones changed and must be verified")
+	externalDNSVerified := flags.Bool("external-dns-verified", false, "attest DNS is externally managed with zero local NSD zones")
 
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return fmt.Errorf("usage: urmailctl cutover reverse-migrate [--dry-run] --sqlite PATH --target-pg-env ENV_VAR --hold-file PATH --listeners-stopped --writers-stopped --sqlite-wal-clean --pg-writers-zero")
+	}
+	if *externalDNSVerified && *managedDNSChanged {
+		return fmt.Errorf("--external-dns-verified and --managed-dns-changed are mutually exclusive")
 	}
 
 	cfg := reversemigrate.Config{
@@ -60,20 +65,22 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 			SQLiteWALClean:      walClean,
 			PGActiveWritersZero: pgWritersZero,
 		},
-		SQLitePath:         *sqlitePath,
-		TargetPGURL:        os.Getenv(*pgEnv),
-		SrcMaildir:         *srcMaildir,
-		TgtMaildir:         *tgtMaildir,
-		QuarantineDir:      *quarantineDir,
-		AllowSharedMaildir: *allowShared,
-		OutQueueDir:        *outQueueDir,
-		SrcTLSCert:         *srcCert,
-		SrcTLSKey:          *srcKey,
-		TgtTLSCert:         *tgtCert,
-		TgtTLSKey:          *tgtKey,
-		TLSBackupDir:       *tlsBackupDir,
-		ManagedZoneChanged: *managedDNSChanged,
-		Now:                time.Now().UTC(),
+		SQLitePath:                *sqlitePath,
+		TargetPGURL:               os.Getenv(*pgEnv),
+		BackupManifestPath:        *backupManifest,
+		SrcMaildir:                *srcMaildir,
+		TgtMaildir:                *tgtMaildir,
+		QuarantineDir:             *quarantineDir,
+		AllowSharedMaildir:        *allowShared,
+		OutQueueDir:               *outQueueDir,
+		SrcTLSCert:                *srcCert,
+		SrcTLSKey:                 *srcKey,
+		TgtTLSCert:                *tgtCert,
+		TgtTLSKey:                 *tgtKey,
+		TLSBackupDir:              *tlsBackupDir,
+		ManagedZoneChanged:        *managedDNSChanged,
+		ExternalDNSNoManagedZones: *externalDNSVerified,
+		Now:                       time.Now().UTC(),
 	}
 
 	if *srcQueueFile != "" {
@@ -82,6 +89,7 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 			return fmt.Errorf("read src-queue-json: %w", err)
 		}
 		cfg.SrcQueueItems = items
+		cfg.SrcQueueInspected = true
 	}
 	if *baselinePKsFile != "" {
 		bPKs, err := loadBaselinePKsJSON(*baselinePKsFile)
@@ -96,6 +104,7 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 			return fmt.Errorf("read tgt-queue-json: %w", err)
 		}
 		cfg.TgtQueueItems = items
+		cfg.TgtQueueInspected = true
 	}
 	if strings.TrimSpace(*zonesCSV) != "" {
 		for _, p := range strings.Split(*zonesCSV, ",") {

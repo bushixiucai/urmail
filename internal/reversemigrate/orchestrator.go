@@ -62,6 +62,16 @@ func Run(ctx context.Context, cfg Config) (rep Report, runErr error) {
 	}
 	rep.PlanActions = append(rep.PlanActions, fmt.Sprintf("isolation verified (state=%s)", iso.State))
 
+	if strings.TrimSpace(cfg.BackupManifestPath) != "" {
+		bRep, bErr := VerifyBackupManifest(cfg.BackupManifestPath, cfg.SQLitePath, cfg.Isolation.ExpectedGeneration)
+		rep.Backup = &bRep
+		if bErr != nil {
+			return rep, fmt.Errorf("backup manifest verification failed: %w", bErr)
+		}
+		rep.PlanActions = append(rep.PlanActions, fmt.Sprintf("backup manifest verified (generation=%s artifacts=%d)", bRep.Generation, bRep.ArtifactsVerified))
+		reconChecks = append(reconChecks, fmt.Sprintf("backup_generation=%s artifacts=%d", bRep.Generation, bRep.ArtifactsVerified))
+	}
+
 	if !cfg.DryRun {
 		if blockers := productionReconciliationInputBlockers(cfg); len(blockers) != 0 {
 			return rep, fmt.Errorf("production reconciliation preflight blocked: %s", strings.Join(blockers, "; "))
@@ -112,7 +122,7 @@ func Run(ctx context.Context, cfg Config) (rep Report, runErr error) {
 	}
 
 	// 3. Postfix queue compound-key handoff.
-	if len(cfg.SrcQueueItems) > 0 || len(cfg.TgtQueueItems) > 0 {
+	if cfg.SrcQueueInspected || cfg.TgtQueueInspected || len(cfg.SrcQueueItems) > 0 || len(cfg.TgtQueueItems) > 0 {
 		qRep, _, err := MergeQueue(cfg.SrcQueueItems, cfg.TgtQueueItems, cfg.DeliveredMIMEHashes, cfg.OutQueueDir, cfg.DryRun)
 		rep.Queue = &qRep
 		if err != nil {
@@ -134,7 +144,7 @@ func Run(ctx context.Context, cfg Config) (rep Report, runErr error) {
 	}
 
 	// 5. DNS zero-cutover & zone syntax verification.
-	if len(cfg.ZoneFiles) > 0 || cfg.ManagedZoneChanged {
+	if len(cfg.ZoneFiles) > 0 || cfg.ManagedZoneChanged || cfg.ExternalDNSNoManagedZones {
 		dRep, err := VerifyDNS(cfg.ZoneFiles, cfg.ManagedZoneChanged)
 		rep.DNS = &dRep
 		if err != nil {
@@ -148,9 +158,7 @@ func Run(ctx context.Context, cfg Config) (rep Report, runErr error) {
 }
 
 // productionReconciliationInputBlockers lists required evidence that must be
-// present before the migration primitive may write to PostgreSQL. The backup
-// manifest proof is intentionally blocked until Run accepts and validates an
-// exact-generation complete manifest containing the queue artifact.
+// present before the migration primitive may write to PostgreSQL.
 func productionReconciliationInputBlockers(cfg Config) []string {
 	var blockers []string
 	if cfg.SQLitePath == "" || cfg.TargetPGURL == "" {
@@ -159,16 +167,18 @@ func productionReconciliationInputBlockers(cfg Config) []string {
 	if cfg.SrcMaildir == "" || cfg.TgtMaildir == "" {
 		blockers = append(blockers, "source and target Maildir plus IMAP UID metadata inputs are required")
 	}
-	if len(cfg.SrcQueueItems) == 0 && len(cfg.TgtQueueItems) == 0 {
+	if !cfg.SrcQueueInspected && !cfg.TgtQueueInspected && len(cfg.SrcQueueItems) == 0 && len(cfg.TgtQueueItems) == 0 {
 		blockers = append(blockers, "Postfix queue inventory evidence is required; empty lists do not prove an inspected empty queue")
 	}
 	if cfg.SrcTLSCert == "" || cfg.SrcTLSKey == "" || cfg.TgtTLSCert == "" || cfg.TgtTLSKey == "" || cfg.TLSBackupDir == "" {
 		blockers = append(blockers, "source and target TLS keypair plus a protected pre-change backup directory are required")
 	}
-	if len(cfg.ZoneFiles) == 0 {
+	if len(cfg.ZoneFiles) == 0 && (!cfg.ExternalDNSNoManagedZones || cfg.ManagedZoneChanged) {
 		blockers = append(blockers, "managed DNS zone files are required")
 	}
-	blockers = append(blockers, "same-generation complete backup and Postfix queue manifest proof is not wired into this primitive")
+	if strings.TrimSpace(cfg.BackupManifestPath) == "" {
+		blockers = append(blockers, "same-generation complete backup and Postfix queue manifest proof is required")
+	}
 	return blockers
 }
 
@@ -176,6 +186,9 @@ func productionReconciliationBlockers(cfg Config, rep Report) []string {
 	blockers := productionReconciliationInputBlockers(cfg)
 	if rep.Isolation.State != LockStateLocked {
 		blockers = append(blockers, "writer/listener isolation was not verified")
+	}
+	if cfg.BackupManifestPath != "" && (rep.Backup == nil || !rep.Backup.Verified) {
+		blockers = append(blockers, "same-generation complete backup and Postfix queue manifest proof was not verified")
 	}
 	if rep.DB == nil || !rep.DB.ZeroDiff {
 		blockers = append(blockers, "database migration did not produce a verified zero-diff report")
@@ -189,7 +202,7 @@ func productionReconciliationBlockers(cfg Config, rep Report) []string {
 	if rep.TLS == nil || !rep.TLS.Verified {
 		blockers = append(blockers, "TLS certificate and key reconciliation was not verified")
 	}
-	if rep.DNS == nil || !rep.DNS.Verified || rep.DNS.ZonesChecked == 0 {
+	if rep.DNS == nil || !rep.DNS.Verified || (rep.DNS.ZonesChecked == 0 && (!cfg.ExternalDNSNoManagedZones || cfg.ManagedZoneChanged)) {
 		blockers = append(blockers, "managed DNS zone reconciliation was not verified")
 	}
 	return blockers
