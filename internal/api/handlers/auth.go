@@ -502,13 +502,25 @@ func (h *AuthHandler) Me(c *gin.Context) {
 
 	authCtx := authScopeContext(c)
 	user, err := h.Store.GetUserByID(authCtx, userID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "USER_NOT_FOUND"}})
 		return
 	}
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 
-	tenants, _ := h.Store.GetUserTenants(authCtx, userID)
-	isAdmin, _ := h.Store.CheckPlatformAdmin(authCtx, userID)
+	tenants, err := h.Store.GetUserTenants(authCtx, userID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	isAdmin, err := h.Store.CheckPlatformAdmin(authCtx, userID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	if brand, branded := c.Get(middleware.ContextBrandID); branded {
 		visible := make([]store.GetUserTenantsRow, 0, len(tenants))
 		for _, tenant := range tenants {

@@ -1012,11 +1012,12 @@ func New(opts Options) *gin.Engine {
 		userLevel.Use(middleware.RequireAuth(effectiveAuthStore))
 		userLevel.Use(middleware.RequireCSRF())
 		{
+			userLevel.GET("/auth/me", authHandler.Me)
 			userLevel.POST("/auth/logout", authHandler.Logout)
 		}
 
 		// b7: slice 引擎下未迁移认证面一律 503 fail-closed——门置于 RequireAuth 之前，
-		// 有效会话同样拒绝（QA 矩阵 #6: me/mfa/status/switch-tenant → 503）；PG 模式零改动。
+		// Valid sessions also receive 503 on the remaining unsupported routes.
 		sliceUnmigratedGate := func(c *gin.Context) {
 			if !sqliteMode {
 				c.Next()
@@ -1031,7 +1032,6 @@ func New(opts Options) *gin.Engine {
 		userLevelGated.Use(middleware.RequireAuth(authStore))
 		userLevelGated.Use(middleware.RequireCSRF())
 		{
-			userLevelGated.GET("/auth/me", authHandler.Me)
 
 			// MFA management (any logged-in user, role-independent)
 			userLevelGated.GET("/auth/mfa/status", authHandler.MFAStatus)

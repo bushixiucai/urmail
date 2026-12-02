@@ -3,7 +3,9 @@ package middleware
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -64,6 +66,10 @@ func RequireAuth(store SessionStore) gin.HandlerFunc {
 		}
 		authCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 		session, err := store.GetSessionByID(authCtx, HashSessionToken(token))
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR", "message": "error.DB_ERROR"}})
+			return
+		}
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{"code": "SESSION_EXPIRED", "message": "auth.session_expired"},
@@ -85,7 +91,11 @@ func RequireAuth(store SessionStore) gin.HandlerFunc {
 			if ok && session.TenantID.Valid {
 				allowed, err = checker.PlatformTenantBrandMatches(authCtx, storepkg.PlatformTenantBrandMatchesParams{ID: session.TenantID.Int64, BrandID: brandID.(int64)})
 			}
-			if err != nil || !allowed {
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR", "message": "error.DB_ERROR"}})
+				return
+			}
+			if !allowed {
 				c.AbortWithStatus(403)
 				return
 			}

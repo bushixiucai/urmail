@@ -200,7 +200,6 @@ func TestB7UnmigratedRoutes503(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 	}{
-		{"GET", "/api/v1/auth/me"},
 		{"GET", "/api/v1/auth/mfa/status"},
 		{"POST", "/api/v1/auth/switch-tenant"}, // 真实路由＝POST（GET 未注册；门在 RequireAuth 前，slice 下 503）
 	} {
@@ -218,6 +217,79 @@ func TestB7UnmigratedRoutes503(t *testing.T) {
 			t.Errorf("%s %s: want 503 got %d", tc.method, tc.path, resp.StatusCode)
 		}
 	}
+}
+
+func TestSQLitePanelWhoAmI(t *testing.T) {
+	db, srv := newB7TestServer(t)
+	for _, stmt := range []string{
+		"INSERT INTO brands(id,slug,name) VALUES(2,'other','Other')",
+		"INSERT INTO brand_hosts(hostname,brand_id,status) VALUES('brand.example.test',1,'active')",
+		"INSERT INTO tenants(id,brand_id,name,slug,status) VALUES(8,2,'Other','other','active')",
+		"INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES(101,7,'owner'),(101,8,'owner')",
+	} {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(token, host string, status int) map[string]any {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/auth/me", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("GET /auth/me returned %d, want %d", resp.StatusCode, status)
+		}
+		if status != http.StatusOK {
+			return nil
+		}
+		var result map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	admin := call("s3-valid-admin", "", 200)
+	if admin["is_admin"] != true || len(admin["tenants"].([]any)) != 0 {
+		t.Fatal("incorrect platform identity")
+	}
+	member := call("s4-nonadmin", "", 200)
+	if member["is_admin"] != false || len(member["tenants"].([]any)) != 2 {
+		t.Fatal("incorrect tenant membership")
+	}
+	call("s1-expired", "", 401)
+	call("s4-nonadmin", "brand.example.test", 401)
+	bind := func(tenant int) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET tenant_id=?, origin_host='brand.example.test' WHERE id=?", tenant, middleware.HashSessionToken("s4-nonadmin")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind(7)
+	brand := call("s4-nonadmin", "brand.example.test", 200)
+	tenants := brand["tenants"].([]any)
+	if len(tenants) != 1 || tenants[0].(map[string]any)["slug"] != "b7-tenant" || brand["is_admin"] != false {
+		t.Fatal("branded session exposed the wrong membership")
+	}
+	bind(8)
+	call("s4-nonadmin", "brand.example.test", 403)
+	if _, err := db.ExecContext(t.Context(), "ALTER TABLE user_tenant_roles RENAME TO unavailable_roles"); err != nil {
+		t.Fatal(err)
+	}
+	call("s3-valid-admin", "", 503)
+	if _, err := db.ExecContext(t.Context(), "ALTER TABLE unavailable_roles RENAME TO user_tenant_roles"); err != nil {
+		t.Fatal(err)
+	}
+	call("s3-valid-admin", "", 200)
 }
 
 func TestB7WrongPasswordNoSession(t *testing.T) {
