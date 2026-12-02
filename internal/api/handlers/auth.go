@@ -397,7 +397,7 @@ func (h *AuthHandler) CheckAuthProxy(c *gin.Context) {
 			token = supplied
 		}
 	}
-	email, status := h.dashboardAdmin(c, token, false)
+	email, status := h.dashboardAdmin(c, token)
 	if status != http.StatusOK {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
@@ -422,7 +422,7 @@ func (h *AuthHandler) DashboardAccess(c *gin.Context) {
 			return
 		}
 	}
-	_, status := h.dashboardAdmin(c, token, true)
+	_, status := h.dashboardAdmin(c, token)
 	if status != http.StatusOK {
 		c.Status(status)
 		return
@@ -430,13 +430,12 @@ func (h *AuthHandler) DashboardAccess(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"browser_session_ready": cookie == token})
 }
 
-// The UI also verifies the panel session's origin. Forwarded Grafana
-// requests retain their established parent-domain cookie/bearer contract.
-func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string, verifyBrowserOrigin bool) (string, int) {
+// Preflight and proxy authorization must agree on the session origin and role.
+func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int) {
 	if token == "" {
 		return "", http.StatusUnauthorized
 	}
-	if _, branded := c.Get(middleware.ContextBrandID); verifyBrowserOrigin && branded {
+	if _, branded := c.Get(middleware.ContextBrandID); branded {
 		return "", http.StatusForbidden
 	}
 	if h.Store == nil {
@@ -451,7 +450,7 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string, verifyBrowser
 		return "", http.StatusServiceUnavailable
 	}
 	if session.ExpiresAt != 0 && session.ExpiresAt <= timeutil.NowMicro() ||
-		(verifyBrowserOrigin && !middleware.SessionOriginAllowed(c, session.OriginHost)) {
+		!middleware.SessionOriginAllowed(c, session.OriginHost) {
 		return "", http.StatusUnauthorized
 	}
 	admin, err := h.Store.CheckPlatformAdmin(ctx, session.UserID)

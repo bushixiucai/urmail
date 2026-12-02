@@ -238,12 +238,21 @@ func TestDashboardAccessSessionAndRole(t *testing.T) {
 			r := gin.New()
 			r.Use(func(c *gin.Context) { tc.prepare(c); c.Next() })
 			r.GET("/status", h.DashboardAccess)
+			r.GET("/proxy", h.CheckAuthProxy)
 			req := httptest.NewRequest(http.MethodGet, "/status", nil)
 			req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: admin})
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			if w.Code != tc.status || w.Body.Len() != 0 {
 				t.Fatalf("unexpected status %d", w.Code)
+			}
+			req = httptest.NewRequest(http.MethodGet, "/proxy", nil)
+			req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: admin})
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden || w.Body.Len() != 0 ||
+				w.Header().Get("X-WEBAUTH-ROLE") != "" || w.Header().Get("X-URMAIL-Mailbox") != "" {
+				t.Fatalf("proxy must deny the same session, status %d", w.Code)
 			}
 		})
 	}
