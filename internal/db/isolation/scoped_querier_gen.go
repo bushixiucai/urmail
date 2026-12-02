@@ -1405,7 +1405,7 @@ func (s *ScopedQuerier) GetMailboxByID(ctx context.Context, arg store.GetMailbox
 }
 
 func (s *ScopedQuerier) GetMailboxDailySent(ctx context.Context, address string) (store.GetMailboxDailySentRow, error) {
-	if _, err := CheckMethod(ctx, "GetMailboxDailySent", ScopeTenant); err != nil {
+	if _, err := CheckMethod(ctx, "GetMailboxDailySent", ScopePlatform); err != nil {
 		var zero store.GetMailboxDailySentRow
 		return zero, err
 	}
@@ -1413,7 +1413,7 @@ func (s *ScopedQuerier) GetMailboxDailySent(ctx context.Context, address string)
 }
 
 func (s *ScopedQuerier) GetMailboxDailySentForUpdate(ctx context.Context, address string) (store.GetMailboxDailySentForUpdateRow, error) {
-	if _, err := CheckMethod(ctx, "GetMailboxDailySentForUpdate", ScopeTenant); err != nil {
+	if _, err := CheckMethod(ctx, "GetMailboxDailySentForUpdate", ScopePlatform); err != nil {
 		var zero store.GetMailboxDailySentForUpdateRow
 		return zero, err
 	}
