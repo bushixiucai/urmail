@@ -61,6 +61,13 @@ func TestMIMEHTMLCharsetSelection(t *testing.T) {
 			}
 		})
 	}
+	for _, meta := range []string{"<meta charset=windows-1252>", "<meta http-equiv=content-type content='text/html; charset=windows-1252'>"} {
+		raw := []byte("Content-Type: text/html\r\n\r\n" + meta + "<p>\xc2\xa9</p>")
+		_, rendered, _, err := parseMIMEBodyStrict(raw)
+		if err != nil || !strings.Contains(rendered, "<p>Â©</p>") || previewFromRaw(raw) != "Â©" {
+			t.Fatalf("explicit Windows-1252 declaration lost: %q, %v", rendered, err)
+		}
+	}
 	raw := []byte("Content-Type: text/plain\r\n\r\n<meta charset=gbk>你好")
 	text, _, _, err := parseMIMEBodyStrict(raw)
 	if err != nil || text != "<meta charset=gbk>你好" {
