@@ -715,7 +715,7 @@ func TestSlice1SQLiteBrandLookupFailureFailsClosed(t *testing.T) {
 	}
 }
 
-func TestDashboardMailboxSessionAndSQLiteGate(t *testing.T) {
+func TestDashboardMailboxSessionIsolation(t *testing.T) {
 	_, server := newSlice1Server(t)
 	client := &slice1Client{t: t, server: server}
 	for _, token := range []string{"", "invalid"} {
@@ -736,9 +736,9 @@ func TestDashboardMailboxSessionAndSQLiteGate(t *testing.T) {
 	if code, body := client.do(http.MethodHead, "/api/v1/mailbox/session", ""); code != 204 || body != "" {
 		t.Fatalf("mailbox probe: %d", code)
 	}
-	for _, path := range []string{"/api/v1/auth/check", "/api/v1/auth/dashboard"} {
-		if code, body := client.do(http.MethodGet, path, ""); code != 503 || !strings.Contains(body, "FEATURE_UNAVAILABLE") {
-			t.Fatalf("SQLite platform gate %s: %d", path, code)
+	for path, want := range map[string]int{"/api/v1/auth/check": 403, "/api/v1/auth/dashboard": 401} {
+		if code, _ := client.do(http.MethodGet, path, ""); code != want {
+			t.Fatalf("mailbox token on platform endpoint %s: %d, want %d", path, code, want)
 		}
 	}
 	for _, path := range []string{"/dashboard/api/search", "/dashboard/public/build/app.js"} {
