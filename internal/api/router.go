@@ -622,7 +622,7 @@ func New(opts Options) *gin.Engine {
 						return
 					}
 				case "/api/v1/mailbox/session":
-					if method == http.MethodDelete {
+					if method == http.MethodDelete || method == http.MethodHead {
 						c.Next()
 						return
 					}
@@ -870,6 +870,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/calendars/events/:id/ics", calendarHandler.ExportEvent)
 			mailboxAuthed.GET("/calendars/export.ics", calendarHandler.ExportCalendarICS)
 			mailboxAuthed.POST("/calendars/import", calendarHandler.ImportEvent)
+			mailboxAuthed.HEAD("/session", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 			mailboxAuthed.DELETE("/session", mailboxNative.DeleteSession)
 		}
 		v1.POST("/mailbox/sieve/exchange", sqliteNativeGate, sieveBridge.Exchange)
@@ -894,6 +895,7 @@ func New(opts Options) *gin.Engine {
 			// calls this with the browser's parent-domain cookie. Fail-closed
 			// for any non-platform-admin credential; no session is created.
 			authGroup.GET("/check", authHandler.CheckAuthProxy)
+			authGroup.GET("/dashboard", authHandler.DashboardAccess)
 			// Second MFA login leg: authenticated by the short-lived
 			// one-time mfa_token, not a session.
 			authGroup.POST("/mfa/verify", authHandler.MFAVerify)
@@ -1269,7 +1271,8 @@ func New(opts Options) *gin.Engine {
 
 	// Single-Page Application Fallback
 	engine.NoRoute(func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/admin/") ||
+		if strings.HasPrefix(c.Request.URL.Path, "/dashboard/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/admin/") ||
 			(c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) {
 			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 			return

@@ -9,8 +9,7 @@ import (
 
 // TestDashboardRouteEmbeddedInPrimarySite pins the 2026-11-27 entry-path
 // decision: the monitoring plane lives at https://<primary host>/dashboard
-// inside the SAME site block (handle_path strips the prefix, serve-from-
-// sub-path on the Grafana side), fail-closed forward_auth intact; the
+// inside the same site block with its subpath and forward_auth intact. The
 // deprecated standalone grafana.<domain> host block is never emitted.
 func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	snapshot := nginx.Snapshot{
@@ -30,7 +29,7 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 		"  redir /dashboard /dashboard/ 301",
 		"  handle /dashboard/* {",
 		"    forward_auth 127.0.0.1:8080 {",
-		"      uri      /api/v1/auth/check",
+		"      uri /api/v1/auth/check",
 		"      copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
 		"    }",
 		"    reverse_proxy 127.0.0.1:3000",
@@ -38,6 +37,30 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("dashboard route missing %q:\n%s", want, out)
+		}
+	}
+	// The shell must terminate at urmaild. Only a successful auth check
+	// can reach Grafana, including a manually supplied continuation flag.
+	ordered := []string{
+		"vars @dashboardPage dashboard_page yes",
+		"not query __urmail_enter=1",
+		"reverse_proxy @guide 127.0.0.1:8080",
+		"rewrite /login",
+		"request_header @dashboardPage -Authorization",
+		"forward_auth ",
+		"copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
+		"handle_response @denied",
+		"reverse_proxy @wasPage 127.0.0.1:8080",
+		"copy_response",
+		"uri @dashboardPage query -__urmail_enter",
+		"reverse_proxy 127.0.0.1:3000",
+	}
+	rest := out
+	for _, fragment := range ordered {
+		var found bool
+		_, rest, found = strings.Cut(rest, fragment)
+		if !found {
+			t.Fatalf("missing or out-of-order directive %q", fragment)
 		}
 	}
 	if strings.Count(out, "forward_auth") != 1 {
@@ -74,7 +97,7 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(files[FileName], "handle_path") {
+	if strings.Contains(files[FileName], "forward_auth") || strings.Contains(files[FileName], "@dashboardPage") {
 		t.Fatalf("dashboard route rendered for a host without a site:\n%s", files[FileName])
 	}
 

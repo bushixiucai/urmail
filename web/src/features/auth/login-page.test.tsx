@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { LoginPage } from "./login-page";
 
 const mockLogin = vi.fn();
@@ -150,5 +150,71 @@ describe("LoginPage", () => {
     expect(webmailLink.getAttribute("href")).toBe("/webmail/login");
     expect(screen.queryByText("error.LOGIN_FAILED")).toBeNull();
     expect(mockLogin).not.toHaveBeenCalled();
+  });
+});
+
+function CompletedLogin() {
+  const { pathname, search, hash, state } = useLocation();
+  return (
+    <output data-dashboard={String(state?.dashboardLogin === true)}>
+      {pathname + search + hash}
+    </output>
+  );
+}
+
+describe("Dashboard login return", () => {
+  const target = "/dashboard/d/urmail-smtp/smtp?from=now-3h#panel-4";
+  it.each([
+    ["password", target, target],
+    ["two-step", target, target],
+    ["password", "https://outside.test/", "/dashboard/"],
+    ["two-step", "/dashboard/../login", "/dashboard/"],
+    ["password", null, "/console"],
+  ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
+    const payload = {
+      token: "fixture",
+      csrf_token: "csrf",
+      tenants: [],
+      user: { locale: "en" },
+      is_admin: true,
+    };
+    const fetcher = vi.fn(async (url: string) => {
+      const data =
+        url === "/api/v1/auth/login" && mode === "two-step"
+          ? { mfa_required: true, mfa_token: "fixture-challenge" }
+          : payload;
+      return new Response(JSON.stringify(data));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/login" +
+            (returnTo === null ? "" : "?" + new URLSearchParams({ returnTo })),
+        ]}
+      >
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("login.email_label"), {
+      target: { value: "test@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("login.password_label"), {
+      target: { value: "fixture" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+    if (mode === "two-step") {
+      const code = await screen.findByLabelText("login.mfa_code_label");
+      expect(mockLogin).not.toHaveBeenCalled();
+      fireEvent.change(code, { target: { value: "000001" } });
+      fireEvent.click(screen.getByRole("button", { name: "login.mfa_verify" }));
+    }
+    expect(
+      (await screen.findByText(destination!)).getAttribute("data-dashboard"),
+    ).toBe(String(returnTo !== null));
+    expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 });

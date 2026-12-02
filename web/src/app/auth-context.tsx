@@ -6,6 +6,7 @@ import {
   ReactNode,
 } from "react";
 import {
+  ApiRequestError,
   clearAuth,
   getSessionToken,
   request,
@@ -66,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    let active = true;
     request<{
       user: User;
       tenants: TenantInfo[];
@@ -73,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       current_tenant_id?: number | null;
     }>("/api/v1/auth/me")
       .then((data) => {
+        if (!active || getSessionToken() !== token) return;
         setUser(data.user);
         setTenants(data.tenants);
         const current =
@@ -83,13 +86,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAdmin(data.is_admin);
         setIsAuthenticated(true);
       })
-      .catch(() => {
-        clearAuth();
+      .catch((error: unknown) => {
+        if (!active || getSessionToken() !== token) return;
+        if (
+          error instanceof ApiRequestError &&
+          (error.status === 401 || error.status === 403)
+        ) {
+          clearAuth({ keepMailbox: true });
+        }
         setIsAuthenticated(false);
       })
       .finally(() => {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = (

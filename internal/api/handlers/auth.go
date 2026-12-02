@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -395,35 +397,75 @@ func (h *AuthHandler) CheckAuthProxy(c *gin.Context) {
 			token = supplied
 		}
 	}
-	if token == "" {
+	email, status := h.dashboardAdmin(c, token, false)
+	if status != http.StatusOK {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
-	// Every store call carries the platform scope: the production store is a
-	// ScopedQuerier whose method_scope contract rejects a bare request
-	// context (QA PR150 P0-1). Brand/origin boundary note (QA P2-3): the
-	// cookie is issued on the primary domain only, and GetSessionByID's SQL
-	// joins the active-user predicate — a disabled user or a foreign-brand
-	// session simply fails the lookup here.
-	authCtx := authScopeContext(c)
-	session, err := h.Store.GetSessionByID(authCtx, middleware.HashSessionToken(token))
-	if err != nil || session.ExpiresAt != 0 && session.ExpiresAt < timeutil.NowMicro() {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
-	}
-	admin, err := h.Store.CheckPlatformAdmin(authCtx, session.UserID)
-	if err != nil || !admin {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
-	}
-	user, err := h.Store.GetUserByID(authCtx, session.UserID)
-	if err != nil {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
-	}
-	c.Header("X-URMAIL-Mailbox", user.Email)
+	c.Header("X-URMAIL-Mailbox", email)
 	c.Header("X-WEBAUTH-ROLE", "Admin")
 	c.Status(http.StatusOK)
+}
+
+// DashboardAccess reports whether a document navigation can authenticate as
+// the current panel user. The bearer selects the panel identity when both
+// credentials exist. The navigation itself can only present the cookie.
+func (h *AuthHandler) DashboardAccess(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	cookie, _ := c.Cookie(authProxyCookie)
+	token := cookie
+	if header := c.GetHeader("Authorization"); header != "" {
+		var ok bool
+		token, ok = strings.CutPrefix(header, "Bearer ")
+		if !ok {
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+	}
+	_, status := h.dashboardAdmin(c, token, true)
+	if status != http.StatusOK {
+		c.Status(status)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"browser_session_ready": cookie == token})
+}
+
+// The UI also verifies the panel session's origin. Forwarded Grafana
+// requests retain their established parent-domain cookie/bearer contract.
+func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string, verifyBrowserOrigin bool) (string, int) {
+	if token == "" {
+		return "", http.StatusUnauthorized
+	}
+	if _, branded := c.Get(middleware.ContextBrandID); verifyBrowserOrigin && branded {
+		return "", http.StatusForbidden
+	}
+	if h.Store == nil {
+		return "", http.StatusServiceUnavailable
+	}
+	ctx := authScopeContext(c)
+	session, err := h.Store.GetSessionByID(ctx, middleware.HashSessionToken(token))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", http.StatusUnauthorized
+	}
+	if err != nil {
+		return "", http.StatusServiceUnavailable
+	}
+	if session.ExpiresAt != 0 && session.ExpiresAt <= timeutil.NowMicro() ||
+		(verifyBrowserOrigin && !middleware.SessionOriginAllowed(c, session.OriginHost)) {
+		return "", http.StatusUnauthorized
+	}
+	admin, err := h.Store.CheckPlatformAdmin(ctx, session.UserID)
+	if err != nil {
+		return "", http.StatusServiceUnavailable
+	}
+	if !admin {
+		return "", http.StatusForbidden
+	}
+	user, err := h.Store.GetUserByID(ctx, session.UserID)
+	if err != nil || user.Email == "" {
+		return "", http.StatusServiceUnavailable
+	}
+	return user.Email, http.StatusOK
 }
 
 // Logout revokes the authenticated session and expires the AuthProxy

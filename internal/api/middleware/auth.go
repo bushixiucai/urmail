@@ -73,7 +73,7 @@ func RequireAuth(store SessionStore) gin.HandlerFunc {
 
 		// Bound browser credentials cannot be replayed through another host.
 		brandID, branded := c.Get(ContextBrandID)
-		if !sessionOriginAllowed(c, session.OriginHost) {
+		if !SessionOriginAllowed(c, session.OriginHost) {
 			c.AbortWithStatusJSON(401, gin.H{"error": gin.H{"code": "SESSION_ORIGIN_MISMATCH", "message": "error.SESSION_ORIGIN_MISMATCH"}})
 			return
 		}

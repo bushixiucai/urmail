@@ -174,3 +174,77 @@ func TestLoginIssuesParentDomainAuthProxyCookie(t *testing.T) {
 	}
 	_ = pgtype.Text{}
 }
+
+type unavailableRoleStore struct{ *scopedAuthStore }
+
+func (s *unavailableRoleStore) CheckPlatformAdmin(context.Context, int64) (bool, error) {
+	return false, context.DeadlineExceeded
+}
+
+func TestDashboardAccessSessionAndRole(t *testing.T) {
+	f := newFakeAuthStore()
+	adminID := f.addUser(t, "admin@example.test", false, "", nil)
+	plainID := f.addUser(t, "member@example.test", false, "", nil)
+	f.admins = map[int64]bool{adminID: true}
+	admin, session := authProxySession(t, f, adminID)
+	member, _ := authProxySession(t, f, plainID)
+	h := NewAuthHandler(&scopedAuthStore{f})
+	router := gin.New()
+	router.GET("/api/v1/auth/dashboard", h.DashboardAccess)
+
+	for _, tc := range []struct {
+		name, cookie, bearer string
+		code                 int
+		body                 string
+	}{
+		{"anonymous", "", "", 401, ""},
+		{"expired bearer", admin, "invalid", 401, ""},
+		{"admin cookie alone", admin, "", 200, `{"browser_session_ready":true}`},
+		{"matching session", admin, admin, 200, `{"browser_session_ready":true}`},
+		{"bearer alone", "", admin, 200, `{"browser_session_ready":false}`},
+		{"different cookie", member, admin, 200, `{"browser_session_ready":false}`},
+		{"unrelated admin cookie", admin, member, 403, ""},
+		{"ordinary panel session", member, "", 403, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/dashboard", nil)
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: tc.cookie})
+			}
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != tc.code || w.Body.String() != tc.body || w.Header().Get("Cache-Control") != "no-store" ||
+				w.Header().Get("X-WEBAUTH-ROLE") != "" || w.Header().Get("X-URMAIL-Mailbox") != "" {
+				t.Fatalf("unexpected response, status %d body %q", w.Code, w.Body.String())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		status  int
+		prepare func(*gin.Context)
+	}{
+		{"active brand", 403, func(c *gin.Context) { c.Set(middleware.ContextBrandID, int64(1)) }},
+		{"foreign origin", 401, func(*gin.Context) { s := session; s.OriginHost = "other.example.test"; f.sessions[s.ID] = s }},
+		{"expired cookie", 401, func(*gin.Context) { s := session; s.ExpiresAt = timeutil.NowMicro() - 1; f.sessions[s.ID] = s }},
+		{"role lookup unavailable", 503, func(*gin.Context) { h.Store = &unavailableRoleStore{&scopedAuthStore{f}} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.sessions[session.ID] = session
+			r := gin.New()
+			r.Use(func(c *gin.Context) { tc.prepare(c); c.Next() })
+			r.GET("/status", h.DashboardAccess)
+			req := httptest.NewRequest(http.MethodGet, "/status", nil)
+			req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: admin})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != tc.status || w.Body.Len() != 0 {
+				t.Fatalf("unexpected status %d", w.Code)
+			}
+		})
+	}
+}
