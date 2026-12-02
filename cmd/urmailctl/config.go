@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
 	"github.com/bushixiucai/urmail/internal/reconcile"
+	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
 
 // withHTTPScheme prefixes a bare host:port address with http:// unless it
@@ -38,6 +41,15 @@ func runConfig(ctx context.Context, args []string) error {
 	}
 
 	switch args[0] {
+	case "startup-database":
+		if len(args) != 1 {
+			return errors.New("usage: config startup-database")
+		}
+		target, err := composeStartupDatabase(ctx, defaultSQLitePath)
+		if err == nil {
+			fmt.Println(target)
+		}
+		return err
 	case "prepare":
 		return runConfigPrepare(ctx, args[1:])
 	case "status":
@@ -47,6 +59,38 @@ func runConfig(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown config subcommand %q", args[0])
 	}
+}
+
+// composeStartupDatabase returns "postgres" or the verified absolute SQLite
+// path. Connection strings and passwords never cross the shell interface.
+func composeStartupDatabase(ctx context.Context, legacyPath string) (string, error) {
+	cfg, err := config.LoadForComposeStartup(legacyPath)
+	if err != nil {
+		return "", err
+	}
+	if cfg.DNSSecondaryOnly {
+		return "", errors.New("DNS-only secondary cannot start urmaild")
+	}
+	if !cfg.IsSQLite() {
+		switch os.Getenv("URMAIL_AUTO_MIGRATE") {
+		case "", "1":
+			if strings.TrimSpace(cfg.DatabaseURLMigrate) == "" {
+				return "", errors.New("automatic PostgreSQL migration requires URMAIL_DATABASE_URL_MIGRATE")
+			}
+		case "0":
+		default:
+			return "", errors.New("URMAIL_AUTO_MIGRATE must be 0 or 1")
+		}
+		return "postgres", nil
+	}
+	path := cfg.SQLitePath
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n") {
+		return "", errors.New("legacy SQLite requires a clean absolute path")
+	}
+	if err := sqlitedb.VerifyExisting(ctx, path, sqlitedb.ExpectedSchemaVersion); err != nil {
+		return "", fmt.Errorf("legacy SQLite startup refused: %w", err)
+	}
+	return path, nil
 }
 
 func runConfigRender(ctx context.Context, args []string) error {

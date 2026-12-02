@@ -1,8 +1,7 @@
 # urMail compose skeleton (Phase 2, ARCH-PLAN-SQLITE-COMPOSE-20261119 §1.1–§1.2).
 # 单一发行形态：任何满足前置条件的 Linux 机器 `docker compose build && up -d`。
 # 本轮为骨架证明（组网可行 + healthz 200）：
-#   - 数据层仍用 PG 容器占位（SQLite 由 Phase 1 接入，届时 pg 服务退役、
-#     litestream 转正，plan §1.1「退役」清单）；
+#   - New installations use PostgreSQL. SQLite is supported for existing deployments during migration.
 #   - postfix/dovecot/caddy 配置为静态占位件（Backend 的配置生成器渲染后替换，
 #     挂载点与 §1.2 数据布局保持一致）；
 #   - profiles 延后启用：agent / signer / spam / litestream —— 依赖配置生成器、
@@ -56,6 +55,9 @@ services:
       # "-" (not ":-"): an explicitly empty value must reach setup so it can
       # reject it; only an unset variable falls back to the default.
       URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
+      URMAIL_DB_ENGINE: ${URMAIL_DB_ENGINE:-postgres}
+      DB_ENGINE:
+      URMAIL_SQLITE_PATH:
       URMAIL_DATABASE_URL: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_DATABASE_URL_PLATFORM: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_DATABASE_URL_MIGRATE: postgres://${URMAIL_PG_USER:-urmail}:${URMAIL_PG_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
@@ -226,7 +228,7 @@ services:
       timeout: 5s
       retries: 3
 
-  # SQLite 阶段转正（§1.2 db/urmail.sqlite → S3）；PG 占位期间仅定义不启用。
+  # This optional service belongs to existing SQLite deployments.
   litestream:
     image: litestream/litestream:latest
     profiles: ["sqlite"]

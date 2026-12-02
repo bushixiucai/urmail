@@ -5,10 +5,8 @@
 # create or modify the master key or the env file. That removes the race
 # where a root-started postfix would leave a root-owned 0600 key/env that
 # uid-5000 urmaild could not read.
-#   - urmaild: master key (exclusive create, atomic), env file, SQLite first
-#     boot (real schema chain), DKIM key, one-time admin bootstrap URL, PG
-#     migrations (PG remains the runtime data plane on this branch until the
-#     Phase 1 SQLite store merges).
+#   - New installations use PostgreSQL. An existing current-schema SQLite
+#     database can be served during migration, without initializing another.
 set -eu
 
 # Hold gate (QA final ③): writer containers must not start while a compose
@@ -82,49 +80,28 @@ acquire_writer_lease() {
     echo "[lease] acquired $lease pid=$$ version=$version container=$container"
 }
 
-
-# --------------------------------------------------------------------------
-# First boot (ARCH-PLAN §1.3): real SQLite DB from the Phase 1 schema chain,
-# DKIM key, one-time admin bootstrap URL.  Idempotent: every step checks the
-# existing artifact first.  All paths live under the bind-mounted data root.
-# --------------------------------------------------------------------------
-init_sqlite() {
-    db="${URMAIL_SQLITE_PATH:-/srv/urmail/data/db/urmail.sqlite}"
-    mkdir -p "$(dirname "$db")"
-    # The migration authority is the product binary (internal/sqlitedb); the
-    # entrypoint holds no DDL, version number or migration file-name literals.
-    if ! migration=$(URMAIL_SQLITE_PATH="$db" "${URMAIL_CTL:-urmailctl}" sqlite migrate up 2>&1); then
-        printf '%s\n' "$migration" >&2
-        echo "[entrypoint] SQLite migration failed; refusing to start" >&2
-        exit 1
-    fi
-    printf '%s\n' "$migration"
-    expected=$(printf '%s\n' "$migration" | sed -n 's/^sqlite_migrate_ok user_version=[0-9][0-9]* expected=\([0-9][0-9]*\)$/\1/p')
-    version=$(sqlite3 "$db" 'PRAGMA user_version;')
-    if [ -z "$expected" ] || [ "$version" != "$expected" ]; then
-        echo "[entrypoint] SQLite user_version=$version does not match the migrator expected=${expected:-unreported}; refusing to start" >&2
-        exit 1
-    fi
-    integrity=$(sqlite3 "$db" 'PRAGMA integrity_check;')
-    if [ "$integrity" != "ok" ]; then
-        echo "[entrypoint] SQLite integrity_check=$integrity; refusing to start" >&2
-        exit 1
-    fi
-    tables=$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE type='table';")
-    echo "[entrypoint] sqlite ready path=$db user_version=$version tables=$tables integrity_check=$integrity"
-    export URMAIL_SQLITE_PATH="$db"
-}
-
 if [ "$cmd" = "urmaild" ] || [ "$cmd" = "serve" ]; then
-    # P3-DW-01: take the data-root writer lease BEFORE touching the DB, the
-    # Maildir or the rendered config.  A live holder makes this container exit
-    # non-zero instead of becoming a second writer.
-    acquire_writer_lease
     CONFIG_DIR="${URMAIL_CONFIG_DIR:-/srv/urmail/config}"
+    export URMAIL_ENV_FILE="${URMAIL_ENV_FILE:-$CONFIG_DIR/urmail.env}"
+    # Retain the single-writer fence before opening any database. The product
+    # resolves the env file and process settings before key or database setup.
+    acquire_writer_lease
+    target=$(urmailctl config startup-database)
+    case "$target" in
+        postgres) export URMAIL_DB_ENGINE=postgres ;;
+        /*)
+            export URMAIL_DB_ENGINE=sqlite URMAIL_SQLITE_PATH="$target"
+            if [ "$(sqlite3 -readonly "$target" 'PRAGMA integrity_check;')" != "ok" ]; then
+                echo "[entrypoint] SQLite integrity check failed" >&2
+                exit 1
+            fi
+            ;;
+        *) echo "[entrypoint] unrecognized startup database" >&2; exit 1 ;;
+    esac
     mkdir -p "$CONFIG_DIR"
     key="$CONFIG_DIR/master.key"
 
-    if [ ! -f "$key" ]; then
+    if [ "$target" = postgres ] && [ ! -f "$key" ]; then
         # Exclusive + atomic create (QA final): build the key in a tmp file
         # (a killed download leaves only a harmless tmp), then mv -n — atomic
         # rename that never overwrites the winner of a concurrent race.
@@ -150,50 +127,17 @@ if [ "$cmd" = "urmaild" ] || [ "$cmd" = "serve" ]; then
             fi
         done
     fi
-    export URMAIL_MASTER_KEY_PATH="${URMAIL_MASTER_KEY_PATH:-$key}"
-    export URMAIL_ENV_FILE="${URMAIL_ENV_FILE:-$CONFIG_DIR/urmail.env}"
+    if [ "$target" = postgres ] || [ -f "$key" ]; then
+        export URMAIL_MASTER_KEY_PATH="${URMAIL_MASTER_KEY_PATH:-$key}"
+    fi
     if [ ! -f "$URMAIL_ENV_FILE" ]; then
         : > "$URMAIL_ENV_FILE"
         chmod 600 "$URMAIL_ENV_FILE"
     fi
-    # Engine selection is explicit and fail-closed.  DB_ENGINE wins; otherwise
-    # any PostgreSQL DSN selects the PG assembly, and the absence of all of
-    # them selects the SQLite assembly.  The two migrations never run for the
-    # other engine.
-    engine="${DB_ENGINE:-}"
-    if [ -z "$engine" ]; then
-        if [ -n "${URMAIL_DATABASE_URL_MIGRATE:-}${URMAIL_DATABASE_URL_PLATFORM:-}${URMAIL_DATABASE_URL:-}" ]; then
-            engine=postgres
-        else
-            engine=sqlite
-        fi
+    if [ "$target" = postgres ] && [ "${URMAIL_AUTO_MIGRATE:-1}" = 1 ]; then
+        echo "[entrypoint] applying pending PostgreSQL schema migrations"
+        urmailctl migrate up
     fi
-    case "$engine" in
-        sqlite)
-            if [ -n "${URMAIL_DATABASE_URL_MIGRATE:-}${URMAIL_DATABASE_URL_PLATFORM:-}${URMAIL_DATABASE_URL:-}" ]; then
-                echo "[entrypoint] engine=sqlite conflicts with PostgreSQL database URLs; refusing to start" >&2
-                exit 1
-            fi
-            init_sqlite
-            ;;
-        postgres)
-            if [ -n "${URMAIL_SQLITE_PATH:-}" ]; then
-                echo "[entrypoint] engine=postgres; ignoring URMAIL_SQLITE_PATH (no SQLite assembly in this container)"
-                unset URMAIL_SQLITE_PATH
-            fi
-            if [ "${URMAIL_AUTO_MIGRATE:-1}" = "1" ] && \
-               { [ -n "${URMAIL_DATABASE_URL_MIGRATE:-}" ] || [ -n "${URMAIL_DATABASE_URL_PLATFORM:-}" ]; }; then
-                echo "[entrypoint] applying pending PG schema migrations (urmailctl migrate up)"
-                urmailctl migrate up
-            else
-                echo "[entrypoint] PG migration skipped (engine=postgres, auto-migrate off or no migrate/platform DSN)"
-            fi
-            ;;
-        *)
-            echo "[entrypoint] unknown DB_ENGINE='$engine' (want sqlite or postgres); refusing to start" >&2
-            exit 1
-            ;;
-    esac
 fi
 
 exec "$@"
