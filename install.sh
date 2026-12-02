@@ -8,7 +8,7 @@
 #                     [--pg-password SECRET] [--proxy URL] [--yes] [--dry-run]
 set -euo pipefail
 
-DATA_ROOT="${URMAIL_DATA_ROOT:-data}"
+DATA_ROOT=""
 DOMAIN=""           # myhostname (FQDN of this machine)
 PRIMARY_DOMAIN=""   # mail domain (defaults to DOMAIN when empty)
 ADMIN_EMAIL=""
@@ -41,22 +41,11 @@ done
 [ -n "$DOMAIN" ] || DOMAIN=${URMAIL_MYHOSTNAME:-}
 [ -n "$PRIMARY_DOMAIN" ] || PRIMARY_DOMAIN=$DOMAIN
 
-# Normalise the data root to an ABSOLUTE path (QA rig finding): a relative
-# URMAIL_DATA_ROOT like "data" turns compose volume sources into
-# "data/certs"-style names, which are invalid Docker volume names and abort
-# the whole project. Everything downstream consumes the absolute path.
-DATA_ROOT=$(realpath -m "$DATA_ROOT")
+# Compose resolves the existing .env. The installer never executes it.
+root_helper="$(dirname "${BASH_SOURCE[0]}")/scripts/install-compose-root.py"
+DATA_ROOT=$(python3 "$root_helper" resolve "$DATA_ROOT") || die "invalid installation data root or engine"
 export URMAIL_DATA_ROOT="$DATA_ROOT"
 [ -n "$DOMAIN" ] || { [ "$DRY_RUN" = 1 ] && DOMAIN="example.test"; } || die "--domain (or URMAIL_MYHOSTNAME) is required"
-
-# This installer only provisions new PostgreSQL deployments. A mounted SQLite
-# deployment must go through its migration workflow and retain its database.
-if [ "${URMAIL_DB_ENGINE:-postgres}" != postgres ] || [ "${DB_ENGINE:-postgres}" != postgres ] || [ -n "${URMAIL_SQLITE_PATH:-}" ]; then
-    die "new installations require PostgreSQL"
-fi
-if [ -e "$DATA_ROOT/db/urmail.sqlite" ] || [ -L "$DATA_ROOT/db/urmail.sqlite" ]; then
-    die "existing SQLite data root requires migration"
-fi
 
 run() { # run <description> <cmd...> — honours --dry-run
     local desc=$1; shift
@@ -113,7 +102,7 @@ if [ "$DRY_RUN" = 1 ]; then
     cat <<PLAN
 [dry-run] plan:
   1. write .env (chmod 600): URMAIL_MYHOSTNAME=$DOMAIN URMAIL_PRIMARY_DOMAIN=$PRIMARY_DOMAIN
-     admin=$ADMIN_EMAIL PG password source: ${PG_PW_SOURCE:-generated}
+     admin=$ADMIN_EMAIL PG superuser password source: ${PG_PW_SOURCE:-generated}
   2. install -d -o 5000 -g 5000 -m 0750 $DATA_ROOT/{db,mail,certs,config,backup,holds}
   3. docker compose build${PROXY:+ with a configured proxy}
   4. docker compose up -d
@@ -140,14 +129,22 @@ else
         PG_PW_SOURCE="generated"
     fi
     case $PG_PW_SOURCE in
-        flag)  log "PG password: taken from --pg-password (stored in .env only)" ;;
-        file)  log "PG password: taken from --pg-password-file (stored in .env only)" ;;
-        tty)   log "PG password: read interactively (stored in .env only)" ;;
-        *)     log "generated PG password (stored in .env only)" ;;
+        flag)  log "PG superuser password: taken from --pg-password (stored in .env only)" ;;
+        file)  log "PG superuser password: taken from --pg-password-file (stored in .env only)" ;;
+        tty)   log "PG superuser password: read interactively (stored in .env only)" ;;
+        *)     log "generated PG superuser password (stored in .env only)" ;;
     esac
+    PG_APP_PASSWORD=$(openssl rand -hex 24)
+    PG_PLATFORM_PASSWORD=$(openssl rand -hex 24)
+    PG_MIGRATE_PASSWORD=$(openssl rand -hex 24)
+    PG_DOVECOT_PASSWORD=$(openssl rand -hex 24)
     sed -i "s|^URMAIL_MYHOSTNAME=.*|URMAIL_MYHOSTNAME=$DOMAIN|" .env
     sed -i "s|^URMAIL_PRIMARY_DOMAIN=.*|URMAIL_PRIMARY_DOMAIN=$PRIMARY_DOMAIN|" .env
-    sed -i "s|^URMAIL_PG_PASSWORD=.*|URMAIL_PG_PASSWORD=$PG_PASSWORD|" .env
+    sed -i "s|^URMAIL_PG_SUPERUSER_PASSWORD=.*|URMAIL_PG_SUPERUSER_PASSWORD=$PG_PASSWORD|" .env
+    sed -i "s|^URMAIL_PG_APP_PASSWORD=.*|URMAIL_PG_APP_PASSWORD=$PG_APP_PASSWORD|" .env
+    sed -i "s|^URMAIL_PG_PLATFORM_PASSWORD=.*|URMAIL_PG_PLATFORM_PASSWORD=$PG_PLATFORM_PASSWORD|" .env
+    sed -i "s|^URMAIL_PG_MIGRATE_PASSWORD=.*|URMAIL_PG_MIGRATE_PASSWORD=$PG_MIGRATE_PASSWORD|" .env
+    sed -i "s|^URMAIL_PG_DOVECOT_PASSWORD=.*|URMAIL_PG_DOVECOT_PASSWORD=$PG_DOVECOT_PASSWORD|" .env
     if [ -n "$PROXY" ]; then
         sed -i "s|^# COMPOSE_BUILD_https_proxy=.*|COMPOSE_BUILD_https_proxy=$PROXY|" .env
         sed -i "s|^# COMPOSE_BUILD_http_proxy=.*|COMPOSE_BUILD_http_proxy=$PROXY|" .env
@@ -156,28 +153,7 @@ else
     log ".env written (chmod 600)"
 fi
 
-# Normalise URMAIL_DATA_ROOT in .env for BOTH fresh and existing files
-# (QA P3-a): an existing relative-path .env must not regress into the
-# invalid named-volume trap on the next manual `docker compose`. Only this
-# one key is rewritten; every other key and comment is preserved. The
-# block is idempotent (an absolute value is left untouched).
-if [ -f .env ] && grep -qE '^URMAIL_DATA_ROOT=' .env; then
-    current=$(grep -E '^URMAIL_DATA_ROOT=' .env | tail -1 | cut -d= -f2-)
-    case $current in
-        /*) log ".env URMAIL_DATA_ROOT already absolute: $current" ;;
-        *)
-            resolved=$(realpath -m "$current")
-            if [ -z "$resolved" ]; then
-                warn "could not normalise .env URMAIL_DATA_ROOT='$current'; fix it manually before compose up"
-            else
-                sed -i "s|^URMAIL_DATA_ROOT=.*|URMAIL_DATA_ROOT=$resolved|" .env
-                warn "normalised .env URMAIL_DATA_ROOT: '$current' -> '$resolved'"
-            fi
-            ;;
-    esac
-elif [ -f .env ]; then
-    warn ".env has no URMAIL_DATA_ROOT key; compose will default to ./data"
-fi
+python3 "$root_helper" persist "$DATA_ROOT" || die "cannot persist the selected Compose data root"
 [ -n "$ADMIN_EMAIL" ] || { warn "--admin-email not given; create the first administrator later with: urmailctl setup --email <admin>"; }
 
 # Mounted service configs must be world-readable: the official Prometheus and

@@ -7,18 +7,28 @@ cd "$ROOT_DIR"
 DATA_ROOT="$(mktemp -d /tmp/urmail-compose-smoke.XXXXXX)"
 PROJECT_NAME="urmail-smoke-$$"
 IMAGE_TAG="ci-smoke-$$"
+PG_SUPERUSER_PASSWORD="$(openssl rand -hex 24)"
+PG_APP_PASSWORD="$(openssl rand -hex 24)"
+PG_PLATFORM_PASSWORD="$(openssl rand -hex 24)"
+PG_MIGRATE_PASSWORD="$(openssl rand -hex 24)"
+PG_DOVECOT_PASSWORD="$(openssl rand -hex 24)"
+export URMAIL_PG_SUPERUSER_PASSWORD="$PG_SUPERUSER_PASSWORD"
+export URMAIL_PG_APP_PASSWORD="$PG_APP_PASSWORD"
+export URMAIL_PG_PLATFORM_PASSWORD="$PG_PLATFORM_PASSWORD"
+export URMAIL_PG_MIGRATE_PASSWORD="$PG_MIGRATE_PASSWORD"
+export URMAIL_PG_DOVECOT_PASSWORD="$PG_DOVECOT_PASSWORD"
 
 cleanup() {
     local rc=$?
     set +e
     if [ "$rc" -ne 0 ]; then
         echo "=== Compose smoke failed (rc=$rc); dumping container status & logs ===" >&2
-        URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_PASSWORD="urmail-ci-smoke-pg-pw" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
+        URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_SUPERUSER_PASSWORD="$PG_SUPERUSER_PASSWORD" URMAIL_PG_APP_PASSWORD="$PG_APP_PASSWORD" URMAIL_PG_PLATFORM_PASSWORD="$PG_PLATFORM_PASSWORD" URMAIL_PG_MIGRATE_PASSWORD="$PG_MIGRATE_PASSWORD" URMAIL_PG_DOVECOT_PASSWORD="$PG_DOVECOT_PASSWORD" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
             docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml ps -a >&2 || true
-        URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_PASSWORD="urmail-ci-smoke-pg-pw" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
+        URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_SUPERUSER_PASSWORD="$PG_SUPERUSER_PASSWORD" URMAIL_PG_APP_PASSWORD="$PG_APP_PASSWORD" URMAIL_PG_PLATFORM_PASSWORD="$PG_PLATFORM_PASSWORD" URMAIL_PG_MIGRATE_PASSWORD="$PG_MIGRATE_PASSWORD" URMAIL_PG_DOVECOT_PASSWORD="$PG_DOVECOT_PASSWORD" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
             docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml logs --tail=60 >&2 || true
     fi
-    URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_PASSWORD="urmail-ci-smoke-pg-pw" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
+    URMAIL_DATA_ROOT="$DATA_ROOT" URMAIL_PG_SUPERUSER_PASSWORD="$PG_SUPERUSER_PASSWORD" URMAIL_PG_APP_PASSWORD="$PG_APP_PASSWORD" URMAIL_PG_PLATFORM_PASSWORD="$PG_PLATFORM_PASSWORD" URMAIL_PG_MIGRATE_PASSWORD="$PG_MIGRATE_PASSWORD" URMAIL_PG_DOVECOT_PASSWORD="$PG_DOVECOT_PASSWORD" URMAIL_IMAGE_VERSION="$IMAGE_TAG" \
         docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml down -v --remove-orphans >/dev/null 2>&1 || true
     docker run --rm --user 0:0 -v "$DATA_ROOT:/data" "urmail-local:${IMAGE_TAG}" rm -rf /data/* >/dev/null 2>&1 || true
     rm -rf "$DATA_ROOT" >/dev/null 2>&1 || true
@@ -57,7 +67,6 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
     -out "$DATA_ROOT/config/tls/cert.pem" >/dev/null 2>&1
 
 export URMAIL_DATA_ROOT="$DATA_ROOT"
-export URMAIL_PG_PASSWORD="urmail-ci-smoke-pg-pw"
 export URMAIL_IMAGE_VERSION="$IMAGE_TAG"
 export URMAIL_PRIMARY_DOMAIN="local.test"
 export URMAIL_MYHOSTNAME="mail.local.test"
