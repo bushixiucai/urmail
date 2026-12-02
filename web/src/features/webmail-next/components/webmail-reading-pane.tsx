@@ -19,7 +19,10 @@ import {
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
 import { ReadingSkeleton, SkeletonBlock } from "./webmail-skeleton";
-import { WebmailSecurityBadge } from "./webmail-security-badge";
+import {
+  isHighPhishingRisk,
+  MailboxSecurityDetails,
+} from "@/features/webmail/mailbox-security-details";
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { WebmailAICueStrip } from "./ai/webmail-ai-cue-strip";
 import { WebmailStructuredSummary } from "./ai/webmail-structured-summary";
@@ -735,10 +738,16 @@ export function WebmailReadingPane({
   const activeRiskLevel = activePhishing?.risk_level ?? message.risk_level;
   const activeIndicators = activePhishing?.indicators ?? message.indicators;
   const activeReasons = activePhishing?.reasons;
-  const isHighRisk =
-    activeRiskScore !== undefined
-      ? activeRiskScore >= 0.6
-      : activeRiskLevel === "high" || activeRiskLevel === "critical";
+  const isHighRisk = isHighPhishingRisk(activeRiskScore, activeRiskLevel);
+  const securityDetails = (
+    <MailboxSecurityDetails
+      key={`${folderEnc}:${message.uid_validity}:${message.uid}`}
+      authentication={message.authentication}
+      score={activeRiskScore}
+      riskLevel={activeRiskLevel}
+      indicators={activeIndicators}
+    />
+  );
 
   const messageTextLength =
     (message.text?.length ?? 0) ||
@@ -796,6 +805,7 @@ export function WebmailReadingPane({
       )}
       {shouldShowCueStrip && (
         <WebmailAICueStrip
+          longMessage={isLongMail}
           onTriggerSummary={() => handleGenerateSummary()}
           isLoading={isGeneratingSummary}
         />
@@ -949,7 +959,12 @@ export function WebmailReadingPane({
           expandedUid={message.uid}
           expandedDetail={message}
           isDetailLoading={isLoading}
-          bodySlot={bodySlot}
+          bodySlot={
+            <>
+              {securityDetails}
+              {bodySlot}
+            </>
+          }
           onExpand={(uid, folderEnc) => onExpandThreadUid?.(uid, folderEnc)}
           onReply={(msg) => onReply?.(msg)}
           onReplyAll={(msg) => onReplyAll?.(msg)}
@@ -1057,23 +1072,19 @@ export function WebmailReadingPane({
             {message.subject || "(No subject)"}
           </h1>
           <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-start gap-3">
               <div className="w-9 h-9 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
                 {avatarInitial(senderName, senderEmail)}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-[var(--vellum-ink)]">
                     {senderName}
                   </span>
-                  <span className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <span className="break-all text-xs text-[var(--vellum-ink-secondary)]">
                     &lt;{senderEmail}&gt;
                   </span>
-                  <WebmailSecurityBadge
-                    authentication={message.authentication}
-                    riskLevel={activeRiskLevel}
-                    indicators={activeIndicators}
-                  />
+                  {securityDetails}
                   {/* On-demand phishing/safety check entry: the button is
                       always visible on every message (verified or already
                       analysed too) as a user-triggered action; only the

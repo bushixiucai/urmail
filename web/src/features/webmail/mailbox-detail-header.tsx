@@ -1,13 +1,7 @@
-import { formatH23DateTime } from "@/lib/format-h23";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ChevronDown,
-  ChevronUp,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { MailboxSecurityDetails } from "./mailbox-security-details";
 import { MessageDetail } from "./mailbox-api";
 
 interface MailboxDetailHeaderProps {
@@ -40,16 +34,6 @@ export function MailboxDetailHeader({
 }: MailboxDetailHeaderProps) {
   const { t } = useTranslation();
   const recipientsId = useId();
-  const authentication = message.authentication;
-  const authenticatedSource = authentication?.source === "urmail-receive-dkim";
-  const status = authenticatedSource ? authentication.status : "unknown";
-  const reason = authenticatedSource
-    ? authentication.reason
-    : authentication?.reason?.startsWith("receive_proof_")
-      ? authentication.reason
-      : "receive_proof_missing";
-  const AuthIcon =
-    status === "pass" ? ShieldCheck : status === "fail" ? ShieldAlert : Shield;
   const [recipientsExpanded, setRecipientsExpanded] = useState(false);
 
   const fromObj = message.from?.[0];
@@ -96,66 +80,13 @@ export function MailboxDetailHeader({
                   &lt;{fromEmail}&gt;
                 </span>
               )}
-              <details className="w-full text-xs">
-                <summary
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${status === "pass" ? "text-emerald-700 dark:text-emerald-400 bg-emerald-500/10" : status === "fail" ? "text-destructive bg-destructive/10" : "text-muted-foreground bg-muted"}`}
-                >
-                  <AuthIcon className="h-3.5 w-3.5" aria-hidden />
-                  {t(`page.webmail.auth_dkim_${status}`)}
-                  <span className="sr-only">
-                    {" "}
-                    · {t("page.webmail.auth_details")}
-                  </span>
-                </summary>
-                <dl className="mt-2 space-y-1 break-words rounded border p-2 text-muted-foreground">
-                  <div>
-                    <dt className="inline font-medium">
-                      {t("page.webmail.auth_source")}:{" "}
-                    </dt>
-                    <dd className="inline">
-                      {authenticatedSource
-                        ? t("page.webmail.auth_receiver_source")
-                        : t("page.webmail.auth_dkim_unknown")}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="sr-only">
-                      {t("page.webmail.auth_details")}
-                    </dt>
-                    <dd>
-                      {t(`page.webmail.auth_reason_${reason}`, {
-                        defaultValue: t(
-                          "page.webmail.auth_reason_receive_proof_invalid",
-                        ),
-                      })}
-                    </dd>
-                  </div>
-                  {authenticatedSource && authentication.domain && (
-                    <div>
-                      <dt className="inline font-medium">
-                        {t("page.webmail.auth_domain")}:{" "}
-                      </dt>
-                      <dd className="inline">{authentication.domain}</dd>
-                    </div>
-                  )}
-                  {authenticatedSource && authentication.checked_at && (
-                    <div>
-                      <dt className="inline font-medium">
-                        {t("page.webmail.auth_checked_at")}:{" "}
-                      </dt>
-                      <dd className="inline">
-                        <time dateTime={authentication.checked_at}>
-                          {formatH23DateTime(authentication.checked_at)}
-                        </time>
-                      </dd>
-                    </div>
-                  )}
-                  <div>
-                    <dt className="sr-only">SPF</dt>
-                    <dd>{t("page.webmail.auth_spf_unknown")}</dd>
-                  </div>
-                </dl>
-              </details>
+              <MailboxSecurityDetails
+                key={`${message.uid_validity}:${message.uid}:${message.folder_enc ?? ""}`}
+                authentication={message.authentication}
+                score={message.phishing?.score}
+                riskLevel={message.phishing?.risk_level ?? message.risk_level}
+                indicators={message.phishing?.indicators ?? message.indicators}
+              />
             </div>
 
             {/* Recipients preview / toggle */}

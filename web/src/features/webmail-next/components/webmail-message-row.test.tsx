@@ -116,7 +116,7 @@ describe("#119 unverified hint", () => {
   };
   const noop = () => {};
 
-  it("renders the unverified hint without a thread pill", () => {
+  it("renders an ungrouped message without a row warning or a thread pill", () => {
     render(
       <WebmailMessageRow
         item={{ ...baseItem, threadVerification: "unverified" } as never}
@@ -129,7 +129,8 @@ describe("#119 unverified hint", () => {
         onToggleThread={noop}
       />,
     );
-    expect(screen.getByTestId("thread-unverified-900")).toBeTruthy();
+    expect(screen.queryByTestId("thread-unverified-900")).toBeNull();
+    expect(screen.getByText(baseItem.subject)).toBeTruthy();
     expect(screen.queryByTestId(/^thread-toggle-/)).toBeNull();
   });
 

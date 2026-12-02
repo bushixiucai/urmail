@@ -50,6 +50,40 @@ const mockMessages: MessageSummary[] = [
 ];
 
 describe("WebmailMessageList", () => {
+  it("explains the single-message fallback once and clears it for a fully grouped list", () => {
+    const props = {
+      folderName: "Inbox",
+      activeUid: null,
+      onSelectMessage: vi.fn(),
+      density: "compact" as const,
+      sort: "date" as const,
+      order: "desc" as const,
+      onSortChange: vi.fn(),
+    };
+    const degraded = mockMessages.map((m) => ({
+      ...m,
+      thread_id: undefined,
+      thread_count: undefined,
+      thread_verification: "unverified" as const,
+    }));
+    const { rerender } = render(
+      <WebmailMessageList {...props} messages={degraded} />,
+    );
+    expect(
+      screen.getAllByText("webmail_next.thread_single_message_notice"),
+    ).toHaveLength(1);
+    expect(
+      screen.queryAllByTestId(/^thread-unverified-|^thread-toggle-/),
+    ).toHaveLength(0);
+    for (const message of degraded)
+      expect(screen.getByTestId(`mail-row-${message.uid}`)).toBeTruthy();
+    rerender(<WebmailMessageList {...props} messages={mockMessages} />);
+    expect(
+      screen.queryByText("webmail_next.thread_single_message_notice"),
+    ).toBeNull();
+    expect(screen.getByTestId("thread-toggle-1")).toBeTruthy();
+  });
+
   it("renders messages and thread count pills", () => {
     const onSelect = vi.fn();
     render(

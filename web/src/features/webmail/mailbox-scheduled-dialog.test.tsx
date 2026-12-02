@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -50,6 +51,36 @@ function item(status: string, id = 1): api.ScheduledSendItem {
 }
 
 describe("scheduled mail results", () => {
+  it.each(["receipts", "scheduled"] as const)(
+    "shows no false empty state and retries when the %s list fails",
+    async (source) => {
+      vi.mocked(api.listScheduledSends).mockResolvedValue({ items: [] });
+      let rejectRequest!: (reason: Error) => void;
+      const pending = new Promise<never>((_, reject) => {
+        rejectRequest = reject;
+      });
+      const failedCall =
+        source === "receipts" ? api.listSendReceipts : api.listScheduledSends;
+      vi.mocked(failedCall).mockReturnValueOnce(pending);
+      render(<MailboxScheduledDialog open onOpenChange={vi.fn()} />);
+      expect(screen.getByRole("status").textContent).toBe("state.loading");
+      expect(screen.queryByText("page.webmail.receipts_empty")).toBeNull();
+      expect(screen.queryByText("page.webmail.scheduled_empty")).toBeNull();
+      await act(async () => rejectRequest(new Error("list unavailable")));
+      expect(await screen.findByRole("alert")).toBeTruthy();
+      expect(screen.queryByText("page.webmail.receipts_empty")).toBeNull();
+      expect(screen.queryByText("page.webmail.scheduled_empty")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "action.retry" }));
+      expect(
+        await screen.findByText("page.webmail.receipts_empty"),
+      ).toBeTruthy();
+      expect(screen.getByText("page.webmail.scheduled_empty")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(api.listSendReceipts).toHaveBeenCalledTimes(2);
+      expect(api.listScheduledSends).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("shows all terminal results and only offers cancellation before submitting", async () => {
     vi.mocked(api.listScheduledSends).mockResolvedValue({
       items: [

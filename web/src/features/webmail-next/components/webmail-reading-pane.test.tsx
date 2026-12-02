@@ -26,7 +26,8 @@ const mockMessage: MessageDetail = {
   authentication: {
     status: "pass",
     domain: "company.com",
-    reason: "SPF: PASS, DKIM: PASS, TLS 1.3",
+    source: "urmail-receive-dkim",
+    reason: "dkim_verified",
   },
   attachments: [
     {
@@ -55,7 +56,7 @@ describe("WebmailReadingPane", () => {
     expect(onLoadRemoteImages).toHaveBeenCalledWith(101);
   });
 
-  it("renders SPF/DKIM authentication badge and details popover", () => {
+  it("renders a trusted receive-time DKIM result and its details", () => {
     render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
 
     const badgeBtn = screen.getByTestId("security-badge-button");
@@ -63,7 +64,84 @@ describe("WebmailReadingPane", () => {
 
     fireEvent.click(badgeBtn);
     expect(screen.getByTestId("security-details-popover")).toBeTruthy();
-    expect(screen.getByText("company.com")).toBeTruthy();
+    expect(screen.getByText(/company\.com$/, { selector: "div" })).toBeTruthy();
+  });
+
+  it("opens neutral details without treating a low phishing score or sender header as authentication", () => {
+    const { rerender } = render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          authentication: {
+            status: "pass",
+            source: "sender-header",
+            reason: "dkim_verified",
+          },
+          risk_level: "low",
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    const details = screen.getByRole("button", {
+      name: "page.webmail.auth_details",
+    });
+    expect(details.className).not.toMatch(/destructive|emerald/);
+    expect(
+      screen.queryByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeNull();
+    fireEvent.click(details);
+    expect(
+      screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeTruthy();
+    expect(screen.queryByText("page.webmail.auth_dkim_pass")).toBeNull();
+    rerender(
+      <WebmailReadingPane
+        message={{ ...mockMessage, uid: 200, authentication: undefined }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "page.webmail.auth_details" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("shows receiver verification failures and invalid evidence in the reading pane", () => {
+    const { rerender } = render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          authentication: {
+            source: "urmail-receive-dkim",
+            status: "fail",
+            reason: "dkim_verification_failed",
+          },
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "page.webmail.auth_dkim_fail" })
+        .className,
+    ).toContain("text-destructive");
+    rerender(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          authentication: {
+            status: "unknown",
+            reason: "receive_proof_content_changed",
+          },
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "page.webmail.auth_reason_receive_proof_content_changed",
+      }).className,
+    ).toContain("text-destructive");
   });
 
   it("renders a localised attachments heading and a spec-sized plain-text body", () => {
@@ -392,6 +470,19 @@ describe("SanitizedHtmlFrame auto height", () => {
     );
     expect(screen.getByTestId("ai-cue-strip")).toBeTruthy();
     expect(screen.getByTestId("btn-trigger-summary")).toBeTruthy();
+    expect(screen.getByText("webmail_next.ai_cue_long_mail")).toBeTruthy();
+    rerender(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          text: "Hello",
+          security_notes: ["foreign_language"],
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(screen.getByText("webmail_next.ai_cue_foreign_mail")).toBeTruthy();
+    expect(screen.queryByText("webmail_next.ai_cue_long_mail")).toBeNull();
   });
 
   it("triggers AI summary from cue strip and displays structured summary card", async () => {
@@ -815,6 +906,34 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     folder: "Sent",
     folder_enc: "b64.U2VudA",
   };
+
+  it("offers receiver details for the expanded thread message alone", () => {
+    render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          uid: 148,
+          authentication: {
+            status: "unknown",
+            reason: "receive_proof_missing",
+          },
+        }}
+        folderEnc="b64.U2VudA"
+        threadMembers={[INBOX_148, SENT_148]}
+        threadExpandedKey="b64.U2VudA:148"
+      />,
+    );
+    const details = screen.getByRole("button", {
+      name: "page.webmail.auth_details",
+    });
+    expect(
+      screen.queryByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeNull();
+    fireEvent.click(details);
+    expect(
+      screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeTruthy();
+  });
 
   it("propagates folderEnc from the stack callbacks to the pane props", () => {
     const onExpand = vi.fn();

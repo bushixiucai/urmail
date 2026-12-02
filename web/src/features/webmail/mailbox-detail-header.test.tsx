@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MailboxDetailHeader } from "./mailbox-detail-header";
 import type { MessageDetail } from "./mailbox-api";
 
@@ -23,13 +23,40 @@ const message: MessageDetail = {
 };
 
 describe("receive authentication display", () => {
-  it("shows unknown for historical mail without receiving evidence", () => {
+  it("keeps historical mail quiet and explains missing receiver evidence on request", () => {
     render(<MailboxDetailHeader message={message} dateText="2026-10-30" />);
+    const details = screen.getByRole("button", {
+      name: "page.webmail.auth_details",
+    });
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("page.webmail.auth_dkim_unknown")).toBeNull();
     expect(
-      screen.getAllByText("page.webmail.auth_dkim_unknown").length,
-    ).toBeGreaterThan(0);
-    expect(screen.queryByText("page.webmail.auth_dkim_pass")).toBeNull();
+      screen.queryByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeNull();
+    fireEvent.click(details);
+    expect(
+      screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeTruthy();
     expect(screen.getByText("page.webmail.auth_spf_unknown")).toBeTruthy();
+  });
+  it("keeps a high risk finding visible without a receiver record", () => {
+    render(
+      <MailboxDetailHeader
+        message={{
+          ...message,
+          phishing: { score: 0.9, reasons: [], analyzed_at: "2026-10-30" },
+        }}
+        dateText="date"
+      />,
+    );
+    const alert = screen.getByRole("button", {
+      name: "page.webmail.security_high_risk",
+    });
+    expect(alert.className).toContain("text-destructive");
+    fireEvent.click(alert);
+    expect(
+      screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeTruthy();
   });
   it("does not accept an unsupported authentication source", () => {
     render(
@@ -45,6 +72,12 @@ describe("receive authentication display", () => {
         dateText="date"
       />,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.auth_details" }),
+    );
+    expect(
+      screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
+    ).toBeTruthy();
     expect(screen.queryByText("page.webmail.auth_dkim_pass")).toBeNull();
     expect(
       screen.queryByText("page.webmail.auth_reason_dkim_verified"),
@@ -67,6 +100,9 @@ describe("receive authentication display", () => {
         }}
         dateText="date"
       />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "page.webmail.auth_dkim_pass" }),
     );
     expect(screen.getByText("2026-10-30 08:00:00")).toBeTruthy();
     expect(screen.queryByText(/AM|PM/)).toBeNull();
@@ -94,7 +130,14 @@ describe("receive authentication display", () => {
         />,
       );
       expect(screen.getByText(`page.webmail.auth_dkim_${status}`)).toBeTruthy();
-      expect(screen.getByText("example.test")).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: `page.webmail.auth_dkim_${status}`,
+        }),
+      );
+      expect(
+        screen.getByText(/example\.test$/, { selector: "div" }),
+      ).toBeTruthy();
       expect(
         screen.getByText("page.webmail.auth_receiver_source"),
       ).toBeTruthy();

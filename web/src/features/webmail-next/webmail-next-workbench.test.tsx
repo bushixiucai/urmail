@@ -665,6 +665,21 @@ describe("WebmailNextWorkbench Layout", () => {
   });
 
   it("loads scheduled mail from listScheduledSends", async () => {
+    vi.mocked(mailboxApi.listScheduledSends).mockResolvedValueOnce({
+      items: [
+        {
+          id: 1,
+          draft_folder: "Drafts",
+          draft_uid: 9,
+          draft_uidvalidity: 1,
+          send_at: "2026-11-07T10:00:00Z",
+          status: "pending",
+          attempts: 0,
+          created_at: "2026-11-06T00:00:00Z",
+          updated_at: "2026-11-06T00:00:00Z",
+        },
+      ],
+    });
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -681,7 +696,39 @@ describe("WebmailNextWorkbench Layout", () => {
       .mocked(mailboxApi.listMessages)
       .mock.calls.map((call) => call[0]);
     expect(folders).not.toContain("Scheduled");
-    expect(screen.getByTestId("webmail-scheduled-list")).toBeTruthy();
+    expect(await screen.findByText("2026-11-07T10:00:00Z")).toBeTruthy();
+    expect(screen.queryByText("webmail_next.scheduled_empty")).toBeNull();
+  });
+
+  it("distinguishes scheduled loading, failure and successful empty retry", async () => {
+    let rejectRequest!: (reason: Error) => void;
+    vi.mocked(mailboxApi.listScheduledSends).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRequest = reject;
+        }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Message 1");
+    fireEvent.click(screen.getByTestId("nav-folder-scheduled"));
+    expect(await screen.findByText("state.loading")).toBeTruthy();
+    expect(screen.queryByText("webmail_next.scheduled_empty")).toBeNull();
+    await act(async () => rejectRequest(new Error("unavailable")));
+    expect(
+      await screen.findByText("page.webmail.scheduled_list_failed"),
+    ).toBeTruthy();
+    expect(screen.queryByText("webmail_next.scheduled_empty")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "action.retry" }));
+    expect(
+      await screen.findByText("webmail_next.scheduled_empty"),
+    ).toBeTruthy();
+    expect(screen.queryByText("page.webmail.scheduled_list_failed")).toBeNull();
   });
 
   it("searches on enter, shows the search state immediately, and opens the source folder", async () => {
