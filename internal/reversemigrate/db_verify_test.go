@@ -547,7 +547,7 @@ func TestPG16ReverseMigrationGuardProbeLookupErrorsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := restoreAndVerifyPGTriggers(t.Context(), tx, saved); err == nil ||
-		!strings.Contains(err.Error(), "mailbox_password_version_guard returned SQLSTATE 42P01") ||
+		!strings.Contains(err.Error(), "load mailbox_password_version_guard probe row: PostgreSQL lookup failed (SQLSTATE 42703)") ||
 		!strings.Contains(err.Error(), "load alias_sender_logins_guard probe row: PostgreSQL lookup failed (SQLSTATE 42703)") ||
 		strings.Contains(err.Error(), "column \"id\" does not exist") {
 		t.Fatalf("expected every guard lookup error to reject reconciliation, got %v", err)
