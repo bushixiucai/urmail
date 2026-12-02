@@ -42,6 +42,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     make build-go VERSION="$VERSION" DIST=/out/bin
 
+# ------------------------------------------------------------- pg16 client tools
+FROM postgres:16-bookworm AS pg16
+RUN mkdir -p /out/pg16/bin /out/pg16/lib \
+    && cp -a /usr/lib/postgresql/16/bin/pg_dump /usr/lib/postgresql/16/bin/pg_restore /out/pg16/bin/ \
+    && cp -a /usr/lib/*-linux-gnu/libpq.so.5* /out/pg16/lib/
+
 # ------------------------------------------------------------- runtime
 FROM debian:bookworm-slim AS runtime
 ARG https_proxy=""
@@ -49,10 +55,17 @@ ARG http_proxy=""
 RUN apt-get update \
     && env https_proxy=$https_proxy http_proxy=$http_proxy \
        apt-get install -y --no-install-recommends \
-         ca-certificates curl bash openssl sqlite3 \
+         ca-certificates curl bash openssl sqlite3 libpq5 \
          postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve \
          dovecot-managesieved dovecot-sqlite dovecot-pgsql \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=pg16 /out/pg16/bin/ /usr/bin/
+COPY --from=pg16 /out/pg16/lib/ /usr/local/lib/
+RUN echo "/usr/local/lib" > /etc/ld.so.conf.d/urmail-pg16.conf \
+    && ldconfig \
+    && /usr/bin/pg_dump --version | grep -q ' 16\.' \
+    && /usr/bin/pg_restore --version | grep -q ' 16\.'
 
 # Reserved uid/gid for the Maildir owner mapping (plan §5 待拍板项): keep a
 # stable vmail identity so /srv/urmail/data/mail ownership survives upgrades.
@@ -61,10 +74,12 @@ RUN apt-get update \
 # runtime stage must carry that account name on the same reserved uid. The
 # dovecot configs keep addressing the mail owner as "vmail", hence a non-unique
 # uid alias instead of a rename. Do not relax the peer policy instead.
-RUN groupadd -g 5000 vmail && useradd -u 5000 -g 5000 -M -N -s /usr/sbin/nologin vmail \
+RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
+    && useradd -u 5000 -g 5000 -M -N -s /usr/sbin/nologin vmail \
     && useradd -o -u 5000 -g 5000 -M -N -s /usr/sbin/nologin mailinabox \
     && test "$(id -u mailinabox)" = "5000" && getent passwd mailinabox >/dev/null \
-    && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /var/lib/urmail /var/lib/urmail-agent /run/urmail \
+    && test "$(getent group mailinabox | cut -d: -f3)" = "5000" \
+    && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /srv/urmail/data/sieve /var/lib/urmail /var/lib/urmail-agent /run/urmail \
     && mkdir -p /run/urmail-policy && chown 5000:5000 /run/urmail-policy /run/urmail /var/lib/urmail \
     && install -d -o 0 -g 0 -m 0700 /etc/urmail \
     && install -o 0 -g 0 -m 0600 /dev/null /etc/urmail/agent.env
