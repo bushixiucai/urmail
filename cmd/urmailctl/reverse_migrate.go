@@ -47,7 +47,7 @@ func runCutoverReverseMigrate(ctx context.Context, args []string, out io.Writer)
 	managedDNSChanged := flags.Bool("managed-dns-changed", false, "assert managed DNS zones changed and must be verified")
 
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
-		return fmt.Errorf("usage: urmailctl cutover reverse-migrate [--dry-run] --hold-file PATH --listeners-stopped --writers-stopped --sqlite-wal-clean --pg-writers-zero")
+		return fmt.Errorf("usage: urmailctl cutover reverse-migrate [--dry-run] --sqlite PATH --target-pg-env ENV_VAR --hold-file PATH --listeners-stopped --writers-stopped --sqlite-wal-clean --pg-writers-zero")
 	}
 
 	cfg := reversemigrate.Config{

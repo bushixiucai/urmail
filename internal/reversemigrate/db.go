@@ -72,7 +72,10 @@ func DecodeSQLiteValue(cm datamigrate.ColumnMap, v any) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("boolean: expected int64, got %T", v)
 			}
-			return n != 0, nil
+			if n != 0 && n != 1 {
+				return nil, fmt.Errorf("boolean: expected a 0 or 1 SQLite value")
+			}
+			return n == 1, nil
 		}
 		return v, nil
 	default:
@@ -243,7 +246,12 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		return rep, fmt.Errorf("postgres pool handle is nil")
 	}
 
-	tx, err := pg.BeginTx(ctx, pgx.TxOptions{})
+	source, err := sqliteDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return rep, err
+	}
+	defer func() { _ = source.Rollback() }()
+	tx, err := pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return rep, fmt.Errorf("begin pg reverse tx: %w", err)
 	}
@@ -262,25 +270,56 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 	tableAlwaysIdentity := make(map[string]bool, len(tables))
 	tableDeletes := make(map[string][]string, len(tables))
 
+	sourceTables, err := inspectSourceTables(ctx, source)
+	if err != nil {
+		return rep, err
+	}
+	targetTables, err := inspectPGTables(ctx, tx)
+	if err != nil {
+		return rep, err
+	}
+	for _, info := range targetTables {
+		if info.populated && len(tm[info.name]) == 0 {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated PostgreSQL table has no mapping", info.name))
+		}
+	}
+	for _, info := range sourceTables {
+		if info.populated && len(tm[info.name]) == 0 {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated SQLite table has no mapping", info.name))
+		}
+	}
 	for _, tbl := range tables {
+		info, exists := sourceTables[tbl]
 		pkCols, cols, hasAlwaysIdentity, pgSet, err := readPGTableMetaAndPKs(ctx, tx, tbl)
 		if err != nil {
 			return rep, err
 		}
-		if len(pkCols) == 0 || len(cols) == 0 {
+		if !exists {
+			if targetTables[tbl].populated {
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated PostgreSQL table lacks a SQLite source", tbl))
+			}
 			continue
 		}
+		if len(pkCols) == 0 || len(cols) == 0 {
+			if info.populated || targetTables[tbl].populated {
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated data lacks a target table with a primary key", tbl))
+			}
+			continue
+		}
+		if info.populated || targetTables[tbl].populated {
+			if err := validateColumnCoverage(ctx, source, tbl, cols, tm[tbl]); err != nil {
+				rep.Blockers = append(rep.Blockers, err.Error())
+				continue
+			}
+		}
 		pkCol := pkCols[0]
-		sqliteSet, err := readSQLitePKSet(ctx, sqliteDB, tbl, pkCol)
+		sqliteSet, err := readSQLitePKSet(ctx, source, tbl, pkCol, tm[tbl][pkCol])
 		if err != nil {
 			return rep, err
 		}
 		if len(pkCols) > 1 {
 			if len(pgSet) != 0 || len(sqliteSet) != 0 {
-				if !dryRun {
-					return rep, fmt.Errorf("table %s: populated composite primary key requires a full-key migration", tbl)
-				}
-				rep.Actions = append(rep.Actions, fmt.Sprintf("table %s: populated composite primary key requires a full-key migration before apply", tbl))
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: populated composite primary key requires a full-key migration before apply", tbl))
 			}
 			continue
 		}
@@ -298,16 +337,18 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		}
 		if len(delKeys) > 0 {
 			if baseSet == nil {
-				if !dryRun {
-					return rep, fmt.Errorf("table %s: refusing to delete PostgreSQL-only rows without a pre-cutover primary-key baseline", tbl)
-				}
-				rep.Actions = append(rep.Actions, fmt.Sprintf("table %s: proposed deletions require a pre-cutover primary-key baseline before apply", tbl))
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf("table %s: refusing to delete PostgreSQL-only rows without a pre-cutover primary-key baseline before apply", tbl))
 			}
 			tableDeletes[tbl] = delKeys
 			rep.Actions = append(rep.Actions, fmt.Sprintf("delete %d hard-deleted row(s) from PG table %s", len(delKeys), tbl))
 		}
 	}
 
+	if len(tablePKs) == 0 {
+		rep.Blockers = append(rep.Blockers, "no mapped tables with a supported PostgreSQL primary key")
+	}
+	sort.Strings(rep.Blockers)
+	rep.Actions = append(rep.Actions, rep.Blockers...)
 	if dryRun {
 		rep.TablesProcessed = len(tablePKs)
 		for _, del := range tableDeletes {
@@ -316,8 +357,8 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		return rep, nil
 	}
 
-	if len(tablePKs) == 0 {
-		return rep, fmt.Errorf("no mapped tables with a supported PostgreSQL primary key")
+	if len(rep.Blockers) != 0 {
+		return rep, fmt.Errorf("incomplete database migration: %s", strings.Join(rep.Blockers, "; "))
 	}
 
 	// Suspend non-internal PG triggers inside this transaction so bulk reverse copy
@@ -351,18 +392,18 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 			continue
 		}
 		cols := tableCols[tbl]
-		upserted, err := upsertTableFromSQLite(ctx, sqliteDB, tx, tbl, pkCol, cols, tableAlwaysIdentity[tbl], tm[tbl])
+		upserted, err := upsertTableFromSQLite(ctx, source, tx, tbl, pkCol, cols, tableAlwaysIdentity[tbl], tm[tbl])
 		if err != nil {
 			return rep, fmt.Errorf("upsert %s: %w", tbl, err)
 		}
 		rep.RowsUpserted += upserted
 		rep.TablesProcessed++
 
-		var seqName sql.NullString
-		if err := tx.QueryRow(ctx, `SELECT pg_get_serial_sequence($1, $2)`, tbl, pkCol).Scan(&seqName); err == nil && seqName.Valid && seqName.String != "" {
-			if _, err := tx.Exec(ctx, fmt.Sprintf(`SELECT setval($1, COALESCE((SELECT MAX("%s") FROM "%s"), 1), true)`, pkCol, tbl), seqName.String); err != nil {
-				return rep, fmt.Errorf("reset sequence %s: %w", seqName.String, err)
-			}
+		advanced, err := advancePGSequence(ctx, tx, tbl, pkCol)
+		if err != nil {
+			return rep, fmt.Errorf("sequence for %s: %w", tbl, err)
+		}
+		if advanced {
 			rep.SequencesReset++
 		}
 	}
@@ -373,7 +414,7 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 
 	// 3. Check scheduled send state monotonicity before commit.
 	if _, ok := tablePKs["mailbox_scheduled_sends"]; ok {
-		sqliteStates, err := readScheduledStatesSQLite(ctx, sqliteDB)
+		sqliteStates, err := readScheduledStatesSQLite(ctx, source)
 		if err != nil {
 			return rep, err
 		}
@@ -386,10 +427,23 @@ func MigrateDBSQLiteToPG(ctx context.Context, sqliteDB *sql.DB, pg *pgxpool.Pool
 		}
 	}
 
+	for _, tbl := range tables {
+		if tablePKs[tbl] == "" {
+			continue
+		}
+		verified, err := verifyCopiedTable(ctx, source, tx, tbl, tablePKs[tbl], tableCols[tbl], tm[tbl])
+		if err != nil {
+			return rep, err
+		}
+		rep.RowsVerified += verified
+	}
+	if rep.TablesProcessed == 0 || rep.RowsVerified != rep.RowsUpserted {
+		return rep, fmt.Errorf("database readback did not cover all copied rows")
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return rep, fmt.Errorf("commit pg reverse tx: %w", err)
 	}
-	rep.ZeroDiff = true
+	rep.ZeroDiff = len(rep.Blockers) == 0 && rep.TablesProcessed > 0 && rep.RowsVerified == rep.RowsUpserted
 	return rep, nil
 }
 
@@ -479,8 +533,13 @@ func readPGTableMetaAndPKs(ctx context.Context, tx pgx.Tx, tbl string) ([]string
 	return pkCols, cols, hasAlwaysIdentity, pkSet, pkRows.Err()
 }
 
-func readSQLitePKSet(ctx context.Context, db *sql.DB, tbl, pkCol string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT CAST("%s" AS TEXT) FROM "%s"`, pkCol, tbl)) // #nosec G202,G701 -- validated type-map identifiers
+func readSQLitePKSet(ctx context.Context, db *sql.Tx, tbl, pkCol string, mapping datamigrate.ColumnMap) (map[string]bool, error) {
+	col := pgx.Identifier{pkCol}.Sanitize()
+	key := "CAST(" + col + " AS TEXT)"
+	if mapping.PGType == "boolean" {
+		key = "CASE " + col + " WHEN 1 THEN 'true' WHEN 0 THEN 'false' END"
+	}
+	rows, err := db.QueryContext(ctx, "SELECT "+key+" FROM "+pgx.Identifier{tbl}.Sanitize()) // #nosec G202,G701 -- validated type-map identifiers
 	if err != nil {
 		return nil, fmt.Errorf("read sqlite pks %s: %w", tbl, err)
 	}
@@ -496,7 +555,7 @@ func readSQLitePKSet(ctx context.Context, db *sql.DB, tbl, pkCol string) (map[st
 	return out, rows.Err()
 }
 
-func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.DB, tx pgx.Tx, tbl, pkCol string, cols []string, alwaysIdentity bool, cm map[string]datamigrate.ColumnMap) (int, error) {
+func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.Tx, tx pgx.Tx, tbl, pkCol string, cols []string, alwaysIdentity bool, cm map[string]datamigrate.ColumnMap) (int, error) {
 	var mappedCols []string
 	for _, c := range cols {
 		if _, ok := cm[c]; ok {
@@ -530,7 +589,18 @@ func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.DB, tx pgx.Tx, tbl
 		upsertSQL += "NOTHING"
 	}
 
-	rows, err := sqliteDB.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM "%s"`, strings.Join(quoted, ", "), tbl)) // #nosec G202 -- validated type-map identifiers
+	return eachSourceRow(ctx, sqliteDB, tbl, mappedCols, cm, func(args []any) error {
+		_, err := tx.Exec(ctx, upsertSQL, args...)
+		return err
+	})
+}
+
+func eachSourceRow(ctx context.Context, sqliteDB *sql.Tx, tbl string, mappedCols []string, cm map[string]datamigrate.ColumnMap, visit func([]any) error) (int, error) {
+	quoted := make([]string, len(mappedCols))
+	for i, col := range mappedCols {
+		quoted[i] = pgx.Identifier{col}.Sanitize()
+	}
+	rows, err := sqliteDB.QueryContext(ctx, "SELECT "+strings.Join(quoted, ",")+" FROM "+pgx.Identifier{tbl}.Sanitize())
 	if err != nil {
 		return 0, err
 	}
@@ -554,7 +624,7 @@ func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.DB, tx pgx.Tx, tbl
 			}
 			pgArgs[i] = decoded
 		}
-		if _, err := tx.Exec(ctx, upsertSQL, pgArgs...); err != nil {
+		if err := visit(pgArgs); err != nil {
 			return count, err
 		}
 		count++
@@ -562,7 +632,7 @@ func upsertTableFromSQLite(ctx context.Context, sqliteDB *sql.DB, tx pgx.Tx, tbl
 	return count, rows.Err()
 }
 
-func readScheduledStatesSQLite(ctx context.Context, db *sql.DB) (map[string]string, error) {
+func readScheduledStatesSQLite(ctx context.Context, db *sql.Tx) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT CAST(id AS TEXT), status FROM mailbox_scheduled_sends`)
 	if err != nil {
 		return nil, err

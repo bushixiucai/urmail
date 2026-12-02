@@ -118,7 +118,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 
 	rep.Reconciliation = &ReconciliationReport{
-		Passed: true,
+		Passed: len(reconChecks) > 0 && (rep.DB == nil || (len(rep.DB.Blockers) == 0 && rep.DB.TablesProcessed > 0)),
 		Checks: reconChecks,
 	}
 	return rep, nil

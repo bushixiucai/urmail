@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -663,7 +664,8 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	}
 }
 
-func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
+func isolatedReversePair(t *testing.T) (*sql.DB, *pgxpool.Pool) {
+	t.Helper()
 	dsn := os.Getenv("URMAIL_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set URMAIL_TEST_DATABASE_URL for the isolated PG16 test")
@@ -673,12 +675,12 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	schema := fmt.Sprintf("e7_delete_test_%d", time.Now().UnixNano())
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -688,16 +690,23 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer target.Close()
+	t.Cleanup(target.Close)
 	source, err := sqlitedb.Open(ctx, filepath.Join(t.TempDir(), "source.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = source.Close() }()
-	if _, err = source.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1); CREATE TABLE members (t INTEGER, m INTEGER, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1)"); err != nil {
+	t.Cleanup(func() { _ = source.Close() })
+	return source, target
+}
+
+func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
+	source, target := isolatedReversePair(t)
+	ctx := t.Context()
+	var err error
+	if _, err = source.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = target.Exec(ctx, "CREATE TABLE items (id bigint PRIMARY KEY); INSERT INTO items VALUES (1),(2); CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)"); err != nil {
+	if _, err = target.Exec(ctx, "CREATE TABLE items (id bigint PRIMARY KEY); INSERT INTO items VALUES (1),(2)"); err != nil {
 		t.Fatal(err)
 	}
 	items := datamigrate.TypeMap{"items": {"id": {Table: "items", Column: "id", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
@@ -734,7 +743,14 @@ func TestPG16ReverseMigrationDeleteBoundaries(t *testing.T) {
 	if err := target.QueryRow(ctx, "SELECT count(*) FROM items").Scan(&remaining); err != nil || remaining != 1 {
 		t.Fatalf("unexpected target count: %d, err=%v", remaining, err)
 	}
+	if _, err := source.ExecContext(ctx, "CREATE TABLE members (t INTEGER, m INTEGER, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Exec(ctx, "CREATE TABLE members (t bigint, m bigint, PRIMARY KEY(t,m)); INSERT INTO members VALUES (1,1),(1,2)"); err != nil {
+		t.Fatal(err)
+	}
 	members := datamigrate.TypeMap{"members": {"t": {Table: "members", Column: "t", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}, "m": {Table: "members", Column: "m", PGType: "bigint", Encoding: datamigrate.EncodingPassthrough}}}
+	members["items"] = items["items"]
 	rep, err = MigrateDBSQLiteToPG(ctx, source, target, members, nil, true)
 	if err != nil || !strings.Contains(strings.Join(rep.Actions, " "), "full-key") {
 		t.Fatalf("composite preview: %+v, err=%v", rep, err)
