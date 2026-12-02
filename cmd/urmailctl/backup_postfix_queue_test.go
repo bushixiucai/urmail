@@ -19,6 +19,7 @@ func TestPostfixQueueLayoutAllowsOnlyNativeAndComposeInstallPaths(t *testing.T) 
 	}{
 		{"native", "/var/mail", "/var/spool/postfix", "var/spool/postfix"},
 		{"compose host coordinator", "/home/user-data", "/home/user-data/config/spool", "home/user-data/config/spool"},
+		{"compose data root", "/srv/urmail/data", "/srv/urmail/config/spool", "srv/urmail/config/spool"},
 		{"compose", "/srv/urmail/data/mail", "/srv/urmail/config/spool", "srv/urmail/config/spool"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,6 +35,16 @@ func TestPostfixQueueLayoutAllowsOnlyNativeAndComposeInstallPaths(t *testing.T) 
 	t.Setenv("URMAIL_CONFIG_DIR", "/tmp/config")
 	if _, _, err := postfixQueueLayout(&config.Config{StorageRoot: "/srv/urmail/data/mail"}); err == nil {
 		t.Fatal("Compose layout without its exact config bind root was accepted")
+	}
+	if _, _, err := postfixQueueLayout(&config.Config{StorageRoot: "/srv/urmail/data"}); err == nil {
+		t.Fatal("Compose data root without its exact config bind root was accepted")
+	}
+	if composeBackupRuntime(&config.Config{StorageRoot: "/srv/urmail/data"}) {
+		t.Fatal("Compose data root with wrong config dir must not pass composeBackupRuntime")
+	}
+	t.Setenv("URMAIL_CONFIG_DIR", "/srv/urmail/config")
+	if !composeBackupRuntime(&config.Config{StorageRoot: "/srv/urmail/data"}) {
+		t.Fatal("Compose data root with /srv/urmail/config should pass composeBackupRuntime")
 	}
 	if !composeBackupRuntime(&config.Config{StorageRoot: "/home/user-data"}) {
 		t.Fatal("fixed Compose host storage root fell through to native systemd handling")

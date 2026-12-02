@@ -631,25 +631,41 @@ func (m *ApplyManager) Apply(raw json.RawMessage) (stdout, stderr string, result
 		}
 		m.status.Step = "reload"
 		m.publish()
-		units := configUnits(m.cfg)
-		if brandManaged {
-			units = append(units, "nginx")
-		}
-		for _, unit := range units {
-			m.status.Step = "reload:" + unit
+		if m.isComposeRendered() {
+			m.status.Step = "reload:compose"
 			m.publish()
-			if !containsUnit(journal.Reloaded, unit) {
-				journal.Reloaded = append(journal.Reloaded, unit)
+			for _, unit := range []string{"dovecot", "postfix", "caddy"} {
+				if !containsUnit(journal.Reloaded, unit) {
+					journal.Reloaded = append(journal.Reloaded, unit)
+				}
 			}
 			if err := m.saveJSON("pending.json", journal); err != nil {
 				return err
 			}
-			verb := "restart"
-			if unit == "nginx" && brandManaged {
-				verb = "reload"
+			if err := m.reloadComposeServices(generation); err != nil {
+				return fmt.Errorf("reload compose services: %w", err)
 			}
-			if err := m.run(ctx, "/usr/bin/systemctl", verb, unit); err != nil {
-				return fmt.Errorf("reload %s: %w", unit, err)
+		} else {
+			units := configUnits(m.cfg)
+			if brandManaged {
+				units = append(units, "nginx")
+			}
+			for _, unit := range units {
+				m.status.Step = "reload:" + unit
+				m.publish()
+				if !containsUnit(journal.Reloaded, unit) {
+					journal.Reloaded = append(journal.Reloaded, unit)
+				}
+				if err := m.saveJSON("pending.json", journal); err != nil {
+					return err
+				}
+				verb := "restart"
+				if unit == "nginx" && brandManaged {
+					verb = "reload"
+				}
+				if err := m.run(ctx, "/usr/bin/systemctl", verb, unit); err != nil {
+					return fmt.Errorf("reload %s: %w", unit, err)
+				}
 			}
 		}
 		if err := m.checkRuntimeReadiness(ctx); err != nil {
@@ -959,6 +975,32 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
+func (m *ApplyManager) isComposeRendered() bool {
+	return m.cfg != nil && strings.TrimSpace(m.cfg.RenderedConfigDir) != ""
+}
+
+func (m *ApplyManager) reloadComposeServices(reason string) error {
+	renderDir := m.configRoot()
+	roots, err := writeRootsForConfig(m.cfg)
+	if err != nil {
+		return err
+	}
+	if m.targetRoot != "" {
+		roots = []string{m.targetRoot}
+	}
+	stamp := []byte(fmt.Sprintf("%s %s\n", reason, time.Now().UTC().Format(time.RFC3339Nano)))
+	for _, svc := range []string{"postfix", "dovecot", "caddy"} {
+		stampPath := m.target(filepath.Join(renderDir, svc, ".reload-stamp"))
+		if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
+			return fmt.Errorf("prepare %s reload stamp dir: %w", svc, err)
+		}
+		if _, err := writeFileAtomic(stampPath, stamp, 0o644, roots); err != nil {
+			return fmt.Errorf("write %s reload stamp: %w", svc, err)
+		}
+	}
+	return nil
+}
+
 func (m *ApplyManager) configRoot() string {
 	if m.cfg != nil && strings.TrimSpace(m.cfg.RenderedConfigDir) != "" {
 		return filepath.Clean(strings.TrimSpace(m.cfg.RenderedConfigDir))
@@ -1178,6 +1220,9 @@ func (m *ApplyManager) restore(j applyJournal) error {
 
 	if m.prepareOnly {
 		return nil
+	}
+	if m.isComposeRendered() {
+		return m.reloadComposeServices("rollback")
 	}
 	reloaded := append([]string{}, j.Reloaded...)
 	if dnsResigned && !containsUnit(reloaded, "nsd") && (m.cfg == nil || (!m.cfg.PreserveExternalNSD && !m.cfg.WorkersHeld)) {

@@ -166,6 +166,9 @@ func probeGreeting(ctx context.Context, address, banner string, config *tls.Conf
 func (m *ApplyManager) checkRuntimeReadiness(ctx context.Context) error {
 	m.status.Step = "probe"
 	m.publish()
+	if m.isComposeRendered() {
+		return m.checkMailReadiness(ctx)
+	}
 	runner := m.run
 	if runner == nil {
 		runner = runCommand

@@ -188,7 +188,11 @@ func (s *BackupScheduler) writeHealthLocked() error {
 }
 
 func defaultRunBackupAuto(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "/usr/bin/urmailctl", "backup-auto") // #nosec G204 -- fixed binary and subcommand; no caller input.
+	bin := "/usr/bin/urmailctl"
+	if info, err := os.Stat("/usr/local/bin/urmailctl"); err == nil && info.Mode().IsRegular() {
+		bin = "/usr/local/bin/urmailctl"
+	}
+	cmd := exec.CommandContext(ctx, bin, "backup-auto") // #nosec G204 -- fixed binary path and subcommand; no caller input.
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("urmailctl backup-auto: %w: %s", err, string(out))
