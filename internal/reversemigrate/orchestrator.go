@@ -51,7 +51,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		if err != nil {
 			return rep, fmt.Errorf("parse type-map: %w", err)
 		}
-		sqliteDB, err := sqlitedb.OpenExisting(ctx, cfg.SQLitePath, sqlitedb.ExpectedSchemaVersion)
+		sqliteDB, err := sqlitedb.OpenFrozen(ctx, cfg.SQLitePath, sqlitedb.ExpectedSchemaVersion)
 		if err != nil {
 			return rep, fmt.Errorf("open sqlite %s: %w", cfg.SQLitePath, err)
 		}
@@ -118,7 +118,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 
 	rep.Reconciliation = &ReconciliationReport{
-		Passed: len(reconChecks) > 0 && (rep.DB == nil || (len(rep.DB.Blockers) == 0 && rep.DB.TablesProcessed > 0)),
+		Passed: !cfg.DryRun && rep.DB != nil && rep.DB.ZeroDiff && len(reconChecks) > 0,
 		Checks: reconChecks,
 	}
 	return rep, nil

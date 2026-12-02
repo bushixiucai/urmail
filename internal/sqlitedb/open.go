@@ -307,6 +307,28 @@ func OpenExisting(ctx context.Context, path string, expectedVersion int) (*sql.D
 	return Open(ctx, target.String())
 }
 
+// OpenFrozen verifies and opens a detached migration source without changing
+// its journal mode, filesystem metadata, or contents.
+func OpenFrozen(ctx context.Context, path string, expectedVersion int) (*sql.DB, error) {
+	if err := VerifyExisting(ctx, path, expectedVersion); err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return nil, fmt.Errorf("open frozen sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open frozen sqlite: %w", err)
+	}
+	return db, nil
+}
+
 // VerifyExisting checks the persisted schema without applying write pragmas.
 func VerifyExisting(ctx context.Context, path string, expectedVersion int) error {
 	if strings.TrimSpace(path) == "" {
