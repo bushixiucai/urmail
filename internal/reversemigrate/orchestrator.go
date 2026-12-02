@@ -42,7 +42,11 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	var reconChecks []string
 
 	// 1. DB reverse migration (SQLite -> PG).
-	if cfg.SQLitePath != "" && cfg.TargetPGURL != "" {
+	hasSQLite, hasPG := cfg.SQLitePath != "", cfg.TargetPGURL != ""
+	if (hasSQLite && !hasPG) || (!cfg.DryRun && !hasSQLite) {
+		return rep, fmt.Errorf("database migration requires both a frozen SQLite source and a target PostgreSQL URL")
+	}
+	if hasSQLite {
 		tm, err := datamigrate.ParseTypeMap(bytes.NewReader(sqlmigrations.TypeMapTSV), "migrations_sqlite/type-map.tsv")
 		if err != nil {
 			return rep, fmt.Errorf("parse type-map: %w", err)
