@@ -30,4 +30,29 @@ ALTER ROLE urmail_app LOGIN PASSWORD :'app_password';
 ALTER ROLE urmail_platform LOGIN PASSWORD :'platform_password';
 ALTER ROLE urmail_migrate LOGIN PASSWORD :'migrate_password';
 ALTER ROLE urmail_dovecot LOGIN PASSWORD :'dovecot_password';
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'schema_migrations'
+  ) THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_roundcube') THEN
+      CREATE ROLE urmail_roundcube NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT pg_has_role('urmail_migrate', 'urmail_roundcube', 'MEMBER') THEN
+      GRANT urmail_roundcube TO urmail_migrate;
+    END IF;
+    ALTER ROLE urmail_roundcube SET search_path = roundcube;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_nextcloud') THEN
+      CREATE ROLE urmail_nextcloud NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT pg_has_role('urmail_migrate', 'urmail_nextcloud', 'MEMBER') THEN
+      GRANT urmail_nextcloud TO urmail_migrate;
+    END IF;
+    ALTER ROLE urmail_nextcloud SET search_path = nextcloud;
+  END IF;
+END
+$$;
 SQL
