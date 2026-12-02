@@ -640,3 +640,95 @@ func TestPG16ReverseMigrationDryRunCannotCertifyIncompleteDB(t *testing.T) {
 	seedReversePair(t, source, target, "CREATE TABLE schema8_business(id integer); INSERT INTO schema8_business VALUES (1)", "")
 	check("no mapping")
 }
+
+func TestValidateColumnCoverageScheduledSendsSQLiteOnlyDefaults(t *testing.T) {
+	openSQLite := func(t *testing.T, insertSQL string) *sql.Tx {
+		t.Helper()
+		raw, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		if _, err := raw.Exec(`CREATE TABLE mailbox_scheduled_sends (
+			id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL,
+			scheduled_at INTEGER,
+			slot_tz TEXT NOT NULL DEFAULT 'UTC',
+			retry_count INTEGER NOT NULL DEFAULT 0
+		)`); err != nil {
+			t.Fatal(err)
+		}
+		if insertSQL != "" {
+			if _, err := raw.Exec(insertSQL); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tx, err := raw.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback() })
+		return tx
+	}
+
+	tm := reverseMap("mailbox_scheduled_sends", map[string]string{"id": "bigint", "status": "text"})["mailbox_scheduled_sends"]
+	targetCols := []string{"id", "status"}
+
+	t.Run("default_only_allowed", func(t *testing.T) {
+		tx := openSQLite(t, `INSERT INTO mailbox_scheduled_sends(id, status, scheduled_at, slot_tz, retry_count) VALUES (1, 'sent', NULL, 'UTC', 0)`)
+		if err := validateColumnCoverage(t.Context(), tx, "mailbox_scheduled_sends", targetCols, tm); err != nil {
+			t.Fatalf("expected nil for default-only columns, got %v", err)
+		}
+	})
+
+	t.Run("non_null_scheduled_at_rejected", func(t *testing.T) {
+		tx := openSQLite(t, `INSERT INTO mailbox_scheduled_sends(id, status, scheduled_at, slot_tz, retry_count) VALUES (1, 'sent', 1792982409682912, 'UTC', 0)`)
+		err := validateColumnCoverage(t.Context(), tx, "mailbox_scheduled_sends", targetCols, tm)
+		if err == nil || !strings.Contains(err.Error(), "non-default rows") {
+			t.Fatalf("expected non-default rows error, got %v", err)
+		}
+	})
+
+	t.Run("non_utc_slot_tz_rejected", func(t *testing.T) {
+		tx := openSQLite(t, `INSERT INTO mailbox_scheduled_sends(id, status, scheduled_at, slot_tz, retry_count) VALUES (1, 'sent', NULL, 'Asia/Shanghai', 0)`)
+		err := validateColumnCoverage(t.Context(), tx, "mailbox_scheduled_sends", targetCols, tm)
+		if err == nil || !strings.Contains(err.Error(), "non-default rows") {
+			t.Fatalf("expected non-default rows error, got %v", err)
+		}
+	})
+
+	t.Run("non_zero_retry_count_rejected", func(t *testing.T) {
+		tx := openSQLite(t, `INSERT INTO mailbox_scheduled_sends(id, status, scheduled_at, slot_tz, retry_count) VALUES (1, 'sent', NULL, 'UTC', 2)`)
+		err := validateColumnCoverage(t.Context(), tx, "mailbox_scheduled_sends", targetCols, tm)
+		if err == nil || !strings.Contains(err.Error(), "non-default rows") {
+			t.Fatalf("expected non-default rows error, got %v", err)
+		}
+	})
+
+	t.Run("unknown_extra_column_still_rejected", func(t *testing.T) {
+		raw, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		if _, err := raw.Exec(`CREATE TABLE mailbox_scheduled_sends (
+			id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL,
+			scheduled_at INTEGER,
+			slot_tz TEXT NOT NULL DEFAULT 'UTC',
+			retry_count INTEGER NOT NULL DEFAULT 0,
+			extra_col TEXT
+		)`); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := raw.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback() })
+		gotErr := validateColumnCoverage(t.Context(), tx, "mailbox_scheduled_sends", targetCols, tm)
+		if gotErr == nil || !strings.Contains(gotErr.Error(), "lacks a mapped target") {
+			t.Fatalf("expected lacks a mapped target error, got %v", gotErr)
+		}
+	})
+}
