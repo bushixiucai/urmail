@@ -1,12 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MailboxDetailHeader } from "./mailbox-detail-header";
 import type { MessageDetail } from "./mailbox-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, params?: { time?: string }) =>
-      params?.time ? `${key} [${params.time}]` : key,
+    t: (key: string, params?: { time?: string; score?: string }) =>
+      params?.score
+        ? `${key} ${params.score}`
+        : params?.time
+          ? `${key} [${params.time}]`
+          : key,
     i18n: { language: "en" },
   }),
 }));
@@ -58,6 +68,46 @@ describe("receive authentication display", () => {
       screen.getByText("page.webmail.auth_reason_receive_proof_missing"),
     ).toBeTruthy();
   });
+  it.each([
+    { score: 0.6, highRisk: true },
+    { score: 0.59, highRisk: false },
+  ])(
+    "keeps DKIM failure visible alongside a score-only phishing finding at $score",
+    ({ score, highRisk }) => {
+      render(
+        <MailboxDetailHeader
+          message={{
+            ...message,
+            authentication: {
+              status: "fail",
+              source: "urmail-receive-dkim",
+              reason: "dkim_verification_failed",
+            },
+            phishing: { score },
+          }}
+          dateText="date"
+        />,
+      );
+      const toggle = screen.getByRole("button", {
+        name: /page.webmail.auth_dkim_fail/,
+      });
+      expect(
+        toggle.textContent?.includes("page.webmail.security_high_risk"),
+      ).toBe(highRisk);
+      expect(toggle.className).toContain("text-destructive");
+      fireEvent.click(toggle);
+      const details = within(screen.getByTestId("security-details-popover"));
+      expect(
+        details.getByText("page.webmail.auth_reason_dkim_verification_failed"),
+      ).toBeTruthy();
+      expect(
+        details.getByText(`webmail_next.ai_phishing_score ${score.toFixed(2)}`),
+      ).toBeTruthy();
+      expect(
+        Boolean(details.queryByText("page.webmail.security_risk_high")),
+      ).toBe(highRisk);
+    },
+  );
   it("does not accept an unsupported authentication source", () => {
     render(
       <MailboxDetailHeader
