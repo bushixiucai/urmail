@@ -50,7 +50,7 @@ func availableBytesForPath(path string) (int64, error) {
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, err
 	}
-	return int64(st.Bavail) * st.Bsize, nil // #nosec G115 -- filesystem block stats fit signed int64 on supported volumes.
+	return int64(st.Bavail) * int64(st.Bsize), nil // #nosec G115 -- filesystem block stats fit signed int64 on supported volumes.
 }
 
 func runCutoverDiskBudget(args []string, out io.Writer) error {
