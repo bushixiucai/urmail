@@ -216,6 +216,16 @@ class ComposeBackupTests(unittest.TestCase):
         second.write_text("same")
         with self.assertRaises(backup.Refusal):
             backup.check_same(first, second)
+        backup.check_file_bytes_same(first, second)
+        second.write_text("changed")
+        with self.assertRaisesRegex(backup.Refusal, "contents differ"):
+            backup.check_file_bytes_same(first, second)
+        row = {"Mounts":[{"Type":"bind", "Source":str(first), "Destination":"/etc/caddy/Caddyfile",
+                          "RW":False, "Mode":"ro"}]}
+        backup.check_readonly_bind_file(row, "/etc/caddy/Caddyfile", first)
+        row["Mounts"][0]["RW"] = True
+        with self.assertRaisesRegex(backup.Refusal, "read-only bind mount"):
+            backup.check_readonly_bind_file(row, "/etc/caddy/Caddyfile", first)
         second.unlink()
         os.link(first, second)
         backup.check_same(first, second)
