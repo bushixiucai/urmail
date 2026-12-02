@@ -11,6 +11,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -132,11 +133,12 @@ func (m *ApplyManager) StartMailAccessWatcher(ctx context.Context, logger *slog.
 	go func() {
 		defer close(done)
 		watchMailAccess(ctx, func(queryCtx context.Context) ([]MailAccess, time.Time, error) {
-			rows, err := q.PlatformMailboxAccessStates(queryCtx)
+			platCtx := isolation.WithScope(queryCtx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+			rows, err := q.PlatformMailboxAccessStates(platCtx)
 			if err != nil {
 				return nil, time.Time{}, err
 			}
-			boundary, err := q.PlatformNextMailAccessBoundary(queryCtx)
+			boundary, err := q.PlatformNextMailAccessBoundary(platCtx)
 			if err != nil {
 				return nil, time.Time{}, err
 			}
@@ -150,7 +152,8 @@ func (m *ApplyManager) StartMailAccessWatcher(ctx context.Context, logger *slog.
 			}
 			return states, next, nil
 		}, m.run, logger, func(ackCtx context.Context, row MailAccess) error {
-			_, err := q.PlatformAckMailboxPasswordRevocation(ackCtx, store.PlatformAckMailboxPasswordRevocationParams{TenantID: row.TenantID, MailboxID: row.MailboxID, Address: row.Address, ExpectedVersion: row.PasswordVersion})
+			platCtx := isolation.WithScope(ackCtx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+			_, err := q.PlatformAckMailboxPasswordRevocation(platCtx, store.PlatformAckMailboxPasswordRevocationParams{TenantID: row.TenantID, MailboxID: row.MailboxID, Address: row.Address, ExpectedVersion: row.PasswordVersion})
 			return err
 		})
 	}()
