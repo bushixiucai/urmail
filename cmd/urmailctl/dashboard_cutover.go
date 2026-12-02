@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/mail/caddy"
@@ -44,6 +43,9 @@ const (
 
 // Only this non-secret description goes into the signed host receipt.
 type dashboardCutoverPlan struct {
+	ProxyDirID       dashboardFileID                    `json:"proxy_dir_id"`
+	OverrideDirID    dashboardFileID                    `json:"override_dir_id"`
+	StartupID        dashboardFileID                    `json:"startup_file_id"`
 	Host             string                             `json:"host"`
 	BaselineSHA      string                             `json:"baseline_sha"`
 	BaselineImageID  string                             `json:"baseline_image_id"`
@@ -83,24 +85,12 @@ func dashboardSHA(s string) bool {
 }
 
 func dashboardFile(path string) ([]byte, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	dir, err := dashOpenDirectory(filepath.Dir(path))
 	if err != nil {
 		return nil, nil, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	const limit = 2 << 20
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, nil, errors.New("unexpected deployment config file")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if len(b) > limit {
-		return nil, nil, errors.New("deployment config exceeds size limit")
-	}
-	return b, info, err
+	defer dir.Close()
+	return dashReadAt(dir, filepath.Base(path))
 }
 
 // Render the candidate's actual primary-site Caddy block and splice just that
@@ -109,13 +99,30 @@ func dashboardFile(path string) ([]byte, os.FileInfo, error) {
 func dashboardProxyConfig(old []byte) ([]byte, error) {
 	start := []byte("  handle /dashboard/* {\n")
 	site := []byte(dashHost + " {\n")
-	if bytes.Count(old, start) != 1 || bytes.Count(old, site) != 1 {
-		return nil, errors.New("expected one dashboard block and one primary Caddy site")
+	host, siteEnd, i, offset := -1, -1, -1, 0
+	for line := range bytes.Lines(old) {
+		switch {
+		case bytes.Equal(line, site):
+			if host >= 0 {
+				return nil, errors.New("duplicate primary Caddy site")
+			}
+			host = offset
+		case host >= 0 && siteEnd < 0 && bytes.Equal(bytes.TrimSuffix(line, []byte("\n")), []byte("}")):
+			siteEnd = offset
+		case host >= 0 && siteEnd < 0 && bytes.Equal(line, start):
+			if i >= 0 {
+				return nil, errors.New("duplicate dashboard block in primary site")
+			}
+			i = offset
+		}
+		offset += len(line)
 	}
-	i, host := bytes.Index(old, start), bytes.Index(old, site)
-	end := bytes.Index(old[i:], []byte("\n  }\n"))
-	if i < host || end < 0 || bytes.Contains(old[host:i], []byte("\n}\n")) {
-		return nil, errors.New("dashboard block outside primary site or incomplete")
+	if host < 0 || siteEnd < 0 || i < 0 {
+		return nil, errors.New("expected one dashboard block in the exact primary Caddy site")
+	}
+	end := bytes.Index(old[i:siteEnd], []byte("\n  }\n"))
+	if end < 0 {
+		return nil, errors.New("incomplete dashboard block in primary Caddy site")
 	}
 	end += i + len("\n  }\n")
 	fields := strings.Fields(string(old[i:end]))
@@ -350,6 +357,25 @@ func dashboardPreview(ctx context.Context) (dashboardInputs, error) {
 		}
 	}
 	appID, proxyID := p.Containers[dashApp].ID, p.Containers[dashCaddy].ID
+	p.OverrideDirID, err = dashDirectoryID(dashDir)
+	if err != nil {
+		return in, err
+	}
+	p.ProxyDirID, err = dashMatchMountDir(ctx, proxyID, filepath.Dir(dashMount), filepath.Dir(dashProxy))
+	if err != nil {
+		return in, err
+	}
+	p.StartupID, err = dashCaddyStartup(ctx, *p)
+	if err != nil {
+		return in, err
+	}
+	_, original, err := dashboardFile(dashProxy)
+	if err != nil || dashFileID(original) != p.StartupID {
+		return in, errors.New("Caddy startup bind differs from the current baseline file")
+	}
+	if err := dashStageDevice(p.ProxyDirID, p.OverrideDirID); err != nil {
+		return in, err
+	}
 	if err := dashDockerValue(ctx, p.ServiceBefore["urmaild"], "inspect", "--type", "container", "--format", dashServiceHash, appID); err != nil {
 		return in, err
 	}
@@ -465,58 +491,6 @@ func dashboardDatabaseMount(ctx context.Context, appID string) error {
 	}
 	return nil
 }
-func dashboardReplace(path, oldHash string, newData []byte) error {
-	old, info, err := dashboardFile(path)
-	if err != nil {
-		return err
-	}
-	if dashboardDigest(old) != oldHash {
-		return errors.New("refusing deployment file drift")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Nlink != 1 {
-		return errors.New("cannot preserve deployment file identity")
-	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".dashboard-cutover-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	defer tmp.Close()
-	if _, err := tmp.Write(newData); err != nil {
-		return err
-	}
-	if err := tmp.Chown(int(stat.Uid), int(stat.Gid)); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	current, currentInfo, err := dashboardFile(path)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(info, currentInfo) || dashboardDigest(current) != oldHash {
-		return errors.New("deployment file changed before rename")
-	}
-	if err := os.Rename(name, path); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
 func dashboardOtherContainers(approved, now map[string]dashboardContainerState) error {
 	for name, c := range approved {
 		if name != dashApp && now[name] != c {
@@ -566,6 +540,14 @@ func dashboardInspectProgress(ctx context.Context, p dashboardCutoverPlan) (dash
 	proxyID := p.Containers[dashCaddy].ID
 	if !dashboardSHA(proxyID) || !dashboardSHA(p.Containers[dashApp].ID) {
 		return progress, errors.New("invalid signed container identity")
+	}
+	proxyDir, err := dashMatchMountDir(ctx, proxyID, filepath.Dir(dashMount), filepath.Dir(dashProxy))
+	if err != nil || proxyDir != p.ProxyDirID {
+		return progress, errors.New("Caddy deployment directory changed")
+	}
+	composeDir, err := dashDirectoryID(dashDir)
+	if err != nil || composeDir != p.OverrideDirID {
+		return progress, errors.New("Compose deployment directory changed")
 	}
 	live, err := dashboardActiveProxy(ctx, proxyID)
 	if err != nil {
@@ -685,17 +667,32 @@ func dashboardInspectProgress(ctx context.Context, p dashboardCutoverPlan) (dash
 // lock. Each completed transition is recognizable from the same signed plan
 // after interruption. No failure path reinstalls the old image or config.
 func applyDashboardCutover(ctx context.Context, approved dashboardCutoverPlan) error {
-	return advanceDashboardCutover(ctx, approved, dashboardSteps{
-		inspect:     dashboardInspectProgress,
-		persist:     dashboardReplace,
+	err := advanceDashboardCutover(ctx, approved, dashboardSteps{
+		inspect: dashboardInspectProgress,
+		persist: func(path, before string, after []byte) error {
+			switch path {
+			case dashProxy:
+				return persistDashboardProxy(ctx, approved, after)
+			case dashOverride:
+				return dashPublishProduction(dashOverride, before, after, approved.OverrideDirID)
+			default:
+				return errors.New("unexpected deployment path")
+			}
+		},
+		syncStartup: syncDashboardStartup,
 		start:       startDashboardContainer,
 		waitHealthy: waitDashboardContainer,
 		reload:      reloadDashboardCaddy,
 		verify:      verifyDashboardCutover,
 	})
+	if err != nil {
+		return err
+	}
+	return finishDashboardStartup(approved)
 }
 
 type dashboardSteps struct {
+	syncStartup func(context.Context, dashboardCutoverPlan) error
 	inspect     func(context.Context, dashboardCutoverPlan) (dashboardProgress, error)
 	persist     func(path, before string, after []byte) error
 	start       func(context.Context) error
@@ -759,6 +756,9 @@ func advanceDashboardCutover(ctx context.Context, approved dashboardCutoverPlan,
 			return fmt.Errorf("persist validated Caddyfile: %w", err)
 		}
 	}
+	if err := steps.syncStartup(ctx, approved); err != nil {
+		return fmt.Errorf("synchronize Caddy startup file: %w", err)
+	}
 	if !q.liveNew {
 		if err := steps.reload(ctx, approved); err != nil {
 			return fmt.Errorf("load persisted Caddy config: %w", err)
@@ -775,6 +775,9 @@ func verifyDashboardCutover(ctx context.Context, approved dashboardCutoverPlan) 
 	}
 	if !q.appNew || !q.overrideNew || !q.proxyNew || !q.liveNew {
 		return errors.New("dashboard cutover is incomplete")
+	}
+	if err := dashDockerValue(ctx, approved.CaddyAfter+"  "+dashStartupConfig, "exec", approved.Containers[dashCaddy].ID, "sha256sum", dashStartupConfig); err != nil {
+		return err
 	}
 	return dashboardHealth(ctx, "ba6fbf6c-ver")
 }

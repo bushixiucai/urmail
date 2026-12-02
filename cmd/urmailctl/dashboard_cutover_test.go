@@ -88,13 +88,31 @@ func TestDashboardCutoverConfigAndContainerDrift(t *testing.T) {
 		t.Fatal("Caddy runtime drift missed")
 	}
 
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.Close()
+	if err := stage.Chmod(0700); err != nil {
+		t.Fatal(err)
+	}
+	target, err := dashDirectoryID(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(path, old string, data []byte) error {
+		return dashPublish(path, old, data, target, stage, 1, dashboardFileID{})
+	}
 	path := filepath.Join(dir, "Caddyfile")
 	old, newBytes := []byte("old\n"), []byte("new\n")
 	if err := os.WriteFile(path, old, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := dashboardReplace(path, dashboardDigest([]byte("changed")), newBytes); err == nil {
+	if err := replace(path, dashboardDigest([]byte("changed")), newBytes); err == nil {
 		t.Fatal("ignored stale precondition")
 	}
 	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, old) {
@@ -104,14 +122,14 @@ func TestDashboardCutoverConfigAndContainerDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dashboardReplace(path, dashboardDigest(old), newBytes); err != nil {
+	if err := replace(path, dashboardDigest(old), newBytes); err != nil {
 		t.Fatal(err)
 	}
 	bb, after, err := dashboardFile(path)
 	if err != nil || !bytes.Equal(bb, newBytes) || os.SameFile(before, after) || after.Mode().Perm() != before.Mode().Perm() {
 		t.Fatal("replacement was not atomic or mode-preserving")
 	}
-	if err := dashboardReplace(path, dashboardDigest(old), old); err == nil {
+	if err := replace(path, dashboardDigest(old), old); err == nil {
 		t.Fatal("old file unexpectedly restored")
 	}
 }
@@ -145,7 +163,8 @@ func TestDashboardCutoverForwardOnlyRetries(t *testing.T) {
 				return nil
 			}
 			steps := dashboardSteps{
-				inspect: func(context.Context, dashboardCutoverPlan) (dashboardProgress, error) { return q, step("inspect") },
+				syncStartup: func(context.Context, dashboardCutoverPlan) error { return nil },
+				inspect:     func(context.Context, dashboardCutoverPlan) (dashboardProgress, error) { return q, step("inspect") },
 				persist: func(path, old string, newBytes []byte) error {
 					switch path {
 					case dashOverride:
@@ -168,5 +187,23 @@ func TestDashboardCutoverForwardOnlyRetries(t *testing.T) {
 				t.Fatalf("steps=%v err=%v", got, err)
 			}
 		})
+	}
+}
+
+func TestDashboardCutoverSelectsExactSiteAmongSuffixHosts(t *testing.T) {
+	mta := "mta-sts.box.urmail.cn {\n  respond /mta-sts.txt 200\n}\n"
+	foreign := "metrics.box.urmail.cn {\n  handle /dashboard/* {\n    respond 404\n  }\n}\n"
+	site := "box.urmail.cn {\n  redir /dashboard /dashboard/ 301\n"
+	route := "  handle /dashboard/* {\n    forward_auth 127.0.0.1:8080 {\n      uri      /api/v1/auth/check\n      copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE\n    }\n    reverse_proxy 127.0.0.1:3000\n  }\n"
+	finish := "  reverse_proxy 127.0.0.1:8080\n}\n"
+	src := mta + foreign + site + route + finish + mta
+	got, err := dashboardProxyConfig([]byte(src))
+	if err != nil || !bytes.HasPrefix(got, []byte(mta+foreign+site)) || !bytes.HasSuffix(got, []byte(finish+mta)) {
+		t.Fatalf("sibling site changed: %v", err)
+	}
+	for _, bad := range []string{foreign + mta, src + site + route + finish, site + route + route + finish} {
+		if _, err := dashboardProxyConfig([]byte(bad)); err == nil {
+			t.Fatal("ambiguous or missing primary route accepted")
+		}
 	}
 }
