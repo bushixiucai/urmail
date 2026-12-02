@@ -26,7 +26,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -84,8 +83,10 @@ func previewFromRaw(raw []byte) string {
 		return ""
 	}
 	content := decodeTransferEncoding([]byte(source.content), source.cte)
-	content = decodeCharset(content, source.charset)
-	text := string(content)
+	text, err := decodeMIMEText(content, source.charset, source.isHTML)
+	if err != nil {
+		return ""
+	}
 	if source.isHTML {
 		text = htmlToPlainText(text)
 	}
@@ -257,24 +258,6 @@ func decodeTransferEncoding(body []byte, cte string) []byte {
 	default:
 		return body
 	}
-}
-
-// decodeCharset converts a part to UTF-8. Unknown or broken charsets keep the
-// original bytes.
-func decodeCharset(body []byte, label string) []byte {
-	label = strings.TrimSpace(label)
-	if label == "" || strings.EqualFold(label, "utf-8") || strings.EqualFold(label, "us-ascii") {
-		return body
-	}
-	reader, err := charset.NewReaderLabel(label, bytes.NewReader(body))
-	if err != nil {
-		return body
-	}
-	decoded, err := io.ReadAll(reader)
-	if err != nil && len(decoded) == 0 {
-		return body
-	}
-	return decoded
 }
 
 // stripWhitespace removes the whitespace characters that MIME encoders add.
