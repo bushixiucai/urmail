@@ -32,6 +32,7 @@ export interface TenantInfo {
 interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
+  sessionUnavailable: boolean;
   user: User | null;
   tenants: TenantInfo[];
   currentTenant: TenantInfo | null;
@@ -55,6 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] =
     useState<boolean>(!!getSessionToken());
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [tenants, setTenants] = useState<TenantInfo[]>([]);
   const [currentTenant, setCurrentTenant] = useState<TenantInfo | null>(null);
@@ -93,6 +95,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           (error.status === 401 || error.status === 403)
         ) {
           clearAuth({ keepMailbox: true });
+        } else {
+          setSessionUnavailable(true);
         }
         setIsAuthenticated(false);
       })
@@ -115,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ) => {
     setSessionToken(token, remember);
     setCSRFToken(csrfToken, remember);
+    setSessionUnavailable(false);
     setUser(u);
     setTenants(t);
     const current =
@@ -133,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Ignore error on logout
     } finally {
       clearAuth();
+      setSessionUnavailable(false);
       setUser(null);
       setTenants([]);
       setCurrentTenant(null);
@@ -174,6 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         isAuthenticated,
         isLoading,
+        sessionUnavailable,
         user,
         tenants,
         currentTenant,

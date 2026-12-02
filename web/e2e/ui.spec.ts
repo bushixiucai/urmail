@@ -7,6 +7,64 @@ const password = process.env.URMAIL_E2E_PASSWORD;
 
 test.setTimeout(60_000);
 
+test("console restores the same session after a temporary failure", async ({
+  page,
+}) => {
+  test.skip(
+    process.env.URMAIL_E2E_NATIVE_FIXTURE !== "1",
+    "Local fixture only",
+  );
+  const catalogue = JSON.parse(
+    await readFile(
+      resolve(process.cwd(), "../internal/i18n/locales/en.json"),
+      "utf8",
+    ),
+  );
+  let unavailable = true;
+  await page.route("**/api/v1/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.includes("/i18n/")) return route.fulfill({ json: catalogue });
+    if (pathname.endsWith("/auth/me")) {
+      expect(route.request().headers().authorization).toBe(
+        "Bearer local-fixture",
+      );
+      return unavailable
+        ? route.fulfill({ status: 503, json: { error: { code: "DB_ERROR" } } })
+        : route.fulfill({
+            json: {
+              user: {
+                id: 1,
+                display_name: "Demo",
+                email: "demo@example.test",
+                locale: "en",
+              },
+              is_admin: false,
+              tenants: [],
+              current_tenant_id: null,
+            },
+          });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/login");
+  await page.evaluate(() => {
+    sessionStorage.setItem("urmail.session-token", "local-fixture");
+    localStorage.setItem("urmail.locale", "en");
+  });
+  await page.goto("/console");
+  await expect(page.getByRole("alert")).toHaveText(catalogue["error.DB_ERROR"]);
+  await expect(page).toHaveURL(/\/console$/);
+  unavailable = false;
+  await page.getByRole("button", { name: catalogue["action.retry"] }).click();
+  await expect(
+    page.getByRole("heading", {
+      name: catalogue["page.dashboard.title"],
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/console$/);
+});
+
 test("login and navigate the management pages", async ({ page }) => {
   test.skip(!password, "set URMAIL_E2E_PASSWORD to run the browser e2e suite");
   const errors: string[] = [];

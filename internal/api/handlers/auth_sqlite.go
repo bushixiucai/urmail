@@ -83,6 +83,13 @@ func (s *SQLiteAuthStore) CheckPlatformAdmin(ctx context.Context, uid int64) (bo
 	return b, err
 }
 
+// PlatformTenantBrandMatches checks the tenant bound to a branded panel session.
+func (s *SQLiteAuthStore) PlatformTenantBrandMatches(ctx context.Context, arg store.PlatformTenantBrandMatchesParams) (bool, error) {
+	var matches bool
+	err := s.DB.QueryRowContext(ctx, tenantBrandMatchesSQL, arg.ID, arg.BrandID).Scan(&matches)
+	return matches, err
+}
+
 // GetSessionByID reads one live panel session with tenant/user joins.
 func (s *SQLiteAuthStore) GetSessionByID(ctx context.Context, id string) (store.Sessions, error) {
 	var sess store.Sessions

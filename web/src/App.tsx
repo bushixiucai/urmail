@@ -176,8 +176,24 @@ function LazyPage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<RouteFallback />}>{children}</Suspense>;
 }
 
+function SessionUnavailable() {
+  const { t } = useTranslation();
+  return (
+    <main className="min-h-screen flex flex-col items-center justify-center gap-3">
+      <p role="alert">{t("error.DB_ERROR")}</p>
+      <button
+        type="button"
+        className="underline"
+        onClick={() => window.location.reload()}
+      >
+        {t("action.retry")}
+      </button>
+    </main>
+  );
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
   const { t } = useTranslation();
   if (isLoading) {
     return (
@@ -186,6 +202,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
+  if (sessionUnavailable) return <SessionUnavailable />;
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
@@ -193,7 +210,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 function PlatformAdminRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading, isAdmin } = useAuth();
+  const { isAuthenticated, isLoading, isAdmin, sessionUnavailable } = useAuth();
   const { t } = useTranslation();
   if (isLoading) {
     return (
@@ -202,6 +219,7 @@ function PlatformAdminRoute({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
+  if (sessionUnavailable) return <SessionUnavailable />;
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
