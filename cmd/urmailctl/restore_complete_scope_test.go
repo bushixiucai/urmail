@@ -15,7 +15,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
-type completeScopeRunner struct{ dump, config, mail string }
+type completeScopeRunner struct{ dump, config, mail, queue string }
 
 func (r completeScopeRunner) RunBackup(ctx context.Context, stamp string) ([]backupauto.LocalArtifact, string, bool, error) {
 	entries, scope, consistent, err := (journeyRunner{dumpPath: r.dump}).RunBackup(ctx, stamp)
@@ -25,6 +25,7 @@ func (r completeScopeRunner) RunBackup(ctx context.Context, stamp string) ([]bac
 	for _, item := range []struct{ file, kind, name string }{
 		{r.config, backupauto.KindConfigTar, "urmail-config-" + stamp + ".tar.gz"},
 		{r.mail, backupauto.KindMailTar, "urmail-mail-" + stamp + ".tar.gz"},
+		{r.queue, backupauto.KindPostfixQueueTar, "urmail-postfix-queue-" + stamp + ".tar.gz"},
 	} {
 		hash, size, e := plainFileHash(item.file)
 		if e != nil {
@@ -35,7 +36,7 @@ func (r completeScopeRunner) RunBackup(ctx context.Context, stamp string) ([]bac
 	return entries, scope, consistent, nil
 }
 
-// This verifies a complete generation with all three actual age
+// This verifies a complete generation with all four actual age
 // envelopes and byte-faithful Maildir/config/key extraction. Transport is a
 // directory; application of files to a booted machine is a separate drill.
 func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
@@ -51,6 +52,7 @@ func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
 	}
 	configTar := filepath.Join(spool, "urmail-config-full.tar.gz")
 	mailTar := filepath.Join(spool, "urmail-mail-full.tar.gz")
+	queueTar := filepath.Join(spool, "urmail-postfix-queue-full.tar.gz")
 	configFacts := map[string]string{
 		"etc/urmail/urmail.env":                                    "URMAIL_SESSION_ENCRYPTION_KEY=original-session-key\nURMAIL_NODE_FQDN=mail.restore.test\n",
 		"etc/opendkim/keys/restore.test/mail.private":              "private-DKIM-key-preserved\n",
@@ -60,8 +62,10 @@ func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
 		"var/mail/mail/mailboxes/journey.example.test/alice/new/one":   "From: old@example.test\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nbody-original\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\nAQIDBA==\r\n--b--\r\n",
 		"var/mail/mail/mailboxes/journey.example.test/bob/cur/two:2,S": "From: bob@example.test\r\n\r\nprivate-second-mailbox\r\n",
 	}
+	queueFacts := map[string]string{"var/spool/postfix/active/queue-file": "queued-message-fixture"}
 	buildTarGz(t, configTar, configFacts)
 	buildTarGz(t, mailTar, mailFacts)
+	buildTarGz(t, queueTar, queueFacts)
 	identity, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +80,7 @@ func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	worker := backupauto.Worker{Pool: pool, Runner: completeScopeRunner{dump, configTar, mailTar}, Store: dirOffsite{offsite}, Recipient: identity.Recipient().String(), OffsiteURI: "dir://" + offsite}
+	worker := backupauto.Worker{Pool: pool, Runner: completeScopeRunner{dump, configTar, mailTar, queueTar}, Store: dirOffsite{offsite}, Recipient: identity.Recipient().String(), OffsiteURI: "dir://" + offsite}
 	if err = worker.RunOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +134,7 @@ func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
 	if err = verifyBackupManifest(copiedManifest, decrypted, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, facts := range []map[string]string{configFacts, mailFacts} {
+	for _, facts := range []map[string]string{configFacts, mailFacts, queueFacts} {
 		for name, want := range facts {
 			actual, e := os.ReadFile(filepath.Join(root, name))
 			if e != nil || string(actual) != want {

@@ -17,9 +17,10 @@ labelled by the four writers and Caddy. The supplemental tar also contains the
 live storage_root/archive and storage_root/config trees. Native host archives
 remain separate inputs. Additional active cron actions touching the site must
 be reviewed and pinned by script/line SHA256 in reviewed_readonly_cron.
-The native backup suffix and separate topology archive share one generation
-stamp. Keep the latter encrypted using the site's approved supplemental backup
-channel; it is not a member of the product's native backup manifest.
+The native backup suffix and Compose topology artifact share one generation
+stamp. The topology artifact is attached to the native manifest and uploaded
+through the same encrypted, remotely verified generation. Restore staging is
+limited to fixed allowlisted slots and never executes Compose.
 """
 import argparse
 import glob
@@ -29,6 +30,7 @@ import fcntl
 import hashlib
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import signal
@@ -38,16 +40,31 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import urlsplit
 
 SERVICES = ("urmaild", "postfix", "dovecot", "urmail-signer")
 LABEL = "com.docker.compose."
 SYSTEMD_UNITS = (
-    "urmail-backup-auto.timer urmail-backup-auto.service urmail-cert-renew.timer "
+    "urmail-backup-auto.timer urmail-backup-auto.service urmail-compose-backup.service urmail-cert-renew.timer "
     "urmail-usage-sync.timer urmail-cert-renew.service urmail-usage-sync.service "
     "urmail-prometheus.service urmail-alertmanager.service nginx.service "
     "urmaild.service postfix.service dovecot.service urmaild-agent.service"
 ).split() + [f"php8.{i}-fpm.service" for i in range(1, 7)]
-TIMERS = ("urmail-backup-auto.timer", "urmail-cert-renew.timer", "urmail-usage-sync.timer")
+COMPOSE_BACKUP_SERVICE = "urmail-compose-backup.service"
+COMPOSE_BACKUP_TIMER = "urmail-compose-backup.timer"
+PINNED_PLAN = Path("/etc/urmail/compose-backup-plan.json")
+RESTORE_STAGE_ROOT = Path("/var/lib/urmail-compose-backup/restore-stage")
+TOPOLOGY_TARGETS = {
+    "/home/user-data/config": ("compose/config", "dir"),
+    "/etc/urmail/urmaild.env": ("compose/env/urmaild", "file"),
+    "/etc/urmail/agent.env": ("compose/env/agent", "file"),
+    "/root/p4-cutover/checkout/.env": ("compose/project/env", "file"),
+    **{f"/root/p4-cutover/checkout/{name}": (f"compose/project/{name}", "file")
+       for name in ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml",
+                    "docker-compose.override.yml", "docker-compose.override.yaml",
+                    "docker-compose.observability.yml", "docker-compose.observability.yaml")},
+}
+TIMERS = ("urmail-backup-auto.timer", COMPOSE_BACKUP_TIMER, "urmail-cert-renew.timer", "urmail-usage-sync.timer")
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 STATE_DIR = Path("/var/lib/urmail-compose-mail-backup")
 NATIVE_FLAGS = ("URMAIL_WORKERS_HELD", "URMAIL_QUARANTINED", "URMAIL_ALLOW_TEST_USER")
@@ -176,11 +193,22 @@ def inspect_inventory(plan, rows, roots):
     require(sum(r["Id"] == plan["caddy"]["id"] and (r["Config"]["Labels"] or {}).get(LABEL + "project") == "urmail"
                 and (r["Config"]["Labels"] or {}).get(LABEL + "service") == "caddy" for r in rows) == 1,
             "missing pinned Caddy")
+    if plan.get("db_engine", "sqlite") == "postgres":
+        pg = plan.get("postgres")
+        require(isinstance(pg, dict) and re.fullmatch(r"[0-9a-f]{64}", pg.get("id", "")),
+                "PostgreSQL container is not pinned")
+        matches = [r for r in rows if r["Id"] == pg["id"]]
+        require(len(matches) == 1 and matches[0]["Image"] == pg["image"]
+                and status(matches[0]) == "running" and not matches[0]["State"]["Paused"]
+                and (matches[0]["Config"]["Labels"] or {}).get(LABEL + "project") == "urmail"
+                and (matches[0]["Config"]["Labels"] or {}).get(LABEL + "service") == "pg"
+                and matches[0]["Name"].lstrip("/") == pg["name"],
+                "pinned PostgreSQL container identity or state changed")
     return by_service
 
 
 def unit_info(name):
-    output = subprocess.run(["systemctl", "show", "--property=LoadState,ActiveState,FragmentPath,UnitFileState,Job",
+    output = subprocess.run(["systemctl", "show", "--property=LoadState,ActiveState,FragmentPath,UnitFileState,Job,MainPID",
                              "--", name], text=True, stdout=subprocess.PIPE, check=False)
     state = dict(s.split("=", 1) for s in output.stdout.splitlines() if "=" in s)
     require(output.returncode == 0 or (output.returncode == 4 and state.get("LoadState") == "not-found"),
@@ -194,6 +222,10 @@ def unit_info(name):
 def units_idle(plan, allowed_timers=()):
     for name in SYSTEMD_UNITS:
         info = unit_info(name)
+        if name == COMPOSE_BACKUP_SERVICE and info["ActiveState"] == "active":
+            main_pid = info.get("MainPID", "0")
+            if main_pid.isdigit() and int(main_pid) == os.getpid():
+                continue
         if name in TIMERS and name in allowed_timers and info["ActiveState"] == "active":
             continue
         require(info["ActiveState"] in {"inactive", "failed"}, f"host unit not quiescent: {name}")
@@ -238,6 +270,8 @@ def timers(state, persist, resume=False):
 
 
 def sqlite_paths(plan):
+    if plan.get("db_engine", "sqlite") != "sqlite":
+        return []
     db = plan["sqlite"]
     return [Path(db + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
 
@@ -370,18 +404,42 @@ def discover(rows):
     files = [r["Config"]["Labels"][LABEL + "project.config_files"].split(",") for r in selected.values()]
     union = list(dict.fromkeys(path for ordered in sorted(files, key=len, reverse=True) for path in ordered))
     env_files = ["/etc/urmail/urmaild.env", "/etc/urmail/agent.env"]
-    db = base + "/db/urmail.sqlite"
     app = selected["urmaild"]
     app_env = dict(v.split("=", 1) for v in app["Config"]["Env"] if "=" in v)
-    db_in_app = app_env.get("URMAIL_SQLITE_PATH") or mount_translation(app["Mounts"], db)
+    engine = app_env.get("URMAIL_DB_ENGINE", "").strip().lower() or app_env.get("DB_ENGINE", "").strip().lower()
+    if not engine:
+        engine = "postgres" if app_env.get("URMAIL_DATABASE_URL", "").startswith(("postgres://", "postgresql://")) else "sqlite"
+    require(engine in {"postgres", "sqlite"}, "unsupported live database engine")
+    db = base + "/db/urmail.sqlite" if engine == "sqlite" else ""
+    db_in_app = (app_env.get("URMAIL_SQLITE_PATH") or mount_translation(app["Mounts"], db)) if db else ""
     postfix = postfix_inputs(selected["postfix"])
     plan = {"cli": str(base_cli), "cli_sha256": digest, "maintenance_root": "/var/lib/urmail-backup",
-            "spool": "/var/backups/urmail", "storage_root": base, "sqlite": db, "project_dir": project,
+            "spool": "/var/backups/urmail", "storage_root": base, "db_engine": engine, "project_dir": project,
             "master_key": "/etc/urmail/master.key", "env_files": env_files, "compose_env_files": [project+"/.env"],
             "db_in_urmaild": db_in_app, "mail_in_dovecot": dove_mail_mount(selected["dovecot"], base + "/mail"),
             "postfix_spool": postfix["queue"], "postfix_configs": [postfix["main"], postfix["master"]],
             "caddyfile": mount_translation(selected["caddy"]["Mounts"], "/etc/caddy/Caddyfile", reverse=True),
             "compose_files": union, "containers": {s:pin(selected[s]) for s in SERVICES}, "caddy": pin(selected["caddy"])}
+    if db:
+        plan["sqlite"] = db
+    else:
+        app_db = database_identity(app_env.get("URMAIL_DATABASE_URL_MIGRATE", ""), "pg", "urmail_migrate")
+        host_env = read_env_files(env_files)
+        host_url = urlsplit(host_env.get("URMAIL_DATABASE_URL_MIGRATE", ""))
+        require(host_url.hostname in {"127.0.0.1", "localhost", "::1"},
+                "host PostgreSQL migration URL is not loopback-bound")
+        host_db = database_identity(host_env.get("URMAIL_DATABASE_URL_MIGRATE", ""), expected_user="urmail_migrate")
+        require(host_env.get("URMAIL_BACKUP_POSTGRES_CONTAINER"),
+                "host PostgreSQL backup container is not configured")
+        require(host_db == app_db,
+                "host and Compose PostgreSQL backup URLs select different databases")
+        selected_pg = [r for r in rows if r["Name"].lstrip("/") == host_env["URMAIL_BACKUP_POSTGRES_CONTAINER"]]
+        require(len(selected_pg) == 1 and (selected_pg[0]["Config"]["Labels"] or {}).get(LABEL + "project") == "urmail"
+                and (selected_pg[0]["Config"]["Labels"] or {}).get(LABEL + "service") == "pg"
+                and status(selected_pg[0]) == "running" and not selected_pg[0]["State"]["Paused"],
+                "configured PostgreSQL backup container is not the live urMail pg service")
+        plan["postgres"] = {"id": selected_pg[0]["Id"], "image": selected_pg[0]["Image"],
+                            "name": selected_pg[0]["Name"].lstrip("/")}
     plan["caddy"]["started_at"] = selected["caddy"]["State"]["StartedAt"]
     plan["config_mounts"] = live_config_mounts(plan, selected.values())
     check_compose_files(plan, selected.values())
@@ -403,7 +461,8 @@ def check_compose_files(plan, rows):
 
 def check_live_bindings(plan, writers):
     app, dovecot, postfix = writers["urmaild"], writers["dovecot"], writers["postfix"]
-    check_same(plan["sqlite"], container_file(app, plan["db_in_urmaild"]))
+    if plan.get("db_engine", "sqlite") == "sqlite":
+        check_same(plan["sqlite"], container_file(app, plan["db_in_urmaild"]))
     require(dove_mail_mount(dovecot, Path(plan["storage_root"]) / "mail") == plan["mail_in_dovecot"],
             "Dovecot mail_location changed since discovery")
     active_postfix = postfix_inputs(postfix)
@@ -469,23 +528,28 @@ def check_paths(plan, rows, writers):
         require(path.is_dir() and not path.is_symlink(), f"required backup directory unavailable: {path}")
     require(Path(plan["master_key"]).is_file(), "native master key missing")
     app_env = dict(entry.split("=", 1) for entry in app["Config"]["Env"] if "=" in entry)
-    effective_db = app_env.get("URMAIL_SQLITE_PATH")
-    # The entrypoint can derive the value from the operator file. A live process
-    # holding the database inode is direct evidence even when the key is absent.
-    require((not effective_db or effective_db == plan["db_in_urmaild"])
-            and app_env.get("URMAIL_DB_ENGINE", "").strip().lower() in {"", "sqlite"},
-            "running app's database setting conflicts with the plan")
-    top = run(DOCKER + ["top", app["Id"], "-eo", "pid"]).splitlines()[1:]
-    db = Path(plan["sqlite"])
-    def holds_db(pid):
-        for fd in Path("/proc", pid, "fd").iterdir():
-            try:
-                if fd.samefile(db):
-                    return True
-            except FileNotFoundError:
-                continue
-        return False
-    require(any(holds_db(pid.strip()) for pid in top if pid.strip().isdigit()), "SQLite file is not open in urmaild")
+    live_engine = app_env.get("URMAIL_DB_ENGINE", "").strip().lower() or app_env.get("DB_ENGINE", "").strip().lower()
+    if not live_engine:
+        live_engine = "postgres" if app_env.get("URMAIL_DATABASE_URL", "").startswith(("postgres://", "postgresql://")) else "sqlite"
+    require(live_engine == plan.get("db_engine", "sqlite"), "running app database engine differs from the pinned plan")
+    if live_engine == "sqlite":
+        effective_db = app_env.get("URMAIL_SQLITE_PATH")
+        require(not effective_db or effective_db == plan["db_in_urmaild"],
+                "running app's SQLite path conflicts with the plan")
+        top = run(DOCKER + ["top", app["Id"], "-eo", "pid"]).splitlines()[1:]
+        db = Path(plan["sqlite"])
+        def holds_db(pid):
+            for fd in Path("/proc", pid, "fd").iterdir():
+                try:
+                    if fd.samefile(db):
+                        return True
+                except FileNotFoundError:
+                    continue
+            return False
+        require(any(holds_db(pid.strip()) for pid in top if pid.strip().isdigit()), "SQLite file is not open in urmaild")
+    else:
+        require(app_env.get("URMAIL_DATABASE_URL", "").startswith(("postgres://", "postgresql://")),
+                "running PostgreSQL app has no database URL")
     project_dotenv = Path(plan["project_dir"]) / ".env"
     if project_dotenv.exists():
         require(str(project_dotenv) in plan["compose_env_files"], "project .env missing from supplement")
@@ -496,8 +560,16 @@ def check_paths(plan, rows, writers):
         secure(path)
     require(tuple(plan["env_files"]) == ("/etc/urmail/urmaild.env", "/etc/urmail/agent.env"),
             "expected the production service's ordered EnvironmentFiles")
-    db = Path(plan["sqlite"]).resolve(strict=True)
-    check_live_schema(db)
+    if plan.get("db_engine", "sqlite") == "sqlite":
+        db = Path(plan["sqlite"]).resolve(strict=True)
+        check_live_schema(db)
+    else:
+        app_db = database_identity(app_env.get("URMAIL_DATABASE_URL_MIGRATE", ""), "pg", "urmail_migrate")
+        host_env = env_inputs(plan)
+        host_url = urlsplit(host_env.get("URMAIL_DATABASE_URL_MIGRATE", ""))
+        require(host_url.hostname in {"127.0.0.1", "localhost", "::1"}
+                and database_identity(host_env.get("URMAIL_DATABASE_URL_MIGRATE", ""), expected_user="urmail_migrate") == app_db,
+                "host backup database does not match the live PostgreSQL database")
 
 
 def check_live_schema(db):
@@ -552,12 +624,103 @@ def write_state(path, state):
     sync_directory(path.parent)
 
 
+def write_pinned_plan(plan, target=PINNED_PLAN):
+    require(target == PINNED_PLAN, "pinned plan path is fixed")
+    secure(target.parent, directory=True)
+    secure(STATE_DIR.parent, directory=True)
+    STATE_DIR.mkdir(mode=0o700, exist_ok=True)
+    secure(STATE_DIR, directory=True, private=True)
+    with (STATE_DIR / "window.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not os.path.lexists(STATE_DIR / "active.json"), "active backup window prevents plan refresh")
+        if os.path.lexists(target):
+            secure(target, private=True)
+            require(not target.is_symlink(), "pinned plan cannot be a symbolic link")
+        raw = (json.dumps(plan, sort_keys=True, indent=2) + "\n").encode()
+        temp = target.with_suffix(".json.new")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temp, target)
+        sync_directory(target.parent)
+
+
 def sync_directory(directory):
     fd = os.open(directory, os.O_DIRECTORY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def compose_receipt_path(plan):
+    root = secure(plan["maintenance_root"], directory=True, private=True)
+    return root / "compose-writers-stopped.json"
+
+
+def process_start_ticks(pid):
+    """Return Linux procfs field 22 so a recycled PID cannot renew a receipt."""
+    raw = Path(f"/proc/{pid}/stat").read_text()
+    close = raw.rfind(")")
+    require(close >= 0, "coordinator process identity is unavailable")
+    fields = raw[close + 1:].split()
+    require(len(fields) > 19 and fields[19].isdigit(), "coordinator process identity is malformed")
+    return int(fields[19])
+
+
+def write_compose_receipt(plan, state, writers):
+    """Publish one generation-bound proof while every pinned writer is stopped."""
+    require(set(writers) == set(SERVICES), "receipt requires the complete pinned writer set")
+    check_stopped(state, writers)
+    path = compose_receipt_path(plan)
+    require(not os.path.lexists(path), "stale Compose writers-stopped receipt exists")
+    receipt = {
+        "version": 1,
+        "generation": state["stamp"],
+        "created_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "coordinator_pid": os.getpid(),
+        "coordinator_start_ticks": process_start_ticks(os.getpid()),
+        "project": "urmail",
+        "stopped_services": list(SERVICES),
+    }
+    raw = (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb", closefd=False) as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(fd)
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_mode & 0o777 == 0o600,
+                "unsafe Compose writers-stopped receipt")
+    finally:
+        os.close(fd)
+    sync_directory(path.parent)
+    return path
+
+
+def remove_compose_receipt(plan, generation):
+    path = compose_receipt_path(plan)
+    if not os.path.lexists(path):
+        return
+    secure(path, private=True)
+    require(not path.is_symlink(), "Compose writers-stopped receipt became a symlink")
+    try:
+        receipt = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise Refusal("Compose writers-stopped receipt cannot be safely removed") from error
+    require(receipt.get("version") == 1 and receipt.get("generation") == generation and
+            receipt.get("project") == "urmail" and receipt.get("stopped_services") == list(SERVICES),
+            "Compose writers-stopped receipt identity changed")
+    path.unlink()
+    sync_directory(path.parent)
 
 
 def status(row):
@@ -672,23 +835,43 @@ def env_inputs(plan):
     env = read_env_files(plan["env_files"])
     env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     env["URMAIL_ENV_FILE"] = plan["env_files"][-1]
-    for key, default, want in (("URMAIL_SQLITE_PATH", "", plan["sqlite"]),
-                               ("URMAIL_STORAGE_ROOT", "/var/mail", plan["storage_root"]),
+    for key, default, want in (("URMAIL_STORAGE_ROOT", "/var/mail", plan["storage_root"]),
                                ("URMAIL_MASTER_KEY_PATH", "/etc/urmail/master.key", plan["master_key"]),
                                ("URMAIL_MAINTENANCE_ROOT", "/var/lib/urmail-backup", plan["maintenance_root"])):
         require((env.get(key) or default) == want, f"effective native backup setting differs: {key}")
-    require(env.get("URMAIL_DB_ENGINE", "").strip().lower() in {"", "sqlite"},
-            "explicit native database engine conflicts with live SQLite")
     require(not env.get("URMAIL_ALLOW_TEST_USER") and
             all(env.get(k, "").lower() in {"", "0", "f", "false"} for k in NATIVE_FLAGS[:2]), "native hold exists")
-    # The verified live SQLite inode and schema decide the engine. Go overlays
-    # empty process variables on its legacy file, so PG credentials cannot leak
-    # into this SQLite-only native call. Neither EnvironmentFile is changed.
-    env["URMAIL_DB_ENGINE"] = "sqlite"
-    for key in ("URMAIL_DATABASE_URL", "URMAIL_DATABASE_URL_MIGRATE", "URMAIL_DATABASE_URL_PLATFORM",
-                "URMAIL_DATABASE_URL_DOVECOT"):
-        env[key] = ""
+    engine = plan.get("db_engine", "sqlite")
+    require(engine in {"postgres", "sqlite"}, "unsupported pinned database engine")
+    configured = env.get("URMAIL_DB_ENGINE", "").strip().lower() or env.get("DB_ENGINE", "").strip().lower()
+    require(not configured or configured == engine, "host backup database engine conflicts with live Compose")
+    if engine == "sqlite":
+        require((env.get("URMAIL_SQLITE_PATH") or plan["sqlite"]) == plan["sqlite"],
+                "effective SQLite path differs from live Compose")
+        env["URMAIL_DB_ENGINE"] = "sqlite"
+        for key in ("URMAIL_DATABASE_URL", "URMAIL_DATABASE_URL_MIGRATE", "URMAIL_DATABASE_URL_PLATFORM",
+                    "URMAIL_DATABASE_URL_DOVECOT"):
+            env[key] = ""
+    else:
+        require(env.get("URMAIL_BACKUP_POSTGRES_CONTAINER"),
+                "PostgreSQL backup container is not configured in the host environment")
+        require(env.get("URMAIL_DATABASE_URL_MIGRATE", "").startswith(("postgres://", "postgresql://")),
+                "host PostgreSQL migration URL is not configured")
+        env["URMAIL_DB_ENGINE"] = "postgres"
     return env
+
+
+def database_identity(raw, expected_host=None, expected_user=None):
+    parsed = urlsplit(raw)
+    require(parsed.scheme in {"postgres", "postgresql"} and parsed.hostname and parsed.path.count("/") == 1,
+            "PostgreSQL URL shape is invalid")
+    database = parsed.path[1:]
+    require(database and re.fullmatch(r"[A-Za-z0-9_]{1,63}", database), "PostgreSQL database name is invalid")
+    if expected_host is not None:
+        require(parsed.hostname == expected_host, "Compose PostgreSQL URL points to another service")
+    if expected_user is not None:
+        require(parsed.username == expected_user, "PostgreSQL URL uses an unexpected role")
+    return database
 
 
 def input_fingerprint(paths):
@@ -762,11 +945,16 @@ def assert_no_open_writers(paths, proc_root=Path("/proc")):
             continue
 
 
-def verify_manifest(path, stage, stamp):
+def verify_manifest(path, stage, stamp, db_engine="sqlite"):
     data = json.loads(secure(path, private=True).read_text())
     require(data.get("scope") == "local-mail-and-metadata" and data.get("consistent_maintenance") is True,
             "native manifest scope or maintenance flag is invalid")
-    expected = {f"urmail-{stamp}.sqlite", f"urmail-mail-{stamp}.tar.gz", f"urmail-config-{stamp}.tar.gz"}
+    db_name = f"urmail-{stamp}.dump" if db_engine == "postgres" else f"urmail-{stamp}.sqlite"
+    expected = {db_name, f"urmail-mail-{stamp}.tar.gz",
+                f"urmail-postfix-queue-{stamp}.tar.gz", f"urmail-config-{stamp}.tar.gz"}
+    topology_name = f"urmail-topology-{stamp}.tar.gz"
+    if (stage / topology_name).is_file():
+        expected.add(topology_name)
     artifacts = data.get("artifacts", [])
     require(len(artifacts) == len(expected) and {a["name"] for a in artifacts} == expected,
             "native complete artifact set is invalid")
@@ -774,18 +962,261 @@ def verify_manifest(path, stage, stamp):
         f = secure(stage / a["name"], private=True)
         require(f.stat().st_size == a["size"] and file_hash(f) == a["sha256"],
                 f"native artifact verification failed: {f.name}")
+        if a["name"] == db_name:
+            require(a.get("kind") == ("pg_dump" if db_engine == "postgres" else "sqlite-snapshot"),
+                    "native database artifact kind differs from the live engine")
+        if a["name"].startswith("urmail-postfix-queue-"):
+            require(a.get("kind") == "postfix_queue_tar", "native Postfix queue artifact kind is invalid")
+        if a["name"] == topology_name:
+            require(a.get("kind") == "compose_topology_tar", "Compose topology artifact kind is invalid")
+    topology_slots = [(name, slot) for name, slot in data.get("slots", {}).items()
+                      if slot.get("artifact") == topology_name]
+    require(topology_slots, "Compose topology artifact has no logical restore slots")
+    fixed = {slot_name: (target, kind) for target, (slot_name, kind) in TOPOLOGY_TARGETS.items()}
+    for slot_name, slot in topology_slots:
+        require(slot_name in fixed and slot.get("target_path") == fixed[slot_name][0]
+                and slot.get("archive_path") == fixed[slot_name][0].lstrip("/")
+                and slot.get("kind") == fixed[slot_name][1],
+                "Compose topology manifest slot is outside the fixed restore allowlist")
     checksums = secure(stage / f"urmail-{stamp}.sha256", private=True)
     expected_lines = {f"{a['sha256']}  {a['name']}" for a in artifacts}
     lines = checksums.read_text().splitlines()
     require(len(lines) == len(expected_lines) and set(lines) == expected_lines, "native checksum list differs from manifest")
 
 
+def attach_topology_artifact(manifest_path, topology_path, stamp, topology_paths):
+    data = json.loads(secure(manifest_path, private=True).read_text())
+    expected_name = f"urmail-topology-{stamp}.tar.gz"
+    require(topology_path.name == expected_name and topology_path.is_file() and not topology_path.is_symlink(),
+            "topology artifact identity is invalid")
+    artifacts = data.get("artifacts")
+    require(isinstance(artifacts, list) and not any(a.get("name") == expected_name for a in artifacts),
+            "topology artifact already appears in native manifest")
+    info = topology_path.stat()
+    artifacts.append({"name": expected_name, "sha256": file_hash(topology_path), "size": info.st_size,
+                      "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "gid": info.st_gid,
+                      "kind": "compose_topology_tar"})
+    slots = data.setdefault("slots", {})
+    require(isinstance(slots, dict), "native manifest slots are invalid")
+    for target, (slot_name, kind) in topology_targets_for_paths(topology_paths).items():
+        require(slot_name not in slots, "Compose topology slot already exists")
+        slots[slot_name] = {"artifact": expected_name, "archive_path": target.lstrip("/"),
+                            "target_path": target, "kind": kind}
+    manifest_path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
+    checksums = manifest_path.with_name(f"urmail-{stamp}.sha256")
+    with checksums.open("a") as stream:
+        stream.write(f"{file_hash(topology_path)}  {expected_name}\n")
+    for path in (manifest_path, checksums):
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+
+
 def tar_inputs(plan):
-    paths = sorted(set(map(Path, supplements(plan))))
+    # The native mail archive already owns archived messages. The topology
+    # artifact contains only runtime configuration and Compose deployment files.
+    paths = [Path(plan["storage_root"]) / "config", *map(Path, plan["compose_files"]),
+             *map(Path, plan["compose_env_files"]), *map(Path, plan["env_files"])]
+    for path in paths:
+        require(str(path) in TOPOLOGY_TARGETS, f"topology input is outside the fixed restore allowlist: {path}")
+    paths = sorted(set(paths))
     return [path for path in paths if not any(parent in paths for parent in path.parents)]
 
 
-def verify_topology(bundle, paths, metadata_roots=()):
+def topology_tar_command(bundle, plan, paths):
+    spool = Path(plan["postfix_spool"])
+    require(spool.is_absolute(), "Postfix spool path must be absolute")
+    excluded = spool.relative_to("/").as_posix()
+    return ["tar", "--exclude=" + excluded, "--numeric-owner", "-czf", str(bundle), "-C", "/", "--",
+            *(str(path.relative_to("/")) for path in paths)]
+
+
+def topology_targets_for_paths(paths):
+    targets = {}
+    available = {str(path) for path in paths}
+    config_root = "/home/user-data/config"
+    for target, (slot_name, kind) in TOPOLOGY_TARGETS.items():
+        if target in available:
+            # Slots are generated from this fixed table, never from manifest paths.
+            targets[target] = (slot_name, kind)
+        elif target.startswith(config_root + "/") and config_root in available:
+            continue
+    require(targets, "no fixed Compose topology targets were selected")
+    return targets
+
+
+def rooted_mkdir(parent_fd, name, mode=0o700):
+    try:
+        os.mkdir(name, mode, dir_fd=parent_fd)
+    except FileExistsError:
+        pass
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+
+
+def open_fixed_directory(path, create):
+    require(path.is_absolute(), "fixed staging path must be absolute")
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:]:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                require(create, "fixed staging directory does not exist")
+                next_fd = rooted_mkdir(fd, part, 0o700)
+            try:
+                verify_trusted_directory_fd(next_fd, f"fixed staging path component {part}")
+            except Exception:
+                os.close(next_fd)
+                raise
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def verify_trusted_directory_fd(fd, label):
+    info = os.fstat(fd)
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+            f"{label} must be root-owned and not group/world writable")
+
+
+def verify_private_root_fd(fd, label):
+    info = os.fstat(fd)
+    require(info.st_uid == 0 and stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o077,
+            f"{label} must be a root-owned directory with mode 0700 or stricter")
+
+
+def normalized_tar_member(name, is_directory):
+    require(isinstance(name, str) and name and not name.startswith("/")
+            and "\\" not in name and "\x00" not in name,
+            "topology member has an absolute or malformed path")
+    trailing_slash = name.endswith("/")
+    require(not trailing_slash or (is_directory and not name.endswith("//")),
+            "topology member has an invalid trailing separator")
+    raw = name[:-1] if trailing_slash else name
+    parts = raw.split("/")
+    require(raw and all(part not in {"", ".", ".."} for part in parts),
+            "topology member has an empty, dot or parent path component")
+    normalized = posixpath.normpath(raw)
+    require(normalized == raw and normalized not in {"", ".", ".."}
+            and not normalized.startswith("../"), "topology member path is not canonical")
+    return normalized
+
+
+def rooted_write(root_fd, relative, source, mode):
+    parts = relative.split("/")
+    require(parts and all(p not in {"", ".", ".."} for p in parts), "unsafe rooted extraction path")
+    parent_fd = os.dup(root_fd)
+    try:
+        for part in parts[:-1]:
+            child_fd = rooted_mkdir(parent_fd, part)
+            os.close(parent_fd)
+            parent_fd = child_fd
+        fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     mode & 0o700, dir_fd=parent_fd)
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as output:
+                while True:
+                    block = source.read(1024 * 1024)
+                    if not block:
+                        break
+                    output.write(block)
+                output.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+
+
+def restore_stage(manifest_path, artifact_path, stage_path):
+    manifest_path = secure(manifest_path, private=True)
+    artifact_path = secure(artifact_path, private=True)
+    stage_path = Path(stage_path)
+    require(stage_path.is_absolute() and stage_path != RESTORE_STAGE_ROOT
+            and stage_path.parent == RESTORE_STAGE_ROOT
+            and re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", stage_path.name),
+            "restore stage must be a timestamped direct child of the fixed staging root")
+    data = json.loads(manifest_path.read_text())
+    require(data.get("version") == 3 and data.get("layout_version") == 1,
+            "Compose restore staging requires a v3 layout manifest")
+    name = artifact_path.name
+    artifact = next((a for a in data.get("artifacts", []) if a.get("name") == name), None)
+    require(artifact and artifact.get("kind") == "compose_topology_tar", "manifest does not authorize this topology artifact")
+    require(artifact_path.stat().st_size == artifact.get("size") and file_hash(artifact_path) == artifact.get("sha256"),
+            "topology artifact hash or size differs from manifest")
+    allowed = {slot: (Path(target).relative_to("/").as_posix(), kind, target)
+               for target, (slot, kind) in TOPOLOGY_TARGETS.items()}
+    selected = {}
+    for slot_name, slot in data.get("slots", {}).items():
+        if slot.get("artifact") != name:
+            continue
+        require(slot_name in allowed, "unknown Compose topology slot")
+        archive_path, kind, target = allowed[slot_name]
+        require(slot.get("archive_path") == archive_path and slot.get("target_path") == target
+                and slot.get("kind") == kind, "Compose topology slot differs from the fixed allowlist")
+        selected[archive_path] = (slot_name, kind)
+    require(selected, "manifest has no approved Compose topology slots")
+    stage_parent_fd = open_fixed_directory(RESTORE_STAGE_ROOT, create=True)
+    try:
+        verify_private_root_fd(stage_parent_fd, "fixed restore staging root")
+        try:
+            os.mkdir(stage_path.name, 0o700, dir_fd=stage_parent_fd)
+        except FileExistsError as error:
+            raise Refusal("restore generation staging directory already exists") from error
+        root_fd = os.open(stage_path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=stage_parent_fd)
+        verify_private_root_fd(root_fd, "restore generation staging directory")
+    finally:
+        os.close(stage_parent_fd)
+    try:
+        with tarfile.open(artifact_path, "r:gz") as archive:
+            seen = set()
+            for member in archive:
+                member_path = normalized_tar_member(member.name, member.isdir())
+                require(member_path not in seen, "duplicate topology member")
+                seen.add(member_path)
+                matches = [(prefix, info) for prefix, info in selected.items()
+                           if member_path == prefix or member_path.startswith(prefix + "/")]
+                require(len(matches) == 1, "topology member is outside the approved slots")
+                prefix, (slot_name, kind) = matches[0]
+                relative = member_path[len(prefix):].lstrip("/")
+                if kind == "file":
+                    require(not relative and member.isfile(), "Compose file slot must be one regular file")
+                    relative = slot_name.replace("/", "_")
+                else:
+                    require(member.isdir() or (member.isfile() and relative), "config slot contains an unsupported member")
+                    if not relative:
+                        continue
+                    relative = slot_name.replace("/", "_") + "/" + relative
+                if member.isdir():
+                    parent_fd = os.dup(root_fd)
+                    try:
+                        for part in relative.split("/"):
+                            child_fd = rooted_mkdir(parent_fd, part)
+                            os.close(parent_fd)
+                            parent_fd = child_fd
+                    finally:
+                        os.close(parent_fd)
+                    continue
+                require(member.isfile(), "restore staging rejects links and special files")
+                source = archive.extractfile(member)
+                require(source is not None, "topology member has no data")
+                with source:
+                    rooted_write(root_fd, relative, source, member.mode)
+        require(seen, "topology archive contained no restorable files")
+        os.fsync(root_fd)
+    except Exception:
+        os.close(root_fd)
+        import shutil
+        shutil.rmtree(stage_path, ignore_errors=True)
+        raise
+    else:
+        os.close(root_fd)
+    return stage_path
+
+
+def verify_topology(bundle, paths, metadata_roots=(), excluded_roots=()):
     # Compare member names and kinds against BOTH configuration and live archive
     # trees. GNU tar intentionally skips sockets; the service recreates them.
     expected = {}
@@ -797,8 +1228,12 @@ def verify_topology(bundle, paths, metadata_roots=()):
         expected[member] = (entry.st_mode, entry.st_uid, entry.st_gid, entry.st_size, entry.st_dev, entry.st_ino)
         if stat.S_ISDIR(entry.st_mode):
             for child in path.iterdir():
+                if any(child == excluded or child.is_relative_to(excluded) for excluded in excluded_roots):
+                    continue
                 visit(child)
     for path in paths:
+        if any(path == excluded or path.is_relative_to(excluded) for excluded in excluded_roots):
+            continue
         visit(path)
     regular = {}
     with tarfile.open(bundle, "r|gz") as archive:
@@ -855,7 +1290,7 @@ def publish(state, plan):
     require(file_hash(secure(manifest, private=True)) == state["native_manifest_sha256"]
             and file_hash(secure(bundle, private=True)) == state["topology_archive_sha256"],
             "published backup identity changed")
-    verify_manifest(manifest, spool, state["stamp"])
+    verify_manifest(manifest, spool, state["stamp"], plan.get("db_engine", "sqlite"))
     if stage.exists():
         for name in names:
             (stage / name).unlink(missing_ok=True)
@@ -871,6 +1306,8 @@ def collect(plan, state, guard, lockfd, persist):
     bundle = stage / f"urmail-topology-{stamp}.tar.gz"
     manifest = stage / f"urmail-{stamp}.manifest.json"
     roots = root_paths(plan)
+    if plan.get("db_engine", "sqlite") == "postgres":
+        return collect_postgres(plan, state, guard, lockfd, persist, roots, stage, bundle, manifest)
     db = Path(plan["sqlite"]).resolve(strict=True)
     sqlite_inputs = {p.resolve() for p in sqlite_paths(plan)}
     inputs = [path for path in roots if path not in sqlite_inputs]
@@ -885,11 +1322,13 @@ def collect(plan, state, guard, lockfd, persist):
         guard()
         with bundle.open("xb") as f:
             os.fchmod(f.fileno(), 0o600)
-        monitored(["tar", "--numeric-owner", "-czf", str(bundle), "-C", "/", "--",
-                   *(str(s.relative_to("/")) for s in tar_inputs(plan))], {"PATH": env_inputs(plan)["PATH"]}, guard, lockfd)
-        verify_topology(bundle, tar_inputs(plan), (Path(plan["postfix_spool"]),
+        topology_paths = tar_inputs(plan)
+        monitored(topology_tar_command(bundle, plan, topology_paths),
+                  {"PATH": env_inputs(plan)["PATH"]}, guard, lockfd)
+        verify_topology(bundle, topology_paths, (Path(plan["postfix_spool"]),
                                                   Path(plan["storage_root"]) / "archive",
-                                                  Path(plan["storage_root"]) / "mail"))
+                                                  Path(plan["storage_root"]) / "mail"),
+                        (Path(plan["postfix_spool"]),))
         cli = root_binary(plan["cli"], plan["cli_sha256"])
         # The native CLI checkpoints its input before VACUUM INTO. Even an
         # empty WAL truncate advances data_version on a separate reader. Give
@@ -907,15 +1346,61 @@ def collect(plan, state, guard, lockfd, persist):
         require(data_version() == first_version, "a separate SQLite writer committed during backup")
         guard()
     assert_no_open_writers(roots)
-    verify_manifest(manifest, stage, stamp)
+    attach_topology_artifact(manifest, bundle, stamp, tar_inputs(plan))
+    verify_manifest(manifest, stage, stamp, "sqlite")
     require((stage / f"urmail-{stamp}.sha256").is_file(), "native checksums missing")
     state["native_manifest"] = str(spool / manifest.name)
     state["native_manifest_sha256"] = file_hash(manifest)
     state["topology_archive"] = str(spool / bundle.name)
     state["topology_archive_sha256"] = file_hash(bundle)
     names = {bundle.name, manifest.name, f"urmail-{stamp}.sha256", f"urmail-{stamp}.sqlite",
-             f"urmail-mail-{stamp}.tar.gz", f"urmail-config-{stamp}.tar.gz"}
+             f"urmail-mail-{stamp}.tar.gz", f"urmail-postfix-queue-{stamp}.tar.gz",
+             f"urmail-config-{stamp}.tar.gz"}
     require({x.name for x in stage.iterdir()} == names, "unrecognized files in staged backup")
+    state["verified_files"] = sorted(names - {manifest.name}) + [manifest.name]
+    for file in stage.iterdir():
+        with file.open("rb") as stream:
+            os.fsync(stream.fileno())
+    sync_directory(stage)
+    guard()
+    persist()
+
+
+def collect_postgres(plan, state, guard, lockfd, persist, roots, stage, bundle, manifest):
+    stamp = state["stamp"]
+    spool = secure(plan["spool"], directory=True, private=True)
+    inputs = list(roots)
+    first_inputs = input_fingerprint(inputs)
+    assert_no_open_writers(roots)
+    env = env_inputs(plan)
+    guard()
+    with bundle.open("xb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+    topology_paths = tar_inputs(plan)
+    monitored(topology_tar_command(bundle, plan, topology_paths), {"PATH": env["PATH"]}, guard, lockfd)
+    verify_topology(bundle, topology_paths, excluded_roots=(Path(plan["postfix_spool"]),))
+    cli = root_binary(plan["cli"], plan["cli_sha256"])
+
+    def stable_guard():
+        guard()
+        require(first_inputs == input_fingerprint(inputs),
+                "mail, queue or configuration inputs changed during PostgreSQL capture")
+
+    monitored([str(cli), "backup", "--include-mail", "--maintenance", "--stamp", stamp,
+               "--out-dir", str(stage)], env, stable_guard, lockfd)
+    require(first_inputs == input_fingerprint(inputs), "backup inputs changed while writers were stopped")
+    assert_no_open_writers(roots)
+    attach_topology_artifact(manifest, bundle, stamp, topology_paths)
+    verify_manifest(manifest, stage, stamp, "postgres")
+    require((stage / f"urmail-{stamp}.sha256").is_file(), "native checksums missing")
+    state["native_manifest"] = str(spool / manifest.name)
+    state["native_manifest_sha256"] = file_hash(manifest)
+    state["topology_archive"] = str(spool / bundle.name)
+    state["topology_archive_sha256"] = file_hash(bundle)
+    names = {bundle.name, manifest.name, f"urmail-{stamp}.sha256", f"urmail-{stamp}.dump",
+             f"urmail-mail-{stamp}.tar.gz", f"urmail-postfix-queue-{stamp}.tar.gz",
+             f"urmail-config-{stamp}.tar.gz"}
+    require({file.name for file in stage.iterdir()} == names, "unrecognized files in staged PostgreSQL backup")
     state["verified_files"] = sorted(names - {manifest.name}) + [manifest.name]
     for file in stage.iterdir():
         with file.open("rb") as stream:
@@ -950,8 +1435,10 @@ def admit(plan, roots, rows, writers):
     for name in supplements(plan):
         path = Path(name)
         require(path.resolve(strict=True) == path, f"unresolved or symbolic supplemental path: {path}")
-    for name in ("sqlite", "storage_root", "master_key", "postfix_spool"):
+    for name in ("storage_root", "master_key", "postfix_spool"):
         require(Path(plan[name]).is_absolute(), f"{name} must be absolute")
+    if plan.get("db_engine", "sqlite") == "sqlite":
+        require(Path(plan["sqlite"]).is_absolute(), "sqlite must be absolute")
 
 
 def resume_check(plan, state):
@@ -982,8 +1469,11 @@ def resume_check(plan, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("operation", choices=["plan", "check", "backup", "resume"])
+    parser.add_argument("operation", choices=["plan", "pin", "check", "backup", "resume", "restore-stage"])
     parser.add_argument("--plan", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--stage", type=Path)
     parser.add_argument("--confirm-stopped-id", help="resume only: immutable ID of an ambiguous stop independently verified as ours")
     args = parser.parse_args()
     if args.operation in {"backup", "resume"}:
@@ -995,8 +1485,27 @@ def main():
     os.umask(0o077)
     os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     require(not os.environ.get("DOCKER_CONTEXT"), "a Docker context override is not allowed")
+    if args.operation == "restore-stage":
+        require(args.manifest is not None and args.artifact is not None and args.stage is not None,
+                "restore-stage requires --manifest, --artifact and --stage")
+        restore_stage(args.manifest, args.artifact, args.stage)
+        print(f"Verified topology artifacts extracted under fixed staging root: {args.stage}")
+        print("No Compose command was run; inspect and manually apply the staged files after separate review.")
+        return 0
     if args.operation == "plan":
         print(json.dumps(discover(get_all()), sort_keys=True, indent=2))
+        return 0
+    if args.operation == "pin":
+        require(args.plan is not None and args.plan == PINNED_PLAN,
+                f"pin requires the site plan path {PINNED_PLAN}")
+        plan = discover(get_all())
+        write_pinned_plan(plan)
+        print("Pinned the current Compose backup plan.")
+        return 0
+    if args.operation == "resume" and not os.path.lexists(STATE_DIR / "active.json"):
+        if os.path.lexists(STATE_DIR):
+            secure(STATE_DIR, directory=True, private=True)
+        print("No active Compose backup window needs recovery.")
         return 0
     require(args.plan is not None, "--plan is required for check, backup and resume")
     raw = secure(args.plan).read_bytes()
@@ -1019,6 +1528,7 @@ def main():
 
     if args.operation == "check":
         require(not os.path.lexists(path), "prior backup window needs resume")
+        require(not os.path.lexists(compose_receipt_path(plan)), "stale Compose writers-stopped receipt exists")
         admit(plan, roots, *inventory())
         print("Eligible for a backup window; no backup or release has occurred.")
         return
@@ -1028,11 +1538,15 @@ def main():
     with (STATE_DIR / "window.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.operation == "resume":
+            if not os.path.lexists(path):
+                print("No active Compose backup window needs recovery.")
+                return 0
             state = json.loads(secure(path, private=True).read_text())
             require(state["plan_sha256"] == plan_digest, "recovery requires the original exactly pinned site plan")
         else:
             require(not path.exists(), "prior backup window needs resume")
             rows, writers = inventory()
+            require(not os.path.lexists(compose_receipt_path(plan)), "stale Compose writers-stopped receipt exists")
             admit(plan, roots, rows, writers)
             stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             require(not list(Path(plan["spool"]).glob(f"*{stamp}*")) and not (STATE_DIR / (stamp+".json")).exists(),
@@ -1064,6 +1578,7 @@ def main():
                     def guarded_collection():
                         check_lease()
                         guard()
+                    write_compose_receipt(plan, state, load_rows())
                     collect(plan, state, guarded_collection, (lock.fileno(), writer_fd), persist)
             except (Refusal, OSError, ValueError, KeyError, sqlite3.Error, tarfile.TarError, subprocess.SubprocessError, KeyboardInterrupt) as error:
                 # On ordinary failures, reconcile only our recorded operations.
@@ -1095,6 +1610,7 @@ def main():
                 backup_error = safe_reason(error)
                 print(f"Backup publication failed: {backup_error}", file=sys.stderr)
         restore(state, load_rows, persist, docker_action)
+        remove_compose_receipt(plan, state["stamp"])
         timers(state, persist, resume=True)
         ensure_still_running(load_rows())
         require(not state["stopped"] and not state["timer_stops"], "window has not resumed")
@@ -1107,7 +1623,13 @@ def main():
             return 2
         print("Verified local native manifest:", state["native_manifest"])
         print("Separate topology archive:", state["topology_archive"], state["topology_archive_sha256"])
-        print("Offsite upload, independent verification and release authorization remain pending.")
+        cli = root_binary(plan["cli"], plan["cli_sha256"])
+        uploaded = subprocess.run([cli, "backup", "upload", "--manifest", state["native_manifest"],
+                                   "--configured-destination"], env=env_inputs(plan), stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        require(uploaded.returncode == 0,
+                f"configured offsite upload or remote verification failed (exit={uploaded.returncode})")
+        print("Configured offsite generation uploaded and remotely verified.")
         return 0
 
 

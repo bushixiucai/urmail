@@ -51,7 +51,7 @@ Usage:
   urmailctl backup [--out-dir DIR]  dump PostgreSQL and config/certificate files
   urmailctl restore mailbox --tenant-id T --mailbox-id M --address A --mail FILE --manifest FILE [--apply-review SHA256 --rollback-dir NEW_PRIVATE_DIR]
   urmailctl restore quarantine status|release [--restore-id ID --confirm-reconciled --source-isolated --reason TEXT]
-  urmailctl restore --dump FILE --force [--config FILE] [--database-url URL]
+  urmailctl restore --dump FILE --force [--config FILE --mail FILE --queue FILE --manifest FILE] [--database-url URL]
   urmailctl s5-recall-stage --target PATH [--source-env NAME] [--migrations-dir DIR]
                                    controlled offline recall preservation: private staging, verified, no-overwrite publish
   urmailctl recover-pending        recover a private pending agent journal while fenced (no service restart)

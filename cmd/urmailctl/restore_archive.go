@@ -30,12 +30,36 @@ func verifyBackupManifest(manifestPath string, files []string, requireMail bool)
 	if requireMail && (manifest.Scope != backupauto.ScopeComplete || !manifest.Consistent) {
 		return fmt.Errorf("mail restore requires a complete maintenance-window backup")
 	}
+	if requireMail && manifest.Version >= backupauto.ManifestVersion3 {
+		if err := validatePostfixQueueManifestSlot(manifest, nil); err != nil {
+			return err
+		}
+	}
 	entries := map[string]backupauto.Artifact{}
 	for _, entry := range manifest.Artifacts {
 		if filepath.Base(entry.Name) != entry.Name || entry.Name == "." {
 			return fmt.Errorf("invalid artifact name")
 		}
+		if _, exists := entries[entry.Name]; exists {
+			return fmt.Errorf("duplicate backup artifact")
+		}
 		entries[entry.Name] = entry
+	}
+	if requireMail {
+		queueCount := 0
+		for _, entry := range entries {
+			if entry.Kind == backupauto.KindPostfixQueueTar {
+				queueCount++
+			}
+		}
+		if queueCount != 1 {
+			return fmt.Errorf("complete mail restore requires exactly one Postfix queue artifact")
+		}
+		if manifest.Version >= backupauto.ManifestVersion3 {
+			if _, ok := manifest.Slots[backupauto.SlotMailPostfixQueue]; !ok {
+				return fmt.Errorf("complete v3 mail restore requires the Postfix queue backup slot")
+			}
+		}
 	}
 	for _, name := range files {
 		if name == "" {
@@ -84,6 +108,11 @@ func validateRestoreArchive(filename string) error {
 // validateRestoreArchiveWithManifest rejects traversal, absolute paths, and escaping links
 // before extraction, validating against manifest v3 logical slots or allowed managed roots.
 func validateRestoreArchiveWithManifest(filename, artifact string, manifest *backupauto.Manifest, cfg *config.Config, legacySlotMap map[string]string) error {
+	if manifest != nil && manifest.Version >= backupauto.ManifestVersion3 {
+		if err := validatePostfixQueueManifestSlot(manifest, cfg); err != nil {
+			return err
+		}
+	}
 	file, err := os.Open(filename) // #nosec G304 G703 -- root explicitly chooses the archive to validate.
 	if err != nil {
 		return err
@@ -158,6 +187,82 @@ func validateRestoreArchiveWithManifest(filename, artifact string, manifest *bac
 	}
 }
 
+func validatePostfixQueueManifestSlot(manifest *backupauto.Manifest, cfg *config.Config) error {
+	if manifest == nil || manifest.Version < backupauto.ManifestVersion3 {
+		return nil
+	}
+	stamp := backupauto.StampFor(manifest.CreatedAt)
+	var queueArtifacts []backupauto.Artifact
+	for _, artifact := range manifest.Artifacts {
+		if artifact.Kind == backupauto.KindPostfixQueueTar {
+			queueArtifacts = append(queueArtifacts, artifact)
+		}
+	}
+	slot, slotExists := manifest.Slots[backupauto.SlotMailPostfixQueue]
+	if len(queueArtifacts) == 0 && !slotExists {
+		return nil // Older v3 metadata-only/layout archives predate queue slots.
+	}
+	if len(queueArtifacts) != 1 || queueArtifacts[0].Name != "urmail-postfix-queue-"+stamp+".tar.gz" {
+		return fmt.Errorf("v3 backup must contain exactly one generation-bound Postfix queue artifact")
+	}
+	if !slotExists || slot.Artifact != queueArtifacts[0].Name || slot.Kind != "dir" {
+		return fmt.Errorf("v3 Postfix queue slot must reference its unique queue artifact as a directory")
+	}
+	allowed := map[string]bool{
+		"var/spool/postfix":           true,
+		"home/user-data/config/spool": true,
+		"srv/urmail/config/spool":     true,
+	}
+	if cfg != nil {
+		_, expected, err := postfixQueueLayout(cfg)
+		if err != nil {
+			return fmt.Errorf("Postfix queue restore target is unsupported: %w", err)
+		}
+		allowed = map[string]bool{expected: true}
+	}
+	if !allowed[slot.ArchivePath] {
+		return fmt.Errorf("v3 Postfix queue slot has an unsupported archive path")
+	}
+	return nil
+}
+
+func ensurePostfixQueueRestoreTargetHasNoFiles(cfg *config.Config, rootOverride string) error {
+	target, kind := targetDirectoryForSlot(backupauto.SlotMailPostfixQueue, cfg, rootOverride)
+	if target == "" || kind != "dir" {
+		return fmt.Errorf("Postfix queue restore target is unsupported")
+	}
+	info, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("Postfix queue restore target must be a real directory")
+	}
+	return filepath.WalkDir(target, func(name string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if name == target || entry.IsDir() {
+			return nil
+		}
+		return fmt.Errorf("Postfix queue restore target contains existing non-directory entry; clear or stage it before restore")
+	})
+}
+
+func isPostfixQueueArtifact(manifest *backupauto.Manifest, artifact string) bool {
+	if manifest != nil {
+		for _, entry := range manifest.Artifacts {
+			if filepath.Base(entry.Name) == filepath.Base(artifact) && entry.Kind == backupauto.KindPostfixQueueTar {
+				return true
+			}
+		}
+	}
+	return strings.HasPrefix(filepath.Base(artifact), "urmail-postfix-queue-")
+}
+
 // matchArchiveMemberToSlot matches an archive member name against Manifest v3 slots,
 // explicit legacy slot mappings, or historical default managed roots.
 func matchArchiveMemberToSlot(artifact, name string, manifest *backupauto.Manifest, legacySlotMap map[string]string, cfg *config.Config) (slotName, archivePrefix, kind string, ok bool) {
@@ -168,6 +273,9 @@ func matchArchiveMemberToSlot(artifact, name string, manifest *backupauto.Manife
 
 	// 1. Manifest v3 Logical Slots
 	if manifest != nil && manifest.Version >= backupauto.ManifestVersion3 && len(manifest.Slots) > 0 {
+		if validatePostfixQueueManifestSlot(manifest, cfg) != nil {
+			return "", "", "", false
+		}
 		var bestSlot string
 		var bestPrefix string
 		var bestKind string
@@ -251,6 +359,10 @@ func matchArchiveMemberToSlot(artifact, name string, manifest *backupauto.Manife
 		"etc/letsencrypt",
 		"var/mail/mail",
 		"var/mail",
+		"var/spool/postfix",
+	}
+	if queueRoot, _, err := postfixQueueLayout(cfg); err == nil {
+		defaultRoots = append(defaultRoots, strings.TrimPrefix(filepath.ToSlash(queueRoot), "/"))
 	}
 	if cfg != nil {
 		if cfg.StorageRoot != "" {
@@ -312,7 +424,15 @@ func rootToSlotName(root string, cfg *config.Config) string {
 		return backupauto.SlotMailSpool
 	case "var/mail/mail", "var/mail":
 		return backupauto.SlotMailStorage
+	case "var/spool/postfix":
+		return backupauto.SlotMailPostfixQueue
 	default:
+		if cfg != nil && cfg.StorageRoot == "/home/user-data" && root == "home/user-data/config/spool" {
+			return backupauto.SlotMailPostfixQueue
+		}
+		if cfg != nil && cfg.StorageRoot == "/srv/urmail/data/mail" && root == "srv/urmail/config/spool" {
+			return backupauto.SlotMailPostfixQueue
+		}
 		return root
 	}
 }
@@ -339,6 +459,14 @@ func targetDirectoryForSlot(slotName string, cfg *config.Config, rootOverride st
 		target = "/var/lib/urmail/archive"
 	case backupauto.SlotMailSpool:
 		target = "/var/lib/urmail/archive-spool"
+	case backupauto.SlotMailPostfixQueue:
+		target = "/var/spool/postfix"
+		if cfg != nil && cfg.StorageRoot == "/home/user-data" {
+			target = "/home/user-data/config/spool"
+		}
+		if cfg != nil && cfg.StorageRoot == "/srv/urmail/data/mail" {
+			target = "/srv/urmail/config/spool"
+		}
 	case backupauto.SlotConfigMasterKey:
 		target = targetMasterKey
 		kind = "file"
@@ -498,6 +626,11 @@ func applyDirMetadata(root *os.Root, relPath string, header *tar.Header) error {
 // extractRestoreArchive safely extracts archive members into their mapped slot destinations
 // using os.OpenRoot to ensure no traversal, absolute escapes, or symlink escapes occur.
 func extractRestoreArchive(archive, artifact string, manifest *backupauto.Manifest, cfg *config.Config, legacySlotMap map[string]string, rootOverride string) error {
+	if isPostfixQueueArtifact(manifest, artifact) {
+		if err := ensurePostfixQueueRestoreTargetHasNoFiles(cfg, rootOverride); err != nil {
+			return err
+		}
+	}
 	file, err := os.Open(archive) // #nosec G304 G703 -- root explicitly chooses the archive to extract.
 	if err != nil {
 		return err
