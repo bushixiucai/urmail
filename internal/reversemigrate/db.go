@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/datamigrate"
@@ -1088,9 +1090,6 @@ func suspendPGTriggers(ctx context.Context, tx pgx.Tx) ([]pgTriggerDef, error) {
 }
 
 func restoreAndVerifyPGTriggers(ctx context.Context, tx pgx.Tx, saved []pgTriggerDef) error {
-	if len(saved) == 0 {
-		return nil
-	}
 	hasTrig := make(map[string]bool, len(saved))
 	for _, tr := range saved {
 		if tr.enabled != "D" {
@@ -1118,37 +1117,184 @@ func restoreAndVerifyPGTriggers(ctx context.Context, tx pgx.Tx, saved []pgTrigge
 			return fmt.Errorf("pg trigger definition mismatch after restore for %s on %s", saved[i].name, saved[i].table)
 		}
 	}
-
-	if hasTrig["mailbox_password_version_guard"] {
-		var probeID int64
-		if err := tx.QueryRow(ctx, `SELECT id FROM mailboxes LIMIT 1`).Scan(&probeID); err == nil {
-			if err := probePGTriggerRejects(ctx, tx, "mailbox_password_version_guard",
-				`UPDATE mailboxes SET password_version = password_version + 1 WHERE id = $1`, probeID); err != nil {
-				return err
+	for _, required := range []struct {
+		name, table string
+		columns     []string
+		markers     []string
+	}{
+		{"mailbox_password_version_guard", "mailboxes", []string{"id", "password_hash", "password_version", "password_revoke_pending"}, []string{"password_hash", "password_version", "password_revoke_pending"}},
+		{"alias_sender_logins_guard", "mailbox_aliases", []string{"id", "tenant_id", "sender_logins"}, []string{"sender_logins"}},
+	} {
+		exists, columns, err := pgTableGuardColumns(ctx, tx, required.table)
+		if err != nil {
+			return fmt.Errorf("inspect %s guard schema: %w", required.name, err)
+		}
+		if !exists {
+			continue
+		}
+		isGuardSchema := false
+		for _, marker := range required.markers {
+			if _, ok := columns[marker]; ok {
+				isGuardSchema = true
+				break
 			}
+		}
+		if !isGuardSchema {
+			continue
+		}
+		var missing []string
+		for _, column := range required.columns {
+			if _, ok := columns[column]; !ok {
+				missing = append(missing, column)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("incomplete PostgreSQL guard schema for %s: missing columns %s", required.table, strings.Join(missing, ", "))
+		}
+		if !hasTrig[required.name] {
+			return fmt.Errorf("required PostgreSQL guard trigger %s is missing", required.name)
+		}
+	}
+
+	var probeErrors []error
+	if hasTrig["mailbox_password_version_guard"] {
+		if probeErr := probeMailboxGuard(ctx, tx); probeErr != nil {
+			probeErrors = append(probeErrors, probeErr)
 		}
 	}
 	if hasTrig["alias_sender_logins_guard"] {
 		var probeID int64
 		var colType string
-		if err := tx.QueryRow(ctx, `SELECT id, pg_typeof(sender_logins)::text FROM mailbox_aliases LIMIT 1`).Scan(&probeID, &colType); err == nil {
+		err := queryPGTriggerProbeRow(ctx, tx, `SELECT id, pg_typeof(sender_logins)::text FROM mailbox_aliases LIMIT 1`, &probeID, &colType)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if probeErr := probeEmptyAliasGuard(ctx, tx); probeErr != nil {
+				probeErrors = append(probeErrors, probeErr)
+			}
+		} else if err != nil {
+			probeErrors = append(probeErrors, fmt.Errorf("load alias_sender_logins_guard probe row: %w", err))
+		} else {
 			probeSQL := `UPDATE mailbox_aliases SET sender_logins = ARRAY['__e7_probe_invalid__']::text[] WHERE id = $1`
 			if colType == "jsonb" {
 				probeSQL = `UPDATE mailbox_aliases SET sender_logins = '["__e7_probe_invalid__"]'::jsonb WHERE id = $1`
 			}
-			if err := probePGTriggerRejects(ctx, tx, "alias_sender_logins_guard", probeSQL, probeID); err != nil {
-				return err
+			if probeErr := probePGTriggerRejects(ctx, tx, "alias_sender_logins_guard", "23514", "ALIAS_SENDER_LOGIN_NOT_TENANT_MAILBOX", func() error {
+				_, err := tx.Exec(ctx, probeSQL, probeID)
+				if err != nil {
+					return err
+				}
+				return nil
+			}); probeErr != nil {
+				probeErrors = append(probeErrors, probeErr)
 			}
 		}
 	}
-	return nil
+	return errors.Join(probeErrors...)
 }
 
-func probePGTriggerRejects(ctx context.Context, tx pgx.Tx, trigName, query string, arg any) error {
+func pgTableGuardColumns(ctx context.Context, tx pgx.Tx, table string) (bool, map[string]bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname=current_schema() AND c.relname=$1 AND c.relkind IN ('r','p'))`, table).Scan(&exists)
+	if err != nil {
+		return false, nil, err
+	}
+	columns := map[string]bool{}
+	if !exists {
+		return false, columns, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1`, table)
+	if err != nil {
+		return false, nil, err
+	}
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			rows.Close()
+			return false, nil, err
+		}
+		columns[column] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, nil, err
+	}
+	rows.Close()
+	return true, columns, nil
+}
+
+func probeMailboxGuard(ctx context.Context, tx pgx.Tx) error {
+	return probePGTriggerRejects(ctx, tx, "mailbox_password_version_guard", "23514", "MAILBOX_PASSWORD_VERSION_EXHAUSTED", func() error {
+		var domainID, tenantID int64
+		if err := tx.QueryRow(ctx, `SELECT id, tenant_id FROM domains ORDER BY id LIMIT 1`).Scan(&domainID, &tenantID); err != nil {
+			return fmt.Errorf("find domain fixture for mailbox guard probe: %w", err)
+		}
+		var probeID int64
+		if err := tx.QueryRow(ctx, `SELECT candidate FROM generate_series(-9223372036854775807::bigint,-9223372036854775800::bigint) AS s(candidate)
+			WHERE NOT EXISTS (SELECT 1 FROM mailboxes m WHERE m.id=s.candidate) ORDER BY candidate LIMIT 1`).Scan(&probeID); err != nil {
+			return fmt.Errorf("find unused mailbox id for guard probe: %w", err)
+		}
+		localPart := fmt.Sprintf("__e7_guard_probe_%d", probeID)
+		address := localPart + "@invalid.example"
+		if _, err := tx.Exec(ctx, `INSERT INTO mailboxes(id,tenant_id,domain_id,local_part,address,password_hash,password_version,password_revoke_pending)
+			OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,'probe',$6,false)`, probeID, tenantID, domainID, localPart, address, int64(math.MaxInt64)); err != nil {
+			return fmt.Errorf("insert mailbox guard probe fixture: %w", err)
+		}
+		_, err := tx.Exec(ctx, `UPDATE mailboxes SET password_hash='probe-updated' WHERE id=$1`, probeID)
+		return err
+	})
+}
+
+func probeEmptyAliasGuard(ctx context.Context, tx pgx.Tx) error {
+	var senderLoginsType string
+	if err := tx.QueryRow(ctx, `SELECT format_type(a.atttypid,a.atttypmod) FROM pg_attribute a
+		WHERE a.attrelid=to_regclass('mailbox_aliases') AND a.attname='sender_logins' AND a.attnum>0 AND NOT a.attisdropped`).Scan(&senderLoginsType); err != nil {
+		return fmt.Errorf("read sender_logins type for empty alias probe: %w", err)
+	}
+	return probePGTriggerRejects(ctx, tx, "alias_sender_logins_guard", "23514", "ALIAS_SENDER_LOGIN_NOT_TENANT_MAILBOX", func() error {
+		var domainID, tenantID int64
+		if err := tx.QueryRow(ctx, `SELECT id, tenant_id FROM domains ORDER BY id LIMIT 1`).Scan(&domainID, &tenantID); err != nil {
+			return fmt.Errorf("find domain fixture for empty alias probe: %w", err)
+		}
+		var insertSQL string
+		if senderLoginsType == "jsonb" {
+			insertSQL = `INSERT INTO mailbox_aliases(id,tenant_id,domain_id,local_part,target,kind,sender_logins)
+				OVERRIDING SYSTEM VALUE VALUES(0,$1,$2,'__e7_guard_probe__','__e7_guard_probe__@invalid.example','alias','["__e7_probe_invalid__"]'::jsonb)`
+		} else if senderLoginsType == "text[]" {
+			insertSQL = `INSERT INTO mailbox_aliases(id,tenant_id,domain_id,local_part,target,kind,sender_logins)
+				OVERRIDING SYSTEM VALUE VALUES(0,$1,$2,'__e7_guard_probe__','__e7_guard_probe__@invalid.example','alias',ARRAY['__e7_probe_invalid__']::text[])`
+		} else {
+			return fmt.Errorf("unsupported sender_logins type %q for empty alias guard probe", senderLoginsType)
+		}
+		_, err := tx.Exec(ctx, insertSQL, tenantID, domainID)
+		return err
+	})
+}
+
+// queryPGTriggerProbeRow isolates lookup errors so a failing guard lookup does
+// not prevent the other restored guards from being checked.
+func queryPGTriggerProbeRow(ctx context.Context, tx pgx.Tx, query string, dest ...any) error {
+	if _, err := tx.Exec(ctx, `SAVEPOINT e7_pg_trigger_lookup`); err != nil {
+		return fmt.Errorf("create trigger lookup savepoint: %w", err)
+	}
+	err := tx.QueryRow(ctx, query).Scan(dest...)
+	if _, rbErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT e7_pg_trigger_lookup`); rbErr != nil {
+		return fmt.Errorf("rollback trigger lookup savepoint: %w", rbErr)
+	}
+	if _, relErr := tx.Exec(ctx, `RELEASE SAVEPOINT e7_pg_trigger_lookup`); relErr != nil {
+		return fmt.Errorf("release trigger lookup savepoint: %w", relErr)
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return fmt.Errorf("PostgreSQL lookup failed (SQLSTATE %s)", pgErr.Code)
+	}
+	return err
+}
+
+func probePGTriggerRejects(ctx context.Context, tx pgx.Tx, trigName, wantSQLState, wantMessage string, operation func() error) error {
 	if _, err := tx.Exec(ctx, `SAVEPOINT e7_pg_trigger_probe`); err != nil {
 		return fmt.Errorf("create trigger probe savepoint: %w", err)
 	}
-	_, probeErr := tx.Exec(ctx, query, arg)
+	probeErr := operation()
 	if _, rbErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT e7_pg_trigger_probe`); rbErr != nil {
 		return fmt.Errorf("rollback trigger probe savepoint: %w", rbErr)
 	}
@@ -1157,6 +1303,13 @@ func probePGTriggerRejects(ctx context.Context, tx pgx.Tx, trigName, query strin
 	}
 	if probeErr == nil {
 		return fmt.Errorf("post-restore trigger liveness probe failed: %s did not fire", trigName)
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(probeErr, &pgErr) {
+		return fmt.Errorf("post-restore trigger liveness probe could not be verified: %s returned a non-PostgreSQL error (%T)", trigName, probeErr)
+	}
+	if pgErr.Code != wantSQLState || pgErr.Message != wantMessage {
+		return fmt.Errorf("post-restore trigger liveness probe failed: %s returned SQLSTATE %s; expected SQLSTATE %s and expected guard message", trigName, pgErr.Code, wantSQLState)
 	}
 	return nil
 }

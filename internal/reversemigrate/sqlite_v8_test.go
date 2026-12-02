@@ -101,6 +101,22 @@ func TestSQLiteV8MetaMarkerValidation(t *testing.T) {
 	})
 }
 
+func TestSQLiteV8AuxiliaryGeneratedColumnRejected(t *testing.T) {
+	source := sqliteV8Source(t)
+	if _, err := source.Exec(`ALTER TABLE mailbox_send_ledger ADD COLUMN unexpected TEXT GENERATED ALWAYS AS (request_key) VIRTUAL`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := source.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	want := []string{"id", "tenant_id", "mailbox_id", "request_key", "request_hash", "message_id", "raw_secret", "smtp_secret", "smtp_password_version", "status", "claim_token", "lease_until", "sent_copy_state", "copy_attempts", "copy_pending_since", "accepted_at", "last_error", "draft_folder", "draft_uid", "draft_uidvalidity", "draft_released", "next_attempt_at", "created_at", "updated_at"}
+	if err := validateSQLiteColumns(context.Background(), tx, "mailbox_send_ledger", want); err == nil || !strings.Contains(err.Error(), "unexpected hidden/generated column unexpected") {
+		t.Fatalf("expected generated auxiliary column refusal, got %v", err)
+	}
+}
+
 func createSQLiteV8PGTables(t *testing.T, target *pgxpool.Pool) {
 	t.Helper()
 	seedReversePair(t, nil, target, "", `CREATE TABLE mailbox_send_receipts (

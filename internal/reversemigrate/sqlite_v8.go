@@ -54,7 +54,7 @@ func tableExists(ctx context.Context, source *sql.Tx, table string) (bool, error
 }
 
 func validateSQLiteColumns(ctx context.Context, source *sql.Tx, table string, want []string) error {
-	rows, err := source.QueryContext(ctx, "SELECT name FROM pragma_table_xinfo(?) WHERE hidden=0 ORDER BY cid", table)
+	rows, err := source.QueryContext(ctx, "SELECT name, hidden FROM pragma_table_xinfo(?) ORDER BY cid", table)
 	if err != nil {
 		return err
 	}
@@ -62,8 +62,12 @@ func validateSQLiteColumns(ctx context.Context, source *sql.Tx, table string, wa
 	var got []string
 	for rows.Next() {
 		var name string
-		if err := rows.Scan(&name); err != nil {
+		var hidden int
+		if err := rows.Scan(&name, &hidden); err != nil {
 			return err
+		}
+		if hidden != 0 {
+			return fmt.Errorf("unexpected hidden/generated column %s (hidden=%d)", name, hidden)
 		}
 		got = append(got, name)
 	}
