@@ -417,7 +417,7 @@ func New(opts Options) *gin.Engine {
 		loopbackPolicy = &certs.LoopbackCertificatePolicy{ServerName: opts.MyHostname, SkipVerification: true}
 	}
 	aiDrafts := handlers.AIDrafts{Q: aiPlatformQueries}
-	aiSearchAsk := &handlers.AISearchAsk{Pool: opts.AIPlatformPool, Dialer: webmail.NetDialer{Addr: opts.IMAPAddr, LoopbackPolicy: loopbackPolicy}, Vault: webmailVault, ModelFor: handlers.TenantCitationModel(opts.AIPlatformPool, opts.Secrets, opts.AICloudEndpoints, opts.AILocalEndpoints)}
+	aiSearchAsk := &handlers.AISearchAsk{Pool: opts.AIPlatformPool, Dialer: webmail.NetDialer{Addr: opts.IMAPAddr, LoopbackPolicy: loopbackPolicy}, Vault: webmailVault, Secrets: opts.Secrets, ModelFor: handlers.TenantCitationModel(opts.AIPlatformPool, opts.Secrets, opts.AICloudEndpoints, opts.AILocalEndpoints)}
 	aiSearchAsk.Accounting = handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	aiBudgetStatus := &handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	mailboxNative := &handlers.MailboxNativeHandler{

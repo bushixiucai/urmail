@@ -355,6 +355,18 @@ func TestScopedQuerierCriticalPlatformAndCrossTenantMethods(t *testing.T) {
 			_, err := q.CreateAuditLog(ctx, store.CreateAuditLogParams{Action: "platform.op"})
 			return err
 		}},
+		{"GetMailboxDailySent", func(ctx context.Context) error {
+			_, err := q.GetMailboxDailySent(ctx, "user@example.com")
+			return err
+		}},
+		{"GetMailboxDailySentForUpdate", func(ctx context.Context) error {
+			_, err := q.GetMailboxDailySentForUpdate(ctx, "user@example.com")
+			return err
+		}},
+		{"IncrementMailboxDailySent", func(ctx context.Context) error {
+			_, err := q.IncrementMailboxDailySent(ctx, store.IncrementMailboxDailySentParams{MailboxID: 1, TenantID: 10, MessagesSent: 5})
+			return err
+		}},
 	} {
 		spy.calls = 0
 		if err := tc.call(tenant10); !errors.Is(err, ErrPlatformScopeRequired) {

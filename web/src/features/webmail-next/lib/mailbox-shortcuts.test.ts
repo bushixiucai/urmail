@@ -100,4 +100,10 @@ describe("resolveMailboxShortcut", () => {
       "focus-search",
     );
   });
+
+  it("closes reading pane on escape when no overlay or compose is open", () => {
+    expect(resolveMailboxShortcut({ ...idle, key: "Escape" }).action).toBe(
+      "close-reading",
+    );
+  });
 });

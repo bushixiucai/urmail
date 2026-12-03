@@ -372,7 +372,9 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 	}
 	var imapSecret string
 	sealedStore, canSeal := h.Sessions.(MailboxNativeSealedSessions)
-	if req.Remember && h.Secrets != nil && canSeal {
+	// Seal imap_secret for every active session (both 30m and 30d) so any
+	// valid, non-expired token recovers across restarts without re-unlock.
+	if h.Secrets != nil && canSeal {
 		pwSum := md5.Sum([]byte(hash)) //nolint:gosec // Matches PostgreSQL md5(password_hash) password_version binding.
 		env := sealedSessionCredential{
 			TokenHash:       tokenHash,
@@ -520,14 +522,29 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (webmail.Client, webmail
 }
 
 func (h *MailboxNativeHandler) vaultPassword(c *gin.Context) (string, bool) {
+	pw, ok := recoverSessionPassword(c, h.Vault, h.Secrets)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
+		return "", false
+	}
+	return pw, true
+}
+
+func recoverSessionPassword(c *gin.Context, vault webmail.CredentialVault, secrets SecretsBox) (string, bool) {
+	if vault == nil {
+		return "", false
+	}
 	tokenHash, _ := c.Get(middleware.ContextMailboxTokenHash)
 	hash, _ := tokenHash.(string)
-	password, ok := h.Vault.Get(hash)
-	if ok && password != "" {
+	session, hasSess := middleware.GetMailboxSession(c)
+	if hash == "" && hasSess {
+		hash = session.TokenHash
+	}
+	if password, ok := vault.Get(hash); ok && password != "" {
 		return password, true
 	}
-	if session, hasSess := middleware.GetMailboxSession(c); hasSess && session.IMAPSecret != "" && h.Secrets != nil {
-		if plain, decErr := h.Secrets.DecryptString(session.IMAPSecret); decErr == nil {
+	if hasSess && session.IMAPSecret != "" && secrets != nil {
+		if plain, decErr := secrets.DecryptString(session.IMAPSecret); decErr == nil {
 			var env sealedSessionCredential
 			if json.Unmarshal([]byte(plain), &env) == nil &&
 				env.Password != "" &&
@@ -535,18 +552,15 @@ func (h *MailboxNativeHandler) vaultPassword(c *gin.Context) (string, bool) {
 				env.TenantID == session.TenantID &&
 				env.MailboxID == session.MailboxID &&
 				subtle.ConstantTimeCompare([]byte(env.PasswordVersion), []byte(session.PasswordVersion)) == 1 {
-				if bounded, isBounded := h.Vault.(webmail.SessionVault); isBounded {
+				if bounded, isBounded := vault.(webmail.SessionVault); isBounded {
 					_ = bounded.PutSession(session, env.Password)
 				} else {
-					h.Vault.Put(hash, env.Password)
+					vault.Put(hash, env.Password)
 				}
 				return env.Password, true
 			}
 		}
 	}
-	// Process restarted without a recoverable remembered secret, or non-remembered
-	// session missed the in-memory vault: force re-login.
-	authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
 	return "", false
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/airetrieval"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/domain/aianswer"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -33,6 +34,7 @@ type AISearchAsk struct {
 	Store    airetrieval.ChunkStore
 	Dialer   webmail.Dialer
 	Vault    webmail.CredentialVault
+	Secrets  SecretsBox
 	ModelFor func(ctx context.Context, tenantID int64) (aianswer.Model, error)
 	// Accounting records usage and enforces the tenant budget. The zero
 	// value (nil Pool) disables accounting: offline tests are unaffected.
@@ -256,11 +258,8 @@ func (h *AISearchAsk) Handle(c *gin.Context) {
 }
 
 func (h *AISearchAsk) dialSource(c *gin.Context, session webmail.Session) (airetrieval.MailSource, func(), bool) {
-	tokenHash, _ := c.Get(middleware.ContextMailboxTokenHash)
-	hash, _ := tokenHash.(string)
-	password, ok := h.Vault.Get(hash)
-	if !ok || password == "" {
-		// Bearer still valid in PG but the IMAP secret is gone: re-login.
+	password, ok := recoverSessionPassword(c, h.Vault, h.Secrets)
+	if !ok {
 		authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
 		return nil, nil, false
 	}
@@ -341,7 +340,8 @@ func TenantCitationModel(pool *db.Pool, secrets SecretsBox, cloudEndpoints, loca
 			return nil, err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		config, err := db.Queries(tx).PlatformGetAIProvider(ctx, tenantID)
+		pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+		config, err := db.Queries(tx).PlatformGetAIProvider(pctx, tenantID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ai.ErrProviderDisabled
 		}

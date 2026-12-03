@@ -15,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -71,7 +72,8 @@ func (h *MailboxSnippetsHandler) List(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.Queries(tx)
 
-	rows, err := q.PlatformListMailboxSnippets(ctx, store.PlatformListMailboxSnippetsParams{
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rows, err := q.PlatformListMailboxSnippets(pctx, store.PlatformListMailboxSnippetsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 	})
@@ -128,7 +130,8 @@ func (h *MailboxSnippetsHandler) Create(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.Queries(tx)
 
-	row, err := q.PlatformInsertMailboxSnippet(ctx, store.PlatformInsertMailboxSnippetParams{
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	row, err := q.PlatformInsertMailboxSnippet(pctx, store.PlatformInsertMailboxSnippetParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		Title:     title,
@@ -192,7 +195,8 @@ func (h *MailboxSnippetsHandler) Update(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.Queries(tx)
 
-	row, err := q.PlatformUpdateMailboxSnippet(ctx, store.PlatformUpdateMailboxSnippetParams{
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	row, err := q.PlatformUpdateMailboxSnippet(pctx, store.PlatformUpdateMailboxSnippetParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
@@ -242,7 +246,8 @@ func (h *MailboxSnippetsHandler) Delete(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.Queries(tx)
 
-	deleted, err := q.PlatformDeleteMailboxSnippet(ctx, store.PlatformDeleteMailboxSnippetParams{
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	deleted, err := q.PlatformDeleteMailboxSnippet(pctx, store.PlatformDeleteMailboxSnippetParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,

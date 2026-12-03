@@ -47,6 +47,13 @@ type MailboxCalendarHandler struct {
 // the organizer's vaulted submission password is bound to the authenticated
 // session token hash, so it can only be resolved here, not at construction.
 // Pre-wired InviteSender (tests, custom routing) always wins.
+func (h MailboxCalendarHandler) calendarSecrets() SecretsBox {
+	if h.Native != nil {
+		return h.Native.Secrets
+	}
+	return nil
+}
+
 func (h MailboxCalendarHandler) invitationSender(c *gin.Context) (collab.InviteSender, bool) {
 	if h.InviteSender != nil {
 		return h.InviteSender, true
@@ -54,11 +61,7 @@ func (h MailboxCalendarHandler) invitationSender(c *gin.Context) (collab.InviteS
 	if h.Submitter == nil || h.Vault == nil {
 		return nil, false
 	}
-	session, ok := middleware.GetMailboxSession(c)
-	if !ok {
-		return nil, false
-	}
-	password, ok := h.Vault.Get(session.TokenHash)
+	password, ok := recoverSessionPassword(c, h.Vault, h.calendarSecrets())
 	if !ok {
 		return nil, false
 	}
