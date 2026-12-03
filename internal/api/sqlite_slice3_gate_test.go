@@ -106,6 +106,9 @@ func TestSlice3GateMatrix(t *testing.T) {
 		wantBody              string
 	}{
 		{http.MethodGet, "/api/v1/mailbox/search?q=probe", "", http.StatusBadGateway, "IMAP_UNAVAILABLE"},
+		{http.MethodPost, "/api/v1/mailbox/selections", `{"folder":"INBOX"}`, http.StatusBadGateway, "IMAP_UNAVAILABLE"},
+		{http.MethodPost, "/api/v1/mailbox/selections/expired/apply", `{"action":"read"}`, http.StatusGone, "MAILBOX_SELECTION_EXPIRED"},
+		{http.MethodPost, "/api/v1/mailbox/selections/expired/apply", `{"action":"expunge"}`, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE"},
 		{http.MethodPost, "/api/v1/mailbox/folders/INBOX/messages/flags", `{"add":["\\Seen"],"remove":[],"uids":[1],"uid_validity":1}`, http.StatusBadGateway, "IMAP_UNAVAILABLE"},
 		{http.MethodPost, "/api/v1/mailbox/folders", `{"name":"Custom"}`, http.StatusBadGateway, "IMAP_UNAVAILABLE"},
 		{http.MethodPatch, "/api/v1/mailbox/folders/INBOX", `{"name":"Renamed","uid_validity":1}`, http.StatusBadGateway, "IMAP_UNAVAILABLE"},

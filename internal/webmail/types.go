@@ -10,19 +10,15 @@ import (
 // fallback sorting, and optional thread grouping.
 //
 // Pagination contract (WEBMAIL-004): pages are anchored on a UID cursor.
-// The server computes the folder's full ordered UID sequence (IMAP SORT when
-// available, otherwise a bounded summary fetch sorted locally), positions the
-// page immediately AFTER CursorUID within that sequence (CursorUID 0 = first
-// page), and returns the next Limit UIDs. New arrivals can only insert UIDs
-// before the cursor without shifting existing entries' relative order, so
-// walking NextCursor never duplicates or skips existing messages. If the
-// cursor UID has been expunged, positioning falls back to the sequence head;
-// clients should treat that as a resync (a message may repeat once).
+// The server orders the complete matching UID set and returns the next Limit
+// UIDs immediately after CursorUID (0 starts the first page). When the anchor
+// disappears, CursorReset marks the replacement first page. Sender-date sort
+// puts missing or invalid Date headers after all dated messages in both directions.
 type ListOpts struct {
 	Limit  int
 	Offset int
 	Query  string
-	// SortBy is one of "", "date", "subject", "from", "size". Empty means the
+	// SortBy is one of "", "date", "arrival", "subject", "from", "size". Empty means the
 	// historical arrival order (UID descending, newest first).
 	SortBy string
 	// SortDesc reverses the sort direction (default: descending).
@@ -73,11 +69,11 @@ type MessageSummary struct {
 	UID            uint32    `json:"uid"`
 	Subject        string    `json:"subject"`
 	From           []Address `json:"from"`
-	// Date is nil when the IMAP ENVELOPE date could not be parsed: the JSON
-	// field is omitted so clients render an em dash instead of 1/1/1.
-	Date  *time.Time `json:"date,omitempty"`
-	Flags []string   `json:"flags"`
-	Size  int64      `json:"size"`
+	// Date is the sender Date header. INTERNALDATE measures mailbox arrival.
+	Date         *time.Time `json:"date,omitempty"`
+	InternalDate *time.Time `json:"internal_date,omitempty"`
+	Flags        []string   `json:"flags"`
+	Size         int64      `json:"size"`
 	// MessageID / InReplyTo come from ENVELOPE and feed client-side threading.
 	MessageID string `json:"message_id,omitempty"`
 	InReplyTo string `json:"in_reply_to,omitempty"`
@@ -120,6 +116,8 @@ type ListResult struct {
 	// NextCursor is the UID the client sends back as cursor for the next
 	// page (0 when the sequence is exhausted).
 	NextCursor uint32 `json:"next_cursor,omitempty"`
+	// CursorReset indicates that the requested anchor vanished and this is a fresh first page.
+	CursorReset bool `json:"cursor_reset,omitempty"`
 	// Sort is the effective sort key ("" for arrival order); ServerSorted
 	// reports whether IMAP SORT produced the ordering.
 	Sort         string `json:"sort,omitempty"`
@@ -177,6 +175,7 @@ type ListUnsubscribeInfo struct {
 
 // Message is a single message body view for the lean inbox.
 type Message struct {
+	ReceivedDate   *time.Time      `json:"received_date,omitempty"`
 	Authentication mailauth.Result `json:"authentication"`
 	MessageSummary
 	UIDValidity     uint32               `json:"uid_validity"`

@@ -93,34 +93,18 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			authError(c, 409, "IDEMPOTENCY_CONFLICT")
 			return
 		}
-		returnSendReceipt(c, prior)
+		h.returnSendReceipt(c, prior)
 		return
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		authError(c, 503, "DB_ERROR")
 		return
 	}
-	fromAddress, from, ok := h.authorizedIdentity(c, session, req.From)
+	identity, ok := h.deliveryIdentity(c, session, req.From)
 	if !ok {
 		return
 	}
 	to, cc, bcc := cleanAddrs(req.To), cleanAddrs(req.Cc), cleanAddrs(req.Bcc)
-	var replyToHeader string
-	if h.SelfSettings != nil {
-		if settings, serr := h.SelfSettings.Settings(c, session.TenantID, session.MailboxID); serr == nil {
-			var profiles map[string]mailboxIdentityProfile
-			if json.Unmarshal(settings.IdentityProfiles, &profiles) == nil {
-				if prof, found := profiles[fromAddress]; found {
-					if prof.ReplyTo != "" {
-						replyToHeader = prof.ReplyTo
-					}
-					if prof.AutoBcc != "" {
-						bcc = cleanAddrs(append(bcc, prof.AutoBcc))
-					}
-				}
-			}
-		}
-	}
 	if len(to)+len(cc)+len(bcc) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || len(req.Attachments) > maxSendAttachments {
 		authError(c, 400, "INVALID_PARAMS")
 		return
@@ -174,8 +158,10 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return
 		}
 	}
-	out := webmail.FreezeOutgoing(webmail.Outgoing{From: from, ReplyTo: replyToHeader, InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts})
-	out.Raw = []byte(webmail.BuildMIME(from, out))
+	out := webmail.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
+	identity.Apply(&out)
+	out = webmail.FreezeOutgoing(out)
+	out.Raw = []byte(webmail.BuildMIME(out.From, out))
 	service := h.sendReceiptService()
 	service.ValidateDraft = func(ctx context.Context, ref mailboxsend.DraftRef) error {
 		client, e := h.Dialer.Dial(ctx, session.Address, password)
@@ -221,7 +207,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		return
 	}
 	if !created {
-		returnSendReceipt(c, row)
+		h.returnSendReceipt(c, row)
 		return
 	}
 	row, err = service.Submit(c.Request.Context(), row, session.Address, password, out)
@@ -245,7 +231,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		}
 		cancel()
 	}
-	returnSendReceipt(c, row)
+	h.returnSendReceipt(c, row)
 }
 
 func cleanAddrs(in []string) []string {

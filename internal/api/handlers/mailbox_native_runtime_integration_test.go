@@ -62,10 +62,11 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	}
 	dialer := webmail.NetDialer{Addr: "127.0.0.1:993", Timeout: 5 * time.Second}
 	submitter := webmail.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 5 * time.Second}
-	h := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: webmail.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Secrets: box, Pool: p}
+	h := &MailboxNativeHandler{Enabled: true, SelfSettings: StoreMailboxSelfSettings{Pool: p}, Auth: principal, Sessions: principal, Vault: webmail.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Secrets: box, Pool: p}
 	router := newNativeTestRouter(t, h, principal)
 	authRoutes := router.Group("/api/v1/mailbox")
 	authRoutes.Use(middleware.RequireMailboxAuth(principal))
+	RegisterMailboxSelectionRoutes(authRoutes, h, false)
 	authRoutes.POST("/scheduled-sends", h.CreateScheduledSend)
 	authRoutes.GET("/scheduled-sends", h.ListScheduledSends)
 	authRoutes.DELETE("/scheduled-sends/:id", h.CancelScheduledSend)
@@ -111,9 +112,14 @@ func TestMailboxNativeRuntime(t *testing.T) {
 		t.Fatalf("login status=%d", status)
 	}
 	token = session.Token
+	identitySettings := MailboxSettingsSave{TenantID: tenant, MailboxID: sessionMailboxID(ctx, t, principal, token), Preferences: []byte(`{}`), IdentityProfiles: []byte(`{"alice@example.test":{"reply_to":"team@example.test","auto_bcc":"hidden@example.test"}}`)}
+	identityVersion, err := h.SelfSettings.SaveSettings(ctx, identitySettings)
+	if err != nil {
+		t.Fatal(err)
+	}
 	subject := fmt.Sprintf("native-api-runtime-%d", time.Now().UnixNano())
 	attachment := bytes.Repeat([]byte("native-attachment-"), 512)
-	compose := map[string]any{"to": []string{"bob@example.test"}, "bcc": []string{"hidden@example.test"}, "subject": subject, "text": "plain draft", "html": "<p>HTML draft</p>", "attachments": []map[string]string{{"filename": "runtime.bin", "content_type": "application/octet-stream", "content_base64": base64.StdEncoding.EncodeToString(attachment)}}}
+	compose := map[string]any{"to": []string{"bob@example.test"}, "subject": subject, "text": "plain draft", "html": "<p>HTML draft</p>", "attachments": []map[string]string{{"filename": "runtime.bin", "content_type": "application/octet-stream", "content_base64": base64.StdEncoding.EncodeToString(attachment)}}}
 	status, raw = request(http.MethodPut, "/drafts", compose, "native-runtime-draft-first")
 	var draft webmail.DraftSaveResult
 	if status != http.StatusOK || json.Unmarshal(raw, &draft) != nil || draft.UID == 0 || draft.UIDValidity == 0 {
@@ -124,6 +130,24 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	status, raw = request(http.MethodPut, "/drafts", compose, "native-runtime-draft-replace")
 	if status != http.StatusOK || json.Unmarshal(raw, &draft) != nil || draft.UID == 0 {
 		t.Fatalf("replace status=%d body=%s", status, raw)
+	}
+	// Exercise the public folder-action API with an actual IMAP generation.
+	status, raw = request(http.MethodPost, "/selections", map[string]string{"folder": draft.Folder, "q": "subject:" + subject}, "")
+	var selection struct {
+		Token string
+		Count int
+	}
+	if status != 200 || json.Unmarshal(raw, &selection) != nil || selection.Count != 1 {
+		t.Fatalf("selection preview: %d %s", status, raw)
+	}
+	status, raw = request(http.MethodPost, "/selections/"+selection.Token+"/apply", map[string]string{"action": "read", "folder": draft.Folder}, "")
+	var applied selectionPage
+	if status != 200 || json.Unmarshal(raw, &applied) != nil || applied.Applied != 1 || applied.Remaining != 0 || len(applied.Results) != 0 {
+		t.Fatalf("folder action: %d %s", status, raw)
+	}
+	status, raw = request(http.MethodPost, "/selections", map[string]string{"folder": draft.Folder, "q": "subject:" + subject + " is:unseen"}, "")
+	if status != 200 || json.Unmarshal(raw, &selection) != nil || selection.Count != 0 {
+		t.Fatalf("fresh unread selection: %d %s", status, raw)
 	}
 	sendAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	intention := map[string]any{"draft_uid": draft.UID, "draft_uidvalidity": draft.UIDValidity, "send_at": sendAt.Format(time.RFC3339)}
@@ -142,6 +166,14 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	}
 	if status != http.StatusOK || json.Unmarshal(raw, &replay) != nil || replay.ID != scheduled.ID {
 		t.Fatal("schedule replay did not preserve task")
+	}
+	// Profile changes after commitment must not change SMTP recipients.
+	frozenProfile := identitySettings.IdentityProfiles
+	identitySettings.ExpectedVersion = identityVersion
+	identitySettings.IdentityProfiles = []byte(`{}`)
+	identityVersion, err = h.SelfSettings.SaveSettings(ctx, identitySettings)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// Advance only this owned test row; the original requested send_at stays intact.
 	if _, err = p.Exec(ctx, `UPDATE mailbox_scheduled_sends SET next_attempt_at=now()-interval '1 second' WHERE tenant_id=$1 AND id=$2`, tenant, scheduled.ID); err != nil {
@@ -191,7 +223,7 @@ func TestMailboxNativeRuntime(t *testing.T) {
 			_ = client.Close()
 			t.Fatal(e)
 		}
-		if message.Text != "updated plain draft" || message.HTML != "<p>HTML draft</p>" || len(message.Bcc) != 0 || len(message.Attachments) != 1 {
+		if message.Text != "updated plain draft" || message.HTML != "<p>HTML draft</p>" || len(message.Bcc) != 0 || len(message.ReplyTo) != 1 || message.ReplyTo[0].Email != "team@example.test" || len(message.Attachments) != 1 {
 			_ = client.Close()
 			t.Fatal("message content or envelope continuity failed")
 		}
@@ -211,13 +243,19 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"sent"`)) {
 		t.Fatal("terminal idempotency replay failed")
 	}
+	t.Log("PASS real HTTP folder read operation and scheduled Reply-To/Auto-BCC frozen before profile change")
+	identitySettings.ExpectedVersion = identityVersion
+	identitySettings.IdentityProfiles = frozenProfile
+	if _, err = h.SelfSettings.SaveSettings(ctx, identitySettings); err != nil {
+		t.Fatal(err)
+	}
 	// Real immediate-send recovery shares the receipt key and never enters SMTP twice.
 	for _, loseAppendAck := range []bool{false, true} {
 		attemptKey := fmt.Sprintf("native-immediate-request-%t", loseAppendAck)
 		attemptSubject := subject + fmt.Sprintf("-immediate-%t", loseAppendAck)
 		fault := &runtimeCopyFaultDialer{base: dialer, failConnect: !loseAppendAck, dropAck: loseAppendAck}
 		h.Dialer = fault
-		immediate := map[string]any{"to": []string{"bob@example.test"}, "bcc": []string{"hidden@example.test"}, "subject": attemptSubject, "text": "immediate receipt body"}
+		immediate := map[string]any{"to": []string{"bob@example.test"}, "subject": attemptSubject, "text": "immediate receipt body"}
 		status, raw = request(http.MethodPost, "/send", immediate, attemptKey)
 		var result struct {
 			Sent    bool `json:"sent"`
@@ -289,7 +327,7 @@ func TestMailboxNativeRuntime(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if message.MessageID != result.Receipt.MessageID || message.Date == nil || len(message.Bcc) != 0 {
+			if message.MessageID != result.Receipt.MessageID || message.Date == nil || len(message.Bcc) != 0 || len(message.ReplyTo) != 1 || message.ReplyTo[0].Email != "team@example.test" {
 				t.Fatal("Date/Message-ID/Bcc identity drift")
 			}
 			_ = client.Close()

@@ -49,6 +49,12 @@ func (h *MailboxNativeHandler) CrossFolderSearch(c *gin.Context) {
 		}
 	}
 	perFolder, _ := strconv.Atoi(c.Query("limit"))
+	sortBy, sortErr := webmail.NormalizeSortKey(c.DefaultQuery("sort", "date"))
+	if sortErr != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	desc := !strings.EqualFold(c.Query("order"), "asc")
 	client, _, ok := h.dialIMAP(c)
 	if !ok {
 		return
@@ -60,7 +66,7 @@ func (h *MailboxNativeHandler) CrossFolderSearch(c *gin.Context) {
 		return
 	}
 	includeSubfolders := c.Query("include_subfolders") == "1" || c.Query("include_subfolders") == "true"
-	merged, err := webmail.SearchAllWithOptions(c.Request.Context(), lister, q, folders, perFolder, includeSubfolders)
+	merged, truncated, err := webmail.SearchAllSorted(c.Request.Context(), lister, q, folders, perFolder, includeSubfolders, sortBy, desc)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
@@ -69,8 +75,9 @@ func (h *MailboxNativeHandler) CrossFolderSearch(c *gin.Context) {
 		merged = []webmail.MessageSummary{}
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"messages": merged,
-		"total":    len(merged),
-		"q":        q,
+		"messages":  merged,
+		"truncated": truncated,
+		"total":     len(merged),
+		"q":         q,
 	})
 }

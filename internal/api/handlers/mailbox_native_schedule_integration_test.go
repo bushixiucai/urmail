@@ -149,6 +149,25 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	if w := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", key, body); w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(strconv.Quote(canceledScheduleStatus))) {
 		t.Fatalf("replay after cancel %d %s", w.Code, w.Body.String())
 	}
+	// A five-second undo window starts on the server and replays the
+	// original delivery time even when the acknowledgement is lost.
+	undoBody := []byte(`{"draft_uid":42,"draft_uidvalidity":9,"undo_seconds":5}`)
+	before := time.Now().UTC()
+	receipt := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", "schedule-undo-0001", undoBody)
+	var undo struct {
+		ID int64     `json:"id"`
+		At time.Time `json:"send_at"`
+	}
+	if receipt.Code != 200 || json.Unmarshal(receipt.Body.Bytes(), &undo) != nil || undo.ID == 0 || undo.At.Before(before.Add(4*time.Second)) {
+		t.Fatalf("relative scheduling: %d %s", receipt.Code, receipt.Body.String())
+	}
+	replay := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", "schedule-undo-0001", undoBody)
+	if replay.Code != 200 || !bytes.Equal(receipt.Body.Bytes(), replay.Body.Bytes()) {
+		t.Fatalf("relative schedule did not replay: %d %s", replay.Code, replay.Body.String())
+	}
+	if canceled := request(http.MethodDelete, "/api/v1/mailbox/scheduled-sends/"+strconv.FormatInt(undo.ID, 10), "", nil); canceled.Code != 200 {
+		t.Fatalf("relative schedule cancellation failed: %d", canceled.Code)
+	}
 	w := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", "schedule-request-0002", body)
 	if w.Code != 200 {
 		t.Fatalf("new task %d %s", w.Code, w.Body.String())

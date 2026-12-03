@@ -28,6 +28,7 @@ const (
 //   - empty / whitespace → "ALL" (same as omitting q)
 //   - is:unseen | unseen → UNSEEN
 //   - is:flagged | flagged → FLAGGED
+//   - is:undated → original sender Date absent or invalid (metadata filter)
 //   - since:YYYY-MM-DD / before:YYYY-MM-DD → internal-date inclusive/exclusive
 //   - has:attachment → client BODYSTRUCTURE filtering before pagination
 //   - to:<text> / body:<text> → TO/BODY quoted search
@@ -46,33 +47,33 @@ func BuildSearchCriteria(q string) (string, error) {
 }
 
 func buildSearchPlan(q string) (string, bool, error) {
-	criteria, hasAttachment, _, err := buildSearchPlanWithMeta(q)
+	criteria, hasAttachment, _, _, err := buildSearchPlanWithMeta(q)
 	return criteria, hasAttachment, err
 }
 
-func buildSearchPlanWithMeta(q string) (string, bool, string, error) {
-	hasAttachment := false
+func buildSearchPlanWithMeta(q string) (string, bool, string, bool, error) {
+	hasAttachment, onlyUndated := false, false
 	filenameFilter := ""
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return "ALL", hasAttachment, filenameFilter, nil
+		return "ALL", hasAttachment, filenameFilter, onlyUndated, nil
 	}
 	if utf8.RuneCountInString(q) > MaxSearchQueryLen {
-		return "", false, "", fmt.Errorf("%w: too long", ErrInvalidSearchQuery)
+		return "", false, "", false, fmt.Errorf("%w: too long", ErrInvalidSearchQuery)
 	}
 	if strings.ContainsFunc(q, isUnsafeSearchRune) {
-		return "", false, "", fmt.Errorf("%w: forbidden characters", ErrInvalidSearchQuery)
+		return "", false, "", false, fmt.Errorf("%w: forbidden characters", ErrInvalidSearchQuery)
 	}
 
 	tokens, err := tokenizeSearchQuery(q)
 	if err != nil {
-		return "", false, "", err
+		return "", false, "", false, err
 	}
 	if len(tokens) == 0 {
-		return "ALL", hasAttachment, filenameFilter, nil
+		return "ALL", hasAttachment, filenameFilter, onlyUndated, nil
 	}
 	if len(tokens) > MaxSearchTokens {
-		return "", false, "", fmt.Errorf("%w: too many terms", ErrInvalidSearchQuery)
+		return "", false, "", false, fmt.Errorf("%w: too many terms", ErrInvalidSearchQuery)
 	}
 
 	var parts []string
@@ -84,25 +85,27 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, error) {
 			parts = append(parts, "UNSEEN")
 		case lower == "flagged" || lower == "is:flagged":
 			parts = append(parts, "FLAGGED")
+		case lower == "is:undated":
+			onlyUndated = true
 		case lower == "has:attachment":
 			hasAttachment = true
 		case hasSearchField(tok, "label"):
 			val := strings.TrimSpace(searchFieldValue(tok, "label"))
 			if val == "" {
-				return "", false, "", fmt.Errorf("%w: empty label", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty label", ErrInvalidSearchQuery)
 			}
 			kw := val
 			if !strings.HasPrefix(kw, "$urmail_l_") {
 				kw = "$urmail_l_" + kw
 			}
 			if !isValidLabelKeyword(kw) {
-				return "", false, "", fmt.Errorf("%w: invalid label", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: invalid label", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "KEYWORD "+quoteIMAP(kw))
 		case hasSearchField(tok, "filename"):
 			val := strings.TrimSpace(searchFieldValue(tok, "filename"))
 			if val == "" {
-				return "", false, "", fmt.Errorf("%w: empty filename", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty filename", ErrInvalidSearchQuery)
 			}
 			hasAttachment = true
 			filenameFilter = val
@@ -110,36 +113,36 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, error) {
 			key, value, _ := strings.Cut(tok, ":")
 			date, dateErr := time.Parse("2006-01-02", value)
 			if dateErr != nil || date.Year() < 1 {
-				return "", false, "", fmt.Errorf("%w: invalid date", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: invalid date", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, strings.ToUpper(key)+" "+date.Format("02-Jan-2006"))
 		case hasSearchField(tok, "to") || hasSearchField(tok, "body"):
 			key, value, _ := strings.Cut(tok, ":")
 			if value == "" {
-				return "", false, "", fmt.Errorf("%w: empty field", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty field", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, strings.ToUpper(key)+" "+quoteIMAP(value))
 		case hasSearchField(tok, "from"):
 			val := searchFieldValue(tok, "from")
 			if val == "" {
-				return "", false, "", fmt.Errorf("%w: empty from", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty from", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "FROM "+quoteIMAP(val))
 		case hasSearchField(tok, "subject"):
 			val := searchFieldValue(tok, "subject")
 			if val == "" {
-				return "", false, "", fmt.Errorf("%w: empty subject", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty subject", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "SUBJECT "+quoteIMAP(val))
 		case hasSearchField(tok, "text"):
 			val := searchFieldValue(tok, "text")
 			if val == "" {
-				return "", false, "", fmt.Errorf("%w: empty text", ErrInvalidSearchQuery)
+				return "", false, "", false, fmt.Errorf("%w: empty text", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "TEXT "+quoteIMAP(val))
 		case strings.Contains(tok, ":"):
 			// Reject unknown key: prefixes so users cannot smuggle IMAP ops.
-			return "", false, "", fmt.Errorf("%w: unsupported field", ErrInvalidSearchQuery)
+			return "", false, "", false, fmt.Errorf("%w: unsupported field", ErrInvalidSearchQuery)
 		default:
 			bare = append(bare, tok)
 		}
@@ -153,9 +156,31 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, error) {
 	}
 
 	if len(parts) == 0 {
-		return "ALL", hasAttachment, filenameFilter, nil
+		return "ALL", hasAttachment, filenameFilter, onlyUndated, nil
 	}
-	return strings.Join(parts, " "), hasAttachment, filenameFilter, nil
+	return strings.Join(parts, " "), hasAttachment, filenameFilter, onlyUndated, nil
+}
+
+// WithoutUndatedFilter returns the residual query for read models that evaluate
+// the date predicate directly. Quoted text such as subject:"is:undated" survives.
+func WithoutUndatedFilter(q string) (string, bool) {
+	tokens, err := tokenizeSearchQuery(q)
+	if err != nil {
+		return q, false
+	}
+	var rest []string
+	filter := false
+	for _, tok := range tokens {
+		if strings.EqualFold(tok, "is:undated") {
+			filter = true
+			continue
+		}
+		rest = append(rest, tok)
+	}
+	if !filter {
+		return q, false
+	}
+	return strings.Join(rest, " "), true
 }
 
 func isValidLabelKeyword(kw string) bool {

@@ -228,7 +228,11 @@ func metadataComponents(raw, kind string) ([]string, error) {
 func (h MailboxDataImport) Handle(c *gin.Context) {
 	bindPlatformScope(c)
 	sess, ok := middleware.GetMailboxSession(c)
-	if !ok || h.Pool == nil {
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	if !ok {
 		authError(c, 401, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
@@ -365,7 +369,11 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 func (h MailboxDataImport) History(c *gin.Context) {
 	bindPlatformScope(c)
 	sess, ok := middleware.GetMailboxSession(c)
-	if !ok || h.Pool == nil {
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	if !ok {
 		authError(c, 401, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}

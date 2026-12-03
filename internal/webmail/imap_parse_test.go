@@ -52,6 +52,18 @@ func TestParseFetchAttrsAndSummary(t *testing.T) {
 	}
 }
 
+func TestSummaryDatesUseOriginalHeaderAndIndependentArrival(t *testing.T) {
+	attrs := map[string]string{
+		"UID": "12", "INTERNALDATE": `" 2-Dec-2026 16:54:34 +0800"`,
+		"ENVELOPE":                              `("Thu, 3 Dec 2026 11:01:02 +0800" "alert" NIL NIL NIL NIL NIL NIL NIL NIL)`,
+		"BODY[HEADER.FIELDS (REFERENCES DATE)]": quoteIMAP("References: <parent@example.test>\r\nDate: invalid\r\n\r\n"),
+	}
+	m, err := summaryFromAttrs(attrs)
+	if err != nil || m.Date != nil || m.InternalDate == nil || m.InternalDate.Format(time.RFC3339) != "2026-12-02T08:54:34Z" || len(m.References) != 1 || m.References[0] != "parent@example.test" {
+		t.Fatalf("mixed sender and arrival dates or lost reference: %+v %v", m, err)
+	}
+}
+
 // THREAD-UX-REVIEW F3: single-digit-day sender dates (with or without a
 // trailing timezone comment) must parse instead of rendering as an em dash.
 func TestParseIMAPDateVariants(t *testing.T) {
@@ -64,6 +76,8 @@ func TestParseIMAPDateVariants(t *testing.T) {
 		{"9 Oct 2026 20:31:41 +0800", "2026-10-09T12:31:41Z"},
 		{"Thu, 09 Oct 2026 20:31:41 +0800", "2026-10-09T12:31:41Z"},
 		{"09-Oct-2026 20:31:41 +0800", "2026-10-09T12:31:41Z"},
+		{"Thu, 9 Oct 2026 20:31 +0800 (CST)", "2026-10-09T12:31:00Z"},
+		{" 9-Oct-2026 20:31:41 +0800", "2026-10-09T12:31:41Z"},
 		{"not a date", ""},
 		{"", ""},
 	}
