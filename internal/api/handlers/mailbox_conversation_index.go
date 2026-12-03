@@ -252,6 +252,10 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client webmail.Client
 	}
 	matches, err := v.matches(s, opts.Query)
 	if err != nil {
+		if errors.Is(err, webmail.ErrInvalidSearchQuery) {
+			authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
+			return true
+		}
 		return retry(true)
 	}
 	if valid && cursor.Revision != s.Revision && opts.Query != "" {

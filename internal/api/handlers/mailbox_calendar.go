@@ -99,6 +99,24 @@ func (h MailboxCalendarHandler) principal(c *gin.Context) (appcollab.Principal, 
 	return appcollab.Principal{TenantID: session.TenantID, MailboxID: session.MailboxID}, true
 }
 
+type calendarEventJSON struct {
+	store.MailboxEvents
+	StartsAt  time.Time `json:"starts_at"`
+	EndsAt    time.Time `json:"ends_at"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func formatCalendarEventJSON(row store.MailboxEvents) calendarEventJSON {
+	return calendarEventJSON{
+		MailboxEvents: row,
+		StartsAt:      timeutil.FromMicro(row.StartsAt).UTC(),
+		EndsAt:        timeutil.FromMicro(row.EndsAt).UTC(),
+		CreatedAt:     timeutil.FromMicro(row.CreatedAt).UTC(),
+		UpdatedAt:     timeutil.FromMicro(row.UpdatedAt).UTC(),
+	}
+}
+
 // ListEvents returns events overlapping the requested window.
 // Missing bounds default to the current month in UTC.
 func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
@@ -134,6 +152,10 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 	type listedEvent struct {
 		Reminders []int `json:"reminders"`
 		store.MailboxEvents
+		StartsAt            time.Time                   `json:"starts_at"`
+		EndsAt              time.Time                   `json:"ends_at"`
+		CreatedAt           time.Time                   `json:"created_at"`
+		UpdatedAt           time.Time                   `json:"updated_at"`
 		Instances           []collab.OccurrenceOverride `json:"instances"`
 		Occurrences         []time.Time                 `json:"occurrences"`
 		RecurrenceOverrides []collab.OccurrenceOverride `json:"recurrence_overrides"`
@@ -172,7 +194,18 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 			}
 			instances = append(instances, collab.OccurrenceOverride{RecurrenceID: original, Summary: one.Summary, Description: one.Description, Location: one.Location, StartsAt: one.StartsAt, EndsAt: one.EndsAt, AllDay: one.AllDay, Status: one.Status})
 		}
-		out = append(out, listedEvent{Reminders: event.ReminderMinutes, Instances: instances, MailboxEvents: row, Occurrences: times, Attendees: collab.AttendeeStates(event), RecurrenceOverrides: event.Overrides})
+		out = append(out, listedEvent{
+			Reminders:           event.ReminderMinutes,
+			Instances:           instances,
+			MailboxEvents:       row,
+			StartsAt:            timeutil.FromMicro(row.StartsAt).UTC(),
+			EndsAt:              timeutil.FromMicro(row.EndsAt).UTC(),
+			CreatedAt:           timeutil.FromMicro(row.CreatedAt).UTC(),
+			UpdatedAt:           timeutil.FromMicro(row.UpdatedAt).UTC(),
+			Occurrences:         times,
+			Attendees:           collab.AttendeeStates(event),
+			RecurrenceOverrides: event.Overrides,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"events": out, "next_cursor": next})
 }
@@ -213,7 +246,7 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusCreated, row)
+	c.JSON(http.StatusCreated, formatCalendarEventJSON(store.MailboxEvents(row)))
 }
 
 // UpdateEvent requires the version the user last read.
@@ -258,7 +291,7 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusOK, row)
+	c.JSON(http.StatusOK, formatCalendarEventJSON(store.MailboxEvents(row)))
 }
 
 // DeleteEvent tombstones one event at the expected version.
@@ -411,7 +444,7 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusCreated, row)
+	c.JSON(http.StatusCreated, formatCalendarEventJSON(store.MailboxEvents(row)))
 }
 
 func eventFrom(c *gin.Context, req eventRequest) (collab.Event, bool) {
