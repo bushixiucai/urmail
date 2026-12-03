@@ -70,11 +70,18 @@ function mount() {
     </MemoryRouter>
   );
   const view = render(wrap(10));
-  return { ...view, source: (uid: number) => view.rerender(wrap(uid)) };
+  return { ...view, client, source: (uid: number) => view.rerender(wrap(uid)) };
 }
 it("requires explicit confirmation and submits only the original message identity", async () => {
   const view = mount();
+  const calendar = ["people-events", { start: "2026-11-01" }];
+  view.client.setQueryData(calendar, { events: [] });
   await view.findByText("Verified calendar meeting");
+  expect(
+    view
+      .getByRole("link", { name: "webmail_next.app_calendar" })
+      .getAttribute("href"),
+  ).toBe("/webmail/calendar");
   expect(
     view.getByRole("button", { name: "invitation.action.accept" }),
   ).toHaveProperty("disabled", true);
@@ -83,6 +90,7 @@ it("requires explicit confirmation and submits only the original message identit
     view.getByRole("button", { name: "invitation.action.accept" }),
   );
   await view.findByRole("status");
+  expect(view.client.getQueryState(calendar)?.isInvalidated).toBe(true);
   const call = state.request.mock.calls.find(
     (call) => call[1]?.method === "POST",
   );
