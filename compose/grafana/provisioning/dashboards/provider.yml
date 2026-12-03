@@ -1,4 +1,4 @@
-# GRAFANA-DESIGN §3: the seven urmail dashboards under compose/grafana/provisioning/dashboards-json/.
+# Five urmail operational dashboards under compose/grafana/provisioning/dashboards-json/.
 apiVersion: 1
 providers:
   - name: urmail
@@ -6,6 +6,7 @@ providers:
     folder: urmail
     type: file
     disableDeletion: false
+    allowUiUpdates: false
     updateIntervalSeconds: 60
     options:
       path: /etc/grafana/provisioning/dashboards-json

@@ -521,6 +521,8 @@
   "PlatformSetOperationalCondition": "platform",
   "PlatformEnqueueObservabilityAlerts": "platform",
   "PlatformBackupFreshness": "platform",
+  "PlatformBackupChainMetrics": "platform",
+  "PlatformDomainMailboxBytes": "platform",
   "PlatformGetObservabilityThresholds": "platform",
   "PlatformArchivePathIndexed": "platform",
   "PlatformListMailboxSnippets": "platform",

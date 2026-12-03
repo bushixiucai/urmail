@@ -1239,9 +1239,18 @@ func (s *spyQuerier) PlatformAuthorizeSendCopy(ctx context.Context, arg store.Pl
 	return zero, s.record("PlatformAuthorizeSendCopy")
 }
 
+func (s *spyQuerier) PlatformBackupChainMetrics(ctx context.Context) (store.PlatformBackupChainMetricsRow, error) {
+	var zero store.PlatformBackupChainMetricsRow
+	return zero, s.record("PlatformBackupChainMetrics")
+}
+
 func (s *spyQuerier) PlatformBackupFreshness(ctx context.Context) (store.PlatformBackupFreshnessRow, error) {
 	var zero store.PlatformBackupFreshnessRow
 	return zero, s.record("PlatformBackupFreshness")
+}
+
+func (s *spyQuerier) PlatformDomainMailboxBytes(ctx context.Context) ([]store.PlatformDomainMailboxBytesRow, error) {
+	return nil, s.record("PlatformDomainMailboxBytes")
 }
 
 func (s *spyQuerier) PlatformBeginArchivePurge(ctx context.Context, arg store.PlatformBeginArchivePurgeParams) error {

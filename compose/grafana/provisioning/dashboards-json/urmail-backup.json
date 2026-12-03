@@ -1,385 +1,763 @@
 {
- "uid": "urmail-backup",
- "title": "urmail · 备份链",
- "timezone": "Asia/Shanghai",
- "tags": [
-  "urmail",
-  "phase4"
- ],
- "schemaVersion": 39,
- "refresh": "30s",
- "time": {
-  "from": "now-12h",
-  "to": "now"
- },
- "panels": [
-  {
-   "id": 2001,
-   "type": "stat",
-   "title": "urmail_operational_condition",
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 8,
-    "h": 3
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
+  "uid": "urmail-backup",
+  "title": "urmail · 备份链",
+  "tags": [
+    "urmail"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "editable": false,
+  "links": [
     {
-     "refId": "A",
-     "expr": "max(urmail_operational_condition)",
-     "instant": true
+      "title": "urmail 仪表盘",
+      "type": "dashboards",
+      "tags": [
+        "urmail"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "Alertmanager 告警列表",
+      "type": "link",
+      "url": "/dashboard/alerting/list",
+      "icon": "bolt",
+      "targetBlank": false
     }
-   ]
+  ],
+  "templating": {
+    "list": []
   },
-  {
-   "id": 2002,
-   "type": "stat",
-   "title": "urmail_database_reachable",
-   "gridPos": {
-    "x": 8,
-    "y": 0,
-    "w": 8,
-    "h": 3
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
+  "annotations": {
+    "list": []
+  },
+  "panels": [
     {
-     "refId": "A",
-     "expr": "max(urmail_database_reachable)",
-     "instant": true
+      "id": 500,
+      "type": "row",
+      "title": "本地备份状态与账本连续性",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 501,
+      "type": "stat",
+      "title": "本地备份最新状态",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "((max(urmail_backup_latest_state{state=\"success\"}) == 1) * 1) or ((max(urmail_backup_latest_state{state=\"running\"}) == 1) * 2) or ((max(urmail_backup_latest_state{state=\"verifying\"}) == 1) * 3) or ((max(urmail_backup_latest_state{state=\"failed\"}) == 1) * 4) or vector(0)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "无记录",
+                  "color": "blue",
+                  "index": 0
+                },
+                "1": {
+                  "text": "成功",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "运行中",
+                  "color": "blue",
+                  "index": 2
+                },
+                "3": {
+                  "text": "校验中",
+                  "color": "orange",
+                  "index": 3
+                },
+                "4": {
+                  "text": "失败",
+                  "color": "red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "blue",
+                "value": 2
+              },
+              {
+                "color": "orange",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 4
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "description": "最近一次 backup_runs 记录状态（成功 / 运行中 / 校验中 / 失败）"
+    },
+    {
+      "id": 502,
+      "type": "stat",
+      "title": "距上次成功备份时长",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "(time() - urmail_backup_last_success_timestamp_seconds) / 3600",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 24
+              },
+              {
+                "color": "red",
+                "value": 26
+              }
+            ]
+          },
+          "noValue": "暂无数据",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 503,
+      "type": "stat",
+      "title": "最新账本 ID",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_backup_last_id",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 504,
+      "type": "stat",
+      "title": "账本 ID 连续性缺口",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_backup_id_gap",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "description": "0 表示 backup_runs 主键序列连续无缺失"
+    },
+    {
+      "id": 505,
+      "type": "stat",
+      "title": "最近成功备份体积",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_backup_latest_bytes",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 510,
+      "type": "row",
+      "title": "备份距时趋势与异地状态",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 511,
+      "type": "timeseries",
+      "title": "本地备份距时趋势 (小时)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 16,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "(time() - urmail_backup_last_success_timestamp_seconds) / 3600",
+          "refId": "A",
+          "legendFormat": "本地备份距时 (h)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 24
+              },
+              {
+                "color": "red",
+                "value": 26
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 512,
+      "type": "stat",
+      "title": "异地备份配置状态",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_backup_offsite_configured",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "未启用（已跳过）",
+                  "color": "blue",
+                  "index": 0
+                },
+                "1": {
+                  "text": "已启用",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 513,
+      "type": "stat",
+      "title": "最近异地上传距时 (若启用)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 9,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "((time() - urmail_backup_offsite_last_success_timestamp_seconds) / 3600) and (urmail_backup_offsite_configured == 1)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "未启用（已跳过）",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 520,
+      "type": "row",
+      "title": "备份告警与日志采集健康",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 521,
+      "type": "timeseries",
+      "title": "备份失败 / 陈旧告警状态",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_operational_condition{kind=\"telemetry_backup_failed\"}",
+          "refId": "A",
+          "legendFormat": "备份失败告警"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_operational_condition{kind=\"telemetry_backup_stale\"}",
+          "refId": "B",
+          "legendFormat": "备份过期告警"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 522,
+      "type": "timeseries",
+      "title": "日志采集延迟 (collector_age_seconds)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"collector_age_seconds\"}",
+          "refId": "A",
+          "legendFormat": "采集延迟 (s)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
-   ]
-  },
-  {
-   "id": 2003,
-   "type": "stat",
-   "title": "urmail_dovecot_auth_snapshot_dirty",
-   "gridPos": {
-    "x": 16,
-    "y": 0,
-    "w": 8,
-    "h": 3
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "max(urmail_dovecot_auth_snapshot_dirty)",
-     "instant": true
-    }
-   ]
-  },
-  {
-   "id": 2004,
-   "type": "row",
-   "title": "R1 连续性",
-   "gridPos": {
-    "x": 0,
-    "y": 3,
-    "w": 24,
-    "h": 1
-   }
-  },
-  {
-   "id": 2005,
-   "type": "stat",
-   "title": "last_id",
-   "gridPos": {
-    "x": 0,
-    "y": 4,
-    "w": 8,
-    "h": 5
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "max(urmail_backup_last_id)",
-     "instant": true
-    }
-   ]
-  },
-  {
-   "id": 2006,
-   "type": "stat",
-   "title": "id gap（>0 红）",
-   "gridPos": {
-    "x": 8,
-    "y": 4,
-    "w": 8,
-    "h": 5
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "max(urmail_backup_id_gap)",
-     "instant": true
-    }
-   ]
-  },
-  {
-   "id": 2007,
-   "type": "stat",
-   "title": "备份距时 (h)",
-   "gridPos": {
-    "x": 16,
-    "y": 4,
-    "w": 8,
-    "h": 5
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "h",
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 24
-       },
-       {
-        "color": "red",
-        "value": 72
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "(time()-max(urmail_backup_last_success_timestamp_seconds))/3600",
-     "instant": true
-    }
-   ]
-  },
-  {
-   "id": 2008,
-   "type": "row",
-   "title": "R2 距时",
-   "gridPos": {
-    "x": 0,
-    "y": 9,
-    "w": 24,
-    "h": 1
-   }
-  },
-  {
-   "id": 2009,
-   "type": "timeseries",
-   "title": "local/offsite 距时 (h)",
-   "gridPos": {
-    "x": 0,
-    "y": 10,
-    "w": 24,
-    "h": 6
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "h",
-     "custom": {
-      "lineWidth": 1,
-      "fillOpacity": 10
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 24
-       },
-       {
-        "color": "red",
-        "value": 72
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "(time()-max(urmail_backup_last_success_timestamp_seconds))/3600"
-    },
-    {
-     "refId": "B",
-     "expr": "(time()-max(urmail_backup_offsite_last_success_timestamp_seconds))/3600"
-    }
-   ]
-  },
-  {
-   "id": 2010,
-   "type": "row",
-   "title": "R3 offsite 时间线",
-   "gridPos": {
-    "x": 0,
-    "y": 16,
-    "w": 24,
-    "h": 1
-   }
-  },
-  {
-   "id": 2011,
-   "type": "timeseries",
-   "title": "offsite 成功步进",
-   "gridPos": {
-    "x": 0,
-    "y": 17,
-    "w": 24,
-    "h": 5
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "urmail-prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short",
-     "custom": {
-      "lineWidth": 1,
-      "fillOpacity": 10
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "changes(urmail_backup_offsite_last_success_timestamp_seconds[6h])"
-    }
-   ]
-  }
- ]
+  ]
 }
