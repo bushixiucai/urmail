@@ -98,6 +98,11 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		Thread:    thread,
 		Preview:   !isDisabledParam(c.Query("preview")),
 	})
+	indexed := isTruthyParam(c.Query("conversations"))
+	if indexed {
+		opts.Thread = false
+		opts.Limit = min(opts.Limit, 50)
+	}
 	var result webmail.ListResult
 	if h.ReadOnlyStore != nil {
 		if !h.requireEnabled(c) {
@@ -121,12 +126,19 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 			return
 		}
 	} else {
-		client, _, dialOK := h.dialIMAP(c)
+		client, session, dialOK := h.dialIMAP(c)
 		if !dialOK {
 			return
 		}
 		defer func() { _ = client.Close() }()
 
+		if indexed && h.indexedList(c, client, session, folder, opts) {
+			return
+		}
+		if c.GetBool("mailbox_conversation_reset") {
+			opts.CursorUID = 0
+			opts.Offset = 0
+		}
 		result, err = client.ListMessages(c.Request.Context(), folder, opts)
 		if err != nil {
 			if errors.Is(err, webmail.ErrInvalidSearchQuery) {
@@ -146,7 +158,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		// results only. A single-folder list showing "INBOX" on every row
 		// contradicts the webmail UX spec (audit P0-7).
 	}
-	c.JSON(http.StatusOK, gin.H{
+	body := gin.H{
 		"messages":      result.Messages,
 		"uid_validity":  result.UIDValidity,
 		"total":         result.Total,
@@ -159,7 +171,20 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		"server_sorted": result.ServerSorted,
 		"thread_mode":   result.ThreadMode,
 		"thread_scope":  result.ThreadScope,
-	})
+	}
+	if indexed {
+		body["conversation_mode"] = "individual"
+		body["total_messages"] = result.Total
+		if c.Query("page_token") != "" || c.GetBool("mailbox_conversation_reset") {
+			body["cursor_reset"] = true
+		}
+	}
+	view := "individual"
+	if opts.Thread {
+		view = "legacy_thread"
+	}
+	c.Set("mailbox_list_view", view)
+	c.JSON(http.StatusOK, body)
 }
 
 // isTruthyParam parses checkbox-style query flags.

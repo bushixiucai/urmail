@@ -78,6 +78,13 @@ func AccessLog(logger *zap.Logger) gin.HandlerFunc {
 		if tenantID, ok := GetTenantID(c); ok {
 			fields = append(fields, zap.Int64("tenant_id", tenantID))
 		}
+		if view := c.GetString("mailbox_list_view"); view != "" {
+			page := "first"
+			if c.Query("page_token") != "" || c.Query("cursor") != "" && c.Query("cursor") != "0" || c.Query("offset") != "" && c.Query("offset") != "0" {
+				page = "next"
+			}
+			fields = append(fields, zap.String("list_page", page), zap.String("list_view", view))
+		}
 		if userID, ok := GetUserID(c); ok {
 			fields = append(fields, zap.Int64("user_id", userID))
 		}
