@@ -22,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/mail/opendkim"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
+	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -238,6 +239,15 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		dovecotDB = cfg.DatabaseURL
 	}
 
+	var archiveHMACKey []byte
+	if cfg.ArchiveEnabled {
+		box, keyErr := secrets.Load(cfg.MasterKeyPath)
+		if keyErr != nil {
+			return nil, fmt.Errorf("load master key for archive signing: %w", keyErr)
+		}
+		archiveHMACKey = box.DeriveKey(domainMail.ArchiveHMACKeyLabel)
+	}
+
 	result := &mail.ConfigContext{
 		PostfixNode: postfix.NodeConfig{
 			Hostname:                 hostname,
@@ -250,6 +260,7 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 			PreserveExternalOpenDKIM: cfg.PreserveExternalOpenDKIM,
 			PolicySocket:             cfg.PolicySocket,
 			ArchiveEnabled:           cfg.ArchiveEnabled,
+			ArchiveHMACKey:           archiveHMACKey,
 			ReceiveAuthMilterAddr:    cfg.ReceiveAuthMilterListen,
 		},
 		PostfixSnap: pfSnap,

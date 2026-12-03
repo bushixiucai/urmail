@@ -42,9 +42,10 @@ func ParseSenderLoginMap(raw string) map[string]map[string]bool {
 	return allowed
 }
 
-// ExtractFromDomain parses exactly one RFC 5322 mailbox. Group/list syntax,
-// control characters and unsupported SMTPUTF8 local parts fail closed.
-func ExtractFromDomain(headerValue string) string {
+// ExtractFromAddress parses exactly one RFC 5322 mailbox and returns its
+// canonical lowercase local@domain address. Group/list syntax, control
+// characters, and unsupported SMTPUTF8 local parts fail closed.
+func ExtractFromAddress(headerValue string) string {
 	if len(headerValue) > 8192 || strings.ContainsAny(headerValue, "\x00\r\n") || hasGroupSyntax(headerValue) {
 		return ""
 	}
@@ -56,7 +57,8 @@ func ExtractFromDomain(headerValue string) string {
 	if at <= 0 || at == len(parsed.Address)-1 {
 		return ""
 	}
-	for _, ch := range parsed.Address[:at] {
+	localPart := parsed.Address[:at]
+	for _, ch := range localPart {
 		if ch < 0x21 || ch > 0x7e {
 			return ""
 		}
@@ -65,7 +67,18 @@ func ExtractFromDomain(headerValue string) string {
 	if err != nil || domain == "" || strings.ContainsAny(domain, "[] \t") {
 		return ""
 	}
-	return strings.ToLower(domain)
+	return strings.ToLower(localPart + "@" + domain)
+}
+
+// ExtractFromDomain parses exactly one RFC 5322 mailbox and returns its
+// canonical lowercase ASCII domain.
+func ExtractFromDomain(headerValue string) string {
+	addr := ExtractFromAddress(headerValue)
+	if addr == "" {
+		return ""
+	}
+	at := strings.LastIndexByte(addr, '@')
+	return addr[at+1:]
 }
 
 // AllowedFromDomains narrows a login's allowed addresses to the set of

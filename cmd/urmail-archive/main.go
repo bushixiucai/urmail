@@ -14,10 +14,10 @@ import (
 	"time"
 
 	archiveStore "github.com/bushixiucai/urmail/internal/archive"
-	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/secrets"
 )
 
 func main() {
@@ -39,18 +39,22 @@ func main() {
 }
 
 func run(recipient, envFile string) error {
-	binding, err := domainMail.DecodeArchiveRecipient(recipient)
+	_ = os.Setenv("URMAIL_ENV_FILE", envFile)
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("archive config: %w", err)
+	}
+	box, err := secrets.Load(cfg.MasterKeyPath)
+	if err != nil {
+		return fmt.Errorf("archive master key: %w", err)
+	}
+	binding, err := domainMail.DecodeArchiveRecipientSigned(recipient, box.DeriveKey(domainMail.ArchiveHMACKeyLabel))
 	if err != nil {
 		return err
 	}
 	manifest, err := archiveStore.Spool(archiveStore.SpoolRoot, binding, os.Stdin)
 	if err != nil {
 		return fmt.Errorf("durable archive spool: %w", err)
-	}
-	_ = os.Setenv("URMAIL_ENV_FILE", envFile)
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("archive retained in spool; config: %w", err)
 	}
 	if cfg.Quarantined {
 		return fmt.Errorf("archive retained in spool during restore quarantine")
@@ -62,15 +66,6 @@ func run(recipient, envFile string) error {
 		return fmt.Errorf("archive retained in spool; database: %w", err)
 	}
 	defer pool.Close()
-	if binding.TenantID == 0 {
-		mailbox, resolveErr := db.Queries(pool.Pool).PlatformGetMailboxByAddress(ctx, binding.Address)
-		if resolveErr != nil {
-			return fmt.Errorf("legacy archive retained unbound; immediate canonical resolution: %w", resolveErr)
-		}
-		if err = archiveStore.BindLegacy(archiveStore.SpoolRoot, manifest, mailbox.TenantID, mailbox.ID); err != nil {
-			return err
-		}
-	}
 	worker := &archiveStore.Worker{Pool: pool}
 	return worker.IndexSpoolCopy(ctx, manifest.ID)
 }

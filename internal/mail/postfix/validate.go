@@ -66,6 +66,9 @@ func validateNodeConfig(node NodeConfig) error {
 	}
 	// The archive transport is a pipe with an argv path, not a socket; the
 	// legacy ArchiveSocket field is no longer required.
+	if node.ArchiveEnabled && len(node.ArchiveHMACKey) < 32 {
+		return fmt.Errorf("%w: archive HMAC key must be at least 32 bytes when archive is enabled", ErrInvalidConfig)
+	}
 	return nil
 }
 

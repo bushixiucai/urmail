@@ -19,9 +19,12 @@ func TestMapFileAuthorizerFailsClosedAndAllows(t *testing.T) {
 	if reject, _ := a.Authorize("alice@a.test", []string{"Alice <alice@a.test>"}); reject {
 		t.Fatal("own address rejected")
 	}
-	// Foreign address is rejected.
+	// Foreign or ungranted intra-domain address is rejected.
 	if reject, _ := a.Authorize("alice@a.test", []string{"CEO <ceo@b.test>"}); !reject {
 		t.Fatal("foreign From accepted")
+	}
+	if reject, _ := a.Authorize("alice@a.test", []string{"Other <other@a.test>"}); !reject {
+		t.Fatal("ungranted same-domain From accepted")
 	}
 	// The map file disappears: fail closed for authenticated sessions.
 	if err := os.Remove(path); err != nil {

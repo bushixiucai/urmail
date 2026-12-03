@@ -154,10 +154,12 @@ services:
       URMAIL_MILTER_LISTEN: 0.0.0.0:12301
       URMAIL_DKIM_KEY_DIR: /srv/urmail/dkim/keys
       URMAIL_DKIM_SELECTOR: mail
+      URMAIL_SENDER_LOGIN_MAP: /srv/urmail/config/postfix/urmail/sender_login.map
     volumes:
       # DKIM keys are operator-provisioned on the host (OpenDKIM-compatible
       # layout), read-only: the signer never mutates key material.
       - ${URMAIL_DKIM_KEY_HOST_DIR:-/etc/opendkim/keys}:/srv/urmail/dkim/keys:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
 
   # 垃圾判定 milter（§1.1）：需要 urmail-milter spam 二进制；当前 urmaild 进程
   # 内嵌 loopback 版本（main.go spamMilter），独立服务待二进制拆出后启用。

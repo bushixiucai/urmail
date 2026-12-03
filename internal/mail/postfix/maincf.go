@@ -183,6 +183,9 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 	b.WriteString("# Recipient & Relay restrictions\n")
 	b.WriteString("smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination\n")
 	b.WriteString("smtpd_recipient_restrictions =\n")
+	if node.ArchiveEnabled {
+		fmt.Fprintf(&b, "    check_recipient_access hash:%s/archive_deny.map\n", mapRoot)
+	}
 	if node.PolicyEnabled {
 		fmt.Fprintf(&b, "    check_policy_service unix:%s\n", socket)
 	}
