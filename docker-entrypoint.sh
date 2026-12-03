@@ -181,13 +181,16 @@ ensure_mail_log() {
     log_dir="/var/log/urmail"
     log_file="$log_dir/mail.log"
     mkdir -p "$log_dir"
+    chgrp urmail-mail "$log_dir" 2>/dev/null || true
+    chmod 0750 "$log_dir"
     if [ -L "$log_file" ] || { [ -e "$log_file" ] && [ ! -f "$log_file" ]; }; then
         rm -f "$log_file"
     fi
     if [ ! -e "$log_file" ]; then
         : > "$log_file"
     fi
-    chmod 0666 "$log_file"
+    chgrp urmail-mail "$log_file" 2>/dev/null || true
+    chmod 0660 "$log_file"
 }
 
 if [ "$cmd" = "postfix" ] || [ "$cmd" = "dovecot" ]; then

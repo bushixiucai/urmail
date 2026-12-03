@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -139,7 +140,7 @@ func dashboardProxyConfig(old []byte) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("candidate dashboard redirect not found")
 	}
-	block, ok = strings.CutSuffix(block, "  reverse_proxy 127.0.0.1:8080\n}\n\n")
+	block, _, ok = strings.Cut(block, "  handle /internal/* {\n")
 	if !ok || !strings.HasPrefix(block, "  @dashboardPage {\n") || !strings.HasSuffix(block, "  }\n") {
 		return nil, errors.New("unexpected rendered dashboard route boundaries")
 	}
@@ -459,11 +460,60 @@ func dashboardAdapt(ctx context.Context, proxyID string, config []byte) (string,
 	return dashboardJSONDigest(out)
 }
 func dashboardActiveProxy(ctx context.Context, proxyID string) (string, error) {
-	out, err := dashDocker(ctx, nil, "exec", proxyID, "wget", "-q", "-T", "5", "-O", "-", "http://127.0.0.1:2019/config/")
+	const containerSockDir = "/run/urmail-caddy"
+	out, err := dashDocker(ctx, nil, "inspect", "--type", "container", "--format", "{{json .Mounts}}", proxyID)
 	if err != nil {
-		return "", fmt.Errorf("inspect active Caddy config in its container: %w", err)
+		return "", fmt.Errorf("inspect Caddy mounts: %w", err)
 	}
-	return dashboardJSONDigest(out)
+	var mounts []struct{ Source, Destination, Type string }
+	if json.Unmarshal(out, &mounts) != nil {
+		return "", errors.New("unexpected Docker mount metadata for Caddy")
+	}
+	match, source, kind := "", "", ""
+	for _, m := range mounts {
+		if m.Destination != containerSockDir && !strings.HasPrefix(containerSockDir, strings.TrimSuffix(m.Destination, "/")+"/") {
+			continue
+		}
+		if len(m.Destination) > len(match) {
+			match, source, kind = m.Destination, m.Source, m.Type
+		}
+	}
+	if match == "" || kind != "bind" || source == "" {
+		return "", errors.New("Caddy admin socket bind mount not found")
+	}
+	sockPath := filepath.Join(source, strings.TrimPrefix(containerSockDir, match), "admin.sock")
+	body, err := dashboardQueryCaddyUnixSocket(ctx, sockPath)
+	if err != nil {
+		return "", fmt.Errorf("inspect active Caddy config via unix socket: %w", err)
+	}
+	return dashboardJSONDigest(body)
+}
+
+func dashboardQueryCaddyUnixSocket(ctx context.Context, sockPath string) ([]byte, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://localhost/config/", nil)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(dialCtx, "unix", sockPath)
+			},
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 func dashboardDatabaseMount(ctx context.Context, appID string) error {
 	// Inspect bind mount metadata only. Confirm the host-side schema probe

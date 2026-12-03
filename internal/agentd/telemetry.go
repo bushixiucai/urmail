@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -119,12 +121,17 @@ func rotateMailLogIfNeeded(current, rotated string, maxBytes int64, reopen func(
 	if err := os.Rename(current, rotated); err != nil {
 		return false, err
 	}
-	// Recreate the shared log file with mode 0666 so postfix/dovecot can
-	// continue writing immediately without root/uid mismatch.
-	f, err := os.OpenFile(current, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o666) // #nosec G304 -- private helper; caller supplies fixed log path; O_NOFOLLOW rejects symlinks.
+	// Recreate the shared log file with mode 0660 and group urmail-mail so
+	// postfix/dovecot can continue writing without world-writable permissions.
+	f, err := os.OpenFile(current, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o660) // #nosec G304 -- private helper; caller supplies fixed log path; O_NOFOLLOW rejects symlinks.
 	if err == nil {
 		_ = f.Close()
-		_ = os.Chmod(current, 0o666)
+		_ = os.Chmod(current, 0o660)
+		if grp, grpErr := user.LookupGroup("urmail-mail"); grpErr == nil {
+			if gid, convErr := strconv.Atoi(grp.Gid); convErr == nil {
+				_ = os.Chown(current, -1, gid)
+			}
+		}
 	} else if !os.IsExist(err) {
 		return true, err
 	}

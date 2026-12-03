@@ -196,7 +196,7 @@ func TestRotateMailLogIfNeededAndSeamlessDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != 0o666 {
+	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != 0o660 {
 		t.Fatalf("recreated mail.log has unexpected mode/size: mode=%v size=%d", info.Mode(), info.Size())
 	}
 
@@ -210,7 +210,7 @@ func TestRotateMailLogIfNeededAndSeamlessDrain(t *testing.T) {
 	}
 
 	// Write first line to new mail.log and verify clean transition with no gap.
-	if err := os.WriteFile(current, []byte("new-gen-line1\n"), 0o666); err != nil {
+	if err := os.WriteFile(current, []byte("new-gen-line1\n"), 0o660); err != nil {
 		t.Fatal(err)
 	}
 	next, err := readMailLogFiles(current, rotated, MailLogReadParams{Identity: drained.Identity, Offset: drained.EndOffset})

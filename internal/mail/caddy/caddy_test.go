@@ -229,3 +229,47 @@ func TestACMEHTTP01Routing(t *testing.T) {
 		t.Fatalf("expected 3 ACME challenge handlers (2 HTTPS + 1 HTTP), got %d:\n%s", got, out)
 	}
 }
+
+func TestCaddyHardeningAdminUnixSocketAndInternalRouteBlocks(t *testing.T) {
+	emptyFiles, err := Generate(nginx.Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyOut := emptyFiles[FileName]
+	if !strings.Contains(emptyOut, "admin unix//run/urmail-caddy/admin.sock") {
+		t.Fatalf("empty snapshot missing unix admin socket:\n%s", emptyOut)
+	}
+	if strings.Contains(emptyOut, ":2019") {
+		t.Fatalf("empty snapshot must not expose :2019:\n%s", emptyOut)
+	}
+
+	files, err := Generate(nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+	if !strings.Contains(out, "admin unix//run/urmail-caddy/admin.sock") {
+		t.Fatalf("non-empty snapshot missing unix admin socket:\n%s", out)
+	}
+	if strings.Contains(out, ":2019") {
+		t.Fatalf("non-empty snapshot must not expose :2019:\n%s", out)
+	}
+	proxyIdx := strings.Index(out, "  reverse_proxy 127.0.0.1:8080")
+	if proxyIdx < 0 {
+		t.Fatalf("missing fallback reverse_proxy:\n%s", out)
+	}
+	for _, block := range []string{
+		"  handle /internal/* {\n    respond 404\n  }",
+		"  handle /api/v1/internal/* {\n    respond 404\n  }",
+		"  handle /metrics {\n    respond 404\n  }",
+	} {
+		idx := strings.Index(out, block)
+		if idx < 0 || idx > proxyIdx {
+			t.Fatalf("internal block %q missing or placed after reverse_proxy:\n%s", block, out)
+		}
+	}
+}
