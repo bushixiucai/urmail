@@ -32,6 +32,53 @@ var observationFreshness = promauto.NewGauge(prometheus.GaugeOpts{Name: "urmail_
 
 var conditionMetric = promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "urmail_operational_condition", Help: "Bounded operational alert conditions: 1 firing, 0 resolved."}, []string{"kind"})
 
+var (
+	postfixQueueDepthMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_postfix_queue_depth",
+		Help: "Current Postfix mail queue depth observed by urmaild.",
+	})
+	postfixQueueOldestAgeMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_postfix_queue_oldest_age_seconds",
+		Help: "Age in seconds of the oldest message in the Postfix queue.",
+	})
+	backupLastIDMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_last_id",
+		Help: "Newest backup_runs ledger ID.",
+	})
+	backupIDGapMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_id_gap",
+		Help: "Count of missing IDs in the backup_runs ledger sequence.",
+	})
+	backupLastSuccessMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_last_success_timestamp_seconds",
+		Help: "Unix timestamp of the latest successful local backup.",
+	})
+	backupOffsiteLastSuccessMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_offsite_last_success_timestamp_seconds",
+		Help: "Unix timestamp of the latest successful offsite-uploaded backup.",
+	})
+	backupOffsiteConfiguredMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_offsite_configured",
+		Help: "Whether offsite backup target is configured (1 = enabled, 0 = disabled).",
+	})
+	backupLatestBytesMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_latest_bytes",
+		Help: "Byte size of the latest successful backup run.",
+	})
+	backupLatestStateMetric = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "urmail_backup_latest_state",
+		Help: "One-hot indicator of the latest backup_runs state.",
+	}, []string{"state"})
+	mailboxBytesByDomainMetric = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "urmail_mailbox_bytes",
+		Help: "Aggregated mailbox storage bytes per mail domain.",
+	}, []string{"domain"})
+	domainMailboxesMetric = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "urmail_domain_mailboxes",
+		Help: "Active mailbox count per mail domain.",
+	}, []string{"domain"})
+)
+
 // Thresholds contains configurable operational defaults, never tenant billing limits.
 type Thresholds struct {
 	QueueCount            int     `json:"queue_count"`
@@ -203,13 +250,30 @@ func Conditions(o Observation, t Thresholds) (map[string]bool, map[string]float6
 				conditions["telemetry_resource_pressure"] = true
 			}
 		}
-		for _, unit := range []string{"postfix", "dovecot", "nginx", "opendkim", "nsd"} {
-			active, ok := o.Host.Daemons[unit]
-			conditions["telemetry_daemon_"+unit+"_down"] = !ok || !active
-			if active {
-				values["daemon_"+unit+"_active"] = 1
-			} else {
-				values["daemon_"+unit+"_active"] = 0
+		if o.Host.ComposeMode {
+			for _, unit := range []string{"postfix", "dovecot"} {
+				active, ok := o.Host.Daemons[unit]
+				conditions["telemetry_daemon_"+unit+"_down"] = !ok || !active
+				if active {
+					values["daemon_"+unit+"_active"] = 1
+				} else {
+					values["daemon_"+unit+"_active"] = 0
+				}
+			}
+			// Compose topology replaces host nginx/opendkim/nsd systemd units
+			// with Caddy, urmail-signer, and external DNS; resolve legacy alerts.
+			for _, legacy := range []string{"nginx", "opendkim", "nsd"} {
+				conditions["telemetry_daemon_"+legacy+"_down"] = false
+			}
+		} else {
+			for _, unit := range []string{"postfix", "dovecot", "nginx", "opendkim", "nsd"} {
+				active, ok := o.Host.Daemons[unit]
+				conditions["telemetry_daemon_"+unit+"_down"] = !ok || !active
+				if active {
+					values["daemon_"+unit+"_active"] = 1
+				} else {
+					values["daemon_"+unit+"_active"] = 0
+				}
 			}
 		}
 		conditions["telemetry_certificate_expiring"] = o.Host.CertificateUnavailable || o.Host.CertificateExpiresAt == nil
@@ -244,10 +308,14 @@ type Evaluator struct {
 	// CertificateAddress optionally enables the OPS-003 TLS endpoint expiry
 	// probe when the host observer cannot read the certificate file, for
 	// example "mail.example.cn:443". Empty disables the probe.
-	CertificateAddress string
-	previousHost       *agentd.HostObservation
-	readinessMu        sync.Mutex
-	lastReadiness      ReadinessReport
+	CertificateAddress      string
+	SMTPProbeAddr           string
+	IMAPSProbeAddr          string
+	OffsiteBackupConfigured bool
+	previousHost            *agentd.HostObservation
+	seenDomains             map[string]struct{}
+	readinessMu             sync.Mutex
+	lastReadiness           ReadinessReport
 }
 
 // Poll evaluates the configured stream; collection failures remain visible conditions.
@@ -325,6 +393,36 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 			StalenessSeconds: mgr.Staleness().Seconds(),
 		}
 	}
+	if e.SMTPProbeAddr != "" {
+		smtpOK, smtpDur := ProbeSMTP(ctx, e.SMTPProbeAddr)
+		if smtpOK {
+			probeSMTPSuccess.Set(1)
+		} else {
+			probeSMTPSuccess.Set(0)
+		}
+		probeSMTPDuration.Set(smtpDur.Seconds())
+		if observation.Host != nil && observation.Host.ComposeMode {
+			if observation.Host.Daemons == nil {
+				observation.Host.Daemons = map[string]bool{}
+			}
+			observation.Host.Daemons["postfix"] = smtpOK
+		}
+	}
+	if e.IMAPSProbeAddr != "" {
+		imapsOK, imapsDur := ProbeIMAPS(ctx, e.IMAPSProbeAddr)
+		if imapsOK {
+			probeIMAPSSuccess.Set(1)
+		} else {
+			probeIMAPSSuccess.Set(0)
+		}
+		probeIMAPSDuration.Set(imapsDur.Seconds())
+		if observation.Host != nil && observation.Host.ComposeMode {
+			if observation.Host.Daemons == nil {
+				observation.Host.Daemons = map[string]bool{}
+			}
+			observation.Host.Daemons["dovecot"] = imapsOK
+		}
+	}
 	conditions, values := Conditions(observation, thresholds)
 	stats := e.Pool.Stat()
 	values["db_platform_connections"] = float64(stats.TotalConns())
@@ -345,6 +443,8 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 	if err = queries.PlatformEnqueueObservabilityAlerts(ctx); err != nil {
 		return err
 	}
+	backupChain, backupChainErr := queries.PlatformBackupChainMetrics(ctx)
+	domainUsage, domainUsageErr := queries.PlatformDomainMailboxBytes(ctx)
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -354,6 +454,27 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 	}
 	for key, value := range values {
 		observationMetric.WithLabelValues(key).Set(value)
+	}
+	if qDepth, ok := values["queue_count_lower_bound"]; ok {
+		postfixQueueDepthMetric.Set(qDepth)
+	} else {
+		postfixQueueDepthMetric.Set(math.NaN())
+	}
+	if qAge, ok := values["queue_oldest_age_seconds"]; ok {
+		postfixQueueOldestAgeMetric.Set(qAge)
+	} else {
+		postfixQueueOldestAgeMetric.Set(math.NaN())
+	}
+	if e.OffsiteBackupConfigured {
+		backupOffsiteConfiguredMetric.Set(1)
+	} else {
+		backupOffsiteConfiguredMetric.Set(0)
+	}
+	if backupChainErr == nil {
+		e.publishBackupChainMetrics(backupChain)
+	}
+	if domainUsageErr == nil {
+		e.publishDomainUsageMetrics(domainUsage)
 	}
 	for kind, firing := range conditions {
 		if kind == "telemetry_certificate_expiring" {
@@ -398,4 +519,47 @@ func (e *Evaluator) Start(ctx context.Context, logger *zap.Logger) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (e *Evaluator) publishBackupChainMetrics(row store.PlatformBackupChainMetricsRow) {
+	backupLastIDMetric.Set(float64(row.LastID))
+	backupIDGapMetric.Set(float64(row.IDGap))
+	backupLatestBytesMetric.Set(float64(row.LatestBytes))
+	if row.LastSuccessAt != 0 {
+		backupLastSuccessMetric.Set(float64(timeutil.FromMicro(row.LastSuccessAt).Unix()))
+	} else {
+		backupLastSuccessMetric.Set(math.NaN())
+	}
+	if row.OffsiteLastSuccessAt != 0 {
+		backupOffsiteLastSuccessMetric.Set(float64(timeutil.FromMicro(row.OffsiteLastSuccessAt).Unix()))
+	} else {
+		backupOffsiteLastSuccessMetric.Set(math.NaN())
+	}
+	latest := strings.TrimSpace(row.LatestState)
+	if latest == "" {
+		latest = "none"
+	}
+	for _, st := range []string{"success", "failed", "running", "verifying", "none"} {
+		if st == latest {
+			backupLatestStateMetric.WithLabelValues(st).Set(1)
+		} else {
+			backupLatestStateMetric.WithLabelValues(st).Set(0)
+		}
+	}
+}
+
+func (e *Evaluator) publishDomainUsageMetrics(rows []store.PlatformDomainMailboxBytesRow) {
+	current := make(map[string]struct{}, len(rows))
+	for _, r := range rows {
+		current[r.Domain] = struct{}{}
+		mailboxBytesByDomainMetric.WithLabelValues(r.Domain).Set(float64(r.BytesUsed))
+		domainMailboxesMetric.WithLabelValues(r.Domain).Set(float64(r.MailboxCount))
+	}
+	for old := range e.seenDomains {
+		if _, ok := current[old]; !ok {
+			mailboxBytesByDomainMetric.DeleteLabelValues(old)
+			domainMailboxesMetric.DeleteLabelValues(old)
+		}
+	}
+	e.seenDomains = current
 }

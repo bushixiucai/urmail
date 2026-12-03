@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,7 +49,18 @@ func startMailObservability(ctx context.Context, cfg *config.Config, pool *db.Po
 	if stream == "" {
 		stream = "local"
 	}
-	evaluator := &telemetry.Evaluator{Pool: pool, Stream: stream, Source: telemetry.RuntimeObserver{Client: agent.NewClient(cfg.AgentSocket)}}
+	smtpAddr := strings.TrimSpace(os.Getenv("URMAIL_SMTP_ADDR"))
+	if smtpAddr == "" {
+		smtpAddr = "127.0.0.1:587"
+	}
+	evaluator := &telemetry.Evaluator{
+		Pool:                    pool,
+		Stream:                  stream,
+		Source:                  telemetry.RuntimeObserver{Client: agent.NewClient(cfg.AgentSocket)},
+		SMTPProbeAddr:           smtpAddr,
+		IMAPSProbeAddr:          cfg.IMAPAddr,
+		OffsiteBackupConfigured: strings.TrimSpace(os.Getenv("URMAIL_BACKUP_OFFSITE_URI")) != "",
+	}
 	evaluator.CertificateAddress = mailCertificateProbeAddress(cfg)
 	go evaluator.Start(ctx, logger)
 }
