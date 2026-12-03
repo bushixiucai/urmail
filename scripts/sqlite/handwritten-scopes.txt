@@ -19,10 +19,10 @@ PlatformApplyArchiveRetentionMarkDeleted platform
 PlatformRecordMarketingFlowNodeExecution platform
 PlatformBumpMarketingFlowAttempt         platform
 
-# -- tenant: 租户请求（配额日计数）
-GetMailboxDailySent          tenant
-GetMailboxDailySentForUpdate tenant
-IncrementMailboxDailySent    tenant
+# -- platform: SMTP policy service resolves tenant from SASLUsername and runs in ScopePlatform
+GetMailboxDailySent          platform
+GetMailboxDailySentForUpdate platform
+IncrementMailboxDailySent    platform
 
 # -- platform: 平台管理员 / 平台写入
 ConsumeUserRecoveryCode            platform

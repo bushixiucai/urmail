@@ -132,32 +132,35 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 
 	nonRememberedToken := doLogin(false)
 	nonRememberedHash := mailboxprincipal.HashToken(nonRememberedToken)
-	if sessions.byHash[nonRememberedHash].IMAPSecret != "" {
-		t.Fatal("non-remembered session must never persist imap_secret")
+	if sessions.byHash[nonRememberedHash].IMAPSecret == "" {
+		t.Fatal("non-remembered active session must also seal imap_secret within its validity period")
 	}
+	nonRemSess := sessions.byHash[nonRememberedHash]
+	nonRemSess.PasswordVersion = sealedEnv.PasswordVersion
+	sessions.byHash[nonRememberedHash] = nonRemSess
 
 	// Simulate process restart by replacing Vault with an empty MemoryVault.
 	h.Vault = webmail.NewMemoryVault()
 
-	// Remembered session recovers transparently without re-login.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
-	req.Header.Set("Authorization", "Bearer "+rememberedToken)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("remembered recovery failed: status=%d body=%s", w.Code, w.Body.String())
-	}
-	if pw, ok := h.Vault.Get(rememberedHash); !ok || pw != "secret-pass-123" {
-		t.Fatalf("expected vault backfill after recovery, got ok=%v", ok)
-	}
-
-	// Non-remembered session must still require reauth after restart.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
-	req.Header.Set("Authorization", "Bearer "+nonRememberedToken)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "MAILBOX_REAUTH_REQUIRED") {
-		t.Fatalf("non-remembered session expected 401 MAILBOX_REAUTH_REQUIRED, got %d %s", w.Code, w.Body.String())
+	// Both remembered and non-remembered active sessions recover transparently within expires_at.
+	for _, tc := range []struct {
+		name  string
+		token string
+		hash  string
+	}{
+		{"remembered", rememberedToken, rememberedHash},
+		{"non-remembered", nonRememberedToken, nonRememberedHash},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s recovery failed: status=%d body=%s", tc.name, w.Code, w.Body.String())
+		}
+		if pw, ok := h.Vault.Get(tc.hash); !ok || pw != "secret-pass-123" {
+			t.Fatalf("%s expected vault backfill after recovery, got ok=%v", tc.name, ok)
+		}
 	}
 
 	// Mismatched password_version must fail closed.
@@ -165,9 +168,9 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	tampered := sessions.byHash[rememberedHash]
 	tampered.PasswordVersion = "different-version"
 	sessions.byHash[rememberedHash] = tampered
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
 	req.Header.Set("Authorization", "Bearer "+rememberedToken)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "MAILBOX_REAUTH_REQUIRED") {
 		t.Fatalf("mismatched password_version expected 401 MAILBOX_REAUTH_REQUIRED, got %d %s", w.Code, w.Body.String())

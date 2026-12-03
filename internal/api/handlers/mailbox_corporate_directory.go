@@ -17,6 +17,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -135,7 +136,8 @@ func (h *MailboxCorporateDirectoryHandler) List(c *gin.Context) {
 		return
 	}
 
-	settings, err := q.PlatformGetTenantDirectorySettings(ctx, session.TenantID)
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	settings, err := q.PlatformGetTenantDirectorySettings(pctx, session.TenantID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -145,7 +147,7 @@ func (h *MailboxCorporateDirectoryHandler) List(c *gin.Context) {
 		return
 	}
 
-	rows, err := q.PlatformListPublishedCorporateContacts(ctx, session.TenantID)
+	rows, err := q.PlatformListPublishedCorporateContacts(pctx, session.TenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -192,7 +194,8 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 		return
 	}
 
-	settings, err := q.PlatformGetTenantDirectorySettings(ctx, session.TenantID)
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	settings, err := q.PlatformGetTenantDirectorySettings(pctx, session.TenantID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -202,7 +205,7 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 		return
 	}
 
-	rows, err := q.PlatformSearchPublishedCorporateContacts(ctx, store.PlatformSearchPublishedCorporateContactsParams{
+	rows, err := q.PlatformSearchPublishedCorporateContacts(pctx, store.PlatformSearchPublishedCorporateContactsParams{
 		TenantID: session.TenantID,
 		Query:    query,
 	})
@@ -262,7 +265,8 @@ func (h *MailboxCorporateDirectoryHandler) GetSettings(c *gin.Context) {
 	}
 	defer cleanup()
 
-	settings, err := q.PlatformGetTenantDirectorySettings(c.Request.Context(), tenantID)
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	settings, err := q.PlatformGetTenantDirectorySettings(pctx, tenantID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusOK, gin.H{"enabled": false})
@@ -295,7 +299,8 @@ func (h *MailboxCorporateDirectoryHandler) UpdateSettings(c *gin.Context) {
 	}
 	defer cleanup()
 
-	res, err := q.PlatformSetTenantDirectorySettings(c.Request.Context(), store.PlatformSetTenantDirectorySettingsParams{
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	res, err := q.PlatformSetTenantDirectorySettings(pctx, store.PlatformSetTenantDirectorySettingsParams{
 		TenantID: tenantID,
 		Enabled:  req.Enabled,
 	})
@@ -322,7 +327,8 @@ func (h *MailboxCorporateDirectoryHandler) AdminListContacts(c *gin.Context) {
 	}
 	defer cleanup()
 
-	rows, err := q.PlatformListTenantDirectoryContacts(c.Request.Context(), tenantID)
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rows, err := q.PlatformListTenantDirectoryContacts(pctx, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -370,7 +376,8 @@ func (h *MailboxCorporateDirectoryHandler) AdminCreateContact(c *gin.Context) {
 	}
 	defer cleanup()
 
-	created, err := q.PlatformInsertTenantDirectoryContact(c.Request.Context(), store.PlatformInsertTenantDirectoryContactParams{
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	created, err := q.PlatformInsertTenantDirectoryContact(pctx, store.PlatformInsertTenantDirectoryContactParams{
 		TenantID:     tenantID,
 		DisplayName:  displayName,
 		GivenName:    req.GivenName,
@@ -431,7 +438,8 @@ func (h *MailboxCorporateDirectoryHandler) AdminUpdateContact(c *gin.Context) {
 	}
 	defer cleanup()
 
-	updated, err := q.PlatformUpdateTenantDirectoryContact(c.Request.Context(), store.PlatformUpdateTenantDirectoryContactParams{
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	updated, err := q.PlatformUpdateTenantDirectoryContact(pctx, store.PlatformUpdateTenantDirectoryContactParams{
 		TenantID:     tenantID,
 		ID:           id,
 		DisplayName:  displayName,
@@ -475,7 +483,8 @@ func (h *MailboxCorporateDirectoryHandler) AdminDeleteContact(c *gin.Context) {
 	}
 	defer cleanup()
 
-	deleted, err := q.PlatformDeleteTenantDirectoryContact(c.Request.Context(), store.PlatformDeleteTenantDirectoryContactParams{
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	deleted, err := q.PlatformDeleteTenantDirectoryContact(pctx, store.PlatformDeleteTenantDirectoryContactParams{
 		TenantID: tenantID,
 		ID:       id,
 	})

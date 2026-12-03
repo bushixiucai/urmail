@@ -2593,6 +2593,8 @@ export function WebmailNextWorkbench({
         else if (isSettingsOpen) setIsSettingsOpen(false);
         else if (isContactsOpen) setIsContactsOpen(false);
         else if (selectedUid !== null) clearReading();
+      } else if (action === "close-reading" && selectedUid !== null) {
+        clearReading();
       }
     },
     // Handlers close over the latest list snapshot. Recreating the callback

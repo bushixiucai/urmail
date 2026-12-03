@@ -18,7 +18,8 @@ export type ShortcutAction =
   | "go-inbox"
   | "send"
   | "close-compose"
-  | "close-overlay";
+  | "close-overlay"
+  | "close-reading";
 
 export interface ShortcutInput {
   key: string;
@@ -122,7 +123,7 @@ export function resolveMailboxShortcut(input: ShortcutInput): ShortcutDecision {
     case "?":
       return decide("help");
     case "Escape":
-      return none();
+      return decide("close-reading");
     default:
       return none();
   }
