@@ -353,32 +353,20 @@ func (m *ApplyManager) issueCertificateContext(ctx context.Context, domain strin
 	if key == nil {
 		return fmt.Errorf("unsupported private key")
 	}
-	csr, err := certs.GenerateCSR(key, domain, []string{domain})
+	csrPEM, err := certs.GenerateCSR(key, domain, []string{domain})
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp(m.root, "csr-*")
-	if err != nil {
-		return err
+	csrBlock, _ := pem.Decode(csrPEM)
+	if csrBlock == nil {
+		return fmt.Errorf("invalid generated CSR")
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	csrPath := filepath.Join(dir, "request.pem")
-	if err := os.WriteFile(csrPath, csr, 0600); err != nil { // #nosec G703 -- private root-owned temporary directory and fixed filename.
-		return err
+	var issued []byte
+	if m.issueACMECert != nil {
+		issued, err = m.issueACMECert(ctx, domain, csrBlock.Bytes)
+	} else {
+		issued, err = m.issueACMECertificate(ctx, domain, csrBlock.Bytes)
 	}
-	webroot := m.acmeWebroot()
-	if err := os.MkdirAll(webroot, 0755); err != nil {
-		return err
-	}
-	fullchain := filepath.Join(dir, "fullchain.pem")
-	args := []string{"certonly", "--csr", csrPath, "--webroot", "-w", webroot, "--preferred-challenges", "http", "--non-interactive", "--agree-tos", "--email", "hostmaster@" + m.cfg.PrimaryDomain, "--cert-path", filepath.Join(dir, "cert.pem"), "--chain-path", filepath.Join(dir, "chain.pem"), "--fullchain-path", fullchain}
-	if m.cfg.ACMEServer != "" {
-		args = append(args, "--server", m.cfg.ACMEServer)
-	}
-	if err := m.run(ctx, "/usr/bin/certbot", args...); err != nil {
-		return err
-	}
-	issued, err := os.ReadFile(fullchain) // #nosec G304 -- fixed filename in an agent-owned temporary directory.
 	if err != nil {
 		return err
 	}

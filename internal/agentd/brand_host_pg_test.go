@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -87,24 +88,17 @@ func TestBrandHostTrustedCertificateLifecyclePG(t *testing.T) {
 			failReload := false
 			revokeWhileIssuing := false
 			requests := 0
-			m.run = func(ctx context.Context, path string, args ...string) error {
-				if path == "/usr/bin/certbot" {
-					requests++
-					values := map[string]string{}
-					for i := 0; i+1 < len(args); i++ {
-						values[args[i]] = args[i+1]
+			m.issueACMECert = func(ctx context.Context, domain string, csrDER []byte) ([]byte, error) {
+				requests++
+				if revokeWhileIssuing {
+					if _, e := q.PlatformUnbindBrandHost(ctx, host); e != nil {
+						return nil, e
 					}
-					csr, e := os.ReadFile(values["--csr"])
-					if e != nil {
-						return e
-					}
-					if revokeWhileIssuing {
-						if _, e = q.PlatformUnbindBrandHost(ctx, host); e != nil {
-							return e
-						}
-					}
-					return os.WriteFile(values["--fullchain-path"], signedCSR(t, csr, ca, key, caPEM, host, time.Now().Add(90*24*time.Hour)), 0600)
 				}
+				csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+				return signedCSR(t, csr, ca, key, caPEM, host, time.Now().Add(90*24*time.Hour)), nil
+			}
+			m.run = func(ctx context.Context, path string, args ...string) error {
 				if failReload && path == "/usr/bin/systemctl" && len(args) > 1 && args[0] == "reload" && args[1] == "nginx" {
 					return errors.New("injected reload failure")
 				}

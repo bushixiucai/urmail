@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +81,14 @@ func TestCertSchedulerRunsWithJitterAndReloadsCompose(t *testing.T) {
 	if err := mgr.installCertificateFiles("mail.example.test", certPEM, keyPEM); err != nil {
 		t.Fatalf("installCertificateFiles: %v", err)
 	}
+	caddyDir := filepath.Join(renderDir, "caddy")
+	if err := os.MkdirAll(caddyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	caddyfilePath := filepath.Join(caddyDir, "Caddyfile")
+	if err := os.WriteFile(caddyfilePath, []byte("mail.example.test {\n  respond 200\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := mgr.reloadComposeCertificates("mail.example.test"); err != nil {
 		t.Fatalf("reloadComposeCertificates: %v", err)
 	}
@@ -93,5 +102,23 @@ func TestCertSchedulerRunsWithJitterAndReloadsCompose(t *testing.T) {
 		if statErr != nil || info.Size() == 0 {
 			t.Fatalf("expected cert/reload artifact at %s: %v", p, statErr)
 		}
+	}
+	caddyRaw, err := os.ReadFile(caddyfilePath)
+	if err != nil {
+		t.Fatalf("read Caddyfile: %v", err)
+	}
+	if !strings.Contains(string(caddyRaw), "# cert-reload: mail.example.test ") {
+		t.Fatalf("expected Caddyfile to contain cert-reload comment, got:\n%s", string(caddyRaw))
+	}
+	// Calling reloadComposeCertificates again replaces the trailing comment rather than duplicating it.
+	if err := mgr.reloadComposeCertificates("mail.example.test"); err != nil {
+		t.Fatalf("second reloadComposeCertificates: %v", err)
+	}
+	caddyRaw2, err := os.ReadFile(caddyfilePath)
+	if err != nil {
+		t.Fatalf("read Caddyfile: %v", err)
+	}
+	if got := strings.Count(string(caddyRaw2), "# cert-reload:"); got != 1 {
+		t.Fatalf("expected 1 cert-reload comment, got %d:\n%s", got, string(caddyRaw2))
 	}
 }

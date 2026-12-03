@@ -453,11 +453,11 @@ func TestWorkerHoldKeepsConfigurationReadyWithoutAutomaticACME(t *testing.T) {
 	m := testManager(t)
 	m.cfg.WorkersHeld = true
 	m.automaticCertificates = true
+	m.issueACMECert = func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+		t.Error("maintenance configuration started ACME")
+		return nil, errors.New("unexpected ACME")
+	}
 	m.run = func(_ context.Context, path string, args ...string) error {
-		if path == "/usr/bin/certbot" {
-			t.Error("maintenance configuration started ACME")
-			return errors.New("unexpected ACME")
-		}
 		return testCommand(m, path, args...)
 	}
 	generation, _, err := m.Apply(emptyApply())

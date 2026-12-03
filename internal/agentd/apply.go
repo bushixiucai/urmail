@@ -180,6 +180,7 @@ type ApplyManager struct {
 	// only warn on a failed offsite run so certificate renewal and config
 	// convergence keep flowing while the offsite destination is degraded.
 	backupGateStrict bool
+	issueACMECert    func(ctx context.Context, domain string, csrDER []byte) ([]byte, error)
 }
 
 // Target returns the target filesystem path for a simulated system file.
