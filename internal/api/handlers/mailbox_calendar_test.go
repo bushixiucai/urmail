@@ -188,7 +188,7 @@ func TestMailboxCalendarRequireSessionAndStayInMailbox(t *testing.T) {
 	listReq.Header.Set("Authorization", "Bearer "+token)
 	listed := httptest.NewRecorder()
 	r.ServeHTTP(listed, listReq)
-	if listed.Code != http.StatusOK || !bytes.Contains(listed.Body.Bytes(), []byte("Standup")) {
+	if listed.Code != http.StatusOK || !bytes.Contains(listed.Body.Bytes(), []byte("Standup")) || !bytes.Contains(listed.Body.Bytes(), []byte("2026-03-02T09:00:00Z")) {
 		t.Fatalf("list status=%d body=%s", listed.Code, listed.Body.String())
 	}
 }
