@@ -357,6 +357,7 @@ services:
       - --web.console.templates=/usr/share/prometheus/consoles
       - --web.listen-address=127.0.0.1:${URMAIL_PROMETHEUS_PORT:-9090}
       - --web.external-url=https://${URMAIL_GRAFANA_HOSTNAME:-${URMAIL_MYHOSTNAME:-urmail.local}}/dashboard
+      - --web.route-prefix=/
     extra_hosts:
       - "urmaild:127.0.0.1"
       - "alertmanager:127.0.0.1"
