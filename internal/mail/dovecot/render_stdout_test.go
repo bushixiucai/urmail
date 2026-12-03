@@ -7,11 +7,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/dovecot"
 )
 
-// TestComposeDovecotLogsToStdout is the QA TC-12 regression for the dovecot
-// side: with the compose IncludePrefix injected the rendered dovecot.conf
-// must point all log streams at stdout (docker logs); host renders keep the
-// syslog default.
-func TestComposeDovecotLogsToStdout(t *testing.T) {
+// TestComposeDovecotLogsToSharedFile is the Compose mail log regression for
+// the dovecot side: with the compose IncludePrefix injected the rendered
+// dovecot.conf must point all log streams at /var/log/urmail/mail.log; host
+// renders keep the syslog default.
+func TestComposeDovecotLogsToSharedFile(t *testing.T) {
 	compose := dovecot.NodeConfig{
 		Hostname:      "box.example.test",
 		PrimaryDomain: "example.test",
@@ -27,7 +27,7 @@ func TestComposeDovecotLogsToStdout(t *testing.T) {
 		t.Fatal(err)
 	}
 	conf := files[dovecot.FileDovecotConf]
-	for _, want := range []string{"log_path = /dev/stdout", "info_log_path = /dev/stdout", "debug_log_path = /dev/stdout"} {
+	for _, want := range []string{"log_path = /var/log/urmail/mail.log", "info_log_path = /var/log/urmail/mail.log", "debug_log_path = /var/log/urmail/mail.log"} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("compose dovecot.conf missing %q:\n%s", want, conf)
 		}

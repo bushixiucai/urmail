@@ -234,6 +234,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
+      - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -257,6 +258,7 @@ services:
       # hold 门（QA 终判③+复审 CONDITION）：只 ro 挂 holds/ 子目录，
       # 绝不把含 master.key/db 的整数据根暴露给 MTA 容器
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:
       test: ["CMD", "postfix", "-c", "/srv/urmail/config/postfix", "status"]
       interval: 30s
@@ -285,6 +287,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:
       # doveadm process status talks to the running master; Dovecot 2.3 has
       # no `doveadm ping` subcommand, so the earlier check always exited 64.
