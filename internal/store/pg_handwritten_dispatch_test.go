@@ -78,7 +78,7 @@ func openDispatchSQLite(t *testing.T) (dispatchShim, *store.Queries) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = handle.Close() })
-	for _, name := range []string{"0001_init.sql", "0002_write_side_effects.sql"} {
+	for _, name := range []string{"0001_init.sql", "0002_write_side_effects.sql", "0010_mailbox_session_imap_secret.sql"} {
 		body, readErr := os.ReadFile(filepath.Join("..", "..", "migrations_sqlite", name))
 		if readErr != nil {
 			t.Fatalf("read %s: %v", name, readErr)

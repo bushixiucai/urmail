@@ -13,6 +13,7 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
 // ListGroupMembers lists only contacts in an owned live group.
@@ -127,27 +128,99 @@ func (h MailboxCalendarHandler) deleteOccurrence(c *gin.Context, p appcollab.Pri
 }
 
 type mailboxContactView struct {
-	store.MailboxContacts
-	Emails []collab.Email `json:"emails"`
-	Phones []collab.Phone `json:"phones"`
+	ID            int64            `json:"id"`
+	TenantID      int64            `json:"tenant_id,omitempty"`
+	MailboxID     int64            `json:"mailbox_id,omitempty"`
+	AddressbookID int64            `json:"addressbook_id"`
+	Version       int64            `json:"version"`
+	DisplayName   string           `json:"display_name"`
+	GivenName     string           `json:"given_name"`
+	FamilyName    string           `json:"family_name"`
+	Emails        []collab.Email   `json:"emails"`
+	Phones        []collab.Phone   `json:"phones"`
+	Note          string           `json:"note"`
+	Organization  string           `json:"organization"`
+	Department    string           `json:"department"`
+	JobTitle      string           `json:"job_title"`
+	Addresses     []collab.Address `json:"addresses"`
+	Birthday      string           `json:"birthday"`
+	Photo         string           `json:"photo"`
+	VcardExtra    map[string]any   `json:"vcard_extra"`
+	GroupIDs      []int64          `json:"group_ids"`
+	CreatedAt     string           `json:"created_at"`
+	UpdatedAt     string           `json:"updated_at"`
 }
 
 func contactView(row store.MailboxContacts) mailboxContactView {
-	result := mailboxContactView{MailboxContacts: row, Emails: []collab.Email{}, Phones: []collab.Phone{}}
-	_ = json.Unmarshal(row.Emails, &result.Emails)
-	_ = json.Unmarshal(row.Phones, &result.Phones)
+	return contactViewWithGroups(row, nil)
+}
+
+func contactViewWithGroups(row store.MailboxContacts, groupIDs []int64) mailboxContactView {
+	result := mailboxContactView{
+		ID:            row.ID,
+		TenantID:      row.TenantID,
+		MailboxID:     row.MailboxID,
+		AddressbookID: row.AddressbookID,
+		Version:       row.Version,
+		DisplayName:   row.DisplayName,
+		GivenName:     row.GivenName,
+		FamilyName:    row.FamilyName,
+		Emails:        []collab.Email{},
+		Phones:        []collab.Phone{},
+		Note:          row.Note,
+		Organization:  row.Organization,
+		Department:    row.Department,
+		JobTitle:      row.JobTitle,
+		Addresses:     []collab.Address{},
+		Birthday:      row.Birthday,
+		Photo:         row.Photo,
+		VcardExtra:    map[string]any{},
+		GroupIDs:      []int64{},
+		CreatedAt:     timeutil.FromMicro(row.CreatedAt).UTC().Format(time.RFC3339),
+		UpdatedAt:     timeutil.FromMicro(row.UpdatedAt).UTC().Format(time.RFC3339),
+	}
+	if len(row.Emails) > 0 {
+		_ = json.Unmarshal(row.Emails, &result.Emails)
+	}
 	if result.Emails == nil {
 		result.Emails = []collab.Email{}
+	}
+	if len(row.Phones) > 0 {
+		_ = json.Unmarshal(row.Phones, &result.Phones)
 	}
 	if result.Phones == nil {
 		result.Phones = []collab.Phone{}
 	}
+	if len(row.Addresses) > 0 {
+		_ = json.Unmarshal(row.Addresses, &result.Addresses)
+	}
+	if result.Addresses == nil {
+		result.Addresses = []collab.Address{}
+	}
+	if len(row.VcardExtra) > 0 {
+		_ = json.Unmarshal(row.VcardExtra, &result.VcardExtra)
+	}
+	if result.VcardExtra == nil {
+		result.VcardExtra = map[string]any{}
+	}
+	if len(groupIDs) > 0 {
+		result.GroupIDs = append([]int64(nil), groupIDs...)
+	}
 	return result
 }
+
 func contactViews(rows []store.MailboxContacts) []mailboxContactView {
+	return contactViewsWithGroups(rows, nil)
+}
+
+func contactViewsWithGroups(rows []store.MailboxContacts, memberships map[int64][]int64) []mailboxContactView {
 	out := make([]mailboxContactView, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, contactView(row))
+		var groupIDs []int64
+		if memberships != nil {
+			groupIDs = memberships[row.ID]
+		}
+		out = append(out, contactViewWithGroups(row, groupIDs))
 	}
 	return out
 }

@@ -3,8 +3,11 @@ import {
   useEffect,
   useRef,
   useCallback,
+  useContext,
   useEffectEvent,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { UNSAFE_NavigationContext } from "react-router-dom";
 import type { ReadMarkDelay } from "../use-webmail-preferences";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
@@ -52,7 +55,6 @@ import {
 
 const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 import {
-  createContact,
   fetchAttachmentBlob,
   fetchMailboxAITarget,
   previewMailboxAI,
@@ -64,6 +66,12 @@ import {
   type MessageDetail,
   type MessageSummary,
 } from "@/features/webmail/mailbox-api";
+import {
+  peopleContacts,
+  savePeopleContact,
+  type PeopleContact,
+} from "@/features/webmail/mailbox-people-api";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { WebmailThreadStack } from "./webmail-thread-stack";
 import {
   WebmailThreadSummaryBar,
@@ -135,6 +143,7 @@ interface WebmailReadingPaneProps {
   ) => void;
   onSnooze?: (uid: number, untilIso: string, folderEnc?: string) => void;
   onCreateRuleFromMessage?: (msg: MessageDetail) => void;
+  onOpenContacts?: (email?: string) => void;
   inlineReplySlot?: React.ReactNode;
 }
 
@@ -368,9 +377,13 @@ export function WebmailReadingPane({
   onToggleLabel,
   onSnooze,
   onCreateRuleFromMessage,
+  onOpenContacts,
   inlineReplySlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const contactApiError = useApiErrorMessage("contacts.err_create");
+  const queryClient = useContext(QueryClientContext) ?? null;
+  const navContext = useContext(UNSAFE_NavigationContext);
   const [bodyReady, setBodyReady] = useState(false);
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
@@ -422,6 +435,24 @@ export function WebmailReadingPane({
   const [localManualGranted, setLocalManualGranted] = useState(false);
   const [isAddingContact, setIsAddingContact] = useState(false);
   const [contactAdded, setContactAdded] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contactToastVisible, setContactToastVisible] = useState(false);
+  const contactToastTimerRef = useRef<number | null>(null);
+  const navigateToContacts = useCallback(
+    (email?: string) => {
+      setContactToastVisible(false);
+      if (onOpenContacts) {
+        onOpenContacts(email);
+        return;
+      }
+      if (navContext?.navigator) {
+        navContext.navigator.push("/webmail/contacts");
+        return;
+      }
+      window.location.assign("/webmail/contacts");
+    },
+    [onOpenContacts, navContext],
+  );
 
   // AI Summary & Security State
   const [summaryResponse, setSummaryResponse] =
@@ -591,12 +622,78 @@ export function WebmailReadingPane({
     // numeric uid in two boxes must not carry the image grant over (QA).
     setLocalManualGranted(false);
     setContactAdded(false);
+    setContactError(null);
+    setContactToastVisible(false);
+    if (contactToastTimerRef.current != null) {
+      window.clearTimeout(contactToastTimerRef.current);
+      contactToastTimerRef.current = null;
+    }
     setInlineImages(EMPTY_INLINE_IMAGES);
     setLabelMenuOpen(false);
     setSnoozeMenuOpen(false);
     setUnsubscribing(false);
     setUnsubscribedDone(false);
   }, [message?.uid, folderEnc]);
+
+  useEffect(() => {
+    return () => {
+      if (contactToastTimerRef.current != null) {
+        window.clearTimeout(contactToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const email = message?.from?.[0]?.email?.trim() || "";
+    setContactAdded(false);
+    setContactError(null);
+    if (!email) {
+      return;
+    }
+    const targetLower = email.toLowerCase();
+    const hasMatchInList = (list: PeopleContact[] | undefined) =>
+      Boolean(
+        list?.some((c) =>
+          c.emails?.some(
+            (e) => e.address?.trim().toLowerCase() === targetLower,
+          ),
+        ),
+      );
+
+    if (queryClient) {
+      const cached = queryClient.getQueriesData<{
+        pages?: { contacts?: PeopleContact[] }[];
+        contacts?: PeopleContact[];
+      }>({ queryKey: ["people-contacts"] });
+      for (const [, data] of cached) {
+        if (!data) continue;
+        if (hasMatchInList(data.contacts)) {
+          setContactAdded(true);
+          return;
+        }
+        if (data.pages?.some((page) => hasMatchInList(page.contacts))) {
+          setContactAdded(true);
+          return;
+        }
+      }
+    }
+
+    const controller = new AbortController();
+    void Promise.resolve(peopleContacts(0, controller.signal, { q: email }))
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (hasMatchInList(res?.contacts)) {
+          setContactAdded(true);
+        }
+      })
+      .catch(() => {
+        // Ignore lookup errors so reading pane stays clean
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [message?.from, queryClient]);
 
   useEffect(() => {
     if (!message?.uid || !message?.html || !message.attachments?.length) {
@@ -817,10 +914,26 @@ export function WebmailReadingPane({
     if (!senderEmail || contactAdded || isAddingContact) return;
     try {
       setIsAddingContact(true);
-      await createContact(senderName, senderEmail);
+      setContactError(null);
+      await savePeopleContact({
+        display_name: senderName || senderEmail,
+        given_name: "",
+        family_name: "",
+        emails: [{ address: senderEmail, label: "work" }],
+        phones: [],
+        note: "",
+      });
+      await queryClient?.invalidateQueries({ queryKey: ["people-contacts"] });
       setContactAdded(true);
-    } catch {
-      // ignore
+      setContactToastVisible(true);
+      if (contactToastTimerRef.current != null) {
+        window.clearTimeout(contactToastTimerRef.current);
+      }
+      contactToastTimerRef.current = window.setTimeout(() => {
+        setContactToastVisible(false);
+      }, 5000);
+    } catch (err) {
+      setContactError(contactApiError(err));
     } finally {
       setIsAddingContact(false);
     }
@@ -1104,8 +1217,31 @@ export function WebmailReadingPane({
     </>
   );
 
+  const hasCalendarAttachment = Boolean(
+    message.attachments?.some(
+      (a) =>
+        a.content_type?.toLowerCase().includes("calendar") ||
+        a.filename?.toLowerCase().endsWith(".ics"),
+    ),
+  );
+
+  const invitationSlot =
+    hasCalendarAttachment &&
+    folderEnc &&
+    message.uid > 0 &&
+    (message.uid_validity ?? 0) > 0 ? (
+      <div data-testid="reading-ics-rsvp-card" className="empty:hidden mb-3">
+        <MailboxInvitationPanel
+          folderEnc={folderEnc}
+          uid={message.uid}
+          uidValidity={message.uid_validity!}
+        />
+      </div>
+    ) : null;
+
   const bodySlot = (
     <>
+      {invitationSlot}
       <details className="mb-2 text-xs text-[var(--vellum-ink-secondary)]">
         <summary className="cursor-pointer py-1">
           {t("page.webmail.message_actions")}
@@ -1667,41 +1803,41 @@ export function WebmailReadingPane({
                       {securityCheckNote}
                     </span>
                   )}
-                  <button
-                    data-testid="btn-add-contact"
-                    type="button"
-                    onClick={handleAddContact}
-                    disabled={contactAdded || isAddingContact}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-xs transition-colors ${
-                      contactAdded
-                        ? "text-[var(--vellum-success-text)] bg-[var(--vellum-success-fill)]"
-                        : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]"
-                    }`}
-                    aria-label={
-                      contactAdded
-                        ? t("webmail_next.contact_added")
-                        : t("webmail_next.add_contact")
-                    }
-                    title={
-                      contactAdded
-                        ? t("webmail_next.contact_added")
-                        : t("webmail_next.add_contact")
-                    }
-                  >
-                    {contactAdded ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        <span>{t("webmail_next.contact_added", "Added")}</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus className="w-3 h-3" />
-                        <span>
-                          {t("webmail_next.add_contact", "+ Add Contact")}
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  {contactAdded ? (
+                    <button
+                      data-testid="btn-contact-saved-pill"
+                      type="button"
+                      onClick={() => navigateToContacts(senderEmail)}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border border-[var(--vellum-success-border)] text-[var(--vellum-success-text)] bg-[var(--vellum-success-fill)] hover:brightness-95 transition-colors"
+                      aria-label={t("webmail_next.contacts_already_saved")}
+                      title={t("webmail_next.contacts_already_saved")}
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{t("webmail_next.contacts_already_saved")}</span>
+                    </button>
+                  ) : (
+                    <button
+                      data-testid="btn-add-contact"
+                      type="button"
+                      onClick={handleAddContact}
+                      disabled={!senderEmail || isAddingContact}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] transition-colors disabled:opacity-50"
+                      aria-label={t("webmail_next.add_contact")}
+                      title={t("webmail_next.add_contact")}
+                    >
+                      <UserPlus className="w-3 h-3" />
+                      <span>{t("webmail_next.add_contact")}</span>
+                    </button>
+                  )}
+                  {contactError && (
+                    <span
+                      role="alert"
+                      data-testid="contact-save-error"
+                      className="text-xs text-[var(--vellum-danger-text)]"
+                    >
+                      {contactError}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -1720,31 +1856,37 @@ export function WebmailReadingPane({
             onRetry={() => onRetryThreadSummary?.()}
           />
         )}
-        {Boolean(
-          message.attachments?.some(
-            (a) =>
-              a.content_type?.toLowerCase().includes("calendar") ||
-              a.filename?.toLowerCase().endsWith(".ics"),
-          ),
-        ) &&
-          folderEnc &&
-          message.uid > 0 &&
-          (message.uid_validity ?? 0) > 0 && (
-            <div
-              data-testid="reading-ics-rsvp-card"
-              className="mx-6 mt-4 p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
-            >
-              <MailboxInvitationPanel
-                folderEnc={folderEnc}
-                uid={message.uid}
-                uidValidity={message.uid_validity!}
-              />
-            </div>
-          )}
 
         {bodySlot}
         {inlineReplySlot}
       </div>
+
+      {contactToastVisible && (
+        <div
+          data-testid="contact-saved-toast"
+          role="status"
+          className="fixed bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg flex items-center gap-3 text-xs text-[var(--vellum-ink)]"
+        >
+          <Check className="w-4 h-4 text-[var(--vellum-success-text)] shrink-0" />
+          <span>{t("webmail_next.contacts_saved_edit")}</span>
+          <button
+            type="button"
+            data-testid="contact-saved-toast-link"
+            onClick={() => navigateToContacts(senderEmail)}
+            className="font-semibold text-[var(--vellum-ai-accent-strong)] hover:underline"
+          >
+            {t("contacts.title")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setContactToastVisible(false)}
+            aria-label={t("action.close")}
+            className="p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {showUnconfiguredModal && (
         <div

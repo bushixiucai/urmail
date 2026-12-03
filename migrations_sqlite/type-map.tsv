@@ -488,6 +488,7 @@ mailbox_contacts	addresses	jsonb	TEXT	JSON text
 mailbox_contacts	birthday	text	TEXT	-
 mailbox_contacts	photo	text	TEXT	-
 mailbox_contacts	vcard_extra	jsonb	TEXT	JSON text
+mailbox_contacts	department	text	TEXT	-
 mailbox_eas_collection_state	id	bigint	INTEGER	-
 mailbox_eas_collection_state	tenant_id	bigint	INTEGER	-
 mailbox_eas_collection_state	mailbox_id	bigint	INTEGER	-
@@ -646,6 +647,14 @@ mailbox_scheduled_sends	sent_raw_secret	text	TEXT	-
 mailbox_scheduled_sends	copy_pending_since	timestamp with time zone	INTEGER	unix micro
 mailbox_scheduled_sends	copy_attempts	integer	INTEGER	-
 mailbox_scheduled_sends	smtp_password_version	text	TEXT	-
+mailbox_recent_recipients	id	bigint	INTEGER	-
+mailbox_recent_recipients	tenant_id	bigint	INTEGER	-
+mailbox_recent_recipients	mailbox_id	bigint	INTEGER	-
+mailbox_recent_recipients	email	text	TEXT	-
+mailbox_recent_recipients	display_name	text	TEXT	-
+mailbox_recent_recipients	use_count	integer	INTEGER	-
+mailbox_recent_recipients	last_used_at	timestamp with time zone	INTEGER	unix micro
+mailbox_recent_recipients	created_at	timestamp with time zone	INTEGER	unix micro
 mailbox_send_receipts	id	bigint	INTEGER	-
 mailbox_send_receipts	tenant_id	bigint	INTEGER	-
 mailbox_send_receipts	mailbox_id	bigint	INTEGER	-

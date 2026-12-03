@@ -68,7 +68,6 @@ import {
 import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/remote-images-section";
 import type { AdvancedSearchParams } from "./components/search/webmail-advanced-search-popover";
 import { WebmailSearchFilterChips } from "./components/search/webmail-search-filter-chips";
-import { WebmailContactsModal } from "./components/contacts/webmail-contacts-modal";
 import { WebmailCalendarWorkspace } from "./components/calendar/webmail-calendar-workspace";
 import { WebmailContactsWorkspace } from "./components/contacts/webmail-contacts-workspace";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
@@ -304,9 +303,6 @@ export function WebmailNextWorkbench({
   // Search & Filter popover state
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [searchParams, setSearchParams] = useState<AdvancedSearchParams>({});
-
-  // Contacts modal state
-  const [isContactsOpen, setIsContactsOpen] = useState(false);
 
   // Sorting state
   const [sortKey, setSortKey] = useState<MailboxSortKey>("date");
@@ -2591,7 +2587,6 @@ export function WebmailNextWorkbench({
       else if (action === "close-overlay") {
         if (isHelpOpen) setIsHelpOpen(false);
         else if (isSettingsOpen) setIsSettingsOpen(false);
-        else if (isContactsOpen) setIsContactsOpen(false);
         else if (selectedUid !== null) clearReading();
       } else if (action === "close-reading" && selectedUid !== null) {
         clearReading();
@@ -2609,7 +2604,6 @@ export function WebmailNextWorkbench({
       inboxEnc,
       isHelpOpen,
       isSettingsOpen,
-      isContactsOpen,
       activeFolder,
       folders,
       listValidity,
@@ -2620,7 +2614,7 @@ export function WebmailNextWorkbench({
 
   useMailboxShortcuts({
     composeOpen: isComposeOpen || activeModule !== "mail",
-    overlayOpen: isHelpOpen || isSettingsOpen || isContactsOpen,
+    overlayOpen: isHelpOpen || isSettingsOpen,
     onAction: onShortcut,
   });
 
@@ -2891,7 +2885,8 @@ export function WebmailNextWorkbench({
           setSettingsTab("account");
           setIsSettingsOpen(true);
         }}
-        onOpenContacts={() => setIsContactsOpen(true)}
+        onOpenContacts={() => setActiveModule("contacts")}
+        onOpenCalendar={() => setActiveModule("calendar")}
         isAdvancedSearchOpen={isAdvancedSearchOpen}
         onOpenAdvancedSearch={() => setIsAdvancedSearchOpen((prev) => !prev)}
         onCloseAdvancedSearch={() => {
@@ -2994,6 +2989,30 @@ export function WebmailNextWorkbench({
               setComposeUidValidity(undefined);
               setComposeKey((k) => k + 1);
               setIsComposeOpen(true);
+            }}
+            onComposeMany={(addrs) => {
+              setActiveModule("mail");
+              setComposeTo(addrs);
+              setComposeCc([]);
+              setComposeSubject("");
+              setComposeInReplyTo(undefined);
+              setComposeHtml("");
+              setComposeText("");
+              setComposeAttachments([]);
+              setComposeUid(undefined);
+              setComposeUidValidity(undefined);
+              setComposeKey((k) => k + 1);
+              setIsComposeOpen(true);
+            }}
+            onViewCorrespondence={(email) => {
+              setActiveModule("mail");
+              clearReading();
+              setSearchParams({});
+              setSearchDraft(email);
+              setSearchText(email);
+              setDebouncedText(email);
+              setDebouncedParams({});
+              setSearchPhase("pending");
             }}
           />
         ) : (
@@ -3388,7 +3407,6 @@ export function WebmailNextWorkbench({
                   readMarkDelay={
                     isSettingsOpen ||
                     isHelpOpen ||
-                    isContactsOpen ||
                     isComposeOpen ||
                     isReauthOpen ||
                     isCommandPaletteOpen ||
@@ -3751,18 +3769,6 @@ export function WebmailNextWorkbench({
           initialTab={settingsTab}
           initialRuleDraft={initialRuleDraft}
           onVacationUpdated={refetchRules}
-        />
-      </WebmailErrorBoundary>
-
-      {/* 5. Personal Contacts Modal */}
-      <WebmailErrorBoundary>
-        <WebmailContactsModal
-          isOpen={isContactsOpen}
-          onClose={() => setIsContactsOpen(false)}
-          onComposeTo={(email) => {
-            setComposeTo([email]);
-            setIsComposeOpen(true);
-          }}
         />
       </WebmailErrorBoundary>
     </div>

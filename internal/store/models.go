@@ -623,6 +623,7 @@ type MailboxContacts struct {
 	Birthday      string `json:"birthday"`
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
+	Department    string `json:"department"`
 }
 
 type MailboxEasCollectionState struct {
@@ -838,6 +839,17 @@ type MailboxSendReceipts struct {
 	LastError           string `json:"last_error"`
 	CreatedAt           int64  `json:"created_at"`
 	UpdatedAt           int64  `json:"updated_at"`
+}
+
+type MailboxRecentRecipients struct {
+	ID          int64  `json:"id"`
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	UseCount    int32  `json:"use_count"`
+	LastUsedAt  int64  `json:"last_used_at"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 type MailboxSessions struct {

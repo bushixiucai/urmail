@@ -30,6 +30,7 @@ import {
   type AdvancedSearchParams,
 } from "./search/webmail-advanced-search-popover";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
+import { WebmailReminderBell } from "@/features/webmail/mailbox-reminders";
 
 interface WebmailHeaderProps {
   onToggleRail: () => void;
@@ -43,6 +44,7 @@ interface WebmailHeaderProps {
   isRefreshing?: boolean;
   onOpenSettings?: () => void;
   onOpenContacts?: () => void;
+  onOpenCalendar?: () => void;
   onLogout?: () => void;
   onOpenCommands?: () => void;
   isAdvancedSearchOpen?: boolean;
@@ -69,6 +71,7 @@ export function WebmailHeader({
   isRefreshing = false,
   onOpenSettings,
   onOpenContacts,
+  onOpenCalendar,
   onLogout,
   onOpenCommands,
   isAdvancedSearchOpen = false,
@@ -272,6 +275,9 @@ export function WebmailHeader({
               <Moon className="w-4 h-4" />
             )}
           </button>
+        )}
+        {onOpenCalendar && (
+          <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
         )}
         {onOpenContacts && (
           <button

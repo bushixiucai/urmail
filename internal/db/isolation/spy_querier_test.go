@@ -3151,6 +3151,74 @@ func (s *spyQuerier) PlatformUpsertMailboxPhishingFinding(ctx context.Context, a
 	return s.record("PlatformUpsertMailboxPhishingFinding")
 }
 
+func (s *spyQuerier) PlatformDeleteRecentRecipient(ctx context.Context, arg store.PlatformDeleteRecentRecipientParams) (int64, error) {
+	var zero int64
+	return zero, s.record("PlatformDeleteRecentRecipient")
+}
+
+func (s *spyQuerier) PlatformGetCalendarByID(ctx context.Context, arg store.PlatformGetCalendarByIDParams) (store.MailboxCalendars, error) {
+	var zero store.MailboxCalendars
+	return zero, s.record("PlatformGetCalendarByID")
+}
+
+func (s *spyQuerier) PlatformInsertCalendar(ctx context.Context, arg store.PlatformInsertCalendarParams) (store.MailboxCalendars, error) {
+	var zero store.MailboxCalendars
+	return zero, s.record("PlatformInsertCalendar")
+}
+
+func (s *spyQuerier) PlatformListCalendars(ctx context.Context, arg store.PlatformListCalendarsParams) ([]store.MailboxCalendars, error) {
+	var zero []store.MailboxCalendars
+	return zero, s.record("PlatformListCalendars")
+}
+
+func (s *spyQuerier) PlatformListContactMemberships(ctx context.Context, arg store.PlatformListContactMembershipsParams) ([]store.PlatformListContactMembershipsRow, error) {
+	var zero []store.PlatformListContactMembershipsRow
+	return zero, s.record("PlatformListContactMemberships")
+}
+
+func (s *spyQuerier) PlatformListContactsOrdered(ctx context.Context, arg store.PlatformListContactsOrderedParams) ([]store.MailboxContacts, error) {
+	var zero []store.MailboxContacts
+	return zero, s.record("PlatformListContactsOrdered")
+}
+
+func (s *spyQuerier) PlatformListRecentRecipients(ctx context.Context, arg store.PlatformListRecentRecipientsParams) ([]store.MailboxRecentRecipients, error) {
+	var zero []store.MailboxRecentRecipients
+	return zero, s.record("PlatformListRecentRecipients")
+}
+
+func (s *spyQuerier) PlatformRenameContactGroup(ctx context.Context, arg store.PlatformRenameContactGroupParams) (store.MailboxContactGroups, error) {
+	var zero store.MailboxContactGroups
+	return zero, s.record("PlatformRenameContactGroup")
+}
+
+func (s *spyQuerier) PlatformSearchContactsRich(ctx context.Context, arg store.PlatformSearchContactsRichParams) ([]store.MailboxContacts, error) {
+	var zero []store.MailboxContacts
+	return zero, s.record("PlatformSearchContactsRich")
+}
+
+func (s *spyQuerier) PlatformSoftDeleteCalendar(ctx context.Context, arg store.PlatformSoftDeleteCalendarParams) (store.MailboxCalendars, error) {
+	var zero store.MailboxCalendars
+	return zero, s.record("PlatformSoftDeleteCalendar")
+}
+
+func (s *spyQuerier) PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg store.PlatformSoftDeleteEventsByCalendarParams) error {
+	return s.record("PlatformSoftDeleteEventsByCalendar")
+}
+
+func (s *spyQuerier) PlatformUpdateCalendar(ctx context.Context, arg store.PlatformUpdateCalendarParams) (store.MailboxCalendars, error) {
+	var zero store.MailboxCalendars
+	return zero, s.record("PlatformUpdateCalendar")
+}
+
+func (s *spyQuerier) PlatformUpdateEventCalendar(ctx context.Context, arg store.PlatformUpdateEventCalendarParams) (store.PlatformUpdateEventCalendarRow, error) {
+	var zero store.PlatformUpdateEventCalendarRow
+	return zero, s.record("PlatformUpdateEventCalendar")
+}
+
+func (s *spyQuerier) PlatformUpsertRecentRecipient(ctx context.Context, arg store.PlatformUpsertRecentRecipientParams) error {
+	return s.record("PlatformUpsertRecentRecipient")
+}
+
 func (s *spyQuerier) PlatformUpsertSetting(ctx context.Context, arg store.PlatformUpsertSettingParams) error {
 	return s.record("PlatformUpsertSetting")
 }

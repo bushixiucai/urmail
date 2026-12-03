@@ -25,27 +25,62 @@ export interface PeopleContact {
   phones: { number: string; label?: string }[];
   note: string;
   organization?: string;
+  department?: string;
   job_title?: string;
   addresses?: ContactAddress[];
   birthday?: string;
   photo?: string;
   vcard_extra?: Record<string, unknown>;
+  group_ids?: number[];
+  created_at?: string;
+  updated_at?: string;
 }
 export type ContactDraft = Pick<
   PeopleContact,
   "display_name" | "given_name" | "family_name" | "emails" | "phones" | "note"
 > & {
   organization?: string;
+  department?: string;
   job_title?: string;
   addresses?: ContactAddress[];
   birthday?: string;
   photo?: string;
   vcard_extra?: Record<string, unknown>;
+  group_ids?: number[];
 };
 export interface PeopleGroup {
   id: number;
   addressbook_id: number;
   name: string;
+  count?: number;
+}
+export interface RecentRecipient {
+  id: number;
+  email: string;
+  display_name: string;
+  use_count: number;
+  last_used_at: string;
+  created_at: string;
+}
+export interface DuplicateContactGroup {
+  reason: "email" | "phone" | "name";
+  key: string;
+  contacts: PeopleContact[];
+}
+export interface MailboxCalendar {
+  id: number;
+  name: string;
+  timezone: string;
+  color: string;
+  version: number;
+  is_default: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+export interface CalendarDraft {
+  name: string;
+  timezone?: string;
+  color?: string;
 }
 export interface OccurrenceOverride {
   recurrence_id: string;
@@ -59,6 +94,7 @@ export interface OccurrenceOverride {
 }
 export interface PeopleEvent {
   id: number;
+  calendar_id?: number;
   version: number;
   uid: string;
   summary: string;
@@ -88,17 +124,28 @@ export type EventDraft = Pick<
   | "rrule"
   | "status"
 > & {
+  calendar_id?: number;
   attendees: string[];
   reminders?: number[];
   recurrence_id?: string;
   recurrence_overrides?: OccurrenceOverride[];
 };
 const root = "/api/v1/mailbox";
-export const peopleContacts = (cursor = 0, signal?: AbortSignal) =>
-  mailboxRequest<{ contacts: PeopleContact[]; next_cursor: number }>(
-    `${root}/contacts?cursor=${cursor}`,
+export const peopleContacts = (
+  cursor = 0,
+  signal?: AbortSignal,
+  opts?: { q?: string; group_id?: number },
+) => {
+  const params = new URLSearchParams({ cursor: String(cursor) });
+  if (opts?.q) params.set("q", opts.q);
+  if (opts?.group_id && opts.group_id > 0) {
+    params.set("group_id", String(opts.group_id));
+  }
+  return mailboxRequest<{ contacts: PeopleContact[]; next_cursor: number }>(
+    `${root}/contacts?${params}`,
     { signal },
   );
+};
 export const savePeopleContact = (
   draft: ContactDraft,
   existing?: PeopleContact,
@@ -114,12 +161,56 @@ export const deletePeopleContact = (contact: PeopleContact) =>
   mailboxRequest(`${root}/contacts/${contact.id}?version=${contact.version}`, {
     method: "DELETE",
   });
+export const bulkPeopleContacts = (body: {
+  action: "delete" | "add_group" | "remove_group";
+  contact_ids: number[];
+  versions?: Record<string, number>;
+  group_id?: number;
+}) =>
+  mailboxRequest<{ ok: boolean; affected: number }>(`${root}/contacts/bulk`, {
+    method: "POST",
+    body,
+  });
 export const peopleGroups = () =>
   mailboxRequest<{ groups: PeopleGroup[] }>(`${root}/contacts/groups`);
 export const createPeopleGroup = (name: string) =>
-  mailboxRequest(`${root}/contacts/groups`, { method: "POST", body: { name } });
+  mailboxRequest<PeopleGroup>(`${root}/contacts/groups`, {
+    method: "POST",
+    body: { name },
+  });
+export const renamePeopleGroup = (id: number, name: string) =>
+  mailboxRequest<PeopleGroup>(`${root}/contacts/groups/${id}`, {
+    method: "PUT",
+    body: { name },
+  });
 export const deletePeopleGroup = (id: number) =>
   mailboxRequest(`${root}/contacts/groups/${id}`, { method: "DELETE" });
+export const recentRecipients = (limit = 50, signal?: AbortSignal) =>
+  mailboxRequest<{ recipients: RecentRecipient[] }>(
+    `${root}/contacts/recent?limit=${limit}`,
+    { signal },
+  );
+export const deleteRecentRecipient = (id: number) =>
+  mailboxRequest<{ deleted: boolean }>(`${root}/contacts/recent/${id}`, {
+    method: "DELETE",
+  });
+export const contactDuplicates = (signal?: AbortSignal) =>
+  mailboxRequest<{ groups: DuplicateContactGroup[] }>(
+    `${root}/contacts/duplicates`,
+    { signal },
+  );
+export const mergeContacts = (body: {
+  primary_id: number;
+  secondary_ids: number[];
+  field_overrides?: Partial<ContactDraft>;
+}) =>
+  mailboxRequest<{ contact: PeopleContact; merged_count: number }>(
+    `${root}/contacts/merge`,
+    {
+      method: "POST",
+      body,
+    },
+  );
 export const peopleGroupMembers = (id: number) =>
   mailboxRequest<{ contacts: PeopleContact[] }>(
     `${root}/contacts/groups/${id}/members`,
@@ -144,16 +235,60 @@ export const removePeopleGroupMember = (
   mailboxRequest(`${root}/contacts/groups/${group.id}/members/${contact.id}`, {
     method: "DELETE",
   });
-export const peopleEvents = (start: string, end: string, cursor = 0) =>
-  mailboxRequest<{ events: PeopleEvent[]; next_cursor: number }>(
-    `${root}/calendars/events?${new URLSearchParams({ start, end, cursor: String(cursor) })}`,
+export const peopleCalendars = (signal?: AbortSignal) =>
+  mailboxRequest<{ calendars: MailboxCalendar[] }>(`${root}/calendars`, {
+    signal,
+  });
+export const createPeopleCalendar = (draft: CalendarDraft) =>
+  mailboxRequest<MailboxCalendar>(`${root}/calendars`, {
+    method: "POST",
+    body: draft,
+  });
+export const updatePeopleCalendar = (id: number, draft: CalendarDraft) =>
+  mailboxRequest<MailboxCalendar>(`${root}/calendars/${id}`, {
+    method: "PUT",
+    body: draft,
+  });
+export const deletePeopleCalendar = (id: number) =>
+  mailboxRequest<{ deleted: boolean }>(`${root}/calendars/${id}`, {
+    method: "DELETE",
+  });
+export const peopleEvents = (
+  start: string,
+  end: string,
+  cursor = 0,
+  opts?: { calendar_id?: number; q?: string; signal?: AbortSignal },
+) => {
+  const params = new URLSearchParams({
+    start,
+    end,
+    cursor: String(cursor),
+  });
+  if (opts?.calendar_id && opts.calendar_id > 0) {
+    params.set("calendar_id", String(opts.calendar_id));
+  }
+  if (opts?.q) {
+    params.set("q", opts.q);
+  }
+  return mailboxRequest<{ events: PeopleEvent[]; next_cursor: number }>(
+    `${root}/calendars/events?${params}`,
+    { signal: opts?.signal },
   );
+};
 export const savePeopleEvent = (draft: EventDraft, existing?: PeopleEvent) =>
-  mailboxRequest(
+  mailboxRequest<PeopleEvent>(
     `${root}/calendars/events${existing ? "/" + existing.id : ""}`,
     {
       method: existing ? "PUT" : "POST",
       body: { ...draft, ...(existing ? { version: existing.version } : {}) },
+    },
+  );
+export const sendPeopleEventInvitations = (id: number, version: number) =>
+  mailboxRequest<{ queued: number; version: number }>(
+    `${root}/calendars/events/${id}/invitations`,
+    {
+      method: "POST",
+      body: { version },
     },
   );
 export const deletePeopleEvent = (

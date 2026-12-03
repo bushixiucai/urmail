@@ -2015,7 +2015,7 @@ WITH next AS (
  UPDATE mailbox_contacts AS c
  SET deleted_at=now(), version=c.version+1, updated_at=now()
  WHERE c.tenant_id=$1 AND c.mailbox_id=$2 AND c.id=$3 AND c.version=$4 AND c.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+ RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, true FROM next
@@ -2023,7 +2023,7 @@ WITH next AS (
  DELETE FROM mailbox_contact_group_members m USING next
  WHERE m.tenant_id=next.tenant_id AND m.mailbox_id=next.mailbox_id AND m.contact_id=next.id
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `,
 	"PlatformDeleteContactGroup": `-- name: PlatformDeleteContactGroup :one
 SELECT urmail_delete_contact_group($1,$2,$3)
@@ -2050,6 +2050,10 @@ WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
 `,
 	"PlatformDeleteMailboxSnippet": `-- name: PlatformDeleteMailboxSnippet :execrows
 DELETE FROM mailbox_snippets
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+`,
+	"PlatformDeleteRecentRecipient": `-- name: PlatformDeleteRecentRecipient :execrows
+DELETE FROM mailbox_recent_recipients
 WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
 `,
 	"PlatformDeleteSetting": `-- name: PlatformDeleteSetting :exec
@@ -2274,6 +2278,10 @@ FROM brands b
 JOIN tenants t ON t.brand_id = b.id
 WHERE t.id = $1
 `,
+	"PlatformGetCalendarByID": `-- name: PlatformGetCalendarByID :one
+SELECT id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL
+`,
 	"PlatformGetCalendarByName": `-- name: PlatformGetCalendarByName :one
 SELECT id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at FROM mailbox_calendars
 WHERE tenant_id=$1 AND mailbox_id=$2 AND name=$3 AND deleted_at IS NULL
@@ -2282,7 +2290,7 @@ WHERE tenant_id=$1 AND mailbox_id=$2 AND name=$3 AND deleted_at IS NULL
 SELECT stream, source_identity, generation, byte_offset, gap_reason, observed_at, updated_at FROM collector_checkpoints WHERE stream=$1
 `,
 	"PlatformGetContact": `-- name: PlatformGetContact :one
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND deleted_at IS NULL
 `,
 	"PlatformGetContactGroup": `-- name: PlatformGetContactGroup :one
@@ -2509,6 +2517,11 @@ ON CONFLICT(hostname) DO UPDATE
 SET token_digest = EXCLUDED.token_digest, method = EXCLUDED.method,
     expires_at = EXCLUDED.expires_at, consumed_at = NULL, created_at = now()
 `,
+	"PlatformInsertCalendar": `-- name: PlatformInsertCalendar :one
+INSERT INTO mailbox_calendars(tenant_id, mailbox_id, name, timezone, color)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`,
 	"PlatformInsertContact": `-- name: PlatformInsertContact :one
 WITH next AS (
  INSERT INTO mailbox_contacts(
@@ -2516,28 +2529,28 @@ WITH next AS (
  ) VALUES(
   $1, $2, $3, $4,
   $5, $6, $7, $8, $9
- ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+ ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `,
 	"PlatformInsertContactEnhanced": `-- name: PlatformInsertContactEnhanced :one
 WITH next AS (
   INSERT INTO mailbox_contacts(
     tenant_id, mailbox_id, addressbook_id, display_name, given_name, family_name,
-    emails, phones, note, organization, job_title, addresses, birthday, photo, vcard_extra
+    emails, phones, note, organization, department, job_title, addresses, birthday, photo, vcard_extra
   ) VALUES(
     $1, $2, $3, $4,
     $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15
-  ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+    $10, $11, $12, $13, $14, $15, $16
+  ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
   SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `,
 	"PlatformInsertContactGroup": `-- name: PlatformInsertContactGroup :one
 INSERT INTO mailbox_contact_groups(tenant_id, mailbox_id, addressbook_id, name)
@@ -2674,6 +2687,11 @@ SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, 
 WHERE tenant_id=$1 AND mailbox_id=$2 AND calendar_id=$3 AND deleted_at IS NULL
 ORDER BY id LIMIT $4
 `,
+	"PlatformListCalendars": `-- name: PlatformListCalendars :many
+SELECT id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY id
+`,
 	"PlatformListChanges": `-- name: PlatformListChanges :many
 SELECT id, tenant_id, mailbox_id, resource_type, resource_id, version, deleted, created_at FROM mailbox_changes
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id > $3
@@ -2686,7 +2704,7 @@ FROM channels
 ORDER BY code ASC
 `,
 	"PlatformListContactGroupMembers": `-- name: PlatformListContactGroupMembers :many
-SELECT c.id, c.tenant_id, c.mailbox_id, c.addressbook_id, c.version, c.display_name, c.given_name, c.family_name, c.emails, c.phones, c.note, c.created_at, c.updated_at, c.deleted_at, c.organization, c.job_title, c.addresses, c.birthday, c.photo, c.vcard_extra FROM mailbox_contacts c JOIN mailbox_contact_group_members m ON m.tenant_id=c.tenant_id AND m.mailbox_id=c.mailbox_id AND m.contact_id=c.id
+SELECT c.id, c.tenant_id, c.mailbox_id, c.addressbook_id, c.version, c.display_name, c.given_name, c.family_name, c.emails, c.phones, c.note, c.created_at, c.updated_at, c.deleted_at, c.organization, c.job_title, c.addresses, c.birthday, c.photo, c.vcard_extra, c.department FROM mailbox_contacts c JOIN mailbox_contact_group_members m ON m.tenant_id=c.tenant_id AND m.mailbox_id=c.mailbox_id AND m.contact_id=c.id
 JOIN mailbox_contact_groups g ON g.tenant_id=m.tenant_id AND g.mailbox_id=m.mailbox_id AND g.id=m.group_id
 WHERE c.tenant_id=$1 AND c.mailbox_id=$2 AND g.id=$3 AND c.deleted_at IS NULL AND g.deleted_at IS NULL ORDER BY c.id
 `,
@@ -2695,14 +2713,27 @@ SELECT id, tenant_id, mailbox_id, addressbook_id, name, created_at, deleted_at F
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
 ORDER BY lower(name), id
 `,
+	"PlatformListContactMemberships": `-- name: PlatformListContactMemberships :many
+SELECT m.group_id, m.contact_id
+FROM mailbox_contact_group_members m
+JOIN mailbox_contact_groups g ON g.tenant_id = m.tenant_id AND g.mailbox_id = m.mailbox_id AND g.id = m.group_id
+WHERE m.tenant_id = $1 AND m.mailbox_id = $2 AND g.deleted_at IS NULL
+ORDER BY m.group_id, m.contact_id
+`,
 	"PlatformListContacts": `-- name: PlatformListContacts :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
 ORDER BY lower(display_name), id
 LIMIT $3
 `,
+	"PlatformListContactsOrdered": `-- name: PlatformListContactsOrdered :many
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY lower(display_name), id
+LIMIT $3
+`,
 	"PlatformListContactsPage": `-- name: PlatformListContactsPage :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM mailbox_contacts WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL AND id>$3 ORDER BY id LIMIT $4
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL AND id>$3 ORDER BY id LIMIT $4
 `,
 	"PlatformListDKIMDomains": `-- name: PlatformListDKIMDomains :many
 SELECT d.fqdn, d.dkim_selector, dkim_private_key
@@ -2816,6 +2847,12 @@ SELECT c.id, c.tenant_id, c.display_name, c.given_name, c.family_name, c.organiz
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
 ORDER BY c.display_name ASC
+`,
+	"PlatformListRecentRecipients": `-- name: PlatformListRecentRecipients :many
+SELECT id, tenant_id, mailbox_id, email, display_name, use_count, last_used_at, created_at FROM mailbox_recent_recipients
+WHERE tenant_id = $1 AND mailbox_id = $2
+ORDER BY last_used_at DESC, use_count DESC, id DESC
+LIMIT $3
 `,
 	"PlatformListSendReceipts": `-- name: PlatformListSendReceipts :many
 SELECT id, tenant_id, mailbox_id, request_key, request_hash, message_id, status, sent_copy_state, raw_secret, smtp_secret, smtp_password_version, draft_folder, draft_uid, draft_uidvalidity, draft_released, claim_token, lease_until, next_attempt_at, copy_attempts, copy_pending_since, accepted_at, last_error, created_at, updated_at FROM mailbox_send_receipts WHERE tenant_id=$1 AND mailbox_id=$2 ORDER BY id DESC LIMIT $4 OFFSET $3
@@ -3300,6 +3337,12 @@ DELETE FROM mailbox_contact_group_members m USING mailbox_contact_groups g
 WHERE m.tenant_id=$1 AND m.mailbox_id=$2 AND m.group_id=$3 AND m.contact_id=$4
 AND g.tenant_id=m.tenant_id AND g.mailbox_id=m.mailbox_id AND g.id=m.group_id AND g.deleted_at IS NULL
 `,
+	"PlatformRenameContactGroup": `-- name: PlatformRenameContactGroup :one
+UPDATE mailbox_contact_groups
+SET name = $4
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, addressbook_id, name, created_at, deleted_at
+`,
 	"PlatformRenameTenant": `-- name: PlatformRenameTenant :execrows
 UPDATE tenants SET name=$2 WHERE id=$1
 `,
@@ -3424,7 +3467,7 @@ ON CONFLICT(tenant_id,mailbox_id,kind,idempotency_key) DO UPDATE SET payload=EXC
 UPDATE mailbox_scheduled_sends SET sent_raw_secret=$1,sent_raw=NULL,updated_at=now() WHERE tenant_id=$2 AND mailbox_id=$3 AND id=$4
 `,
 	"PlatformSearchContacts": `-- name: PlatformSearchContacts :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
  AND length($3::text) BETWEEN 1 AND 100
  AND (
@@ -3434,15 +3477,32 @@ WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
 ORDER BY lower(display_name), id
 LIMIT 20
 `,
+	"PlatformSearchContactsRich": `-- name: PlatformSearchContactsRich :many
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+  AND length($3::text) BETWEEN 1 AND 100
+  AND (
+    display_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR given_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR family_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR emails::text ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR phones::text ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR organization ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR department ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR job_title ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+  )
+ORDER BY lower(display_name), id
+LIMIT $4
+`,
 	"PlatformSearchPublishedCorporateContacts": `-- name: PlatformSearchPublishedCorporateContacts :many
 SELECT c.id, c.tenant_id, c.display_name, c.given_name, c.family_name, c.organization, c.department, c.job_title, c.emails, c.phones, c.addresses, c.note, c.created_at, c.updated_at FROM tenant_directory_contacts c
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
   AND (
-    c.display_name ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.emails::text ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.department ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.job_title ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
+    c.display_name ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.emails::text ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.department ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.job_title ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
   )
 ORDER BY c.display_name ASC
 LIMIT 20
@@ -3602,6 +3662,24 @@ AND urmail_mail_allowed(m.tenant_id))::boolean AS allowed
 	"PlatformSkipMarketingRecipient": `-- name: PlatformSkipMarketingRecipient :one
 SELECT urmail_skip_marketing_recipient($1::bigint,$2::bigint,$3::text,$4::bigint,$5::text)::boolean AS skipped
 `,
+	"PlatformSoftDeleteCalendar": `-- name: PlatformSoftDeleteCalendar :one
+UPDATE mailbox_calendars
+SET deleted_at = now(), version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND ($4::bigint <= 0 OR version = $4::bigint)
+  AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`,
+	"PlatformSoftDeleteEventsByCalendar": `-- name: PlatformSoftDeleteEventsByCalendar :exec
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET deleted_at = now(), status = 'cancelled', version = e.version + 1, sequence = e.sequence + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.calendar_id = $3 AND e.deleted_at IS NULL
+  RETURNING e.tenant_id, e.mailbox_id, e.id, e.version
+)
+INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, true FROM next
+`,
 	"PlatformSubmitDNSAction": `-- name: PlatformSubmitDNSAction :execrows
 UPDATE dns_record_actions a SET status='submitted',updated_at=now() FROM dns_change_plans p WHERE p.id=a.plan_id AND a.id=$1 AND p.fence=$2 AND p.lease_owner=$3 AND p.status='applying' AND p.lease_until>statement_timestamp() AND a.status='pending'
 `,
@@ -3652,6 +3730,14 @@ RETURNING version
 	"PlatformUpdateAnnouncement": `-- name: PlatformUpdateAnnouncement :one
 UPDATE announcements SET brand_id=$2,title=$3,body=$4,state=$5,published_at=$6,ends_at=$7 WHERE id=$1 RETURNING id, brand_id, title, body, published_at, created_at, state, ends_at
 `,
+	"PlatformUpdateCalendar": `-- name: PlatformUpdateCalendar :one
+UPDATE mailbox_calendars
+SET name = $4, timezone = $5, color = $6, version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND ($7::bigint <= 0 OR version = $7::bigint)
+  AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`,
 	"PlatformUpdateContact": `-- name: PlatformUpdateContact :one
 WITH next AS (
  UPDATE mailbox_contacts AS c
@@ -3660,29 +3746,29 @@ WITH next AS (
   version=c.version+1, updated_at=now()
  WHERE c.tenant_id=$7 AND c.mailbox_id=$8 AND c.id=$9
   AND c.version=$10 AND c.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+ RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `,
 	"PlatformUpdateContactEnhanced": `-- name: PlatformUpdateContactEnhanced :one
 WITH next AS (
   UPDATE mailbox_contacts AS c
   SET display_name=$1, given_name=$2, family_name=$3,
       emails=$4, phones=$5, note=$6,
-      organization=$7, job_title=$8, addresses=$9,
-      birthday=$10, photo=$11, vcard_extra=$12,
+      organization=$7, department=$8, job_title=$9, addresses=$10,
+      birthday=$11, photo=$12, vcard_extra=$13,
       version=c.version+1, updated_at=now()
-  WHERE c.tenant_id=$13 AND c.mailbox_id=$14 AND c.id=$15
-    AND c.version=$16 AND c.deleted_at IS NULL
-  RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+  WHERE c.tenant_id=$14 AND c.mailbox_id=$15 AND c.id=$16
+    AND c.version=$17 AND c.deleted_at IS NULL
+  RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
   SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `,
 	"PlatformUpdateEvent": `-- name: PlatformUpdateEvent :one
 WITH next AS (
@@ -3699,6 +3785,19 @@ WITH next AS (
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
+)
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+`,
+	"PlatformUpdateEventCalendar": `-- name: PlatformUpdateEventCalendar :one
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET calendar_id = $4, version = e.version + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.id = $3 AND e.version = $5 AND e.deleted_at IS NULL
+    AND EXISTS (SELECT 1 FROM mailbox_calendars c WHERE c.tenant_id = $1 AND c.mailbox_id = $2 AND c.id = $4 AND c.deleted_at IS NULL)
+  RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+), logged AS (
+  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
 )
 SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
 `,
@@ -3802,6 +3901,15 @@ VALUES($1::bigint, $2::bigint, $3::text, $4::bigint, $5::bigint, $6::timestamptz
 ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE
 SET folder = EXCLUDED.folder, snooze_until = EXCLUDED.snooze_until, status = 'pending', updated_at = now()
 RETURNING id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status, created_at, updated_at
+`,
+	"PlatformUpsertRecentRecipient": `-- name: PlatformUpsertRecentRecipient :exec
+INSERT INTO mailbox_recent_recipients(tenant_id, mailbox_id, email, display_name, use_count, last_used_at)
+VALUES ($1, $2, lower(btrim($3::text)), $4, 1, now())
+ON CONFLICT (tenant_id, mailbox_id, lower(email))
+DO UPDATE SET
+  display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE mailbox_recent_recipients.display_name END,
+  use_count = mailbox_recent_recipients.use_count + 1,
+  last_used_at = now()
 `,
 	"PlatformUpsertSetting": `-- name: PlatformUpsertSetting :exec
 INSERT INTO settings(scope,scope_id,key,value) VALUES('platform',0,$1,$2)
