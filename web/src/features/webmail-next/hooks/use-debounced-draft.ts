@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { ApiRequestError } from "@/lib/api/client";
 import {
+  getExpiredMailboxSession,
   getMailboxAddress,
   saveDraft,
   type OutgoingAttachment,
@@ -81,7 +82,9 @@ export function useDebouncedDraft(
   defaultFrom?: string,
   trashSavedDraft?: (uid: number, validity: number) => Promise<boolean>,
 ) {
-  const mailbox = getMailboxAddress()?.toLowerCase();
+  const mailbox = (
+    getExpiredMailboxSession()?.address || getMailboxAddress()
+  )?.toLowerCase();
   const storageKey = mailbox ? `${STORAGE_KEY}:${mailbox}` : null;
   const restoredFromStashRef = useRef(false);
   const [draft, setDraftState] = useState<DraftPayload>(() => {

@@ -1,4 +1,11 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   useLocation,
   useNavigate,
@@ -93,7 +100,8 @@ import {
   hasMailboxSession,
   deleteMailboxSession,
   clearMailboxSession,
-  MAILBOX_SESSION_EXPIRED_EVENT,
+  getExpiredMailboxSession,
+  subscribeMailboxSession,
   MAX_SEND_ATTACHMENT_BYTES,
   MAX_SEND_ATTACHMENTS,
   assertAttachmentTotal,
@@ -325,10 +333,14 @@ export function WebmailNextWorkbench({
     () => () => pendingComposeSource.current?.abort(),
     [activeFolder, activeModule],
   );
-  const [cachedAddress, setCachedAddress] = useState<string>(
-    () => getMailboxAddress() || "",
+  const expiredSession = useSyncExternalStore(
+    subscribeMailboxSession,
+    getExpiredMailboxSession,
+    () => null,
   );
-  const [isReauthOpen, setIsReauthOpen] = useState(false);
+  const [dismissedSession, setDismissedSession] =
+    useState<typeof expiredSession>(null);
+  const isReauthOpen = !!expiredSession && expiredSession !== dismissedSession;
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [inlineReply, setInlineReply] =
     useState<InlineReplyDraftTransfer | null>(null);
@@ -425,14 +437,21 @@ export function WebmailNextWorkbench({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const previouslyExpired = useRef(expiredSession);
   useEffect(() => {
-    const addr = getMailboxAddress();
-    if (addr) setCachedAddress(addr);
-    const onExpired = () => setIsReauthOpen(true);
-    window.addEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
-    return () =>
-      window.removeEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
-  }, []);
+    const recovered = previouslyExpired.current && !expiredSession;
+    previouslyExpired.current = expiredSession;
+    if (!recovered) return;
+    // Cancel reads started under the old token before retrying active views.
+    const reads = {
+      predicate: (query: { queryKey: readonly unknown[] }) =>
+        query.queryKey[0] === "webmail" ||
+        query.queryKey[0] === "thread-members",
+    };
+    void queryClient
+      .cancelQueries(reads)
+      .then(() => queryClient.invalidateQueries(reads));
+  }, [expiredSession, queryClient]);
 
   // B2-3：移动端且用户从未显式选过密度时，默认抬到 comfortable（行高
   // 52px 触控达标 ≥44px）；显式设置优先于视口默认，桌面端不受影响。
@@ -3368,14 +3387,8 @@ export function WebmailNextWorkbench({
       {isReauthOpen && (
         <WebmailReauthModal
           open={isReauthOpen}
-          address={cachedAddress}
-          onUnlocked={() => {
-            setIsReauthOpen(false);
-            const addr = getMailboxAddress();
-            if (addr) setCachedAddress(addr);
-            void queryClient.invalidateQueries({ queryKey: ["webmail"] });
-          }}
-          onDismiss={() => setIsReauthOpen(false)}
+          address={expiredSession.address}
+          onDismiss={() => setDismissedSession(expiredSession)}
         />
       )}
       <WebmailShortcutHelp

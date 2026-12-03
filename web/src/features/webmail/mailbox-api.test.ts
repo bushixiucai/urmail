@@ -13,6 +13,8 @@ import {
   isMailboxSessionExpired,
   listFolders,
   MAILBOX_AI_CONFIGURATION_CHANGED,
+  MAILBOX_SESSION_RESTORED_EVENT,
+  subscribeMailboxSession,
   mailboxRequest,
   saveMailboxSettings,
   setMailboxSessionExpiryHandler,
@@ -189,6 +191,132 @@ it("handles mailbox session persistence, remember me, and clearMailboxSession", 
   expect(getMailboxExpiresAt()).toBeNull();
   expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();
   expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBeNull();
+});
+
+const sharedSession = {
+  token: "shared-token",
+  address: "shared@example.test",
+  expires_at: "2099-12-31T23:59:59Z",
+};
+const privateSession = {
+  ...sharedSession,
+  token: "private-token",
+  address: "private@example.test",
+};
+
+it.each(["logout", "deadline", "401"])(
+  "preserves another remembered account after a private account's %s",
+  async (event) => {
+    setMailboxSession(sharedSession);
+    setMailboxSession(
+      {
+        ...privateSession,
+        expires_at:
+          event === "deadline"
+            ? "2000-01-01T00:00:00Z"
+            : privateSession.expires_at,
+      },
+      false,
+    );
+    expect(getMailboxToken()).toBe(privateSession.token);
+    if (event === "401") {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response(
+              JSON.stringify({ error: { code: "MAILBOX_UNAUTHORIZED" } }),
+              { status: 401 },
+            ),
+          ),
+      );
+      await expect(listFolders()).rejects.toMatchObject({ status: 401 });
+      expect(isMailboxSessionExpired()).toBe(true);
+    } else if (event === "logout") {
+      clearMailboxSession();
+    }
+    expect(hasMailboxSession()).toBe(false);
+    expect(getMailboxToken()).toBeNull();
+    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
+      sharedSession.token,
+    );
+    clearMailboxSession();
+    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
+      sharedSession.token,
+    );
+    setMailboxSession(sharedSession);
+  },
+);
+
+it("keeps the workbench locked when a different remembered account signs in", () => {
+  setMailboxSession(privateSession);
+  const unsubscribe = subscribeMailboxSession(() => {});
+  try {
+    window.localStorage.setItem(
+      "urmail.mailbox-address",
+      sharedSession.address,
+    );
+    window.localStorage.setItem("urmail.mailbox-token", sharedSession.token);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "urmail.mailbox-token",
+        storageArea: window.localStorage,
+      }),
+    );
+    expect(isMailboxSessionExpired()).toBe(true);
+    expect(getMailboxToken()).toBeNull();
+    setMailboxSession(privateSession, false);
+    expect(getMailboxToken()).toBe(privateSession.token);
+    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
+      sharedSession.token,
+    );
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("keeps the banner locked and rolls back partial storage writes on a failed unlock", async () => {
+  setMailboxSession(privateSession, false);
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: { code: "MAILBOX_UNAUTHORIZED" } }),
+          { status: 401 },
+        ),
+      ),
+  );
+  await expect(listFolders()).rejects.toMatchObject({ status: 401 });
+  expect(isMailboxSessionExpired()).toBe(true);
+  const restored = vi.fn();
+  window.addEventListener(MAILBOX_SESSION_RESTORED_EVENT, restored);
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (this === window.sessionStorage && key === "urmail.mailbox-token")
+      throw new DOMException("Storage full", "QuotaExceededError");
+    write.call(this, key, value);
+  });
+  try {
+    expect(() =>
+      setMailboxSession({ ...privateSession, token: "replacement" }, false),
+    ).toThrow("Storage full");
+    expect(restored).not.toHaveBeenCalled();
+    expect(isMailboxSessionExpired()).toBe(true);
+    expect(getMailboxToken()).toBeNull();
+    expect(window.sessionStorage.getItem("urmail.mailbox-address")).toBeNull();
+    expect(window.sessionStorage.getItem("urmail.mailbox-expires")).toBeNull();
+  } finally {
+    window.removeEventListener(MAILBOX_SESSION_RESTORED_EVENT, restored);
+    vi.restoreAllMocks();
+    setMailboxSession(privateSession, false);
+  }
 });
 
 it("broadcasts only an empty invalidation event after a successful AI settings update", async () => {
