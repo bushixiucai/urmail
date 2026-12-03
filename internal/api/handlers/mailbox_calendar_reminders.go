@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 
 	"github.com/gin-gonic/gin"
 
@@ -26,7 +27,8 @@ func (h MailboxCalendarHandler) listReminders(c *gin.Context) {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	rows, err := db.Queries(h.Pool).PlatformListCalendarReminders(c.Request.Context(), store.PlatformListCalendarRemindersParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rows, err := db.Queries(h.Pool).PlatformListCalendarReminders(pctx, store.PlatformListCalendarRemindersParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
 	if err != nil {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return
@@ -51,7 +53,8 @@ func (h MailboxCalendarHandler) acknowledgeReminder(c *gin.Context) {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	n, err := db.Queries(h.Pool).PlatformAcknowledgeCalendarReminder(c.Request.Context(), store.PlatformAcknowledgeCalendarReminderParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id})
+	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	n, err := db.Queries(h.Pool).PlatformAcknowledgeCalendarReminder(pctx, store.PlatformAcknowledgeCalendarReminderParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id})
 	if err != nil {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return

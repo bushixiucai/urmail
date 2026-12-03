@@ -48,7 +48,7 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 	password, sendFrom := "", ""
 	if sendReply {
 		var exists bool
-		password, exists = h.Vault.Get(session.TokenHash)
+		password, exists = recoverSessionPassword(c, h.Vault, h.calendarSecrets())
 		if !exists {
 			authError(c, 401, "MAILBOX_REAUTH_REQUIRED")
 			return
