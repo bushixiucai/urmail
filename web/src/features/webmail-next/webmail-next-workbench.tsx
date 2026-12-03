@@ -50,6 +50,8 @@ import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/re
 import type { AdvancedSearchParams } from "./components/search/webmail-advanced-search-popover";
 import { WebmailSearchFilterChips } from "./components/search/webmail-search-filter-chips";
 import { WebmailContactsModal } from "./components/contacts/webmail-contacts-modal";
+import { WebmailCalendarWorkspace } from "./components/calendar/webmail-calendar-workspace";
+import { WebmailContactsWorkspace } from "./components/contacts/webmail-contacts-workspace";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import {
   WebmailAppRail,
@@ -110,6 +112,9 @@ import "./theme-vellum.css";
 
 interface WebmailNextWorkbenchProps {
   initialFolder?: string;
+  initialModule?: AppSuiteModule;
+  initialSettingsTab?: SettingsTab;
+  initialOpenGuides?: boolean;
 }
 
 // Pure search query builder aligned with backend grammar (internal/webmail/search.go).
@@ -151,6 +156,9 @@ export function buildSearchQuery(
 
 export function WebmailNextWorkbench({
   initialFolder = "INBOX",
+  initialModule = "mail",
+  initialSettingsTab,
+  initialOpenGuides = false,
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
@@ -174,7 +182,7 @@ export function WebmailNextWorkbench({
   const [cursorFolderEnc, setCursorFolderEnc] = useState<string | null>(null);
   // Cross-folder row without its own folder identity: unknown provenance.
   // Never infer the browsing box for it (gate/fallback/members).
-  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(initialOpenGuides);
   const [moveNotice, setMoveNotice] = useState<string | null>(null);
   const [moveNoticeToken, setMoveNoticeToken] = useState(0);
   const [moveUndo, setMoveUndo] = useState<MoveUndo | null>(null);
@@ -222,7 +230,8 @@ export function WebmailNextWorkbench({
   const [composeKey, setComposeKey] = useState(0);
 
   // Suite module, session reauth, inline reply, command palette & minimized drafts
-  const [activeModule, setActiveModule] = useState<AppSuiteModule>("mail");
+  const [activeModule, setActiveModule] =
+    useState<AppSuiteModule>(initialModule);
   const [cachedAddress, setCachedAddress] = useState<string>(
     () => getMailboxAddress() || "",
   );
@@ -283,8 +292,12 @@ export function WebmailNextWorkbench({
   policyGenerationRef.current = policyGeneration;
 
   // Settings drawer state
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("account");
+  const [isSettingsOpen, setIsSettingsOpen] = useState(
+    Boolean(initialSettingsTab),
+  );
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(
+    initialSettingsTab ?? "account",
+  );
   const [pendingSuggestRule, setPendingSuggestRule] = useState<{
     sender: string;
     folder: string;
@@ -2263,13 +2276,7 @@ export function WebmailNextWorkbench({
       <div className="flex-1 flex overflow-hidden relative max-md:pb-12">
         <WebmailAppRail
           activeModule={activeModule}
-          onSelectModule={(mod) => {
-            if (mod === "contacts") {
-              setIsContactsOpen(true);
-              return;
-            }
-            setActiveModule(mod);
-          }}
+          onSelectModule={(mod) => setActiveModule(mod)}
           onOpenSettings={() => {
             setSettingsTab("account");
             setIsSettingsOpen(true);
@@ -2283,21 +2290,27 @@ export function WebmailNextWorkbench({
           }}
         />
         {activeModule === "calendar" ? (
-          <div
-            data-testid="webmail-calendar-placeholder"
-            className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--vellum-ground)] px-6 text-center gap-3"
-          >
-            <p className="text-sm font-semibold text-[var(--vellum-ink)]">
-              {t("webmail_next.app_calendar", "Calendar")}
-            </p>
-            <button
-              type="button"
-              onClick={() => setActiveModule("mail")}
-              className="px-3 py-1.5 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
-            >
-              {t("webmail_next.back_to_mail", "Back to Mail")}
-            </button>
-          </div>
+          <WebmailCalendarWorkspace
+            onBackToMail={() => setActiveModule("mail")}
+          />
+        ) : activeModule === "contacts" ? (
+          <WebmailContactsWorkspace
+            onBackToMail={() => setActiveModule("mail")}
+            onComposeTo={(addr) => {
+              setActiveModule("mail");
+              setComposeTo([addr]);
+              setComposeCc([]);
+              setComposeSubject("");
+              setComposeInReplyTo(undefined);
+              setComposeHtml("");
+              setComposeText("");
+              setComposeAttachments([]);
+              setComposeUid(undefined);
+              setComposeUidValidity(undefined);
+              setComposeKey((k) => k + 1);
+              setIsComposeOpen(true);
+            }}
+          />
         ) : (
           <>
             {/* Pane 1: Navigation Rail (220px or 64px collapsed; hidden on mobile 375px if message selected) */}

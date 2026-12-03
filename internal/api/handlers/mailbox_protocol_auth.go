@@ -10,10 +10,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -50,11 +52,47 @@ func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
 			return
 		}
 		defer reservation.Discard()
-		tenantID, _, canonical, hash, lookupErr := h.Auth.Lookup(c.Request.Context(), address)
+		tenantID, mailboxID, canonical, hash, lookupErr := h.Auth.Lookup(c.Request.Context(), address)
+		verifyHash := hash
+		var usedAppPasswordID int64
 		if lookupErr != nil {
-			hash = dummyMailboxPasswordHash
+			verifyHash = dummyMailboxPasswordHash
+		} else if h.Pool != nil && mailboxID > 0 {
+			if strings.HasPrefix(password, "urma_") {
+				parts := strings.SplitN(password, "_", 3)
+				verifyHash = dummyMailboxPasswordHash
+				if len(parts) == 3 && parts[1] != "" {
+					var apRow storepg.PlatformGetMailboxAppPasswordByPrefixRow
+					if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+						var err error
+						apRow, err = storepg.New(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
+							TenantID:  tenantID,
+							MailboxID: mailboxID,
+							Prefix:    parts[1],
+						})
+						return err
+					}); err == nil {
+						verifyHash = apRow.PasswordHash
+						usedAppPasswordID = apRow.ID
+					}
+				}
+			} else {
+				var mfaState storepg.PlatformGetMailboxMFAStateRow
+				if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+					var err error
+					mfaState, err = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
+						TenantID:  tenantID,
+						MailboxID: mailboxID,
+					})
+					return err
+				}); err == nil && mfaState.MfaEnabled {
+					reservation.RecordFailure()
+					protocolUnauthorized(c)
+					return
+				}
+			}
 		}
-		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, hash)
+		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, verifyHash)
 		if verifyErr != nil {
 			c.AbortWithStatus(http.StatusTooManyRequests)
 			return
@@ -63,6 +101,15 @@ func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
 			reservation.RecordFailure()
 			protocolUnauthorized(c)
 			return
+		}
+		if usedAppPasswordID > 0 && h.Pool != nil {
+			_ = runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+				return storepg.New(tx).PlatformTouchMailboxAppPasswordLastUsed(c.Request.Context(), storepg.PlatformTouchMailboxAppPasswordLastUsedParams{
+					TenantID:  tenantID,
+					MailboxID: mailboxID,
+					ID:        usedAppPasswordID,
+				})
+			})
 		}
 		// SQLite slice-1 runtime (contract V2 §5): authentication is allowed
 		// only as side-effect-free validation. Stop here — no session row is

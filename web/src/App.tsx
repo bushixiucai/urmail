@@ -13,7 +13,6 @@ import { AuthProvider, useAuth } from "@/app/auth-context";
 import { TenantLayout } from "@/app/layouts/tenant-layout";
 import { PlatformAdminLayout } from "@/app/layouts/platform-admin-layout";
 import { hasMailboxSession } from "@/features/webmail/mailbox-api";
-import { isWebmailNextEnabled } from "@/features/webmail-next/feature-flag";
 
 const LoginPage = lazy(() =>
   import("@/features/auth/login-page").then((m) => ({ default: m.LoginPage })),
@@ -93,15 +92,7 @@ const AISettingsPage = lazy(() =>
     default: m.AISettingsPage,
   })),
 );
-const SievePage = lazy(() =>
-  import("@/features/sieve/sieve-page").then((m) => ({ default: m.SievePage })),
-);
 
-const WebmailHelpPage = lazy(() =>
-  import("@/features/webmail/webmail-help-page").then((m) => ({
-    default: m.WebmailHelpPage,
-  })),
-);
 const MailboxStandaloneRead = lazy(() =>
   import("@/features/webmail/mailbox-standalone-read").then((m) => ({
     default: m.MailboxStandaloneRead,
@@ -122,24 +113,9 @@ const MailboxLoginPage = lazy(() =>
     default: m.MailboxLoginPage,
   })),
 );
-const MailboxInboxPage = lazy(() =>
-  import("@/features/webmail/mailbox-inbox-page").then((m) => ({
-    default: m.MailboxInboxPage,
-  })),
-);
 const WebmailNextEntry = lazy(() =>
   import("@/features/webmail-next/webmail-next-entry").then((m) => ({
     default: m.WebmailNextEntry,
-  })),
-);
-const MailboxSettingsPage = lazy(() =>
-  import("@/features/webmail/mailbox-settings-page").then((m) => ({
-    default: m.MailboxSettingsPage,
-  })),
-);
-const MailboxPeoplePage = lazy(() =>
-  import("@/features/webmail/mailbox-people-page").then((m) => ({
-    default: m.MailboxPeoplePage,
   })),
 );
 const NotFoundPage = lazy(() =>
@@ -264,10 +240,16 @@ function WebmailInboxRoute() {
   if (!mountedWithSessionRef.current) {
     return <Navigate to="/webmail/login" replace />;
   }
-  if (isWebmailNextEnabled()) {
-    return <WebmailNextEntry />;
-  }
-  return <MailboxInboxPage />;
+  return <WebmailNextEntry />;
+}
+
+function PeopleRedirect() {
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  const target =
+    tab === "calendar"
+      ? "/webmail/inbox?module=calendar"
+      : "/webmail/inbox?module=contacts";
+  return <Navigate to={target} replace />;
 }
 
 // The monitoring entry verifies the browser and mailbox sessions itself.
@@ -308,9 +290,7 @@ export function App() {
               <Route
                 path="/mailbox/sieve"
                 element={
-                  <LazyPage>
-                    <SievePage />
-                  </LazyPage>
+                  <Navigate to="/webmail/inbox?settings=rules" replace />
                 }
               />
               <Route
@@ -346,30 +326,31 @@ export function App() {
                 }
               />
               <Route
+                path="/webmail/calendar"
+                element={
+                  <LazyPage>
+                    <WebmailInboxRoute />
+                  </LazyPage>
+                }
+              />
+              <Route
+                path="/webmail/contacts"
+                element={
+                  <LazyPage>
+                    <WebmailInboxRoute />
+                  </LazyPage>
+                }
+              />
+              <Route
                 path="/webmail/settings"
                 element={
-                  <LazyPage>
-                    <MailboxSettingsPage />
-                  </LazyPage>
+                  <Navigate to="/webmail/inbox?settings=account" replace />
                 }
               />
-              <Route
-                path="/webmail/people"
-                element={
-                  <LazyPage>
-                    <MailboxPeoplePage />
-                  </LazyPage>
-                }
-              />
+              <Route path="/webmail/people" element={<PeopleRedirect />} />
               <Route
                 path="/webmail/help"
-                element={
-                  <LazyPage>
-                    <main className="mx-auto max-w-lg px-4 py-10">
-                      <WebmailHelpPage />
-                    </main>
-                  </LazyPage>
-                }
+                element={<Navigate to="/webmail/inbox?guides=1" replace />}
               />
               <Route
                 path="/webmail/read"

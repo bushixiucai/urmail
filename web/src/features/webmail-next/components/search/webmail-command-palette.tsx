@@ -114,7 +114,7 @@ export function WebmailCommandPalette({
             const cit = await fetchMailboxAICitation(cid);
             return {
               id: cid,
-              subject: cit.subject || cid,
+              subject: cit.quote || cid,
               folder_enc: cit.folder_enc,
               uid: cit.uid,
             };

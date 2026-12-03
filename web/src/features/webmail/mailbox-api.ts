@@ -413,11 +413,18 @@ export function createMailboxSession(
   email: string,
   password: string,
   remember = false,
+  mfa?: { totpCode?: string; recoveryCode?: string },
 ) {
   return mailboxRequest<MailboxSession>("/api/v1/mailbox/session", {
     method: "POST",
     auth: false,
-    body: { email, password, remember },
+    body: {
+      email,
+      password,
+      remember,
+      ...(mfa?.totpCode ? { totp_code: mfa.totpCode } : {}),
+      ...(mfa?.recoveryCode ? { recovery_code: mfa.recoveryCode } : {}),
+    },
   });
 }
 
@@ -1854,5 +1861,75 @@ export function unsubscribeMessage(url: string) {
   return mailboxRequest<{ unsubscribed: boolean; status: number }>(
     "/api/v1/mailbox/messages/unsubscribe",
     { method: "POST", body: { url } },
+  );
+}
+
+// --- Vellum Wave 5: Mailbox TOTP 2FA & Client App Passwords ---
+
+export interface MailboxMFAStatusView {
+  mfa_enabled: boolean;
+  recovery_codes_remaining: number;
+}
+
+export function getMailboxMFAStatus() {
+  return mailboxRequest<MailboxMFAStatusView>("/api/v1/mailbox/mfa/status");
+}
+
+export function enrollMailboxMFA() {
+  return mailboxRequest<{
+    secret: string;
+    otpauth_url: string;
+    mfa_enabled: boolean;
+  }>("/api/v1/mailbox/mfa/enroll", { method: "POST" });
+}
+
+export function verifyEnrollMailboxMFA(code: string) {
+  return mailboxRequest<{ mfa_enabled: boolean; recovery_codes: string[] }>(
+    "/api/v1/mailbox/mfa/verify-enroll",
+    { method: "POST", body: { code } },
+  );
+}
+
+export function disableMailboxMFA(code: string) {
+  return mailboxRequest<{ mfa_enabled: boolean }>(
+    "/api/v1/mailbox/mfa/disable",
+    { method: "POST", body: { code } },
+  );
+}
+
+export interface MailboxAppPasswordView {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string;
+  last_used_at?: string;
+  expires_at?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export function listMailboxAppPasswords() {
+  return mailboxRequest<{ app_passwords: MailboxAppPasswordView[] }>(
+    "/api/v1/mailbox/app-passwords",
+  );
+}
+
+export function createMailboxAppPassword(body: {
+  name: string;
+  scopes?: string;
+}) {
+  return mailboxRequest<{
+    app_password: MailboxAppPasswordView;
+    secret: string;
+  }>("/api/v1/mailbox/app-passwords", {
+    method: "POST",
+    body,
+  });
+}
+
+export function revokeMailboxAppPassword(id: number) {
+  return mailboxRequest<{ revoked: boolean }>(
+    `/api/v1/mailbox/app-passwords/${id}`,
+    { method: "DELETE" },
   );
 }

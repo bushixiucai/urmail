@@ -22,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -213,7 +214,9 @@ type mailboxNativeLoginRequest struct {
 	Password string `json:"password"`
 	// Remember extends the session TTL from 30 minutes to 30 days. The session
 	// stays bound to password_version, so a password change still revokes it.
-	Remember bool `json:"remember"`
+	Remember     bool   `json:"remember"`
+	TOTPCode     string `json:"totp_code"`
+	RecoveryCode string `json:"recovery_code"`
 }
 
 // Status reports whether the native webmail API is enabled.
@@ -290,6 +293,51 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 			reservation.RecordFailure()
 			authError(c, 403, "BRAND_HOST_TENANT_MISMATCH")
 			return
+		}
+	}
+	if h.Pool != nil && mailboxID > 0 {
+		var mfaState storepg.PlatformGetMailboxMFAStateRow
+		var mfaErr error
+		_ = runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+			mfaState, mfaErr = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
+				TenantID:  tenantID,
+				MailboxID: mailboxID,
+			})
+			return mfaErr
+		})
+		if mfaErr == nil && mfaState.MfaEnabled {
+			totpCode := strings.TrimSpace(req.TOTPCode)
+			recoveryCode := strings.TrimSpace(req.RecoveryCode)
+			if totpCode == "" && recoveryCode == "" {
+				authError(c, http.StatusUnauthorized, "MAILBOX_MFA_REQUIRED")
+				return
+			}
+			mfaOK := false
+			if totpCode != "" && h.Secrets != nil && mfaState.MfaSecret.Valid {
+				if secret, decErr := h.Secrets.DecryptString(mfaState.MfaSecret.String); decErr == nil {
+					mfaOK = validateTOTP(totpCode, secret)
+				}
+			} else if recoveryCode != "" {
+				if remaining, matched := consumeMailboxRecoveryCode(mfaState.MfaRecoveryCodes, recoveryCode); matched {
+					if saveErr := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+						_, err := storepg.New(tx).PlatformSetMailboxMFAConfig(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+							MfaEnabled:       true,
+							MfaSecret:        mfaState.MfaSecret,
+							MfaRecoveryCodes: remaining,
+							TenantID:         tenantID,
+							MailboxID:        mailboxID,
+						})
+						return err
+					}); saveErr == nil {
+						mfaOK = true
+					}
+				}
+			}
+			if !mfaOK {
+				reservation.RecordFailure()
+				authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
+				return
+			}
 		}
 	}
 	reservation.CompleteSuccess()

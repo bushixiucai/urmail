@@ -135,8 +135,8 @@ export function WebmailInlineReply({
 
   const insertSnippet = (snip: MailboxSnippet) => {
     setSnippetsOpen(false);
-    setText((prev) => `${prev}${prev ? "\n" : ""}${snip.body}`);
-    setHtml((prev) => `${prev}<p>${snip.body}</p>`);
+    setText((prev) => `${prev}${prev ? "\n" : ""}${snip.content}`);
+    setHtml((prev) => `${prev}<p>${snip.content}</p>`);
   };
 
   const handleSend = async () => {
