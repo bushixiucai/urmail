@@ -321,6 +321,102 @@ LATERAL jsonb_to_record(s.header) h(sender_date timestamptz,arrival_date timesta
 WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.folder=$3
 AND s.guid=$4 AND s.uid_validity=$5 AND s.uid=ANY($6::bigint[])
 `,
+	"ConversationReadAnchor": `-- name: ConversationReadAnchor :one
+SELECT conversation_id
+FROM mailbox_conversation_messages
+WHERE tenant_id=$1 AND mailbox_id=$2
+  AND folder=$3 AND uid_validity=$4
+  AND NOT ('\Deleted'=ANY(flags))
+  AND uid=$5
+`,
+	"ConversationReadFilteredCounts": `-- name: ConversationReadFilteredCounts :one
+SELECT count(DISTINCT conversation_id)::bigint AS group_count,
+       count(*)::bigint AS message_count
+FROM mailbox_conversation_messages
+WHERE tenant_id=$1 AND mailbox_id=$2
+  AND folder=$3 AND uid_validity=$4
+  AND NOT ('\Deleted'=ANY(flags)) AND uid=ANY($5::bigint[])
+`,
+	"ConversationReadLongSort": `-- name: ConversationReadLongSort :one
+SELECT (
+    EXISTS (
+        SELECT 1 FROM mailbox_conversation_rows r
+        WHERE r.tenant_id=$1 AND r.mailbox_id=$2
+          AND r.folder=$3 AND r.uid_validity=$4
+          AND (length(lower(r.representative_subject))>256 OR length(lower(r.representative_sender))>256)
+    )
+    OR ($5::boolean AND EXISTS (
+        SELECT 1 FROM mailbox_conversation_row_history h
+        WHERE h.tenant_id=$1 AND h.mailbox_id=$2
+          AND h.folder=$3 AND h.uid_validity=$4
+          AND (length(lower(h.representative_subject))>256 OR length(lower(h.representative_sender))>256)
+          AND h.expires_at>now()
+    ))
+)::boolean AS long_values
+`,
+	"ConversationReadMemberCounts": `-- name: ConversationReadMemberCounts :one
+SELECT coalesce(sum(member_count),0)::bigint AS total,
+       coalesce(sum(unread_count) FILTER (WHERE folder=$1),0)::bigint AS unread
+FROM mailbox_conversation_rows m
+WHERE m.tenant_id=$2 AND m.mailbox_id=$3
+  AND m.conversation_id=$4
+ AND (m.folder,m.uid_validity) IN (SELECT unnest($5::text[]),unnest($6::bigint[]))
+`,
+	"ConversationReadMemberDate": `-- name: ConversationReadMemberDate :one
+SELECT m.member_date
+FROM mailbox_conversation_messages m
+WHERE m.tenant_id=$1 AND m.mailbox_id=$2
+  AND m.conversation_id=$3
+ AND (m.folder,m.uid_validity) IN (SELECT unnest($4::text[]),unnest($5::bigint[]))
+  AND NOT ('\Deleted'=ANY(m.flags)) AND m.folder=$6 AND m.uid=$7
+`,
+	"ConversationReadOlderCount": `-- name: ConversationReadOlderCount :one
+SELECT count(*)::bigint
+FROM mailbox_conversation_messages m
+WHERE m.tenant_id=$1 AND m.mailbox_id=$2
+  AND m.conversation_id=$3
+ AND (m.folder,m.uid_validity) IN (SELECT unnest($4::text[]),unnest($5::bigint[]))
+  AND NOT ('\Deleted'=ANY(m.flags))
+  AND (m.member_date,m.folder,m.uid) < ($6::timestamptz,$7::text,$8::bigint)
+`,
+	"ConversationReadSelectedUIDs": `-- name: ConversationReadSelectedUIDs :many
+SELECT conversation_id,uid
+FROM mailbox_conversation_messages
+WHERE tenant_id=$1 AND mailbox_id=$2
+  AND folder=$3 AND uid_validity=$4
+  AND NOT ('\Deleted'=ANY(flags))
+  AND conversation_id=ANY($5::text[])
+  AND (NOT $6::boolean OR uid=ANY($7::bigint[]))
+ORDER BY uid LIMIT $8::int
+`,
+	"ConversationReadWindow": `-- name: ConversationReadWindow :many
+WITH visible AS NOT MATERIALIZED (
+    SELECT m.folder, m.uid, m.member_date
+    FROM mailbox_conversation_messages m
+    WHERE m.tenant_id=$6 AND m.mailbox_id=$7
+      AND m.conversation_id=$8
+      AND (m.folder, m.uid_validity) IN (SELECT unnest($9::text[]), unnest($10::bigint[]))
+      AND NOT ('\Deleted'=ANY(m.flags))
+)
+SELECT w.folder, w.uid, w.member_date
+FROM (
+    (SELECT folder, uid, member_date FROM visible
+     WHERE $1::text='Earlier'
+       AND (member_date, folder, uid) < ($2::timestamptz, $3::text, $4::bigint)
+     ORDER BY member_date DESC, folder DESC, uid DESC LIMIT $5::int)
+    UNION ALL
+    (SELECT folder, uid, member_date FROM visible
+     WHERE $1::text='Later'
+       AND (member_date, folder, uid) > ($2::timestamptz, $3::text, $4::bigint)
+     ORDER BY member_date ASC, folder ASC, uid ASC LIMIT $5::int)
+    UNION ALL
+    (SELECT folder, uid, member_date FROM visible
+     WHERE $1::text='AtOrAfter'
+       AND (member_date, folder, uid) >= ($2::timestamptz, $3::text, $4::bigint)
+     ORDER BY member_date ASC, folder ASC, uid ASC LIMIT $5::int)
+) w
+ORDER BY w.member_date, w.folder, w.uid
+`,
 	"ConversationSetEnabled": `-- name: ConversationSetEnabled :execrows
 UPDATE mailbox_conversation_folders SET enabled=$4, revision=revision+CASE WHEN enabled AND NOT $4 THEN 1 ELSE 0 END,
 min_page_revision=CASE WHEN enabled AND NOT $4 THEN revision+1 ELSE min_page_revision END

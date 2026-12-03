@@ -18,6 +18,7 @@ import (
 	ci "github.com/bushixiucai/urmail/internal/conversationindex"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/testdb"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -158,7 +159,7 @@ func TestConversationMailboxRuntime(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range []page{first, second} {
 		for _, r := range p.Rows {
-			if seen[r.ConversationID] || !ci.ValidID(r.ConversationID) || r.Preview == "" {
+			if seen[r.ConversationID] || !conversationpg.ValidID(r.ConversationID) || r.Preview == "" {
 				t.Fatal("duplicated row or missing preview")
 			}
 			seen[r.ConversationID] = true
@@ -196,7 +197,7 @@ func TestConversationMailboxRuntime(t *testing.T) {
 		t.Fatal("missing indexed INBOX")
 	}
 	scope.Revision = 0
-	scopeID := conversationScopeID([]ci.Scope{scope}, "list", "", "date", "true")
+	scopeID := conversationScopeID([]conversationpg.Scope{scope}, "list", "", "date", "true")
 	for _, pageNo := range []int{100, 300} {
 		var id string
 		e = platform.QueryRow(ctx, "SELECT conversation_id FROM mailbox_conversation_rows WHERE tenant_id=$1 AND mailbox_id=$2 AND folder=$3 AND uid_validity=$4 ORDER BY date_key_desc DESC,conversation_id DESC OFFSET $5 LIMIT 1", owner.TenantID, owner.MailboxID, "INBOX", first.Validity, (pageNo-1)*50-1).Scan(&id)

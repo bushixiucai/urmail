@@ -17,8 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
-	ci "github.com/bushixiucai/urmail/internal/conversationindex"
 	"github.com/bushixiucai/urmail/internal/db"
+	ci "github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 

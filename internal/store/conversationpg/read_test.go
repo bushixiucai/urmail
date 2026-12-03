@@ -1,4 +1,4 @@
-package conversationindex
+package conversationpg
 
 import (
 	"context"
@@ -81,7 +81,7 @@ func TestConversationReadProjectionPostgres(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	states, e := ReadScopes(ctx, tx, Owner{1, 1})
+	states, e := ReadScopes(ctx, tx, Owner{TenantID: 1, MailboxID: 1})
 	if e != nil {
 		t.Fatal(e)
 	}
