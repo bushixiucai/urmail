@@ -7,8 +7,7 @@ package storesqlite
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"database/sql"
 )
 
 const countMailboxesByTenant = `-- name: CountMailboxesByTenant :one
@@ -36,19 +35,40 @@ INSERT INTO mailboxes (
 `
 
 type CreateMailboxParams struct {
-	TenantID     int64       `json:"tenant_id"`
-	DomainID     int64       `json:"domain_id"`
-	LocalPart    string      `json:"local_part"`
-	Address      string      `json:"address"`
-	DisplayName  pgtype.Text `json:"display_name"`
-	PasswordHash string      `json:"password_hash"`
-	QuotaBytes   int64       `json:"quota_bytes"`
-	Status       string      `json:"status"`
-	SendEnabled  bool        `json:"send_enabled"`
+	TenantID     int64          `json:"tenant_id"`
+	DomainID     int64          `json:"domain_id"`
+	LocalPart    string         `json:"local_part"`
+	Address      string         `json:"address"`
+	DisplayName  sql.NullString `json:"display_name"`
+	PasswordHash string         `json:"password_hash"`
+	QuotaBytes   int64          `json:"quota_bytes"`
+	Status       string         `json:"status"`
+	SendEnabled  int64          `json:"send_enabled"`
+}
+
+type CreateMailboxRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
 }
 
 // scope: tenant
-func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (Mailboxes, error) {
+func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (CreateMailboxRow, error) {
 	row := q.db.QueryRow(ctx, createMailbox,
 		arg.TenantID,
 		arg.DomainID,
@@ -60,7 +80,7 @@ func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (M
 		arg.Status,
 		arg.SendEnabled,
 	)
-	var i Mailboxes
+	var i CreateMailboxRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -112,10 +132,31 @@ type GetMailboxByAddressParams struct {
 	Address  string `json:"address"`
 }
 
+type GetMailboxByAddressRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (Mailboxes, error) {
+func (q *Queries) GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error) {
 	row := q.db.QueryRow(ctx, getMailboxByAddress, arg.TenantID, arg.Address)
-	var i Mailboxes
+	var i GetMailboxByAddressRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -150,10 +191,31 @@ type GetMailboxByIDParams struct {
 	ID       int64 `json:"id"`
 }
 
+type GetMailboxByIDRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (Mailboxes, error) {
+func (q *Queries) GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error) {
 	row := q.db.QueryRow(ctx, getMailboxByID, arg.TenantID, arg.ID)
-	var i Mailboxes
+	var i GetMailboxByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -189,16 +251,37 @@ type ListMailboxesByDomainParams struct {
 	DomainID int64 `json:"domain_id"`
 }
 
+type ListMailboxesByDomainRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]Mailboxes, error) {
+func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error) {
 	rows, err := q.db.Query(ctx, listMailboxesByDomain, arg.TenantID, arg.DomainID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Mailboxes{}
+	items := []ListMailboxesByDomainRow{}
 	for rows.Next() {
-		var i Mailboxes
+		var i ListMailboxesByDomainRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -236,16 +319,37 @@ WHERE tenant_id = ?1 AND status <> 'deleted'
 ORDER BY address ASC
 `
 
+type ListMailboxesByTenantRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]Mailboxes, error) {
+func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]ListMailboxesByTenantRow, error) {
 	rows, err := q.db.Query(ctx, listMailboxesByTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Mailboxes{}
+	items := []ListMailboxesByTenantRow{}
 	for rows.Next() {
-		var i Mailboxes
+		var i ListMailboxesByTenantRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -290,10 +394,31 @@ type UpdateMailboxPasswordParams struct {
 	PasswordHash string `json:"password_hash"`
 }
 
+type UpdateMailboxPasswordRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (Mailboxes, error) {
+func (q *Queries) UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (UpdateMailboxPasswordRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxPassword, arg.TenantID, arg.ID, arg.PasswordHash)
-	var i Mailboxes
+	var i UpdateMailboxPasswordRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -331,10 +456,31 @@ type UpdateMailboxQuotaParams struct {
 	QuotaBytes int64 `json:"quota_bytes"`
 }
 
+type UpdateMailboxQuotaRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (Mailboxes, error) {
+func (q *Queries) UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (UpdateMailboxQuotaRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxQuota, arg.TenantID, arg.ID, arg.QuotaBytes)
-	var i Mailboxes
+	var i UpdateMailboxQuotaRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -367,25 +513,25 @@ RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_
 `
 
 type UpdateMailboxSettingsParams struct {
-	TenantID    int64       `json:"tenant_id"`
-	ID          int64       `json:"id"`
-	DisplayName pgtype.Text `json:"display_name"`
-	Status      string      `json:"status"`
-	SendEnabled bool        `json:"send_enabled"`
+	TenantID    int64          `json:"tenant_id"`
+	ID          int64          `json:"id"`
+	DisplayName sql.NullString `json:"display_name"`
+	Status      string         `json:"status"`
+	SendEnabled int64          `json:"send_enabled"`
 }
 
 type UpdateMailboxSettingsRow struct {
-	ID           int64       `json:"id"`
-	TenantID     int64       `json:"tenant_id"`
-	DomainID     int64       `json:"domain_id"`
-	LocalPart    string      `json:"local_part"`
-	Address      string      `json:"address"`
-	DisplayName  pgtype.Text `json:"display_name"`
-	PasswordHash string      `json:"password_hash"`
-	QuotaBytes   int64       `json:"quota_bytes"`
-	Status       string      `json:"status"`
-	SendEnabled  bool        `json:"send_enabled"`
-	CreatedAt    int64       `json:"created_at"`
+	ID           int64          `json:"id"`
+	TenantID     int64          `json:"tenant_id"`
+	DomainID     int64          `json:"domain_id"`
+	LocalPart    string         `json:"local_part"`
+	Address      string         `json:"address"`
+	DisplayName  sql.NullString `json:"display_name"`
+	PasswordHash string         `json:"password_hash"`
+	QuotaBytes   int64          `json:"quota_bytes"`
+	Status       string         `json:"status"`
+	SendEnabled  int64          `json:"send_enabled"`
+	CreatedAt    int64          `json:"created_at"`
 }
 
 // scope: tenant
@@ -428,10 +574,31 @@ type UpdateMailboxStatusParams struct {
 	Status   string `json:"status"`
 }
 
+type UpdateMailboxStatusRow struct {
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       int64          `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+}
+
 // scope: tenant
-func (q *Queries) UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (Mailboxes, error) {
+func (q *Queries) UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxStatus, arg.TenantID, arg.ID, arg.Status)
-	var i Mailboxes
+	var i UpdateMailboxStatusRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,

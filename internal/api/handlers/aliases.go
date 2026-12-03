@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -98,10 +99,45 @@ func (h *AliasHandler) List(c *gin.Context) {
 
 // CreateAliasRequest defines the tenant mail management contract.
 type CreateAliasRequest struct {
-	DomainID  int64  `json:"domain_id" binding:"required"`
-	LocalPart string `json:"local_part"` // empty for catchall
-	Target    string `json:"target" binding:"required"`
-	Kind      string `json:"kind"` // alias|catchall|forward
+	DomainID     int64     `json:"domain_id" binding:"required"`
+	LocalPart    string    `json:"local_part"` // empty for catchall
+	Target       string    `json:"target" binding:"required"`
+	Kind         string    `json:"kind"` // alias|catchall|forward
+	SenderLogins *[]string `json:"sender_logins,omitempty"`
+}
+
+type aliasSenderLoginsStore interface {
+	UpdateAliasSenderLogins(context.Context, store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error)
+}
+
+func validateTenantSenderLogins(raw []string, mailboxes []store.Mailboxes) ([]string, bool) {
+	if len(raw) > 50 {
+		return nil, false
+	}
+	allowed := make(map[string]struct{}, len(mailboxes))
+	for _, m := range mailboxes {
+		if m.Status == "active" && m.SendEnabled {
+			allowed[strings.ToLower(m.Address)] = struct{}{}
+		}
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		addr := strings.ToLower(strings.TrimSpace(item))
+		if addr == "" || len(addr) > 254 || !validation.IsValidEmail(addr) {
+			return nil, false
+		}
+		if _, ok := allowed[addr]; !ok {
+			return nil, false
+		}
+		if _, dup := seen[addr]; dup {
+			continue
+		}
+		seen[addr] = struct{}{}
+		out = append(out, addr)
+	}
+	sort.Strings(out)
+	return out, true
 }
 
 // canonicalAliasTarget normalizes a user-supplied target before validation and
@@ -233,6 +269,16 @@ func (h *AliasHandler) Create(c *gin.Context) {
 		}
 	}
 
+	var validatedLogins []string
+	if req.SenderLogins != nil {
+		var okLogins bool
+		validatedLogins, okLogins = validateTenantSenderLogins(*req.SenderLogins, existingMailboxes)
+		if !okLogins {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
+			return
+		}
+	}
+
 	alias, err := q.CreateAlias(c.Request.Context(), store.CreateAliasParams{
 		TenantID:  tenantID,
 		DomainID:  domain.ID,
@@ -246,6 +292,20 @@ func (h *AliasHandler) Create(c *gin.Context) {
 			"error": gin.H{"code": "ALIAS_CONFLICT", "message": "alias.already_exists"},
 		})
 		return
+	}
+	if req.SenderLogins != nil {
+		if slStore, okSL := any(q).(aliasSenderLoginsStore); okSL {
+			updated, slErr := slStore.UpdateAliasSenderLogins(c.Request.Context(), store.UpdateAliasSenderLoginsParams{
+				TenantID:     tenantID,
+				ID:           alias.ID,
+				SenderLogins: validatedLogins,
+			})
+			if slErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+				return
+			}
+			alias = updated
+		}
 	}
 
 	if h.Reconcile != nil {
@@ -318,10 +378,11 @@ func (h *AliasHandler) Update(c *gin.Context) {
 		return
 	}
 	var in struct {
-		LocalPart *string `json:"local_part"`
-		Target    *string `json:"target"`
-		Kind      *string `json:"kind"`
-		Active    *bool   `json:"active"`
+		LocalPart    *string   `json:"local_part"`
+		Target       *string   `json:"target"`
+		Kind         *string   `json:"kind"`
+		Active       *bool     `json:"active"`
+		SenderLogins *[]string `json:"sender_logins,omitempty"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
@@ -394,10 +455,33 @@ func (h *AliasHandler) Update(c *gin.Context) {
 			return
 		}
 	}
+	var validatedLogins []string
+	if in.SenderLogins != nil {
+		var okLogins bool
+		validatedLogins, okLogins = validateTenantSenderLogins(*in.SenderLogins, mailboxes)
+		if !okLogins {
+			c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
+			return
+		}
+	}
 	row, err := q.UpdateAlias(c.Request.Context(), store.UpdateAliasParams{TenantID: tid, ID: id, LocalPart: local, Target: target, Kind: kind, Active: active})
 	if err != nil {
 		c.JSON(409, gin.H{"error": gin.H{"code": "ALIAS_CONFLICT"}})
 		return
+	}
+	if in.SenderLogins != nil {
+		if slStore, okSL := any(q).(aliasSenderLoginsStore); okSL {
+			updated, slErr := slStore.UpdateAliasSenderLogins(c.Request.Context(), store.UpdateAliasSenderLoginsParams{
+				TenantID:     tid,
+				ID:           id,
+				SenderLogins: validatedLogins,
+			})
+			if slErr != nil {
+				c.JSON(500, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+				return
+			}
+			row = updated
+		}
 	}
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)

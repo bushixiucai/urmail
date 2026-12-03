@@ -54,7 +54,7 @@ func TestSQLiteMigrateUpV6ToV8(t *testing.T) {
 	// pm-webmail-writepath-1: the chain tip moved to 8 — assert the FINAL
 	// version hard (not a dynamic pass-through) plus the two-table
 	// invariants the new migration must have produced.
-	if !strings.Contains(out, "sqlite_migrate_ok user_version=8 expected=8") {
+	if !strings.Contains(out, "sqlite_migrate_ok user_version=9 expected=9") {
 		t.Fatalf("output = %q", out)
 	}
 	reopened, err := sqlitedb.OpenExisting(context.Background(), path, sqlitedb.ExpectedSchemaVersion)

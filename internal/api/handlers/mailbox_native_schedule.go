@@ -100,7 +100,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if !sendAt.After(time.Now().UTC().Add(30 * time.Second)) {
+	if !sendAt.After(time.Now().UTC().Add(5 * time.Second)) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}

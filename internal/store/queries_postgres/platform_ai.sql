@@ -140,3 +140,8 @@ UPDATE ai_provider_configs SET
   local_only = CASE WHEN sqlc.arg(active_service)::text = 'platform' THEN false ELSE enterprise_local_only END,
   updated_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id);
+
+-- name: PlatformTakeoverLegacySieve :execrows
+UPDATE mailboxes
+SET sieve_mode = 'managed', sieve_script = sqlc.arg(sieve_script)
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id) AND status = 'active' AND sieve_mode = 'legacy_v80';

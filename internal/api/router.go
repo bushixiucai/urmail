@@ -90,6 +90,7 @@ type Options struct {
 	AICloudEndpoints []string
 	AILocalEndpoints []string
 	SieveActivator   handlers.SieveActivator
+	StorageRoot      string
 	MetricsToken     string
 	// WebmailVault holds IMAP passwords for live native sessions (process memory).
 	WebmailVault webmail.CredentialVault
@@ -421,6 +422,7 @@ func New(opts Options) *gin.Engine {
 	aiBudgetStatus := &handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:         opts.MyHostname,
+		StorageRoot:      opts.StorageRoot,
 		Enabled:          opts.WebmailNative && (platformQueries != nil || sqliteMode),
 		Auth:             mailboxAuthStore,
 		Sessions:         mailboxSessionsStore,
@@ -805,6 +807,7 @@ func New(opts Options) *gin.Engine {
 			// WEBMAIL-006 user self-service managed-sieve rules.
 			mailboxAuthed.GET("/rules", mailboxNative.GetRules)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
+			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
 			// MAIL-002: user spam feedback drives the per-mailbox allow/deny
 			// delivery policies; private rules never classify another recipient.
 			spamFeedbackHandler := &handlers.MailboxSpamFeedback{Pool: opts.AppPool, Reconcile: opts.Reconcile}

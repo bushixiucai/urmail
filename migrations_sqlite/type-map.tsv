@@ -1092,3 +1092,29 @@ users	password_changed_at	timestamp with time zone	INTEGER	unix micro
 users	created_at	timestamp with time zone	INTEGER	unix micro
 users	mfa_recovery_codes	jsonb	TEXT	JSON text
 users	credential_version	bigint	INTEGER	-
+mailboxes	mfa_enabled	boolean	INTEGER	-
+mailboxes	mfa_secret	text	TEXT	-
+mailboxes	mfa_recovery_codes	jsonb	TEXT	json
+mailboxes	credential_version	bigint	INTEGER	-
+mailbox_forwarding_targets	id	bigint	INTEGER	-
+mailbox_forwarding_targets	tenant_id	bigint	INTEGER	-
+mailbox_forwarding_targets	mailbox_id	bigint	INTEGER	-
+mailbox_forwarding_targets	target_email	text	TEXT	-
+mailbox_forwarding_targets	verified_at	timestamp with time zone	INTEGER	unix micro
+mailbox_forwarding_targets	verify_code_hash	text	TEXT	-
+mailbox_forwarding_targets	verify_expires_at	timestamp with time zone	INTEGER	unix micro
+mailbox_forwarding_targets	last_forwarded_at	timestamp with time zone	INTEGER	unix micro
+mailbox_forwarding_targets	last_error	text	TEXT	-
+mailbox_forwarding_targets	created_at	timestamp with time zone	INTEGER	unix micro
+mailbox_forwarding_targets	updated_at	timestamp with time zone	INTEGER	unix micro
+mailbox_app_passwords	id	bigint	INTEGER	-
+mailbox_app_passwords	tenant_id	bigint	INTEGER	-
+mailbox_app_passwords	mailbox_id	bigint	INTEGER	-
+mailbox_app_passwords	name	text	TEXT	-
+mailbox_app_passwords	prefix	text	TEXT	-
+mailbox_app_passwords	password_hash	text	TEXT	-
+mailbox_app_passwords	scopes	text	TEXT	-
+mailbox_app_passwords	last_used_at	timestamp with time zone	INTEGER	unix micro
+mailbox_app_passwords	expires_at	timestamp with time zone	INTEGER	unix micro
+mailbox_app_passwords	revoked_at	timestamp with time zone	INTEGER	unix micro
+mailbox_app_passwords	created_at	timestamp with time zone	INTEGER	unix micro
