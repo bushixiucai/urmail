@@ -78,6 +78,7 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 		"URMAIL_WEBMAIL_NATIVE=true\n" +
 		"URMAIL_MASTER_KEY_PATH=" + masterKey + "\n" +
 		"URMAIL_MYHOSTNAME=mail.a.example.test\n" +
+		"URMAIL_METRICS_TOKEN=0123456789abcdef0123456789abcdef\n" +
 		// Pin the IMAP endpoint unreachable so the slice-1.5 loud-502
 		// assertions cannot flap on a host that happens to run dovecot on
 		// 993 (QA B-1 anti-flake requirement).
@@ -97,6 +98,7 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 		"URMAIL_POLICY_ENABLED",
 		"URMAIL_WEBMAIL_NATIVE",
 		"URMAIL_DEV_MODE",
+		"URMAIL_METRICS_TOKEN",
 	} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
@@ -351,8 +353,21 @@ func TestDaemonSQLiteStartupHealthzAndSlice1Loop(t *testing.T) {
 		t.Fatalf("replay grew the ledger to %d rows, want 1", n)
 	}
 
+	unauthReadyResp, err := func() (*http.Response, error) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/internal/status/ready", nil)
+		return ts.Client().Do(req)
+	}()
+	if err != nil {
+		t.Fatalf("GET /api/v1/internal/status/ready (unauthenticated): %v", err)
+	}
+	_ = unauthReadyResp.Body.Close()
+	if unauthReadyResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unauthenticated /api/v1/internal/status/ready = %d, want 403", unauthReadyResp.StatusCode)
+	}
+
 	readyResp, err := func() (*http.Response, error) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/internal/status/ready", nil)
+		req.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcdef")
 		return ts.Client().Do(req)
 	}()
 	if err != nil {

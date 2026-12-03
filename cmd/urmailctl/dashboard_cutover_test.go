@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDashboardCutoverPreservesLiveConfig(t *testing.T) {
@@ -205,5 +208,41 @@ func TestDashboardCutoverSelectsExactSiteAmongSuffixHosts(t *testing.T) {
 		if _, err := dashboardProxyConfig([]byte(bad)); err == nil {
 			t.Fatal("ambiguous or missing primary route accepted")
 		}
+	}
+}
+
+func TestDashboardQueryCaddyUnixSocket(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "urmail-caddy-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "admin.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/config/" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"apps":{"http":{"servers":{"srv0":{"listen":[":443"]}}}}}`))
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	body, err := dashboardQueryCaddyUnixSocket(t.Context(), sockPath)
+	if err != nil {
+		t.Fatalf("dashboardQueryCaddyUnixSocket: %v", err)
+	}
+	digest, err := dashboardJSONDigest(body)
+	if err != nil || digest == "" {
+		t.Fatalf("dashboardJSONDigest = %q, err=%v", digest, err)
 	}
 }
