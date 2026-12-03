@@ -33,6 +33,12 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		// mid-transfer disconnect cause (three client drops, all on the
 		// largest vendor bundle).
 		fmt.Fprintf(&b, "  encode zstd gzip\n")
+		// Defense-in-depth: serve ACME HTTP-01 challenge files even if a
+		// request reaches the HTTPS site block before other handlers.
+		fmt.Fprintf(&b, "  handle /.well-known/acme-challenge/* {\n")
+		fmt.Fprintf(&b, "    root * %s\n", nginx.ACMEWebroot)
+		fmt.Fprintf(&b, "    file_server\n")
+		fmt.Fprintf(&b, "  }\n")
 		if domain.TransportOnly {
 			// Transport-only domains (mail transport, no web product) serve
 			// exactly the MTA-STS policy and refuse every other path — the
@@ -102,6 +108,25 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 `, authProxyTarget(snapshot))
 		}
 		fmt.Fprintf(&b, "  reverse_proxy 127.0.0.1:8080\n}\n\n")
+	}
+	if len(domains) > 0 {
+		// Site blocks with explicit `tls <cert> <key>` auto-redirect HTTP :80
+		// to HTTPS :443. Emit an explicit http:// block so ACME HTTP-01
+		// challenges are served directly on port 80 while all other HTTP
+		// requests redirect to HTTPS.
+		httpHosts := make([]string, 0, len(domains))
+		for _, domain := range domains {
+			httpHosts = append(httpHosts, "http://"+domain.FQDN)
+		}
+		fmt.Fprintf(&b, "%s {\n", strings.Join(httpHosts, ", "))
+		fmt.Fprintf(&b, "  handle /.well-known/acme-challenge/* {\n")
+		fmt.Fprintf(&b, "    root * %s\n", nginx.ACMEWebroot)
+		fmt.Fprintf(&b, "    file_server\n")
+		fmt.Fprintf(&b, "  }\n")
+		fmt.Fprintf(&b, "  handle {\n")
+		fmt.Fprintf(&b, "    redir https://{host}{uri} 308\n")
+		fmt.Fprintf(&b, "  }\n")
+		fmt.Fprintf(&b, "}\n\n")
 	}
 	// The deprecated standalone grafana.<domain> site block (GRAFANA-DESIGN
 	// §5 as written) was removed by the 2026-11-27 entry-path decision.

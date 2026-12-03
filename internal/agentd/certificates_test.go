@@ -72,24 +72,13 @@ func TestCertificateCSRInstallRenewAndConsumerMapping(t *testing.T) {
 	}
 	m.cfg.ACMERootCA = caPath
 	requests := 0
-	m.run = func(_ context.Context, path string, args ...string) error {
-		if path != "/usr/bin/certbot" {
-			return nil
-		}
+	m.issueACMECert = func(_ context.Context, domain string, csrDER []byte) ([]byte, error) {
 		requests++
-		values := map[string]string{}
-		for i := 0; i+1 < len(args); i++ {
-			values[args[i]] = args[i+1]
-		}
-		if values["--csr"] == "" || values["-w"] != m.acmeWebroot() {
-			t.Fatal("CSR/webroot contract missing")
-		}
-		csr, err := os.ReadFile(values["--csr"])
-		if err != nil {
-			return err
-		}
-		issued := signedCSR(t, csr, ca, key, caPEM, m.hostname(), time.Now().Add(90*24*time.Hour))
-		return os.WriteFile(values["--fullchain-path"], issued, 0600)
+		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+		return signedCSR(t, csrPEM, ca, key, caPEM, domain, time.Now().Add(90*24*time.Hour)), nil
+	}
+	m.run = func(_ context.Context, path string, args ...string) error {
+		return nil
 	}
 	raw, _ := json.Marshal(CertificateParams{Domain: m.hostname()})
 	if _, _, err := m.IssueCertificate(raw); err != nil {
@@ -149,30 +138,16 @@ func TestCertificateRejectsBadIssuanceAndRestoresConsumers(t *testing.T) {
 				m.cfg.ACMERootCA = caPath
 			}
 			reloadFailed := false
-			m.run = func(_ context.Context, path string, args ...string) error {
-				if path == "/usr/bin/systemctl" && failure == "reload" && !reloadFailed {
-					reloadFailed = true
-					return errors.New("reload failed")
-				}
-				if path != "/usr/bin/certbot" {
-					return nil
-				}
-				values := map[string]string{}
-				for i := 0; i+1 < len(args); i++ {
-					values[args[i]] = args[i+1]
-				}
-				csr, err := os.ReadFile(values["--csr"])
-				if err != nil {
-					return err
-				}
+			m.issueACMECert = func(_ context.Context, _ string, csrDER []byte) ([]byte, error) {
+				csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 				if failure == "wrong-key" {
 					other, err := rsa.GenerateKey(rand.Reader, 2048)
 					if err != nil {
-						return err
+						return nil, err
 					}
 					der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: m.hostname()}, DNSNames: []string{m.hostname()}}, other)
 					if err != nil {
-						return err
+						return nil, err
 					}
 					csr = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
 				}
@@ -184,7 +159,14 @@ func TestCertificateRejectsBadIssuanceAndRestoresConsumers(t *testing.T) {
 				if failure == "expired" {
 					expires = time.Now().Add(-time.Minute)
 				}
-				return os.WriteFile(values["--fullchain-path"], signedCSR(t, csr, ca, key, caPEM, domain, expires), 0600)
+				return signedCSR(t, csr, ca, key, caPEM, domain, expires), nil
+			}
+			m.run = func(_ context.Context, path string, args ...string) error {
+				if path == "/usr/bin/systemctl" && failure == "reload" && !reloadFailed {
+					reloadFailed = true
+					return errors.New("reload failed")
+				}
+				return nil
 			}
 			raw, _ := json.Marshal(CertificateParams{Domain: m.hostname()})
 			if _, _, err := m.IssueCertificate(raw); err == nil {
@@ -209,12 +191,12 @@ func TestCertificateNetworkWaitDoesNotBlockConfiguration(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan struct{})
+	m.issueACMECert = func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+		close(started)
+		<-release
+		return nil, errors.New("test network failure")
+	}
 	m.run = func(_ context.Context, path string, args ...string) error {
-		if path == "/usr/bin/certbot" {
-			close(started)
-			<-release
-			return errors.New("test network failure")
-		}
 		return testCommand(m, path, args...)
 	}
 	go func() {
@@ -280,10 +262,10 @@ func TestCertificateRenewKeepsDomainFallbackWithoutStickyError(t *testing.T) {
 	}
 	m.recordCertificateError("certificate renewal failed")
 
+	m.issueACMECert = func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+		return nil, errors.New("dns/http-01 failed")
+	}
 	m.run = func(_ context.Context, path string, _ ...string) error {
-		if path == "/usr/bin/certbot" {
-			return errors.New("dns/http-01 failed")
-		}
 		return nil
 	}
 	if _, _, err := m.RenewCertificates(json.RawMessage(`{}`)); err != nil {
@@ -327,23 +309,11 @@ func TestCertificateRenewsImportedECDSAIdentityWithoutChangingKey(t *testing.T) 
 		t.Fatal(err)
 	}
 	requests := 0
-	m.run = func(_ context.Context, path string, args ...string) error {
-		if path != "/usr/bin/certbot" {
-			return nil
-		}
+	m.issueACMECert = func(_ context.Context, domain string, csrDER []byte) ([]byte, error) {
 		requests++
-		values := map[string]string{}
-		for i := 0; i+1 < len(args); i++ {
-			values[args[i]] = args[i+1]
-		}
-		request, readErr := os.ReadFile(values["--csr"])
-		if readErr != nil {
-			return readErr
-		}
-		block, _ := pem.Decode(request)
-		parsed, parseErr := x509.ParseCertificateRequest(block.Bytes)
+		parsed, parseErr := x509.ParseCertificateRequest(csrDER)
 		if parseErr != nil {
-			return parseErr
+			return nil, parseErr
 		}
 		if parsed.SignatureAlgorithm != x509.ECDSAWithSHA256 {
 			t.Fatalf("wrong CSR algorithm %v", parsed.SignatureAlgorithm)
@@ -352,8 +322,11 @@ func TestCertificateRenewsImportedECDSAIdentityWithoutChangingKey(t *testing.T) 
 		if !ok || !public.Equal(&key.PublicKey) {
 			t.Fatal("CSR changed legacy ECDSA identity")
 		}
-		issued := signedCSR(t, request, ca, caKey, caPEM, m.hostname(), time.Now().Add(90*24*time.Hour))
-		return os.WriteFile(values["--fullchain-path"], issued, 0600)
+		request := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+		return signedCSR(t, request, ca, caKey, caPEM, domain, time.Now().Add(90*24*time.Hour)), nil
+	}
+	m.run = func(_ context.Context, path string, args ...string) error {
+		return nil
 	}
 	if _, _, err = m.RenewCertificates(json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)

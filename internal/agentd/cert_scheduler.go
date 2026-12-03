@@ -106,11 +106,12 @@ func (s *CertScheduler) RunOnce(ctx context.Context) error {
 	return err
 }
 
-// reloadComposeCertificates notifies Postfix and Dovecot containers of
+// reloadComposeCertificates notifies Postfix, Dovecot, and Caddy containers of
 // updated TLS material in RenderedConfigDir without invoking systemd.
 func (m *ApplyManager) reloadComposeCertificates(domain string) error {
 	renderDir := filepath.Clean(strings.TrimSpace(m.cfg.RenderedConfigDir))
-	stamp := []byte(fmt.Sprintf("%s %s\n", domain, time.Now().UTC().Format(time.RFC3339Nano)))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	stamp := []byte(fmt.Sprintf("%s %s\n", domain, now))
 	for _, svc := range []string{"postfix", "dovecot"} {
 		dir := filepath.Join(renderDir, svc)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -119,6 +120,26 @@ func (m *ApplyManager) reloadComposeCertificates(domain string) error {
 		if _, err := writeFileAtomic(filepath.Join(dir, ".cert-reload-stamp"), stamp, 0o644, []string{renderDir}); err != nil {
 			return fmt.Errorf("write %s cert reload stamp: %w", svc, err)
 		}
+	}
+	caddyfile := filepath.Join(renderDir, "caddy", "Caddyfile")
+	raw, err := os.ReadFile(caddyfile) // #nosec G304 -- canonical rendered Caddyfile path under RenderedConfigDir.
+	if err == nil {
+		comment := fmt.Sprintf("# cert-reload: %s %s", domain, now)
+		trimmed := strings.TrimRight(string(raw), "\r\n")
+		lines := strings.Split(trimmed, "\n")
+		if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "# cert-reload: ") {
+			lines[len(lines)-1] = comment
+		} else if trimmed == "" {
+			lines = []string{comment}
+		} else {
+			lines = append(lines, comment)
+		}
+		updated := []byte(strings.Join(lines, "\n") + "\n")
+		if _, err := writeFileAtomic(caddyfile, updated, 0o644, []string{renderDir}); err != nil {
+			return fmt.Errorf("update caddy cert reload comment: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read Caddyfile for cert reload: %w", err)
 	}
 	return nil
 }
