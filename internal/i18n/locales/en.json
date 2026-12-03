@@ -3140,6 +3140,7 @@
   "webmail_next.mark_unread": "Mark as unread",
   "webmail_next.delete": "Delete",
   "webmail_next.back_to_list": "Back to list",
+  "webmail_next.close_reading_pane": "Close message",
   "webmail_next.star": "Star",
   "webmail_next.ai_cue_long_mail": "This is a long message.",
   "webmail_next.ai_cue_foreign_mail": "Would a summary help you read this message?",

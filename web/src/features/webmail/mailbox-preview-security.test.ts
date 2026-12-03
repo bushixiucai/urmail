@@ -22,7 +22,7 @@ it("allows only authorized raster objects without enabling sender data URLs", ()
   expect(doc.querySelectorAll("img")).toHaveLength(1);
   expect(doc.querySelector("img")!.src).toBe("data:image/png;base64,YQ==");
   expect(doc.querySelector("meta")!.content).toContain("img-src data:");
-  expect(doc.querySelector("style")).toBeNull();
+  expect(doc.querySelector("style:not([data-urmail-base])")).toBeNull();
 });
 it("rejects duplicate PNG headers and animation chunks", () => {
   const original = Uint8Array.from(
@@ -82,8 +82,13 @@ it("removes CSS and alternate-image decoding paths even with a trusted CID image
     "text/html",
   );
   expect(
-    doc.querySelectorAll("style,source,svg,[srcset],[background]"),
+    doc.querySelectorAll(
+      "style:not([data-urmail-base]),source,svg,[srcset],[background]",
+    ),
   ).toHaveLength(0);
+  expect(
+    doc.querySelector('style[data-urmail-base="1"]')?.textContent,
+  ).not.toContain("url(");
   const paragraph = doc.querySelector("p")!;
   expect(paragraph.style.color).toBe("red");
   expect(paragraph.style.fontSize).toBe("14px");

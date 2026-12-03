@@ -36,6 +36,29 @@ interface DraftPayload {
  */
 const STORAGE_KEY = "urmail.webmail.active_draft";
 
+export function clearStoredDraftForUids(
+  mailbox: string | null | undefined,
+  uids: number[],
+  validity?: number,
+): void {
+  if (typeof window === "undefined" || !mailbox || uids.length === 0) return;
+  const key = `${STORAGE_KEY}:${mailbox.toLowerCase()}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<DraftPayload>;
+    if (
+      parsed.uid != null &&
+      uids.includes(parsed.uid) &&
+      (!validity || !parsed.uid_validity || parsed.uid_validity === validity)
+    ) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore unavailable storage
+  }
+}
+
 function hasDraftContent(draft: DraftPayload | Partial<DraftPayload>): boolean {
   return Boolean(
     (draft.subject ?? "").trim() ||
@@ -81,6 +104,7 @@ export function useDebouncedDraft(
   initialDraft?: Partial<DraftPayload>,
   defaultFrom?: string,
   trashSavedDraft?: (uid: number, validity: number) => Promise<boolean>,
+  onDraftSaved?: () => void,
 ) {
   const mailbox = (
     getExpiredMailboxSession()?.address || getMailboxAddress()
@@ -183,6 +207,7 @@ export function useDebouncedDraft(
               hourCycle: "h23",
             }).format(new Date()),
           );
+          onDraftSaved?.();
           return true;
         }
         // The server answered without confirming the save: the draft exists
@@ -201,7 +226,7 @@ export function useDebouncedDraft(
         setIsSaving(false);
       }
     },
-    [defaultFrom, storageKey],
+    [defaultFrom, onDraftSaved, storageKey],
   );
 
   const saveLatest = useCallback(async (): Promise<boolean> => {

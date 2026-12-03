@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -29,6 +29,31 @@ export function MailboxSecurityDetails({
   const { t } = useTranslation();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setExpanded(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [expanded]);
   const record =
     authentication?.source === "urmail-receive-dkim"
       ? authentication
@@ -65,7 +90,7 @@ export function MailboxSecurityDetails({
       : undefined;
 
   return (
-    <div className="min-w-0 text-xs">
+    <div ref={containerRef} className="relative inline-block min-w-0 text-xs">
       <button
         type="button"
         data-testid="security-badge-button"
@@ -89,7 +114,7 @@ export function MailboxSecurityDetails({
         <div
           id={id}
           data-testid="security-details-popover"
-          className="mt-1 space-y-1 rounded border p-2 text-muted-foreground break-words"
+          className="absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-lg border border-[var(--vellum-border,var(--border))] bg-[var(--vellum-surface,var(--background))] p-2.5 text-muted-foreground shadow-lg break-words"
         >
           {record && (
             <div>

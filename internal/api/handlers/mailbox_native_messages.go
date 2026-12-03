@@ -262,9 +262,6 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		return
 	}
 	loadImages := isTruthyParam(c.Query("load_images"))
-	uaClass := webmail.ParseUAClass(c.GetHeader("X-UA-Class"))
-	vpWidth := webmail.ParseViewportWidth(c.GetHeader("X-Viewport-Width"))
-	vpBucket := webmail.ViewportBucket(vpWidth)
 	colorScheme := webmail.ParseColorScheme(c.GetHeader("X-Color-Scheme"))
 	textScale := webmail.ParseTextScale(c.GetHeader("X-Text-Scale"))
 	var expectedValidity uint32
@@ -292,8 +289,8 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 				UID:            uint32(uid),
 				UIDValidity:    expectedValidity,
 				LoadImages:     loadImages && len(h.RenderKey) > 0,
-				UAClass:        uaClass,
-				ViewportBucket: vpBucket,
+				UAClass:        webmail.UAClassDesktop,
+				ViewportBucket: "responsive",
 				ColorScheme:    string(colorScheme),
 				TextScale:      string(textScale),
 			}
@@ -389,9 +386,9 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		// evaluated server-side against the reading bucket and the
 		// requested color scheme, so the rendercache key's buckets fully
 		// determine the output.
-		inlined := webmail.InlineCSS(msg.HTML, uaClass, colorScheme)
+		inlined := webmail.InlineCSS(msg.HTML, webmail.UAClassDesktop, colorScheme)
 		safe, notes := webmail.SanitizeHTMLOpts(inlined, sanitizeOpts)
-		vp := webmail.Viewport{UAClass: uaClass, Width: vpWidth, ColorScheme: colorScheme, TextScale: textScale}
+		vp := webmail.Viewport{UAClass: webmail.UAClassDesktop, Width: 0, ColorScheme: colorScheme, TextScale: textScale}
 		adapted := webmail.AdaptHTMLForViewport(safe, vp)
 		msg.HTML = webmail.WrapHTMLDocument(adapted)
 		msg.Notes = notes
@@ -409,8 +406,8 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 			UID:            uint32(uid),
 			UIDValidity:    msg.UIDValidity,
 			LoadImages:     loadImages && len(h.RenderKey) > 0,
-			UAClass:        uaClass,
-			ViewportBucket: vpBucket,
+			UAClass:        webmail.UAClassDesktop,
+			ViewportBucket: "responsive",
 			ColorScheme:    string(colorScheme),
 			TextScale:      string(textScale),
 		}, payload, cacheEpoch)

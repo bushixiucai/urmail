@@ -84,6 +84,7 @@ import {
 import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
 import { useWebmailPreferences } from "./use-webmail-preferences";
 import { useIsMobileViewport } from "./hooks/use-is-mobile-viewport";
+import { clearStoredDraftForUids } from "./hooks/use-debounced-draft";
 import {
   listFolders,
   listMessages,
@@ -619,6 +620,12 @@ export function WebmailNextWorkbench({
   const { data: folderData, refetch: refetchFolders } = useQuery({
     queryKey: ["webmail", "folders"],
     queryFn: () => listFolders({ withCounts: true }),
+    retry: (count, error) => {
+      if (error instanceof ApiRequestError && error.status === 401) {
+        return false;
+      }
+      return count < 1;
+    },
     staleTime: 10_000,
     refetchInterval: 30_000,
   });
@@ -814,6 +821,9 @@ export function WebmailNextWorkbench({
   } = useInfiniteQuery({
     queryKey: messageListKey,
     retry: (count, error) => {
+      if (error instanceof ApiRequestError && error.status === 401) {
+        return false;
+      }
       if (folderAccessLost(error)) return false;
       const delay = conversationCatchupDelay(error);
       if (delay != null) return delay <= 30_000 && count < 3;
@@ -1424,16 +1434,56 @@ export function WebmailNextWorkbench({
         typeof queryKey[3] === "number" &&
         removed.has(queryKey[3]),
     });
-    if (sameMailbox(source, draftsEnc) && validity) {
-      setMinimizedDrafts((previous) =>
-        previous.filter(
-          (draft) =>
-            draft.uidValidity !== validity ||
-            !draft.uid ||
-            !uids.includes(draft.uid),
-        ),
-      );
+    if (sameMailbox(source, draftsEnc)) {
+      clearStoredDraftForUids(getMailboxAddress(), uids, validity);
+      if (
+        isComposeOpen &&
+        composeUid != null &&
+        removed.has(composeUid) &&
+        (!validity || !composeUidValidity || composeUidValidity === validity)
+      ) {
+        setIsComposeOpen(false);
+        setComposeUid(undefined);
+        setComposeUidValidity(undefined);
+      }
+      if (validity) {
+        setMinimizedDrafts((previous) =>
+          previous.filter(
+            (draft) =>
+              draft.uidValidity !== validity ||
+              !draft.uid ||
+              !uids.includes(draft.uid),
+          ),
+        );
+      }
     }
+    queryClient.setQueriesData<InfiniteData<MailboxListResponse>>(
+      { queryKey: ["webmail", "messages"] },
+      (data) => {
+        if (!data?.pages?.length) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          if (page.conversation_mode === "indexed") return page;
+          if (validity && page.uid_validity && page.uid_validity !== validity) {
+            return page;
+          }
+          const filtered = page.messages.filter((item) => {
+            const itemFolder = item.folder_enc ?? activeFolder;
+            if (!sameMailbox(itemFolder, source)) return true;
+            return !removed.has(item.uid);
+          });
+          if (filtered.length === page.messages.length) return page;
+          changed = true;
+          const delta = page.messages.length - filtered.length;
+          return {
+            ...page,
+            messages: filtered,
+            total: Math.max(0, page.total - delta),
+          };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
     const view = currentView.current;
     const read = view.opened;
     if (
@@ -1593,13 +1643,35 @@ export function WebmailNextWorkbench({
     }
   };
 
-  const refreshReadState = (folder: string, uids: number[]) => {
+  const refreshReadState = (folder: string, uids: number[], seen?: boolean) => {
     void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
     void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
-    for (const uid of uids) {
-      void queryClient.invalidateQueries({
-        queryKey: ["webmail", "detail", folder, uid],
-      });
+    if (seen !== undefined) {
+      const uidSet = new Set(uids);
+      queryClient.setQueriesData<MessageDetailResult | null>(
+        { queryKey: ["webmail", "detail", folder] },
+        (current) => {
+          if (!current?.message || !uidSet.has(current.message.uid)) {
+            return current;
+          }
+          const existingFlags = current.message.flags ?? [];
+          const hasSeen = existingFlags.includes("\\Seen");
+          if (hasSeen === seen) return current;
+          const nextFlags = seen
+            ? [...existingFlags, "\\Seen"]
+            : existingFlags.filter((f) => f !== "\\Seen");
+          return {
+            ...current,
+            message: { ...current.message, flags: nextFlags },
+          };
+        },
+      );
+    } else {
+      for (const uid of uids) {
+        void queryClient.invalidateQueries({
+          queryKey: ["webmail", "detail", folder, uid],
+        });
+      }
     }
     void threadApi.refetch();
   };
@@ -1618,7 +1690,7 @@ export function WebmailNextWorkbench({
       uid_validity: listValidity,
     });
     if (add.includes("\\Seen") || remove.includes("\\Seen")) {
-      refreshReadState(activeFolder, uids);
+      refreshReadState(activeFolder, uids, add.includes("\\Seen"));
     } else {
       refetchMessages();
       if (
@@ -2202,7 +2274,7 @@ export function WebmailNextWorkbench({
         snooze_until: untilIso,
       });
       if (selectedUid === uid) clearReading();
-      refetchMessages();
+      invalidateMailAfterMutation();
       void snoozesQuery.refetch();
       showMoved(t("webmail_next.folder_snoozed", "Snoozed"));
     } catch {
@@ -2520,6 +2592,7 @@ export function WebmailNextWorkbench({
         if (isHelpOpen) setIsHelpOpen(false);
         else if (isSettingsOpen) setIsSettingsOpen(false);
         else if (isContactsOpen) setIsContactsOpen(false);
+        else if (selectedUid !== null) clearReading();
       }
     },
     // Handlers close over the latest list snapshot. Recreating the callback
@@ -3086,7 +3159,7 @@ export function WebmailNextWorkbench({
                           onClick={() => {
                             void cancelMailboxSnooze(item.id).then(() => {
                               void snoozesQuery.refetch();
-                              refetchMessages();
+                              invalidateMailAfterMutation();
                             });
                           }}
                           className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] shrink-0"
@@ -3334,7 +3407,7 @@ export function WebmailNextWorkbench({
                     } catch {
                       setMoveNotice(t("error.INTERNAL"));
                     } finally {
-                      refreshReadState(readingFolder, [msg.uid]);
+                      refreshReadState(readingFolder, [msg.uid], true);
                     }
                   }}
                   isLoading={selectedUid !== null && isDetailLoading}

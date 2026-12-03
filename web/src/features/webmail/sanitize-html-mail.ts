@@ -343,9 +343,19 @@ function sanitizeElement(
   }
 }
 
+const CONTROLLED_BASE_CSS =
+  'html,body{margin:0;padding:0;max-width:100%;overflow-wrap:break-word;word-wrap:break-word;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;line-height:1.6}' +
+  "*,*::before,*::after{box-sizing:border-box}" +
+  ".urmail-vp{max-width:100%;overflow-x:auto}" +
+  "img{max-width:100%!important;height:auto!important}" +
+  "table{max-width:100%!important;height:auto!important}" +
+  "td,th{max-width:100%!important}" +
+  "pre,code{max-width:100%;overflow-x:auto}";
+
 /**
  * Sanitize HTML email for safe display in a sandboxed iframe via srcDoc.
- * Preserve safe inline typography; discard stylesheets and image-bearing CSS.
+ * Preserve safe inline typography; discard untrusted stylesheets and
+ * image-bearing CSS, then append our controlled responsive/aspect-ratio sheet.
  */
 export function sanitizeHtmlMail(
   html: string,
@@ -404,5 +414,9 @@ export function sanitizeHtmlMail(
       "; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; script-src 'none'";
     doc.head.prepend(policy);
   }
+  const baseStyle = doc.createElement("style");
+  baseStyle.setAttribute("data-urmail-base", "1");
+  baseStyle.textContent = CONTROLLED_BASE_CSS;
+  doc.head.append(baseStyle);
   return "<!doctype html>" + (doc.documentElement?.outerHTML ?? "");
 }
