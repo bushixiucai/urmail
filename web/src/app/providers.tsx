@@ -42,6 +42,8 @@ async function loadCatalogue(locale: string): Promise<Record<string, string>> {
   try {
     const response = await request<Record<string, string>>(
       `/api/v1/i18n/${encodeURIComponent(locale)}`,
+      // A new UI bundle must validate even a fresh catalogue from an older release.
+      { cache: "no-cache" },
     );
     return adaptCatalogue(response);
   } catch {
