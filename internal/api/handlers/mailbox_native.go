@@ -61,6 +61,8 @@ type MailboxNativeHandler struct {
 	SelfSettings MailboxSelfSettingsStore
 	// Sieve activates persisted mailbox rule scripts; nil keeps rules read-only.
 	Sieve SieveActivator
+	// StorageRoot locates legacy ManageSieve scripts for read-only preview & takeover.
+	StorageRoot string
 	// Rules reads and writes the mailbox's own managed Sieve script.
 	Rules MailboxRulesStore
 	// EAS serves the ActiveSync transport; nil keeps the not-implemented stub.
@@ -371,6 +373,27 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 	}
 	if folders == nil {
 		folders = []webmail.Folder{}
+	}
+	if c.Query("with_counts") == "1" {
+		if statusReader, ok := client.(webmail.FolderStatusReader); ok {
+			for i := range folders {
+				skip := false
+				for _, fl := range folders[i].Flags {
+					if strings.EqualFold(fl, `\Noselect`) {
+						skip = true
+						break
+					}
+				}
+				if skip {
+					continue
+				}
+				if msgs, unseen, countErr := statusReader.FolderCounts(c.Request.Context(), folders[i].Name); countErr == nil {
+					m, u := msgs, unseen
+					folders[i].Messages = &m
+					folders[i].Unseen = &u
+				}
+			}
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"folders": folders})
 }

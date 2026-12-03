@@ -29,6 +29,13 @@ type Folder struct {
 	NameEnc   string   `json:"name_enc,omitempty"`
 	Delimiter string   `json:"delimiter"`
 	Flags     []string `json:"flags"`
+	Messages  *uint32  `json:"messages,omitempty"`
+	Unseen    *uint32  `json:"unseen,omitempty"`
+}
+
+// FolderStatusReader optionally queries MESSAGES and UNSEEN counts for a folder.
+type FolderStatusReader interface {
+	FolderCounts(ctx context.Context, folder string) (messages, unseen uint32, err error)
 }
 
 // MoveResult identifies destination messages only when COPYUID is trustworthy.

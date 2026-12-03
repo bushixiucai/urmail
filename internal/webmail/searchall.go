@@ -39,10 +39,16 @@ type FolderLister interface {
 // Per-folder errors are skipped (best effort) so one broken mailbox does not
 // hide the rest; the merged list is trimmed to MaxSearchTotal.
 func SearchAll(ctx context.Context, client FolderLister, q string, folders []string, perFolder int) ([]MessageSummary, error) {
+	return SearchAllWithOptions(ctx, client, q, folders, perFolder, false)
+}
+
+// SearchAllWithOptions fans a query out across folders, optionally including
+// selectable user subfolders (skipping Trash and Junk/Spam) when folders is empty.
+func SearchAllWithOptions(ctx context.Context, client FolderLister, q string, folders []string, perFolder int, includeSubfolders bool) ([]MessageSummary, error) {
 	if perFolder <= 0 || perFolder > MaxSearchPerFolder {
 		perFolder = MaxSearchPerFolder
 	}
-	names, err := resolveSearchFolders(ctx, client, folders)
+	names, err := resolveSearchFoldersWithOptions(ctx, client, folders, includeSubfolders)
 	if err != nil {
 		return nil, err
 	}
@@ -74,24 +80,27 @@ func SearchAll(ctx context.Context, client FolderLister, q string, folders []str
 	return merged, nil
 }
 
-// resolveSearchFolders maps the requested scope to concrete mailbox names.
-func resolveSearchFolders(ctx context.Context, client FolderLister, folders []string) ([]string, error) {
+// resolveSearchFoldersWithOptions maps the requested scope to concrete mailbox names.
+func resolveSearchFoldersWithOptions(ctx context.Context, client FolderLister, folders []string, includeSubfolders bool) ([]string, error) {
 	if len(folders) == 0 {
 		list, err := client.ListFolders(ctx)
 		if err != nil {
 			return nil, err
 		}
-		var top []string
+		var out []string
 		for _, f := range list {
 			if hasFlagFolded(f.Flags, "\\Noselect") {
 				continue
 			}
-			if f.Delimiter != "" && strings.Contains(f.Name, f.Delimiter) {
+			if !includeSubfolders && f.Delimiter != "" && strings.Contains(f.Name, f.Delimiter) {
 				continue // only top-level
 			}
-			top = append(top, f.Name)
+			if includeSubfolders && (hasFlagFolded(f.Flags, "\\Trash") || hasFlagFolded(f.Flags, "\\Junk") || strings.EqualFold(f.Name, "Trash") || strings.EqualFold(f.Name, "Spam") || strings.EqualFold(f.Name, "Junk")) {
+				continue
+			}
+			out = append(out, f.Name)
 		}
-		folders = top
+		folders = out
 	}
 	if len(folders) > MaxSearchFolders {
 		folders = folders[:MaxSearchFolders]

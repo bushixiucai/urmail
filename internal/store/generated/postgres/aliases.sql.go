@@ -245,3 +245,33 @@ func (q *Queries) UpdateAlias(ctx context.Context, arg UpdateAliasParams) (Mailb
 	)
 	return i, err
 }
+
+const updateAliasSenderLogins = `-- name: UpdateAliasSenderLogins :one
+UPDATE mailbox_aliases
+SET sender_logins = $3
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins
+`
+
+type UpdateAliasSenderLoginsParams struct {
+	TenantID     int64    `json:"tenant_id"`
+	ID           int64    `json:"id"`
+	SenderLogins []string `json:"sender_logins"`
+}
+
+func (q *Queries) UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (MailboxAliases, error) {
+	row := q.db.QueryRow(ctx, updateAliasSenderLogins, arg.TenantID, arg.ID, arg.SenderLogins)
+	var i MailboxAliases
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.DomainID,
+		&i.LocalPart,
+		&i.Target,
+		&i.Kind,
+		&i.Active,
+		&i.CreatedAt,
+		&i.SenderLogins,
+	)
+	return i, err
+}

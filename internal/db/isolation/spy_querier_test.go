@@ -3436,3 +3436,13 @@ func (s *spyQuerier) VerifyDomainChallenge(ctx context.Context, arg store.Verify
 	var zero store.VerifyDomainChallengeRow
 	return zero, s.record("VerifyDomainChallenge")
 }
+
+func (s *spyQuerier) PlatformTakeoverLegacySieve(ctx context.Context, arg store.PlatformTakeoverLegacySieveParams) (int64, error) {
+	var zero int64
+	return zero, s.record("PlatformTakeoverLegacySieve")
+}
+
+func (s *spyQuerier) UpdateAliasSenderLogins(ctx context.Context, arg store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error) {
+	var zero store.MailboxAliases
+	return zero, s.record("UpdateAliasSenderLogins")
+}

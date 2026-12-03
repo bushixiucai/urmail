@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -11,10 +15,61 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
+
+type mailboxLegacyTakeoverStore interface {
+	TakeoverLegacySieve(ctx context.Context, tenantID, mailboxID int64, script string) (bool, error)
+}
+
+// TakeoverLegacySieve transitions a legacy_v80 mailbox to managed mode and
+// persists the compiled structured script.
+func (s StoreMailboxRules) TakeoverLegacySieve(ctx context.Context, tenantID, mailboxID int64, script string) (bool, error) {
+	if s.Pool == nil {
+		return false, pgx.ErrNoRows
+	}
+	n, err := db.Queries(s.Pool).PlatformTakeoverLegacySieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformTakeoverLegacySieveParams{
+		TenantID:    tenantID,
+		ID:          mailboxID,
+		SieveScript: pgtype.Text{String: script, Valid: true},
+	})
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}
+
+func readLegacySieveFile(storageRoot, address string) (string, bool) {
+	if storageRoot == "" {
+		return "", false
+	}
+	addr := strings.ToLower(strings.TrimSpace(address))
+	if !validation.IsValidEmail(addr) {
+		return "", false
+	}
+	local, domain, ok := strings.Cut(addr, "@")
+	if !ok || strings.ContainsAny(local, `/\`) || strings.ContainsAny(domain, `/\`) || strings.Contains(local, "..") || strings.Contains(domain, "..") {
+		return "", false
+	}
+	base := filepath.Clean(filepath.Join(storageRoot, "mail", "sieve"))
+	target := filepath.Clean(filepath.Join(base, domain, local+".sieve"))
+	if !strings.HasPrefix(target, base+string(filepath.Separator)) {
+		return "", false
+	}
+	f, err := os.Open(target)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, 65536+1))
+	if err != nil || len(raw) > 65536 {
+		return "", false
+	}
+	return string(raw), true
+}
 
 // MailboxRulesStore reads and writes only the authenticated mailbox's own
 // managed Sieve script, with the same compare-and-swap the bridge uses.
@@ -93,7 +148,15 @@ func (h *MailboxNativeHandler) GetRules(c *gin.Context) {
 		return
 	}
 	if mode == "legacy_v80" {
-		c.JSON(http.StatusOK, gin.H{"state": "legacy_managesieve", "rules": sieve.Rules{}, "version": sieve.Digest(script)})
+		resp := gin.H{"state": "legacy_managesieve", "rules": sieve.Rules{}, "version": sieve.Digest(script)}
+		if rawLegacy, found := readLegacySieveFile(h.StorageRoot, session.Address); found {
+			parsed := sieve.ParseLegacyRoundcube(rawLegacy)
+			resp["legacy_script"] = rawLegacy
+			resp["parsed_rules"] = parsed.Rules
+			resp["lossless"] = parsed.Lossless
+			resp["warnings"] = parsed.Warnings
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 	if mode != "managed" {
@@ -166,4 +229,80 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"saved": true, "state": "active", "version": sieve.Digest(compiled)})
+}
+
+type mailboxTakeoverRequest struct {
+	Rules     sieve.Rules `json:"rules"`
+	UseParsed bool        `json:"use_parsed"`
+	Confirmed bool        `json:"confirmed"`
+}
+
+// TakeoverRules transitions a legacy_v80 mailbox to managed Sieve mode,
+// keeping the historical disk script untouched as a backup while Dovecot
+// switches to the newly activated managed script.
+func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
+	if h.Sieve == nil {
+		authError(c, http.StatusServiceUnavailable, "SIEVE_DISABLED")
+		return
+	}
+	session, ok := h.rulesReady(c)
+	if !ok {
+		return
+	}
+	takeoverStore, ok := h.Rules.(mailboxLegacyTakeoverStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "SIEVE_DISABLED")
+		return
+	}
+	if c.Request.ContentLength > 65536 {
+		authError(c, http.StatusRequestEntityTooLarge, "SIEVE_RULES_TOO_LARGE")
+		return
+	}
+	var req mailboxTakeoverRequest
+	if err := c.ShouldBindJSON(&req); err != nil || !req.Confirmed {
+		authError(c, http.StatusBadRequest, "SIEVE_CONFIRMATION_REQUIRED")
+		return
+	}
+	_, mode, err := h.Rules.Sieve(c.Request.Context(), session.TenantID, session.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if mode != "legacy_v80" {
+		authError(c, http.StatusConflict, "SIEVE_ALREADY_MANAGED")
+		return
+	}
+	rules := req.Rules
+	if req.UseParsed {
+		rawLegacy, found := readLegacySieveFile(h.StorageRoot, session.Address)
+		if !found {
+			authError(c, http.StatusNotFound, "SIEVE_LEGACY_NOT_FOUND")
+			return
+		}
+		rules = sieve.ParseLegacyRoundcube(rawLegacy).Rules
+	}
+	compiled, err := sieve.Compile(rules)
+	if err != nil {
+		authError(c, http.StatusBadRequest, "SIEVE_RULES_INVALID")
+		return
+	}
+	changed, err := takeoverStore.TakeoverLegacySieve(c.Request.Context(), session.TenantID, session.MailboxID, compiled)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if !changed {
+		authError(c, http.StatusConflict, "SIEVE_ALREADY_MANAGED")
+		return
+	}
+	if err = h.Sieve.ActivateSieve(c.Request.Context(), session.TenantID, session.MailboxID, sieve.Digest(compiled)); err != nil {
+		authError(c, http.StatusBadGateway, "SIEVE_ACTIVATION_FAILED")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"saved":   true,
+		"state":   "active",
+		"version": sieve.Digest(compiled),
+		"rules":   rules,
+	})
 }

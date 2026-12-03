@@ -809,26 +809,6 @@ sql:
             go_type: "int32"
           - column: "mailbox_usage.messages_recv"
             go_type: "int32"
-          - column: "mailboxes.display_name"
-            go_type:
-              import: github.com/jackc/pgx/v5/pgtype
-              type: Text
-          - column: "mailboxes.send_enabled"
-            go_type: "bool"
-          - column: "mailboxes.sieve_script"
-            go_type:
-              import: github.com/jackc/pgx/v5/pgtype
-              type: Text
-          - column: "mailboxes.created_at"
-            go_type: "int64"
-          - column: "mailboxes.usage_measured_at"
-            go_type: "int64"
-          - column: "mailboxes.usage_error"
-            go_type:
-              import: github.com/jackc/pgx/v5/pgtype
-              type: Text
-          - column: "mailboxes.password_revoke_pending"
-            go_type: "bool"
           - column: "managed_dns_zones.records"
             go_type:
               type: "byte"

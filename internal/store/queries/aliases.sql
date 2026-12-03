@@ -45,3 +45,11 @@ RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at
 
 DELETE FROM mailbox_aliases
 WHERE tenant_id = ?1 AND id = ?2;
+
+-- name: UpdateAliasSenderLogins :one
+-- scope: tenant
+
+UPDATE mailbox_aliases
+SET sender_logins = ?3
+WHERE tenant_id = ?1 AND id = ?2
+RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins;

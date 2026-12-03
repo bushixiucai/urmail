@@ -348,6 +348,8 @@
   "PlatformListDKIMDomains": "platform",
   "ReserveDNSZoneVersion": "platform",
   "PlatformGetDNSCredential": "platform",
+  "PlatformTakeoverLegacySieve": "platform",
+  "UpdateAliasSenderLogins": "tenant",
   "PlatformDNSDomain": "platform",
   "PlatformClaimDNSPlan": "platform",
   "PlatformExpireDNSClaims": "platform",

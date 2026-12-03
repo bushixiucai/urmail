@@ -13,9 +13,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailauth"
 )
 
-// maxServerThreadFolderMessages is a conservative temporary count guard;
-// even smaller folders can contain expensive References headers.
-const maxServerThreadFolderMessages = 300
+// maxServerThreadFolderMessages bounds server-side UID THREAD execution.
+const maxServerThreadFolderMessages = 2000
 
 // ListMessages SELECTs the folder, computes the ordered UID sequence, then
 // FETCHes one cursor-anchored page.
@@ -42,7 +41,7 @@ const maxServerThreadFolderMessages = 300
 // (ThreadScope "bounded") when it does not.
 func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpts) (ListResult, error) {
 	opts = ClampListOpts(opts)
-	criteria, hasAttachment, err := buildSearchPlan(opts.Query)
+	criteria, hasAttachment, filenameFilter, err := buildSearchPlanWithMeta(opts.Query)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -60,8 +59,8 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	matched := 0
 	if opts.SortBy != "" {
 		if uids, sortErr := c.uidSort(ctx, criteria, imapSortKey(opts.SortBy, opts.SortDesc)); sortErr == nil {
-			if hasAttachment {
-				uids, err = c.filterAttachmentUIDs(ctx, uids)
+			if hasAttachment || filenameFilter != "" {
+				uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
 				if err != nil {
 					return ListResult{}, err
 				}
@@ -80,8 +79,8 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		if err != nil {
 			return ListResult{}, err
 		}
-		if hasAttachment {
-			uids, err = c.filterAttachmentUIDs(ctx, uids)
+		if hasAttachment || filenameFilter != "" {
+			uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
 			if err != nil {
 				return ListResult{}, err
 			}
@@ -712,4 +711,49 @@ func trailingLiteralSize(line string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// FolderCounts queries MESSAGES and UNSEEN counts for one selectable folder.
+func (c *imapConn) FolderCounts(ctx context.Context, folder string) (uint32, uint32, error) {
+	finish := c.guardIO(ctx)
+	defer finish()
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	tag := c.nextTag()
+	if _, err := io.WriteString(c.conn, tag+" STATUS "+quoteIMAP(encodeMailboxWire(folder))+" (MESSAGES UNSEEN)\r\n"); err != nil {
+		return 0, 0, err
+	}
+	var messages, unseen uint32
+	for {
+		line, err := c.readLogicalLine()
+		if err != nil {
+			return 0, 0, err
+		}
+		if strings.HasPrefix(line, "* STATUS ") {
+			if start := strings.LastIndexByte(line, '('); start >= 0 {
+				if end := strings.LastIndexByte(line, ')'); end > start {
+					fields := strings.Fields(line[start+1 : end])
+					for i := 0; i+1 < len(fields); i += 2 {
+						val, convErr := strconv.ParseUint(fields[i+1], 10, 32)
+						if convErr != nil {
+							continue
+						}
+						switch strings.ToUpper(fields[i]) {
+						case "MESSAGES":
+							messages = uint32(val)
+						case "UNSEEN":
+							unseen = uint32(val)
+						}
+					}
+				}
+			}
+		}
+		if strings.HasPrefix(line, tag+" OK") {
+			return messages, unseen, nil
+		}
+		if strings.HasPrefix(line, tag+" ") {
+			return 0, 0, fmt.Errorf("folder status: %w", io.ErrUnexpectedEOF)
+		}
+	}
 }

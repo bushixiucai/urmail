@@ -848,6 +848,26 @@ func (q *Queries) PlatformSumAIUsageBetween(ctx context.Context, arg PlatformSum
 	return i, err
 }
 
+const platformTakeoverLegacySieve = `-- name: PlatformTakeoverLegacySieve :execrows
+UPDATE mailboxes
+SET sieve_mode = 'managed', sieve_script = $1
+WHERE tenant_id = $2 AND id = $3 AND status = 'active' AND sieve_mode = 'legacy_v80'
+`
+
+type PlatformTakeoverLegacySieveParams struct {
+	SieveScript pgtype.Text `json:"sieve_script"`
+	TenantID    int64       `json:"tenant_id"`
+	ID          int64       `json:"id"`
+}
+
+func (q *Queries) PlatformTakeoverLegacySieve(ctx context.Context, arg PlatformTakeoverLegacySieveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformTakeoverLegacySieve, arg.SieveScript, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const tenantConsentAICloud = `-- name: TenantConsentAICloud :exec
 SELECT urmail_consent_tenant_ai($1::text,$2::text,$3::boolean)
 `

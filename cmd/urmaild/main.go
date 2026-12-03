@@ -32,6 +32,7 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/logging"
+	"github.com/bushixiucai/urmail/internal/mail/forwardrelay"
 	"github.com/bushixiucai/urmail/internal/mail/frombind"
 	"github.com/bushixiucai/urmail/internal/mail/frommilter"
 	"github.com/bushixiucai/urmail/internal/mail/policy"
@@ -378,6 +379,19 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		}()
 	}
 
+	if !cfg.DevMode && !cfg.Quarantined {
+		if relayLn, relaySrv, relayErr := forwardrelay.ListenAndServeFromEnv(ctx, cfg.MyHostname, nil); relayErr != nil {
+			logger.Warn("forward relay listen failed", zap.Error(relayErr))
+		} else if relayLn != nil && relaySrv != nil {
+			go func() {
+				logger.Info("forward relay listening", zap.String("addr", relayLn.Addr().String()))
+				if err := relaySrv.Serve(ctx, relayLn); err != nil && ctx.Err() == nil {
+					logger.Warn("forward relay stopped", zap.Error(err))
+				}
+			}()
+		}
+	}
+
 	// The Postfix submission/smtps services ask this socket whether an
 	// authenticated sender is still within their plan's daily send limit.
 	if cfg.PolicyEnabled && !cfg.Quarantined {
@@ -511,6 +525,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		WebmailVault:          webmailVault,
 		MetricsToken:          cfg.MetricsToken,
 		SieveActivator:        sieveActivator,
+		StorageRoot:           cfg.StorageRoot,
 		AICloudEndpoints:      cfg.AICloudEndpoints,
 		AILocalEndpoints:      cfg.AILocalEndpoints,
 		Quarantined:           cfg.Quarantined,
