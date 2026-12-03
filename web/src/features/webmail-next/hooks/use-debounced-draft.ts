@@ -1,11 +1,15 @@
 // web/src/features/webmail-next/hooks/use-debounced-draft.ts
 import { useState, useEffect, useRef, useCallback } from "react";
+import { ApiRequestError } from "@/lib/api/client";
 import {
+  deleteDraft,
+  getMailboxAddress,
   saveDraft,
   type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
 
 interface DraftPayload {
+  from?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -27,10 +31,9 @@ interface DraftPayload {
  * Local draft stash durability (REVIEW-UX-002): `localStorage` so the only
  * copy of an unsent draft survives both page refreshes and full browser
  * restarts — the server copy is not guaranteed while the drafts endpoint is
- * gated. The legacy sessionStorage key is migrated on first read.
+ * gated. The mailbox address scopes the stash when a browser is shared.
  */
 const STORAGE_KEY = "urmail.webmail.active_draft";
-const LEGACY_STORAGE_KEY = STORAGE_KEY; // pre-durability key lived in sessionStorage
 
 function hasDraftContent(draft: DraftPayload | Partial<DraftPayload>): boolean {
   return Boolean(
@@ -44,27 +47,22 @@ function hasDraftContent(draft: DraftPayload | Partial<DraftPayload>): boolean {
   );
 }
 
-function readStoredDraft(): DraftPayload | null {
+function readStoredDraft(key: string | null): DraftPayload | null {
+  if (!key) return null;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) return JSON.parse(stored) as DraftPayload;
+    const stored = localStorage.getItem(key);
+    return stored ? (JSON.parse(stored) as DraftPayload) : null;
   } catch {
-    // ignore malformed or unavailable storage
+    return null;
   }
-  try {
-    const legacy = sessionStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy) return JSON.parse(legacy) as DraftPayload;
-  } catch {
-    // ignore
-  }
-  return null;
 }
 
-function writeStoredDraft(draft: DraftPayload): void {
+function writeStoredDraft(key: string | null, draft: DraftPayload): void {
+  if (!key) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
+    localStorage.setItem(key, JSON.stringify(draft));
   } catch {
-    // ignore
+    // ignore unavailable storage
   }
 }
 
@@ -78,11 +76,17 @@ const EMPTY_DRAFT: DraftPayload = {
   attachments: [],
 };
 
-export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
+export function useDebouncedDraft(
+  initialDraft?: Partial<DraftPayload>,
+  defaultFrom?: string,
+) {
+  const mailbox = getMailboxAddress()?.toLowerCase();
+  const storageKey = mailbox ? `${STORAGE_KEY}:${mailbox}` : null;
   const restoredFromStashRef = useRef(false);
   const [draft, setDraftState] = useState<DraftPayload>(() => {
     if (initialDraft) {
       return {
+        from: initialDraft.from,
         to: initialDraft.to || [],
         cc: initialDraft.cc || [],
         bcc: initialDraft.bcc || [],
@@ -96,7 +100,7 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
       };
     }
     if (typeof window !== "undefined") {
-      const stored = readStoredDraft();
+      const stored = readStoredDraft(storageKey);
       if (stored && hasDraftContent(stored)) {
         restoredFromStashRef.current = true;
         return {
@@ -116,6 +120,8 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
   const [isSaving, setIsSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [lastSaveFailed, setLastSaveFailed] = useState(false);
+  const [saveErrorCode, setSaveErrorCode] = useState<string | null>(null);
+  const inFlight = useRef<Promise<boolean> | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const saveToServer = useCallback(
@@ -128,12 +134,14 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
       // deliberately no silent automatic retry loop — explicit retry and the
       // post-restore attempt are the recovery paths.
       setLastSaveFailed(false);
+      setSaveErrorCode(null);
       try {
         // 1. Local durable backup (localStorage, survives refresh+restart)
-        writeStoredDraft(currentDraft);
+        writeStoredDraft(storageKey, currentDraft);
 
         // 2. Server IMAP APPEND
         const res = await saveDraft({
+          from: currentDraft.from || defaultFrom || undefined,
           to: currentDraft.to,
           cc: currentDraft.cc,
           bcc: currentDraft.bcc,
@@ -147,11 +155,15 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
         });
 
         if (res.saved) {
-          setDraftState((prev) => ({
-            ...prev,
+          const saved = {
+            ...draftRef.current,
+            from: draftRef.current.from || defaultFrom || undefined,
             uid: res.uid,
             uid_validity: res.uid_validity,
-          }));
+          };
+          draftRef.current = saved;
+          setDraftState(saved);
+          writeStoredDraft(storageKey, saved);
           // REVIEW-UIUX-014 (QA pr164 single point): same-source h23 clock
           // as the list/reading panes — never the locale-default 12h form.
           setLastSavedAt(
@@ -169,7 +181,10 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
         // locally only, and the UI must not present it as saved.
         setLastSaveFailed(true);
         return false;
-      } catch {
+      } catch (error) {
+        if (error instanceof ApiRequestError) {
+          setSaveErrorCode(error.code);
+        }
         // Surface the failure instead of failing silently; the local
         // durable backup keeps the current input and attachments intact.
         setLastSaveFailed(true);
@@ -178,58 +193,85 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
         setIsSaving(false);
       }
     },
-    [],
+    [defaultFrom, storageKey],
   );
+
+  const saveLatest = useCallback(async (): Promise<boolean> => {
+    if (inFlight.current) await inFlight.current;
+    if (inFlight.current) return inFlight.current;
+    const attempt = saveToServer(draftRef.current);
+    inFlight.current = attempt;
+    try {
+      return await attempt;
+    } finally {
+      if (inFlight.current === attempt) inFlight.current = null;
+    }
+  }, [saveToServer]);
+
+  const cancelDebounce = useCallback(() => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = null;
+  }, []);
 
   const updateDraft = useCallback(
     (updates: Partial<DraftPayload>) => {
-      setDraftState((prev) => {
-        const next = { ...prev, ...updates };
-
-        // Save immediately to durable local storage to survive refreshes
-        writeStoredDraft(next);
-
-        // Debounce server call by 2 seconds
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-        }
-        debounceTimerRef.current = setTimeout(() => {
-          void saveToServer(next);
-        }, 2000);
-
-        return next;
-      });
+      const next = { ...draftRef.current, ...updates };
+      draftRef.current = next;
+      setDraftState(next);
+      writeStoredDraft(storageKey, next);
+      cancelDebounce();
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        void saveLatest();
+      }, 2000);
     },
-    [saveToServer],
+    [cancelDebounce, saveLatest, storageKey],
   );
 
-  /** Manual retry entry: drop any pending debounce and save what is on screen. */
   const retrySave = useCallback((): Promise<boolean> => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+    cancelDebounce();
+    return saveLatest();
+  }, [cancelDebounce, saveLatest]);
+
+  const flushPending = useCallback(() => {
+    if (debounceTimerRef.current) return retrySave();
+    if (inFlight.current) return inFlight.current;
+    if (!draftRef.current.uid && hasDraftContent(draftRef.current)) {
+      return retrySave();
     }
-    return saveToServer(draftRef.current);
-  }, [saveToServer]);
+    return null;
+  }, [retrySave]);
 
   const clearDraft = useCallback(() => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
+    cancelDebounce();
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      if (storageKey) localStorage.removeItem(storageKey);
     } catch {
-      // ignore
+      // ignore unavailable storage
     }
-    try {
-      sessionStorage.removeItem(LEGACY_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    setDraftState({ ...EMPTY_DRAFT });
+    draftRef.current = EMPTY_DRAFT;
+    setDraftState(EMPTY_DRAFT);
     setLastSavedAt(null);
     setLastSaveFailed(false);
-  }, []);
+    setSaveErrorCode(null);
+  }, [cancelDebounce, storageKey]);
+
+  const discardDraft = useCallback(async (): Promise<boolean> => {
+    cancelDebounce();
+    if (inFlight.current) await inFlight.current;
+    const { uid, uid_validity: validity } = draftRef.current;
+    if (uid && validity) {
+      try {
+        await deleteDraft(uid, validity);
+      } catch (error) {
+        setSaveErrorCode(error instanceof ApiRequestError ? error.code : null);
+        setLastSaveFailed(true);
+        return false;
+      }
+    }
+    clearDraft();
+    return true;
+  }, [cancelDebounce, clearDraft]);
 
   useEffect(() => {
     return () => {
@@ -243,10 +285,13 @@ export function useDebouncedDraft(initialDraft?: Partial<DraftPayload>) {
     draft,
     updateDraft,
     clearDraft,
+    discardDraft,
     isSaving,
     lastSavedAt,
     lastSaveFailed,
+    saveErrorCode,
     retrySave,
+    flushPending,
     restoredFromStash,
   };
 }

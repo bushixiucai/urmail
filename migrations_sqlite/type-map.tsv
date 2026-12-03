@@ -1094,7 +1094,7 @@ users	mfa_recovery_codes	jsonb	TEXT	JSON text
 users	credential_version	bigint	INTEGER	-
 mailboxes	mfa_enabled	boolean	INTEGER	-
 mailboxes	mfa_secret	text	TEXT	-
-mailboxes	mfa_recovery_codes	jsonb	TEXT	json
+mailboxes	mfa_recovery_codes	jsonb	TEXT	JSON text
 mailboxes	credential_version	bigint	INTEGER	-
 mailbox_forwarding_targets	id	bigint	INTEGER	-
 mailbox_forwarding_targets	tenant_id	bigint	INTEGER	-
@@ -1118,3 +1118,21 @@ mailbox_app_passwords	last_used_at	timestamp with time zone	INTEGER	unix micro
 mailbox_app_passwords	expires_at	timestamp with time zone	INTEGER	unix micro
 mailbox_app_passwords	revoked_at	timestamp with time zone	INTEGER	unix micro
 mailbox_app_passwords	created_at	timestamp with time zone	INTEGER	unix micro
+snoozes	id	bigint	INTEGER	-
+snoozes	tenant_id	bigint	INTEGER	-
+snoozes	mailbox_id	bigint	INTEGER	-
+snoozes	folder	text	TEXT	-
+snoozes	uid	bigint	INTEGER	-
+snoozes	uid_validity	bigint	INTEGER	-
+snoozes	snooze_until	timestamp with time zone	INTEGER	unix micro
+snoozes	status	text	TEXT	-
+snoozes	created_at	timestamp with time zone	INTEGER	unix micro
+snoozes	updated_at	timestamp with time zone	INTEGER	unix micro
+labels	id	bigint	INTEGER	-
+labels	tenant_id	bigint	INTEGER	-
+labels	mailbox_id	bigint	INTEGER	-
+labels	name	text	TEXT	-
+labels	color_idx	integer	INTEGER	-
+labels	sort	integer	INTEGER	-
+labels	created_at	timestamp with time zone	INTEGER	unix micro
+labels	updated_at	timestamp with time zone	INTEGER	unix micro

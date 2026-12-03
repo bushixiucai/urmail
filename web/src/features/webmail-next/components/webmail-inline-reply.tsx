@@ -36,6 +36,7 @@ export interface InlineReplyDraftTransfer {
 }
 
 interface WebmailInlineReplyProps {
+  initialFrom?: string;
   initialTo: string[];
   initialCc?: string[];
   initialSubject: string;
@@ -50,6 +51,7 @@ interface WebmailInlineReplyProps {
 }
 
 export function WebmailInlineReply({
+  initialFrom = "",
   initialTo,
   initialCc = [],
   initialSubject,
@@ -72,7 +74,7 @@ export function WebmailInlineReply({
   const [html, setHtml] = useState(initialHtml);
   const [text, setText] = useState(initialText);
   const [isPlainText, setIsPlainText] = useState(false);
-  const [from, setFrom] = useState("");
+  const [from, setFrom] = useState(initialFrom);
   const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
   const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
   const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
@@ -100,9 +102,9 @@ export function WebmailInlineReply({
         "";
       const preferred =
         (setRes?.preferences?.default_from as string | undefined) || primary;
-      if (preferred) setFrom(preferred);
+      if (!initialFrom && preferred) setFrom(preferred);
     });
-  }, []);
+  }, [initialFrom]);
 
   useEffect(() => {
     if (pendingScheduleId == null || countdown <= 0) return;
