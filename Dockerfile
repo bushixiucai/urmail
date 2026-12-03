@@ -15,7 +15,8 @@
 FROM node:22-alpine AS web
 ARG https_proxy=""
 ARG http_proxy=""
-ENV https_proxy=$https_proxy http_proxy=$http_proxy
+ARG NODE_OPTIONS=""
+ENV https_proxy=$https_proxy http_proxy=$http_proxy NODE_OPTIONS=$NODE_OPTIONS
 WORKDIR /src
 COPY .git /src/.git
 COPY web/package.json web/package-lock.json /src/web/
@@ -31,7 +32,8 @@ RUN cd web && (npm run build || (npx tsc -b && npx vite build && echo "compose-s
 FROM golang:1.27-alpine AS build
 ARG VERSION=snapshot
 ARG GOPROXY=https://goproxy.cn,direct
-ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto
+ARG GOMAXPROCS=""
+ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto GOMAXPROCS=$GOMAXPROCS
 RUN apk add --no-cache git bash make
 WORKDIR /src
 COPY . /src

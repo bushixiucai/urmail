@@ -48,6 +48,8 @@ services:
         http_proxy: ${COMPOSE_BUILD_http_proxy:-}
         no_proxy: ${COMPOSE_BUILD_no_proxy:-}
         NO_PROXY: ${COMPOSE_BUILD_no_proxy:-}
+        NODE_OPTIONS: ${COMPOSE_BUILD_NODE_OPTIONS:-}
+        GOMAXPROCS: ${COMPOSE_BUILD_GOMAXPROCS:-}
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     restart: unless-stopped
     network_mode: host
