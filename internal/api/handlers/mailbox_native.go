@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec // Matches PostgreSQL md5(password_hash) password_version binding.
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -121,6 +125,20 @@ type MailboxNativeSessions interface {
 	Revoke(ctx context.Context, tokenHash string) error
 }
 
+// MailboxNativeSealedSessions persists a bound, encrypted IMAP credential
+// alongside remembered mailbox sessions so restarts preserve unlock state.
+type MailboxNativeSealedSessions interface {
+	CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (webmail.Session, error)
+}
+
+type sealedSessionCredential struct {
+	TokenHash       string `json:"th"`
+	TenantID        int64  `json:"tid"`
+	MailboxID       int64  `json:"mid"`
+	PasswordVersion string `json:"pv"`
+	Password        string `json:"pw"`
+}
+
 // StoreMailboxNative adapts sqlc platform queries for native webmail.
 type StoreMailboxNative struct {
 	Q *store.Queries
@@ -152,6 +170,11 @@ func mailboxSessionTTL(remember bool) pgtype.Interval {
 
 // Create inserts a mailbox_sessions row (same principal table as Roundcube bridge).
 func (s StoreMailboxNative) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (webmail.Session, error) {
+	return s.CreateWithSecret(ctx, tokenHash, address, expectedHash, remember, "")
+}
+
+// CreateWithSecret inserts a mailbox_sessions row with an optional sealed IMAP secret.
+func (s StoreMailboxNative) CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (webmail.Session, error) {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if s.Q == nil {
 		return webmail.Session{}, pgx.ErrNoRows
@@ -162,6 +185,7 @@ func (s StoreMailboxNative) Create(ctx context.Context, tokenHash, address, expe
 		ExpectedHash: expectedHash,
 		OriginHost:   webmail.OriginHost(ctx),
 		Address:      address,
+		ImapSecret:   imapSecret,
 	})
 	if err != nil {
 		return webmail.Session{}, err
@@ -172,6 +196,7 @@ func (s StoreMailboxNative) Create(ctx context.Context, tokenHash, address, expe
 		TenantID:        row.TenantID,
 		MailboxID:       row.MailboxID,
 		PasswordVersion: row.PasswordVersion,
+		IMAPSecret:      row.ImapSecret,
 		Address:         address,
 		ExpiresAt:       timestamptzTime(row.ExpiresAt),
 	}, nil
@@ -193,6 +218,7 @@ func (s StoreMailboxNative) Get(ctx context.Context, tokenHash string) (webmail.
 		TenantID:        row.TenantID,
 		MailboxID:       row.MailboxID,
 		PasswordVersion: row.PasswordVersion,
+		IMAPSecret:      row.ImapSecret,
 		Address:         row.Address,
 		ExpiresAt:       timestamptzTime(row.ExpiresAt),
 	}, nil
@@ -344,7 +370,29 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
 		return
 	}
-	session, err := h.Sessions.Create(c.Request.Context(), tokenHash, canonical, hash, req.Remember)
+	var imapSecret string
+	sealedStore, canSeal := h.Sessions.(MailboxNativeSealedSessions)
+	if req.Remember && h.Secrets != nil && canSeal {
+		pwSum := md5.Sum([]byte(hash)) //nolint:gosec // Matches PostgreSQL md5(password_hash) password_version binding.
+		env := sealedSessionCredential{
+			TokenHash:       tokenHash,
+			TenantID:        tenantID,
+			MailboxID:       mailboxID,
+			PasswordVersion: fmt.Sprintf("%x", pwSum),
+			Password:        password,
+		}
+		if rawEnv, marshalErr := json.Marshal(env); marshalErr == nil { //nolint:gosec // G117: env is immediately AEAD-sealed via SecretsBox before storage.
+			if sealed, encErr := h.Secrets.EncryptString(string(rawEnv)); encErr == nil {
+				imapSecret = sealed
+			}
+		}
+	}
+	var session webmail.Session
+	if canSeal {
+		session, err = sealedStore.CreateWithSecret(c.Request.Context(), tokenHash, canonical, hash, req.Remember, imapSecret)
+	} else {
+		session, err = h.Sessions.Create(c.Request.Context(), tokenHash, canonical, hash, req.Remember)
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
@@ -475,13 +523,31 @@ func (h *MailboxNativeHandler) vaultPassword(c *gin.Context) (string, bool) {
 	tokenHash, _ := c.Get(middleware.ContextMailboxTokenHash)
 	hash, _ := tokenHash.(string)
 	password, ok := h.Vault.Get(hash)
-	if !ok || password == "" {
-		// Process restarted or vault miss: bearer is still valid in PG but IMAP
-		// cannot be dialed without the secret — force re-login.
-		authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
-		return "", false
+	if ok && password != "" {
+		return password, true
 	}
-	return password, true
+	if session, hasSess := middleware.GetMailboxSession(c); hasSess && session.IMAPSecret != "" && h.Secrets != nil {
+		if plain, decErr := h.Secrets.DecryptString(session.IMAPSecret); decErr == nil {
+			var env sealedSessionCredential
+			if json.Unmarshal([]byte(plain), &env) == nil &&
+				env.Password != "" &&
+				subtle.ConstantTimeCompare([]byte(env.TokenHash), []byte(hash)) == 1 &&
+				env.TenantID == session.TenantID &&
+				env.MailboxID == session.MailboxID &&
+				subtle.ConstantTimeCompare([]byte(env.PasswordVersion), []byte(session.PasswordVersion)) == 1 {
+				if bounded, isBounded := h.Vault.(webmail.SessionVault); isBounded {
+					_ = bounded.PutSession(session, env.Password)
+				} else {
+					h.Vault.Put(hash, env.Password)
+				}
+				return env.Password, true
+			}
+		}
+	}
+	// Process restarted without a recoverable remembered secret, or non-remembered
+	// session missed the in-memory vault: force re-login.
+	authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
+	return "", false
 }
 
 func (h *MailboxNativeHandler) folderParam(c *gin.Context) (string, bool) {

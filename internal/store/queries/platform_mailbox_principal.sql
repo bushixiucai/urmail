@@ -16,7 +16,7 @@ RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at
 -- name: PlatformGetMailboxSession :one
 -- scope: platform
 
-SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host FROM mailbox_sessions s
+SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host,s.imap_secret FROM mailbox_sessions s
 JOIN mailboxes m ON m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
 JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
 WHERE s.token_hash=sqlc.arg(token_hash) AND s.revoked_at IS NULL AND s.expires_at>(CAST(strftime('%s','now') AS INTEGER)*1000000)
@@ -25,7 +25,7 @@ AND s.password_version=md5(m.password_hash) AND m.status='active' AND t.status='
 -- name: PlatformRevokeMailboxSession :exec
 -- scope: platform
 
-UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,(CAST(strftime('%s','now') AS INTEGER)*1000000)) WHERE token_hash=sqlc.arg(token_hash);
+UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,(CAST(strftime('%s','now') AS INTEGER)*1000000)), imap_secret='' WHERE token_hash=sqlc.arg(token_hash);
 
 -- name: PlatformCreateMailboxTicket :one
 -- scope: platform
@@ -104,9 +104,9 @@ SELECT token_hash,tenant_id,mailbox_id FROM mailbox_sessions WHERE token_hash=?1
 -- Both values are caller constants, never raw user input. SQLite stores the
 -- deadline in integer microseconds (B5b converts the pgtype.Interval caller to
 -- the same microseconds before binding).
-INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host)
-SELECT sqlc.arg(token_hash),m.tenant_id,m.id,md5(m.password_hash),(CAST(strftime('%s','now') AS INTEGER)*1000000)+sqlc.arg(ttl),sqlc.arg(origin_host)
+INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host,imap_secret)
+SELECT sqlc.arg(token_hash),m.tenant_id,m.id,md5(m.password_hash),(CAST(strftime('%s','now') AS INTEGER)*1000000)+sqlc.arg(ttl),sqlc.arg(origin_host),sqlc.arg(imap_secret)
 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
 WHERE m.address=sqlc.arg(address) AND m.password_hash=sqlc.arg(expected_hash)
 AND m.status='active' AND t.status='active' AND d.status='active'
-RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host;
+RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host,imap_secret;

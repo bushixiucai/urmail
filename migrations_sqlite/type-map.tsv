@@ -678,6 +678,7 @@ mailbox_sessions	expires_at	timestamp with time zone	INTEGER	unix micro
 mailbox_sessions	revoked_at	timestamp with time zone	INTEGER	unix micro
 mailbox_sessions	created_at	timestamp with time zone	INTEGER	unix micro
 mailbox_sessions	origin_host	text	TEXT	-
+mailbox_sessions	imap_secret	text	TEXT	-
 mailbox_settings	mailbox_id	bigint	INTEGER	-
 mailbox_settings	tenant_id	bigint	INTEGER	-
 mailbox_settings	version	integer	INTEGER	-

@@ -64,9 +64,19 @@ export function WebmailReauthModal({
         return;
       }
       setError(
-        err instanceof Error
-          ? err.message
-          : t("webmail_next.reauth_failed", "Failed to unlock mailbox session"),
+        err instanceof ApiRequestError
+          ? t(`error.${err.code}`, {
+              defaultValue: t(
+                "webmail_next.reauth_failed",
+                "Failed to unlock mailbox session",
+              ),
+            })
+          : err instanceof Error
+            ? err.message
+            : t(
+                "webmail_next.reauth_failed",
+                "Failed to unlock mailbox session",
+              ),
       );
     } finally {
       setBusy(false);
