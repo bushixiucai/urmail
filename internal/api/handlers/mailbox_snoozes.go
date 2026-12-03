@@ -222,7 +222,7 @@ func (h *MailboxNativeHandler) CancelMailboxSnooze(c *gin.Context) {
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
-		Status:    "canceled",
+		Status:    "cancelled", //nolint:misspell // matches snoozes.status CHECK constraint
 	})
 	if err := tx.Commit(ctx); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")

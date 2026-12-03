@@ -1,0 +1,382 @@
+package handlers
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mail/validation"
+	"github.com/bushixiucai/urmail/internal/sieve"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	"github.com/bushixiucai/urmail/internal/webmail"
+)
+
+const (
+	maxForwardingTargets = 10
+	forwardingCodeTTL    = 30 * time.Minute
+)
+
+type forwardingTargetView struct {
+	ID              int64      `json:"id"`
+	TargetEmail     string     `json:"target_email"`
+	Verified        bool       `json:"verified"`
+	VerifiedAt      *time.Time `json:"verified_at,omitempty"`
+	VerifyExpiresAt *time.Time `json:"verify_expires_at,omitempty"`
+	LastForwardedAt *time.Time `json:"last_forwarded_at,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+}
+
+func toForwardingTargetView(id int64, targetEmail string, verifiedAt, verifyExpiresAt, lastForwardedAt pgtype.Timestamptz, lastError string) forwardingTargetView {
+	v := forwardingTargetView{
+		ID:          id,
+		TargetEmail: targetEmail,
+		Verified:    verifiedAt.Valid,
+		LastError:   lastError,
+	}
+	if verifiedAt.Valid {
+		t := verifiedAt.Time.UTC()
+		v.VerifiedAt = &t
+	}
+	if verifyExpiresAt.Valid {
+		t := verifyExpiresAt.Time.UTC()
+		v.VerifyExpiresAt = &t
+	}
+	if lastForwardedAt.Valid {
+		t := lastForwardedAt.Time.UTC()
+		v.LastForwardedAt = &t
+	}
+	return v
+}
+
+func hashVerificationCode(code string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(code)))
+	return hex.EncodeToString(sum[:])
+}
+
+func generateSixDigitCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// ListForwardingTargets lists all configured forwarding destinations and their verification/delivery health.
+func (h *MailboxNativeHandler) ListForwardingTargets(c *gin.Context) {
+	if !h.requireEnabled(c) {
+		return
+	}
+	if h.Pool == nil {
+		c.JSON(http.StatusOK, gin.H{"targets": []forwardingTargetView{}})
+		return
+	}
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := storepg.New(tx).PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	out := make([]forwardingTargetView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toForwardingTargetView(r.ID, r.TargetEmail, r.VerifiedAt, r.VerifyExpiresAt, r.LastForwardedAt, r.LastError))
+	}
+	c.JSON(http.StatusOK, gin.H{"targets": out})
+}
+
+type createForwardingTargetReq struct {
+	TargetEmail string `json:"target_email"`
+}
+
+// CreateForwardingTarget registers a forwarding destination and sends a 6-digit verification code if external.
+func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
+	if !h.requireEnabled(c) {
+		return
+	}
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	var req createForwardingTargetReq
+	if c.ShouldBindJSON(&req) != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	target := strings.ToLower(strings.TrimSpace(req.TargetEmail))
+	if !validation.IsValidEmail(target) || target == strings.ToLower(session.Address) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := storepg.New(tx)
+	existing, err := q.PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	alreadyPresent := false
+	for _, item := range existing {
+		if item.TargetEmail == target {
+			alreadyPresent = true
+			break
+		}
+	}
+	if !alreadyPresent && len(existing) >= maxForwardingTargets {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	// Auto-verify if target domain belongs to the same active tenant.
+	_, targetDomain, _ := strings.Cut(target, "@")
+	var sameTenantActive bool
+	_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE tenant_id = $1 AND lower(fqdn) = $2 AND status = 'active')`, session.TenantID, targetDomain).Scan(&sameTenantActive)
+
+	var verifiedAt pgtype.Timestamptz
+	var expiresAt pgtype.Timestamptz
+	var codeHash string
+	var plainCode string
+	if sameTenantActive {
+		verifiedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+	} else {
+		plainCode, err = generateSixDigitCode()
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		codeHash = hashVerificationCode(plainCode)
+		expiresAt = pgtype.Timestamptz{Time: time.Now().UTC().Add(forwardingCodeTTL), Valid: true}
+	}
+
+	row, err := q.PlatformUpsertMailboxForwardingTarget(ctx, storepg.PlatformUpsertMailboxForwardingTargetParams{
+		TenantID:        session.TenantID,
+		MailboxID:       session.MailboxID,
+		TargetEmail:     target,
+		VerifiedAt:      verifiedAt,
+		VerifyCodeHash:  codeHash,
+		VerifyExpiresAt: expiresAt,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+
+	if !sameTenantActive && plainCode != "" && h.Submitter != nil {
+		if pw, pwOK := h.vaultPassword(c); pwOK {
+			_, _ = h.Submitter.Send(c.Request.Context(), session.Address, pw, webmail.Outgoing{
+				From:    session.Address,
+				To:      []string{target},
+				Subject: fmt.Sprintf("Email forwarding verification code: %s", plainCode),
+				Text:    fmt.Sprintf("Your urMail forwarding verification code for %s is: %s\nThis code expires in 30 minutes.", session.Address, plainCode),
+			})
+		}
+	}
+	c.JSON(http.StatusCreated, gin.H{"target": toForwardingTargetView(row.ID, row.TargetEmail, row.VerifiedAt, row.VerifyExpiresAt, row.LastForwardedAt, row.LastError)})
+}
+
+type verifyForwardingTargetReq struct {
+	TargetEmail string `json:"target_email"`
+	Code        string `json:"code"`
+}
+
+// VerifyForwardingTarget confirms ownership of an external forwarding address via its 6-digit code.
+func (h *MailboxNativeHandler) VerifyForwardingTarget(c *gin.Context) {
+	if !h.requireEnabled(c) {
+		return
+	}
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	var req verifyForwardingTargetReq
+	if c.ShouldBindJSON(&req) != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	target := strings.ToLower(strings.TrimSpace(req.TargetEmail))
+	code := strings.TrimSpace(req.Code)
+	if !validation.IsValidEmail(target) || len(code) != 6 {
+		authError(c, http.StatusBadRequest, "FORWARDING_CODE_INVALID")
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	n, err := storepg.New(tx).PlatformVerifyMailboxForwardingTarget(ctx, storepg.PlatformVerifyMailboxForwardingTargetParams{
+		TenantID:       session.TenantID,
+		MailboxID:      session.MailboxID,
+		TargetEmail:    target,
+		VerifyCodeHash: hashVerificationCode(code),
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if n == 0 {
+		authError(c, http.StatusBadRequest, "FORWARDING_CODE_INVALID")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"verified": true})
+}
+
+// DeleteForwardingTarget removes a forwarding destination.
+func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
+	if !h.requireEnabled(c) {
+		return
+	}
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	n, err := storepg.New(tx).PlatformDeleteMailboxForwardingTarget(ctx, storepg.PlatformDeleteMailboxForwardingTargetParams{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+		ID:        id,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if n == 0 {
+		authError(c, http.StatusNotFound, "NOT_FOUND")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules) (bool, error) {
+	if h.Pool == nil {
+		return true, nil
+	}
+	var needed []string
+	if rules.Forwarding != nil && rules.Forwarding.Enabled && rules.Forwarding.Target != "" {
+		needed = append(needed, strings.ToLower(strings.TrimSpace(rules.Forwarding.Target)))
+	}
+	for _, ft := range rules.ForwardingTargets {
+		if ft.Enabled && ft.Target != "" {
+			needed = append(needed, strings.ToLower(strings.TrimSpace(ft.Target)))
+		}
+	}
+	for _, r := range rules.Rules {
+		if !r.Disabled && r.ForwardTo != "" {
+			needed = append(needed, strings.ToLower(strings.TrimSpace(r.ForwardTo)))
+		}
+	}
+	if len(needed) == 0 {
+		return true, nil
+	}
+
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(pctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(pctx) }()
+
+	rows, err := storepg.New(tx).PlatformListMailboxForwardingTargets(pctx, storepg.PlatformListMailboxForwardingTargetsParams{
+		TenantID:  tenantID,
+		MailboxID: mailboxID,
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(rows) == 0 {
+		// Backward compat: if mailbox has no rows in mailbox_forwarding_targets yet,
+		// allow legacy single-target saves unless explicit targets are managed.
+		return true, nil
+	}
+	verified := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.VerifiedAt.Valid {
+			verified[strings.ToLower(r.TargetEmail)] = true
+		}
+	}
+	for _, addr := range needed {
+		if !verified[addr] {
+			return false, nil
+		}
+	}
+	return true, nil
+}

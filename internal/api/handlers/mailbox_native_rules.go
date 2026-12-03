@@ -208,6 +208,13 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		authError(c, http.StatusConflict, "SIEVE_VERSION_CONFLICT")
 		return
 	}
+	if verifiedOK, verr := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, req.Rules); verr != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	} else if !verifiedOK {
+		authError(c, http.StatusBadRequest, "FORWARDING_TARGET_UNVERIFIED")
+		return
+	}
 	compiled, err := sieve.Compile(req.Rules)
 	if err != nil {
 		authError(c, http.StatusBadRequest, "SIEVE_RULES_INVALID")
