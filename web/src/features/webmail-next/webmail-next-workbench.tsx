@@ -2678,6 +2678,14 @@ export function WebmailNextWorkbench({
                   onSnooze={(uid, untilIso, fEnc) =>
                     void handleSnoozeMessage(uid, untilIso, fEnc)
                   }
+                  onCreateRuleFromMessage={(msg) => {
+                    const sender = msg.from?.[0]?.email || "";
+                    setInitialRuleDraft({
+                      from: sender || undefined,
+                    });
+                    setSettingsTab("rules");
+                    setIsSettingsOpen(true);
+                  }}
                   inlineReplySlot={
                     inlineReply ? (
                       <WebmailInlineReply

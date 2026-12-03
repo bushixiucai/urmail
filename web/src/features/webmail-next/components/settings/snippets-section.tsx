@@ -1,0 +1,280 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  listMailboxSnippets,
+  createMailboxSnippet,
+  updateMailboxSnippet,
+  deleteMailboxSnippet,
+  type MailboxSnippet,
+} from "@/features/webmail/mailbox-api";
+import {
+  FileText,
+  Plus,
+  Trash2,
+  Save,
+  CheckCircle2,
+  AlertCircle,
+  Pencil,
+} from "lucide-react";
+
+export function SnippetsSection() {
+  const { t } = useTranslation();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [title, setTitle] = useState("");
+  const [shortcut, setShortcut] = useState("");
+  const [content, setContent] = useState("");
+
+  const loadSnippets = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await listMailboxSnippets();
+      setSnippets(res.snippets || []);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg || t("settings.snippets.err_fetch", "Failed to load snippets."),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSnippets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle("");
+    setShortcut("");
+    setContent("");
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !content.trim()) return;
+    try {
+      setSaving(true);
+      setError(null);
+      setSuccess(null);
+      const body = {
+        title: title.trim(),
+        content: content.trim(),
+        shortcut: shortcut.trim() || undefined,
+      };
+      if (editingId != null) {
+        await updateMailboxSnippet(editingId, body);
+      } else {
+        await createMailboxSnippet(body);
+      }
+      resetForm();
+      await loadSnippets();
+      setSuccess(t("settings.snippets.saved", "Snippet saved."));
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg || t("settings.snippets.err_save", "Failed to save snippet."),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      setError(null);
+      await deleteMailboxSnippet(id);
+      if (editingId === id) resetForm();
+      await loadSnippets();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg || t("settings.snippets.err_delete", "Failed to delete snippet."),
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-6" data-testid="snippets-section">
+      <div className="border-b border-[var(--vellum-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
+          <FileText className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+          <span>{t("settings.snippets.title", "Reusable Snippets")}</span>
+        </h3>
+        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+          {t(
+            "settings.snippets.subtitle",
+            "Save common replies and templates to insert quickly in the composer.",
+          )}
+        </p>
+      </div>
+
+      {error && (
+        <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              {t("settings.snippets.field_title", "Title")}
+            </label>
+            <input
+              data-testid="input-snippet-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t(
+                "settings.snippets.title_placeholder",
+                "e.g. Support Follow-up",
+              )}
+              required
+              className="w-full h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              {t("settings.snippets.field_shortcut", "Shortcut (optional)")}
+            </label>
+            <input
+              data-testid="input-snippet-shortcut"
+              type="text"
+              value={shortcut}
+              onChange={(e) => setShortcut(e.target.value)}
+              placeholder="/followup"
+              className="w-full h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            {t("settings.snippets.field_content", "Template Body")}
+          </label>
+          <textarea
+            data-testid="textarea-snippet-content"
+            rows={4}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            required
+            placeholder={t(
+              "settings.snippets.content_placeholder",
+              "Write reusable message text...",
+            )}
+            className="w-full p-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2">
+          {editingId != null && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+            >
+              {t("common.cancel", "Cancel")}
+            </button>
+          )}
+          <button
+            data-testid="btn-save-snippet"
+            type="submit"
+            disabled={saving}
+            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {editingId != null ? (
+              <Save className="w-3.5 h-3.5" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {editingId != null
+                ? t("settings.snippets.update_btn", "Update Snippet")
+                : t("settings.snippets.create_btn", "Add Snippet")}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <div className="p-4 text-xs text-[var(--vellum-ink-secondary)]">
+          {t("common.loading", "Loading...")}
+        </div>
+      ) : snippets.length === 0 ? (
+        <div className="p-6 text-center border border-dashed border-[var(--vellum-border-strong)] rounded-xl text-xs text-[var(--vellum-ink-secondary)] max-w-xl">
+          {t("settings.snippets.empty", "No snippets created yet.")}
+        </div>
+      ) : (
+        <div className="space-y-2 max-w-xl">
+          {snippets.map((item) => (
+            <div
+              key={item.id}
+              data-testid={`snippet-item-${item.id}`}
+              className="p-3.5 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-start justify-between gap-3"
+            >
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                    {item.title}
+                  </span>
+                  {item.shortcut && (
+                    <code className="px-1.5 py-0.5 rounded bg-[var(--vellum-ground)] text-[11px] text-[var(--vellum-ink-secondary)]">
+                      {item.shortcut}
+                    </code>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--vellum-ink-secondary)] whitespace-pre-wrap line-clamp-3">
+                  {item.content}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(item.id);
+                    setTitle(item.title);
+                    setShortcut(item.shortcut || "");
+                    setContent(item.content);
+                  }}
+                  className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  aria-label={t("action.edit", "Edit")}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(item.id)}
+                  className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                  aria-label={t("common.delete", "Delete")}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -19,6 +19,25 @@ interface VacationSectionProps {
   onVacationUpdated?: () => void;
 }
 
+function isoToLocalDateInput(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function localDateInputToIso(dateStr: string, endOfDay: boolean): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return new Date(dateStr).toISOString();
+  const dt = endOfDay
+    ? new Date(y, m - 1, d, 23, 59, 59, 999)
+    : new Date(y, m - 1, d, 0, 0, 0, 0);
+  return dt.toISOString();
+}
+
 export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
@@ -29,6 +48,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
   const [rulesView, setRulesView] = useState<MailboxRulesView | null>(null);
 
   const [enabled, setEnabled] = useState(false);
+  const [indefinite, setIndefinite] = useState(false);
   const [from, setFrom] = useState("");
   const [until, setUntil] = useState("");
   const [subject, setSubject] = useState("");
@@ -44,8 +64,9 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
       const vac = res.rules?.vacation;
       if (vac) {
         setEnabled(vac.enabled || false);
-        setFrom(vac.from ? vac.from.slice(0, 10) : "");
-        setUntil(vac.until ? vac.until.slice(0, 10) : "");
+        setIndefinite(Boolean(vac.indefinite));
+        setFrom(isoToLocalDateInput(vac.from));
+        setUntil(isoToLocalDateInput(vac.until));
         setSubject(vac.subject || "");
         setMessage(vac.message || "");
         setDays(vac.days || 1);
@@ -77,8 +98,11 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
 
       const updatedVacation: MailboxVacation = {
         enabled,
-        from: from ? new Date(from).toISOString() : undefined,
-        until: until ? new Date(until).toISOString() : undefined,
+        indefinite,
+        from:
+          !indefinite && from ? localDateInputToIso(from, false) : undefined,
+        until:
+          !indefinite && until ? localDateInputToIso(until, true) : undefined,
         subject,
         message,
         days,
@@ -98,9 +122,8 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
         version: res.version,
         state: res.state,
       });
-
       setSuccess(true);
-      if (onVacationUpdated) onVacationUpdated();
+      onVacationUpdated?.();
       setTimeout(() => setSuccess(false), 3000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -108,7 +131,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
         msg ||
           t(
             "settings.vacation.err_save",
-            "Failed to save vacation configuration.",
+            "Failed to save vacation autoresponder.",
           ),
       );
     } finally {
@@ -194,36 +217,57 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
               enabled ? "opacity-100" : "opacity-40 pointer-events-none"
             }`}
           >
-            {/* Date Range Fields */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
-                  <span>{t("settings.vacation.start_date", "Start Date")}</span>
-                </label>
-                <input
-                  data-testid="input-vacation-from"
-                  type="date"
-                  value={from}
-                  onChange={(e) => setFrom(e.target.value)}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
-                />
-              </div>
+            {/* Indefinite Toggle */}
+            <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
+              <input
+                data-testid="checkbox-vacation-indefinite"
+                type="checkbox"
+                checked={indefinite}
+                onChange={(e) => setIndefinite(e.target.checked)}
+                className="rounded border-[var(--vellum-border-strong)]"
+              />
+              <span>
+                {t(
+                  "settings.vacation.indefinite_label",
+                  "Run indefinitely until manually turned off",
+                )}
+              </span>
+            </label>
 
-              <div>
-                <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
-                  <span>{t("settings.vacation.end_date", "End Date")}</span>
-                </label>
-                <input
-                  data-testid="input-vacation-until"
-                  type="date"
-                  value={until}
-                  onChange={(e) => setUntil(e.target.value)}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
-                />
+            {/* Date Range Fields */}
+            {!indefinite && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                    <span>
+                      {t("settings.vacation.start_date", "Start Date")}
+                    </span>
+                  </label>
+                  <input
+                    data-testid="input-vacation-from"
+                    type="date"
+                    value={from}
+                    onChange={(e) => setFrom(e.target.value)}
+                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                    <span>{t("settings.vacation.end_date", "End Date")}</span>
+                  </label>
+                  <input
+                    data-testid="input-vacation-until"
+                    type="date"
+                    value={until}
+                    onChange={(e) => setUntil(e.target.value)}
+                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Response Subject */}
             <div>
@@ -279,7 +323,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                 max={30}
                 value={days}
                 onChange={(e) => setDays(Number(e.target.value))}
-                className="w-24 h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="w-24 h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] tabular-nums"
               />
               <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
                 {t(

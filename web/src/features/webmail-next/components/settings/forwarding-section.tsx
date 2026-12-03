@@ -3,8 +3,13 @@ import { useTranslation } from "react-i18next";
 import {
   getMailboxRules,
   saveMailboxRules,
+  listForwardingTargets,
+  createForwardingTarget,
+  verifyForwardingTarget,
+  deleteForwardingTarget,
   type MailboxRulesView,
   type MailboxForwarding,
+  type ForwardingTargetView,
 } from "@/features/webmail/mailbox-api";
 import {
   Forward,
@@ -12,7 +17,11 @@ import {
   CheckCircle2,
   AlertCircle,
   ShieldAlert,
+  Plus,
+  Trash2,
+  ShieldCheck,
 } from "lucide-react";
+import { formatFullDate } from "../../lib/format-list-date";
 
 export function ForwardingSection() {
   const { t } = useTranslation();
@@ -22,11 +31,18 @@ export function ForwardingSection() {
   const [error, setError] = useState<string | null>(null);
 
   const [rulesView, setRulesView] = useState<MailboxRulesView | null>(null);
+  const [targets, setTargets] = useState<ForwardingTargetView[]>([]);
 
   const [enabled, setEnabled] = useState(false);
   const [target, setTarget] = useState("");
   const [keepCopy, setKeepCopy] = useState(true);
   const [initialTarget, setInitialTarget] = useState("");
+
+  // Verified target creation & verification state
+  const [newTargetEmail, setNewTargetEmail] = useState("");
+  const [addingTarget, setAddingTarget] = useState(false);
+  const [verifyCodes, setVerifyCodes] = useState<Record<string, string>>({});
+  const [verifyingEmail, setVerifyingEmail] = useState<string | null>(null);
 
   // Confirmation dialog modal state
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -35,8 +51,15 @@ export function ForwardingSection() {
     try {
       setLoading(true);
       setError(null);
-      const res = await getMailboxRules();
+      const [res, fwdRes] = await Promise.all([
+        getMailboxRules(),
+        Promise.resolve(listForwardingTargets?.()).then(
+          (r) => r ?? { targets: [] },
+          () => ({ targets: [] }),
+        ),
+      ]);
       setRulesView(res);
+      setTargets(fwdRes.targets || []);
       const fwd = res.rules?.forwarding;
       if (fwd) {
         setEnabled(fwd.enabled || false);
@@ -63,6 +86,70 @@ export function ForwardingSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleAddTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = newTargetEmail.trim();
+    if (!email) return;
+    try {
+      setAddingTarget(true);
+      setError(null);
+      await createForwardingTarget(email);
+      setNewTargetEmail("");
+      const fwdRes = await listForwardingTargets().catch(() => ({
+        targets: [],
+      }));
+      setTargets(fwdRes.targets || []);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg || t("settings.forwarding.err_add_target", "Failed to add target."),
+      );
+    } finally {
+      setAddingTarget(false);
+    }
+  };
+
+  const handleVerifyTarget = async (email: string) => {
+    const code = (verifyCodes[email] || "").trim();
+    if (!code) return;
+    try {
+      setVerifyingEmail(email);
+      setError(null);
+      await verifyForwardingTarget(email, code);
+      const fwdRes = await listForwardingTargets().catch(() => ({
+        targets: [],
+      }));
+      setTargets(fwdRes.targets || []);
+      if (!target) {
+        setTarget(email);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg ||
+          t("settings.forwarding.err_verify", "Invalid verification code."),
+      );
+    } finally {
+      setVerifyingEmail(null);
+    }
+  };
+
+  const handleDeleteTarget = async (id: number) => {
+    try {
+      setError(null);
+      await deleteForwardingTarget(id);
+      const fwdRes = await listForwardingTargets().catch(() => ({
+        targets: [],
+      }));
+      setTargets(fwdRes.targets || []);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg || t("settings.forwarding.err_delete", "Failed to delete target."),
+      );
+    }
+  };
+
   const handlePreSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!rulesView) return;
@@ -83,7 +170,7 @@ export function ForwardingSection() {
       return;
     }
 
-    executeSave();
+    void executeSave();
   };
 
   const executeSave = async () => {
@@ -114,7 +201,6 @@ export function ForwardingSection() {
         version: res.version,
         state: res.state,
       });
-
       setInitialTarget(target.trim());
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
@@ -142,7 +228,7 @@ export function ForwardingSection() {
         <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
           {t(
             "settings.forwarding.subtitle",
-            "Automatically redirect inbound messages to an external email destination.",
+            "Automatically redirect inbound messages to a verified external email destination.",
           )}
         </p>
       </div>
@@ -152,126 +238,276 @@ export function ForwardingSection() {
           {t("common.loading", "Loading forwarding settings...")}
         </div>
       ) : (
-        <form onSubmit={handlePreSave} className="space-y-5 max-w-xl">
-          {error && (
-            <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {success && (
-            <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
-              <span>
-                {t(
-                  "settings.forwarding.saved_success",
-                  "Forwarding settings updated successfully!",
-                )}
-              </span>
-            </div>
-          )}
-
-          {/* Master Toggle */}
-          <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between">
+        <div className="space-y-6 max-w-xl">
+          {/* Verified Forwarding Destinations */}
+          <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
             <div>
-              <span className="text-xs font-semibold text-[var(--vellum-ink)]">
-                {t(
-                  "settings.forwarding.enable_toggle",
-                  "Enable Automatic Forwarding",
-                )}
-              </span>
+              <h4 className="text-xs font-semibold text-[var(--vellum-ink)] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
+                <span>
+                  {t(
+                    "settings.forwarding.verified_targets_title",
+                    "Verified Forwarding Addresses",
+                  )}
+                </span>
+              </h4>
               <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
-                {enabled
-                  ? t(
-                      "settings.forwarding.status_active",
-                      "Inbound messages will be redirected to destination.",
-                    )
-                  : t(
-                      "settings.forwarding.status_inactive",
-                      "Auto-forwarding is disabled.",
-                    )}
+                {t(
+                  "settings.forwarding.verified_targets_desc",
+                  "Add an external address and confirm the 6-digit verification code sent to it before enabling forwarding.",
+                )}
               </p>
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
+
+            <form onSubmit={handleAddTarget} className="flex gap-2">
               <input
-                data-testid="forwarding-switch"
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-                className="sr-only peer"
+                data-testid="input-new-forwarding-target"
+                type="email"
+                value={newTargetEmail}
+                onChange={(e) => setNewTargetEmail(e.target.value)}
+                placeholder="backup@gmail.com"
+                className="flex-1 h-8 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
-              <div className="w-11 h-6 bg-[var(--vellum-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--vellum-cta)]" />
-            </label>
+              <button
+                data-testid="btn-add-forwarding-target"
+                type="submit"
+                disabled={addingTarget || !newTargetEmail.trim()}
+                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50 flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t("settings.forwarding.add_target", "Add")}</span>
+              </button>
+            </form>
+
+            {targets.length > 0 && (
+              <div className="space-y-2 pt-1">
+                {targets.map((item) => (
+                  <div
+                    key={item.id}
+                    data-testid={`forwarding-target-${item.id}`}
+                    className="p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-[var(--vellum-ink)] truncate">
+                            {item.target_email}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                              item.verified
+                                ? "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+                                : "bg-[var(--vellum-warning-fill)] text-[var(--vellum-warning-text)]"
+                            }`}
+                          >
+                            {item.verified
+                              ? t(
+                                  "settings.forwarding.verified_badge",
+                                  "Verified",
+                                )
+                              : t(
+                                  "settings.forwarding.pending_badge",
+                                  "Pending",
+                                )}
+                          </span>
+                        </div>
+                        {(item.last_forwarded_at || item.last_error) && (
+                          <div className="text-[11px] text-[var(--vellum-ink-secondary)] mt-0.5 flex flex-wrap gap-2">
+                            {item.last_forwarded_at && (
+                              <span>
+                                {t(
+                                  "settings.forwarding.last_ok",
+                                  "Last forwarded",
+                                )}
+                                : {formatFullDate(item.last_forwarded_at)}
+                              </span>
+                            )}
+                            {item.last_error && (
+                              <span className="text-[var(--vellum-danger-text)]">
+                                {item.last_error}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {item.verified && (
+                          <button
+                            type="button"
+                            onClick={() => setTarget(item.target_email)}
+                            className="px-2 py-1 text-[11px] rounded border border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-ground)]"
+                          >
+                            {t("settings.forwarding.use_target", "Use")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTarget(item.id)}
+                          className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                          aria-label={t("common.delete", "Delete")}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {!item.verified && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={verifyCodes[item.target_email] || ""}
+                          onChange={(e) =>
+                            setVerifyCodes({
+                              ...verifyCodes,
+                              [item.target_email]: e.target.value,
+                            })
+                          }
+                          placeholder={t(
+                            "settings.forwarding.code_placeholder",
+                            "6-digit code",
+                          )}
+                          className="w-32 h-7 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={verifyingEmail === item.target_email}
+                          onClick={() => handleVerifyTarget(item.target_email)}
+                          className="px-2.5 h-7 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded disabled:opacity-50"
+                        >
+                          {t("settings.forwarding.verify_btn", "Verify")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div
-            className={`space-y-4 transition-opacity ${
-              enabled ? "opacity-100" : "opacity-40 pointer-events-none"
-            }`}
-          >
-            {/* Target Address */}
-            <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
-                {t(
-                  "settings.forwarding.target_address",
-                  "Forward Inbound Mail To",
-                )}
-              </label>
-              <input
-                data-testid="input-forwarding-target"
-                type="email"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="colleague@domain.com"
-                className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
-              />
-            </div>
+          <form onSubmit={handlePreSave} className="space-y-5">
+            {error && (
+              <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
 
-            {/* Keep Copy Checkbox */}
-            <div className="flex items-start gap-2 pt-1">
-              <input
-                data-testid="checkbox-keep-copy"
-                type="checkbox"
-                id="keep-copy-checkbox"
-                checked={keepCopy}
-                onChange={(e) => setKeepCopy(e.target.checked)}
-                className="mt-0.5 rounded border-[var(--vellum-border-strong)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
-              />
-              <label
-                htmlFor="keep-copy-checkbox"
-                className="text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer"
-              >
-                <span className="font-semibold">
+            {success && (
+              <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+                <span>
                   {t(
-                    "settings.forwarding.keep_copy_label",
-                    "Keep a copy in this mailbox",
+                    "settings.forwarding.saved_success",
+                    "Forwarding settings updated successfully!",
+                  )}
+                </span>
+              </div>
+            )}
+
+            {/* Master Toggle */}
+            <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                  {t(
+                    "settings.forwarding.enable_toggle",
+                    "Enable Automatic Forwarding",
                   )}
                 </span>
                 <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
-                  {t(
-                    "settings.forwarding.keep_copy_desc",
-                    "A copy will remain in your Inbox when mail is forwarded to the remote address.",
-                  )}
+                  {enabled
+                    ? t(
+                        "settings.forwarding.status_active",
+                        "Inbound messages will be redirected to destination.",
+                      )
+                    : t(
+                        "settings.forwarding.status_inactive",
+                        "Auto-forwarding is disabled.",
+                      )}
                 </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  data-testid="forwarding-switch"
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-[var(--vellum-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--vellum-cta)]" />
               </label>
             </div>
-          </div>
 
-          <button
-            data-testid="btn-save-forwarding"
-            type="submit"
-            disabled={saving}
-            className="px-4 py-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 transition-all flex items-center gap-1.5"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>
-              {saving
-                ? t("common.saving", "Saving...")
-                : t("settings.forwarding.save_btn", "Save Forwarding Rule")}
-            </span>
-          </button>
-        </form>
+            <div
+              className={`space-y-4 transition-opacity ${
+                enabled ? "opacity-100" : "opacity-40 pointer-events-none"
+              }`}
+            >
+              {/* Target Address */}
+              <div>
+                <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+                  {t(
+                    "settings.forwarding.target_address",
+                    "Forward Inbound Mail To",
+                  )}
+                </label>
+                <input
+                  data-testid="input-forwarding-target"
+                  type="email"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="colleague@domain.com"
+                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                />
+              </div>
+
+              {/* Keep Copy Checkbox */}
+              <div className="flex items-start gap-2 pt-1">
+                <input
+                  data-testid="checkbox-keep-copy"
+                  type="checkbox"
+                  id="keep-copy-checkbox"
+                  checked={keepCopy}
+                  onChange={(e) => setKeepCopy(e.target.checked)}
+                  className="mt-0.5 rounded border-[var(--vellum-border-strong)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
+                />
+                <label
+                  htmlFor="keep-copy-checkbox"
+                  className="text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer"
+                >
+                  <span className="font-semibold">
+                    {t(
+                      "settings.forwarding.keep_copy_label",
+                      "Keep a copy in this mailbox",
+                    )}
+                  </span>
+                  <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+                    {t(
+                      "settings.forwarding.keep_copy_desc",
+                      "A copy will remain in your Inbox when mail is forwarded to the remote address.",
+                    )}
+                  </p>
+                </label>
+              </div>
+            </div>
+
+            <button
+              data-testid="btn-save-forwarding"
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 transition-all flex items-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>
+                {saving
+                  ? t("common.saving", "Saving...")
+                  : t("settings.forwarding.save_btn", "Save Forwarding Rule")}
+              </span>
+            </button>
+          </form>
+        </div>
       )}
 
       {/* Anti-hijack Safety Confirmation Modal */}
@@ -310,7 +546,7 @@ export function ForwardingSection() {
               <button
                 data-testid="btn-confirm-forwarding-hijack"
                 type="button"
-                onClick={executeSave}
+                onClick={() => void executeSave()}
                 className="px-3 py-1.5 text-xs bg-[var(--vellum-danger-strong)] text-white font-semibold rounded shadow-sm hover:bg-[var(--vellum-danger-strong-hover)]"
               >
                 {t(

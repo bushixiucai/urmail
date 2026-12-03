@@ -1126,21 +1126,39 @@ export function getMailboxQuota() {
   }>("/api/v1/mailbox/quota");
 }
 
+export type RuleHeader =
+  | "subject"
+  | "from"
+  | "to"
+  | "cc"
+  | "body"
+  | "subaddress"
+  | "has_attachment"
+  | "size";
+
+export type RuleMatchOperator =
+  "contains" | "not_contains" | "is" | "is_not" | "matches" | "over" | "under";
+
 export interface RuleCondition {
-  header: "subject" | "from" | "to" | "cc";
-  match: "contains" | "is";
+  header: RuleHeader;
+  match: RuleMatchOperator;
   value: string;
 }
 
 export interface MailboxSieveRule {
   disabled?: boolean;
-  header: "subject" | "from" | "to" | "cc";
-  match: "contains" | "is";
+  header: RuleHeader;
+  match: RuleMatchOperator;
   value: string;
   conditions?: RuleCondition[];
   match_type?: "all" | "any";
   action: "fileinto" | "keep" | "discard";
   folder?: string;
+  mark_read?: boolean;
+  star?: boolean;
+  labels?: string[];
+  forward_to?: string;
+  continue?: boolean;
 }
 
 export interface MailboxForwarding {
@@ -1152,6 +1170,7 @@ export interface MailboxForwarding {
 export interface MailboxVacation {
   from?: string;
   until?: string;
+  indefinite?: boolean;
   enabled: boolean;
   subject: string;
   message: string;
@@ -1162,10 +1181,15 @@ export interface MailboxRulesView {
   rules: {
     rules: MailboxSieveRule[];
     forwarding?: MailboxForwarding;
+    forwarding_targets?: MailboxForwarding[];
     vacation: MailboxVacation;
   };
   version: string;
   state: string;
+  legacy?: boolean;
+  read_only?: boolean;
+  unparsed_count?: number;
+  legacy_source_preview?: string;
 }
 
 export function getMailboxRules() {
@@ -1180,6 +1204,65 @@ export function saveMailboxRules(body: {
   return mailboxRequest<{ saved: boolean; state: string; version: string }>(
     "/api/v1/mailbox/rules",
     { method: "PUT", body },
+  );
+}
+
+export function takeoverMailboxRules(body: {
+  rules?: MailboxRulesView["rules"];
+  use_parsed: boolean;
+  confirmed: boolean;
+}) {
+  return mailboxRequest<{
+    taken_over: boolean;
+    state: string;
+    version: string;
+  }>("/api/v1/mailbox/rules/takeover", { method: "POST", body });
+}
+
+export function applyExistingMailboxRules() {
+  return mailboxRequest<{
+    scanned: number;
+    matched: number;
+    moved: number;
+    flagged: number;
+  }>("/api/v1/mailbox/rules/apply-existing", { method: "POST" });
+}
+
+export interface ForwardingTargetView {
+  id: number;
+  target_email: string;
+  verified: boolean;
+  verified_at?: string;
+  verify_expires_at?: string;
+  last_forwarded_at?: string;
+  last_error?: string;
+}
+
+export function listForwardingTargets(signal?: AbortSignal) {
+  return mailboxRequest<{ targets: ForwardingTargetView[] }>(
+    "/api/v1/mailbox/forwarding-targets",
+    { signal },
+  );
+}
+
+export function createForwardingTarget(targetEmail: string) {
+  return mailboxRequest<{ target: ForwardingTargetView }>(
+    "/api/v1/mailbox/forwarding-targets",
+    { method: "POST", body: { target_email: targetEmail } },
+  );
+}
+
+export function verifyForwardingTarget(targetEmail: string, code: string) {
+  return mailboxRequest<{ verified: boolean }>(
+    "/api/v1/mailbox/forwarding-targets/verify",
+    { method: "POST", body: { target_email: targetEmail, code } },
+  );
+}
+
+export function deleteForwardingTarget(id: number) {
+  return mailboxRequest<{ deleted: boolean }>(
+    `/api/v1/mailbox/forwarding-targets/${id}`,
+    { method: "DELETE" },
   );
 }
 

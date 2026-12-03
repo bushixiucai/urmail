@@ -816,6 +816,11 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/rules", mailboxNative.GetRules)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
 			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
+			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)
+			mailboxAuthed.GET("/forwarding-targets", mailboxNative.ListForwardingTargets)
+			mailboxAuthed.POST("/forwarding-targets", mailboxNative.CreateForwardingTarget)
+			mailboxAuthed.POST("/forwarding-targets/verify", mailboxNative.VerifyForwardingTarget)
+			mailboxAuthed.DELETE("/forwarding-targets/:id", mailboxNative.DeleteForwardingTarget)
 			// MAIL-002: user spam feedback drives the per-mailbox allow/deny
 			// delivery policies; private rules never classify another recipient.
 			spamFeedbackHandler := &handlers.MailboxSpamFeedback{Pool: opts.AppPool, Reconcile: opts.Reconcile}

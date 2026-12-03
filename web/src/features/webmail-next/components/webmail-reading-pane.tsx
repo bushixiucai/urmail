@@ -20,6 +20,7 @@ import {
   Tag,
   AlarmClock,
   BellOff,
+  Filter,
 } from "lucide-react";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -114,6 +115,7 @@ interface WebmailReadingPaneProps {
     folderEnc?: string,
   ) => void;
   onSnooze?: (uid: number, untilIso: string, folderEnc?: string) => void;
+  onCreateRuleFromMessage?: (msg: MessageDetail) => void;
   inlineReplySlot?: React.ReactNode;
 }
 
@@ -339,6 +341,7 @@ export function WebmailReadingPane({
   labels = [],
   onToggleLabel,
   onSnooze,
+  onCreateRuleFromMessage,
   inlineReplySlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
@@ -1136,6 +1139,17 @@ export function WebmailReadingPane({
             <Forward className="w-4 h-4" />
             <span>{t("webmail_next.forward")}</span>
           </button>
+          {onCreateRuleFromMessage && (
+            <button
+              type="button"
+              data-testid="reading-create-rule-button"
+              onClick={() => onCreateRuleFromMessage(message)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            >
+              <Filter className="w-3.5 h-3.5" />
+              <span>{t("webmail_next.create_rule", "Create rule")}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 relative">

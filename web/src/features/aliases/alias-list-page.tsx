@@ -38,10 +38,24 @@ export function AliasListPage() {
   const [selectedDomainId, setSelectedDomainId] = useState<number | null>(null);
   const [localPart, setLocalPart] = useState("");
   const [target, setTarget] = useState("");
+  const [senderLoginsInput, setSenderLoginsInput] = useState("");
   const [isCatchall, setIsCatchall] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [editing, setEditing] = useState<AliasItem | null>(null);
   const [editTarget, setEditTarget] = useState("");
+  const [editSenderLoginsInput, setEditSenderLoginsInput] = useState("");
+
+  const parseSenderLogins = (raw: string): string[] => {
+    const seen = new Set<string>();
+    return raw
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => {
+        if (!s || seen.has(s)) return false;
+        seen.add(s);
+        return true;
+      });
+  };
   const [deleteTarget, setDeleteTarget] = useState<AliasItem | null>(null);
   const [notice, setNotice] = useState<{
     variant: "error" | "info";
@@ -82,11 +96,13 @@ export function AliasListPage() {
           local_part: isCatchall ? "" : localPart.trim(),
           target: target.trim(),
           kind: isCatchall ? "catchall" : "alias",
+          sender_logins: parseSenderLogins(senderLoginsInput),
         },
       });
 
       setLocalPart("");
       setTarget("");
+      setSenderLoginsInput("");
       setIsCatchall(false);
       fetchData();
     } catch (err: unknown) {
@@ -124,6 +140,7 @@ export function AliasListPage() {
           active: editing.active,
           kind: editing.kind,
           local_part: editing.local_part,
+          sender_logins: parseSenderLogins(editSenderLoginsInput),
         },
       });
       setEditing(null);
@@ -222,6 +239,18 @@ export function AliasListPage() {
               <Plus className="h-4 w-4 mr-1" />
               {isAdding ? t("page.aliases.adding") : t("page.aliases.add")}
             </Button>
+
+            <div className="sm:col-span-4">
+              <label className="text-xs font-medium text-muted-foreground">
+                {t("page.aliases.field_sender_logins")}
+              </label>
+              <Input
+                placeholder="alice@example.com, bob@example.com"
+                value={senderLoginsInput}
+                onChange={(e) => setSenderLoginsInput(e.target.value)}
+                disabled={domains.length === 0}
+              />
+            </div>
           </form>
         </CardContent>
       </Card>
@@ -279,6 +308,9 @@ export function AliasListPage() {
                       onClick={() => {
                         setEditing(a);
                         setEditTarget(a.target);
+                        setEditSenderLoginsInput(
+                          (a.sender_logins || []).join(", "),
+                        );
                       }}
                     >
                       {t("action.edit")}
@@ -319,6 +351,14 @@ export function AliasListPage() {
                   value={editTarget}
                   onChange={(e) => setEditTarget(e.target.value)}
                   required
+                />
+              </label>
+              <label className="grid gap-1">
+                {t("page.aliases.field_sender_logins")}
+                <Input
+                  placeholder="alice@example.com, bob@example.com"
+                  value={editSenderLoginsInput}
+                  onChange={(e) => setEditSenderLoginsInput(e.target.value)}
                 />
               </label>
               <label className="flex gap-2">
