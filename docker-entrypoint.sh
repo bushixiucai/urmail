@@ -177,6 +177,23 @@ reload_postfix() {
     return 1
 }
 
+ensure_mail_log() {
+    log_dir="/var/log/urmail"
+    log_file="$log_dir/mail.log"
+    mkdir -p "$log_dir"
+    if [ -L "$log_file" ] || { [ -e "$log_file" ] && [ ! -f "$log_file" ]; }; then
+        rm -f "$log_file"
+    fi
+    if [ ! -e "$log_file" ]; then
+        : > "$log_file"
+    fi
+    chmod 0666 "$log_file"
+}
+
+if [ "$cmd" = "postfix" ] || [ "$cmd" = "dovecot" ]; then
+    ensure_mail_log
+fi
+
 if [ "${URMAIL_CONFIG_WATCH:-0}" = "1" ]; then
     if [ "$cmd" = "postfix" ]; then
         while [ ! -s /srv/urmail/config/postfix/main.cf ]; do
