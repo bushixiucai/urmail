@@ -978,6 +978,7 @@ type MailboxSessions struct {
 	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	OriginHost      string             `json:"origin_host"`
+	ImapSecret      string             `json:"imap_secret"`
 }
 
 type MailboxSettings struct {

@@ -59,7 +59,7 @@ func reportVersion(version int64) (int32, error) {
 }
 
 const revokeMailboxSessionsSQL = `UPDATE mailbox_sessions
-SET revoked_at=COALESCE(revoked_at, (CAST(strftime('%s','now') AS INTEGER)*1000000))
+SET revoked_at=COALESCE(revoked_at, (CAST(strftime('%s','now') AS INTEGER)*1000000)), imap_secret=''
 WHERE tenant_id=$1 AND mailbox_id=$2`
 
 const consumeMailboxOperationTicketsSQL = `UPDATE mailbox_operation_tickets
@@ -74,7 +74,7 @@ type PlatformRevokeMailboxSessionsParams struct {
 }
 
 const revokeMailboxSessionsPGSQL = `UPDATE mailbox_sessions
-SET revoked_at=COALESCE(revoked_at, now())
+SET revoked_at=COALESCE(revoked_at, now()), imap_secret=''
 WHERE tenant_id=$1 AND mailbox_id=$2`
 
 // PlatformRevokeMailboxSessions revokes every session of one mailbox.

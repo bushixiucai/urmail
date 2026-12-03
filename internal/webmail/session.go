@@ -88,6 +88,7 @@ type Session struct {
 	MailboxID       int64
 	Address         string
 	PasswordVersion string
+	IMAPSecret      string `json:"-"`
 	ExpiresAt       time.Time
 }
 

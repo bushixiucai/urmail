@@ -971,14 +971,15 @@ type MailboxSendReceipts struct {
 }
 
 type MailboxSessions struct {
-	TokenHash       string `json:"token_hash"`
-	TenantID        int64  `json:"tenant_id"`
-	MailboxID       int64  `json:"mailbox_id"`
-	PasswordVersion string `json:"password_version"`
-	ExpiresAt       int64  `json:"expires_at"`
-	RevokedAt       int64  `json:"revoked_at"`
-	CreatedAt       int64  `json:"created_at"`
-	OriginHost      string `json:"origin_host"`
+	TokenHash       string        `json:"token_hash"`
+	TenantID        int64         `json:"tenant_id"`
+	MailboxID       int64         `json:"mailbox_id"`
+	PasswordVersion string        `json:"password_version"`
+	ExpiresAt       int64         `json:"expires_at"`
+	RevokedAt       sql.NullInt64 `json:"revoked_at"`
+	CreatedAt       int64         `json:"created_at"`
+	OriginHost      string        `json:"origin_host"`
+	ImapSecret      string        `json:"\"imap_secret\""`
 }
 
 type MailboxSettings struct {
