@@ -17,21 +17,23 @@ func composeNode() postfix.NodeConfig {
 	return n
 }
 
-// TestComposeSubmissionHasNoDanglingMilterOverride is the QA TC-06/08/09
-// root-cause regression: the compose shape runs no DKIM/from-bind milters,
-// so the submission/smtps per-service override (full chain +
-// milter_default_action=tempfail) turned every authenticated submission
-// into 454/451. The compose render must emit no override at all — the
-// services inherit main.cf, whose accept default degrades to unsigned
-// delivery instead of refusing mail.
-func TestComposeSubmissionHasNoDanglingMilterOverride(t *testing.T) {
+// TestComposeSubmissionHasSignerAndFromBindMilters verifies that Compose
+// submission (587) and smtps (465) emit the fail-closed DKIM signer (12301)
+// and frombind (12302) milter chain without legacy 8893.
+func TestComposeSubmissionHasSignerAndFromBindMilters(t *testing.T) {
 	out, err := postfix.Generate(composeNode(), sampleSnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
 	master := out[postfix.FileMasterCF]
-	if strings.Contains(master, "smtpd_milters=") || strings.Contains(master, "milter_default_action=") {
-		t.Fatalf("compose master.cf carries a milter override:\n%s", master)
+	if strings.Count(master, "-o smtpd_milters=inet:127.0.0.1:12301,inet:127.0.0.1:12302") != 2 {
+		t.Fatalf("compose master.cf missing submission/smtps signer+frombind milters:\n%s", master)
+	}
+	if strings.Count(master, "-o milter_default_action=tempfail") != 2 {
+		t.Fatalf("compose master.cf missing submission/smtps fail-closed action:\n%s", master)
+	}
+	if strings.Contains(master, "8893") {
+		t.Fatalf("compose master.cf must not reference legacy 8893:\n%s", master)
 	}
 	// The policy check must not appear in any master.cf shape: a -o value
 	// cannot contain spaces (the space form broke the parser itself) and the

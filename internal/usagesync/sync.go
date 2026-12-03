@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/maintenance"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -151,11 +152,21 @@ func DefaultMeasureMailbox(ctx context.Context, storageRoot, address string) (in
 	return ReadMaildirQuotaBytes(storageRoot, address)
 }
 
+type usageQuerier interface {
+	PlatformUsageMailboxes(ctx context.Context) ([]store.PlatformUsageMailboxesRow, error)
+	PlatformRecordMailboxUsage(ctx context.Context, arg store.PlatformRecordMailboxUsageParams) error
+	PlatformRecordMailboxUsageError(ctx context.Context, arg store.PlatformRecordMailboxUsageErrorParams) error
+}
+
 // Sync measures active mailboxes and records their usage in the platform store.
 func Sync(ctx context.Context, opts Options) (int, error) {
 	if opts.Pool == nil {
 		return 0, errors.New("usage sync requires a platform database pool")
 	}
+	return syncWithQuerier(ctx, opts, db.Queries(opts.Pool.Pool))
+}
+
+func syncWithQuerier(ctx context.Context, opts Options, q usageQuerier) (int, error) {
 	if !opts.SkipHoldCheck && opts.MaintenanceRoot != "" {
 		if maintenance.IsUpgradeHeld(opts.MaintenanceRoot) {
 			return 0, errors.New("usage sync refused during restore or upgrade hold")
@@ -175,17 +186,17 @@ func Sync(ctx context.Context, opts Options) (int, error) {
 		measure = DefaultMeasureMailbox
 	}
 
-	q := db.Queries(opts.Pool.Pool)
-	rows, err := q.PlatformUsageMailboxes(ctx)
+	platCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rows, err := q.PlatformUsageMailboxes(platCtx)
 	if err != nil {
 		return 0, err
 	}
 	failures := 0
 	for _, row := range rows {
-		used, measureErr := measure(ctx, opts.StorageRoot, row.Address)
+		used, measureErr := measure(platCtx, opts.StorageRoot, row.Address)
 		if measureErr != nil {
 			failures++
-			if err = q.PlatformRecordMailboxUsageError(ctx, store.PlatformRecordMailboxUsageErrorParams{
+			if err = q.PlatformRecordMailboxUsageError(platCtx, store.PlatformRecordMailboxUsageErrorParams{
 				TenantID: row.TenantID,
 				ID:       row.ID,
 			}); err != nil {
@@ -193,7 +204,7 @@ func Sync(ctx context.Context, opts Options) (int, error) {
 			}
 			continue
 		}
-		if err = q.PlatformRecordMailboxUsage(ctx, store.PlatformRecordMailboxUsageParams{
+		if err = q.PlatformRecordMailboxUsage(platCtx, store.PlatformRecordMailboxUsageParams{
 			TenantID:  row.TenantID,
 			ID:        row.ID,
 			BytesUsed: used,
