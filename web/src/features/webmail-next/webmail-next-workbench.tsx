@@ -12,6 +12,7 @@ import {
   useSearchParams as useRouterSearchParams,
 } from "react-router-dom";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -205,6 +206,14 @@ function conversationCatchupDelay(error: unknown) {
     error.code === "FOLDER_CONFLICT"
     ? error.retryAfterMs
     : undefined;
+}
+
+function folderAccessLost(error: unknown) {
+  return (
+    error instanceof ApiRequestError &&
+    (error.status === 403 ||
+      (error.status === 404 && error.code === "MESSAGE_NOT_FOUND"))
+  );
 }
 
 export function WebmailNextWorkbench({
@@ -805,6 +814,7 @@ export function WebmailNextWorkbench({
   } = useInfiniteQuery({
     queryKey: messageListKey,
     retry: (count, error) => {
+      if (folderAccessLost(error)) return false;
       const delay = conversationCatchupDelay(error);
       if (delay != null) return delay <= 30_000 && count < 3;
       const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
@@ -862,6 +872,7 @@ export function WebmailNextWorkbench({
       );
     },
     refetchInterval: (query) =>
+      !folderAccessLost(query.state.error) &&
       conversationCatchupDelay(query.state.error) == null &&
       !activeQuery &&
       (query.state.data?.pages.length ?? 0) <= 1
@@ -873,7 +884,57 @@ export function WebmailNextWorkbench({
     },
   });
 
-  const pages = messagePages?.pages;
+  const folderUnavailable = !isCrossFolder && folderAccessLost(listError);
+  const pages = folderUnavailable ? undefined : messagePages?.pages;
+  useEffect(() => {
+    if (!folderUnavailable) return;
+    pendingComposeSource.current?.abort();
+    setOpened(null);
+    setCursorUid(null);
+    setCursorFolderEnc(null);
+    queryClient.removeQueries({
+      queryKey: ["webmail", "detail"],
+      predicate: ({ queryKey }) =>
+        typeof queryKey[2] === "string" &&
+        sameMailbox(queryKey[2], activeFolder),
+    });
+    const containsFolder = (data: unknown) =>
+      (
+        data as InfiniteData<{ messages: MessageSummary[] }> | undefined
+      )?.pages.some((page) =>
+        page.messages.some(
+          (message) =>
+            !!message.folder_enc &&
+            sameMailbox(message.folder_enc, activeFolder),
+        ),
+      ) ?? false;
+    queryClient.removeQueries({
+      queryKey: ["thread-members"],
+      predicate: ({ queryKey, state }) =>
+        (typeof queryKey[1] === "string" &&
+          sameMailbox(queryKey[1], activeFolder)) ||
+        containsFolder(state.data),
+    });
+    queryClient.removeQueries({
+      queryKey: ["webmail", "messages"],
+      type: "inactive",
+      predicate: ({ queryKey, state }) =>
+        typeof queryKey[2] === "string" &&
+        (sameMailbox(queryKey[2], activeFolder) ||
+          (queryKey[2] === "cross-folder" && containsFolder(state.data))),
+    });
+    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    if (messagePages?.pages.length) {
+      // Discard cached pages of this active observer before retrying its first page.
+      void queryClient.resetQueries({ queryKey: messageListKey, exact: true });
+    }
+  }, [
+    folderUnavailable,
+    queryClient,
+    activeFolder,
+    messagePages,
+    messageListKey,
+  ]);
   const firstPage = pages?.[0];
   const restartedAt =
     pages?.findIndex(
@@ -1226,13 +1287,15 @@ export function WebmailNextWorkbench({
         uid: currentUid,
       };
     },
-    enabled: activeModule === "mail" && selectedUid !== null,
+    enabled:
+      activeModule === "mail" && selectedUid !== null && !folderUnavailable,
     staleTime: 5_000,
   });
 
   // Stale response rejection: verify response generation and authorization source match current state
   const messageDetail = useMemo<MessageDetail | null>(() => {
-    if (!detailResult || !detailResult.message) return null;
+    if (folderUnavailable || !detailResult || !detailResult.message)
+      return null;
     // A cached or late body may be shown only for the current UID, policy
     // generation, and authorization source. A global/manual payload must not
     // cross into a later "none" policy.
@@ -1256,6 +1319,7 @@ export function WebmailNextWorkbench({
     return detailResult.message;
   }, [
     detailResult,
+    folderUnavailable,
     selectedUid,
     authSource,
     isGlobalImagesAllowed,
@@ -3161,6 +3225,7 @@ export function WebmailNextWorkbench({
                     query={activeQuery || undefined}
                     hasMore={hasNextPage}
                     nextPageFailed={isFetchNextPageError}
+                    folderUnavailable={folderUnavailable}
                     catchupFailed={conversationCatchupDelay(listError) != null}
                     cursorReset={messageListData?.cursor_reset}
                     isLoadingMore={isFetchingNextPage}

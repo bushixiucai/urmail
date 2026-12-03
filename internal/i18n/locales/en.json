@@ -2687,6 +2687,7 @@
   "webmail_next.list_more_rows": "Load more",
   "webmail_next.list_reset": "The list changed. Your position has been refreshed.",
   "webmail_next.list_catchup_failed": "The conversation list is still syncing. Try again shortly.",
+  "webmail_next.folder_unavailable": "This folder is no longer available. Choose another folder or retry.",
   "webmail_next.list_next_failed": "Could not load the next page.",
   "webmail_next.thread_partial": "This conversation includes messages from available folders. Some folders could not be included.",
   "webmail_next.bulk_no_matches": "No messages match this action.",

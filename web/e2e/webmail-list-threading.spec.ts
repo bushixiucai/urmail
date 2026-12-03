@@ -938,3 +938,111 @@ test("an enabled index honors Retry-After on initial load, refresh and continuat
     "false",
   );
 });
+
+for (const status of [403, 404]) {
+  test(`a folder returning ${status} during pagination drops cached rows and the opened body but keeps other folders accessible`, async ({
+    page,
+  }) => {
+    await setupListFixture(page);
+    let revoked = false,
+      navigationReads = 0;
+    const message = indexedRow(801);
+    await page.route("**/api/v1/mailbox/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/folders")) {
+        navigationReads++;
+        return route.fulfill({
+          json: {
+            folders: [
+              ...(revoked
+                ? []
+                : [
+                    {
+                      name: "INBOX",
+                      name_enc: "INBOX",
+                      flags: [],
+                      delimiter: "/",
+                    },
+                  ]),
+              {
+                name: "Archive",
+                name_enc: "Archive",
+                flags: ["\\Archive"],
+                delimiter: "/",
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname.endsWith("/Archive/messages")) {
+        return route.fulfill({
+          json: {
+            messages: [{ ...message, subject: "Accessible archive message" }],
+            total: 1,
+            uid_validity: 7,
+            conversation_mode: "individual",
+          },
+        });
+      }
+      if (url.pathname.endsWith("/messages")) {
+        if (url.searchParams.has("page_token")) revoked = true;
+        if (revoked)
+          return route.fulfill({
+            status,
+            json: {
+              error: {
+                code: status === 404 ? "MESSAGE_NOT_FOUND" : "FORBIDDEN",
+              },
+            },
+          });
+        return route.fulfill({
+          json: {
+            messages: [message],
+            conversation_mode: "indexed",
+            uid_validity: 7,
+            conversation_revision: 1,
+            total: 2,
+            total_messages: 2,
+            next_page_token: "second",
+          },
+        });
+      }
+      if (url.pathname.endsWith("/thread"))
+        return route.fulfill({
+          json: {
+            messages: [{ ...message, folder_enc: "INBOX", folder: "INBOX" }],
+            conversation_id: message.conversation_id,
+            scope: "indexed",
+            total: 1,
+            unread_count: 0,
+          },
+        });
+      if (url.pathname.endsWith("/messages/801"))
+        return route.fulfill({
+          json: {
+            ...message,
+            text: "Previously accessible body",
+            attachments: [],
+          },
+        });
+      return route.fallback();
+    });
+    await page.goto("/webmail/inbox");
+    await page
+      .getByTestId("mail-row-801")
+      .getByText("Independent alert")
+      .click();
+    await expect(page.getByText("Previously accessible body")).toBeVisible();
+    const readsBefore = navigationReads;
+    await page.getByTestId("list-load-more").click();
+    await expect(
+      page.getByText("此文件夹已无法访问，请选择其他文件夹或重试。"),
+    ).toBeVisible();
+    await expect(page.getByTestId("mail-row-801")).toHaveCount(0);
+    await expect(page.getByText("Previously accessible body")).toHaveCount(0);
+    await expect.poll(() => navigationReads).toBeGreaterThan(readsBefore);
+    await page.getByTestId("nav-folder-archive").click();
+    await expect(page.getByText("Accessible archive message")).toBeVisible();
+    await expect(page.getByText("Previously accessible body")).toHaveCount(0);
+  });
+}
