@@ -41,6 +41,15 @@ func runConversationIndex(ctx context.Context, args []string) error {
 	default:
 		return errors.New("unknown conversation-index command")
 	}
+	if mode != "status" {
+		held, err := backupWritersHeldChecked()
+		if err != nil {
+			return fmt.Errorf("cannot verify conversation index maintenance hold: %w", err)
+		}
+		if held {
+			return errors.New("conversation index refused during backup, restore or upgrade hold")
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -57,9 +66,6 @@ func runConversationIndex(ctx context.Context, args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(plan)
-	}
-	if backupWritersHeld() {
-		return errors.New("conversation index refused during backup, restore or upgrade hold")
 	}
 	if mode == "prune" {
 		return conversationindex.Prune(ctx, pool, owner)

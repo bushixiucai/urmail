@@ -11,10 +11,21 @@ import time
 
 def command(args, payload=b""):
     # Mail headers never go on the command line or into failure logs.
-    proc = subprocess.run(["docker", "compose", "exec", "-T", *args],
+    # Only these administrative CLI calls need to traverse the protected
+    # maintenance directory. The web process and doveadm keep their service users.
+    index_cli = (args[:3] == ["urmaild", "urmailctl", "conversation-index"] and
+                 len(args) > 3 and args[3] in ("status", "stage", "sync", "prune"))
+    options = ["--user", "0:0"] if index_cli else []
+    proc = subprocess.run(["docker", "compose", "exec", "-T", *options, *args],
                           input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           timeout=300, check=False)
     if proc.returncode:
+        if index_cli:
+            # Surface the two maintenance outcomes without echoing arbitrary stderr.
+            if proc.stderr.startswith(b"urmailctl: cannot verify conversation index maintenance hold:"):
+                raise RuntimeError("cannot verify conversation index maintenance hold")
+            if proc.stderr.strip() == b"urmailctl: conversation index refused during backup, restore or upgrade hold":
+                raise RuntimeError("conversation index refused during backup, restore or upgrade hold")
         # doveadm may include sender-controlled header contents in diagnostics.
         raise RuntimeError(f"{args[0]} {args[1]} failed (exit {proc.returncode})")
     return json.loads(proc.stdout) if proc.stdout.strip() else None

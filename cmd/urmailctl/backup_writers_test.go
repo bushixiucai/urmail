@@ -60,3 +60,26 @@ func TestBackupRefusesUndeterminableWriterState(t *testing.T) {
 		t.Fatalf("backup must fail on an undeterminable writer state, got %v", err)
 	}
 }
+
+func TestConversationIndexWriterHoldErrors(t *testing.T) {
+	t.Setenv("URMAIL_MAINTENANCE_ROOT", t.TempDir())
+	t.Setenv("URMAIL_WORKERS_HELD", "")
+	t.Setenv("URMAIL_QUARANTINED", "")
+	previous := backupHoldLstat
+	t.Cleanup(func() { backupHoldLstat = previous })
+	backupHoldLstat = func(string) (os.FileInfo, error) { return nil, fs.ErrPermission }
+	for _, mode := range []string{"stage", "sync", "prune", "enable", "disable"} {
+		args := []string{mode, "--tenant-id", "1", "--mailbox-id", "1"}
+		if mode == "enable" || mode == "disable" {
+			args = append(args, "--folder", "INBOX")
+		}
+		t.Setenv("URMAIL_WORKERS_HELD", "")
+		if err := runConversationIndex(t.Context(), args); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "cannot verify conversation index maintenance hold") {
+			t.Fatalf("%s inspection error: %v", mode, err)
+		}
+		t.Setenv("URMAIL_WORKERS_HELD", "1")
+		if err := runConversationIndex(t.Context(), args); err == nil || err.Error() != "conversation index refused during backup, restore or upgrade hold" {
+			t.Fatalf("%s real hold: %v", mode, err)
+		}
+	}
+}
