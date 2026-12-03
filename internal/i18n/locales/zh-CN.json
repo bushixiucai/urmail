@@ -1925,6 +1925,8 @@
   "page.webmail.compose_prepare_new_send": "明确发起一次新发送",
   "page.webmail.compose_quote": "引用",
   "page.webmail.compose_quote_original": "在本次草稿中引用原邮件",
+  "page.webmail.compose_attachment_read_failed": "无法读取附件，请重新选择文件。",
+  "page.webmail.compose_draft_restore_failed": "无法完整恢复草稿及其附件，请重新打开草稿后重试。",
   "page.webmail.compose_reading_attachments": "正在读取附件，请稍候",
   "page.webmail.compose_receipt_load_failed": "无法核对这份草稿的发送状态，请重试。",
   "page.webmail.compose_reconcile_draft": "核对保存结果",

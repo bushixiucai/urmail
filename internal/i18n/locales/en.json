@@ -1925,6 +1925,8 @@
   "page.webmail.compose_prepare_new_send": "Send again as a new attempt",
   "page.webmail.compose_quote": "Quote",
   "page.webmail.compose_quote_original": "Include the original message in this draft",
+  "page.webmail.compose_attachment_read_failed": "An attachment could not be read. Select the file again.",
+  "page.webmail.compose_draft_restore_failed": "The draft could not be restored with its attachments. Reopen it to try again.",
   "page.webmail.compose_reading_attachments": "Reading attachments, please wait",
   "page.webmail.compose_receipt_load_failed": "Unable to check this draft’s send status. Retry before editing.",
   "page.webmail.compose_reconcile_draft": "Check draft save",

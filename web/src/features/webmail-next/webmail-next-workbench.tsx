@@ -70,7 +70,7 @@ import {
   listMessages,
   crossFolderSearch,
   getMessage,
-  fetchAttachmentBlob,
+  fetchAttachmentAsOutgoing,
   flagMessages,
   deleteMessages,
   moveMessages,
@@ -96,6 +96,7 @@ import {
   getMailboxRules,
   saveMailboxRules,
   getMailboxSettings,
+  listMailboxIdentities,
   type AttachmentMeta,
   type MailboxSettingsView,
   type MessageDetail,
@@ -189,6 +190,7 @@ export function WebmailNextWorkbench({
   const moveTokenRef = useRef(0);
   const [sendNonce, setSendNonce] = useState(0);
   const [composeCc, setComposeCc] = useState<string[]>([]);
+  const [composeBcc, setComposeBcc] = useState<string[]>([]);
   const [pendingPermanentUids, setPendingPermanentUids] = useState<
     number[] | null
   >(null);
@@ -806,49 +808,34 @@ export function WebmailNextWorkbench({
   // uid can pick the wrong member. Stack callers pass folderEnc.
   const findStackMember = (uid: number, folderEnc?: string) =>
     resolveStackMember(stackMembers, uid, folderEnc, activeFolder);
-  const blobToBase64 = (blob: Blob): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || "");
-        const comma = res.indexOf(",");
-        resolve(comma >= 0 ? res.slice(comma + 1) : res);
-      };
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-
   const attachmentsToOutgoing = async (
     folderEnc: string,
     uid: number,
     uidValidity: number | undefined,
-    attachments: AttachmentMeta[] | undefined,
+    attachments: AttachmentMeta[] = [],
   ): Promise<OutgoingAttachment[]> => {
-    if (!attachments || attachments.length === 0) return [];
-    const out: OutgoingAttachment[] = [];
-    let totalBytes = 0;
-    for (const att of attachments) {
-      if (att.size > MAX_SEND_ATTACHMENT_BYTES) continue;
-      if (totalBytes + att.size > MAX_SEND_TOTAL_ATTACHMENT_BYTES) break;
-      try {
-        const blob = await fetchAttachmentBlob(
+    if (
+      attachments.reduce((total, item) => total + item.size, 0) >
+      MAX_SEND_TOTAL_ATTACHMENT_BYTES
+    ) {
+      throw new Error("ATTACHMENT_TOO_LARGE");
+    }
+    const outgoing: OutgoingAttachment[] = [];
+    for (const attachment of attachments) {
+      if (attachment.size > MAX_SEND_ATTACHMENT_BYTES)
+        throw new Error("ATTACHMENT_TOO_LARGE");
+      outgoing.push(
+        await fetchAttachmentAsOutgoing(
           folderEnc,
           uid,
-          att.part_id,
+          attachment.part_id,
+          attachment.filename,
+          attachment.content_type,
           uidValidity,
-        );
-        const content_base64 = await blobToBase64(blob);
-        out.push({
-          filename: att.filename,
-          content_type: att.content_type || "application/octet-stream",
-          content_base64,
-        });
-        totalBytes += att.size;
-      } catch {
-        // skip attachment that failed to fetch
-      }
+        ),
+      );
     }
-    return out;
+    return outgoing;
   };
 
   const draftsEnc = resolveSpecialFolder(
@@ -904,9 +891,11 @@ export function WebmailNextWorkbench({
             outgoing,
             detail.uid,
             detail.uid_validity ?? message?.uid_validity,
+            detail.from?.[0]?.email,
+            (detail.bcc ?? []).map((entry) => entry.email).filter(Boolean),
           );
         } catch {
-          // fallback to normal read if draft detail fails
+          setMoveNotice(t("page.webmail.compose_draft_restore_failed"));
         }
       })();
       return;
@@ -1129,8 +1118,10 @@ export function WebmailNextWorkbench({
     uid?: number,
     uidValidity?: number,
     from = "",
+    bcc: string[] = [],
   ) => {
     setComposeFrom(from);
+    setComposeBcc(bcc);
     setComposeTo(to);
     setComposeCc(cc);
     setComposeSubject(subject);
@@ -1656,44 +1647,60 @@ export function WebmailNextWorkbench({
   const replySubject = (subject: string) =>
     subject.toLowerCase().startsWith("re:") ? subject : `Re: ${subject}`;
 
-  const openInlineReply = (msg: ReplySource) => {
-    const sender = msg.from?.[0]?.email;
-    const { quotedHtml, quotedText } = buildReplyQuote(msg);
-    setInlineReply({
-      to: sender ? [sender] : [],
-      cc: [],
-      bcc: [],
-      subject: replySubject(msg.subject),
-      html: quotedHtml,
-      text: quotedText,
-      inReplyTo: msg.message_id,
-    });
-  };
-
-  const openInlineReplyAll = (msg: ReplySource) => {
-    const me = (getMailboxAddress() ?? "").toLowerCase();
-    const to = (msg.from ?? [])
-      .map((item) => item.email)
-      .filter((email) => email && email.toLowerCase() !== me);
-    const seen = new Set(to.map((email) => email.toLowerCase()));
-    const cc = [...(msg.to ?? []), ...(msg.cc ?? [])]
-      .map((item) => item.email)
-      .filter((email) => {
-        const key = email.toLowerCase();
-        if (!email || key === me || seen.has(key)) return false;
+  const prepareReply = async (msg: ReplySource, replyAll: boolean) => {
+    const identities = await Promise.resolve()
+      .then(() => listMailboxIdentities())
+      .then((result) => result.identities ?? [])
+      .catch(() => []);
+    const own = new Set(
+      [getMailboxAddress(), ...identities.map((identity) => identity.address)]
+        .filter(Boolean)
+        .map((address) => address?.toLowerCase()),
+    );
+    const seen = new Set(own);
+    const collect = (addresses?: ReplySource["from"]) =>
+      (addresses ?? []).flatMap(({ email }) => {
+        const key = email?.trim().toLowerCase();
+        if (!key || seen.has(key)) return [];
         seen.add(key);
-        return true;
+        return [email.trim()];
       });
-    const { quotedHtml, quotedText } = buildReplyQuote(msg);
-    setInlineReply({
+    const authors = msg.reply_to?.length ? msg.reply_to : msg.from;
+    const to = collect(authors);
+    if (replyAll && to.length === 0) to.push(...collect(msg.to));
+    const cc = replyAll ? collect([...(msg.to ?? []), ...(msg.cc ?? [])]) : [];
+    const preferences = mailboxSettings?.preferences;
+    const matched =
+      preferences?.reply_identity === "default"
+        ? undefined
+        : [...(msg.to ?? []), ...(msg.cc ?? []), ...(msg.from ?? [])].find(
+            ({ email }) => own.has(email?.toLowerCase()),
+          )?.email;
+    const preferred = preferences?.default_from;
+    const from =
+      matched ||
+      (typeof preferred === "string" && own.has(preferred.toLowerCase())
+        ? preferred
+        : undefined);
+    const { quotedHtml: html, quotedText: text } = buildReplyQuote(msg);
+    return {
+      from,
       to,
       cc,
       bcc: [],
       subject: replySubject(msg.subject),
-      html: quotedHtml,
-      text: quotedText,
+      html,
+      text,
       inReplyTo: msg.message_id,
-    });
+    };
+  };
+
+  const openInlineReply = (msg: ReplySource) => {
+    void prepareReply(msg, false).then(setInlineReply);
+  };
+
+  const openInlineReplyAll = (msg: ReplySource) => {
+    void prepareReply(msg, true).then(setInlineReply);
   };
 
   const handleToggleLabel = async (
@@ -1755,46 +1762,36 @@ export function WebmailNextWorkbench({
 
   type ReplySource = Pick<
     MessageDetail,
-    "from" | "to" | "cc" | "subject" | "date" | "text" | "html" | "message_id"
+    | "from"
+    | "reply_to"
+    | "to"
+    | "cc"
+    | "subject"
+    | "date"
+    | "text"
+    | "html"
+    | "message_id"
   >;
 
-  const handleReply = (msg: ReplySource) => {
-    const sender = msg.from?.[0]?.email;
-    const { quotedHtml, quotedText } = buildReplyQuote(msg);
-    openCompose(
-      sender ? [sender] : [],
-      replySubject(msg.subject),
-      [],
-      quotedHtml,
-      quotedText,
-      msg.message_id,
-    );
+  const openReplyDock = (msg: ReplySource, replyAll: boolean) => {
+    void prepareReply(msg, replyAll).then((draft) => {
+      openCompose(
+        draft.to,
+        draft.subject,
+        draft.cc,
+        draft.html,
+        draft.text,
+        draft.inReplyTo,
+        [],
+        undefined,
+        undefined,
+        draft.from,
+      );
+    });
   };
 
-  const handleReplyAll = (msg: ReplySource) => {
-    const me = (getMailboxAddress() ?? "").toLowerCase();
-    const to = (msg.from ?? [])
-      .map((item) => item.email)
-      .filter((email) => email && email.toLowerCase() !== me);
-    const seen = new Set(to.map((email) => email.toLowerCase()));
-    const cc = [...(msg.to ?? []), ...(msg.cc ?? [])]
-      .map((item) => item.email)
-      .filter((email) => {
-        const key = email.toLowerCase();
-        if (!email || key === me || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-    const { quotedHtml, quotedText } = buildReplyQuote(msg);
-    openCompose(
-      to,
-      replySubject(msg.subject),
-      cc,
-      quotedHtml,
-      quotedText,
-      msg.message_id,
-    );
-  };
+  const handleReply = (msg: ReplySource) => openReplyDock(msg, false);
+  const handleReplyAll = (msg: ReplySource) => openReplyDock(msg, true);
 
   // Forward intentionally opens a fresh thread: per product decision (PM,
   // 2026-11-17) the forwarded copy must NOT carry in_reply_to, so it stays
@@ -1810,17 +1807,21 @@ export function WebmailNextWorkbench({
         msg.uid,
         msg.uid_validity,
         msg.attachments,
-      ).then((outgoing) => {
-        openCompose(
-          [],
-          subject,
-          [],
-          quotedHtml,
-          quotedText,
-          undefined,
-          outgoing,
+      )
+        .then((outgoing) => {
+          openCompose(
+            [],
+            subject,
+            [],
+            quotedHtml,
+            quotedText,
+            undefined,
+            outgoing,
+          );
+        })
+        .catch(() =>
+          setMoveNotice(t("page.webmail.forward_attachments_failed")),
         );
-      });
       return;
     }
     openCompose([], subject, [], quotedHtml, quotedText);
@@ -2702,6 +2703,8 @@ export function WebmailNextWorkbench({
                   inlineReplySlot={
                     inlineReply ? (
                       <WebmailInlineReply
+                        key={inlineReply.inReplyTo ?? inlineReply.subject}
+                        initialFrom={inlineReply.from}
                         initialTo={inlineReply.to}
                         initialCc={inlineReply.cc}
                         initialSubject={inlineReply.subject}
@@ -2727,7 +2730,8 @@ export function WebmailNextWorkbench({
                             [],
                             undefined,
                             undefined,
-                            transferred.from || "",
+                            transferred.from,
+                            transferred.bcc,
                           );
                         }}
                         onOpenAISettings={() => {
@@ -2824,7 +2828,8 @@ export function WebmailNextWorkbench({
                   md.attachments,
                   md.uid,
                   md.uidValidity,
-                  md.from || "",
+                  md.from,
+                  md.bcc,
                 );
               }}
               className="h-9 px-3 rounded-t-lg bg-[var(--vellum-ink)] text-white text-xs font-medium shadow-lg max-w-[180px] truncate"
@@ -2843,6 +2848,7 @@ export function WebmailNextWorkbench({
         initialFrom={composeFrom}
         initialTo={composeTo}
         initialCc={composeCc}
+        initialBcc={composeBcc}
         initialSubject={composeSubject}
         initialHtml={composeHtml}
         initialText={composeText}
@@ -2860,6 +2866,7 @@ export function WebmailNextWorkbench({
           ]);
           setIsComposeOpen(false);
         }}
+        onDraftDiscarded={() => refetchMessages()}
         onOpenAISettings={() => {
           setSettingsTab("ai");
           setIsSettingsOpen(true);
