@@ -32,6 +32,7 @@ import {
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { WebmailAICueStrip } from "./ai/webmail-ai-cue-strip";
 import { WebmailStructuredSummary } from "./ai/webmail-structured-summary";
+import { MailboxInvitationPanel } from "@/features/webmail/mailbox-invitation-panel";
 import { sanitizeHtmlMail } from "@/features/webmail/sanitize-html-mail";
 import {
   sanitizeHtmlMailAsync,
@@ -1497,6 +1498,28 @@ export function WebmailReadingPane({
             </div>
           </div>
         </div>
+
+        {Boolean(
+          message.attachments?.some(
+            (a) =>
+              a.content_type?.toLowerCase().includes("calendar") ||
+              a.filename?.toLowerCase().endsWith(".ics"),
+          ),
+        ) &&
+          folderEnc &&
+          message.uid > 0 &&
+          (message.uid_validity ?? 0) > 0 && (
+            <div
+              data-testid="reading-ics-rsvp-card"
+              className="mx-6 mt-4 p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+            >
+              <MailboxInvitationPanel
+                folderEnc={folderEnc}
+                uid={message.uid}
+                uidValidity={message.uid_validity!}
+              />
+            </div>
+          )}
 
         {bodySlot}
         {inlineReplySlot}

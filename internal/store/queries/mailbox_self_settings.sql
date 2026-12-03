@@ -181,3 +181,22 @@ SET mfa_enabled = sqlc.arg(mfa_enabled),
     mfa_recovery_codes = sqlc.arg(mfa_recovery_codes),
     credential_version = credential_version + 1
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(mailbox_id) AND status = 'active';
+
+-- name: PlatformGetMailboxAppPasswordByPrefix :one
+-- scope: platform
+
+SELECT id, password_hash, scopes
+FROM mailbox_app_passwords
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND mailbox_id = sqlc.arg(mailbox_id)
+  AND prefix = sqlc.arg(prefix)
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > (CAST(strftime('%s','now') AS INTEGER)*1000000))
+LIMIT 1;
+
+-- name: PlatformTouchMailboxAppPasswordLastUsed :exec
+-- scope: platform
+
+UPDATE mailbox_app_passwords
+SET last_used_at = (CAST(strftime('%s','now') AS INTEGER)*1000000)
+WHERE tenant_id = sqlc.arg(tenant_id) AND mailbox_id = sqlc.arg(mailbox_id) AND id = sqlc.arg(id);

@@ -806,6 +806,13 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/scheduled-sends/:id", mailboxNative.CancelScheduledSend)
 			mailboxAuthed.POST("/scheduled-sends/:id/repair-sent-copy", mailboxNative.RepairScheduledSentCopy)
 			mailboxAuthed.POST("/password", mailboxNative.ChangePassword)
+			mailboxAuthed.GET("/mfa/status", mailboxNative.GetMailboxMFAStatus)
+			mailboxAuthed.POST("/mfa/enroll", mailboxNative.EnrollMailboxMFA)
+			mailboxAuthed.POST("/mfa/verify-enroll", mailboxNative.VerifyEnrollMailboxMFA)
+			mailboxAuthed.POST("/mfa/disable", mailboxNative.DisableMailboxMFA)
+			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
+			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
+			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
 			// WEBMAIL-005 signature, display name, preferences, identities.
 			mailboxAuthed.GET("/settings", mailboxNative.GetSettings)
 			mailboxAuthed.PUT("/settings", mailboxNative.PutSettings)

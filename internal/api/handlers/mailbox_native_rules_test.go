@@ -91,7 +91,7 @@ func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 	r.POST("/rules/takeover", h.TakeoverRules)
 
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules", nil))
+	r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/rules", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /rules status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -110,7 +110,7 @@ func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"use_parsed":true,"confirmed":true}`)
 	rec2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/rules/takeover", body)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/rules/takeover", body)
 	req2.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {

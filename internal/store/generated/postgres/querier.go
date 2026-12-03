@@ -496,6 +496,7 @@ type Querier interface {
 	PlatformGetEventAny(ctx context.Context, arg PlatformGetEventAnyParams) (MailboxEvents, error)
 	PlatformGetEventByUID(ctx context.Context, arg PlatformGetEventByUIDParams) (MailboxEvents, error)
 	PlatformGetLegacyScheduledCopy(ctx context.Context) (MailboxScheduledSends, error)
+	PlatformGetMailboxAppPasswordByPrefix(ctx context.Context, arg PlatformGetMailboxAppPasswordByPrefixParams) (PlatformGetMailboxAppPasswordByPrefixRow, error)
 	// Platform-side archive writes. The archive pipe runs outside a tenant
 	// transaction, so these queries live in a platform_*.sql file.
 	PlatformGetMailboxByAddress(ctx context.Context, address string) (PlatformGetMailboxByAddressRow, error)
@@ -784,6 +785,7 @@ type Querier interface {
 	PlatformTakeReminderScan(ctx context.Context) ([]MailboxEvents, error)
 	PlatformTakeoverLegacySieve(ctx context.Context, arg PlatformTakeoverLegacySieveParams) (int64, error)
 	PlatformTenantBrandMatches(ctx context.Context, arg PlatformTenantBrandMatchesParams) (bool, error)
+	PlatformTouchMailboxAppPasswordLastUsed(ctx context.Context, arg PlatformTouchMailboxAppPasswordLastUsedParams) error
 	PlatformTransportCertificateAllowed(ctx context.Context, fqdn string) (bool, error)
 	PlatformUnbindBrandHost(ctx context.Context, hostname string) (int64, error)
 	PlatformUpdateAIDraft(ctx context.Context, arg PlatformUpdateAIDraftParams) (int64, error)

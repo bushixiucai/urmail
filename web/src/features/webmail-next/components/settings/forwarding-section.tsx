@@ -24,7 +24,7 @@ import {
 import { formatFullDate } from "../../lib/format-list-date";
 
 export function ForwardingSection() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -319,7 +319,11 @@ export function ForwardingSection() {
                                   "settings.forwarding.last_ok",
                                   "Last forwarded",
                                 )}
-                                : {formatFullDate(item.last_forwarded_at)}
+                                :{" "}
+                                {formatFullDate(
+                                  item.last_forwarded_at,
+                                  i18n.language,
+                                )}
                               </span>
                             )}
                             {item.last_error && (

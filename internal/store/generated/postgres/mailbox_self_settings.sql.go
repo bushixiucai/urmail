@@ -140,6 +140,36 @@ func (q *Queries) PlatformDeleteMailboxLabel(ctx context.Context, arg PlatformDe
 	return result.RowsAffected(), nil
 }
 
+const platformGetMailboxAppPasswordByPrefix = `-- name: PlatformGetMailboxAppPasswordByPrefix :one
+SELECT id, password_hash, scopes
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint
+  AND mailbox_id = $2::bigint
+  AND prefix = $3::text
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1
+`
+
+type PlatformGetMailboxAppPasswordByPrefixParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Prefix    string `json:"prefix"`
+}
+
+type PlatformGetMailboxAppPasswordByPrefixRow struct {
+	ID           int64  `json:"id"`
+	PasswordHash string `json:"password_hash"`
+	Scopes       string `json:"scopes"`
+}
+
+func (q *Queries) PlatformGetMailboxAppPasswordByPrefix(ctx context.Context, arg PlatformGetMailboxAppPasswordByPrefixParams) (PlatformGetMailboxAppPasswordByPrefixRow, error) {
+	row := q.db.QueryRow(ctx, platformGetMailboxAppPasswordByPrefix, arg.TenantID, arg.MailboxID, arg.Prefix)
+	var i PlatformGetMailboxAppPasswordByPrefixRow
+	err := row.Scan(&i.ID, &i.PasswordHash, &i.Scopes)
+	return i, err
+}
+
 const platformGetMailboxMFAState = `-- name: PlatformGetMailboxMFAState :one
 SELECT id, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes
@@ -573,6 +603,23 @@ func (q *Queries) PlatformSetMailboxMFAConfig(ctx context.Context, arg PlatformS
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const platformTouchMailboxAppPasswordLastUsed = `-- name: PlatformTouchMailboxAppPasswordLastUsed :exec
+UPDATE mailbox_app_passwords
+SET last_used_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
+`
+
+type PlatformTouchMailboxAppPasswordLastUsedParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformTouchMailboxAppPasswordLastUsed(ctx context.Context, arg PlatformTouchMailboxAppPasswordLastUsedParams) error {
+	_, err := q.db.Exec(ctx, platformTouchMailboxAppPasswordLastUsed, arg.TenantID, arg.MailboxID, arg.ID)
+	return err
 }
 
 const platformUpdateMailboxLabel = `-- name: PlatformUpdateMailboxLabel :one

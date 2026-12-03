@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock, Loader2, X } from "lucide-react";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   createMailboxSession,
   getMailboxAddress,
@@ -26,6 +27,9 @@ export function WebmailReauthModal({
   );
   const address = addressProp || addressInput || getMailboxAddress() || "";
   const [password, setPassword] = useState("");
+  const [mfaStep, setMfaStep] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,11 +41,26 @@ export function WebmailReauthModal({
     setBusy(true);
     setError(null);
     try {
-      const res = await createMailboxSession(address, password, true);
+      const mfa = mfaStep
+        ? useRecoveryCode
+          ? { recoveryCode: mfaCode.trim() }
+          : { totpCode: mfaCode.trim() }
+        : undefined;
+      const res = await createMailboxSession(address, password, true, mfa);
       setMailboxSession(res, true);
       setPassword("");
+      setMfaStep(false);
+      setMfaCode("");
       onUnlocked();
     } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        err.code === "MAILBOX_MFA_REQUIRED"
+      ) {
+        setMfaStep(true);
+        setMfaCode("");
+        return;
+      }
       setError(
         err instanceof Error
           ? err.message
@@ -101,12 +120,44 @@ export function WebmailReauthModal({
             )}
             <input
               type="password"
-              autoFocus
+              autoFocus={!mfaStep}
+              disabled={mfaStep}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t("webmail_next.reauth_password_ph", "Password")}
               className="w-full h-9 px-3 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
             />
+            {mfaStep && (
+              <div className="mt-2 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--vellum-ink-secondary)]">
+                    {useRecoveryCode
+                      ? t("webmail_next.reauth_recovery_ph", "Recovery code")
+                      : t("webmail_next.reauth_totp_ph", "Authenticator code")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryCode((v) => !v);
+                      setMfaCode("");
+                    }}
+                    className="underline text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  >
+                    {useRecoveryCode
+                      ? t("webmail_next.reauth_use_totp", "Use TOTP")
+                      : t("webmail_next.reauth_use_recovery", "Use recovery")}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder={useRecoveryCode ? "xxxxxx-xxxxxx" : "123456"}
+                  className="w-full h-9 px-3 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] tabular-nums focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                />
+              </div>
+            )}
           </div>
           {error && (
             <div className="text-xs text-[var(--vellum-danger-text)] bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded px-2.5 py-1.5">

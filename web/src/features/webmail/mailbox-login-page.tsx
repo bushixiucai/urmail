@@ -34,6 +34,9 @@ export function MailboxLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
+  const [mfaStep, setMfaStep] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -89,14 +92,28 @@ export function MailboxLoginPage() {
     setError(null);
     setBusy(true);
     try {
+      const mfa = mfaStep
+        ? useRecoveryCode
+          ? { recoveryCode: mfaCode.trim() }
+          : { totpCode: mfaCode.trim() }
+        : undefined;
       const session = await createMailboxSession(
         email.trim(),
         password,
         remember,
+        mfa,
       );
       setMailboxSession(session, remember);
       navigate(next, { replace: true });
     } catch (err: unknown) {
+      if (
+        err instanceof ApiRequestError &&
+        err.code === "MAILBOX_MFA_REQUIRED"
+      ) {
+        setMfaStep(true);
+        setMfaCode("");
+        return;
+      }
       if (err instanceof ApiRequestError) {
         setError(
           t(`error.${err.code}`, {
@@ -169,12 +186,50 @@ export function MailboxLoginPage() {
                   type="password"
                   autoComplete="current-password"
                   required
+                  disabled={mfaStep}
                   className="pl-9"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
             </div>
+            {mfaStep && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="mailbox-mfa-code"
+                    className="text-sm font-medium"
+                  >
+                    {useRecoveryCode
+                      ? t("page.webmail.field_recovery_code", "Recovery code")
+                      : t("page.webmail.field_totp_code", "Authenticator code")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryCode((v) => !v);
+                      setMfaCode("");
+                    }}
+                    className="text-xs underline text-muted-foreground hover:text-foreground"
+                  >
+                    {useRecoveryCode
+                      ? t("page.webmail.use_totp", "Use authenticator app")
+                      : t("page.webmail.use_recovery", "Use a recovery code")}
+                  </button>
+                </div>
+                <Input
+                  id="mailbox-mfa-code"
+                  data-testid="input-mailbox-mfa-code"
+                  type="text"
+                  autoFocus
+                  required
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder={useRecoveryCode ? "xxxxxx-xxxxxx" : "123456"}
+                  className="tabular-nums"
+                />
+              </div>
+            )}
 
             <div className="flex items-center space-x-2">
               <input

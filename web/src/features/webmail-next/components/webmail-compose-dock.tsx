@@ -335,8 +335,8 @@ export function WebmailComposeDock({
         html: draft.html || undefined,
         attachments: draft.attachments,
         in_reply_to: inReplyTo || draft.in_reply_to || undefined,
-        replace_uid: draft.uid,
-        replace_uid_validity: draft.uid_validity,
+        uid: draft.uid,
+        uid_validity: draft.uid_validity,
       });
       if (saved.uid && saved.uid_validity) {
         await scheduleSend(
@@ -376,8 +376,8 @@ export function WebmailComposeDock({
           html: draft.html || undefined,
           attachments: draft.attachments,
           in_reply_to: inReplyTo || draft.in_reply_to || undefined,
-          replace_uid: draft.uid,
-          replace_uid_validity: draft.uid_validity,
+          uid: draft.uid,
+          uid_validity: draft.uid_validity,
         });
         if (saved.uid && saved.uid_validity) {
           const sched = await scheduleSend(
@@ -865,8 +865,8 @@ export function WebmailComposeDock({
                               onClick={() => {
                                 setSnippetsOpen(false);
                                 updateDraft({
-                                  text: `${draft.text || ""}${draft.text ? "\n" : ""}${s.body}`,
-                                  html: `${draft.html || ""}<p>${s.body}</p>`,
+                                  text: `${draft.text || ""}${draft.text ? "\n" : ""}${s.content}`,
+                                  html: `${draft.html || ""}<p>${s.content}</p>`,
                                 });
                               }}
                               className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"

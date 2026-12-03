@@ -2079,6 +2079,16 @@ WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3 AND deleted_at IS NULL
 	"PlatformGetLegacyScheduledCopy": `-- name: PlatformGetLegacyScheduledCopy :one
 SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends WHERE sent_raw IS NOT NULL ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
 `,
+	"PlatformGetMailboxAppPasswordByPrefix": `-- name: PlatformGetMailboxAppPasswordByPrefix :one
+SELECT id, password_hash, scopes
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint
+  AND mailbox_id = $2::bigint
+  AND prefix = $3::text
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1
+`,
 	"PlatformGetMailboxByAddress": `-- name: PlatformGetMailboxByAddress :one
 
 SELECT m.id, m.tenant_id, m.address
@@ -3369,6 +3379,11 @@ WHERE tenant_id = $2 AND id = $3 AND status = 'active' AND sieve_mode = 'legacy_
 `,
 	"PlatformTenantBrandMatches": `-- name: PlatformTenantBrandMatches :one
 SELECT EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND brand_id=$2 AND status IN ('active','pending'))
+`,
+	"PlatformTouchMailboxAppPasswordLastUsed": `-- name: PlatformTouchMailboxAppPasswordLastUsed :exec
+UPDATE mailbox_app_passwords
+SET last_used_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
 `,
 	"PlatformTransportCertificateAllowed": `-- name: PlatformTransportCertificateAllowed :one
 SELECT EXISTS(SELECT 1 FROM domain_transport_security t JOIN domains d ON d.id=t.domain_id AND d.tenant_id=t.tenant_id
