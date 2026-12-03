@@ -553,10 +553,11 @@ func New(opts Options) *gin.Engine {
 			"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
 		})
 	}
-	engine.OPTIONS("/Microsoft-Server-ActiveSync", protocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/Microsoft-Server-ActiveSync", protocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
-	engine.OPTIONS("/api/v1/eas", protocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/api/v1/eas", protocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
+	easProtocolAuth := mailboxNative.EASProtocolAuth()
+	engine.OPTIONS("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
+	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
+	engine.OPTIONS("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
+	engine.POST("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/healthz", healthz(opts))

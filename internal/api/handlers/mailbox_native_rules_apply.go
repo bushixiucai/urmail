@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,14 +14,17 @@ import (
 
 const applyExistingMaxMessages = 500
 
-func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageSummary) bool {
+func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageSummary, body []string) bool {
 	val := strings.ToLower(strings.TrimSpace(cond.Value))
 	header := strings.ToLower(strings.TrimSpace(cond.Header))
 	match := strings.ToLower(strings.TrimSpace(cond.Match))
 
+	if header == "always" {
+		return true
+	}
 	if header == "has_attachment" {
-		want := val == "true" || val == "1" || val == "yes"
-		return msg.HasAttachments == want
+		want := val == "" || val == "true" || val == "1" || val == "yes"
+		return msg.HasAttachments == (want != (match == "is_not"))
 	}
 	if header == "size" {
 		limit, err := strconv.ParseInt(val, 10, 64)
@@ -49,6 +53,10 @@ func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageS
 		}
 	case "subject":
 		candidates = append(candidates, strings.ToLower(msg.Subject))
+	case "body":
+		for _, part := range body {
+			candidates = append(candidates, strings.ToLower(part))
+		}
 	case "subaddress":
 		for _, a := range msg.To {
 			if _, rest, ok := strings.Cut(strings.ToLower(a.Email), "+"); ok {
@@ -66,7 +74,9 @@ func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageS
 			if c == val {
 				matched = true
 			}
-		case "contains", "not_contains", "matches":
+		case "matches":
+			matched = matched || sieveWildcardMatch(c, val)
+		case "contains", "not_contains":
 			if strings.Contains(c, val) {
 				matched = true
 			}
@@ -78,7 +88,34 @@ func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageS
 	return matched
 }
 
-func matchRuleAgainstSummary(rule sieve.Rule, msg webmail.MessageSummary) bool {
+func sieveWildcardMatch(value, pattern string) bool {
+	var expr strings.Builder
+	expr.WriteString("(?s)^")
+	escaped := false
+	for _, ch := range pattern {
+		switch {
+		case escaped:
+			expr.WriteString(regexp.QuoteMeta(string(ch)))
+			escaped = false
+		case ch == '\\':
+			escaped = true
+		case ch == '*':
+			expr.WriteString(".*")
+		case ch == '?':
+			expr.WriteString(".")
+		default:
+			expr.WriteString(regexp.QuoteMeta(string(ch)))
+		}
+	}
+	if escaped {
+		expr.WriteString(`\\`)
+	}
+	expr.WriteString("$")
+	matched, _ := regexp.MatchString(expr.String(), value)
+	return matched
+}
+
+func matchRuleAgainstSummary(rule sieve.Rule, msg webmail.MessageSummary, body []string) bool {
 	if rule.Disabled {
 		return false
 	}
@@ -91,14 +128,14 @@ func matchRuleAgainstSummary(rule sieve.Rule, msg webmail.MessageSummary) bool {
 	}
 	if strings.ToLower(rule.MatchType) == "any" {
 		for _, c := range conds {
-			if matchConditionAgainstSummary(c, msg) {
+			if matchConditionAgainstSummary(c, msg, body) {
 				return true
 			}
 		}
 		return false
 	}
 	for _, c := range conds {
-		if !matchConditionAgainstSummary(c, msg) {
+		if !matchConditionAgainstSummary(c, msg, body) {
 			return false
 		}
 	}
@@ -142,6 +179,7 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}
+	uidValidity := listRes.UIDValidity
 	all := append([]webmail.MessageSummary{}, listRes.Messages...)
 	for len(all) < applyExistingMaxMessages && listRes.NextCursor > 0 {
 		nextRes, nextErr := client.ListMessages(c.Request.Context(), "INBOX", webmail.ListOpts{
@@ -150,7 +188,11 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 			SortBy:    "date",
 			SortDesc:  true,
 		})
-		if nextErr != nil || len(nextRes.Messages) == 0 {
+		if nextErr != nil || nextRes.UIDValidity != uidValidity {
+			authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
+			return
+		}
+		if len(nextRes.Messages) == 0 {
 			break
 		}
 		all = append(all, nextRes.Messages...)
@@ -160,13 +202,39 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 		all = all[:applyExistingMaxMessages]
 	}
 
+	needsBody := false
+	for _, rule := range parsed.Rules {
+		if rule.Disabled {
+			continue
+		}
+		needsBody = needsBody || rule.Header == "body"
+		for _, cond := range rule.Conditions {
+			needsBody = needsBody || cond.Header == "body"
+		}
+	}
+	bodies := make(map[uint32][]string)
+	if needsBody {
+		for _, msg := range all {
+			detail, err := client.GetMessage(c.Request.Context(), "INBOX", msg.UID)
+			if err != nil || detail.UIDValidity != uidValidity {
+				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
+				return
+			}
+			for _, part := range []string{detail.Text, detail.HTML} {
+				if part != "" {
+					bodies[msg.UID] = append(bodies[msg.UID], part)
+				}
+			}
+		}
+	}
+
 	matched, moved, flagged := 0, 0, 0
 	for _, msg := range all {
 		var addFlags []string
 		destFolder := ""
 		msgMatched := false
 		for _, rule := range parsed.Rules {
-			if !matchRuleAgainstSummary(rule, msg) {
+			if rule.Action == "discard" || !matchRuleAgainstSummary(rule, msg, bodies[msg.UID]) {
 				continue
 			}
 			msgMatched = true

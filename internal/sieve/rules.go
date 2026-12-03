@@ -105,7 +105,7 @@ func folderValid(value string) bool {
 
 func validateCondition(c RuleCondition) error {
 	switch c.Header {
-	case "subject", "from", "to", "cc", "subaddress":
+	case "subject", "from", "to", "cc", "subaddress", "body":
 		switch c.Match {
 		case "contains", "not_contains", "is", "is_not", "matches":
 		default:
@@ -175,10 +175,20 @@ func renderSingleExpr(c RuleCondition) string {
 		n, _ := strconv.ParseInt(strings.TrimSpace(c.Value), 10, 64)
 		return fmt.Sprintf("size :%s %d", c.Match, n)
 	case "has_attachment":
-		if c.Match == "is_not" {
+		want := c.Value == "" || c.Value == "true" || c.Value == "1" || c.Value == "yes"
+		if want == (c.Match == "is_not") {
 			return `not header :contains "Content-Type" "multipart/mixed"`
 		}
 		return `header :contains "Content-Type" "multipart/mixed"`
+	case "body":
+		switch c.Match {
+		case "not_contains":
+			return fmt.Sprintf("not body :text :contains %s", literal(c.Value))
+		case "is_not":
+			return fmt.Sprintf("not body :text :is %s", literal(c.Value))
+		default:
+			return fmt.Sprintf("body :text :%s %s", c.Match, literal(c.Value))
+		}
 	case "subaddress":
 		switch c.Match {
 		case "not_contains":
@@ -229,7 +239,7 @@ func Compile(rules Rules) (string, error) {
 		return "", ErrInvalidRules
 	}
 	needsCopy := (rules.Forwarding != nil && rules.Forwarding.Enabled && rules.Forwarding.KeepCopy)
-	needsSubaddress := false
+	needsSubaddress, needsBody := false, false
 	for _, f := range rules.ForwardingTargets {
 		if f.Enabled && f.KeepCopy {
 			needsCopy = true
@@ -248,9 +258,8 @@ func Compile(rules Rules) (string, error) {
 			return "", err
 		}
 		for _, c := range conds {
-			if c.Header == "subaddress" {
-				needsSubaddress = true
-			}
+			needsSubaddress = needsSubaddress || c.Header == "subaddress"
+			needsBody = needsBody || c.Header == "body"
 		}
 		if rule.Action != "fileinto" && rule.Action != "keep" && rule.Action != "discard" {
 			return "", ErrInvalidRules
@@ -280,11 +289,14 @@ func Compile(rules Rules) (string, error) {
 
 	var out strings.Builder
 	out.WriteString(sourcePrefix + base64.RawStdEncoding.EncodeToString(raw) + "\n")
+	out.WriteString("require [\"fileinto\",\"mailbox\",\"vacation\",\"envelope\",\"date\",\"relational\",\"imap4flags\"")
 	if needsSubaddress {
-		out.WriteString("require [\"fileinto\",\"mailbox\",\"vacation\",\"envelope\",\"date\",\"relational\",\"imap4flags\",\"subaddress\"];\n")
-	} else {
-		out.WriteString("require [\"fileinto\",\"mailbox\",\"vacation\",\"envelope\",\"date\",\"relational\",\"imap4flags\"];\n")
+		out.WriteString(",\"subaddress\"")
 	}
+	if needsBody {
+		out.WriteString(",\"body\"")
+	}
+	out.WriteString("];\n")
 	if needsCopy {
 		out.WriteString("require \"copy\";\n")
 	}

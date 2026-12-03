@@ -208,7 +208,8 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		authError(c, http.StatusConflict, "SIEVE_VERSION_CONFLICT")
 		return
 	}
-	if verifiedOK, verr := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, req.Rules); verr != nil {
+	previous, _ := sieve.Decode(script)
+	if verifiedOK, verr := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, req.Rules, previous.Forwarding); verr != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	} else if !verifiedOK {
@@ -280,6 +281,7 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 		return
 	}
 	rules := req.Rules
+	var grandfathered *sieve.Forwarding
 	if req.UseParsed {
 		rawLegacy, found := readLegacySieveFile(h.StorageRoot, session.Address)
 		if !found {
@@ -287,6 +289,14 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 			return
 		}
 		rules = sieve.ParseLegacyRoundcube(rawLegacy).Rules
+		grandfathered = rules.Forwarding
+	}
+	if verified, err := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, rules, grandfathered); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	} else if !verified {
+		authError(c, http.StatusBadRequest, "FORWARDING_TARGET_UNVERIFIED")
+		return
 	}
 	compiled, err := sieve.Compile(rules)
 	if err != nil {

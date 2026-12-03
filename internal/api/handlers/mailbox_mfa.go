@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -29,6 +30,29 @@ func runMailboxPlatformTx(ctx context.Context, pool *db.Pool, fn func(pgx.Tx) er
 	return tx.Commit(ctx)
 }
 
+var errMailboxMFAChanged = errors.New("mailbox MFA configuration changed")
+
+func (h *MailboxNativeHandler) mailboxMFAState(ctx context.Context, tenantID, mailboxID int64) (state storepg.PlatformGetMailboxMFAStateRow, err error) {
+	err = runMailboxPlatformTx(ctx, h.Pool, func(tx pgx.Tx) error {
+		var lookupErr error
+		state, lookupErr = storepg.New(tx).PlatformGetMailboxMFAState(ctx, storepg.PlatformGetMailboxMFAStateParams{
+			TenantID: tenantID, MailboxID: mailboxID,
+		})
+		return lookupErr
+	})
+	return state, err
+}
+
+func (h *MailboxNativeHandler) setMailboxMFA(ctx context.Context, params storepg.PlatformSetMailboxMFAConfigParams) error {
+	return runMailboxPlatformTx(ctx, h.Pool, func(tx pgx.Tx) error {
+		updated, err := storepg.New(tx).PlatformSetMailboxMFAConfig(ctx, params)
+		if err == nil && updated != 1 {
+			return errMailboxMFAChanged
+		}
+		return err
+	})
+}
+
 func mailboxMFADisableKey(mailboxID int64) string {
 	return fmt.Sprintf("mbox-mfa-disable|%d", mailboxID)
 }
@@ -49,7 +73,8 @@ func consumeMailboxRecoveryCode(encoded []byte, candidate string) ([]byte, bool)
 	if idx < 0 {
 		return nil, false
 	}
-	remaining := append([]string(nil), hashes[:idx]...)
+	remaining := make([]string, 0, len(hashes)-1)
+	remaining = append(remaining, hashes[:idx]...)
 	remaining = append(remaining, hashes[idx+1:]...)
 	updated, err := json.Marshal(remaining)
 	if err != nil {
@@ -72,15 +97,8 @@ func (h *MailboxNativeHandler) GetMailboxMFAStatus(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	var state storepg.PlatformGetMailboxMFAStateRow
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		var err error
-		state, err = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
-			TenantID:  session.TenantID,
-			MailboxID: session.MailboxID,
-		})
-		return err
-	}); err != nil {
+	state, err := h.mailboxMFAState(c.Request.Context(), session.TenantID, session.MailboxID)
+	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -107,22 +125,12 @@ func (h *MailboxNativeHandler) EnrollMailboxMFA(c *gin.Context) {
 		return
 	}
 
-	var alreadyEnabled bool
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		state, err := storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
-			TenantID:  session.TenantID,
-			MailboxID: session.MailboxID,
-		})
-		if err != nil {
-			return err
-		}
-		alreadyEnabled = state.MfaEnabled
-		return nil
-	}); err != nil {
+	state, err := h.mailboxMFAState(c.Request.Context(), session.TenantID, session.MailboxID)
+	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if alreadyEnabled {
+	if state.MfaEnabled {
 		authError(c, http.StatusConflict, "MFA_ALREADY_ENABLED")
 		return
 	}
@@ -141,15 +149,13 @@ func (h *MailboxNativeHandler) EnrollMailboxMFA(c *gin.Context) {
 		return
 	}
 
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		_, err := storepg.New(tx).PlatformSetMailboxMFAConfig(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
-			MfaEnabled:       false,
-			MfaSecret:        pgtype.Text{String: encrypted, Valid: true},
-			MfaRecoveryCodes: []byte("[]"),
-			TenantID:         session.TenantID,
-			MailboxID:        session.MailboxID,
-		})
-		return err
+	if err := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+		MfaEnabled:                false,
+		MfaSecret:                 pgtype.Text{String: encrypted, Valid: true},
+		MfaRecoveryCodes:          []byte("[]"),
+		TenantID:                  session.TenantID,
+		MailboxID:                 session.MailboxID,
+		ExpectedCredentialVersion: state.CredentialVersion,
 	}); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -182,15 +188,8 @@ func (h *MailboxNativeHandler) VerifyEnrollMailboxMFA(c *gin.Context) {
 		return
 	}
 
-	var state storepg.PlatformGetMailboxMFAStateRow
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		var err error
-		state, err = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
-			TenantID:  session.TenantID,
-			MailboxID: session.MailboxID,
-		})
-		return err
-	}); err != nil {
+	state, err := h.mailboxMFAState(c.Request.Context(), session.TenantID, session.MailboxID)
+	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -227,15 +226,13 @@ func (h *MailboxNativeHandler) VerifyEnrollMailboxMFA(c *gin.Context) {
 		return
 	}
 
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		_, err := storepg.New(tx).PlatformSetMailboxMFAConfig(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
-			MfaEnabled:       true,
-			MfaSecret:        state.MfaSecret,
-			MfaRecoveryCodes: hashesJSON,
-			TenantID:         session.TenantID,
-			MailboxID:        session.MailboxID,
-		})
-		return err
+	if err := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+		MfaEnabled:                true,
+		MfaSecret:                 state.MfaSecret,
+		MfaRecoveryCodes:          hashesJSON,
+		TenantID:                  session.TenantID,
+		MailboxID:                 session.MailboxID,
+		ExpectedCredentialVersion: state.CredentialVersion,
 	}); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -278,15 +275,8 @@ func (h *MailboxNativeHandler) DisableMailboxMFA(c *gin.Context) {
 	}
 	defer reservation.Discard()
 
-	var state storepg.PlatformGetMailboxMFAStateRow
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		var err error
-		state, err = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
-			TenantID:  session.TenantID,
-			MailboxID: session.MailboxID,
-		})
-		return err
-	}); err != nil {
+	state, err := h.mailboxMFAState(c.Request.Context(), session.TenantID, session.MailboxID)
+	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -310,15 +300,13 @@ func (h *MailboxNativeHandler) DisableMailboxMFA(c *gin.Context) {
 	}
 	reservation.CompleteSuccess()
 
-	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-		_, err := storepg.New(tx).PlatformSetMailboxMFAConfig(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
-			MfaEnabled:       false,
-			MfaSecret:        pgtype.Text{Valid: false},
-			MfaRecoveryCodes: []byte("[]"),
-			TenantID:         session.TenantID,
-			MailboxID:        session.MailboxID,
-		})
-		return err
+	if err := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+		MfaEnabled:                false,
+		MfaSecret:                 pgtype.Text{Valid: false},
+		MfaRecoveryCodes:          []byte("[]"),
+		TenantID:                  session.TenantID,
+		MailboxID:                 session.MailboxID,
+		ExpectedCredentialVersion: state.CredentialVersion,
 	}); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
