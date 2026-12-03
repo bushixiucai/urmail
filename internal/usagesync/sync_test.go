@@ -129,3 +129,19 @@ func TestSyncBindsPlatformScopeForPlatformUsageMailboxes(t *testing.T) {
 		t.Fatalf("recorded usage = %+v, want 1024 bytes for tenant=7 id=42", fake.recorded)
 	}
 }
+
+func TestDoveadmQuotaArgs(t *testing.T) {
+	t.Setenv("URMAIL_RENDERED_CONFIG_DIR", "/srv/urmail/config")
+	got := doveadmQuotaArgs("alice@example.test")
+	want := []string{"-c", "/srv/urmail/config/dovecot/dovecot.conf", "-f", "json", "quota", "get", "-u", "alice@example.test"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("compose doveadmQuotaArgs = %v, want %v", got, want)
+	}
+
+	t.Setenv("URMAIL_RENDERED_CONFIG_DIR", "")
+	gotHost := doveadmQuotaArgs("alice@example.test")
+	wantHost := []string{"-f", "json", "quota", "get", "-u", "alice@example.test"}
+	if strings.Join(gotHost, " ") != strings.Join(wantHost, " ") {
+		t.Fatalf("host doveadmQuotaArgs = %v, want %v", gotHost, wantHost)
+	}
+}
