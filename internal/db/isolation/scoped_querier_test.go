@@ -144,7 +144,7 @@ func extractCallError(t *testing.T, results []reflect.Value) error {
 
 func TestScopedQuerierAllMethodsMatrix(t *testing.T) {
 	querierType := reflect.TypeOf((*store.Querier)(nil)).Elem()
-	const wantMethods = 707
+	const wantMethods = 721
 	if querierType.NumMethod() != wantMethods {
 		t.Fatalf("store.Querier has %d methods, want %d", querierType.NumMethod(), wantMethods)
 	}

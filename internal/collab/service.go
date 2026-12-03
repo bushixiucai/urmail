@@ -72,15 +72,30 @@ func (s Service) EnsureAddressbook(ctx context.Context, p Principal, name string
 	return s.Q.PlatformGetAddressbookByName(ctx, store.PlatformGetAddressbookByNameParams{TenantID: p.TenantID, MailboxID: p.MailboxID, Name: name})
 }
 
+type enhancedContactStore interface {
+	PlatformInsertContactEnhanced(ctx context.Context, arg store.PlatformInsertContactEnhancedParams) (store.PlatformInsertContactEnhancedRow, error)
+	PlatformUpdateContactEnhanced(ctx context.Context, arg store.PlatformUpdateContactEnhancedParams) (store.PlatformUpdateContactEnhancedRow, error)
+}
+
 // CreateContact validates and inserts one contact.
 func (s Service) CreateContact(ctx context.Context, p Principal, bookID int64, in collab.Contact) (store.PlatformInsertContactRow, error) {
 	norm, err := collab.NormalizeContact(in)
 	if err != nil {
 		return store.PlatformInsertContactRow{}, err
 	}
-	emails, phones, err := encodeContact(norm)
+	emails, phones, addresses, vcardExtra, err := encodeContactEnhanced(norm)
 	if err != nil {
 		return store.PlatformInsertContactRow{}, err
+	}
+	if eq, ok := s.Q.(enhancedContactStore); ok {
+		row, err := eq.PlatformInsertContactEnhanced(ctx, store.PlatformInsertContactEnhancedParams{
+			TenantID: p.TenantID, MailboxID: p.MailboxID, AddressbookID: bookID,
+			DisplayName: norm.DisplayName, GivenName: norm.GivenName, FamilyName: norm.FamilyName,
+			Emails: emails, Phones: phones, Note: norm.Note,
+			Organization: norm.Organization, Department: norm.Department, JobTitle: norm.JobTitle,
+			Addresses: addresses, Birthday: norm.Birthday, Photo: norm.Photo, VcardExtra: vcardExtra,
+		})
+		return store.PlatformInsertContactRow(row), mapWrite(err)
 	}
 	row, err := s.Q.PlatformInsertContact(ctx, store.PlatformInsertContactParams{
 		TenantID: p.TenantID, MailboxID: p.MailboxID, AddressbookID: bookID,
@@ -96,9 +111,22 @@ func (s Service) UpdateContact(ctx context.Context, p Principal, id, version int
 	if err != nil {
 		return store.PlatformUpdateContactRow{}, err
 	}
-	emails, phones, err := encodeContact(norm)
+	emails, phones, addresses, vcardExtra, err := encodeContactEnhanced(norm)
 	if err != nil {
 		return store.PlatformUpdateContactRow{}, err
+	}
+	if eq, ok := s.Q.(enhancedContactStore); ok {
+		row, err := eq.PlatformUpdateContactEnhanced(ctx, store.PlatformUpdateContactEnhancedParams{
+			DisplayName: norm.DisplayName, GivenName: norm.GivenName, FamilyName: norm.FamilyName,
+			Emails: emails, Phones: phones, Note: norm.Note,
+			Organization: norm.Organization, Department: norm.Department, JobTitle: norm.JobTitle,
+			Addresses: addresses, Birthday: norm.Birthday, Photo: norm.Photo, VcardExtra: vcardExtra,
+			TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, ExpectedVersion: version,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.PlatformUpdateContactRow{}, ErrConflict
+		}
+		return store.PlatformUpdateContactRow(row), mapWrite(err)
 	}
 	row, err := s.Q.PlatformUpdateContact(ctx, store.PlatformUpdateContactParams{
 		DisplayName: norm.DisplayName, GivenName: norm.GivenName, FamilyName: norm.FamilyName,
@@ -236,9 +264,13 @@ func decodeAttendees(raw []byte) ([]string, map[string]string) {
 	emails := make([]string, 0, len(objects))
 	status := make(map[string]string, len(objects))
 	for _, one := range objects {
-		emails = append(emails, one.Email)
+		email := strings.ToLower(strings.TrimSpace(one.Email))
+		if email == "" {
+			continue
+		}
+		emails = append(emails, email)
 		if collab.ValidPartStat(one.PartStat) {
-			status[one.Email] = one.PartStat
+			status[email] = one.PartStat
 		}
 	}
 	return emails, status
@@ -257,16 +289,48 @@ func newEventUID() (string, error) {
 	return hex.EncodeToString(buf[:]) + "@urmail", nil
 }
 
-func encodeContact(in collab.Contact) ([]byte, []byte, error) {
-	emails, err := json.Marshal(in.Emails)
-	if err != nil {
-		return nil, nil, err
+func encodeContactEnhanced(in collab.Contact) (emails, phones, addresses, vcardExtra []byte, err error) {
+	if len(in.Emails) == 0 {
+		emails = []byte("[]")
+	} else if emails, err = json.Marshal(in.Emails); err != nil {
+		return nil, nil, nil, nil, err
 	}
-	phones, err := json.Marshal(in.Phones)
-	if err != nil {
-		return nil, nil, err
+	if len(in.Phones) == 0 {
+		phones = []byte("[]")
+	} else if phones, err = json.Marshal(in.Phones); err != nil {
+		return nil, nil, nil, nil, err
 	}
-	return emails, phones, nil
+	if len(in.Addresses) == 0 {
+		addresses = []byte("[]")
+	} else if addresses, err = json.Marshal(in.Addresses); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if len(in.VcardExtra) == 0 {
+		vcardExtra = []byte("{}")
+	} else if vcardExtra, err = json.Marshal(in.VcardExtra); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return emails, phones, addresses, vcardExtra, nil
+}
+
+// ContactFromRow rebuilds a domain Contact from a stored MailboxContacts row.
+func ContactFromRow(row store.MailboxContacts) collab.Contact {
+	c := collab.Contact{
+		DisplayName:  row.DisplayName,
+		GivenName:    row.GivenName,
+		FamilyName:   row.FamilyName,
+		Note:         row.Note,
+		Organization: row.Organization,
+		Department:   row.Department,
+		JobTitle:     row.JobTitle,
+		Birthday:     row.Birthday,
+		Photo:        row.Photo,
+	}
+	_ = json.Unmarshal(row.Emails, &c.Emails)
+	_ = json.Unmarshal(row.Phones, &c.Phones)
+	_ = json.Unmarshal(row.Addresses, &c.Addresses)
+	_ = json.Unmarshal(row.VcardExtra, &c.VcardExtra)
+	return c
 }
 
 func mapWrite(err error) error {

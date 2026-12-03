@@ -52,3 +52,30 @@ func TestInvalidAttendeeIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNormalizeCalendar(t *testing.T) {
+	name, tz, color, err := NormalizeCalendar("  Work  ", "", "")
+	if err != nil || name != "Work" || tz != "UTC" || color != DefaultCalendarColor {
+		t.Fatalf("got=(%q,%q,%q) err=%v", name, tz, color, err)
+	}
+	name, tz, color, err = NormalizeCalendar("Personal", "Asia/Shanghai", "#1a2B3c")
+	if err != nil || name != "Personal" || tz != "Asia/Shanghai" || color != "#1a2B3c" {
+		t.Fatalf("got=(%q,%q,%q) err=%v", name, tz, color, err)
+	}
+	for _, tc := range []struct {
+		name, tz, color string
+	}{
+		{"", "UTC", "#112233"},
+		{"   ", "UTC", "#112233"},
+		{string(make([]rune, 81)), "UTC", "#112233"},
+		{"Bad\nName", "UTC", "#112233"},
+		{"Ok", "Invalid/Zone", "#112233"},
+		{"Ok", "UTC", "red"},
+		{"Ok", "UTC", "#12345"},
+		{"Ok", "UTC", "#GGGGGG"},
+	} {
+		if _, _, _, err := NormalizeCalendar(tc.name, tc.tz, tc.color); !errors.Is(err, ErrInvalidEvent) {
+			t.Fatalf("expected ErrInvalidEvent for %+v, got %v", tc, err)
+		}
+	}
+}

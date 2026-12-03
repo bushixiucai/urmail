@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   previewPeopleImport,
   commitPeopleImport,
@@ -19,6 +20,7 @@ type ImportFormat = "vcf" | "csv" | "ics";
 
 export function ImportMigrationSection() {
   const { t } = useTranslation();
+  const queryClient = useContext(QueryClientContext) ?? null;
   const [format, setFormat] = useState<ImportFormat>("vcf");
   const [mode, setMode] = useState<"skip" | "keep_both">("skip");
   const [content, setContent] = useState("");
@@ -118,6 +120,15 @@ export function ImportMigrationSection() {
           { added: res.added, skipped: res.skipped },
         ),
       );
+      if (queryClient) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["people-contacts"] }),
+          queryClient.invalidateQueries({ queryKey: ["people-groups"] }),
+          queryClient.invalidateQueries({ queryKey: ["people-events"] }),
+          queryClient.invalidateQueries({ queryKey: ["people-calendars"] }),
+          queryClient.invalidateQueries({ queryKey: ["contact-duplicates"] }),
+        ]);
+      }
       await loadHistory();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

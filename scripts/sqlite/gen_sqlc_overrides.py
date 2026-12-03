@@ -53,12 +53,26 @@ def schema_columns():
             not_null = "NOT NULL" in upper or "PRIMARY KEY" in upper
             cols.append((col, decl, not_null))
         out[table] = cols
-    # Incremental migrations add columns after the initial schema; include
-    # them so a struct with the new column still matches its table.
+    # Incremental migrations create tables or add columns after the initial
+    # schema; include them so structs with new tables/columns match.
     for path in sorted(SCHEMA.parent.glob("*.sql")):
         if path.name == SCHEMA.name:
             continue
-        for m in re.finditer(r'(?im)ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+"?(\w+)"?\s+([A-Z]+)([^;]*)', path.read_text()):
+        inc = path.read_text()
+        for m in re.finditer(r'CREATE TABLE IF NOT EXISTS "(\w+)" \((.*?)\n\);', inc, re.S):
+            table, body = m.group(1), m.group(2)
+            cols = []
+            for line in body.split("\n"):
+                line = line.strip().rstrip(",")
+                cm = re.match(r'"(\w+)"\s+([A-Z]+)(.*)$', line)
+                if not cm:
+                    continue
+                col, decl, rest = cm.group(1), cm.group(2), cm.group(3)
+                upper = rest.upper()
+                not_null = "NOT NULL" in upper or "PRIMARY KEY" in upper
+                cols.append((col, decl, not_null))
+            out[table] = cols
+        for m in re.finditer(r'(?im)ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+"?(\w+)"?\s+([A-Z]+)([^;]*)', inc):
             table, col, decl, rest = m.group(1), m.group(2), m.group(3), m.group(4)
             upper = rest.upper()
             not_null = "NOT NULL" in upper
