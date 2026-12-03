@@ -974,8 +974,22 @@ it("persists clearing all content from an existing draft instead of restoring it
   const editor = screen.getByRole("textbox", {
     name: "page.webmail.compose_rich_text",
   });
-  editor.innerHTML = "";
-  fireEvent.input(editor);
+  await waitFor(() => {
+    expect(editor.getAttribute("contenteditable")).toBe("true");
+    expect(editor.textContent).toBe("Remove all of this");
+  });
+  fireEvent.keyDown(editor, {
+    key: "a",
+    code: "KeyA",
+    ctrlKey: !/Mac/.test(navigator.platform),
+    metaKey: /Mac/.test(navigator.platform),
+  });
+  const clipboardData = { clearData: vi.fn(), setData: vi.fn() };
+  fireEvent.cut(editor, { clipboardData });
+  expect(clipboardData.setData).toHaveBeenCalledWith(
+    "text/plain",
+    "Remove all of this",
+  );
   await waitFor(() =>
     expect(
       (

@@ -6,20 +6,18 @@ import {
   createMailboxSession,
   getMailboxAddress,
   setMailboxSession,
-  rememberMailboxAfterExpiry,
+  getExpiredMailboxSession,
 } from "@/features/webmail/mailbox-api";
 
 interface WebmailReauthModalProps {
   open: boolean;
   address?: string;
-  onUnlocked: () => void;
   onDismiss: () => void;
 }
 
 export function WebmailReauthModal({
   open,
   address: addressProp,
-  onUnlocked,
   onDismiss,
 }: WebmailReauthModalProps) {
   const { t } = useTranslation();
@@ -39,6 +37,7 @@ export function WebmailReauthModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!address || !password) return;
+    const expectedSession = getExpiredMailboxSession();
     setBusy(true);
     setError(null);
     try {
@@ -47,14 +46,15 @@ export function WebmailReauthModal({
           ? { recoveryCode: mfaCode.trim() }
           : { totpCode: mfaCode.trim() }
         : undefined;
-      const remember = rememberMailboxAfterExpiry();
+      const remember = expectedSession?.remembered ?? false;
       const res = await createMailboxSession(address, password, remember, mfa);
+      if (getExpiredMailboxSession() !== expectedSession) return;
       setMailboxSession(res, remember);
       setPassword("");
       setMfaStep(false);
       setMfaCode("");
-      onUnlocked();
     } catch (err) {
+      if (getExpiredMailboxSession() !== expectedSession) return;
       if (
         err instanceof ApiRequestError &&
         err.code === "MAILBOX_MFA_REQUIRED"

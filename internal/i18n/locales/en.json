@@ -3192,7 +3192,6 @@
   "webmail_next.sent_badge": "Sent",
   "webmail_next.thread_unread_badge": "{{count}} unread",
   "webmail_next.thread_unverified_hint": "Conversation unverified",
-  "webmail_next.thread_single_message_notice": "Conversation grouping is unavailable for some messages. Those messages are shown individually.",
   "webmail_next.thread_earlier_count": "{{count}} earlier messages",
   "webmail_next.thread_load_earlier": "Load earlier {{step}}",
   "webmail_next.thread_earlier_done": "Start of conversation",

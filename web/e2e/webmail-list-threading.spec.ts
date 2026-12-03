@@ -375,3 +375,51 @@ test.describe("Webmail List & Threading", () => {
     );
   });
 });
+
+for (const locale of ["zh-CN", "en"]) {
+  test(`keeps the complete folder name, count and sort visible at desktop list widths in ${locale}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupListFixture(page, locale);
+    await page.route("**/folders/*/messages?*", async (route) => {
+      const messages = Array.from({ length: 50 }, (_, i) => ({
+        uid: 1000 + i,
+        subject: "Layout sample " + i,
+        date: "2026-12-03T02:00:00Z",
+        flags: ["\\Seen"],
+        size: 10,
+        from: [],
+      }));
+      await route.fulfill({
+        json: { messages, total: 37923, uid_validity: 7 },
+      });
+    });
+    for (const width of [360, 280, 560]) {
+      if (width !== 360)
+        await page.evaluate(
+          (w) => localStorage.setItem("urmail.webmail.list_width", String(w)),
+          width,
+        );
+      await page.goto("/webmail/inbox");
+      const pane = page.getByTestId("webmail-message-list-pane");
+      const name = page.getByTestId("folder-name-header");
+      const count = page.getByTestId("loaded-range");
+      const sort = page.getByTestId("sort-toggle-button");
+      await expect(count).toContainText("37923");
+      await expect(name).toHaveText(locale === "zh-CN" ? "收件箱" : "Inbox");
+      const bounds = await pane.boundingBox();
+      expect(Math.round(bounds!.width)).toBe(width);
+      for (const control of [name, count, sort]) {
+        const box = await control.boundingBox();
+        expect(box!.x).toBeGreaterThanOrEqual(bounds!.x);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(
+          bounds!.x + bounds!.width + 1,
+        );
+        expect(
+          await control.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        ).toBe(true);
+      }
+    }
+  });
+}

@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Clock } from "lucide-react";
 import {
   getLastSessionReturnTo,
   isMailboxSessionExpired,
-  MAILBOX_SESSION_EXPIRED_EVENT,
-  MAILBOX_SESSION_RESTORED_EVENT,
+  subscribeMailboxSession,
   type MailboxSessionExpiryInfo,
 } from "@/features/webmail/mailbox-api";
 
@@ -20,17 +19,11 @@ import {
 export function WebmailSessionExpiredBanner() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [expired, setExpired] = useState(isMailboxSessionExpired);
-
-  useEffect(() => {
-    const onExpired = (): void => setExpired(isMailboxSessionExpired());
-    window.addEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
-    window.addEventListener(MAILBOX_SESSION_RESTORED_EVENT, onExpired);
-    return () => {
-      window.removeEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
-      window.removeEventListener(MAILBOX_SESSION_RESTORED_EVENT, onExpired);
-    };
-  }, []);
+  const expired = useSyncExternalStore(
+    subscribeMailboxSession,
+    isMailboxSessionExpired,
+    () => false,
+  );
 
   if (!expired) return null;
 

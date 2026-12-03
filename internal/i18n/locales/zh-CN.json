@@ -3192,7 +3192,6 @@
   "webmail_next.sent_badge": "已发送",
   "webmail_next.thread_unread_badge": "{{count}} 封未读",
   "webmail_next.thread_unverified_hint": "会话暂未核验",
-  "webmail_next.thread_single_message_notice": "部分邮件暂时无法按会话归组，已逐封显示。",
   "webmail_next.thread_earlier_count": "更早的 {{count}} 封",
   "webmail_next.thread_load_earlier": "加载更早 {{step}} 封",
   "webmail_next.thread_earlier_done": "已是会话最早一封",
