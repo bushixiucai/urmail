@@ -163,7 +163,16 @@ export function WebmailNextWorkbench({
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
-  const [activeFolder, setActiveFolder] = useState(initialFolder);
+  const [routeParams, setRouteParams] = useRouterSearchParams();
+  const activeFolder = routeParams.get("folder") ?? initialFolder;
+  const setActiveFolder = (folder: string) => {
+    if (folder === activeFolder) return;
+    setRouteParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("folder", folder);
+      return next;
+    });
+  };
   const [searchDraft, setSearchDraft] = useState("");
   const [searchText, setSearchText] = useState("");
   const [debouncedText, setDebouncedText] = useState("");
@@ -261,7 +270,6 @@ export function WebmailNextWorkbench({
 
   const queryClient = useQueryClient();
   // Folder deep-link / share / back-navigation (REVIEW-UIUX-017).
-  const [routeParams, setRouteParams] = useRouterSearchParams();
 
   // Remote images dual authorization model:
   // 1. Account-level confirmed global preference
@@ -492,7 +500,8 @@ export function WebmailNextWorkbench({
   const { data: folderData, refetch: refetchFolders } = useQuery({
     queryKey: ["webmail", "folders"],
     queryFn: () => listFolders({ withCounts: true }),
-    staleTime: 30_000,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
   });
 
   const folders = folderData?.folders || [
@@ -516,15 +525,7 @@ export function WebmailNextWorkbench({
       ? { used_bytes: quotaData.used_bytes, quota_bytes: quotaData.quota_bytes }
       : null;
 
-  const { data: inboxUnseen = 0 } = useQuery({
-    queryKey: ["webmail", "unseen", inboxEnc],
-    queryFn: async () => {
-      const page = await listMessages(inboxEnc, { q: "is:unseen", limit: 1 });
-      return page.total ?? 0;
-    },
-    enabled: Boolean(inboxEnc),
-    staleTime: 15_000,
-  });
+  const inboxUnseen = inboxFolder?.unseen ?? 0;
 
   const brand = usePublicBrand();
   useEffect(() => {
@@ -708,6 +709,10 @@ export function WebmailNextWorkbench({
         signal,
       );
     },
+    refetchInterval: (query) =>
+      !activeQuery && (query.state.data?.pages.length ?? 0) <= 1
+        ? 30_000
+        : false,
     getNextPageParam: (last) =>
       last.next_cursor && last.next_cursor > 0 ? last.next_cursor : undefined,
   });
@@ -783,26 +788,6 @@ export function WebmailNextWorkbench({
     setDebouncedText("");
   }, [searchDraft, searchText, searchPhase, searchParams, exitSearch]);
 
-  // Folder ↔ URL two-way binding (REVIEW-UIUX-017): switching folders is
-  // shareable and back/forward navigable. The ref arbitrates so URL-driven
-  // updates never echo back into the URL.
-  const urlFolderRef = useRef(routeParams.get("folder") ?? initialFolder);
-  const folderFromUrl = routeParams.get("folder") ?? initialFolder;
-  useEffect(() => {
-    if (folderFromUrl === urlFolderRef.current) return;
-    urlFolderRef.current = folderFromUrl;
-    setActiveFolder((prev) => (prev === folderFromUrl ? prev : folderFromUrl));
-  }, [folderFromUrl]);
-  useEffect(() => {
-    if (activeFolder === urlFolderRef.current) return;
-    urlFolderRef.current = activeFolder;
-    setRouteParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set("folder", activeFolder);
-      return next;
-    });
-  }, [activeFolder, setRouteParams]);
-
   // Exact composite lookup: numeric uids are per-folder and the same
   // thread may legally contain INBOX 148 AND Sent 148 — resolving only by
   // uid can pick the wrong member. Stack callers pass folderEnc.
@@ -864,7 +849,12 @@ export function WebmailNextWorkbench({
     }
     const member = findStackMember(uid, folderEnc);
     const message =
-      member ?? messages.find((item) => item.uid === uid) ?? undefined;
+      member ??
+      messages.find(
+        (item) =>
+          item.uid === uid &&
+          (item.folder_enc ?? activeFolder) === (folderEnc ?? activeFolder),
+      );
     const targetFolder =
       member?.folder_enc || folderEnc || message?.folder_enc || activeFolder;
 
@@ -930,8 +920,8 @@ export function WebmailNextWorkbench({
       userInitiated &&
       readMarkDelay !== "manual" &&
       message &&
-      !message.flags.includes("\\Seen") &&
-      targetFolder === activeFolder
+      message.uid_validity &&
+      !message.flags.includes("\\Seen")
     ) {
       const delayMs = readMarkDelay === "instant" ? 0 : 800;
       const rowValidity = message.uid_validity;
@@ -944,8 +934,7 @@ export function WebmailNextWorkbench({
           uid_validity: rowValidity,
         })
           .then(() => {
-            refetchMessages();
-            refetchFolders();
+            refreshReadState(targetFolder, [uid]);
           })
           .catch(() => {
             // ignore background flag errors
@@ -1164,6 +1153,7 @@ export function WebmailNextWorkbench({
         if (moveTokenRef.current !== token) return;
         setMoveNotice(null);
         refetchMessages();
+        refetchFolders();
         // Same-uid cross-box undo restores into the member's own folder —
         // the stack payload must be refetched too (UIUX review).
         threadApi.refetch();
@@ -1172,6 +1162,17 @@ export function WebmailNextWorkbench({
         if (moveTokenRef.current !== token) return;
         setMoveUndo(pending);
       });
+  };
+
+  const refreshReadState = (folder: string, uids: number[]) => {
+    void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
+    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    for (const uid of uids) {
+      void queryClient.invalidateQueries({
+        queryKey: ["webmail", "detail", folder, uid],
+      });
+    }
+    void threadApi.refetch();
   };
 
   const flagUids = async (uids: number[], add: string[], remove: string[]) => {
@@ -1187,8 +1188,17 @@ export function WebmailNextWorkbench({
       remove,
       uid_validity: listValidity,
     });
-    refetchMessages();
-    if (selectedUid !== null && uids.includes(selectedUid)) refetchDetail();
+    if (add.includes("\\Seen") || remove.includes("\\Seen")) {
+      refreshReadState(activeFolder, uids);
+    } else {
+      refetchMessages();
+      if (
+        readingFolder === activeFolder &&
+        selectedUid !== null &&
+        uids.includes(selectedUid)
+      )
+        refetchDetail();
+    }
   };
 
   const handleToggleStar = async (uid: number, folderEncHint?: string) => {
@@ -1292,6 +1302,7 @@ export function WebmailNextWorkbench({
     if (!moved) return;
     selectionRef.current?.clear();
     refetchMessages();
+    refetchFolders();
     showMoved(t(labelKey), moved.undo);
   };
 
@@ -1305,6 +1316,7 @@ export function WebmailNextWorkbench({
     });
     selectionRef.current?.clear();
     refetchMessages();
+    refetchFolders();
     if (selectedUid !== null && uids.includes(selectedUid)) {
       setSelectedUid(null);
     }
@@ -1350,6 +1362,7 @@ export function WebmailNextWorkbench({
           },
         );
         if (!moved) return;
+        refetchFolders();
         showMoved(t("webmail_next.folder_trash"), moved.undo);
         threadApi.refetch();
       } else {
@@ -1508,6 +1521,7 @@ export function WebmailNextWorkbench({
       );
       selectionRef.current?.clear();
       refetchMessages();
+      refetchFolders();
       if (selectedUid !== null && targets.includes(selectedUid)) {
         setSelectedUid(null);
       }
