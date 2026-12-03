@@ -408,11 +408,18 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     [ -d compose ] && chmod -R a+rX compose || true
     install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
-    for d in db mail certs certs/panel certs/mail certs/domains \
-             config config/run config/postfix config/dovecot config/dovecot-run config/spool config/caddy \
-             backup holds maintenance archive agent-run sieve logs acme agent-state \
-             caddy-admin caddy-data caddy-config dkim dkim/keys; do
+    for d in db mail config backup holds maintenance archive agent-run \
+             sieve caddy-admin caddy-data caddy-config dkim dkim/keys; do
         install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT/$d"
+    done
+    for d in config/run logs; do
+        install -d -o 5000 -g 5001 -m 0750 "$DATA_ROOT/$d"
+    done
+    for d in config/spool config/postfix config/dovecot config/dovecot-run; do
+        install -d -o 0 -g 0 -m 0755 "$DATA_ROOT/$d"
+    done
+    for d in config/caddy certs certs/panel certs/mail certs/domains acme agent-state; do
+        install -d -o 5000 -g 5000 -m 0755 "$DATA_ROOT/$d"
     done
     install -d -o 65534 -g 65534 -m 0750 "$DATA_ROOT/prometheus"
     install -d -o 472 -g 472 -m 0750 "$DATA_ROOT/grafana"
