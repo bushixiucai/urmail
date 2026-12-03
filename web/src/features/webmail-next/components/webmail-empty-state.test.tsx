@@ -79,3 +79,8 @@ it("all-caught-up banner stays hidden while an unread message exists", () => {
   renderList({ messages: [msg(1), msg(2, true)] });
   expect(screen.queryByTestId("list-all-caught-up")).toBeNull();
 });
+
+it("withholds the all-read claim while more messages are unloaded", () => {
+  renderList({ messages: [msg(1)], totalCount: 100 });
+  expect(screen.queryByTestId("list-all-caught-up")).toBeNull();
+});

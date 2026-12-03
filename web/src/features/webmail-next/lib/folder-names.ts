@@ -1,5 +1,5 @@
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
-import { folderHasFlag, SCHEDULED_VIEW } from "./special-folders";
+import { resolveSpecialFolder, SCHEDULED_VIEW } from "./special-folders";
 
 /**
  * System folder configurations matching backend special-use flags,
@@ -44,6 +44,18 @@ export function decodeFolderName(name: string): string {
   }
 }
 
+/** Normalize the two folder encodings accepted by the mailbox API for identity comparisons. */
+export function mailboxKey(folder: string): string {
+  const name = decodeFolderName(folder);
+  return name.toUpperCase() === "INBOX" ? "INBOX" : name;
+}
+
+export function sameMailbox(left?: string, right?: string): boolean {
+  return (
+    left != null && right != null && mailboxKey(left) === mailboxKey(right)
+  );
+}
+
 /**
  * Resolves a folder's user-facing display name.
  *
@@ -78,12 +90,11 @@ export function getFolderDisplayName(
 
   // Check system folders
   for (const sys of SYSTEM_FOLDER_CONFIGS) {
-    const isFlagMatch = matched && folderHasFlag(matched, sys.flag);
-    const isFallbackMatch =
-      matched?.name?.toLowerCase() === sys.fallback.toLowerCase() ||
-      decoded.toLowerCase() === sys.fallback.toLowerCase();
-
-    if (isFlagMatch || isFallbackMatch) {
+    const isSystem = matched
+      ? resolveSpecialFolder(folders, sys.flag, sys.fallback)?.name_enc ===
+        matched.name_enc
+      : decoded.toLowerCase() === sys.fallback.toLowerCase();
+    if (isSystem) {
       return t ? t(sys.labelKey) : matched?.name || decoded;
     }
   }

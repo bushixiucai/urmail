@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   getMailboxRules,
@@ -93,6 +94,7 @@ export function SieveRulesSection({
   initialRuleDraft,
 }: SieveRulesSectionProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -253,10 +255,17 @@ export function SieveRulesSection({
   };
 
   const handleApplyExisting = async () => {
+    if (!rulesData || !window.confirm(t("settings.rules.apply_confirm")))
+      return;
     try {
+      setSuccess(null);
       setApplying(true);
       setError(null);
-      const res = await applyExistingMailboxRules();
+      const res = await applyExistingMailboxRules(rulesData.version);
+      if (res.unconfirmed > 0) {
+        setError(t("settings.rules.apply_partial", res));
+        return;
+      }
       setSuccess(
         t(
           "settings.rules.apply_success",
@@ -274,6 +283,15 @@ export function SieveRulesSection({
           ),
       );
     } finally {
+      // Even a lost response can follow successful writes.
+      for (const queryKey of [
+        ["webmail", "messages"],
+        ["webmail", "folders"],
+        ["webmail", "detail"],
+        ["thread-members"],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
       setApplying(false);
     }
   };

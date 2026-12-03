@@ -11,6 +11,8 @@ import {
   BookUser,
   Check,
   MoreHorizontal,
+  LogOut,
+  Sparkles,
   Sun,
   Moon,
   Columns3,
@@ -41,10 +43,13 @@ interface WebmailHeaderProps {
   isRefreshing?: boolean;
   onOpenSettings?: () => void;
   onOpenContacts?: () => void;
+  onLogout?: () => void;
+  onOpenCommands?: () => void;
   isAdvancedSearchOpen?: boolean;
   onCloseAdvancedSearch?: () => void;
   folders?: MailboxFolder[];
   searchParams?: AdvancedSearchParams;
+  defaultFilterFolder?: string;
   onApplyAdvancedSearch?: (params: AdvancedSearchParams) => void;
   themeMode?: VellumThemeMode;
   onToggleTheme?: () => void;
@@ -64,10 +69,13 @@ export function WebmailHeader({
   isRefreshing = false,
   onOpenSettings,
   onOpenContacts,
+  onLogout,
+  onOpenCommands,
   isAdvancedSearchOpen = false,
   onCloseAdvancedSearch,
   folders = [],
   searchParams,
+  defaultFilterFolder,
   onApplyAdvancedSearch,
   themeMode = "light",
   onToggleTheme,
@@ -167,6 +175,7 @@ export function WebmailHeader({
                 triggerRef={advSearchButtonRef}
                 folders={folders}
                 initialParams={searchParams}
+                defaultFolder={defaultFilterFolder}
                 onApplySearch={onApplyAdvancedSearch}
               />
             )}
@@ -372,6 +381,36 @@ export function WebmailHeader({
                   >
                     <Settings className="w-4 h-4" />
                     {t("webmail_next.settings")}
+                  </button>
+                )}
+                {onOpenCommands && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="webmail-more-commands"
+                    className="w-full flex items-center gap-2 px-3 h-11 text-xs"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenCommands();
+                    }}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {t("page.webmail.ai_copilot")}
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="webmail-more-logout"
+                    className="w-full flex items-center gap-2 px-3 h-11 text-xs"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onLogout();
+                    }}
+                  >
+                    <LogOut className="w-4 h-4" />
+                    {t("webmail_next.logout")}
                   </button>
                 )}
               </div>

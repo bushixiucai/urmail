@@ -525,7 +525,9 @@ export function WebmailThreadStack({
                     className="shrink-0 text-xs text-[var(--vellum-ink-secondary)]"
                     title={fullDate}
                   >
-                    {shortDate}
+                    {shortDate === "—"
+                      ? t("webmail_next.date_missing")
+                      : shortDate}
                   </span>
                   <ChevronDown
                     className={`w-4 h-4 shrink-0 text-[var(--vellum-ink-secondary)] transition-transform duration-[120ms] ease-out ${

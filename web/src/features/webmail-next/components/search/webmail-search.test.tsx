@@ -153,6 +153,12 @@ describe("WebmailAdvancedSearch", () => {
       }
     });
 
+    it("keeps multiword advanced fields together and combines them with missing sent date", async () => {
+      const { buildSearchQuery } = await import("../../webmail-next-workbench");
+      expect(
+        buildSearchQuery("", { subject: "Status report", undated: true }),
+      ).toBe('subject:"Status report" is:undated');
+    });
     it("handles date ranges into since: and before: without emitting unknown tokens", async () => {
       const { buildSearchQuery } = await import("../../webmail-next-workbench");
       const query7d = buildSearchQuery("", { dateRange: "7d" });
@@ -164,7 +170,7 @@ describe("WebmailAdvancedSearch", () => {
         dateTo: "2026-11-10",
       });
       expect(queryCustom).toContain("since:2026-11-01");
-      expect(queryCustom).toContain("before:2026-11-10");
+      expect(queryCustom).toContain("before:2026-11-11");
     });
   });
 });

@@ -10,6 +10,8 @@ test.skip(
 interface FixtureHandlers {
   onDraftSave?: (data: unknown) => void;
   onSend?: (headers: Record<string, string>, body: unknown) => void;
+  onSchedule?: (headers: Record<string, string>, body: unknown) => void;
+  onCancel?: () => void;
 }
 
 async function setupComposeFixture(page: Page, handlers: FixtureHandlers = {}) {
@@ -47,7 +49,30 @@ async function setupComposeFixture(page: Page, handlers: FixtureHandlers = {}) {
     else if (path.endsWith("/mailbox/drafts")) {
       const body = route.request().postDataJSON();
       handlers.onDraftSave?.(body);
-      payload = { saved: true, uid: 888, uid_validity: 1 };
+      payload = {
+        saved: true,
+        uid: 888,
+        uid_validity: 1,
+        folder: "Drafts",
+        name_enc: "b64.RHJhZnRz",
+      };
+    } else if (
+      path.endsWith("/mailbox/scheduled-sends") &&
+      route.request().method() === "POST"
+    ) {
+      const body = route.request().postDataJSON();
+      handlers.onSchedule?.(route.request().headers(), body);
+      payload = {
+        id: 42,
+        status: "pending",
+        send_at: new Date(Date.now() + body.undo_seconds * 1000).toISOString(),
+      };
+    } else if (
+      path.endsWith("/scheduled-sends/42") &&
+      route.request().method() === "DELETE"
+    ) {
+      handlers.onCancel?.();
+      payload = { cancelled: true, item: { id: 42, status: "cancelled" } };
     } else if (path.endsWith("/mailbox/send")) {
       const headers = route.request().headers();
       const body = route.request().postDataJSON();
@@ -147,12 +172,11 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
     await page.keyboard.type("This draft must survive page reload.");
 
     // Wait for debounced auto-save (> 2000ms debounce timer)
-    await page.waitForTimeout(2300);
-    expect(savedDraftData).not.toBeNull();
+    await expect.poll(() => savedDraftData).not.toBeNull();
 
-    // Verify sessionStorage has draft payload
+    // The durable stash is scoped to the authenticated mailbox.
     const stored = await page.evaluate(() =>
-      sessionStorage.getItem("urmail.webmail.active_draft"),
+      localStorage.getItem("urmail.webmail.active_draft:reader@example.test"),
     );
     expect(stored).not.toBeNull();
     const parsed = JSON.parse(stored!);
@@ -181,49 +205,145 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
     await expect(sendBtn).toBeEnabled();
   });
 
-  test("sends message with Idempotency-Key header after undo window", async ({
+  test("replays direct submission against one saved draft until SMTP accepts", async ({
+    page,
+  }) => {
+    let saves = 0;
+    const requests: { key: string; body: unknown }[] = [];
+    await setupComposeFixture(page, {
+      onDraftSave: () => {
+        saves++;
+      },
+    });
+    await page.addInitScript(() =>
+      localStorage.setItem("urmail.webmail.undo_send_delay", "0"),
+    );
+    await page.route("**/mailbox/send", async (route) => {
+      requests.push({
+        key: route.request().headers()["idempotency-key"],
+        body: route.request().postDataJSON(),
+      });
+      if (requests.length === 1) return route.abort();
+      return route.fulfill({
+        json:
+          requests.length === 2
+            ? { sent: false, receipt: { status: "submitting" } }
+            : { sent: true, receipt: { status: "accepted" } },
+      });
+    });
+    await page.goto("/webmail/inbox");
+    await page.getByTestId("webmail-compose-button").click();
+    const to = page.getByTestId("compose-to-input");
+    await to.fill("partner@example.test");
+    await to.press("Enter");
+    await page.getByTestId("compose-subject-input").fill("Direct send");
+    await page.getByTestId("compose-send-button").click();
+    await expect(page.getByTestId("send-unconfirmed-toast")).toBeVisible();
+    await page.getByTestId("send-retry-button").click();
+    await expect.poll(() => requests.length).toBe(2);
+    await expect(page.getByTestId("send-unconfirmed-toast")).toBeVisible();
+    await page.getByTestId("send-retry-button").click();
+    await expect(page.getByTestId("webmail-compose-dock")).toBeHidden();
+    expect(saves).toBe(1);
+    expect(requests[0].body).toMatchObject({
+      draft_source: { folder_enc: "b64.RHJhZnRz", uid: 888, uid_validity: 1 },
+    });
+    expect(requests[0].key).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(requests).toEqual([requests[0], requests[0], requests[0]]);
+  });
+  test("uses one idempotent server schedule and restores the draft on confirmed undo", async ({
     page,
   }) => {
     let capturedHeaders: Record<string, string> = {};
-    let sendCompleted = false;
-
+    let accepted: unknown;
+    let cancellations = 0;
+    let directSends = 0;
     await setupComposeFixture(page, {
-      onSend: (headers) => {
+      onSchedule: (headers, body) => {
         capturedHeaders = headers;
-        sendCompleted = true;
+        accepted = body;
+      },
+      onCancel: () => {
+        ++cancellations;
+      },
+      onSend: () => {
+        ++directSends;
       },
     });
-
     await page.goto("/webmail/inbox");
     await page.getByTestId("webmail-compose-button").click();
-
-    const toInput = page.getByTestId("compose-to-input");
-    await toInput.fill("partner@example.test");
-    await toInput.press("Enter");
-
-    const subjectInput = page.getByTestId("compose-subject-input");
-    await subjectInput.fill("Important Notification");
-
-    const sendBtn = page.getByTestId("compose-send-button");
-    await expect(sendBtn).toBeEnabled();
-    await sendBtn.click();
-
-    // Verify 10-second undo toast appears
-    await expect(page.getByTestId("undo-send-toast")).toBeVisible();
+    const to = page.getByTestId("compose-to-input");
+    await to.fill("partner@example.test");
+    await to.press("Enter");
+    await page
+      .getByTestId("compose-subject-input")
+      .fill("Important Notification");
+    await page.getByTestId("compose-send-button").click();
     await expect(page.getByTestId("undo-send-button")).toBeVisible();
-
-    // Wait 10.5 seconds for undo countdown to elapse and trigger real send
-    await page.waitForTimeout(10500);
-
-    // Verify send API was called
-    expect(sendCompleted).toBe(true);
-
-    // Assert Idempotency-Key header presence (UUID format)
-    const idempotencyKey =
-      capturedHeaders["idempotency-key"] || capturedHeaders["Idempotency-Key"];
-    expect(idempotencyKey).toBeDefined();
-    expect(idempotencyKey).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    expect(accepted).toMatchObject({
+      draft_uid: 888,
+      draft_uidvalidity: 1,
+      undo_seconds: 5,
+    });
+    expect(capturedHeaders["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/i);
+    await page.getByTestId("undo-send-button").click();
+    await expect.poll(() => cancellations).toBe(1);
+    await expect(page.getByTestId("undo-send-toast")).toBeHidden();
+    await expect(page.getByTestId("compose-subject-input")).toHaveValue(
+      "Important Notification",
     );
+    expect(directSends).toBe(0);
+  });
+  test("reconciles a lost scheduling response without another draft or a direct send", async ({
+    page,
+  }) => {
+    let drafts = 0;
+    let sends = 0;
+    const keys: string[] = [];
+    await setupComposeFixture(page, {
+      onDraftSave: () => {
+        ++drafts;
+      },
+      onSend: () => {
+        ++sends;
+      },
+    });
+    await page.route("**/mailbox/scheduled-sends", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1) return route.abort("failed");
+      return route.fulfill({
+        json: {
+          id: 42,
+          status: "pending",
+          send_at: new Date(Date.now() + 10000).toISOString(),
+        },
+      });
+    });
+    let cancels = 0;
+    await page.route("**/mailbox/scheduled-sends/42", async (route) => {
+      ++cancels;
+      return cancels === 1
+        ? route.abort("failed")
+        : route.fulfill({ json: { cancelled: true } });
+    });
+    await page.goto("/webmail/inbox");
+    await page.getByTestId("webmail-compose-button").click();
+    const to = page.getByTestId("compose-to-input");
+    await to.fill("partner@example.test");
+    await to.press("Enter");
+    await page.getByTestId("compose-send-button").click();
+    await page.getByTestId("send-retry-button").click();
+    const undo = page.getByTestId("undo-send-button");
+    await undo.click();
+    await expect(
+      page.getByTestId("undo-send-toast").getByRole("alert"),
+    ).toBeVisible();
+    await undo.click();
+    await expect(page.getByTestId("undo-send-toast")).toBeHidden();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(drafts).toBe(1);
+    expect(sends).toBe(0);
   });
 });

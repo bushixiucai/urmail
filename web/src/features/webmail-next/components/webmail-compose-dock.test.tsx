@@ -449,17 +449,19 @@ describe("draft autosave failure visibility", () => {
       });
       // Failure: no sent toast, dock stays open, explicit retry entry.
       expect(screen.queryByTestId("send-sent-toast")).toBeNull();
-      expect(screen.getByTestId("send-failed-toast")).toBeTruthy();
+      expect(screen.getByTestId("send-unconfirmed-toast")).toBeTruthy();
       expect(screen.getByTestId("send-retry-button")).toBeTruthy();
       expect(onClose).not.toHaveBeenCalled();
       expect(screen.getByTestId("compose-send-button")).toBeTruthy();
       // Retry send succeeds → success toast + close.
       fireEvent.click(screen.getByTestId("send-retry-button"));
-      await vi.advanceTimersByTimeAsync(10_000);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(sendMessage).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(sendMessage).mock.calls[1]).toEqual(
+        vi.mocked(sendMessage).mock.calls[0],
+      );
       expect(screen.getByTestId("send-sent-toast")).toBeTruthy();
       expect(onClose).toHaveBeenCalledTimes(1);
     } finally {

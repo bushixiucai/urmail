@@ -51,7 +51,9 @@ export interface MessageSummary {
   /** One-line list preview when the server sends one. Not a copy of subject. */
   preview?: string;
   from: MailboxAddress[];
-  date: string;
+  date?: string;
+  received_date?: string;
+  internal_date?: string;
   flags: string[];
   size: number;
   /** ENVELOPE threading headers (populated when requested). */
@@ -74,7 +76,8 @@ export interface MessageSummary {
   folder_enc?: string;
 }
 
-export type MailboxSortKey = "date" | "subject" | "from" | "size" | "";
+export type MailboxSortKey =
+  "date" | "arrival" | "subject" | "from" | "size" | "";
 
 export interface MailboxListResponse {
   uid_validity?: number;
@@ -85,6 +88,10 @@ export interface MailboxListResponse {
   q?: string;
   /** Send back as `cursor` for the next stable page (0 = end). */
   next_cursor?: number;
+  /** A bounded or incomplete search produced a partial preview. */
+  truncated?: boolean;
+  /** The previous cursor disappeared; this response is the new first page. */
+  cursor_reset?: boolean;
   sort?: MailboxSortKey;
   server_sorted?: boolean;
   /** "server" (IMAP THREAD=REFERENCES) or "client" grouping. */
@@ -192,6 +199,7 @@ export function setMailboxSession(
     clean.removeItem(MAILBOX_TOKEN_KEY);
     clean.removeItem(MAILBOX_ADDRESS_KEY);
     clean.removeItem(MAILBOX_EXPIRES_KEY);
+    window.dispatchEvent(new Event(MAILBOX_SESSION_RESTORED_EVENT));
   } catch {
     // Ignore storage errors
   }
@@ -249,6 +257,7 @@ export interface MailboxSessionExpiryInfo {
   returnTo: string;
 }
 
+export const MAILBOX_SESSION_RESTORED_EVENT = "urmail:mailbox-session-restored";
 export const MAILBOX_SESSION_EXPIRED_EVENT = "urmail:mailbox-session-expired";
 const SESSION_RETURN_TO_KEY = "urmail.webmail.session-return-to";
 
@@ -300,9 +309,31 @@ export function isMailboxSessionExpired(): boolean {
   return sessionExpiryFired;
 }
 
-function notifyMailboxSessionExpired(): void {
-  if (sessionExpiryFired) return;
+export function rememberMailboxAfterExpiry(): boolean {
+  try {
+    return (
+      window.sessionStorage.getItem("urmail.webmail.remember-after-expiry") ===
+      "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function notifyMailboxSessionExpired(requestToken: string | null): void {
+  if (!requestToken || requestToken !== getMailboxToken() || sessionExpiryFired)
+    return;
   sessionExpiryFired = true;
+  try {
+    window.sessionStorage.setItem(
+      "urmail.webmail.remember-after-expiry",
+      window.localStorage.getItem(MAILBOX_TOKEN_KEY) === requestToken
+        ? "1"
+        : "0",
+    );
+  } catch {
+    /* Browser storage is optional. */
+  }
   clearMailboxSession();
   if (typeof window === "undefined") return;
   const returnTo = currentRoutePath();
@@ -313,9 +344,12 @@ function notifyMailboxSessionExpired(): void {
 
 function isMailboxAuthError(status: number, code?: string): boolean {
   return (
-    status === 401 ||
-    code === "MAILBOX_AUTHORIZATION_DENIED" ||
-    code === "MAILBOX_REAUTH_REQUIRED"
+    status === 401 &&
+    (code === "MAILBOX_AUTHORIZATION_DENIED" ||
+      code === "MAILBOX_REAUTH_REQUIRED" ||
+      code === "MAILBOX_UNAUTHORIZED" ||
+      code === "UNAUTHORIZED" ||
+      code === "SESSION_ORIGIN_MISMATCH")
   );
 }
 
@@ -345,12 +379,10 @@ export async function mailboxRequest<T>(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey)
     headers["Idempotency-Key"] = options.idempotencyKey;
-  if (auth) {
-    const token = getMailboxToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+  const token = auth ? getMailboxToken() : null;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-  const cacheKey = etagCacheKey(method, path, getMailboxToken());
+  const cacheKey = etagCacheKey(method, path, token);
   try {
     const { response, fromCache, payload } = await revalidatingFetch<T>(
       path,
@@ -384,7 +416,7 @@ export async function mailboxRequest<T>(
       ) {
         // Single funnel: one dead session = one expiry broadcast, whatever
         // raced. The running UI stays alive; a banner offers re-login.
-        notifyMailboxSessionExpired();
+        notifyMailboxSessionExpired(token);
       }
       throw new ApiRequestError(response.status, parsed);
     }
@@ -493,18 +525,66 @@ export function crossFolderSearch(
     folders?: string[];
     limit?: number;
     includeSubfolders?: boolean;
+    sort?: MailboxSortKey;
+    order?: "asc" | "desc";
   } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ q: q.trim() });
+  if (opts.sort) params.set("sort", opts.sort);
+  if (opts.order) params.set("order", opts.order);
   if (opts.folders?.length) params.set("folders", opts.folders.join(","));
   if (opts.limit != null) params.set("limit", String(opts.limit));
   if (opts.includeSubfolders) params.set("include_subfolders", "1");
   return mailboxRequest<{
     messages: MessageSummary[];
     total: number;
+    truncated?: boolean;
     q: string;
   }>(`/api/v1/mailbox/search?${params}`, { signal });
+}
+
+export type MailboxSelectionAction =
+  "read" | "unread" | "star" | "unstar" | "move" | "trash" | "expunge";
+
+export function prepareMailboxSelection(scope: {
+  folder?: string;
+  q?: string;
+  include_subfolders?: boolean;
+  empty_trash?: boolean;
+  refs?: MessageRef[];
+  probe?: MessageRef;
+}) {
+  return mailboxRequest<{
+    token: string;
+    count: number;
+    trash_count: number;
+    contains_probe: boolean;
+  }>("/api/v1/mailbox/selections", { method: "POST", body: scope });
+}
+
+export function applyMailboxSelection(
+  token: string,
+  action: MailboxSelectionAction,
+  options?: { to?: string; folder?: string },
+) {
+  return mailboxRequest<{
+    token: string;
+    applied: number;
+    failed: number;
+    uncertain: number;
+    remaining: number;
+    code?: string;
+    results: (MessageRef & {
+      status: "success" | "failed" | "unknown";
+      destination_uid?: number;
+    })[];
+    destination_enc?: string;
+    destination_uid_validity?: number;
+  }>(`/api/v1/mailbox/selections/${encodeURIComponent(token)}/apply`, {
+    method: "POST",
+    body: { action, ...options },
+  });
 }
 
 export function getMessage(
@@ -770,12 +850,14 @@ export interface ScheduledSendItem {
 }
 
 /** Retries must reuse the same key and exact draft reference. */
-export interface ScheduleSendRequest {
+export type ScheduleSendRequest = {
   from?: string;
   draft_uid: number;
   draft_uidvalidity: number;
-  send_at: string;
-}
+} & (
+  | { send_at: string; undo_seconds?: never }
+  | { undo_seconds: number; send_at?: never }
+);
 
 export function scheduleSend(
   body: ScheduleSendRequest,
@@ -850,7 +932,7 @@ export async function fetchAttachmentAsOutgoing(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired();
+      notifyMailboxSessionExpired(token);
     throw new ApiRequestError(response.status, parsed);
   }
   const buf = await response.arrayBuffer();
@@ -898,7 +980,7 @@ export async function fetchAttachmentBlob(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired();
+      notifyMailboxSessionExpired(token);
     throw new ApiRequestError(response.status, parsed);
   }
   return response.blob();
@@ -1226,13 +1308,18 @@ export function takeoverMailboxRules(body: {
   }>("/api/v1/mailbox/rules/takeover", { method: "POST", body });
 }
 
-export function applyExistingMailboxRules() {
+export function applyExistingMailboxRules(version?: string) {
   return mailboxRequest<{
     scanned: number;
     matched: number;
     moved: number;
     flagged: number;
-  }>("/api/v1/mailbox/rules/apply-existing", { method: "POST" });
+    unconfirmed: number;
+    remaining: number;
+  }>("/api/v1/mailbox/rules/apply-existing", {
+    method: "POST",
+    body: version ? { expected_version: version } : undefined,
+  });
 }
 
 export interface ForwardingTargetView {
@@ -1503,6 +1590,7 @@ export function fetchMailboxAIModels(
 }
 
 export interface MailboxMutationResult {
+  uncertain?: boolean;
   results: Array<{
     uid: number;
     status: "success" | "failed" | "unknown";
@@ -1574,7 +1662,10 @@ export async function mailboxTransfer(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${action}`,
     { method: "POST", body, idempotencyKey: key },
   );
-  if (result.results.every((item) => item.status !== "unknown"))
+  if (
+    !result.uncertain &&
+    result.results?.every((item) => item.status !== "unknown")
+  )
     sessionStorage.removeItem(slot);
   return result;
 }
@@ -1620,7 +1711,7 @@ export async function fetchMessageAsOutgoing(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired();
+      notifyMailboxSessionExpired(token);
     throw new ApiRequestError(response.status, parsed);
   }
   if (!response.body) throw Error("ORIGINAL_MESSAGE_UNAVAILABLE");
@@ -1730,15 +1821,17 @@ export interface CorporateContact {
   note?: string;
 }
 
-export function listCorporateContacts() {
+export function listCorporateContacts(signal?: AbortSignal) {
   return mailboxRequest<{ contacts: CorporateContact[]; enabled: boolean }>(
     "/api/v1/mailbox/corporate-directory",
+    { signal },
   );
 }
 
-export function searchCorporateContacts(query: string) {
+export function searchCorporateContacts(query: string, signal?: AbortSignal) {
   return mailboxRequest<{ contacts: CorporateContact[] }>(
     `/api/v1/mailbox/corporate-directory/search?q=${encodeURIComponent(query)}`,
+    { signal },
   );
 }
 
