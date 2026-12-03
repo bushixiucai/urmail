@@ -79,6 +79,7 @@ describe("automatic INBOX origin on refresh", () => {
     vi.unstubAllGlobals();
   });
   function setup() {
+    localStorage.setItem("urmail.webmail.read_mark_delay", "manual");
     vi.stubGlobal("innerWidth", 1440);
     vi.mocked(mailboxApi.listFolders).mockResolvedValue({
       folders: [
@@ -157,6 +158,7 @@ describe("automatic INBOX origin on refresh", () => {
     return client;
   }
   async function initialSelection() {
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",

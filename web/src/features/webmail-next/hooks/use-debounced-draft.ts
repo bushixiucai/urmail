@@ -2,7 +2,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { ApiRequestError } from "@/lib/api/client";
 import {
-  deleteDraft,
   getMailboxAddress,
   saveDraft,
   type OutgoingAttachment,
@@ -23,6 +22,7 @@ interface DraftPayload {
    * fresh and forward drafts never set it (v0.6.22 semantics).
    */
   in_reply_to?: string;
+  folder_enc?: string;
   uid?: number;
   uid_validity?: number;
 }
@@ -79,6 +79,7 @@ const EMPTY_DRAFT: DraftPayload = {
 export function useDebouncedDraft(
   initialDraft?: Partial<DraftPayload>,
   defaultFrom?: string,
+  trashSavedDraft?: (uid: number, validity: number) => Promise<boolean>,
 ) {
   const mailbox = getMailboxAddress()?.toLowerCase();
   const storageKey = mailbox ? `${STORAGE_KEY}:${mailbox}` : null;
@@ -95,6 +96,7 @@ export function useDebouncedDraft(
         html: initialDraft.html || "",
         attachments: initialDraft.attachments || [],
         in_reply_to: initialDraft.in_reply_to,
+        folder_enc: initialDraft.folder_enc,
         uid: initialDraft.uid,
         uid_validity: initialDraft.uid_validity,
       };
@@ -121,6 +123,8 @@ export function useDebouncedDraft(
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [lastSaveFailed, setLastSaveFailed] = useState(false);
   const [saveErrorCode, setSaveErrorCode] = useState<string | null>(null);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+  const discarding = useRef(false);
   const inFlight = useRef<Promise<boolean> | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -158,6 +162,7 @@ export function useDebouncedDraft(
           const saved = {
             ...draftRef.current,
             from: draftRef.current.from || defaultFrom || undefined,
+            folder_enc: res.name_enc || currentDraft.folder_enc,
             uid: res.uid,
             uid_validity: res.uid_validity,
           };
@@ -198,6 +203,7 @@ export function useDebouncedDraft(
 
   const saveLatest = useCallback(async (): Promise<boolean> => {
     if (inFlight.current) await inFlight.current;
+    if (discarding.current) return false;
     if (inFlight.current) return inFlight.current;
     const attempt = saveToServer(draftRef.current);
     inFlight.current = attempt;
@@ -215,6 +221,8 @@ export function useDebouncedDraft(
 
   const updateDraft = useCallback(
     (updates: Partial<DraftPayload>) => {
+      if (discarding.current) return;
+      setDiscardError(null);
       const next = { ...draftRef.current, ...updates };
       draftRef.current = next;
       setDraftState(next);
@@ -257,21 +265,35 @@ export function useDebouncedDraft(
   }, [cancelDebounce, storageKey]);
 
   const discardDraft = useCallback(async (): Promise<boolean> => {
+    if (discarding.current) return false;
+    discarding.current = true;
+    setDiscardError(null);
     cancelDebounce();
-    if (inFlight.current) await inFlight.current;
-    const { uid, uid_validity: validity } = draftRef.current;
-    if (uid && validity) {
-      try {
-        await deleteDraft(uid, validity);
-      } catch (error) {
-        setSaveErrorCode(error instanceof ApiRequestError ? error.code : null);
-        setLastSaveFailed(true);
+    try {
+      if (inFlight.current) await inFlight.current;
+      const { uid, uid_validity: validity } = draftRef.current;
+      if (
+        uid &&
+        (!validity ||
+          !trashSavedDraft ||
+          !(await trashSavedDraft(uid, validity)))
+      ) {
+        setDiscardError("page.webmail.draft_trash_failed");
         return false;
       }
+      clearDraft();
+      return true;
+    } catch (error) {
+      setDiscardError(
+        error instanceof ApiRequestError
+          ? `error.${error.code}`
+          : "page.webmail.draft_trash_failed",
+      );
+      return false;
+    } finally {
+      discarding.current = false;
     }
-    clearDraft();
-    return true;
-  }, [cancelDebounce, clearDraft]);
+  }, [cancelDebounce, clearDraft, trashSavedDraft]);
 
   useEffect(() => {
     return () => {
@@ -286,12 +308,25 @@ export function useDebouncedDraft(
     updateDraft,
     clearDraft,
     discardDraft,
+    discardError,
     isSaving,
     lastSavedAt,
     lastSaveFailed,
     saveErrorCode,
     retrySave,
     flushPending,
+    savedForSend: async () => {
+      const pending = flushPending() ?? (lastSaveFailed ? retrySave() : null);
+      if (pending && !(await pending)) throw new Error("Draft save failed");
+      const saved = draftRef.current;
+      if (!saved.uid || !saved.uid_validity)
+        throw new Error("Draft identity unavailable");
+      return {
+        uid: saved.uid,
+        uid_validity: saved.uid_validity,
+        folder_enc: saved.folder_enc,
+      };
+    },
     restoredFromStash,
   };
 }

@@ -77,7 +77,7 @@ test("an expired token lands on the login page without firing doomed requests", 
   await expect(page.locator("#mailbox-email")).toBeVisible();
 });
 
-test("a mid-session 401 redirects once to the login page", async ({
+test("a mid-session 401 preserves the workbench and offers one login recovery", async ({
   page,
   baseURL,
 }) => {
@@ -133,11 +133,13 @@ test("a mid-session 401 redirects once to the login page", async ({
   });
 
   await page.goto("/webmail/inbox");
-  await expect(page).toHaveURL(/\/webmail\/login/);
+  await expect(page.getByTestId("webmail-reauth-modal")).toBeVisible();
+  await expect(page.getByTestId("session-expired-banner")).toHaveCount(1);
+  await expect(page).toHaveURL(/\/webmail\/inbox/);
   // The token is cleared so a refresh does not loop back into the inbox.
   const stored = await page.evaluate(() =>
     sessionStorage.getItem("urmail.mailbox-token"),
   );
   expect(stored).toBeNull();
-  expect(new URL(page.url()).pathname).toBe("/webmail/login");
+  expect(loginLoads).toHaveLength(0);
 });

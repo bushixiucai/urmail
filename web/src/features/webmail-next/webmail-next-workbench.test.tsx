@@ -28,7 +28,12 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
     getMailboxSettings: vi.fn(),
     getMailboxRules: vi.fn(),
     getMailboxQuota: vi.fn(),
+    prepareMailboxSelection: vi.fn(),
+    applyMailboxSelection: vi.fn(),
     moveMessages: vi.fn(),
+    mailboxTransfer: vi.fn(),
+    fetchAttachmentAsOutgoing: vi.fn(),
+    saveDraft: vi.fn(),
     deleteMessages: vi.fn(),
     createMailboxFolder: vi.fn(),
     flagMessages: vi.fn(),
@@ -87,6 +92,17 @@ describe("WebmailNextWorkbench Layout", () => {
       uid_validity: 7,
     });
     vi.mocked(mailboxApi.getMailboxQuota).mockRejectedValue(new Error("quota"));
+    vi.mocked(mailboxApi.mailboxTransfer).mockImplementation(
+      async (_folder, action, body) => ({
+        name_enc: action === "trash" ? "Trash" : body.to,
+        uid_validity: 11,
+        results: body.uids.map((uid) => ({
+          uid,
+          status: "success",
+          destination_uid: uid + 752,
+        })),
+      }),
+    );
     vi.mocked(mailboxApi.moveMessages).mockResolvedValue({
       moved: 1,
       to: "Trash",
@@ -155,6 +171,43 @@ describe("WebmailNextWorkbench Layout", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("keeps the reader empty on entry, selection and folder changes, including a late detail failure", async () => {
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "Inbox", name_enc: "INBOX", delimiter: "/" },
+        { name: "Notes", name_enc: "Notes", delimiter: "/" },
+      ],
+    });
+    let fail!: (err: Error) => void;
+    vi.mocked(mailboxApi.getMessage).mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const first = await screen.findByTestId("mail-row-101");
+    expect(screen.getByText("webmail_next.empty_reading_title")).toBeTruthy();
+    fireEvent.contextMenu(first);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(mailboxApi.getMessage).not.toHaveBeenCalled();
+    fireEvent.click(first);
+    await waitFor(() => expect(mailboxApi.getMessage).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("nav-folder-Notes"));
+    await act(async () => fail(new Error("unavailable")));
+    await screen.findByTestId("mail-row-101");
+    expect(screen.getByText("webmail_next.empty_reading_title")).toBeTruthy();
+    expect(screen.queryByTestId("reading-load-error")).toBeNull();
+    expect(mailboxApi.getMessage).toHaveBeenCalledTimes(1);
+    expect(mailboxApi.flagMessages).not.toHaveBeenCalled();
   });
 
   it("refreshes read flags, the folder badge, and the tab title after marking unread", async () => {
@@ -285,9 +338,13 @@ describe("WebmailNextWorkbench Layout", () => {
     fireEvent.click(screen.getByText("Message 1"));
 
     await waitFor(() => {
-      expect(mailboxApi.getMessage).toHaveBeenCalledWith("INBOX", 101, {
-        loadImages: false,
-      });
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        101,
+        expect.objectContaining({
+          loadImages: false,
+        }),
+      );
       // Banner must be visible because loadImages is false
       expect(screen.getByTestId("remote-images-banner")).toBeTruthy();
     });
@@ -319,9 +376,13 @@ describe("WebmailNextWorkbench Layout", () => {
     fireEvent.click(screen.getByText("Message 1"));
 
     await waitFor(() => {
-      expect(mailboxApi.getMessage).toHaveBeenCalledWith("INBOX", 101, {
-        loadImages: true,
-      });
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        101,
+        expect.objectContaining({
+          loadImages: true,
+        }),
+      );
       // Banner must be hidden because global images are allowed
       expect(screen.queryByTestId("remote-images-banner")).toBeNull();
     });
@@ -351,9 +412,13 @@ describe("WebmailNextWorkbench Layout", () => {
     fireEvent.click(showBtn);
 
     await waitFor(() => {
-      expect(mailboxApi.getMessage).toHaveBeenCalledWith("INBOX", 101, {
-        loadImages: true,
-      });
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        101,
+        expect.objectContaining({
+          loadImages: true,
+        }),
+      );
     });
 
     // Simulate global preference change event toggling to false
@@ -430,6 +495,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
 
     await waitFor(() => {
       const frame = screen.getByTestId("mail-html-frame");
@@ -492,6 +558,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
 
     await waitFor(() => {
       expect(
@@ -559,6 +626,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
 
     await waitFor(() => {
       expect(
@@ -612,18 +680,18 @@ describe("WebmailNextWorkbench Layout", () => {
       expect(screen.getByText("Message 1")).toBeTruthy();
     });
     fireEvent.keyDown(window, { key: "j" });
-    expect(screen.getByTestId("mail-row-102").getAttribute("data-cursor")).toBe(
+    expect(screen.getByTestId("mail-row-101").getAttribute("data-cursor")).toBe(
       "true",
     );
     const opened = vi
       .mocked(mailboxApi.getMessage)
       .mock.calls.map((call) => call[1]);
-    expect(opened).not.toContain(102);
+    expect(opened).not.toContain(101);
     fireEvent.keyDown(window, { key: "o" });
     await waitFor(() => {
       expect(
         vi.mocked(mailboxApi.getMessage).mock.calls.map((call) => call[1]),
-      ).toContain(102);
+      ).toContain(101);
     });
   });
 
@@ -635,7 +703,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.getByText("Message 1")).toBeTruthy());
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
     fireEvent.keyDown(window, { key: "e" });
     await waitFor(() => {
       expect(mailboxApi.createMailboxFolder).toHaveBeenCalledWith("Archive");
@@ -650,16 +718,37 @@ describe("WebmailNextWorkbench Layout", () => {
 
     fireEvent.keyDown(window, { key: "#" });
     await waitFor(() => {
-      expect(mailboxApi.createMailboxFolder).toHaveBeenCalledWith("Trash");
-      expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
+      expect(mailboxApi.mailboxTransfer).toHaveBeenCalledWith(
         "INBOX",
-        expect.objectContaining({ to: "Trash" }),
+        "trash",
+        expect.objectContaining({ uids: [102], uid_validity: 7 }),
       );
     });
     expect(mailboxApi.deleteMessages).not.toHaveBeenCalled();
   });
 
-  it("keeps the open message when a loaded selection is archived", async () => {
+  it("archiving a checked message leaves an independently opened message visible", async () => {
+    const folderRef = { uid: 102, folder_enc: "INBOX", uid_validity: 7 };
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "Inbox", name_enc: "INBOX", delimiter: "/" },
+        { name: "Archive", name_enc: "Archive", delimiter: "/" },
+      ],
+    });
+    vi.mocked(mailboxApi.prepareMailboxSelection).mockResolvedValue({
+      token: "selection",
+      count: 1,
+      trash_count: 0,
+      contains_probe: false,
+    });
+    vi.mocked(mailboxApi.applyMailboxSelection).mockResolvedValue({
+      token: "after",
+      applied: 1,
+      failed: 0,
+      remaining: 0,
+      uncertain: 0,
+      results: [{ ...folderRef, status: "success" }],
+    });
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -667,16 +756,23 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.getByText("Message 1")).toBeTruthy());
-    fireEvent.click(screen.getByTestId("mail-check-101"));
-    fireEvent.click(screen.getByTestId("mail-check-102"), { shiftKey: true });
-    expect(screen.getByTestId("bulk-selected-label").textContent).toContain(
-      "webmail_next.selected_loaded",
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("mail-row-101").getAttribute("data-active"),
+      ).toBe("true"),
     );
+    fireEvent.click(screen.getByTestId("mail-check-102"));
     fireEvent.click(screen.getByTestId("bulk-archive"));
-    await waitFor(() => {
-      const body = vi.mocked(mailboxApi.moveMessages).mock.calls.at(-1)?.[1];
-      expect(body?.uids).toEqual(expect.arrayContaining([101, 102]));
+    await waitFor(() =>
+      expect(mailboxApi.applyMailboxSelection).toHaveBeenCalledWith(
+        "selection",
+        "move",
+        { to: "Archive", folder: undefined },
+      ),
+    );
+    expect(mailboxApi.prepareMailboxSelection).toHaveBeenCalledWith({
+      refs: [folderRef],
     });
     expect(screen.getByTestId("mail-row-101").getAttribute("data-active")).toBe(
       "true",
@@ -878,6 +974,7 @@ describe("WebmailNextWorkbench Layout", () => {
     async ({ action, subject, recipient, sentUid, inboxFirst }) => {
       const common = {
         uid: 148,
+        uid_validity: 7,
         date: "2026-11-06T10:00:00Z",
         flags: ["\\Seen"],
         size: 10,
@@ -906,6 +1003,36 @@ describe("WebmailNextWorkbench Layout", () => {
         total: 2,
         q: "collision",
       });
+      vi.mocked(mailboxApi.getMessage).mockImplementation(
+        async (folder, uid) => ({
+          ...common,
+          uid,
+          folder_enc: folder,
+          subject: folder === "INBOX" ? "Inbox original" : "Sent different",
+          from: [
+            {
+              name: "<author-name>Ann</author-name>",
+              email: "original@example.test",
+            },
+          ],
+          reply_to: [{ email: "ann@example.test" }],
+          text: "<literal-body>Hello & goodbye</literal-body>",
+          notes: [],
+          attachments: [
+            {
+              part_id: "2",
+              filename: "message.txt",
+              content_type: "text/plain",
+              size: 3,
+            },
+          ],
+        }),
+      );
+      vi.mocked(mailboxApi.fetchAttachmentAsOutgoing).mockResolvedValue({
+        filename: "message.txt",
+        content_type: "text/plain",
+        content_base64: "YWJj",
+      });
       render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter>
@@ -930,6 +1057,29 @@ describe("WebmailNextWorkbench Layout", () => {
         "compose-subject-input",
       )) as HTMLInputElement;
       expect(subjectInput.value).toBe(subject);
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.objectContaining({ uidValidity: 7 }),
+      );
+      const editor = screen.getByTestId("tiptap-editor");
+      expect(editor.textContent).toContain("<author-name>Ann</author-name>");
+      expect(editor.textContent).toContain(
+        "<literal-body>Hello & goodbye</literal-body>",
+      );
+      expect(editor.querySelector("literal-body,author-name")).toBeNull();
+      if (action === "forward") {
+        expect(mailboxApi.fetchAttachmentAsOutgoing).toHaveBeenCalledWith(
+          "INBOX",
+          148,
+          "2",
+          "message.txt",
+          "text/plain",
+          7,
+          expect.anything(),
+        );
+        expect(screen.getByText("message.txt")).toBeTruthy();
+      }
       if (recipient) {
         expect(screen.getByTestId(`recipient-pill-${recipient}`)).toBeTruthy();
       } else {
@@ -971,6 +1121,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
     await waitFor(() => {
       expect(screen.getByTestId("reading-skeleton")).toBeTruthy();
     });
@@ -997,7 +1148,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.getByText("Message 1")).toBeTruthy());
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
     fireEvent.keyDown(window, { key: "e" });
     await waitFor(() => {
       expect(screen.getByTestId("webmail-move-undo")).toBeTruthy();
@@ -1025,7 +1176,7 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.getByText("Message 1")).toBeTruthy());
+    fireEvent.click(await screen.findByTestId("mail-row-101"));
     fireEvent.keyDown(window, { key: "e" });
     await waitFor(
       () => {
@@ -1186,6 +1337,17 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     } as never);
     vi.mocked(mailboxApi.listScheduledSends).mockResolvedValue({ items: [] });
     vi.mocked(mailboxApi.moveMessages).mockReset();
+    vi.mocked(mailboxApi.mailboxTransfer).mockImplementation(
+      async (_folder, action, body) => ({
+        name_enc: action === "trash" ? "Trash" : body.to,
+        uid_validity: 11,
+        results: body.uids.map((uid) => ({
+          uid,
+          status: "success",
+          destination_uid: uid + 752,
+        })),
+      }),
+    );
     vi.mocked(mailboxApi.moveMessages).mockResolvedValue({
       moved: 1,
       to: "Trash",
@@ -1384,7 +1546,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
 
   it("expanding the Sent card reads the Sent copy", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     expect(headers).toHaveLength(2);
     fireEvent.click(headers[1]); // newest = Sent
@@ -1399,7 +1561,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
 
   it("anchors on the Sent copy even while the INBOX same-uid row is still listed", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     fireEvent.click(headers[1]); // expand Sent
     await waitFor(() => {
@@ -1441,12 +1603,13 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     expect(fetchThreadMembers).not.toHaveBeenCalled();
   });
 
-  it("keeps the verified anchor when a refresh removes the auto-selected row", async () => {
-    // Wide screen auto-selects the verified INBOX 148 row (thread_id set)
+  it("keeps the verified anchor when a refresh removes the explicitly opened row", async () => {
+    // The user opens the verified INBOX 148 row (thread_id set)
     // → stackOrigin(INBOX,148) is recorded. A later refresh that removes
     // every list row must NOT deactivate the members query (QA sequence ①,
     // persistence variant): the anchor is the verified thread origin.
     renderWorkbench();
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",
@@ -1504,7 +1667,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         "Re: cross-box sample",
       ),
     );
-    fireEvent.click(screen.getByTestId("ctx-archive"));
+    expect(screen.queryByTestId("ctx-archive")).toBeNull();
     expect(mailboxApi.moveMessages).not.toHaveBeenCalled();
   });
 
@@ -1544,7 +1707,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         "Re: cross-box sample",
       ),
     );
-    fireEvent.click(screen.getByTestId("ctx-delete"));
+    expect(screen.queryByTestId("ctx-delete")).toBeNull();
     expect(mailboxApi.moveMessages).not.toHaveBeenCalled();
   });
 
@@ -1595,13 +1758,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     renderWorkbench();
     const rows = await screen.findAllByTestId("mail-row-148");
     expect(rows).toHaveLength(2);
-    // The mount-time auto-selection may legitimately open the FIRST row
-    // (Sent in this ordering); clear the log, re-query the row (fresh node)
-    // and click the INBOX copy deliberately.
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    vi.mocked(mailboxApi.getMessage).mockClear();
+    expect(mailboxApi.getMessage).not.toHaveBeenCalled();
     const inboxRow = screen
       .getAllByTestId("mail-row-148")
       .find(
@@ -1669,11 +1826,12 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
   });
 
   it("ends the stale stack when the refreshed row loses its thread_id", async () => {
-    // Verified INBOX 148 row auto-selected with a live stack; a refresh
+    // Verified INBOX 148 row explicitly opened with a live stack; a refresh
     // then returns the SAME row WITHOUT thread_id (unverified). The gate
     // closes AND the cached members must stop feeding the UI — the stale
     // stack cards disappear (Backend/QA stale-cache probe).
     renderWorkbench();
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",
@@ -2281,7 +2439,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
 
   it("highlight follows the folder being read, not the browsing folder", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     fireEvent.click(headers[1]); // read Sent copy
     await waitFor(() =>
@@ -2305,7 +2463,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
 
   it("keeps the Sent anchor after the list refresh removes its row", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     fireEvent.click(headers[1]); // open Sent copy (row 148 INBOX still listed)
     await waitFor(() => {
@@ -2351,6 +2509,19 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         total: 2,
         q: "",
       });
+      vi.mocked(mailboxApi.getMessage).mockImplementation(async (folder) => ({
+        ...(folder === "Sent" ? SENT_148 : INBOX_148),
+        text: "Complete message",
+        attachments: [],
+        notes: [],
+      }));
+      vi.mocked(mailboxApi.saveDraft).mockResolvedValue({
+        saved: true,
+        uid: 999,
+        uid_validity: 11,
+        folder: "Drafts",
+        name_enc: "Drafts",
+      });
       renderWorkbench();
       // Trigger cross-folder search.
       const search = screen.getByTestId("webmail-search-input");
@@ -2383,13 +2554,18 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
           { timeout: 5000 },
         ),
       );
+      await waitFor(() =>
+        expect(screen.queryByTestId("webmail-compose-dock")).toBeNull(),
+      );
       // Re-query the row AFTER the refresh re-render: the old node reference
       // is detached and events on it never reach the list handlers.
-      const freshRow = await screen.findByTestId(
-        "mail-row-148",
-        {},
-        { timeout: 5000 },
-      );
+      const freshRow = await waitFor(() => {
+        const inboxRow = screen
+          .getAllByTestId("mail-row-148")
+          .find((item) => item.dataset.folderEnc === "INBOX");
+        expect(inboxRow).toBeDefined();
+        return inboxRow!;
+      });
       fireEvent.contextMenu(freshRow);
       fireEvent.click(
         await screen.findByTestId("ctx-forward", {}, { timeout: 5000 }),
@@ -2427,7 +2603,15 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         total: 2,
         q: "collision",
       });
+      vi.mocked(mailboxApi.getMessage).mockImplementation(async (folder) => ({
+        ...(folder === "Sent" ? sent : inbox),
+        text: "Body from full detail",
+        reply_to: [{ email: "replies@example.test" }],
+        attachments: [],
+        notes: [],
+      }));
       renderWorkbench();
+      fireEvent.click(await screen.findByTestId("mail-row-148"));
       const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
       fireEvent.click(headers[1]);
       await waitFor(() =>
@@ -2457,9 +2641,17 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
           ? "Re: Inbox unique subject"
           : "Fwd: Inbox unique subject",
       );
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.objectContaining({ uidValidity: 7 }),
+      );
+      expect(screen.getByTestId("tiptap-editor").textContent).toContain(
+        "Body from full detail",
+      );
       if (action === "reply")
         expect(
-          screen.getByTestId("recipient-pill-ann@example.test"),
+          screen.getByTestId("recipient-pill-replies@example.test"),
         ).toBeTruthy();
       else expect(screen.queryByTestId(/^recipient-pill-/)).toBeNull();
       expect(screen.queryByTestId("recipient-pill-me@example.test")).toBeNull();
@@ -2519,7 +2711,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
       oldest: "INBOX:148",
     });
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers200 = await screen.findAllByTestId(/^thread-card-header-200$/);
     fireEvent.click(headers200[0]);
     await waitFor(() =>
@@ -2535,41 +2727,132 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     );
   });
 
-  it("survives the list row disappearing after delete and keeps undo context", async () => {
-    vi.mocked(mailboxApi.moveMessages).mockResolvedValueOnce({
-      moved: 1,
-      to: "Trash",
-      destination_uids: [900],
-      destination_uid_validity: 11,
-    } as never);
+  it("ignores a slow context reply after starting a different compose", async () => {
+    let resolveDetail!: (message: mailboxApi.MessageDetail) => void;
+    vi.mocked(mailboxApi.getMessage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDetail = resolve;
+        }),
+    );
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
-    // After the delete, the list no longer contains the INBOX row.
+    const row = await screen.findByTestId("mail-row-148");
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByTestId("ctx-reply"));
+    await waitFor(() => expect(mailboxApi.getMessage).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("webmail-compose-button"));
+    fireEvent.change(await screen.findByTestId("compose-subject-input"), {
+      target: { value: "Current draft" },
+    });
+    await act(async () => {
+      resolveDetail({
+        ...INBOX_148,
+        text: "Old body",
+        notes: [],
+        attachments: [],
+      });
+    });
+    expect(
+      (screen.getByTestId("compose-subject-input") as HTMLInputElement).value,
+    ).toBe("Current draft");
+    expect(screen.queryByTestId("recipient-pill-ann@x")).toBeNull();
+  });
+
+  it("ignores an old draft response after opening mail in another folder", async () => {
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "INBOX", name_enc: "INBOX", delimiter: "/" },
+        {
+          name: "Drafts",
+          name_enc: "Drafts",
+          delimiter: "/",
+          flags: ["\\Drafts"],
+        },
+      ],
+    });
+    vi.mocked(mailboxApi.listMessages).mockImplementation(async (folder) => ({
+      messages: [
+        { ...INBOX_148, folder, folder_enc: folder, thread_id: undefined },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+      uid_validity: 7,
+    }));
+    let releaseDraft!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      releaseDraft = resolve;
+    });
+    vi.mocked(mailboxApi.getMessage).mockImplementation(async (folder) => {
+      if (folder === "Drafts") await delayed;
+      return {
+        ...INBOX_148,
+        folder,
+        folder_enc: folder,
+        text: "Body",
+        attachments: [],
+        notes: [],
+      };
+    });
+    renderWorkbench();
+    fireEvent.click(await screen.findByTestId("nav-folder-drafts"));
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
+    await waitFor(() =>
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "Drafts",
+        148,
+        expect.anything(),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("nav-folder-inbox"));
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
+    await waitFor(() =>
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.anything(),
+      ),
+    );
+    await act(async () => {
+      releaseDraft();
+      await delayed;
+    });
+    expect(screen.queryByTestId("webmail-compose-dock")).toBeNull();
+  });
+
+  it("returns to the list after Trash and restores to the original folder on undo", async () => {
+    renderWorkbench();
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
+    const button = await screen.findByTestId("thread-card-delete-148");
     vi.mocked(mailboxApi.listMessages).mockResolvedValue({
       messages: [],
       total: 0,
       limit: 100,
       offset: 0,
       uid_validity: 7,
-    } as never);
-    const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
-    fireEvent.click(headers[0]); // expand INBOX row
-    fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
-    // Relay moves to the Sent copy; anchored via stackOrigin although the
-    // INBOX list row is gone.
+    });
+    fireEvent.click(button);
+    const undo = await screen.findByTestId("webmail-move-undo");
+    expect(
+      await screen.findByText("webmail_next.empty_reading_title"),
+    ).toBeTruthy();
+    expect(mailboxApi.getMessage).not.toHaveBeenCalledWith(
+      "Sent",
+      148,
+      expect.anything(),
+    );
+    fireEvent.click(undo);
     await waitFor(() =>
-      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
-        "Sent",
-        148,
-        expect.anything(),
+      expect(mailboxApi.mailboxTransfer).toHaveBeenCalledWith(
+        "Trash",
+        "restore",
+        {
+          uids: [900],
+          to: "INBOX",
+          uid_validity: 11,
+        },
       ),
     );
-    const calls = vi.mocked(fetchThreadMembers).mock.calls;
-    const last = calls[calls.length - 1];
-    expect(last?.[0]).toBe("Sent");
-    expect(last?.[1]).toBe(148);
-    // Undo context still offered and refreshes members.
-    expect(await screen.findByTestId("webmail-move-undo")).toBeTruthy();
   });
 
   it("keeps remote-image grants box-scoped for the same uid", async () => {
@@ -2592,6 +2875,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         folder,
       })) as never);
     renderWorkbench();
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await screen.findByTestId("mail-row-148");
     // Grant images on the INBOX copy.
     await waitFor(() =>
@@ -2623,7 +2907,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
 
   it("a list click while the Sent copy is expanded still opens the INBOX copy", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     fireEvent.click(headers[1]); // expand Sent
     await waitFor(() =>
@@ -2674,98 +2958,77 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     );
   });
 
-  it("delete relay is bidirectional across the same-uid pair", async () => {
+  it("does not open the INBOX sibling when the same-numbered Sent copy is trashed", async () => {
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
-    let headers = await screen.findAllByTestId(/^thread-card-header-148$/);
-    // Expand INBOX, delete it → Sent copy gets relayed in.
-    fireEvent.click(headers[0]);
-    fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
-    await waitFor(() =>
-      expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
-        "INBOX",
-        expect.objectContaining({ uids: [148], to: "Trash" }),
-      ),
-    );
-    await waitFor(() =>
-      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
-        "Sent",
-        148,
-        expect.anything(),
-      ),
-    );
-    // Reverse: expand Sent, delete it → relay back to the INBOX copy:
-    // the request target, the expanded state and the keyboard focus must
-    // all land on INBOX 148 (same numeric uid, different box).
-    headers = await screen.findAllByTestId(/^thread-card-header-148$/);
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
+    const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
     fireEvent.click(headers[1]);
-    fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
-    await waitFor(() =>
-      expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
-        "Sent",
-        expect.objectContaining({ uids: [148], to: "Trash", uid_validity: 9 }),
-      ),
-    );
     await waitFor(() =>
       expect(mailboxApi.getMessage).toHaveBeenCalledWith(
-        "INBOX",
+        "Sent",
         148,
         expect.anything(),
       ),
     );
-    await waitFor(() => {
-      const inboxHeader = screen.getAllByTestId(/^thread-card-header-148$/)[0];
-      expect(inboxHeader.getAttribute("aria-expanded")).toBe("true");
-      expect(document.activeElement).toBe(inboxHeader);
-    });
+    vi.mocked(mailboxApi.getMessage).mockClear();
+    fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
+    await waitFor(() =>
+      expect(mailboxApi.mailboxTransfer).toHaveBeenCalledWith("Sent", "trash", {
+        uids: [148],
+        uid_validity: 9,
+      }),
+    );
+    expect(
+      await screen.findByText("webmail_next.empty_reading_title"),
+    ).toBeTruthy();
+    expect(mailboxApi.getMessage).not.toHaveBeenCalledWith(
+      "INBOX",
+      148,
+      expect.anything(),
+    );
   });
 
-  it("does not offer undo when the destination UIDVALIDITY is missing", async () => {
-    vi.mocked(mailboxApi.moveMessages).mockResolvedValueOnce({
-      moved: 1,
-      to: "Trash",
-      destination_uids: [900],
-    } as never);
+  it("omits undo when the destination UIDVALIDITY is missing", async () => {
+    vi.mocked(mailboxApi.mailboxTransfer).mockResolvedValueOnce({
+      name_enc: "Trash",
+      results: [{ uid: 148, status: "success", destination_uid: 900 }],
+    });
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
-    const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
-    fireEvent.click(headers[0]);
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
-    await waitFor(() =>
-      expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
-        "INBOX",
-        expect.objectContaining({ uids: [148], to: "Trash" }),
-      ),
-    );
+    await screen.findByTestId("webmail-move-notice");
     expect(screen.queryByTestId("webmail-move-undo")).toBeNull();
   });
 
-  it("undo restores through the destination box and refreshes thread members", async () => {
-    vi.mocked(mailboxApi.moveMessages).mockResolvedValueOnce({
-      moved: 1,
-      to: "Trash",
-      destination_uids: [900],
-      destination_uid_validity: 11,
+  it("expunges only the confirmed Trash member when INBOX has the same UID", async () => {
+    vi.mocked(fetchThreadMembers).mockResolvedValue({
+      thread_id: 148,
+      total: 2,
+      unread_count: 0,
+      scope: "server",
+      messages: [
+        INBOX_148,
+        { ...SENT_148, folder: "Trash", folder_enc: "Trash" },
+      ],
+      has_more_older: false,
     } as never);
+    vi.mocked(mailboxApi.deleteMessages).mockResolvedValueOnce({
+      deleted: 1,
+      expunged: true,
+    });
     renderWorkbench();
-    await screen.findByTestId("mail-row-148");
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     const headers = await screen.findAllByTestId(/^thread-card-header-148$/);
-    fireEvent.click(headers[0]);
+    fireEvent.click(headers[1]);
     fireEvent.click(await screen.findByTestId("thread-card-delete-148"));
-    const undo = await screen.findByTestId("webmail-move-undo");
-    const callsBefore = vi.mocked(fetchThreadMembers).mock.calls.length;
-    fireEvent.click(undo);
+    expect(mailboxApi.deleteMessages).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId("permanent-delete-confirm"));
     await waitFor(() =>
-      expect(mailboxApi.moveMessages).toHaveBeenCalledWith("Trash", {
-        uids: [900],
-        to: "INBOX",
-        uid_validity: 11,
+      expect(mailboxApi.deleteMessages).toHaveBeenCalledWith("Trash", {
+        uids: [148],
+        uid_validity: 9,
+        expunge: true,
       }),
-    );
-    await waitFor(() =>
-      expect(vi.mocked(fetchThreadMembers).mock.calls.length).toBeGreaterThan(
-        callsBefore,
-      ),
     );
   });
 

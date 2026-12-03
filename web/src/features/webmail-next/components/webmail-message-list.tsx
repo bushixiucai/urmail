@@ -4,7 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CheckSquare,
   Square,
-  ArrowDownUp,
+  SlidersHorizontal,
   RefreshCw,
   Archive,
   Trash2,
@@ -28,14 +28,20 @@ import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { useDismissable } from "../hooks/use-dismissable";
 import { MailListSkeleton, SkeletonRow } from "./webmail-skeleton";
 import { WebmailEmptyState } from "./webmail-empty-state";
+import type {
+  BatchTarget,
+  BulkAction,
+  MailSelection,
+} from "../hooks/use-mailbox-bulk-actions";
 import { useRangeSelection } from "../hooks/use-range-selection";
 import type {
   MessageSummary,
+  MessageRef,
   MailboxSortKey,
   MailboxLabel,
 } from "@/features/webmail/mailbox-api";
 import type { DensityMode, WebmailItem } from "../types";
-import { decodeFolderName } from "../lib/folder-names";
+import { decodeFolderName, sameMailbox, mailboxKey } from "../lib/folder-names";
 import { THREAD_WEAK_AGGREGATION_THRESHOLD } from "../lib/thread-members-api";
 
 /** Cross-folder result rows from other boxes are excluded from selection
@@ -59,7 +65,7 @@ function isForeignRow(
   return (
     activeFolderEnc != null &&
     item.folderEnc != null &&
-    item.folderEnc !== activeFolderEnc
+    !sameMailbox(item.folderEnc, activeFolderEnc)
   );
 }
 
@@ -67,7 +73,9 @@ function isForeignRow(
 export const MAILBOX_DRAG_TYPE = "application/x-urmail-mailbox-uids";
 
 export interface SelectionApi {
-  toggle: (uid: number, shift: boolean, meta: boolean) => void;
+  toggle: (uid: number, shift: boolean, meta: boolean, folder?: string) => void;
+  remove: (refs: MessageRef[]) => void;
+  run: (action: BulkAction) => boolean;
   clear: () => void;
   selected: () => number[];
 }
@@ -75,6 +83,7 @@ export interface SelectionApi {
 interface MoveFolder {
   name: string;
   name_enc: string;
+  displayName?: string;
 }
 
 interface WebmailMessageListProps {
@@ -102,6 +111,7 @@ interface WebmailMessageListProps {
   density: DensityMode;
   sort: MailboxSortKey;
   order: "asc" | "desc";
+  onOpenFilters?: () => void;
   onSortChange: (sort: MailboxSortKey, order: "asc" | "desc") => void;
   onRefresh?: () => void;
   isRefreshing?: boolean;
@@ -109,17 +119,33 @@ interface WebmailMessageListProps {
   onDeleteMessage?: (uid: number) => void;
   onToggleRead?: (uid: number) => void;
   moveFolders?: MoveFolder[];
+  uidValidity?: number;
+  bulkBusy?: boolean;
+  scopeLabel?: string;
+  trashEnc?: string;
+  draftsEnc?: string;
+  onDragTarget?: (target: BatchTarget | null) => void;
+  onSelectMatching?: () => Promise<MailSelection | undefined>;
+  onBatch?: (
+    action: BulkAction,
+    target: BatchTarget,
+    to?: string,
+    destinationLabel?: string,
+    completed?: () => void,
+    advance?: (snapshot: MailSelection) => void,
+  ) => Promise<void>;
   onBulkArchive?: (uids: number[]) => void;
   onBulkTrash?: (uids: number[]) => void;
   onBulkRead?: (uids: number[]) => void;
   onBulkUnread?: (uids: number[]) => void;
   onBulkStar?: (uids: number[]) => void;
   onBulkMove?: (uids: number[], folderName: string) => void;
-  onBindSelection?: (api: SelectionApi) => void;
+  onBindSelection?: (api: SelectionApi | null) => void;
   /** Row context menu (P1-1): folders for the move submenu. */
   contextFolders?: ContextMenuFolder[];
   /** Row context menu (P1-1): reuse the P0 semantic handlers. */
   contextHandlers?: RowContextMenuActionHandlers;
+  partialSearch?: boolean;
   totalCount?: number;
   isLoadingMore?: boolean;
   isInitialLoading?: boolean;
@@ -154,12 +180,21 @@ export function WebmailMessageList({
   sort,
   order,
   onSortChange,
+  onOpenFilters,
   onRefresh,
   isRefreshing = false,
   onToggleStar,
   onDeleteMessage,
   onToggleRead,
   moveFolders = [],
+  uidValidity,
+  bulkBusy = false,
+  scopeLabel = folderName,
+  trashEnc,
+  draftsEnc,
+  onDragTarget,
+  onSelectMatching,
+  onBatch,
   onBulkArchive,
   onBulkTrash,
   onBulkRead,
@@ -170,6 +205,7 @@ export function WebmailMessageList({
   contextFolders = [],
   contextHandlers,
   totalCount,
+  partialSearch = false,
   isLoadingMore = false,
   isInitialLoading = false,
   loadError = null,
@@ -187,17 +223,70 @@ export function WebmailMessageList({
     messages,
     isCrossFolder ? undefined : activeFolderEnc,
     isCrossFolder,
+    sort !== "date" || order !== "desc",
   );
-  // Cross-folder result sets can carry the same numeric uid from two
-  // boxes. Folder-scoped selection/bulk actions must only ever see rows
-  // of the browsing folder (UIUX ①).
-  const selectableItems = items.filter(
-    (item) =>
-      !isForeignRow(item, activeFolderEnc) &&
-      !isUnknownProvenance(item, isCrossFolder),
-  );
-  const { selectedUids, toggleSelect, selectAll, clearSelection } =
-    useRangeSelection(selectableItems);
+  const keyOf = (
+    folder: string | undefined,
+    validity: number | undefined,
+    uid: number,
+  ) =>
+    JSON.stringify([
+      mailboxKey(folder ?? activeFolderEnc ?? ""),
+      validity ?? (isCrossFolder ? undefined : uidValidity),
+      uid,
+    ]);
+  const itemKey = (item: WebmailItem) =>
+    keyOf(item.folderEnc, item.uid_validity, item.uid);
+  const messageKey = (m: MessageSummary) =>
+    keyOf(m.folder_enc, m.uid_validity, m.uid);
+  const usable = (m: MessageSummary) =>
+    (!isCrossFolder || !!m.folder_enc) &&
+    (onBatch
+      ? !!(m.uid_validity || (!isCrossFolder && uidValidity))
+      : !isForeignRow({ folderEnc: m.folder_enc }, activeFolderEnc));
+  const candidates = messages.filter(usable);
+  const keys = candidates.map(messageKey);
+  const { selected, toggle, selectAll, clear, setSelected } =
+    useRangeSelection(keys);
+  const [snapshot, setSnapshot] = useState<MailSelection | undefined>();
+  const clearSelection = () => {
+    clear();
+    setSnapshot(undefined);
+  };
+  const selectedRows = candidates.filter((m) => selected.has(messageKey(m)));
+  const count = snapshot?.count ?? selectedRows.length;
+  const selectedList = selectedRows.map((m) => m.uid);
+  const targetRefs = (rows: MessageSummary[]): MessageRef[] =>
+    rows.map((m) => ({
+      uid: m.uid,
+      uid_validity: (m.uid_validity ?? uidValidity)!,
+      folder_enc: (m.folder_enc ?? activeFolderEnc)!,
+    }));
+  const runSelection = (action: BulkAction, dest?: MoveFolder) => {
+    if (!onBatch || !count) return false;
+    if (!bulkBusy)
+      void onBatch(
+        action,
+        {
+          snapshot,
+          refs: snapshot ? undefined : targetRefs(selectedRows),
+          label: scopeLabel,
+        },
+        dest?.name_enc,
+        dest?.displayName ?? dest?.name,
+        clearSelection,
+        snapshot ? setSnapshot : undefined,
+      );
+    return true;
+  };
+  const toggleSelect = (item: WebmailItem, shift: boolean) => {
+    if (bulkBusy) return;
+    if (snapshot) {
+      clearSelection();
+      return;
+    }
+    toggle(itemKey(item), shift);
+  };
   const [moveOpen, setMoveOpen] = useState(false);
   const bulkMoveRef = useRef<HTMLDivElement>(null);
   const bulkMoveButtonRef = useRef<HTMLButtonElement>(null);
@@ -220,6 +309,20 @@ export function WebmailMessageList({
   }, [messages]);
   // P1-1: one row context menu instance for the whole list.
   const [menuState, setMenuState] = useState<RowContextMenuState | null>(null);
+  const currentMenu =
+    menuState &&
+    items.some(
+      (item) =>
+        item.uid === menuState.uid &&
+        mailboxKey(item.folderEnc ?? activeFolderEnc ?? "") ===
+          mailboxKey(menuState.folder_enc ?? "") &&
+        (item.uid_validity ?? uidValidity) === menuState.validity,
+    )
+      ? menuState
+      : null;
+  useEffect(() => {
+    if (menuState && !currentMenu) setMenuState(null);
+  }, [menuState, currentMenu]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
@@ -233,8 +336,8 @@ export function WebmailMessageList({
     // right-clicked ROW decides the target copy (QA/UIUX).
     const candidates = itemsRef.current.filter((item) => item.uid === uid);
     const target = folderEnc
-      ? candidates.find(
-          (item) => (item.folderEnc ?? activeFolderEnc) === folderEnc,
+      ? candidates.find((item) =>
+          sameMailbox(item.folderEnc ?? activeFolderEnc, folderEnc),
         )
       : // No captured folder: a SINGLE folder-less row is accepted only in
         // a trusted single-box view. In cross-folder/search context its
@@ -247,7 +350,50 @@ export function WebmailMessageList({
     if (!target) {
       return;
     }
+    if (bulkBusy) return;
+    const source = target.folderEnc ?? activeFolderEnc;
+    const member = messages.find(
+      (m) => usable(m) && messageKey(m) === itemKey(target),
+    );
+    const inSelection = selected.has(itemKey(target)) && count > 0;
+    const multi = inSelection && (count > 1 || !!snapshot);
+    const captured =
+      onBatch &&
+      (multi ||
+        ((!sameMailbox(source, activeFolderEnc) || candidates.length > 1) &&
+          member))
+        ? {
+            snapshot: multi ? snapshot : undefined,
+            refs: targetRefs(multi ? selectedRows : member ? [member] : []),
+            label: scopeLabel,
+          }
+        : undefined;
     setMenuState({
+      batch: captured,
+      count: multi ? count : 1,
+      isDraft: source != null && sameMailbox(source, draftsEnc),
+      isTrash: multi
+        ? snapshot
+          ? snapshot.trash_count === snapshot.count
+          : selectedRows.every((m) =>
+              sameMailbox(m.folder_enc ?? activeFolderEnc, trashEnc),
+            )
+        : source != null && sameMailbox(source, trashEnc),
+      validity: target.uid_validity ?? uidValidity,
+      sourceFolders: multi
+        ? snapshot
+          ? undefined
+          : [
+              ...new Set(
+                selectedRows.map(
+                  (row) => row.folder_enc ?? activeFolderEnc ?? "",
+                ),
+              ),
+            ]
+        : source
+          ? [source]
+          : undefined,
+
       uid,
       // Bind the menu to the row's known folder at OPEN time. A legacy
       // row may borrow the browsing box ONLY in a trusted single-box view;
@@ -260,6 +406,8 @@ export function WebmailMessageList({
     });
   };
 
+  const openMenuRef = useRef(openContextMenu);
+  openMenuRef.current = openContextMenu;
   // P1-1 keyboard parity: Shift+F10 or the Menu key opens the menu on the
   // focused (or cursor) row, anchored near that row.
   useEffect(() => {
@@ -269,39 +417,38 @@ export function WebmailMessageList({
         !(event.shiftKey && event.key === "F10")
       )
         return;
-      const row = document.activeElement?.closest?.(
+      if (
+        event.defaultPrevented ||
+        document.querySelector('[role="dialog"], [role="menu"]')
+      )
+        return;
+      const row = document.activeElement?.closest<HTMLElement>(
         "[data-testid^='mail-row-']",
-      ) as HTMLElement | null;
+      );
+      if (!row && document.activeElement !== document.body) return;
       const uid = row
         ? Number(row.dataset.testid?.replace("mail-row-", ""))
-        : Number.NaN;
-      const resolved = Number.isFinite(uid)
-        ? uid
         : (cursorUid ?? itemsRef.current[0]?.uid);
-      if (resolved == null || !contextHandlers) return;
-      // Keyboard parity with the pointer foreign-row guard: the menu is a
-      // folder-scoped surface, so it may only open for a UNIQUE row of the
-      // browsing folder (a same-uid foreign copy must never be targeted).
-      const matches = itemsRef.current.filter((it) => it.uid === resolved);
+      if (uid == null || !contextHandlers) return;
+      const folder = row?.dataset.folderEnc || cursorFolderEnc;
+      const matches = itemsRef.current.filter(
+        (it) =>
+          it.uid === uid &&
+          (!folder || sameMailbox(it.folderEnc ?? activeFolderEnc, folder)),
+      );
       if (
         matches.length !== 1 ||
-        isForeignRow(matches[0], activeFolderEnc) ||
+        (!onBatch && isForeignRow(matches[0], activeFolderEnc)) ||
         isUnknownProvenance(matches[0], isCrossFolder)
-      ) {
-        event.preventDefault();
+      )
         return;
-      }
-      const anchor = document.querySelector<HTMLElement>(
-        `[data-testid='mail-row-${resolved}']`,
-      );
-      const rect = anchor?.getBoundingClientRect();
       event.preventDefault();
-      const keyboardFolderEnc = matches[0].folderEnc ?? activeFolderEnc;
-      openContextMenu(
-        resolved,
+      const rect = row?.getBoundingClientRect();
+      openMenuRef.current(
+        uid,
         rect?.left ?? 80,
         (rect?.bottom ?? 80) + 4,
-        keyboardFolderEnc,
+        matches[0].folderEnc ?? activeFolderEnc,
       );
     };
     window.addEventListener("keydown", onKeyDown);
@@ -311,14 +458,14 @@ export function WebmailMessageList({
     contextHandlers,
     activeFolderEnc,
     isCrossFolder,
-    openContextMenu,
+    cursorFolderEnc,
+    onBatch,
   ]);
 
   // Keep the denominator identical to the selectable set so a mixed
   // cross-folder list can still be fully deselected (QA sequence ④).
   const isAllSelected =
-    selectableItems.length > 0 && selectedUids.size === selectableItems.length;
-  const selectedList = [...selectedUids];
+    !!snapshot || (keys.length > 0 && selectedRows.length === keys.length);
   const parentRef = useRef<HTMLDivElement>(null);
   const rowHeight =
     density === "comfortable" ? 52 : density === "list_only" ? 32 : 40;
@@ -326,7 +473,10 @@ export function WebmailMessageList({
   const showInitialSkeleton = useDelayedFlag(isInitialLoading, 300);
   // B2-2 场景三「全部已处理」：列表非空、全部已读、非搜索视图时在列表末尾提示。
   const allCaughtUp =
-    !isSearchView && items.length > 0 && items.every((item) => !item.isUnread);
+    !isSearchView &&
+    items.length > 0 &&
+    (totalCount == null || messages.length >= totalCount) &&
+    items.every((item) => !item.isUnread);
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
@@ -355,11 +505,16 @@ export function WebmailMessageList({
 
   useEffect(() => {
     if (cursorUid == null) return;
-    const index = items.findIndex((item) => item.uid === cursorUid);
+    const index = items.findIndex(
+      (item) =>
+        item.uid === cursorUid &&
+        (!cursorFolderEnc ||
+          sameMailbox(item.folderEnc ?? activeFolderEnc, cursorFolderEnc)),
+    );
     if (index >= 0) {
       virtualizerRef.current.scrollToIndex(index, { align: "auto" });
     }
-  }, [cursorUid, items]);
+  }, [cursorUid, cursorFolderEnc, activeFolderEnc, items]);
 
   useEffect(() => {
     const element = parentRef.current;
@@ -377,6 +532,10 @@ export function WebmailMessageList({
   // Session-expiry return-to-position (REVIEW-FE-008): persist the browsing
   // folder's scroll offset so returning after re-login lands where the user
   // was. Throttled writes; keyed per folder; search views are excluded.
+  const scrollScope =
+    sort === "date" && order === "desc"
+      ? activeFolderEnc
+      : `${activeFolderEnc}:${sort}:${order}`;
   const savedScrollFolderRef = useRef<string | null>(null);
   useEffect(() => {
     const element = parentRef.current;
@@ -388,7 +547,7 @@ export function WebmailMessageList({
         timer = 0;
         try {
           window.sessionStorage.setItem(
-            `urmail.webmail.list-scroll:${activeFolderEnc}`,
+            `urmail.webmail.list-scroll:${scrollScope}`,
             String(Math.round(element.scrollTop)),
           );
         } catch {
@@ -401,27 +560,34 @@ export function WebmailMessageList({
       element.removeEventListener("scroll", onScroll);
       if (timer) window.clearTimeout(timer);
     };
-  }, [activeFolderEnc, isSearchView]);
+  }, [activeFolderEnc, scrollScope, isSearchView]);
 
   useEffect(() => {
     if (!activeFolderEnc || isSearchView) return;
-    if (savedScrollFolderRef.current === activeFolderEnc) return;
+    if (savedScrollFolderRef.current === scrollScope) return;
     const element = parentRef.current;
     if (!element || isInitialLoading || items.length === 0) return;
-    savedScrollFolderRef.current = activeFolderEnc;
+    savedScrollFolderRef.current = scrollScope ?? null;
     try {
       const raw = window.sessionStorage.getItem(
-        `urmail.webmail.list-scroll:${activeFolderEnc}`,
+        `urmail.webmail.list-scroll:${scrollScope}`,
       );
       const top = raw == null ? NaN : Number(raw);
       if (Number.isFinite(top) && top > 0) element.scrollTop = top;
     } catch {
       // Storage is optional.
     }
-  }, [activeFolderEnc, isSearchView, isInitialLoading, items.length]);
+  }, [
+    activeFolderEnc,
+    scrollScope,
+    isSearchView,
+    isInitialLoading,
+    items.length,
+  ]);
 
-  const loadedLabel =
-    messages.length > 0
+  const loadedLabel = partialSearch
+    ? t("webmail_next.results_shown", { count: messages.length })
+    : messages.length > 0
       ? t("webmail_next.loaded_range", {
           from: 1,
           to: messages.length,
@@ -429,8 +595,9 @@ export function WebmailMessageList({
         })
       : "";
   // md 档列宽有限，隐藏「已加载」前缀只留数字区间（B3-2 防列头折行）。
-  const loadedLabelShort =
-    messages.length > 0
+  const loadedLabelShort = partialSearch
+    ? loadedLabel
+    : messages.length > 0
       ? t("webmail_next.loaded_range_short", {
           from: 1,
           to: messages.length,
@@ -440,31 +607,64 @@ export function WebmailMessageList({
 
   useEffect(() => {
     onBindSelection?.({
-      toggle: toggleSelect,
+      toggle: (uid, shift, _meta, folder) => {
+        const matches = items.filter(
+          (item) =>
+            item.uid === uid &&
+            (!folder || sameMailbox(item.folderEnc ?? activeFolderEnc, folder)),
+        );
+        if (matches.length === 1) toggleSelect(matches[0], shift);
+      },
       clear: clearSelection,
-      selected: () => [...selectedUids],
+      selected: () =>
+        selectedRows.every((m) =>
+          sameMailbox(m.folder_enc ?? activeFolderEnc, activeFolderEnc),
+        )
+          ? selectedList
+          : [],
+      run: runSelection,
+      remove: (refs) => {
+        setSelected((prev) => {
+          const next = new Set(prev);
+          for (const ref of refs)
+            next.delete(keyOf(ref.folder_enc, ref.uid_validity, ref.uid));
+          return next;
+        });
+      },
     });
-  }, [onBindSelection, toggleSelect, clearSelection, selectedUids]);
-
-  // B2-3：批量条激活状态上报（<md 批量条固定底部时 FAB 上移让位）。
+    return () => onBindSelection?.(null);
+  });
   useEffect(() => {
-    onSelectionCountChange?.(selectedUids.size);
-  }, [onSelectionCountChange, selectedUids]);
+    onSelectionCountChange?.(count);
+  }, [onSelectionCountChange, count]);
 
   const handleToggleSelectAll = () => {
+    if (bulkBusy) return;
     if (isAllSelected) clearSelection();
     else selectAll();
   };
 
-  const handleSortClick = () => {
-    if (sort === "date" && order === "desc") onSortChange("date", "asc");
-    else if (sort === "date" && order === "asc") onSortChange("subject", "asc");
-    else if (sort === "subject") onSortChange("from", "asc");
-    else if (sort === "from") onSortChange("size", "desc");
-    else onSortChange("date", "desc");
+  const sortFields = ["date", "arrival", "subject", "from", "size"] as const;
+  const shownSort = sort || "date";
+  const shownOrder = order;
+  const sortLabel = (
+    field: (typeof sortFields)[number],
+    direction: "asc" | "desc",
+  ) => {
+    const orderKind =
+      field === "date" || field === "arrival"
+        ? "time"
+        : field === "size"
+          ? "size"
+          : "text";
+    return `${t(`webmail_next.sort_field_${field}`)} · ${t(`webmail_next.sort_${orderKind}_${direction}`)}`;
   };
 
-  const runBulk = (action?: (uids: number[]) => void) => {
+  const runBulk = (kind: BulkAction, action?: (uids: number[]) => void) => {
+    if (runSelection(kind)) {
+      setMoveOpen(false);
+      return;
+    }
     if (!action || selectedList.length === 0) return;
     action(selectedList);
     clearSelection();
@@ -499,18 +699,19 @@ export function WebmailMessageList({
     if (activeUid !== item.uid) return false;
     if (highlightEnc == null) return true;
     const rowEnc = item.folderEnc ?? activeFolderEnc;
-    return rowEnc == null || rowEnc === highlightEnc;
+    return rowEnc == null || sameMailbox(rowEnc, highlightEnc);
   };
   const renderMessageRow = (item: WebmailItem) => (
     <WebmailMessageRow
       item={item}
+      showArrival={shownSort === "arrival"}
       labels={labels}
-      isSelected={selectedUids.has(item.uid) && !isForeignRow(item)}
+      isSelected={selected.has(itemKey(item))}
       isActive={isRowActive(item)}
       isCursor={
         cursorUid === item.uid &&
         (cursorFolderEnc == null ||
-          (item.folderEnc ?? activeFolderEnc) === cursorFolderEnc)
+          sameMailbox(item.folderEnc ?? activeFolderEnc, cursorFolderEnc))
       }
       density={density}
       onSelect={() => {
@@ -522,15 +723,11 @@ export function WebmailMessageList({
       }}
       onToggleCheck={(event) => {
         if (
-          isForeignRow(item, activeFolderEnc) ||
+          (!onBatch && isForeignRow(item, activeFolderEnc)) ||
           isUnknownProvenance(item, isCrossFolder)
         )
-          return; // folder-scoped
-        rowActionsRef.current.toggleSelect(
-          item.uid,
-          event.shiftKey,
-          event.metaKey || event.ctrlKey,
-        );
+          return;
+        rowActionsRef.current.toggleSelect(item, event.shiftKey);
       }}
       onToggleStar={(event) => {
         event.stopPropagation();
@@ -589,15 +786,37 @@ export function WebmailMessageList({
           return; // folder-scoped op
         rowActionsRef.current.onToggleRead?.(item.uid);
       }}
-      onContextMenu={(x, y) => {
-        if (
-          isForeignRow(item, activeFolderEnc) ||
-          isUnknownProvenance(item, isCrossFolder)
-        )
-          return; // menu actions are folder-scoped
-        rowActionsRef.current.openContextMenu(item.uid, x, y, item.folderEnc);
-      }}
+      onContextMenu={
+        isUnknownProvenance(item, isCrossFolder)
+          ? undefined
+          : (x, y) => {
+              if (
+                (!onBatch && isForeignRow(item, activeFolderEnc)) ||
+                isUnknownProvenance(item, isCrossFolder)
+              )
+                return; // menu actions are folder-scoped
+              rowActionsRef.current.openContextMenu(
+                item.uid,
+                x,
+                y,
+                item.folderEnc,
+              );
+            }
+      }
+      onEndDrag={onDragTarget ? () => onDragTarget(null) : undefined}
       onDragStartUids={(fallbackUids) => {
+        if (onDragTarget) {
+          const row = candidates.find((m) => messageKey(m) === itemKey(item));
+          if (!row || bulkBusy) return [];
+          const partOfSelection = selected.has(itemKey(item));
+          const rows = partOfSelection ? selectedRows : [row];
+          onDragTarget({
+            snapshot: partOfSelection ? snapshot : undefined,
+            refs: targetRefs(rows),
+            label: scopeLabel,
+          });
+          return rows.map((m) => m.uid);
+        }
         // Folder-scoped move may only start from a row whose box is known
         // (foreign/unknown provenance must never start a write chain).
         if (
@@ -608,9 +827,15 @@ export function WebmailMessageList({
         }
         // Dragging a member of the selection carries the whole selection;
         // otherwise it carries just this row.
-        const uids = selectedUids.has(item.uid)
-          ? [...selectedUids]
-          : fallbackUids;
+        if (
+          snapshot ||
+          selectedRows.some(
+            (m) =>
+              !sameMailbox(m.folder_enc ?? activeFolderEnc, activeFolderEnc),
+          )
+        )
+          return [];
+        const uids = selected.has(itemKey(item)) ? selectedList : fallbackUids;
         return uids;
       }}
     />
@@ -621,8 +846,34 @@ export function WebmailMessageList({
       data-testid="webmail-message-list"
       className="h-full flex flex-col bg-[var(--vellum-surface)] overflow-hidden select-none"
     >
-      {selectedUids.size > 0 ? (
+      {isAllSelected &&
+        !snapshot &&
+        onSelectMatching &&
+        (isCrossFolder || (totalCount ?? 0) > selectedRows.length) && (
+          <button
+            type="button"
+            data-testid="select-matching"
+            disabled={bulkBusy}
+            className="px-3 py-2 text-left text-xs underline bg-[var(--vellum-surface-muted)]"
+            onClick={async () => {
+              const frozen = await onSelectMatching();
+              if (frozen?.count) setSnapshot(frozen);
+            }}
+          >
+            {t(
+              isCrossFolder
+                ? "webmail_next.select_matching"
+                : "webmail_next.select_matching_count",
+              { count: totalCount },
+            )}
+          </button>
+        )}
+      {count > 0 ? (
         <div
+          role="toolbar"
+          aria-label={t("page.webmail.bulk_actions")}
+          aria-busy={bulkBusy}
+          inert={bulkBusy || undefined}
           data-testid="webmail-bulk-bar"
           className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ink)] text-white flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
         >
@@ -645,7 +896,12 @@ export function WebmailMessageList({
               )}
             </button>
             <span data-testid="bulk-selected-label">
-              {t("webmail_next.selected_loaded", { count: selectedUids.size })}
+              {t(
+                snapshot
+                  ? "webmail_next.selected_matching"
+                  : "webmail_next.selected_loaded",
+                { count },
+              )}
             </span>
           </div>
           <span data-testid="loaded-range" className="sr-only">
@@ -657,7 +913,7 @@ export function WebmailMessageList({
               data-testid="bulk-archive"
               className="p-1.5 rounded hover:bg-white/10"
               aria-label={t("webmail_next.bulk_archive")}
-              onClick={() => runBulk(onBulkArchive)}
+              onClick={() => runBulk("archive", onBulkArchive)}
             >
               <Archive className="w-3.5 h-3.5" />
             </button>
@@ -666,7 +922,7 @@ export function WebmailMessageList({
               data-testid="bulk-trash"
               className="p-1.5 rounded hover:bg-white/10"
               aria-label={t("webmail_next.bulk_trash")}
-              onClick={() => runBulk(onBulkTrash)}
+              onClick={() => runBulk("trash", onBulkTrash)}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -675,7 +931,7 @@ export function WebmailMessageList({
               data-testid="bulk-read"
               className="p-1.5 rounded hover:bg-white/10"
               aria-label={t("webmail_next.bulk_read")}
-              onClick={() => runBulk(onBulkRead)}
+              onClick={() => runBulk("read", onBulkRead)}
             >
               <MailOpen className="w-3.5 h-3.5" />
             </button>
@@ -684,7 +940,7 @@ export function WebmailMessageList({
               data-testid="bulk-unread"
               className="p-1.5 rounded hover:bg-white/10"
               aria-label={t("webmail_next.bulk_unread")}
-              onClick={() => runBulk(onBulkUnread)}
+              onClick={() => runBulk("unread", onBulkUnread)}
             >
               <Mail className="w-3.5 h-3.5" />
             </button>
@@ -693,7 +949,7 @@ export function WebmailMessageList({
               data-testid="bulk-star"
               className="p-1.5 rounded hover:bg-white/10"
               aria-label={t("webmail_next.bulk_star")}
-              onClick={() => runBulk(onBulkStar)}
+              onClick={() => runBulk("star", onBulkStar)}
             >
               <Star className="w-3.5 h-3.5" />
             </button>
@@ -713,28 +969,41 @@ export function WebmailMessageList({
                   data-testid="bulk-move-menu"
                   className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
                 >
-                  {moveFolders.map((folder) => (
-                    <button
-                      key={folder.name_enc}
-                      type="button"
-                      className="block w-full text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
-                      onClick={() => {
-                        onBulkMove?.(selectedList, folder.name);
-                        clearSelection();
-                        setMoveOpen(false);
-                      }}
-                    >
-                      {decodeFolderName(folder.name)}
-                    </button>
-                  ))}
+                  {moveFolders
+                    .filter(
+                      (folder) =>
+                        snapshot ||
+                        !selectedRows.every((row) =>
+                          sameMailbox(
+                            row.folder_enc ?? activeFolderEnc,
+                            folder.name_enc,
+                          ),
+                        ),
+                    )
+                    .map((folder) => (
+                      <button
+                        key={folder.name_enc}
+                        type="button"
+                        className="block w-full text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        onClick={() => {
+                          if (!runSelection("move", folder)) {
+                            onBulkMove?.(selectedList, folder.name);
+                            clearSelection();
+                          }
+                          setMoveOpen(false);
+                        }}
+                      >
+                        {folder.displayName ?? decodeFolderName(folder.name)}
+                      </button>
+                    ))}
                 </div>
               )}
             </div>
           </div>
         </div>
       ) : (
-        <div className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
+          <div className="flex flex-1 basis-32 items-center gap-2 min-w-0">
             <button
               data-testid="select-all-button"
               type="button"
@@ -754,7 +1023,7 @@ export function WebmailMessageList({
             </button>
             <span
               data-testid="folder-name-header"
-              className="font-semibold text-[var(--vellum-ink)] truncate whitespace-nowrap shrink-0"
+              className="font-semibold text-[var(--vellum-ink)] truncate whitespace-nowrap min-w-0"
             >
               {decodeFolderName(folderName)}
             </span>
@@ -768,23 +1037,43 @@ export function WebmailMessageList({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
+            {onOpenFilters && (
+              <button
+                type="button"
+                data-testid="list-filter-button"
+                onClick={onOpenFilters}
+                className="rounded p-1 hover:bg-[var(--vellum-border)]"
+                aria-label={t("webmail_next.advanced_filter")}
+                title={t("webmail_next.advanced_filter")}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <select
               data-testid="sort-toggle-button"
-              type="button"
-              onClick={handleSortClick}
-              className="flex items-center gap-1 px-2 py-0.5 rounded text-xs hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] select-none shrink-0 whitespace-nowrap"
-              title={t("webmail_next.sort_tooltip", {
-                field: t(`webmail_next.sort_field_${sort || "date"}`),
-                order: t(
-                  order === "asc"
-                    ? "webmail_next.sort_order_asc"
-                    : "webmail_next.sort_order_desc",
-                ),
-              })}
+              aria-label={t("page.webmail.sort_by")}
+              title={sortLabel(shownSort, shownOrder)}
+              value={`${shownSort}:${shownOrder}`}
+              onChange={(event) => {
+                const [field, direction] = event.target.value.split(":");
+                onSortChange(
+                  field as MailboxSortKey,
+                  direction as "asc" | "desc",
+                );
+              }}
+              className="w-auto shrink-0 rounded bg-transparent py-1 text-xs whitespace-nowrap hover:bg-[var(--vellum-border)]"
             >
-              <ArrowDownUp className="w-3 h-3" />
-              <span>{t(`webmail_next.sort_field_${sort || "date"}`)}</span>
-            </button>
+              {sortFields.map((field) =>
+                (["desc", "asc"] as const).map((direction) => (
+                  <option
+                    key={`${field}:${direction}`}
+                    value={`${field}:${direction}`}
+                  >
+                    {sortLabel(field, direction)}
+                  </option>
+                )),
+              )}
+            </select>
 
             {onRefresh && (
               <button
@@ -864,7 +1153,11 @@ export function WebmailMessageList({
               <WebmailEmptyState
                 testId="empty-search"
                 icon={SearchX}
-                title={t("webmail_next.empty_search_title")}
+                title={t(
+                  partialSearch
+                    ? "webmail_next.partial_search_empty"
+                    : "webmail_next.empty_search_title",
+                )}
                 description={t("webmail_next.empty_search_body")}
                 actionLabel={t("webmail_next.empty_search_action")}
                 onAction={onClearSearch}
@@ -940,9 +1233,20 @@ export function WebmailMessageList({
       </div>
       {contextHandlers && (
         <WebmailRowContextMenu
-          state={menuState}
+          state={currentMenu}
           folders={contextFolders}
           handlers={contextHandlers}
+          onBatch={(action, dest) => {
+            if (menuState?.batch)
+              void onBatch?.(
+                action,
+                menuState.batch,
+                dest?.name_enc,
+                dest?.displayName ?? dest?.name,
+                menuState.batch.snapshot ? clearSelection : undefined,
+                menuState.batch.snapshot ? setSnapshot : undefined,
+              );
+          }}
           onClose={() => setMenuState(null)}
         />
       )}

@@ -4,7 +4,7 @@ import type { DensityMode, SplitViewMode } from "./types";
 
 export type VellumThemeMode = "light" | "dark" | "system";
 export type DesktopLayoutMode = "split" | "list";
-export type ReadMarkDelay = "800ms" | "instant" | "manual";
+export type ReadMarkDelay = "5s" | "instant" | "manual";
 export type UndoSendDelay = 0 | 5 | 10 | 30;
 
 const DENSITY_KEY = "urmail.webmail.density";
@@ -59,10 +59,11 @@ export function useWebmailPreferences() {
     return Number.isFinite(n) && n >= 280 && n <= 560 ? n : 360;
   });
   const [readMarkDelay, setReadMarkDelayState] = useState<ReadMarkDelay>(() => {
-    return (readStorage(READ_MARK_DELAY_KEY) as ReadMarkDelay) || "800ms";
+    const stored = readStorage(READ_MARK_DELAY_KEY);
+    return stored === "instant" || stored === "manual" ? stored : "5s";
   });
   const [undoSendDelay, setUndoSendDelayState] = useState<UndoSendDelay>(() => {
-    const raw = Number(readStorage(UNDO_SEND_DELAY_KEY));
+    const raw = Number(readStorage(UNDO_SEND_DELAY_KEY) ?? "5");
     return raw === 0 || raw === 5 || raw === 10 || raw === 30 ? raw : 5;
   });
 
@@ -106,6 +107,21 @@ export function useWebmailPreferences() {
   const setUndoSendDelay = useCallback((delay: UndoSendDelay) => {
     setUndoSendDelayState(delay);
     writeStorage(UNDO_SEND_DELAY_KEY, String(delay));
+    window.dispatchEvent(new Event(UNDO_SEND_DELAY_KEY));
+  }, []);
+
+  useEffect(() => {
+    const sync = () => {
+      const value = Number(readStorage(UNDO_SEND_DELAY_KEY) ?? "5");
+      if (value === 0 || value === 5 || value === 10 || value === 30)
+        setUndoSendDelayState(value);
+    };
+    window.addEventListener(UNDO_SEND_DELAY_KEY, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(UNDO_SEND_DELAY_KEY, sync);
+      window.removeEventListener("storage", sync);
+    };
   }, []);
 
   useEffect(() => {

@@ -185,7 +185,7 @@ describe("WebmailMessageList", () => {
     ).toBe("false");
   });
 
-  it("cycles sorting on sort button click", () => {
+  it("shows the selected sort and accepts either direction for every supported field", () => {
     const onSortChange = vi.fn();
     render(
       <WebmailMessageList
@@ -200,15 +200,23 @@ describe("WebmailMessageList", () => {
       />,
     );
 
-    // The visible label and tooltip are localised (no hardcoded "Date").
-    expect(screen.getByText("webmail_next.sort_field_date")).toBeTruthy();
-    const sortBtn = screen.getByTestId(
+    const sortSelect = screen.getByTestId(
       "sort-toggle-button",
-    ) as HTMLButtonElement;
-    expect(sortBtn.title).toBe("webmail_next.sort_tooltip");
-
-    fireEvent.click(sortBtn);
-    expect(onSortChange).toHaveBeenCalledWith("date", "asc");
+    ) as HTMLSelectElement;
+    expect(sortSelect.value).toBe("date:desc");
+    expect(sortSelect.selectedOptions[0].textContent).toContain(
+      "webmail_next.sort_time_desc",
+    );
+    fireEvent.click(sortSelect);
+    expect(onSortChange).not.toHaveBeenCalled();
+    for (const field of ["date", "arrival", "subject", "from", "size"]) {
+      for (const direction of ["asc", "desc"]) {
+        fireEvent.change(sortSelect, {
+          target: { value: `${field}:${direction}` },
+        });
+        expect(onSortChange).toHaveBeenLastCalledWith(field, direction);
+      }
+    }
   });
 
   it("renders list_only density with the shared two-line structure", () => {
@@ -508,6 +516,7 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
   const rows = [
     {
       uid: 148,
+      uid_validity: 8,
       subject: "cross-box sample",
       from: [{ name: "Ann", email: "ann@x" }],
       date: "2026-11-06T10:00:00Z",
@@ -518,6 +527,7 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
     },
     {
       uid: 148,
+      uid_validity: 8,
       subject: "Re: cross-box sample",
       from: [{ name: "Me", email: "me@x" }],
       date: "2026-11-06T11:00:00Z",
@@ -532,6 +542,7 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
     folderName: "Inbox",
     activeFolderEnc: "b64.SU5CT1g",
     isCrossFolder: true,
+    onBatch: vi.fn(),
     messages: rows,
     activeUid: null,
     density: "comfortable" as const,
@@ -540,7 +551,7 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
     onSortChange: vi.fn(),
   };
 
-  it("select-all only selects rows of the browsing folder", () => {
+  it("select-all includes both mailbox copies with known identities", () => {
     const onSelectionCountChange = vi.fn();
     render(
       <WebmailMessageList
@@ -551,10 +562,10 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
       />,
     );
     fireEvent.click(screen.getByTestId("select-all-button"));
-    expect(onSelectionCountChange).toHaveBeenLastCalledWith(1);
+    expect(onSelectionCountChange).toHaveBeenLastCalledWith(2);
   });
 
-  it("shift-range never pulls foreign-box rows into the selection", () => {
+  it("shift-range spans both mailbox copies without collapsing duplicate UIDs", () => {
     const onSelectionCountChange = vi.fn();
     render(
       <WebmailMessageList
@@ -568,8 +579,7 @@ describe("entry-matrix guards (QA/UIUX static review round 8)", () => {
     fireEvent.click(checks[0]);
     expect(onSelectionCountChange).toHaveBeenLastCalledWith(1);
     fireEvent.click(checks[1], { shiftKey: true });
-    // Foreign row must not extend the selection beyond the browsing folder.
-    expect(onSelectionCountChange).toHaveBeenLastCalledWith(1);
+    expect(onSelectionCountChange).toHaveBeenLastCalledWith(2);
   });
 
   it("row quick actions are inert for foreign-box rows", () => {
@@ -629,7 +639,7 @@ describe("keyboard & mixed select-all (QA sequence ③④)", () => {
     onSortChange: vi.fn(),
   };
 
-  it("Shift+F10 never opens the menu for an ambiguous same-uid row", () => {
+  it("Shift+F10 targets the focused copy even when numeric UIDs coincide", () => {
     const handlers = {
       onOpen: vi.fn(),
       onReply: vi.fn(),
@@ -643,6 +653,7 @@ describe("keyboard & mixed select-all (QA sequence ③④)", () => {
     render(
       <WebmailMessageList
         {...props}
+        onBatch={vi.fn()}
         onSelectMessage={vi.fn()}
         onDeleteMessage={vi.fn()}
         contextHandlers={handlers as never}
@@ -654,8 +665,8 @@ describe("keyboard & mixed select-all (QA sequence ③④)", () => {
     expect(handlers.onOpen).not.toHaveBeenCalled();
     expect(handlers.onReply).not.toHaveBeenCalled();
     expect(handlers.onDelete).not.toHaveBeenCalled();
-    // And no menu surface is rendered at all.
-    expect(document.querySelector("[role='menu']")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctx-open"));
+    expect(handlers.onOpen).toHaveBeenCalledWith(148, "b64.U2VudA");
   });
 
   it("Shift+F10 opens the menu for the unique browsing-folder row", () => {

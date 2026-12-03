@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronDown,
   Trash2,
+  MoreHorizontal,
   MailOpen,
   Mail,
   CheckSquare,
@@ -13,12 +14,14 @@ import {
 } from "lucide-react";
 import type { MailboxLabel } from "@/features/webmail/mailbox-api";
 import type { WebmailItem, DensityMode } from "../types";
+import { usableMessageDate } from "@/features/webmail/message-date";
 import { formatFullDate, formatListDate } from "../lib/format-list-date";
 import { decodeFolderName } from "../lib/folder-names";
 import { isSystemSender } from "../lib/system-sender";
 
 interface WebmailMessageRowProps {
   item: WebmailItem;
+  showArrival?: boolean;
   isSelected: boolean;
   isActive: boolean;
   density: DensityMode;
@@ -33,6 +36,7 @@ interface WebmailMessageRowProps {
   /** P1-1: open the row context menu at viewport coordinates. */
   onContextMenu?: (x: number, y: number) => void;
   /** P1-2: begin a drag carrying the dragged (or selected) UIDs. */
+  onEndDrag?: () => void;
   onDragStartUids?: (uids: number[]) => number[];
 }
 
@@ -60,6 +64,7 @@ const DENSITY = {
 
 function WebmailMessageRowView({
   item,
+  showArrival = false,
   isSelected,
   isActive,
   density,
@@ -72,6 +77,7 @@ function WebmailMessageRowView({
   onDelete,
   onToggleRead,
   onContextMenu,
+  onEndDrag,
   onDragStartUids,
 }: WebmailMessageRowProps) {
   const { t, i18n } = useTranslation();
@@ -98,10 +104,23 @@ function WebmailMessageRowView({
   // i18n may be absent in unit-test doubles — fall back to the browser
   // locale rather than crashing the row.
   const locale = i18n?.language;
-  const dateLabel = formatListDate(item.date, locale, {
+  const listedDate = showArrival ? item.internalDate : item.date;
+  const formatted = formatListDate(listedDate, locale, {
     yesterday: t("webmail_next.date_yesterday"),
   });
-  const dateTitle = formatFullDate(item.date, locale);
+  const missingSentDate = !usableMessageDate(item.date);
+  const dateLabel =
+    formatted === "—" && !showArrival
+      ? t("webmail_next.date_missing")
+      : formatted;
+  const dateTitle =
+    showArrival && listedDate
+      ? t("webmail_next.date_arrival_at", {
+          value: formatFullDate(listedDate, locale),
+        })
+      : missingSentDate
+        ? t("webmail_next.date_missing")
+        : formatFullDate(listedDate, locale);
   // Q2 (contract §7-6, interview 2026-11-26): giant threads carry the
   // server weak_aggregation stamp — the pill switches to the weakened
   // 「相关 N 封」wording so a loosely related group never reads as a
@@ -126,6 +145,7 @@ function WebmailMessageRowView({
   return (
     <div
       data-testid={`mail-row-${item.uid}`}
+      data-folder-enc={item.folderEnc}
       data-density={density}
       data-thread-child={isChild ? "true" : "false"}
       data-selected={isSelected ? "true" : "false"}
@@ -135,14 +155,20 @@ function WebmailMessageRowView({
       tabIndex={0}
       onClick={onSelect}
       onContextMenu={(event) => {
+        if (!onContextMenu) return;
         event.preventDefault();
         onContextMenu?.(event.clientX, event.clientY);
       }}
       draggable={Boolean(onDragStartUids)}
+      onDragEnd={onEndDrag}
       onDragStart={
         onDragStartUids
           ? (event) => {
               const uids = onDragStartUids([item.uid]);
+              if (!uids.length) {
+                event.preventDefault();
+                return;
+              }
               event.dataTransfer.setData(
                 "application/x-urmail-mailbox-uids",
                 JSON.stringify(uids),
@@ -321,7 +347,27 @@ function WebmailMessageRowView({
 
           {/* Timestamp / Quick Action Hover Bar */}
           <span className="shrink-0 ml-2 text-xs text-[var(--vellum-ink-secondary)] flex items-center gap-1.5">
-            <span title={dateTitle}>{dateLabel}</span>
+            <span title={dateTitle}>
+              {dateLabel}
+              {showArrival && missingSentDate
+                ? ` · ${t("webmail_next.date_missing")}`
+                : ""}
+            </span>
+            {onContextMenu && (
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-label={t("webmail_next.context_menu")}
+                className="rounded px-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onContextMenu(rect.left, rect.bottom);
+                }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            )}
             <span className="hidden group-hover:inline-flex items-center gap-1">
               {onToggleRead && (
                 <button
@@ -377,6 +423,8 @@ export function webmailMessageRowPropsAreEqual(
     a.subject === b.subject &&
     a.sender === b.sender &&
     a.date === b.date &&
+    a.internalDate === b.internalDate &&
+    prev.showArrival === next.showArrival &&
     a.snippet === b.snippet &&
     a.isUnread === b.isUnread &&
     a.isStarred === b.isStarred &&
