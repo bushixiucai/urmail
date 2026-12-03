@@ -105,6 +105,12 @@ SET verified_at = now(), verify_code_hash = '', verify_expires_at = NULL, update
 WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND target_email = sqlc.arg(target_email)::text
   AND verify_code_hash = sqlc.arg(verify_code_hash)::text AND verify_expires_at > now();
 
+-- name: PlatformLockMailboxForwardingRules :one
+SELECT coalesce(sieve_script, '') AS sieve_script, sieve_mode
+FROM mailboxes
+WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND id = sqlc.arg(mailbox_id)::bigint AND status = 'active'
+FOR UPDATE;
+
 -- name: PlatformDeleteMailboxForwardingTarget :execrows
 DELETE FROM mailbox_forwarding_targets
 WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND id = sqlc.arg(id)::bigint;

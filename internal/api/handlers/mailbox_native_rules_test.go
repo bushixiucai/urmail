@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -126,5 +130,49 @@ func TestSanitizeFlagsAllowsCustomLabelKeywords(t *testing.T) {
 	want := []string{`\Seen`, `$urmail_l_12`, `$urmail_l_abc`}
 	if !slices.Equal(got, want) {
 		t.Fatalf("sanitizeFlags=%v want=%v", got, want)
+	}
+}
+
+func TestVerifiedForwardingTargetCannotBeRemovedWhileInUse(t *testing.T) {
+	f := newIDNDBHarness(t)
+	domain := f.scalar("INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'forward.example.test','active',now(),'token') RETURNING id", f.tenant)
+	mailbox := f.scalar("INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES($1,$2,'qa','qa@forward.example.test','fixture-hash','active') RETURNING id", f.tenant, domain)
+	const destination = "target@example.test"
+	target := f.scalar("INSERT INTO mailbox_forwarding_targets(tenant_id,mailbox_id,target_email,verified_at) VALUES($1,$2,$3,now()) RETURNING id", f.tenant, mailbox, destination)
+
+	token := "verified-forwarding-fixture"
+	hash := mailboxprincipal.HashToken(token)
+	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {
+		TokenHash: hash, TenantID: f.tenant, MailboxID: mailbox, Address: "qa@forward.example.test", ExpiresAt: time.Now().Add(time.Hour),
+	}}}
+	h := &MailboxNativeHandler{
+		Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, Pool: f.platform,
+		Rules: StoreMailboxRules{Pool: f.platform}, Sieve: &fakeActivator{},
+	}
+	r := newSettingsTestRouter(h, sessions)
+	r.DELETE("/targets/:id", middleware.RequireMailboxAuth(sessions), h.DeleteForwardingTarget)
+	enable := sieve.Rules{Forwarding: &sieve.Forwarding{Enabled: true, Target: destination, KeepCopy: true}}
+	save := func(rules sieve.Rules, version string) *httptest.ResponseRecorder {
+		t.Helper()
+		return settingsRequest(t, r, token, http.MethodPut, "/api/v1/mailbox/rules", map[string]any{"rules": rules, "confirmed": true, "expected_version": version})
+	}
+	w := save(enable, sieve.Digest(""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable verified forwarding: %d %s", w.Code, w.Body.String())
+	}
+	var saved struct{ Version string }
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	targetPath := fmt.Sprintf("/targets/%d", target)
+	w = settingsRequest(t, r, token, http.MethodDelete, targetPath, nil)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "FORWARDING_TARGET_IN_USE") {
+		t.Fatalf("removed active target: %d %s", w.Code, w.Body.String())
+	}
+	if w = save(sieve.Rules{}, saved.Version); w.Code != http.StatusOK {
+		t.Fatalf("disable forwarding: %d %s", w.Code, w.Body.String())
+	}
+	if w = settingsRequest(t, r, token, http.MethodDelete, targetPath, nil); w.Code != http.StatusOK {
+		t.Fatalf("remove disabled target: %d %s", w.Code, w.Body.String())
 	}
 }

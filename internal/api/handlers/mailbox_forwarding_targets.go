@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -332,7 +334,38 @@ func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	n, err := storepg.New(tx).PlatformDeleteMailboxForwardingTarget(ctx, storepg.PlatformDeleteMailboxForwardingTargetParams{
+	q := storepg.New(tx)
+	rulesState, err := q.PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
+		TenantID: session.TenantID, MailboxID: session.MailboxID,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if rulesState.SieveMode == "managed" && strings.TrimSpace(rulesState.SieveScript) != "" {
+		activeRules, err := sieve.Decode(rulesState.SieveScript)
+		if err != nil {
+			authError(c, http.StatusConflict, "SIEVE_SOURCE_INVALID")
+			return
+		}
+		if destinations := forwardingDestinations(activeRules); len(destinations) > 0 {
+			targets, err := q.PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
+				TenantID: session.TenantID, MailboxID: session.MailboxID,
+			})
+			if err != nil {
+				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+				return
+			}
+			for _, target := range targets {
+				if target.ID == id && slices.Contains(destinations, target.TargetEmail) {
+					authError(c, http.StatusConflict, "FORWARDING_TARGET_IN_USE")
+					return
+				}
+			}
+		}
+	}
+
+	n, err := q.PlatformDeleteMailboxForwardingTarget(ctx, storepg.PlatformDeleteMailboxForwardingTargetParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
@@ -352,7 +385,7 @@ func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
-func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules, grandfathered *sieve.Forwarding) (bool, error) {
+func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules, grandfathered *sieve.Forwarding, tx pgx.Tx) (bool, error) {
 	needed := forwardingDestinations(rules)
 	if grandfathered != nil && grandfathered.Enabled {
 		// Preserve an already active legacy single-target setting when editing
@@ -369,11 +402,14 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 		return false, nil
 	}
 	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	tx, err := h.Pool.PlatformTx(pctx)
-	if err != nil {
-		return false, err
+	if tx == nil {
+		var err error
+		tx, err = h.Pool.PlatformTx(pctx)
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = tx.Rollback(pctx) }()
 	}
-	defer func() { _ = tx.Rollback(pctx) }()
 
 	rows, err := storepg.New(tx).PlatformListMailboxForwardingTargets(pctx, storepg.PlatformListMailboxForwardingTargetsParams{
 		TenantID:  tenantID,

@@ -18,6 +18,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -31,7 +32,7 @@ func (s StoreMailboxRules) TakeoverLegacySieve(ctx context.Context, tenantID, ma
 	if s.Pool == nil {
 		return false, pgx.ErrNoRows
 	}
-	n, err := db.Queries(s.Pool).PlatformTakeoverLegacySieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformTakeoverLegacySieveParams{
+	n, err := s.queries().PlatformTakeoverLegacySieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformTakeoverLegacySieveParams{
 		TenantID:    tenantID,
 		ID:          mailboxID,
 		SieveScript: pgtype.Text{String: script, Valid: true},
@@ -81,6 +82,37 @@ type MailboxRulesStore interface {
 // StoreMailboxRules adapts the managed-sieve platform queries.
 type StoreMailboxRules struct {
 	Pool *db.Pool
+	tx   pgx.Tx
+}
+
+func (s StoreMailboxRules) queries() *store.Queries {
+	if s.tx != nil {
+		return db.Queries(s.tx)
+	}
+	return db.Queries(s.Pool)
+}
+
+func (h *MailboxNativeHandler) lockMailboxRuleWrites(c *gin.Context, session webmail.Session) (MailboxRulesStore, pgx.Tx, bool) {
+	rules, usePostgres := h.Rules.(StoreMailboxRules)
+	if !usePostgres || h.Pool == nil {
+		return h.Rules, nil, true
+	}
+	ctx := c.Request.Context()
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err == nil {
+		_, err = storepg.New(tx).PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
+			TenantID: session.TenantID, MailboxID: session.MailboxID,
+		})
+	}
+	if err != nil {
+		if tx != nil {
+			_ = tx.Rollback(ctx)
+		}
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return nil, nil, false
+	}
+	rules.tx = tx
+	return rules, tx, true
 }
 
 // Sieve returns the current script and its mode; an unset script is "".
@@ -90,7 +122,7 @@ func (s StoreMailboxRules) Sieve(ctx context.Context, tenantID, mailboxID int64)
 	}
 	// The managed-sieve statements are platform-scoped; this adapter is the
 	// trusted seam (the handler has already authorized the mailbox session).
-	row, err := db.Queries(s.Pool).PlatformGetMailboxSieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetMailboxSieveParams{TenantID: tenantID, ID: mailboxID})
+	row, err := s.queries().PlatformGetMailboxSieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetMailboxSieveParams{TenantID: tenantID, ID: mailboxID})
 	if err != nil {
 		return "", "", err
 	}
@@ -103,7 +135,7 @@ func (s StoreMailboxRules) SaveSieve(ctx context.Context, tenantID, mailboxID in
 	if s.Pool == nil {
 		return false, pgx.ErrNoRows
 	}
-	n, err := db.Queries(s.Pool).PlatformSetMailboxSieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformSetMailboxSieveParams{
+	n, err := s.queries().PlatformSetMailboxSieve(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformSetMailboxSieveParams{
 		TenantID:       tenantID,
 		ID:             mailboxID,
 		SieveScript:    pgtype.Text{String: script, Valid: true},
@@ -195,7 +227,14 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "SIEVE_CONFIRMATION_REQUIRED")
 		return
 	}
-	script, mode, err := h.Rules.Sieve(c.Request.Context(), session.TenantID, session.MailboxID)
+	rulesStore, tx, ok := h.lockMailboxRuleWrites(c, session)
+	if !ok {
+		return
+	}
+	if tx != nil {
+		defer func() { _ = tx.Rollback(c.Request.Context()) }()
+	}
+	script, mode, err := rulesStore.Sieve(c.Request.Context(), session.TenantID, session.MailboxID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -209,7 +248,7 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		return
 	}
 	previous, _ := sieve.Decode(script)
-	if verifiedOK, verr := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, req.Rules, previous.Forwarding); verr != nil {
+	if verifiedOK, verr := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, req.Rules, previous.Forwarding, tx); verr != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	} else if !verifiedOK {
@@ -221,7 +260,7 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "SIEVE_RULES_INVALID")
 		return
 	}
-	changed, err := h.Rules.SaveSieve(c.Request.Context(), session.TenantID, session.MailboxID, compiled, script)
+	changed, err := rulesStore.SaveSieve(c.Request.Context(), session.TenantID, session.MailboxID, compiled, script)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -229,6 +268,12 @@ func (h *MailboxNativeHandler) PutRules(c *gin.Context) {
 	if !changed {
 		authError(c, http.StatusConflict, "SIEVE_VERSION_CONFLICT")
 		return
+	}
+	if tx != nil {
+		if err := tx.Commit(c.Request.Context()); err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
 	}
 	if h.Sieve != nil {
 		if err = h.Sieve.ActivateSieve(c.Request.Context(), session.TenantID, session.MailboxID, sieve.Digest(compiled)); err != nil {
@@ -257,11 +302,6 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 	if !ok {
 		return
 	}
-	takeoverStore, ok := h.Rules.(mailboxLegacyTakeoverStore)
-	if !ok {
-		authError(c, http.StatusServiceUnavailable, "SIEVE_DISABLED")
-		return
-	}
 	if c.Request.ContentLength > 65536 {
 		authError(c, http.StatusRequestEntityTooLarge, "SIEVE_RULES_TOO_LARGE")
 		return
@@ -271,7 +311,19 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "SIEVE_CONFIRMATION_REQUIRED")
 		return
 	}
-	_, mode, err := h.Rules.Sieve(c.Request.Context(), session.TenantID, session.MailboxID)
+	rulesStore, tx, ok := h.lockMailboxRuleWrites(c, session)
+	if !ok {
+		return
+	}
+	if tx != nil {
+		defer func() { _ = tx.Rollback(c.Request.Context()) }()
+	}
+	takeoverStore, ok := rulesStore.(mailboxLegacyTakeoverStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "SIEVE_DISABLED")
+		return
+	}
+	_, mode, err := rulesStore.Sieve(c.Request.Context(), session.TenantID, session.MailboxID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -291,7 +343,7 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 		rules = sieve.ParseLegacyRoundcube(rawLegacy).Rules
 		grandfathered = rules.Forwarding
 	}
-	if verified, err := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, rules, grandfathered); err != nil {
+	if verified, err := h.allForwardingTargetsVerified(c.Request.Context(), session.TenantID, session.MailboxID, rules, grandfathered, tx); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	} else if !verified {
@@ -311,6 +363,12 @@ func (h *MailboxNativeHandler) TakeoverRules(c *gin.Context) {
 	if !changed {
 		authError(c, http.StatusConflict, "SIEVE_ALREADY_MANAGED")
 		return
+	}
+	if tx != nil {
+		if err := tx.Commit(c.Request.Context()); err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
 	}
 	if err = h.Sieve.ActivateSieve(c.Request.Context(), session.TenantID, session.MailboxID, sieve.Digest(compiled)); err != nil {
 		authError(c, http.StatusBadGateway, "SIEVE_ACTIVATION_FAILED")

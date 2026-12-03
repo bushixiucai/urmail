@@ -2692,6 +2692,12 @@ SELECT id, mfa_secret FROM users
 WHERE mfa_secret IS NOT NULL AND mfa_secret NOT LIKE 'enc:v1:%'
 ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
 `,
+	"PlatformLockMailboxForwardingRules": `-- name: PlatformLockMailboxForwardingRules :one
+SELECT coalesce(sieve_script, '') AS sieve_script, sieve_mode
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
+FOR UPDATE
+`,
 	"PlatformLockPlatformAdmin": `-- name: PlatformLockPlatformAdmin :one
 SELECT u.id FROM users u JOIN platform_admins a ON a.user_id=u.id WHERE u.id=$1 AND u.status='active' FOR SHARE OF u,a
 `,

@@ -3160,6 +3160,7 @@
   "error.SIEVE_LEGACY_NOT_FOUND": "No legacy Roundcube Sieve rules were found.",
   "error.UIDVALIDITY_MISMATCH": "Mailbox folder state changed; please refresh and try again.",
   "error.UPSTREAM_UNAVAILABLE": "Upstream service is temporarily unavailable.",
+  "error.FORWARDING_TARGET_IN_USE": "Disable forwarding to this address in your forwarding settings and filters before removing it.",
   "error.FORWARDING_TARGET_UNVERIFIED": "Forwarding target address must be verified first.",
   "error.FORWARDING_CODE_INVALID": "Invalid or expired verification code.",
   "webmail_next.back_to_mail": "Back to Mail",

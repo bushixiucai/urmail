@@ -530,6 +530,30 @@ func (q *Queries) PlatformListMailboxSnoozes(ctx context.Context, arg PlatformLi
 	return items, nil
 }
 
+const platformLockMailboxForwardingRules = `-- name: PlatformLockMailboxForwardingRules :one
+SELECT coalesce(sieve_script, '') AS sieve_script, sieve_mode
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
+FOR UPDATE
+`
+
+type PlatformLockMailboxForwardingRulesParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformLockMailboxForwardingRulesRow struct {
+	SieveScript string `json:"sieve_script"`
+	SieveMode   string `json:"sieve_mode"`
+}
+
+func (q *Queries) PlatformLockMailboxForwardingRules(ctx context.Context, arg PlatformLockMailboxForwardingRulesParams) (PlatformLockMailboxForwardingRulesRow, error) {
+	row := q.db.QueryRow(ctx, platformLockMailboxForwardingRules, arg.TenantID, arg.MailboxID)
+	var i PlatformLockMailboxForwardingRulesRow
+	err := row.Scan(&i.SieveScript, &i.SieveMode)
+	return i, err
+}
+
 const platformMailboxSenderIdentityAllowed = `-- name: PlatformMailboxSenderIdentityAllowed :execrows
 SELECT 1 FROM mailbox_aliases a
 JOIN domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
