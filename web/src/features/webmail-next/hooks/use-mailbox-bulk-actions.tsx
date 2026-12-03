@@ -15,6 +15,7 @@ export type BulkAction =
 export interface BatchTarget {
   snapshot?: MailSelection;
   refs?: MessageRef[];
+  conversationScope?: SelectionScope;
   folder?: string;
   label: string;
 }
@@ -103,19 +104,49 @@ export function useMailboxBulkActions({
     setStatus("");
     let appliedRequest = false;
     let currentSelection = target.snapshot;
+    const retryWithSelection = (selection: MailSelection) => {
+      const retryAction = action;
+      setRetry(
+        () => () =>
+          void execute(
+            retryAction,
+            { ...target, snapshot: selection },
+            to,
+            destinationLabel,
+            completed,
+            advance,
+          ),
+      );
+    };
     try {
+      if (
+        target.conversationScope &&
+        (!target.conversationScope.conversation_revision ||
+          !target.conversationScope.conversation_ids?.length)
+      ) {
+        setStatus(t("webmail_next.conversation_scope_changed"));
+        settledRef.current();
+        return;
+      }
       const selection =
         target.snapshot ??
         (await prepareMailboxSelection(
-          target.refs
-            ? { refs: target.refs }
-            : {
-                folder: target.folder,
-                empty_trash: action === "expunge" || undefined,
-                probe,
-                q: action === "read" ? "is:unseen" : undefined,
-              },
+          target.conversationScope
+            ? { ...target.conversationScope, probe }
+            : target.refs
+              ? { refs: target.refs }
+              : {
+                  folder: target.folder,
+                  empty_trash: action === "expunge" || undefined,
+                  probe,
+                  q: action === "read" ? "is:unseen" : undefined,
+                },
         ));
+      if (target.conversationScope && !selection.conversation_scope) {
+        setStatus(t("webmail_next.conversation_scope_changed"));
+        settledRef.current();
+        return;
+      }
       currentSelection = selection;
       if (!selection.count) {
         setStatus(t("webmail_next.bulk_no_matches"));
@@ -140,6 +171,7 @@ export function useMailboxBulkActions({
         : t(actionLabels[action]);
       if (
         target.snapshot ||
+        target.conversationScope ||
         target.folder ||
         action === "expunge" ||
         (selection.count > 1 &&
@@ -233,25 +265,9 @@ export function useMailboxBulkActions({
               },
             ),
           );
-          if (!result.uncertain && result.failed && result.remaining) {
-            const outstanding = {
-              ...selection,
-              token,
-              count: result.remaining,
-            };
-            const retryAction = action;
-            setRetry(
-              () => () =>
-                void execute(
-                  retryAction,
-                  { ...target, snapshot: outstanding },
-                  to,
-                  destinationLabel,
-                  completed,
-                  advance,
-                ),
-            );
-          }
+          if (result.uncertain) completed?.();
+          else if (result.failed && result.remaining)
+            retryWithSelection(currentSelection);
           return;
         }
         remaining = result.remaining;
@@ -267,36 +283,48 @@ export function useMailboxBulkActions({
       if (reversible && receipts.length) setUndo(receipts);
       completed?.();
     } catch (error) {
+      if (
+        target.conversationScope &&
+        !appliedRequest &&
+        error instanceof ApiRequestError &&
+        error.status === 409
+      ) {
+        setStatus(t("webmail_next.conversation_scope_changed"));
+        settledRef.current();
+        return;
+      }
       const message = t(
         appliedRequest
           ? "webmail_next.bulk_request_error"
           : "webmail_next.bulk_prepare_error",
       );
       setStatus(
-        error instanceof ApiRequestError
-          ? t(`error.${error.code}`, { defaultValue: message })
-          : message,
+        appliedRequest &&
+          error instanceof ApiRequestError &&
+          error.code === "FOLDER_CONFLICT"
+          ? t("webmail_next.bulk_scope_conflict")
+          : error instanceof ApiRequestError
+            ? t(`error.${error.code}`, { defaultValue: message })
+            : message,
       );
       if (
-        currentSelection &&
         error instanceof ApiRequestError &&
-        ["DRAFT_SEND_LOCKED", "FOLDER_CONFLICT", "DRAFT_CHANGED"].includes(
-          error.code,
-        )
+        error.code === "MAILBOX_SELECTION_EXPIRED"
       ) {
-        const retrySelection = currentSelection;
-        const retryAction = action;
-        setRetry(
-          () => () =>
-            void execute(
-              retryAction,
-              { ...target, snapshot: retrySelection },
-              to,
-              destinationLabel,
-              completed,
-              advance,
-            ),
-        );
+        completed?.();
+      } else if (
+        currentSelection &&
+        appliedRequest &&
+        (!(error instanceof ApiRequestError) ||
+          error.status >= 500 ||
+          ["DRAFT_SEND_LOCKED", "FOLDER_CONFLICT", "DRAFT_CHANGED"].includes(
+            error.code,
+          ))
+      ) {
+        // The server replays a lost response to the same operation/token. A
+        // new preview here could include new arrivals or repeat successful work.
+        advance?.(currentSelection);
+        retryWithSelection(currentSelection);
       }
     } finally {
       if (appliedRequest) settledRef.current();

@@ -423,3 +423,518 @@ for (const locale of ["zh-CN", "en"]) {
     }
   });
 }
+
+function indexedRow(uid: number, count = 1) {
+  return {
+    uid,
+    uid_validity: 7,
+    conversation_id: `conversation-${uid}`,
+    conversation_count: count,
+    conversation_unread: count > 1 ? 2 : 0,
+    subject: uid === 701 ? "Indexed project" : "Independent alert",
+    size: 1024,
+    date: "2026-12-03T09:00:00Z",
+    from: [{ name: "Agent", email: "agent@example.test" }],
+    flags: ["\\Seen"],
+  };
+}
+
+test("indexed rows freeze the filtered conversation scope and anchor each member to its own mailbox", async ({
+  page,
+}) => {
+  await setupListFixture(page);
+  const first = indexedRow(701, 3);
+  const other = indexedRow(702);
+  const requests: URL[] = [];
+  const scopes: Record<string, unknown>[] = [];
+  let acknowledgeScope = false;
+  let disableIndex = false;
+  let applies = 0;
+  const folder = "b64.SU5CT1g";
+  const sent = "b64.U2VudA";
+  await page.route("**/api/v1/mailbox/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    requests.push(url);
+    if (path.endsWith("/folders"))
+      return route.fulfill({
+        json: {
+          folders: [
+            {
+              name: "INBOX",
+              name_enc: "INBOX",
+              flags: [],
+              delimiter: "/",
+              unseen: applies ? 0 : 2,
+            },
+            {
+              name: "Sent",
+              name_enc: sent,
+              flags: ["\\Sent"],
+              delimiter: "/",
+              unseen: 0,
+            },
+          ],
+        },
+      });
+    if (disableIndex && path.endsWith("/messages"))
+      return route.fulfill({
+        json: {
+          messages: [
+            {
+              uid: 701,
+              subject: first.subject,
+              size: 1024,
+              from: first.from,
+              flags: ["\\Seen"],
+            },
+          ],
+          total: 1,
+          uid_validity: 8,
+          conversation_mode: "individual",
+          cursor_reset: true,
+        },
+      });
+    if (path.endsWith("/messages"))
+      return route.fulfill({
+        json: {
+          conversation_mode: "indexed",
+          conversation_revision: 32,
+          messages: [{ ...first, conversation_unread: applies ? 0 : 2 }, other],
+          total: 2,
+          total_messages: 4,
+          uid_validity: 7,
+        },
+      });
+    if (path.endsWith("/thread")) {
+      const member = (uid: number, source: string, sourceEnc: string) => ({
+        ...first,
+        uid,
+        folder: source,
+        folder_enc: sourceEnc,
+        uid_validity: source === "Sent" ? 12 : 7,
+      });
+      const earlier = url.searchParams.has("before"),
+        newer = url.searchParams.has("after");
+      const members = earlier
+        ? [member(699, "INBOX", folder)]
+        : newer
+          ? [member(703, "INBOX", folder)]
+          : [member(701, "INBOX", folder), member(701, "Sent", sent)];
+      return route.fulfill({
+        json: {
+          conversation_id: "resolved-project",
+          thread_id: 701,
+          scope: "indexed",
+          total: 4,
+          unread_count: applies ? 0 : 2,
+          messages: members,
+          has_more_older: !earlier,
+          has_more_newer: !newer,
+          newer_count: newer ? 0 : 1,
+          oldest: "window-before",
+          newest: "window-after",
+        },
+      });
+    }
+    if (path.endsWith("/messages/701"))
+      return route.fulfill({
+        json: {
+          ...first,
+          uid_validity: path.includes(sent) ? 12 : 7,
+          text: path.includes(sent)
+            ? "Sent physical copy"
+            : "Inbox physical copy",
+          attachments: [],
+        },
+      });
+    if (path.endsWith("/selections")) {
+      scopes.push(request.postDataJSON());
+      return route.fulfill({
+        json: {
+          token: "selection-token",
+          count: 3,
+          contains_probe: false,
+          trash_count: 0,
+          conversation_scope: acknowledgeScope,
+        },
+      });
+    }
+    if (path.endsWith("/apply")) {
+      applies++;
+      return route.fulfill({
+        json: {
+          token: "done",
+          applied: 3,
+          failed: 0,
+          remaining: 0,
+          uncertain: 0,
+          results: [],
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await page.goto("/webmail/inbox");
+  await expect(page.getByTestId("loaded-range")).toContainText(
+    "2 / 2 行 · 共 4 封",
+  );
+  await expect(
+    page.getByTestId("mail-row-701").getByLabel("2 封未读"),
+  ).toBeVisible();
+  expect(
+    requests.filter((url) => /\/messages\/(?:701|702)/.test(url.pathname)),
+  ).toEqual([]);
+  await expect(page.getByTestId("inbox-unread-badge")).toHaveText("2");
+  await page.getByTestId("list-filter-button").click();
+  await page.getByTestId("search-undated").check();
+  await page.getByTestId("btn-submit-advanced-search").click();
+  await expect(page.getByTestId("filter-chip-undated")).toBeVisible();
+  await expect
+    .poll(() =>
+      requests.some((url) => url.searchParams.get("q") === "is:undated"),
+    )
+    .toBe(true);
+  await page.keyboard.press("j");
+  await page.keyboard.press("s");
+  await expect(
+    page.getByText("会话范围已变更，请刷新列表并重新选择。"),
+  ).toBeVisible();
+  expect(scopes.at(-1)).toMatchObject({
+    conversation_ids: ["conversation-701"],
+    q: "is:undated",
+  });
+  await page.getByTestId("mail-check-701").click();
+  await expect(page.getByTestId("bulk-selected-label")).toHaveText(
+    "已选 1 行 · 共 3 封",
+  );
+  await page.getByTestId("bulk-read").click();
+  await expect(
+    page.getByText("会话范围已变更，请刷新列表并重新选择。"),
+  ).toBeVisible();
+  expect(applies).toBe(0);
+  acknowledgeScope = true;
+  await page.getByTestId("bulk-read").click();
+  await expect(page.getByRole("dialog")).toContainText("3 封");
+  await expect(page.getByRole("dialog")).toContainText("is:undated");
+  expect(scopes.at(-1)).toEqual({
+    folder: "INBOX",
+    uid_validity: 7,
+    conversation_revision: 32,
+    q: "is:undated",
+    conversation_ids: ["conversation-701"],
+  });
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "标为已读", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => applies).toBe(1);
+  await expect(page.getByTestId("inbox-unread-badge")).toHaveCount(0);
+  await expect(
+    page.getByTestId("mail-row-701").getByLabel("2 封未读"),
+  ).toHaveCount(0);
+  await page.getByTestId("mail-row-701").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "打开会话" }).click();
+  const stack = page.getByTestId("thread-stack");
+  await expect(stack.getByText("Inbox physical copy")).toBeVisible();
+  const initial = requests.find((u) => u.pathname.endsWith("/thread"))!;
+  expect(initial.pathname).toContain("/701/thread");
+  expect(Object.fromEntries(initial.searchParams)).toMatchObject({
+    conversation_id: "conversation-701",
+    uid_validity: "7",
+    anchor_uid: "701",
+    limit: "20",
+  });
+  await expect(stack.getByTestId("thread-card-701")).toHaveCount(2);
+  await page.getByTestId("thread-load-earlier").click();
+  await expect(stack.getByTestId("thread-card-699")).toBeVisible();
+  await page.getByTestId("thread-load-newer").click();
+  await expect(stack.getByTestId("thread-card-703")).toBeVisible();
+  expect(
+    requests
+      .find((u) => u.searchParams.has("after"))
+      ?.searchParams.get("conversation_id"),
+  ).toBe("resolved-project");
+  const sentHeader = stack
+    .getByTestId("thread-card-header-701")
+    .filter({ hasText: "已发送" });
+  await sentHeader.click();
+  await expect(stack.getByText("Sent physical copy")).toBeVisible();
+  await sentHeader.focus();
+  await page.keyboard.press("Shift+u");
+  await expect
+    .poll(() => scopes.at(-1))
+    .toEqual({ refs: [{ folder_enc: sent, uid_validity: 12, uid: 701 }] });
+  expect(
+    requests.some(
+      (u) =>
+        u.pathname.endsWith(`/${sent}/messages/701`) &&
+        u.searchParams.get("uid_validity") === "12",
+    ),
+  ).toBe(true);
+  disableIndex = true;
+  await page
+    .getByTestId("webmail-message-list")
+    .getByRole("button", { name: "刷新", exact: true })
+    .click();
+  await expect(stack).toHaveCount(0);
+  await expect(page.getByText("Sent physical copy")).toBeVisible();
+});
+
+test("indexed pagination keeps fifty rows on failure and replaces expired pages without opening mail", async ({
+  page,
+}) => {
+  await setupListFixture(page);
+  let phase: "failure" | "second" | "reset" = "failure";
+  const pages: URL[] = [];
+  await page.route("**/api/v1/mailbox/folders/*/messages?**", async (route) => {
+    const url = new URL(route.request().url());
+    pages.push(url);
+    const cursor = url.searchParams.get("page_token");
+    const common = {
+      conversation_mode: "indexed",
+      uid_validity: 7,
+      conversation_revision: 22,
+      total: 103,
+      total_messages: 103,
+    };
+    if (cursor === "opaque-one" && phase === "failure")
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: "IMAP_UNAVAILABLE" } },
+      });
+    if (cursor === "opaque-two" && phase === "reset")
+      return route.fulfill({
+        json: {
+          ...common,
+          cursor_reset: true,
+          conversation_revision: 23,
+          total: 1,
+          total_messages: 1,
+          messages: [indexedRow(999)],
+        },
+      });
+    const end = cursor === "opaque-one" ? 100 : 50;
+    return route.fulfill({
+      json: {
+        ...common,
+        messages: Array.from({ length: 50 }, (_, i) =>
+          indexedRow(end - 49 + i),
+        ),
+        next_page_token: cursor === "opaque-one" ? "opaque-two" : "opaque-one",
+      },
+    });
+  });
+  await page.goto("/webmail/inbox");
+  await expect(page.getByTestId("loaded-range")).toContainText(
+    "50 / 103 行 · 共 103 封",
+  );
+  expect(Object.fromEntries(pages[0].searchParams)).toMatchObject({
+    limit: "50",
+    thread: "1",
+    conversations: "1",
+  });
+  await page.getByTestId("select-all-button").click();
+  await expect(page.getByTestId("bulk-selected-label")).toHaveText(
+    "已选 50 行 · 共 50 封",
+  );
+  await expect(page.getByTestId("select-matching")).toContainText("103 封");
+  await page.getByTestId("select-all-button").click();
+  await page.getByTestId("list-load-more").click();
+  await expect(page.getByText("下一页加载失败。")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByTestId("loaded-range")).toContainText("50 / 103 行");
+  phase = "second";
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByTestId("loaded-range")).toContainText("100 / 103 行");
+  phase = "reset";
+  await page.getByTestId("list-load-more").click();
+  await expect(page.getByTestId("loaded-range")).toContainText(
+    "1 / 1 行 · 共 1 封",
+  );
+  await expect(page.getByTestId("mail-row-999")).toHaveAttribute(
+    "data-active",
+    "false",
+  );
+  expect(pages.every((url) => !url.searchParams.has("cursor"))).toBe(true);
+  await expect(page.getByTestId("list-load-more")).toHaveCount(0);
+});
+
+test("rows from different generations never share a write scope and an individual fallback ignores obsolete threading", async ({
+  page,
+}) => {
+  await setupListFixture(page);
+  let fallback = false;
+  const scopes: Record<string, unknown>[] = [];
+  const memberRequests: string[] = [];
+  await page.route("**/api/v1/mailbox/**", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname.endsWith("/messages")) {
+      if (fallback)
+        return route.fulfill({
+          json: {
+            conversation_mode: "individual",
+            total: 2,
+            total_messages: 2,
+            uid_validity: 7,
+            messages: [811, 812].map((uid) => ({
+              uid,
+              uid_validity: 7,
+              subject: "Escalation",
+              size: 10,
+              flags: ["\\Seen"],
+              thread_id: 811,
+              thread_count: 2,
+              from: [],
+            })),
+          },
+        });
+      const second = url.searchParams.has("page_token");
+      return route.fulfill({
+        json: {
+          conversation_mode: "indexed",
+          conversation_revision: second ? 8 : 7,
+          snapshot_revision: 7,
+          total: 2,
+          total_messages: 2,
+          uid_validity: 7,
+          messages: [indexedRow(second ? 812 : 811)],
+          next_page_token: second ? undefined : "second",
+        },
+      });
+    }
+    if (url.pathname.endsWith("/selections")) {
+      scopes.push(req.postDataJSON());
+      return route.fulfill({
+        json: {
+          token: "preview",
+          count: 1,
+          trash_count: 0,
+          conversation_scope: true,
+        },
+      });
+    }
+    if (url.pathname.endsWith("/thread")) {
+      memberRequests.push(url.href);
+      return route.fulfill({ status: 404, json: {} });
+    }
+    if (url.pathname.endsWith("/messages/812"))
+      return route.fulfill({
+        json: {
+          uid: 812,
+          uid_validity: 7,
+          subject: "Escalation",
+          size: 10,
+          flags: ["\\Seen"],
+          from: [],
+          text: "Individual physical copy",
+          attachments: [],
+        },
+      });
+    return route.fallback();
+  });
+  await page.goto("/webmail/inbox");
+  await page.getByTestId("list-load-more").click();
+  await page.getByTestId("mail-check-812").click();
+  await page.getByTestId("bulk-read").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(scopes.at(-1)).toMatchObject({
+    conversation_ids: ["conversation-812"],
+    conversation_revision: 8,
+  });
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "取消", exact: true })
+    .click();
+  await page.getByTestId("mail-check-811").click();
+  await page.getByTestId("bulk-read").click();
+  await expect(
+    page.getByText("会话范围已变更，请刷新列表并重新选择。"),
+  ).toBeVisible();
+  expect(scopes).toHaveLength(1);
+  fallback = true;
+  await page.getByTestId("select-all-button").click();
+  await page
+    .getByTestId("webmail-message-list")
+    .getByRole("button", { name: "刷新", exact: true })
+    .click();
+  await expect(page.getByTestId("loaded-range")).not.toContainText(" 行");
+  await expect(page.getByText("当前按单封邮件显示。")).toHaveCount(0);
+  await expect(page.getByTestId("mail-row-811")).toBeVisible();
+  await expect(page.getByTestId("mail-row-812")).toBeVisible();
+  await page.getByTestId("mail-row-812").getByText("Escalation").click();
+  await expect(page.getByText("Individual physical copy")).toBeVisible();
+  expect(memberRequests).toEqual([]);
+});
+
+test("an enabled index honors Retry-After on initial load, refresh and continuation without dropping loaded rows", async ({
+  page,
+}) => {
+  await setupListFixture(page);
+  const attempts = { first: [] as number[], next: 0 };
+  let laggingFirst = false;
+  await page.route("**/api/v1/mailbox/folders/*/messages?**", async (route) => {
+    const url = new URL(route.request().url());
+    const next = url.searchParams.has("page_token");
+    if (next) attempts.next++;
+    else attempts.first.push(Date.now());
+    if (
+      next
+        ? attempts.next === 1
+        : Date.now() - attempts.first[0] < 500 || laggingFirst
+    ) {
+      return route.fulfill({
+        status: 409,
+        headers: { "Retry-After": laggingFirst ? "0" : "1" },
+        json: {
+          error: { code: "FOLDER_CONFLICT", message: "error.FOLDER_CONFLICT" },
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        conversation_mode: "indexed",
+        uid_validity: 7,
+        conversation_revision: 5,
+        snapshot_revision: 5,
+        total: 2,
+        total_messages: 2,
+        messages: [indexedRow(next ? 812 : 811)],
+        next_page_token: next ? "" : "next",
+      },
+    });
+  });
+  await page.goto("/webmail/inbox");
+  const first = page.getByTestId("mail-row-811");
+  await expect(first).toBeVisible();
+  const bootRequests = attempts.first.length;
+  expect(attempts.first.at(-1)! - attempts.first[0]).toBeGreaterThanOrEqual(
+    950,
+  );
+  laggingFirst = true;
+  await page
+    .getByTestId("webmail-message-list")
+    .getByRole("button", { name: "刷新", exact: true })
+    .click();
+  const notice = page
+    .getByRole("alert")
+    .filter({ hasText: "会话列表仍在同步，请稍后重试。" });
+  await expect(notice).toBeVisible();
+  await expect(first).toBeVisible();
+  expect(attempts.first).toHaveLength(bootRequests + 4);
+  laggingFirst = false;
+  await notice.getByRole("button", { name: "重试" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByTestId("list-load-more").click();
+  await expect(first).toBeVisible();
+  await expect(page.getByTestId("mail-row-812")).toBeVisible();
+  expect(attempts.next).toBe(2);
+  await expect(page.getByTestId("mail-row-812")).toHaveAttribute(
+    "data-active",
+    "false",
+  );
+});
