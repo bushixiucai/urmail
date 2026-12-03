@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,15 @@ import (
 )
 
 const applyExistingMaxMessages = 500
+
+type existingRuleResult struct {
+	Scanned     int `json:"scanned"`
+	Matched     int `json:"matched"`
+	Moved       int `json:"moved"`
+	Flagged     int `json:"flagged"`
+	Unconfirmed int `json:"unconfirmed"`
+	Remaining   int `json:"remaining"`
+}
 
 func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageSummary, body []string) bool {
 	val := strings.ToLower(strings.TrimSpace(cond.Value))
@@ -154,13 +164,32 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if mode != "managed" || strings.TrimSpace(script) == "" {
-		c.JSON(http.StatusOK, gin.H{"scanned": 0, "matched": 0, "moved": 0, "flagged": 0})
+	var request struct {
+		ExpectedVersion string `json:"expected_version"`
+	}
+	if c.Request.ContentLength != 0 && !bindMailboxMessage(c, &request) {
+		return
+	}
+	if request.ExpectedVersion != "" && request.ExpectedVersion != sieve.Digest(script) {
+		authError(c, http.StatusConflict, "SIEVE_VERSION_CONFLICT")
+		return
+	}
+	if mode != "managed" {
+		authError(c, http.StatusConflict, "SIEVE_SOURCE_INVALID")
+		return
+	}
+	result := existingRuleResult{}
+	if strings.TrimSpace(script) == "" {
+		c.JSON(http.StatusOK, result)
 		return
 	}
 	parsed, decErr := sieve.Decode(script)
-	if decErr != nil || len(parsed.Rules) == 0 {
-		c.JSON(http.StatusOK, gin.H{"scanned": 0, "matched": 0, "moved": 0, "flagged": 0})
+	if decErr != nil {
+		authError(c, http.StatusConflict, "SIEVE_SOURCE_INVALID")
+		return
+	}
+	if len(parsed.Rules) == 0 {
+		c.JSON(http.StatusOK, result)
 		return
 	}
 
@@ -180,6 +209,9 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 		return
 	}
 	uidValidity := listRes.UIDValidity
+	if !mailboxExpectedValidity(c, client, "INBOX", uidValidity, true) {
+		return
+	}
 	all := append([]webmail.MessageSummary{}, listRes.Messages...)
 	for len(all) < applyExistingMaxMessages && listRes.NextCursor > 0 {
 		nextRes, nextErr := client.ListMessages(c.Request.Context(), "INBOX", webmail.ListOpts{
@@ -188,7 +220,7 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 			SortBy:    "date",
 			SortDesc:  true,
 		})
-		if nextErr != nil || nextRes.UIDValidity != uidValidity {
+		if nextErr != nil || nextRes.CursorReset || nextRes.UIDValidity != uidValidity {
 			authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 			return
 		}
@@ -212,29 +244,33 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 			needsBody = needsBody || cond.Header == "body"
 		}
 	}
-	bodies := make(map[uint32][]string)
-	if needsBody {
-		for _, msg := range all {
-			detail, err := client.GetMessage(c.Request.Context(), "INBOX", msg.UID)
-			if err != nil || detail.UIDValidity != uidValidity {
-				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
-				return
-			}
-			for _, part := range []string{detail.Text, detail.HTML} {
-				if part != "" {
-					bodies[msg.UID] = append(bodies[msg.UID], part)
-				}
-			}
-		}
-	}
-
-	matched, moved, flagged := 0, 0, 0
+	// The generation is pinned before subsequent SELECTs (page, body, STORE
+	// and MOVE). Stop on an unacknowledged write: a caller may refresh to
+	// reconcile, but must never unknowingly repeat a partially applied rule.
 	for _, msg := range all {
+		result.Scanned++
+		var body []string
+		if needsBody {
+			detail, bodyErr := client.GetMessage(c.Request.Context(), "INBOX", msg.UID)
+			if bodyErr != nil || detail == nil || detail.UIDValidity != uidValidity {
+				result.Unconfirmed++
+				break
+			}
+			body = []string{detail.Text, detail.HTML}
+		}
+		// Discard rules run before all filing rules in the managed Sieve script.
+		// Preserve a historical message that would have stopped there.
+		if slices.ContainsFunc(parsed.Rules, func(rule sieve.Rule) bool {
+			return rule.Action == "discard" && matchRuleAgainstSummary(rule, msg, body)
+		}) {
+			result.Matched++
+			continue
+		}
 		var addFlags []string
 		destFolder := ""
 		msgMatched := false
 		for _, rule := range parsed.Rules {
-			if rule.Action == "discard" || !matchRuleAgainstSummary(rule, msg, bodies[msg.UID]) {
+			if rule.Action == "discard" || !matchRuleAgainstSummary(rule, msg, body) {
 				continue
 			}
 			msgMatched = true
@@ -245,7 +281,9 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 				addFlags = append(addFlags, "\\Flagged")
 			}
 			addFlags = append(addFlags, rule.Labels...)
-			if rule.Action == "fileinto" && rule.Folder != "" && destFolder == "" {
+			// A continuing fileinto creates a copy on delivery. Historical
+			// apply skips that action so rerunning cannot duplicate or move its source.
+			if rule.Action == "fileinto" && !rule.Continue {
 				destFolder = rule.Folder
 			}
 			if !rule.Continue {
@@ -255,23 +293,26 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 		if !msgMatched {
 			continue
 		}
-		matched++
+		result.Matched++
 		if len(addFlags) > 0 {
-			if err := client.SetFlags(c.Request.Context(), "INBOX", []uint32{msg.UID}, addFlags, nil); err == nil {
-				flagged++
+			if err := client.SetFlags(c.Request.Context(), "INBOX", []uint32{msg.UID}, addFlags, nil); err != nil {
+				result.Unconfirmed++
+				break
 			}
+			result.Flagged++
 		}
 		if destFolder != "" && !strings.EqualFold(destFolder, "INBOX") {
-			if _, err := client.MoveMessages(c.Request.Context(), "INBOX", []uint32{msg.UID}, destFolder); err == nil {
-				moved++
+			movement, moveErr := client.MoveMessages(c.Request.Context(), "INBOX", []uint32{msg.UID}, destFolder)
+			if moveErr != nil || len(movement.DestinationUIDs) != 1 || movement.DestinationUIDValidity == 0 {
+				result.Unconfirmed++
+				break
 			}
+			result.Moved++
 		}
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"scanned": len(all),
-		"matched": matched,
-		"moved":   moved,
-		"flagged": flagged,
-	})
+	result.Remaining = len(all) - result.Scanned
+	if result.Unconfirmed > 0 || result.Flagged > 0 || result.Moved > 0 {
+		h.RenderCache.InvalidateMailbox(session.MailboxID)
+	}
+	c.JSON(http.StatusOK, result)
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -122,7 +123,7 @@ func (h *MailboxCorporateDirectoryHandler) List(c *gin.Context) {
 	case h.Pool != nil:
 		tx, err := h.Pool.MailboxTx(ctx, session.TenantID, session.MailboxID)
 		if err != nil {
-			authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
@@ -135,7 +136,11 @@ func (h *MailboxCorporateDirectoryHandler) List(c *gin.Context) {
 	}
 
 	settings, err := q.PlatformGetTenantDirectorySettings(ctx, session.TenantID)
-	if err != nil || !settings.Enabled {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if !settings.Enabled {
 		c.JSON(http.StatusOK, gin.H{"contacts": []corporateContactJSON{}, "enabled": false})
 		return
 	}
@@ -175,7 +180,7 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 	case h.Pool != nil:
 		tx, err := h.Pool.MailboxTx(ctx, session.TenantID, session.MailboxID)
 		if err != nil {
-			authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
@@ -188,7 +193,11 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 	}
 
 	settings, err := q.PlatformGetTenantDirectorySettings(ctx, session.TenantID)
-	if err != nil || !settings.Enabled {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if !settings.Enabled {
 		c.JSON(http.StatusOK, gin.H{"contacts": []corporateContactJSON{}})
 		return
 	}

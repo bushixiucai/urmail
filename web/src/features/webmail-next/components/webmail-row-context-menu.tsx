@@ -12,15 +12,26 @@ import {
   Forward,
   ExternalLink,
 } from "lucide-react";
-import { decodeFolderName } from "../lib/folder-names";
+import type {
+  BatchTarget,
+  BulkAction,
+} from "../hooks/use-mailbox-bulk-actions";
+import { decodeFolderName, sameMailbox } from "../lib/folder-names";
 
 export interface ContextMenuFolder {
   name: string;
   name_enc: string;
+  displayName?: string;
 }
 
 export interface RowContextMenuState {
   uid: number;
+  validity?: number;
+  sourceFolders?: string[];
+  count?: number;
+  isDraft?: boolean;
+  isTrash?: boolean;
+  batch?: BatchTarget;
   /** Owning folder of the right-clicked row — part of the menu identity
    * so same-numeric-uid rows in other boxes are never confused. */
   folder_enc?: string;
@@ -48,6 +59,7 @@ interface WebmailRowContextMenuProps {
   folders: ContextMenuFolder[];
   handlers: RowContextMenuActionHandlers;
   onClose: () => void;
+  onBatch?: (action: BulkAction, to?: ContextMenuFolder) => void;
 }
 
 const MENU_WIDTH = 220;
@@ -70,6 +82,7 @@ export function WebmailRowContextMenu({
   folders,
   handlers,
   onClose,
+  onBatch,
 }: WebmailRowContextMenuProps) {
   const { t } = useTranslation();
   const [moveOpen, setMoveOpen] = useState(false);
@@ -127,6 +140,24 @@ export function WebmailRowContextMenu({
   if (!state || typeof document === "undefined") return null;
   const pos = clampMenuPosition(state.x, state.y, moveOpen);
   const uids = [state.uid];
+  const single = (state.count ?? 1) === 1;
+  const destinations = folders.filter(
+    (folder) =>
+      !state.sourceFolders?.every((source) =>
+        sameMailbox(source, folder.name_enc),
+      ),
+  );
+  const moveLabel = t(
+    state.isTrash ? "webmail_next.restore_to" : "webmail_next.move_to",
+  );
+  const run = (
+    action: BulkAction,
+    fallback: () => void,
+    to?: ContextMenuFolder,
+  ) => {
+    if (state.batch) onBatch?.(action, to);
+    else fallback();
+  };
 
   const itemClass =
     "w-full flex items-center gap-2.5 px-3 h-8 text-left text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] disabled:opacity-40 disabled:pointer-events-none";
@@ -154,47 +185,90 @@ export function WebmailRowContextMenu({
     <div
       ref={rootRef}
       role="menu"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" && moveOpen) {
+          event.preventDefault();
+          setMoveOpen(false);
+          rootRef.current
+            ?.querySelector<HTMLButtonElement>('[data-testid="ctx-move"]')
+            ?.focus();
+          return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const group = (event.target as HTMLElement).closest('[role="menu"]');
+        const buttons = Array.from(
+          group?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+        ).filter((el) => el.closest('[role="menu"]') === group);
+        const index = buttons.indexOf(
+          document.activeElement as HTMLButtonElement,
+        );
+        buttons[
+          (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+            buttons.length
+        ]?.focus();
+      }}
       aria-label={t("webmail_next.context_menu")}
       data-testid="webmail-row-context-menu"
       className="fixed z-50 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1 select-none"
       style={{ left: pos.x, top: pos.y, width: MENU_WIDTH }}
     >
-      {item(
-        t("webmail_next.open_message"),
-        <ExternalLink className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
-        () => handlers.onOpen(state.uid, state.folder_enc),
-        "ctx-open",
+      {!single && (
+        <p className="px-3 py-1 text-xs text-[var(--vellum-ink-secondary)]">
+          {t("webmail_next.selected_matching", { count: state.count })}
+        </p>
       )}
-      {item(
-        t("webmail_next.reply"),
-        <Reply className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
-        () => handlers.onReply(state.uid, state.folder_enc),
-        "ctx-reply",
+      {single && (
+        <>
+          {item(
+            t(
+              state.isDraft
+                ? "webmail_next.edit_draft"
+                : "webmail_next.open_message",
+            ),
+            <ExternalLink className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            () => handlers.onOpen(state.uid, state.folder_enc),
+            "ctx-open",
+          )}
+          {item(
+            t("webmail_next.reply"),
+            <Reply className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            () => handlers.onReply(state.uid, state.folder_enc),
+            "ctx-reply",
+          )}
+          {item(
+            t("webmail_next.forward"),
+            <Forward className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            () => handlers.onForward(state.uid, state.folder_enc),
+            "ctx-forward",
+          )}
+          <div
+            className="my-1 border-t border-[var(--vellum-border-subtle)]"
+            role="separator"
+          />
+        </>
       )}
-      {item(
-        t("webmail_next.forward"),
-        <Forward className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
-        () => handlers.onForward(state.uid, state.folder_enc),
-        "ctx-forward",
-      )}
-      <div
-        className="my-1 border-t border-[var(--vellum-border-subtle)]"
-        role="separator"
-      />
       {item(
         t("webmail_next.bulk_archive"),
         <Archive className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
-        () => handlers.onArchive(uids, state.folder_enc),
+        () => run("archive", () => handlers.onArchive(uids, state.folder_enc)),
         "ctx-archive",
       )}
       {item(
-        t("webmail_next.delete"),
+        t(
+          state.isTrash
+            ? "webmail_next.permanent_delete_confirm"
+            : "webmail_next.move_to_trash",
+        ),
         <Trash2 className="w-3.5 h-3.5 text-[var(--vellum-danger-strong)]" />,
-        () => handlers.onDelete(uids, state.folder_enc),
+        () =>
+          run(state.isTrash ? "expunge" : "trash", () =>
+            handlers.onDelete(uids, state.folder_enc),
+          ),
         "ctx-delete",
       )}
       {item(
-        state.isUnread
+        !single || state.isUnread
           ? t("webmail_next.mark_read")
           : t("webmail_next.mark_unread"),
         state.isUnread ? (
@@ -202,9 +276,19 @@ export function WebmailRowContextMenu({
         ) : (
           <Mail className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
         ),
-        () => handlers.onToggleRead(state.uid, state.folder_enc),
+        () =>
+          run(!single || state.isUnread ? "read" : "unread", () =>
+            handlers.onToggleRead(state.uid, state.folder_enc),
+          ),
         "ctx-toggle-read",
       )}
+      {!single &&
+        item(
+          t("webmail_next.mark_unread"),
+          <Mail className="w-3.5 h-3.5" />,
+          () => onBatch?.("unread"),
+          "ctx-unread",
+        )}
       <div
         className="my-1 border-t border-[var(--vellum-border-subtle)]"
         role="separator"
@@ -222,33 +306,43 @@ export function WebmailRowContextMenu({
             if (event.key === "ArrowRight") {
               event.preventDefault();
               setMoveOpen(true);
+              requestAnimationFrame(() =>
+                rootRef.current
+                  ?.querySelector<HTMLButtonElement>(
+                    '[data-testid="ctx-move-submenu"] button',
+                  )
+                  ?.focus(),
+              );
             }
           }}
         >
           <FolderInput className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
-          <span className="truncate flex-1">{t("webmail_next.move_to")}</span>
+          <span className="truncate flex-1">{moveLabel}</span>
           <ChevronRight className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
         </button>
         {moveOpen && (
           <div
             role="menu"
-            aria-label={t("webmail_next.move_to")}
+            aria-label={moveLabel}
             data-testid="ctx-move-submenu"
             className="absolute rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1"
             style={{
-              left: MENU_WIDTH - 6,
+              left:
+                window.innerWidth < MENU_WIDTH + MOVE_SUB_WIDTH + 16
+                  ? 6
+                  : MENU_WIDTH - 6,
               top: -4,
               width: MOVE_SUB_WIDTH,
               maxHeight: 9 * ITEM_HEIGHT,
               overflowY: "auto",
             }}
           >
-            {folders.length === 0 && (
+            {destinations.length === 0 && (
               <div className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)]">
-                {t("webmail_next.no_messages")}
+                {t("webmail_next.no_move_destinations")}
               </div>
             )}
-            {folders.map((folder) => (
+            {destinations.map((folder) => (
               <button
                 key={folder.name_enc}
                 type="button"
@@ -257,12 +351,16 @@ export function WebmailRowContextMenu({
                 className={itemClass}
                 onClick={() =>
                   runAndClose(() =>
-                    handlers.onMoveTo(uids, folder, state.folder_enc),
+                    run(
+                      "move",
+                      () => handlers.onMoveTo(uids, folder, state.folder_enc),
+                      folder,
+                    ),
                   )
                 }
               >
                 <span className="truncate">
-                  {decodeFolderName(folder.name)}
+                  {folder.displayName ?? decodeFolderName(folder.name)}
                 </span>
               </button>
             ))}

@@ -428,7 +428,7 @@ func New(opts Options) *gin.Engine {
 		Sessions:         mailboxSessionsStore,
 		ReadOnlyStore:    mailboxReadOnly,
 		Vault:            webmailVault,
-		Dialer:           webmail.NetDialer{Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
+		Dialer:           webmail.NetDialer{DateIndex: &webmail.DateIndex{}, Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
 		Submitter:        webmail.NetSubmitter{Addr: smtpAddr, LoopbackPolicy: loopbackPolicy},
 		Secrets:          opts.Secrets,
 		AILocalEndpoints: opts.AILocalEndpoints,
@@ -695,7 +695,7 @@ func New(opts Options) *gin.Engine {
 						c.Next()
 						return
 					}
-				case "/api/v1/mailbox/folders/:name/messages/flags":
+				case "/api/v1/mailbox/folders/:name/messages/flags", "/api/v1/mailbox/selections", "/api/v1/mailbox/selections/:token/apply":
 					// b5: message flag add/remove (IMAP STORE-backed write).
 					if method == http.MethodPost {
 						c.Next()
@@ -792,6 +792,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/folders/:name/messages/:uid/thread", mailboxNative.ThreadMembers)
 			mailboxAuthed.GET("/folders/:name/messages/:uid/attachments/:part_id", mailboxNative.GetAttachment)
 			mailboxAuthed.GET("/folders/:name/messages/:uid/raw", mailboxNative.GetRawMessage)
+			handlers.RegisterMailboxSelectionRoutes(mailboxAuthed, mailboxNative, sqliteMode)
 			handlers.RegisterMailboxImportRoutes(mailboxAuthed, mailboxNative)
 			mailboxAuthed.POST("/folders/:name/import", mailboxNative.ImportMessage)
 			mailboxAuthed.POST("/send", mailboxNative.SendMessage)

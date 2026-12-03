@@ -21,11 +21,17 @@ type mailboxIdentityProfile struct {
 }
 
 func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess webmail.Session, raw string) (string, string, bool) {
+	identity, ok := h.deliveryIdentity(c, sess, raw)
+	return identity.Address, identity.Header, ok
+}
+
+func (h *MailboxNativeHandler) deliveryIdentity(c *gin.Context, sess webmail.Session, raw string) (webmail.DeliveryIdentity, bool) {
+	var identity webmail.DeliveryIdentity
 	address := normalizeFromCandidate(raw)
 	if address == "" {
 		if strings.TrimSpace(raw) != "" {
 			authError(c, 400, "INVALID_PARAMS")
-			return "", "", false
+			return identity, false
 		}
 		address = sess.Address
 	}
@@ -36,12 +42,12 @@ func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess webmail.S
 			allowed, err = h.SelfSettings.SenderIdentityAllowed(c, sess.TenantID, sess.Address, address)
 			if err != nil {
 				authError(c, 503, "MAIL_POLICY_UNAVAILABLE")
-				return "", "", false
+				return identity, false
 			}
 		}
 		if !allowed {
 			authError(c, 403, "MAILBOX_FROM_NOT_AUTHORIZED")
-			return "", "", false
+			return identity, false
 		}
 	}
 	name := ""
@@ -49,27 +55,39 @@ func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess webmail.S
 		settings, err := h.SelfSettings.Settings(c, sess.TenantID, sess.MailboxID)
 		if err != nil {
 			authError(c, 503, "DB_ERROR")
-			return "", "", false
+			return identity, false
 		}
 		if address == sess.Address {
 			name = settings.DisplayName
 		}
 		var profiles map[string]mailboxIdentityProfile
-		if json.Unmarshal(settings.IdentityProfiles, &profiles) == nil {
-			if profile, ok := profiles[address]; ok && address != sess.Address {
+		if len(settings.IdentityProfiles) > 0 && json.Unmarshal(settings.IdentityProfiles, &profiles) != nil {
+			authError(c, 503, "DB_ERROR")
+			return identity, false
+		}
+		if profile, ok := profiles[address]; ok {
+			if address != sess.Address {
 				name = profile.DisplayName
+			}
+			identity.ReplyTo = normalizeFromCandidate(profile.ReplyTo)
+			identity.AutoBcc = normalizeFromCandidate(profile.AutoBcc)
+			if profile.ReplyTo != "" && identity.ReplyTo == "" || profile.AutoBcc != "" && identity.AutoBcc == "" {
+				authError(c, 503, "DB_ERROR")
+				return identity, false
 			}
 		}
 	}
 	if _, err := mailboxsettings.DisplayName(name); err != nil || strings.ContainsAny(name, "\r\n") {
 		authError(c, 400, "MAILBOX_SETTINGS_DISPLAY_NAME_INVALID")
-		return "", "", false
+		return identity, false
 	}
 	header := address
 	if name != "" {
 		header = (&mail.Address{Name: name, Address: address}).String()
 	}
-	return address, header, true
+	identity.Address = address
+	identity.Header = header
+	return identity, true
 }
 func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess webmail.Session, raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {

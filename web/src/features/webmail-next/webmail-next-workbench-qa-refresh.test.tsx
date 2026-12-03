@@ -132,6 +132,7 @@ describe("QA refresh lifecycle", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",

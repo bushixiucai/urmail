@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,12 +34,15 @@ func receiptJSON(row store.MailboxSendReceipts) gin.H {
 	}
 	return out
 }
-func returnSendReceipt(c *gin.Context, row store.MailboxSendReceipts) {
+func (h *MailboxNativeHandler) returnSendReceipt(c *gin.Context, row store.MailboxSendReceipts) {
 	response := gin.H{"receipt": receiptJSON(row), "sent": row.Status == "accepted"}
 	if row.Status == "accepted" {
 		response["sent_copy"] = "pending"
 		if row.SentCopyState == "complete" {
 			response["sent_copy"] = "saved"
+			if row.DraftUid > 0 && row.DraftUid <= math.MaxUint32 && row.DraftUidvalidity > 0 && row.DraftUidvalidity <= math.MaxUint32 {
+				h.RenderCache.InvalidateMessage(row.MailboxID, row.DraftFolder, uint32(row.DraftUid), uint32(row.DraftUidvalidity))
+			}
 		}
 	}
 	c.JSON(http.StatusOK, response)

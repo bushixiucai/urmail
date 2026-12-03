@@ -96,7 +96,7 @@ export function AliasListPage() {
           local_part: isCatchall ? "" : localPart.trim(),
           target: target.trim(),
           kind: isCatchall ? "catchall" : "alias",
-          sender_logins: parseSenderLogins(senderLoginsInput),
+          sender_logins: isCatchall ? [] : parseSenderLogins(senderLoginsInput),
         },
       });
 
@@ -140,7 +140,10 @@ export function AliasListPage() {
           active: editing.active,
           kind: editing.kind,
           local_part: editing.local_part,
-          sender_logins: parseSenderLogins(editSenderLoginsInput),
+          sender_logins:
+            editing.kind === "catchall"
+              ? []
+              : parseSenderLogins(editSenderLoginsInput),
         },
       });
       setEditing(null);
@@ -203,7 +206,10 @@ export function AliasListPage() {
                   <input
                     type="checkbox"
                     checked={isCatchall}
-                    onChange={(e) => setIsCatchall(e.target.checked)}
+                    onChange={(e) => {
+                      setIsCatchall(e.target.checked);
+                      if (e.target.checked) setSenderLoginsInput("");
+                    }}
                   />
                   {t("page.aliases.catchall")}
                 </label>
@@ -241,14 +247,18 @@ export function AliasListPage() {
             </Button>
 
             <div className="sm:col-span-4">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label
+                htmlFor="alias-create-senders"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 {t("page.aliases.field_sender_logins")}
               </label>
               <Input
                 placeholder="alice@example.com, bob@example.com"
+                id="alias-create-senders"
                 value={senderLoginsInput}
                 onChange={(e) => setSenderLoginsInput(e.target.value)}
-                disabled={domains.length === 0}
+                disabled={isCatchall || domains.length === 0}
               />
             </div>
           </form>
@@ -349,7 +359,15 @@ export function AliasListPage() {
                 {t("page.aliases.field_target")}
                 <Input
                   value={editTarget}
-                  onChange={(e) => setEditTarget(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (
+                      next.trim().toLowerCase() !==
+                      editTarget.trim().toLowerCase()
+                    )
+                      setEditSenderLoginsInput("");
+                    setEditTarget(next);
+                  }}
                   required
                 />
               </label>
@@ -357,6 +375,7 @@ export function AliasListPage() {
                 {t("page.aliases.field_sender_logins")}
                 <Input
                   placeholder="alice@example.com, bob@example.com"
+                  disabled={editing.kind === "catchall"}
                   value={editSenderLoginsInput}
                   onChange={(e) => setEditSenderLoginsInput(e.target.value)}
                 />

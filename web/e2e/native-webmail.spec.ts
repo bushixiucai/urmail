@@ -169,7 +169,8 @@ async function composeBrowserFixture(context: BrowserContext) {
   const drafts = new Map<number, BrowserDraft>();
   const saves: BrowserDraft[] = [];
   const rejectedSaves: BrowserDraft[] = [];
-  const deleted: number[] = [];
+  const trashFolder = "b64.VHJhc2g";
+  const trash = new Map<number, BrowserDraft>();
   let nextUID = 100;
   const source = {
     uid: 1,
@@ -253,6 +254,12 @@ async function composeBrowserFixture(context: BrowserContext) {
         folders: [
           { name: "INBOX", name_enc: inbox, flags: [], delimiter: "/" },
           {
+            name: "Trash",
+            name_enc: trashFolder,
+            flags: ["\\Trash"],
+            delimiter: "/",
+          },
+          {
             name: "Drafts",
             name_enc: draftsFolder,
             flags: ["\\Drafts"],
@@ -282,11 +289,29 @@ async function composeBrowserFixture(context: BrowserContext) {
           name_enc: draftsFolder,
         };
       }
-    } else if (/\/mailbox\/drafts\/\d+$/.test(path) && method === "DELETE") {
-      const uid = Number(path.split("/").at(-1));
-      drafts.delete(uid);
-      deleted.push(uid);
-      payload = { deleted: true, uid };
+    } else if (
+      path.endsWith(`/${draftsFolder}/messages/trash`) ||
+      path.endsWith(`/${trashFolder}/messages/restore`)
+    ) {
+      const restoring = path.endsWith("/restore");
+      const { uids, to, uid_validity } = route.request().postDataJSON();
+      expect(method).toBe("POST");
+      expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+      expect(uid_validity).toBe(9);
+      if (restoring) expect(to).toBe(draftsFolder);
+      const [from, dest] = restoring ? [trash, drafts] : [drafts, trash];
+      const results = uids.map((uid: number) => {
+        const item = from.get(uid);
+        if (!item) throw new Error("Missing fixture mail");
+        from.delete(uid);
+        dest.set(++nextUID, item);
+        return { uid, status: "success", destination_uid: nextUID };
+      });
+      payload = {
+        name_enc: restoring ? draftsFolder : trashFolder,
+        uid_validity: 9,
+        results,
+      };
     } else if (path.endsWith("/mailbox/drafts"))
       payload = {
         folder: "Drafts",
@@ -317,10 +342,16 @@ async function composeBrowserFixture(context: BrowserContext) {
         } else payload = detail(uid, draft);
       }
     } else if (path.endsWith("/messages")) {
+      const inTrash = path.includes(trashFolder);
       const inDrafts = path.includes(draftsFolder);
       const messages = inDrafts
         ? [...drafts].map(([uid, draft]) => detail(uid, draft))
-        : [source];
+        : inTrash
+          ? [...trash].map(([uid, draft]) => ({
+              ...detail(uid, draft),
+              folder_enc: trashFolder,
+            }))
+          : [source];
       payload = {
         messages,
         uid_validity: 9,
@@ -344,7 +375,7 @@ async function composeBrowserFixture(context: BrowserContext) {
       body: JSON.stringify(payload),
     });
   });
-  return { t, drafts, saves, rejectedSaves, deleted, draftsFolder };
+  return { t, drafts, saves, rejectedSaves, trash, draftsFolder };
 }
 
 test("browser reply-all uses granted identity and every Reply-To without self aliases", async ({
@@ -455,10 +486,18 @@ test("browser inline expansion and pending attachment preserve one draft through
   );
   await expect(dock.getByText("retained.txt", { exact: true })).toBeVisible();
   await expect(editor).toContainText("Visible inline browser edit");
-  await dock.getByTitle("Discard Draft", { exact: true }).click();
+  await dock
+    .getByTitle(fixture.t["page.webmail.compose_discard"], { exact: true })
+    .click();
   await expect(dock).toBeHidden();
   await expect.poll(() => fixture.drafts.size).toBe(0);
-  expect(fixture.deleted.length).toBe(1);
+  expect(fixture.trash.size).toBe(1);
+  await expect(page.getByTestId(`mail-row-${uid}`)).toHaveCount(0);
+  await page.getByTestId("webmail-move-undo").click();
+  await expect.poll(() => fixture.trash.size).toBe(0);
+  expect(fixture.drafts.size).toBe(1);
+  const restoredUid = [...fixture.drafts.keys()][0];
+  await expect(page.getByTestId(`mail-row-${restoredUid}`)).toBeVisible();
 });
 
 test("browser stale tab cannot replace a draft saved by another tab", async ({

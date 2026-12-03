@@ -14,6 +14,7 @@ export interface MoveDeps {
 }
 
 export interface MoveUndo {
+  fromTrash?: boolean;
   sourceEnc: string;
   destinationEnc: string;
   /** COPYUID uid_validity of the destination box — the move API forces

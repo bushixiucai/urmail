@@ -22,6 +22,7 @@ import {
   Upload,
   Settings as SettingsIcon,
 } from "lucide-react";
+import type { ReadMarkDelay } from "../../use-webmail-preferences";
 import { AppearanceControls } from "@/components/appearance-controls";
 const AccountSecuritySection = lazy(() =>
   import("./account-security-section").then((module) => ({
@@ -91,6 +92,8 @@ interface WebmailSettingsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   initialTab?: SettingsTab;
+  readMarkDelay?: ReadMarkDelay;
+  onReadMarkDelayChange?: (delay: ReadMarkDelay) => void;
   initialRuleDraft?: { from?: string; folder?: string };
   onVacationUpdated?: () => void;
   onRemoteImagesPreferenceChanged?: (allowAll: boolean) => void;
@@ -101,6 +104,8 @@ export function WebmailSettingsDrawer({
   onClose,
   initialTab = "account",
   initialRuleDraft,
+  readMarkDelay,
+  onReadMarkDelayChange,
   onVacationUpdated,
   onRemoteImagesPreferenceChanged,
 }: WebmailSettingsDrawerProps) {
@@ -319,6 +324,27 @@ export function WebmailSettingsDrawer({
                     )}
                   </p>
                   <AppearanceControls className="w-full sm:w-auto" />
+                  {onReadMarkDelayChange && (
+                    <label className="flex flex-wrap items-center gap-3 text-sm">
+                      {t("webmail_next.mark_read")}
+                      <select
+                        value={readMarkDelay}
+                        onChange={(e) =>
+                          onReadMarkDelayChange(e.target.value as ReadMarkDelay)
+                        }
+                      >
+                        <option value="5s">
+                          {t("page.webmail.read_timer_5s")}
+                        </option>
+                        <option value="instant">
+                          {t("page.webmail.read_timer_immediate")}
+                        </option>
+                        <option value="manual">
+                          {t("page.webmail.read_timer_manual")}
+                        </option>
+                      </select>
+                    </label>
+                  )}
                 </section>
               )}
             </Suspense>

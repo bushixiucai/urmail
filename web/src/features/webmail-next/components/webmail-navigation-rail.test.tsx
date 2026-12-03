@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { WebmailNavigationRail } from "./webmail-navigation-rail";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
@@ -60,6 +66,34 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(onCreateFolder).toHaveBeenCalledWith("Work"));
     await waitFor(() => expect(onSelectFolder).toHaveBeenCalledWith("Work"));
+  });
+
+  it("does not resubmit or take focus from the rename editor when a previous create fails", async () => {
+    let finish!: (folder: MailboxFolder | null) => void;
+    const onCreateFolder = vi.fn(
+      () =>
+        new Promise<MailboxFolder | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        onCreateFolder={onCreateFolder}
+        onRenameFolder={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("folder-create-button"));
+    const create = screen.getByTestId("folder-create-input");
+    fireEvent.change(create, { target: { value: "Work" } });
+    fireEvent.keyDown(create, { key: "Enter" });
+    fireEvent.contextMenu(screen.getByTestId("nav-folder-Projects"));
+    fireEvent.click(screen.getByTestId("folder-menu-rename"));
+    const rename = screen.getByTestId("folder-rename-input");
+    expect(rename).toBe(document.activeElement);
+    await act(async () => finish(null));
+    expect(rename).toBe(document.activeElement);
+    expect(onCreateFolder).toHaveBeenCalledTimes(1);
   });
 
   it("offers rename/delete only for custom folders via contextmenu", () => {

@@ -19,11 +19,12 @@ import {
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
 import { WebmailEditorTiptap } from "./webmail-editor-tiptap";
 import { WebmailComposeAICompanion } from "./ai/webmail-compose-ai-companion";
+import {
+  useScheduledDraft,
+  useDirectDraftSend,
+} from "../hooks/use-scheduled-draft";
 import { useDebouncedDraft } from "../hooks/use-debounced-draft";
 import {
-  sendMessage,
-  saveDraft,
-  scheduleSend,
   cancelScheduledSend,
   hasMailboxSession,
   listMailboxIdentities,
@@ -50,6 +51,8 @@ interface WebmailComposeDockProps {
   initialAttachments?: OutgoingAttachment[];
   initialUid?: number;
   initialUidValidity?: number;
+  draftFolderEnc?: string;
+  onMailChanged?: () => void;
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
   sendNonce?: number;
@@ -70,7 +73,7 @@ interface WebmailComposeDockProps {
     inReplyTo?: string;
   }) => void;
   onOpenAISettings?: () => void;
-  onDraftDiscarded?: () => void;
+  onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
 }
 
 export function WebmailComposeDock({
@@ -86,6 +89,8 @@ export function WebmailComposeDock({
   initialAttachments = [],
   initialUid,
   initialUidValidity,
+  draftFolderEnc,
+  onMailChanged,
   inReplyTo,
   sendNonce = 0,
   minimizeNonce = 0,
@@ -93,7 +98,7 @@ export function WebmailComposeDock({
   serverManagedUndo = false,
   onMinimizeToTray,
   onOpenAISettings,
-  onDraftDiscarded,
+  onTrashDraft,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
   const [isMinimized, setIsMinimized] = useState(false);
@@ -112,10 +117,20 @@ export function WebmailComposeDock({
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [customScheduleAt, setCustomScheduleAt] = useState("");
-  const [scheduledToast, setScheduledToast] = useState<string | null>(null);
 
   // Undo Toast State
-  type SendPhase = "sending" | "sent" | "failed";
+  type SendPhase =
+    | "sending"
+    | "sent"
+    | "failed"
+    | "unconfirmed"
+    | "submissionUnconfirmed"
+    | "cancelFailed";
+  const scheduling = useScheduledDraft();
+  const direct = useDirectDraftSend();
+  const submitting = useRef(false);
+  const timedRetry = useRef<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const [undoToast, setUndoToast] = useState<{
     visible: boolean;
     countdown: number;
@@ -148,6 +163,15 @@ export function WebmailComposeDock({
 
   const undoTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (undoTimerRef.current) clearInterval(undoTimerRef.current);
+    };
+  }, []);
+
   const initialDraftProp =
     initialTo.length > 0 ||
     initialCc.length > 0 ||
@@ -166,6 +190,7 @@ export function WebmailComposeDock({
           html: initialHtml,
           text: initialText,
           attachments: initialAttachments,
+          folder_enc: draftFolderEnc,
           uid: initialUid,
           uid_validity: initialUidValidity,
           in_reply_to: inReplyTo,
@@ -177,18 +202,28 @@ export function WebmailComposeDock({
     updateDraft,
     clearDraft,
     discardDraft,
+    discardError,
     isSaving,
     lastSavedAt,
     lastSaveFailed,
     saveErrorCode,
     retrySave,
     flushPending,
+    savedForSend,
     restoredFromStash,
-  } = useDebouncedDraft(initialDraftProp, defaultFrom);
+  } = useDebouncedDraft(initialDraftProp, defaultFrom, onTrashDraft);
   const from = draft.from || defaultFrom;
   const handleClose = useRef<() => void>(() => {});
   handleClose.current = () => {
-    if (readingAttachments || discarding || saveErrorCode === "DRAFT_CHANGED")
+    if (
+      readingAttachments ||
+      discarding ||
+      preparing ||
+      undoToast.scheduledId ||
+      scheduling.attempt.current ||
+      direct.attempt.current ||
+      saveErrorCode === "DRAFT_CHANGED"
+    )
       return;
     const save = flushPending();
     if (!save) {
@@ -355,41 +390,37 @@ export function WebmailComposeDock({
     }
   };
 
+  const scheduleSource = async () => {
+    const saved = await savedForSend();
+    return { draft_uid: saved.uid, draft_uidvalidity: saved.uid_validity };
+  };
+
   const handleScheduleAt = async (isoDate: string) => {
     if (draft.to.length === 0 || !isoDate) return;
     setScheduleOpen(false);
+    if (submitting.current) return;
+    timedRetry.current = isoDate;
+    submitting.current = true;
+    setPreparing(true);
     try {
-      const saved = await saveDraft({
-        to: draft.to,
-        cc: draft.cc,
-        bcc: draft.bcc,
-        subject: draft.subject,
-        text: draft.text,
-        html: draft.html || undefined,
-        attachments: draft.attachments,
-        in_reply_to: inReplyTo || draft.in_reply_to || undefined,
-        uid: draft.uid,
-        uid_validity: draft.uid_validity,
-      });
-      if (saved.uid && saved.uid_validity) {
-        await scheduleSend(
-          {
-            from: from || undefined,
-            draft_uid: saved.uid,
-            draft_uidvalidity: saved.uid_validity,
-            send_at: new Date(isoDate).toISOString(),
-          },
-          crypto.randomUUID(),
-        );
-        setScheduledToast(
-          t("webmail_next.scheduled_success", "Message scheduled"),
-        );
-        setTimeout(() => setScheduledToast(null), 3000);
-        clearDraft();
-        onClose();
-      }
+      await scheduling.submit(async () => ({
+        ...(await scheduleSource()),
+        send_at: new Date(isoDate).toISOString(),
+      }));
+      onMailChanged?.();
+      if (!mounted.current) return;
+      timedRetry.current = null;
+      clearDraft();
+      onClose();
     } catch {
-      setUndoToast({ visible: true, countdown: 0, phase: "failed" });
+      setUndoToast({
+        visible: true,
+        countdown: 0,
+        phase: scheduling.attempt.current ? "unconfirmed" : "failed",
+      });
+    } finally {
+      submitting.current = false;
+      setPreparing(false);
     }
   };
 
@@ -397,66 +428,68 @@ export function WebmailComposeDock({
     if (readingAttachments || discarding) return;
     if (draft.to.length === 0) return;
 
-    const requestKey = crypto.randomUUID();
+    if (submitting.current || undoTimerRef.current) return;
 
-    if (serverManagedUndo && undoDelaySeconds > 0 && hasMailboxSession()) {
+    if (
+      serverManagedUndo &&
+      !direct.attempt.current &&
+      (undoDelaySeconds > 0 || scheduling.attempt.current)
+    ) {
+      if (submitting.current || undoToast.scheduledId) return;
+      submitting.current = true;
+      setPreparing(true);
       try {
-        const saved = await saveDraft({
-          to: draft.to,
-          cc: draft.cc,
-          bcc: draft.bcc,
-          subject: draft.subject,
-          text: draft.text,
-          html: draft.html || undefined,
-          attachments: draft.attachments,
-          in_reply_to: inReplyTo || draft.in_reply_to || undefined,
-          uid: draft.uid,
-          uid_validity: draft.uid_validity,
-        });
-        if (saved.uid && saved.uid_validity) {
-          const sched = await scheduleSend(
-            {
-              from: from || undefined,
-              draft_uid: saved.uid,
-              draft_uidvalidity: saved.uid_validity,
-              send_at: new Date(
-                Date.now() + undoDelaySeconds * 1000,
-              ).toISOString(),
-            },
-            requestKey,
-          );
-          setUndoToast({
-            visible: true,
-            countdown: undoDelaySeconds,
-            phase: "sending",
-            requestKey,
-            scheduledId: sched.id,
-          });
-          let rem = undoDelaySeconds;
-          undoTimerRef.current = setInterval(() => {
-            rem -= 1;
-            if (rem <= 0) {
-              if (undoTimerRef.current) {
-                clearInterval(undoTimerRef.current);
-                undoTimerRef.current = null;
-              }
-              setUndoToast({ visible: true, countdown: 0, phase: "sent" });
-              setTimeout(() => {
-                setUndoToast((prev) =>
-                  prev.phase === "sent" ? { ...prev, visible: false } : prev,
-                );
-              }, 3000);
-              clearDraft();
-              onClose();
-            } else {
-              setUndoToast((prev) => ({ ...prev, countdown: rem }));
-            }
-          }, 1000);
+        const sched = await scheduling.submit(async () => ({
+          ...(await scheduleSource()),
+          undo_seconds: undoDelaySeconds,
+        }));
+        onMailChanged?.();
+        if (!mounted.current) return;
+        if (
+          sched.status !== "pending" ||
+          !Number.isFinite(Date.parse(sched.send_at))
+        ) {
+          if (sched.status === "cancelled" || sched.status === "failed") {
+            setUndoToast({ visible: true, countdown: 0, phase: "failed" });
+          } else {
+            clearDraft();
+            onClose();
+          }
           return;
         }
+        // The server owns the accepted draft. Expiry of its undo window
+        // confirms scheduling only; SMTP delivery is tracked in Scheduled.
+        const due = Date.parse(sched.send_at);
+        const tick = () => {
+          const remaining = Math.max(0, Math.ceil((due - Date.now()) / 1000));
+          if (remaining === 0) {
+            if (undoTimerRef.current) clearInterval(undoTimerRef.current);
+            undoTimerRef.current = null;
+            setUndoToast({ visible: false, countdown: 0, phase: "sending" });
+            clearDraft();
+            onClose();
+            return;
+          }
+          setUndoToast({
+            visible: true,
+            countdown: remaining,
+            phase: "sending",
+            scheduledId: sched.id,
+          });
+        };
+        undoTimerRef.current = setInterval(tick, 1000);
+        tick();
       } catch {
-        // Fall through to direct sendMessage if scheduled-send fails
+        setUndoToast({
+          visible: true,
+          countdown: 0,
+          phase: scheduling.attempt.current ? "unconfirmed" : "failed",
+        });
+      } finally {
+        submitting.current = false;
+        setPreparing(false);
       }
+      return;
     }
 
     // Strict terminal-state toast (global-review 追加①): the "sent" surface
@@ -467,19 +500,31 @@ export function WebmailComposeDock({
       visible: true,
       countdown: undoDelaySeconds,
       phase: "sending",
-      requestKey,
     });
 
-    let remaining = undoDelaySeconds;
+    let remaining = direct.attempt.current ? 0 : undoDelaySeconds;
     const finishSend = async () => {
       if (undoTimerRef.current) {
         clearInterval(undoTimerRef.current);
         undoTimerRef.current = null;
       }
       setUndoToast((prev) => ({ ...prev, countdown: 0, phase: "sending" }));
+      submitting.current = true;
+      setPreparing(true);
       try {
-        await sendMessage(
-          {
+        await direct.submit(async () => {
+          const saved = serverManagedUndo ? await savedForSend() : undefined;
+          const folder = saved?.folder_enc || draftFolderEnc;
+          if (saved && !folder) throw new Error("Missing draft folder");
+          return {
+            draft_source:
+              saved && folder
+                ? {
+                    uid: saved.uid,
+                    uid_validity: saved.uid_validity,
+                    folder_enc: folder,
+                  }
+                : undefined,
             from: from || undefined,
             to: draft.to,
             cc: draft.cc,
@@ -493,9 +538,10 @@ export function WebmailComposeDock({
             text: draft.text,
             html: draft.html || undefined,
             attachments: draft.attachments,
-          },
-          requestKey,
-        );
+          };
+        });
+        onMailChanged?.();
+        if (!mounted.current) return;
         setUndoToast({ visible: true, countdown: 0, phase: "sent" });
         setTimeout(() => {
           setUndoToast((prev) =>
@@ -507,7 +553,14 @@ export function WebmailComposeDock({
       } catch {
         // Send failed: the toast must not claim success. Keep the draft and
         // the dock open, surface the failure with an explicit retry entry.
-        setUndoToast({ visible: true, countdown: 0, phase: "failed" });
+        setUndoToast({
+          visible: true,
+          countdown: 0,
+          phase: direct.attempt.current ? "submissionUnconfirmed" : "failed",
+        });
+      } finally {
+        submitting.current = false;
+        setPreparing(false);
       }
     };
 
@@ -529,12 +582,24 @@ export function WebmailComposeDock({
     void handleSend();
   };
 
-  const handleUndo = () => {
+  const handleUndo = async () => {
     if (undoTimerRef.current) {
       clearInterval(undoTimerRef.current);
+      undoTimerRef.current = null;
     }
     if (undoToast.scheduledId != null) {
-      void cancelScheduledSend(undoToast.scheduledId).catch(() => {});
+      if (submitting.current) return;
+      submitting.current = true;
+      try {
+        const result = await cancelScheduledSend(undoToast.scheduledId);
+        if (!result.cancelled) throw new Error("Cancellation not confirmed");
+        onMailChanged?.();
+      } catch {
+        setUndoToast((previous) => ({ ...previous, phase: "cancelFailed" }));
+        return;
+      } finally {
+        submitting.current = false;
+      }
     }
     setUndoToast({
       visible: false,
@@ -550,6 +615,17 @@ export function WebmailComposeDock({
       <div
         data-testid="webmail-compose-dock"
         data-compose-dock="true"
+        inert={
+          discarding ||
+          preparing ||
+          Boolean(
+            undoToast.scheduledId ||
+            scheduling.attempt.current ||
+            direct.attempt.current,
+          ) ||
+          undefined
+        }
+        aria-busy={discarding || preparing || undefined}
         data-minimized={isMinimized ? "true" : "false"}
         className={`fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
           isMaximized
@@ -960,6 +1036,8 @@ export function WebmailComposeDock({
                     <span data-testid="draft-status-indicator">
                       Saving draft...
                     </span>
+                  ) : discardError ? (
+                    <span role="alert">{t(discardError)}</span>
                   ) : lastSaveFailed ? (
                     <span
                       data-testid="draft-save-error-notice"
@@ -998,7 +1076,6 @@ export function WebmailComposeDock({
                       setDiscarding(true);
                       try {
                         if (await discardDraft()) {
-                          onDraftDiscarded?.();
                           onClose();
                         }
                       } finally {
@@ -1006,7 +1083,7 @@ export function WebmailComposeDock({
                       }
                     }}
                     className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-border)] rounded transition-colors"
-                    title="Discard Draft"
+                    title={t("page.webmail.compose_discard")}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1045,17 +1122,25 @@ export function WebmailComposeDock({
       {/* 2. Send Toast — strictly reflects the send API terminal state:
           countdown/cancel window while "sending", success only after the
           POST resolves, failure keeps the draft with an explicit retry. */}
-      {scheduledToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-white rounded-lg shadow-2xl text-xs font-medium">
-          {scheduledToast}
-        </div>
-      )}
       {undoToast.visible && (
         <div
           data-testid="undo-send-toast"
           className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-white rounded-lg shadow-2xl flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
         >
-          {undoToast.phase === "failed" ? (
+          {undoToast.phase === "submissionUnconfirmed" ? (
+            <span data-testid="send-unconfirmed-toast" role="alert">
+              {t("error.MAILBOX_SEND_UNCERTAIN")}
+            </span>
+          ) : undoToast.phase === "unconfirmed" ||
+            undoToast.phase === "cancelFailed" ? (
+            <span role="alert">
+              {t(
+                undoToast.phase === "unconfirmed"
+                  ? "page.webmail.compose_schedule_uncertain"
+                  : "page.webmail.scheduled_cancel_failed",
+              )}
+            </span>
+          ) : undoToast.phase === "failed" ? (
             <span
               data-testid="send-failed-toast"
               role="status"
@@ -1072,7 +1157,8 @@ export function WebmailComposeDock({
               {t("webmail_next.send_pending")} ({undoToast.countdown}s)
             </span>
           )}
-          {undoToast.phase === "sending" && (
+          {((undoToast.phase === "sending" && undoToast.countdown > 0) ||
+            undoToast.phase === "cancelFailed") && (
             <button
               data-testid="undo-send-button"
               type="button"
@@ -1083,11 +1169,17 @@ export function WebmailComposeDock({
               <span>{t("webmail_next.undo_send")}</span>
             </button>
           )}
-          {undoToast.phase === "failed" && (
+          {(undoToast.phase === "failed" ||
+            undoToast.phase === "unconfirmed" ||
+            undoToast.phase === "submissionUnconfirmed") && (
             <button
               data-testid="send-retry-button"
               type="button"
-              onClick={() => void handleSend()}
+              onClick={() =>
+                void (timedRetry.current
+                  ? handleScheduleAt(timedRetry.current)
+                  : handleSend())
+              }
               className="flex items-center gap-1 px-2 py-0.5 bg-white/20 hover:bg-white/30 text-white rounded font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />

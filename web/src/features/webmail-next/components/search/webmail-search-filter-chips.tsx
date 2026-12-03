@@ -1,16 +1,20 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { X, Paperclip, Calendar, User, Folder, FileText } from "lucide-react";
+import { getFolderDisplayName } from "../../lib/folder-names";
+import type { MailboxFolder } from "@/features/webmail/mailbox-api";
 import type { AdvancedSearchParams } from "./webmail-advanced-search-popover";
 
 interface WebmailSearchFilterChipsProps {
   params: AdvancedSearchParams;
+  folders?: MailboxFolder[];
   onRemoveParam: (key: keyof AdvancedSearchParams) => void;
   onClearAll: () => void;
 }
 
 export function WebmailSearchFilterChips({
   params,
+  folders = [],
   onRemoveParam,
   onClearAll,
 }: WebmailSearchFilterChipsProps) {
@@ -25,7 +29,7 @@ export function WebmailSearchFilterChips({
   if (params.from) {
     chips.push({
       key: "from",
-      label: `From: ${params.from}`,
+      label: t("search.chip_from", { value: params.from }),
       icon: <User className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />,
     });
   }
@@ -33,7 +37,7 @@ export function WebmailSearchFilterChips({
   if (params.to) {
     chips.push({
       key: "to",
-      label: `To: ${params.to}`,
+      label: t("search.chip_to", { value: params.to }),
       icon: <User className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />,
     });
   }
@@ -41,10 +45,18 @@ export function WebmailSearchFilterChips({
   if (params.subject) {
     chips.push({
       key: "subject",
-      label: `Subject: "${params.subject}"`,
+      label: t("search.chip_subject", { value: params.subject }),
       icon: <FileText className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />,
     });
   }
+
+  if (params.body)
+    chips.push({
+      key: "body",
+      label: t("search.chip_body", { value: params.body }),
+    });
+  if (params.undated)
+    chips.push({ key: "undated", label: t("webmail_next.date_missing") });
 
   if (params.hasAttachment || params.filenameExt) {
     chips.push({
@@ -61,22 +73,21 @@ export function WebmailSearchFilterChips({
   if (params.folder) {
     chips.push({
       key: "folder",
-      label: `Folder: ${params.folder}`,
+      label: t("search.chip_folder", {
+        value: getFolderDisplayName(params.folder, folders, t),
+      }),
       icon: <Folder className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />,
     });
   }
 
   if (params.dateRange && params.dateRange !== "all") {
-    let dateLabel: string = params.dateRange;
-    if (params.dateRange === "7d") dateLabel = "Past 7 days";
-    if (params.dateRange === "30d") dateLabel = "Past 30 days";
-    if (params.dateRange === "1y") dateLabel = "Past year";
+    let dateLabel = t(`search.date_${params.dateRange}`);
     if (params.dateRange === "custom") {
-      dateLabel = `${params.dateFrom || "Start"} to ${params.dateTo || "Now"}`;
+      dateLabel = `${params.dateFrom || "…"} – ${params.dateTo || "…"}`;
     }
     chips.push({
       key: "dateRange",
-      label: dateLabel,
+      label: `${t("search.date")} ${dateLabel}`,
       icon: <Calendar className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />,
     });
   }
@@ -105,7 +116,7 @@ export function WebmailSearchFilterChips({
             type="button"
             onClick={() => onRemoveParam(chip.key)}
             className="p-0.5 rounded-full hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
-            title="Remove filter"
+            aria-label={t("search.remove_chip", { value: chip.label })}
           >
             <X className="w-3 h-3" />
           </button>

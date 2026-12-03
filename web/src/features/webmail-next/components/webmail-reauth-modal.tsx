@@ -6,6 +6,7 @@ import {
   createMailboxSession,
   getMailboxAddress,
   setMailboxSession,
+  rememberMailboxAfterExpiry,
 } from "@/features/webmail/mailbox-api";
 
 interface WebmailReauthModalProps {
@@ -46,8 +47,9 @@ export function WebmailReauthModal({
           ? { recoveryCode: mfaCode.trim() }
           : { totpCode: mfaCode.trim() }
         : undefined;
-      const res = await createMailboxSession(address, password, true, mfa);
-      setMailboxSession(res, true);
+      const remember = rememberMailboxAfterExpiry();
+      const res = await createMailboxSession(address, password, remember, mfa);
+      setMailboxSession(res, remember);
       setPassword("");
       setMfaStep(false);
       setMfaCode("");

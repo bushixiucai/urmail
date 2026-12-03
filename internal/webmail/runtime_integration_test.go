@@ -75,6 +75,16 @@ func TestNativeWebmailRuntime(t *testing.T) {
 	if err != nil || result.Total != 1 {
 		t.Fatalf("search after replacement: total=%d err=%v", result.Total, err)
 	}
+	selectionReader := sender.(webmail.SelectionReader)
+	selectionValidity, matching, err := selectionReader.MatchingUIDs(ctx, replaced.Folder, "subject:"+subject+" has:attachment", false)
+	if err != nil || selectionValidity != replaced.UIDValidity || len(matching) != 1 || matching[0] != replaced.UID {
+		t.Fatalf("selection captured wrong generation or copies: validity=%d uids=%v err=%v", selectionValidity, matching, err)
+	}
+	existing, err := selectionReader.ExistingUIDs(ctx, replaced.Folder, []uint32{draft.UID, replaced.UID})
+	if err != nil || len(existing) != 1 || existing[0] != replaced.UID {
+		t.Fatalf("selection stale-copy check: uids=%v err=%v", existing, err)
+	}
+	t.Log("PASS real selection snapshot, attachment scope and exact surviving source UIDs")
 	rebuilt, err := webmail.OutgoingFromDraft(ctx, sender, replaced.Folder, replaced.UID)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +95,7 @@ func TestNativeWebmailRuntime(t *testing.T) {
 	rebuilt.From = "alice@example.test"
 	t.Log("PASS real draft replacement, stale UIDVALIDITY refusal, search, Bcc/HTML/attachment roundtrip")
 	exerciseRuntimeFolders(ctx, t, sender, replaced)
+	exerciseRuntimeSortedDates(ctx, t, sender)
 	if _, err = (webmail.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 10 * time.Second}).Send(ctx, "alice@example.test", password, rebuilt); err != nil {
 		t.Fatalf("real SMTP submission: %v", err)
 	}
@@ -143,6 +154,64 @@ func TestNativeWebmailRuntime(t *testing.T) {
 		t.Fatalf("recreated mailbox accepted old draft identity: %v", err)
 	}
 	t.Logf("PASS real Drafts recreation changed UIDVALIDITY %d→%d; stale replacement blocked", replaced.UIDValidity, validity)
+}
+
+func exerciseRuntimeSortedDates(ctx context.Context, t *testing.T, client webmail.Client) {
+	t.Helper()
+	const subject = "runtime-sort-dates"
+	copies := make([]uint32, 0, 4)
+	var folder string
+	before := time.Now().UTC().Add(-2 * time.Second)
+	for i, date := range []string{"", "Fri, 13 Feb 2009 23:31:30 +0000", "invalid date", "Sun, 1 Dec 2024 09:05 +0000"} {
+		raw := fmt.Sprintf("From: sender@example.test\r\nTo: alice@example.test\r\nSubject: %s\r\nMessage-ID: <date-%d@example.test>\r\nReceived: from original by example.test; Sun, 18 Feb 2024 20:40:23 +0800\r\n", subject, i)
+		if i > 0 {
+			raw += "References: <date-0@example.test>\r\n"
+		}
+		if date != "" {
+			raw += "Date: " + date + "\r\n"
+		}
+		ref, err := client.SaveSentCopy(ctx, []byte(raw+"\r\nbody"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copies = append(copies, ref.UID)
+		folder = ref.Folder
+	}
+	for _, descending := range []bool{true, false} {
+		want := []uint32{copies[1], copies[3], copies[0], copies[2]}
+		if descending {
+			want = []uint32{copies[3], copies[1], copies[2], copies[0]}
+		}
+		var cursor uint32
+		for i, uid := range want {
+			res, err := client.ListMessages(ctx, folder, webmail.ListOpts{Limit: 1, SortBy: "date", SortDesc: descending, Thread: true, Query: "subject:" + subject, CursorUID: cursor})
+			if err != nil || len(res.Messages) != 1 || res.Total != len(copies) || res.CursorReset {
+				t.Fatalf("date page %d: %+v error=%v", i, res, err)
+			}
+			m := res.Messages[0]
+			if m.UID != uid || (m.Date == nil) != (i >= 2) || m.InternalDate == nil || m.InternalDate.Before(before) || m.ThreadCount != len(copies) {
+				t.Fatalf("unexpected date ordering/detail across thread pages: page=%d row=%+v want=%d", i, m, uid)
+			}
+			cursor = res.NextCursor
+		}
+		if cursor != 0 {
+			t.Fatal("unexpected next page")
+		}
+	}
+	query := "is:undated subject:" + subject
+	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{SortBy: "date", Query: query})
+	if err != nil || res.Total != 2 || len(res.Messages) != 2 {
+		t.Fatalf("undated filter returned %+v, %v", res, err)
+	}
+	_, ids, err := client.(webmail.SelectionReader).MatchingUIDs(ctx, folder, query, false)
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("undated selection = %v, %v", ids, err)
+	}
+	detail, err := client.GetMessage(ctx, folder, copies[0])
+	if err != nil || detail.Date != nil || detail.ReceivedDate == nil || detail.ReceivedDate.UTC().Format(time.RFC3339) != "2024-02-18T12:40:23Z" || detail.InternalDate == nil || detail.InternalDate.Before(before) {
+		t.Fatalf("missing distinct date sources: %+v %v", detail, err)
+	}
+	t.Log("PASS sender dates across four thread pages, undated always last, arrival and original relay timestamp kept distinct, matching undated selection")
 }
 
 func verifyRuntimeDelivery(ctx context.Context, t *testing.T, client webmail.Client, subject string, payload []byte) {
@@ -223,6 +292,15 @@ func exerciseRuntimeFolders(ctx context.Context, t *testing.T, client webmail.Cl
 	if err != nil || moved.Results[0].Status != "success" {
 		t.Fatalf("real MOVEUID %+v %v", moved, err)
 	}
+	if source, err := client.ListMessages(ctx, renamed, webmail.ListOpts{}); err != nil || source.Total != 0 {
+		t.Fatalf("moved message remains in source: %+v, %v", source, err)
+	}
+	if _, err := client.GetMessage(ctx, renamed, uid); err == nil {
+		t.Fatal("moved message remains fetchable at its source UID")
+	}
+	if target, err := client.ListMessages(ctx, "Recycle-test", webmail.ListOpts{}); err != nil || target.Total != 1 || target.Messages[0].UID != moved.Results[0].DestinationUID {
+		t.Fatalf("unexpected Trash after move: %+v, %v", target, err)
+	}
 	if err = manager.DeleteFolder(ctx, renamed); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +311,30 @@ func exerciseRuntimeFolders(ctx context.Context, t *testing.T, client webmail.Cl
 	if err = client.DeleteMessages(ctx, "INBOX", []uint32{restored.Results[0].DestinationUID}, true); err != nil {
 		t.Fatal(err)
 	}
+	movedDraft, err := manager.TransferMessages(ctx, draft.Folder, []uint32{draft.UID}, "Recycle-test", true)
+	if err != nil || movedDraft.Results[0].Status != "success" {
+		t.Fatalf("draft move: %+v, %v", movedDraft, err)
+	}
+	source, err := client.ListMessages(ctx, draft.Folder, webmail.ListOpts{})
+	if err != nil || source.Total != 0 {
+		t.Fatalf("draft remains in source: %+v, %v", source, err)
+	}
+	if _, err := client.GetMessage(ctx, draft.Folder, draft.UID); err == nil {
+		t.Fatal("old draft UID still fetchable")
+	}
+	trash, err := client.ListMessages(ctx, "Recycle-test", webmail.ListOpts{})
+	if err != nil || trash.Total != 1 || trash.Messages[0].UID != movedDraft.Results[0].DestinationUID {
+		t.Fatalf("draft trash mismatch: %+v, %v", trash, err)
+	}
+	undo, err := manager.TransferMessages(ctx, "Recycle-test", []uint32{trash.Messages[0].UID}, draft.Folder, true)
+	if err != nil || undo.Results[0].Status != "success" {
+		t.Fatalf("draft restore: %+v, %v", undo, err)
+	}
+	source, err = client.ListMessages(ctx, draft.Folder, webmail.ListOpts{})
+	if err != nil || source.Total != 1 || source.Messages[0].UID != undo.Results[0].DestinationUID {
+		t.Fatalf("restored draft mismatch: %+v, %v", source, err)
+	}
+	t.Log("PASS Drafts to Trash, source list empty and UID absent, exact destination UID present, undo restored single draft")
 	if err = manager.DeleteFolder(ctx, "Recycle-test"); err != nil {
 		t.Fatal(err)
 	}

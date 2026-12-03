@@ -1,6 +1,14 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useEffectEvent,
+} from "react";
+import type { ReadMarkDelay } from "../use-webmail-preferences";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
+import { usableMessageDate } from "@/features/webmail/message-date";
 import { formatFullDate } from "../lib/format-list-date";
 import {
   Reply,
@@ -33,6 +41,7 @@ import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { WebmailAICueStrip } from "./ai/webmail-ai-cue-strip";
 import { WebmailStructuredSummary } from "./ai/webmail-structured-summary";
 import { MailboxInvitationPanel } from "@/features/webmail/mailbox-invitation-panel";
+import { MailboxMessageTools } from "@/features/webmail/mailbox-message-tools";
 import { sanitizeHtmlMail } from "@/features/webmail/sanitize-html-mail";
 import {
   sanitizeHtmlMailAsync,
@@ -62,6 +71,8 @@ import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 interface WebmailReadingPaneProps {
   message: MessageDetail | null;
   folderEnc: string;
+  readMarkDelay?: ReadMarkDelay;
+  onVisibleRead?: (message: MessageDetail) => void;
   isLoading?: boolean;
   isError?: boolean;
   loadError?: Error | null;
@@ -152,10 +163,12 @@ function SanitizedHtmlFrame({
   title,
   html,
   paperLight = true,
+  onReady,
 }: {
   title: string;
   html: string | null;
   paperLight?: boolean;
+  onReady: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [frameHeight, setFrameHeight] = useState(FRAME_MIN_HEIGHT);
@@ -180,6 +193,7 @@ function SanitizedHtmlFrame({
   // load — an <img> without intrinsic size collapses to ~0px, so the
   // first pass can undershoot.
   const handleLoad = useCallback(() => {
+    onReady();
     remeasure();
     const doc = frameRef.current?.contentDocument;
     if (!doc) return;
@@ -188,7 +202,7 @@ function SanitizedHtmlFrame({
       img.addEventListener("load", remeasure, { once: true });
       img.addEventListener("error", remeasure, { once: true });
     }
-  }, [remeasure]);
+  }, [remeasure, onReady]);
 
   // Body content that resizes without a load event (fonts, reflow after
   // webfont swap) — watch it from the parent while the document persists.
@@ -293,7 +307,6 @@ function SanitizedHtmlFrame({
         style={{
           height: frameHeight,
           minHeight: FRAME_MIN_HEIGHT,
-          transition: "height 160ms ease-out",
         }}
         onLoad={handleLoad}
         srcDoc={html}
@@ -305,6 +318,8 @@ function SanitizedHtmlFrame({
 export function WebmailReadingPane({
   message,
   folderEnc,
+  readMarkDelay = "manual",
+  onVisibleRead,
   isLoading = false,
   isError = false,
   loadError = null,
@@ -346,6 +361,48 @@ export function WebmailReadingPane({
   inlineReplySlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const [bodyReady, setBodyReady] = useState(false);
+  const onFrameReady = useCallback(() => setBodyReady(true), []);
+  const onTextMounted = useCallback(
+    (node: HTMLPreElement | null) => setBodyReady(Boolean(node)),
+    [],
+  );
+  const readHandled = useRef(false);
+  const seen = message?.flags?.includes("\\Seen");
+  const markVisible = useEffectEvent(() => {
+    if (message && !readHandled.current && !document.hidden) {
+      readHandled.current = true;
+      onVisibleRead?.(message);
+    }
+  });
+  useEffect(() => {
+    if (seen) readHandled.current = true;
+    if (
+      !bodyReady ||
+      readHandled.current ||
+      readMarkDelay === "manual" ||
+      isError
+    )
+      return;
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden && !readHandled.current) {
+        timer = window.setTimeout(
+          () => markVisible(),
+          readMarkDelay === "instant" ? 0 : 5000,
+        );
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+    // Effect Events always see the latest callback without restarting the timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, bodyReady, readMarkDelay, isError]);
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
@@ -841,6 +898,29 @@ export function WebmailReadingPane({
   const activeIndicators = activePhishing?.indicators ?? message.indicators;
   const activeReasons = activePhishing?.reasons;
   const isHighRisk = isHighPhishingRisk(activeRiskScore, activeRiskLevel);
+  const messageDates = (
+    <div className="text-xs text-[var(--vellum-ink-secondary)]">
+      <div>
+        {usableMessageDate(message.date)
+          ? formatFullDate(message.date, i18n.language)
+          : t("webmail_next.date_missing")}
+      </div>
+      {message.received_date && (
+        <div>
+          {t("webmail_next.date_received_at", {
+            value: formatFullDate(message.received_date, i18n.language),
+          })}
+        </div>
+      )}
+      {message.internal_date && (
+        <div>
+          {t("webmail_next.date_arrival_at", {
+            value: formatFullDate(message.internal_date, i18n.language),
+          })}
+        </div>
+      )}
+    </div>
+  );
   const securityDetails = (
     <MailboxSecurityDetails
       key={`${folderEnc}:${message.uid_validity}:${message.uid}`}
@@ -942,6 +1022,12 @@ export function WebmailReadingPane({
 
   const bodySlot = (
     <>
+      <details className="mb-2 text-xs text-[var(--vellum-ink-secondary)]">
+        <summary className="cursor-pointer py-1">
+          {t("page.webmail.message_actions")}
+        </summary>
+        <MailboxMessageTools folder={folderEnc} message={message} />
+      </details>
       {aiSlot}
       {hasBlockedImages && (
         <div
@@ -981,6 +1067,7 @@ export function WebmailReadingPane({
         {message.html ? (
           <SanitizedHtmlFrame
             title={message.subject || "Email Content"}
+            onReady={onFrameReady}
             paperLight={mailPaperLight}
             html={
               useWorker
@@ -992,7 +1079,10 @@ export function WebmailReadingPane({
             }
           />
         ) : (
-          <pre className="whitespace-pre-wrap font-sans text-sm leading-[22px] text-[var(--vellum-ink)] max-w-[65ch]">
+          <pre
+            ref={onTextMounted}
+            className="whitespace-pre-wrap font-sans text-sm leading-[22px] text-[var(--vellum-ink)] max-w-[65ch]"
+          >
             {message.text || "(Empty message)"}
           </pre>
         )}
@@ -1066,6 +1156,7 @@ export function WebmailReadingPane({
           isDetailLoading={isLoading}
           bodySlot={
             <>
+              {messageDates}
               {securityDetails}
               {bodySlot}
             </>
@@ -1491,11 +1582,7 @@ export function WebmailReadingPane({
               </div>
             </div>
 
-            <div className="text-xs text-[var(--vellum-ink-secondary)]">
-              {/* REVIEW-UIUX-014: share the list pane's 24-hour full
-                  formatter so list and reading panes agree on one clock. */}
-              {message.date ? formatFullDate(message.date, i18n.language) : ""}
-            </div>
+            {messageDates}
           </div>
         </div>
 

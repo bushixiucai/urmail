@@ -76,8 +76,12 @@ export async function fetchThreadMembers(
   if (anchorUid != null) params.set("anchor_uid", String(anchorUid));
   if (before) params.set("before", before);
   const qs = params.toString();
-  return mailboxRequest<ThreadMembersResponse>(
+  const page = await mailboxRequest<ThreadMembersResponse>(
     `/api/v1/mailbox/folders/${encodeURIComponent(originFolderEnc)}/messages/${originUid}/thread${qs ? `?${qs}` : ""}`,
     { signal },
   );
+  if (!Array.isArray(page?.messages) || page.messages.some((m) => !m?.uid)) {
+    throw new Error("Invalid thread member response");
+  }
+  return page;
 }

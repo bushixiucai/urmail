@@ -15,14 +15,18 @@ func TestValidateTenantSenderLogins(t *testing.T) {
 		{Address: "nosend@urmail.cn", Status: "active", SendEnabled: false},
 	}
 
-	got, ok := validateTenantSenderLogins([]string{"BOB@urmail.cn", "alice@urmail.cn", "bob@urmail.cn"}, mailboxes)
+	got, ok := validateTenantSenderLogins("alias", []string{"BOB@urmail.cn", "alice@urmail.cn", "bob@urmail.cn"}, mailboxes)
 	if !ok || !slices.Equal(got, []string{"alice@urmail.cn", "bob@urmail.cn"}) {
 		t.Fatalf("unexpected valid sender_logins: got=%v ok=%v", got, ok)
 	}
 
-	empty, ok := validateTenantSenderLogins([]string{}, mailboxes)
+	empty, ok := validateTenantSenderLogins("alias", []string{}, mailboxes)
 	if !ok || len(empty) != 0 {
 		t.Fatalf("expected empty list allowed, got=%v ok=%v", empty, ok)
+	}
+
+	if _, ok := validateTenantSenderLogins("catchall", []string{"alice@urmail.cn"}, mailboxes); ok {
+		t.Fatal("catchall accepted a sender identity")
 	}
 
 	for _, bad := range [][]string{
@@ -31,7 +35,7 @@ func TestValidateTenantSenderLogins(t *testing.T) {
 		{"nosend@urmail.cn"},
 		{"not-an-email"},
 	} {
-		if _, ok := validateTenantSenderLogins(bad, mailboxes); ok {
+		if _, ok := validateTenantSenderLogins("alias", bad, mailboxes); ok {
 			t.Fatalf("expected rejection for %v", bad)
 		}
 	}

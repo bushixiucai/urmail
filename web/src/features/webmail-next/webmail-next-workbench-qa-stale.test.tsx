@@ -137,6 +137,7 @@ describe("automatic INBOX origin on refresh", () => {
     return client;
   }
   async function initialSelection() {
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",
@@ -164,6 +165,9 @@ describe("automatic INBOX origin on refresh", () => {
     const input = screen.getByTestId("webmail-search-input");
     fireEvent.change(input, { target: { value: "origin" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(mailboxApi.crossFolderSearch).toHaveBeenCalled(),
+    );
     fireEvent.contextMenu(await screen.findByTestId("mail-row-148"));
     expect(screen.getByTestId("ctx-reply")).toBeTruthy();
     expect(screen.queryByTestId("webmail-compose-dock")).toBeNull();
@@ -179,10 +183,7 @@ describe("automatic INBOX origin on refresh", () => {
     expect(screen.getByTestId("mail-row-148").textContent).toContain(
       "Sent same uid",
     );
-    fireEvent.click(screen.getByTestId("ctx-reply"));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    });
+    expect(screen.queryByTestId("ctx-reply")).toBeNull();
     expect(screen.queryByTestId("webmail-compose-dock")).toBeNull();
     expect(screen.queryByTestId("compose-subject-input")).toBeNull();
   });

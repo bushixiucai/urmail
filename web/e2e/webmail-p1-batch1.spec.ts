@@ -24,6 +24,12 @@ async function setupFixture(page: Page) {
   ) as Record<string, string>;
   const fixture: Fixture = { moves: [], created: [], renames: [], deletes: [] };
 
+  const customFolders = new Set(["Projects"]);
+  let selection: Array<{
+    folder_enc: string;
+    uid_validity: number;
+    uid: number;
+  }> = [];
   await page.addInitScript(() => {
     sessionStorage.setItem("urmail.mailbox-token", "fixture-token");
     sessionStorage.setItem("urmail.mailbox-address", "reader@example.test");
@@ -65,6 +71,9 @@ async function setupFixture(page: Page) {
       const body = JSON.parse(route.request().postData() || "{}") as {
         name?: string;
       };
+      if (!body.name || customFolders.has(body.name))
+        return route.fulfill({ status: 409, body: "{}" });
+      customFolders.add(body.name);
       fixture.created.push(body.name);
       payload = {
         name: body.name,
@@ -92,7 +101,11 @@ async function setupFixture(page: Page) {
             delimiter: "/",
             flags: ["\\Trash"],
           },
-          { name: "Projects", name_enc: "Projects", delimiter: "/" },
+          ...Array.from(customFolders, (name) => ({
+            name,
+            name_enc: name,
+            delimiter: "/",
+          })),
         ],
       };
     else if (
@@ -103,6 +116,9 @@ async function setupFixture(page: Page) {
         name?: string;
         uid_validity?: number;
       };
+      if (!body.name || !customFolders.delete("Projects"))
+        return route.fulfill({ status: 404, body: "{}" });
+      customFolders.add(body.name);
       fixture.renames.push({
         from: "Projects",
         to: body.name,
@@ -114,17 +130,44 @@ async function setupFixture(page: Page) {
         destination: body.name,
       };
     } else if (
-      path.endsWith("/mailbox/folders/Projects") &&
+      path.endsWith("/mailbox/folders/Projects%202") &&
       route.request().method() === "DELETE"
     ) {
+      if (!customFolders.delete("Projects 2"))
+        return route.fulfill({ status: 404, body: "{}" });
       fixture.deletes.push({
-        name: "Projects",
+        name: "Projects 2",
         uid_validity: Number(url.searchParams.get("uid_validity") || 0),
       });
       payload = {
         deleted: true,
         destination: "Trash/Deleted",
         recoverable: true,
+      };
+    } else if (path.endsWith("/mailbox/selections")) {
+      selection = route.request().postDataJSON().refs;
+      payload = {
+        token: "preview-drag",
+        count: selection.length,
+        trash_count: 0,
+        contains_probe: false,
+      };
+    } else if (path.endsWith("/selections/preview-drag/apply")) {
+      const { action, to } = route.request().postDataJSON();
+      expect(action).toBe("move");
+      expect(
+        selection.every(
+          (ref) => ref.folder_enc === "INBOX" && ref.uid_validity === 9,
+        ),
+      ).toBeTruthy();
+      fixture.moves.push({ to, uids: selection.map((ref) => ref.uid) });
+      payload = {
+        token: "done",
+        remaining: 0,
+        applied: selection.length,
+        failed: 0,
+        uncertain: 0,
+        results: selection.map((ref) => ({ ...ref, status: "success" })),
       };
     } else if (path.endsWith("/messages/move")) {
       const body = JSON.parse(route.request().postData() || "{}") as {
@@ -223,6 +266,7 @@ test("P1-1 row context menu opens by mouse and Shift+F10 and moves via submenu",
 
   // Move-to submenu reuses the P0 move pipeline.
   await page.getByTestId("ctx-move").click();
+  await expect(page.getByTestId("ctx-move-Archive")).toHaveText("归档");
   await page.getByTestId("ctx-move-Projects").click();
   await expect
     .poll(() => fixture.moves, { timeout: 5000 })
@@ -236,13 +280,8 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
   await page.goto("/webmail/inbox");
   await expect(page.getByTestId("mail-row-11")).toBeVisible();
 
-  // Select all three loaded rows (multi-select uses the platform modifier).
-  const modifier = process.platform === "darwin" ? "Meta" : "Control";
-  for (const uid of [11, 12, 13]) {
-    await page.getByTestId(`mail-check-${uid}`).click({
-      modifiers: [modifier],
-    });
-  }
+  for (const uid of [11, 12, 13])
+    await page.getByTestId(`mail-check-${uid}`).click();
   // The bulk bar confirms the group is selected before the drag starts.
   await expect(page.getByTestId("bulk-selected-label")).toContainText("3");
 
@@ -265,13 +304,18 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
   await page.getByTestId("nav-folder-archive").dispatchEvent("drop", {
     dataTransfer,
   });
+  await expect(page.getByRole("dialog")).toContainText("3 封");
+  expect(fixture.moves).toHaveLength(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "移至归档", exact: true })
+    .click();
 
   await expect
     .poll(() => fixture.moves, { timeout: 5000 })
     .toContainEqual({
       to: "Archive",
       uids: [11, 12, 13],
-      uid_validity: 9,
     });
 });
 
@@ -286,9 +330,15 @@ test("P1-7 creates a folder, renames and deletes a custom folder", async ({
   await page.getByTestId("folder-create-button").click();
   await page.getByTestId("folder-create-input").fill("Work");
   await page.getByTestId("folder-create-input").press("Enter");
-  await expect.poll(() => fixture.created, { timeout: 5000 }).toContain("Work");
+  await expect(page.getByTestId("nav-folder-Work")).toBeVisible();
+  await expect(page.getByTestId("folder-create-input")).toBeHidden();
+  expect(fixture.created).toEqual(["Work"]);
 
-  // Rename a custom folder via its context menu.
+  // Renaming the open folder keeps its new canonical route selected.
+  await page.getByTestId("nav-folder-Projects").click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("folder"))
+    .toBe("Projects");
   await page.getByTestId("nav-folder-Projects").click({ button: "right" });
   await page.getByTestId("folder-menu-rename").click();
   await page.getByTestId("folder-rename-input").fill("Projects 2");
@@ -297,18 +347,26 @@ test("P1-7 creates a folder, renames and deletes a custom folder", async ({
     .poll(() => fixture.renames, { timeout: 5000 })
     .toContainEqual({ from: "Projects", to: "Projects 2", uid_validity: 9 });
 
-  // Delete: confirmation states the server contract; system folders have no
-  // delete path (their rows carry no context menu binding).
-  await page.getByTestId("nav-folder-Projects").click({ button: "right" });
+  await expect(page.getByTestId("nav-folder-Projects")).toBeHidden();
+  await expect(page.getByTestId("nav-folder-Projects 2")).toBeVisible();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("folder"))
+    .toBe("Projects 2");
+  // Cancelling preserves the folder and confirming removes the renamed folder.
+  await page.getByTestId("nav-folder-Projects 2").click({ button: "right" });
   await page.getByTestId("folder-menu-delete").click();
   await expect(page.getByTestId("folder-delete-dialog")).toBeVisible();
   await page.getByTestId("folder-delete-cancel").click();
   await expect(page.getByTestId("folder-delete-dialog")).toBeHidden();
 
-  await page.getByTestId("nav-folder-Projects").click({ button: "right" });
+  await page.getByTestId("nav-folder-Projects 2").click({ button: "right" });
   await page.getByTestId("folder-menu-delete").click();
   await page.getByTestId("folder-delete-confirm").click();
   await expect
     .poll(() => fixture.deletes, { timeout: 5000 })
-    .toContainEqual({ name: "Projects", uid_validity: 9 });
+    .toContainEqual({ name: "Projects 2", uid_validity: 9 });
+  await expect(page.getByTestId("nav-folder-Projects 2")).toBeHidden();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("folder"))
+    .toBe("INBOX");
 });

@@ -82,6 +82,7 @@ type Dialer interface {
 
 // NetDialer dials a loopback IMAP listener with LOGIN + LIST.
 type NetDialer struct {
+	DateIndex             *DateIndex
 	AuthenticationSecrets mailauth.Secrets
 	Addr                  string
 	Timeout               time.Duration
@@ -145,7 +146,7 @@ func (d NetDialer) Dial(ctx context.Context, address, password string) (Client, 
 		conn = tlsConn
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	c := &imapConn{conn: conn, r: bufio.NewReader(conn), tag: 0, timeout: timeout, authenticationSecrets: d.AuthenticationSecrets}
+	c := &imapConn{principal: address, dateIndex: d.DateIndex, conn: conn, r: bufio.NewReader(conn), tag: 0, timeout: timeout, authenticationSecrets: d.AuthenticationSecrets}
 	finishGreeting := c.guardIO(ctx)
 	err = c.readGreeting()
 	finishGreeting()
@@ -162,6 +163,8 @@ func (d NetDialer) Dial(ctx context.Context, address, password string) (Client, 
 }
 
 type imapConn struct {
+	principal             string
+	dateIndex             *DateIndex
 	authenticationSecrets mailauth.Secrets
 	conn                  net.Conn
 	closed                bool
@@ -214,6 +217,7 @@ func (c *imapConn) commandCaptureOK(ctx context.Context, verb string, args ...st
 	if _, err := io.WriteString(c.conn, b.String()); err != nil {
 		return "", err
 	}
+	wantCopyUID := verb == "UID MOVE" || verb == "UID COPY"
 	var copyUID string
 	conflictingCopyUID := false
 	captureCopyUID := func(text string) {
@@ -254,13 +258,13 @@ func (c *imapConn) commandCaptureOK(ctx context.Context, verb string, args ...st
 		line = strings.TrimRight(line, "\r\n")
 		parts := strings.SplitN(line, " ", 3)
 		if len(parts) >= 2 && parts[0] == "*" {
-			if verb == "UID MOVE" && strings.EqualFold(parts[1], "OK") && len(parts) == 3 {
+			if wantCopyUID && strings.EqualFold(parts[1], "OK") && len(parts) == 3 {
 				captureCopyUID(parts[2])
 			}
 			continue
 		}
 		if len(parts) >= 2 && parts[0] == tag && strings.EqualFold(parts[1], "OK") {
-			if verb == "UID MOVE" {
+			if wantCopyUID {
 				if len(parts) == 3 {
 					captureCopyUID(parts[2])
 				}

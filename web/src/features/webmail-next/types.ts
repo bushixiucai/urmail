@@ -2,7 +2,7 @@
 
 export type DensityMode = "comfortable" | "compact" | "list_only";
 export type SplitViewMode = "vertical" | "horizontal" | "none";
-export type SortField = "date" | "subject" | "from" | "size";
+export type SortField = "date" | "arrival" | "subject" | "from" | "size";
 export type SortOrder = "asc" | "desc";
 
 export interface MailboxPreferences {
@@ -22,7 +22,8 @@ export interface WebmailItem {
   sender: string;
   senderEmail: string;
   recipients?: string[];
-  date: string;
+  date?: string;
+  internalDate?: string;
   snippet?: string;
   isUnread: boolean;
   isStarred: boolean;

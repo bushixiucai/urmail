@@ -6,7 +6,10 @@ import {
   searchCorporateContacts,
   type CorporateContact,
 } from "@/features/webmail/mailbox-api";
-import { peopleContacts } from "@/features/webmail/mailbox-people-api";
+import {
+  peopleContacts,
+  type PeopleContact,
+} from "@/features/webmail/mailbox-people-api";
 
 interface WebmailRecipientChipsProps {
   label: string;
@@ -39,29 +42,50 @@ export function WebmailRecipientChips({
       return;
     }
 
+    const abort = new AbortController();
+    setSuggestions([]);
+    setIsDropdownOpen(false);
+    setSelectedIndex(-1);
     const timer = setTimeout(async () => {
       try {
         const needle = trimmed.toLowerCase();
-        const [corpRes, personalRes] = await Promise.all([
-          Promise.resolve(searchCorporateContacts?.(trimmed)).then(
-            (r) => r ?? { contacts: [] },
-            () => ({ contacts: [] }),
-          ),
-          Promise.resolve(peopleContacts?.(0)).then(
-            (r) => r ?? { contacts: [], next_cursor: 0 },
-            () => ({ contacts: [], next_cursor: 0 }),
-          ),
+        const searchPersonal = async () => {
+          const found: PeopleContact[] = [];
+          let cursor = 0;
+          do {
+            const page = await peopleContacts(cursor, abort.signal);
+            if (!page || abort.signal.aborted) break;
+            for (const contact of page.contacts) {
+              const byName = contact.display_name
+                .toLowerCase()
+                .includes(needle);
+              const emails = contact.emails.filter(
+                (e) => byName || e.address.toLowerCase().includes(needle),
+              );
+              if (emails.length) found.push({ ...contact, emails });
+            }
+            if (!page.next_cursor || page.next_cursor <= cursor) break;
+            cursor = page.next_cursor;
+          } while (found.length < 20);
+          return found;
+        };
+        const [corpRes, personal] = await Promise.all([
+          searchCorporateContacts(trimmed, abort.signal)?.catch(() => ({
+            contacts: [],
+          })),
+          searchPersonal().catch(() => []),
         ]);
+        if (abort.signal.aborted) return;
         const seen = new Set<string>();
         const merged: CorporateContact[] = [];
-        for (const c of corpRes.contacts || []) {
+        for (const c of corpRes?.contacts || []) {
           const email = c.emails?.[0]?.address?.toLowerCase();
           if (email && !seen.has(email)) {
             seen.add(email);
             merged.push(c);
           }
         }
-        for (const p of personalRes.contacts || []) {
+        for (const p of personal) {
           const email = p.emails?.[0]?.address;
           if (!email) continue;
           const matchesName = p.display_name?.toLowerCase().includes(needle);
@@ -84,12 +108,16 @@ export function WebmailRecipientChips({
         setIsDropdownOpen(merged.length > 0);
         setSelectedIndex(-1);
       } catch {
+        if (abort.signal.aborted) return;
         setSuggestions([]);
         setIsDropdownOpen(false);
       }
     }, 200);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
   }, [inputValue]);
 
   // Click outside to close dropdown
@@ -230,7 +258,7 @@ export function WebmailRecipientChips({
 
               return (
                 <div
-                  key={contact?.id || idx}
+                  key={primaryEmail.toLowerCase()}
                   data-testid={`corporate-suggestion-${idx}`}
                   onClick={() => addRecipient(primaryEmail)}
                   onMouseEnter={() => setSelectedIndex(idx)}

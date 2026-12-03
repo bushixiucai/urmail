@@ -14,7 +14,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/timeutil"
@@ -545,6 +544,7 @@ func (s SQLiteMailboxStore) ListMessages(ctx context.Context, tenantID, mailboxI
 	}
 	defer func() { _ = rows.Close() }() // read-only rows
 
+	remainingQuery, onlyUndated := webmail.WithoutUndatedFilter(opts.Query)
 	var (
 		uidValidity uint32 = 1
 		all         []webmail.MessageSummary
@@ -605,7 +605,7 @@ func (s SQLiteMailboxStore) ListMessages(ctx context.Context, tenantID, mailboxI
 		if opts.Preview {
 			summary.Preview = preview
 		}
-		if sqliteMessageMatchesQuery(summary, preview, opts.Query) {
+		if (!onlyUndated || summary.Date == nil) && sqliteMessageMatchesQuery(summary, preview, remainingQuery) {
 			all = append(all, summary)
 		}
 	}
@@ -613,13 +613,15 @@ func (s SQLiteMailboxStore) ListMessages(ctx context.Context, tenantID, mailboxI
 		return webmail.ListResult{}, err
 	}
 
-	sortSQLiteMessages(all, opts.SortBy, opts.SortDesc)
+	webmail.SortSummaries(all, opts.SortBy, opts.SortDesc)
 	total := len(all)
 	start := opts.Offset
+	cursorReset := false
 	if opts.CursorUID > 0 {
+		start, cursorReset = 0, true
 		for idx, msg := range all {
 			if msg.UID == opts.CursorUID {
-				start = idx + 1
+				start, cursorReset = idx+1, false
 				break
 			}
 		}
@@ -643,6 +645,7 @@ func (s SQLiteMailboxStore) ListMessages(ctx context.Context, tenantID, mailboxI
 		Messages:     page,
 		Total:        total,
 		NextCursor:   nextCursor,
+		CursorReset:  cursorReset,
 		Sort:         opts.SortBy,
 		ServerSorted: true,
 	}, nil
@@ -686,63 +689,4 @@ func sqliteMessageMatchesQuery(m webmail.MessageSummary, preview, rawQuery strin
 		}
 	}
 	return false
-}
-
-func sortSQLiteMessages(msgs []webmail.MessageSummary, sortBy string, desc bool) {
-	if len(msgs) <= 1 {
-		return
-	}
-	sort.SliceStable(msgs, func(i, j int) bool {
-		a, b := msgs[i], msgs[j]
-		var cmp int
-		switch sortBy {
-		case "subject":
-			cmp = strings.Compare(strings.ToLower(a.Subject), strings.ToLower(b.Subject))
-		case "from":
-			af, bf := "", ""
-			if len(a.From) > 0 {
-				af = strings.ToLower(a.From[0].Email)
-			}
-			if len(b.From) > 0 {
-				bf = strings.ToLower(b.From[0].Email)
-			}
-			cmp = strings.Compare(af, bf)
-		case "size":
-			switch {
-			case a.Size < b.Size:
-				cmp = -1
-			case a.Size > b.Size:
-				cmp = 1
-			}
-		case "date":
-			var at, bt int64
-			if a.Date != nil {
-				at = a.Date.UnixNano()
-			}
-			if b.Date != nil {
-				bt = b.Date.UnixNano()
-			}
-			switch {
-			case at < bt:
-				cmp = -1
-			case at > bt:
-				cmp = 1
-			}
-		default:
-			switch {
-			case a.UID < b.UID:
-				cmp = -1
-			case a.UID > b.UID:
-				cmp = 1
-			}
-			return cmp > 0
-		}
-		if cmp == 0 {
-			return a.UID > b.UID
-		}
-		if desc {
-			return cmp > 0
-		}
-		return cmp < 0
-	})
 }

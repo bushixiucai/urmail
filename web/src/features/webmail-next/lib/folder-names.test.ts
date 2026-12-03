@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { decodeFolderName, getFolderDisplayName } from "./folder-names";
+import {
+  decodeFolderName,
+  getFolderDisplayName,
+  sameMailbox,
+} from "./folder-names";
 import { SCHEDULED_VIEW } from "./special-folders";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
 
@@ -53,6 +57,15 @@ describe("decodeFolderName", () => {
     expect(decodeFolderName(null)).toBe("");
     // @ts-expect-error test invalid runtime input
     expect(decodeFolderName(undefined)).toBe("");
+  });
+});
+
+describe("sameMailbox", () => {
+  it("matches both INBOX encodings and retains case for custom mailboxes", () => {
+    expect(sameMailbox("inbox", "b64.SU5CT1g")).toBe(true);
+    expect(sameMailbox("Billing", "b64.QmlsbGluZw")).toBe(true);
+    expect(sameMailbox("billing", "b64.QmlsbGluZw")).toBe(false);
+    expect(sameMailbox(undefined, undefined)).toBe(false);
   });
 });
 

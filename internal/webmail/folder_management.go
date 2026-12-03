@@ -3,8 +3,6 @@ package webmail
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -146,52 +144,63 @@ func (c *imapConn) TransferMessages(ctx context.Context, folder string, uids []u
 	if err := c.selectFolder(ctx, folder); err != nil {
 		return result, err
 	}
-	finish := c.guardIO(ctx)
-	defer finish()
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
 	verb := "UID COPY"
 	if move {
 		verb = "UID MOVE"
 	}
-	tag := c.nextTag()
-	if _, err := io.WriteString(c.conn, tag+" "+verb+" "+formatUIDSet(uids)+" "+quoteIMAP(encodeMailboxWire(dest))+"\r\n"); err != nil {
+	line, err := c.commandCaptureOK(ctx, verb, formatUIDSet(uids), quoteIMAP(encodeMailboxWire(dest)))
+	if err != nil {
 		return result, err
 	}
-	acknowledged := map[uint32]uint32{}
-	for {
-		line, err := c.r.ReadString('\n')
+	index := strings.Index(line, "[COPYUID ")
+	if index < 0 {
+		return result, nil
+	}
+	fields := strings.Fields(strings.SplitN(line[index+9:], "]", 2)[0])
+	if len(fields) != 3 {
+		return result, errors.New("invalid UIDPLUS acknowledgement")
+	}
+	validity, err := strconv.ParseUint(fields[0], 10, 32)
+	src, srcErr := expandUIDPlusSet(fields[1])
+	dst, dstErr := expandUIDPlusSet(fields[2])
+	if err != nil || validity == 0 || srcErr != nil || dstErr != nil || len(src) != len(dst) {
+		return result, errors.New("invalid UIDPLUS acknowledgement")
+	}
+	wanted := make(map[uint32]bool, len(uids))
+	for _, uid := range uids {
+		wanted[uid] = true
+	}
+	mapping := make(map[uint32]uint32, len(src))
+	destinations := make(map[uint32]bool, len(dst))
+	for i, uid := range src {
+		if !wanted[uid] || mapping[uid] != 0 || destinations[dst[i]] {
+			return result, errors.New("ambiguous UIDPLUS acknowledgement")
+		}
+		mapping[uid] = dst[i]
+		destinations[dst[i]] = true
+	}
+	stillInSource := make(map[uint32]bool)
+	if move {
+		// MOVE's UIDPLUS code identifies destination copies. Confirm source
+		// absence before reporting completion, including flagged leftovers.
+		remaining, err := c.uidSearch(ctx, "UID "+formatUIDSet(src))
 		if err != nil {
 			return result, err
 		}
-		if index := strings.Index(line, "[COPYUID "); index >= 0 {
-			fields := strings.Fields(strings.SplitN(line[index+9:], "]", 2)[0])
-			if len(fields) == 3 {
-				validity, e := strconv.ParseUint(fields[0], 10, 32)
-				src, se := expandUIDPlusSet(fields[1])
-				dst, de := expandUIDPlusSet(fields[2])
-				if e != nil || validity == 0 || se != nil || de != nil || len(src) != len(dst) {
-					return result, errors.New("invalid UIDPLUS acknowledgement")
-				}
-				result.UIDValidity = uint32(validity)
-				for i, uid := range src {
-					acknowledged[uid] = dst[i]
-				}
-			}
-		}
-		if strings.HasPrefix(line, tag+" OK") {
-			for i, item := range result.Results {
-				if target, ok := acknowledged[item.UID]; ok {
-					result.Results[i] = TransferItem{UID: item.UID, Status: "success", DestinationUID: target}
-				} else if result.UIDValidity != 0 {
-					result.Results[i] = TransferItem{UID: item.UID, Status: "failed", Code: "MESSAGE_NOT_FOUND"}
-				}
-			}
-			return result, nil
-		}
-		if strings.HasPrefix(line, tag+" ") {
-			return result, fmt.Errorf("%s", strings.TrimSpace(line))
+		for _, uid := range remaining {
+			stillInSource[uid] = true
 		}
 	}
+	result.UIDValidity = uint32(validity)
+	for i, item := range result.Results {
+		switch {
+		case stillInSource[item.UID]:
+			// Preserve the uncertain receipt so retrying cannot duplicate the copy.
+		case mapping[item.UID] != 0:
+			result.Results[i] = TransferItem{UID: item.UID, Status: "success", DestinationUID: mapping[item.UID]}
+		default:
+			result.Results[i] = TransferItem{UID: item.UID, Status: "failed", Code: "MESSAGE_NOT_FOUND"}
+		}
+	}
+	return result, nil
 }

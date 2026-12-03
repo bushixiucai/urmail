@@ -321,6 +321,11 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 	// The IMAP side effect is complete or unknown now. Release the source lock
 	// before independently recording its outcome, including on a single-slot pool.
 	release()
+	if operation != "copy" {
+		for _, uid := range req.UIDs {
+			h.RenderCache.InvalidateMessage(session.MailboxID, folder, uid, req.UIDValidity)
+		}
+	}
 	certain := err == nil
 	for _, item := range result.Results {
 		if item.Status == "unknown" {

@@ -177,117 +177,50 @@ for (const locale of ["en", "zh-CN"]) {
     );
     for (const { width, height, label } of views) {
       await page.setViewportSize({ width, height });
-      await page.goto("/webmail/inbox?v=legacy");
+      await page.goto("/webmail/inbox");
       await expect(
         page.getByText("Viewport fixture", { exact: true }),
       ).toBeVisible();
-      const more = page.getByRole("button", {
-        name: t["page.webmail.more_menu"],
-        exact: true,
-      });
-      const compose = page.getByRole("button", {
-        name: t["page.webmail.compose_new"],
-        exact: true,
-      });
-      const list = page.getByRole("list", {
-        name: t["page.webmail.message_list"],
-        exact: true,
-      });
+      const mobile = width < 768;
+      const more = page.getByTestId(
+        mobile ? "webmail-more-btn" : "webmail-settings-btn",
+      );
+      const compose = page.getByTestId(
+        mobile ? "mobile-compose-fab" : "webmail-compose-button",
+      );
+      const list = page.getByTestId("webmail-message-list");
       const moreBox = await bounded(more, width);
       const composeBox = await bounded(compose, width);
       const listBox = await bounded(list, width);
-      if (width < 768) {
+      if (mobile) {
         expect(Math.abs(listBox!.width - width)).toBeLessThanOrEqual(2);
-        const navigation = page.getByRole("navigation", {
-          name: t["page.webmail.mobile_navigation"],
-          exact: true,
-        });
-        for (const key of [
-          "page.webmail.app_mail",
-          "page.webmail.contacts_title",
-          "page.webmail.calendar_title",
-          "page.webmail.ai_copilot",
-        ])
-          await bounded(
-            navigation.getByRole("button", { name: t[key], exact: true }),
-            width,
-          );
-        await navigation
+        const nav = page.getByTestId("webmail-mobile-bottom-nav");
+        for (const [module, key] of [
+          ["contacts", "contacts.title"],
+          ["calendar", "webmail_next.app_calendar"],
+        ] as const) {
+          await nav.getByRole("button", { name: t[key], exact: true }).click();
+          await expect(
+            page.getByTestId(`webmail-${module}-workspace`),
+          ).toBeVisible();
+          await expect(page).toHaveURL(new RegExp("/webmail/" + module));
+        }
+        await nav
           .getByRole("button", {
-            name: t["page.webmail.contacts_title"],
+            name: t["webmail_next.app_mail"],
             exact: true,
           })
           .click();
-        await expect(
-          page
-            .getByRole("heading", {
-              name: t["page.webmail.contacts_title"],
-              exact: true,
-            })
-            .first(),
-        ).toBeVisible();
-        await navigation
-          .getByRole("button", {
-            name: t["page.webmail.calendar_title"],
-            exact: true,
-          })
-          .click();
-        await expect(
-          page
-            .getByRole("heading", {
-              name: t["page.webmail.calendar_title"],
-              exact: true,
-            })
-            .first(),
-        ).toBeVisible();
-        await navigation
-          .getByRole("button", {
-            name: t["page.webmail.ai_copilot"],
-            exact: true,
-          })
-          .click();
-        await bounded(
-          page.getByRole("complementary", {
-            name: t["page.webmail.ai_copilot"],
-            exact: true,
-          }),
-          width,
-        );
-        await navigation
-          .getByRole("button", {
-            name: t["page.webmail.app_mail"],
-            exact: true,
-          })
-          .click();
-        await expect(
-          page.getByRole("complementary", {
-            name: t["page.webmail.ai_copilot"],
-            exact: true,
-          }),
-        ).toHaveCount(0);
+        await more.click();
+        await bounded(page.getByTestId("webmail-more-settings"), width);
+        await bounded(page.getByTestId("webmail-more-logout"), width);
+        await page.getByTestId("webmail-more-commands").click();
+        await bounded(page.getByTestId("command-palette-input"), width);
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("command-palette-input")).toBeHidden();
       }
-      await more.click();
-      await bounded(
-        page.getByRole("menuitem", {
-          name: t["page.webmail.settings_title"],
-          exact: true,
-        }),
-        width,
-      );
-      const logout = page.getByRole("menuitem", {
-        name: t["page.webmail.logout"],
-        exact: true,
-      });
-      await logout.scrollIntoViewIfNeeded();
-      await bounded(logout, width);
-      await page.keyboard.press("Escape");
       await list.getByText("Viewport fixture", { exact: true }).click();
-      await expect(
-        page.getByRole("heading", { name: "Viewport fixture", exact: true }),
-      ).toBeVisible();
-      const readingArea = page
-        .getByRole("heading", { name: "Viewport fixture", exact: true })
-        .locator("xpath=ancestor::div[contains(@class,'overflow-y-auto')][1]");
+      const readingArea = page.getByTestId("webmail-reading-pane-wrapper");
       const readingBox = await readingArea.boundingBox();
       expect(readingBox!.height).toBeGreaterThanOrEqual(
         Math.min(180, height * 0.3),
@@ -305,11 +238,7 @@ for (const locale of ["en", "zh-CN"]) {
         await action.scrollIntoViewIfNeeded();
         await bounded(action, width);
       }
-      const close = summary
-        .locator("..")
-        .getByRole("button", { name: t["action.close"], exact: true });
-      await close.scrollIntoViewIfNeeded();
-      await close.click();
+      await summary.click();
       const frame = page.frameLocator("iframe");
       await expect(
         frame.getByText("FINAL MESSAGE LINE", { exact: true }),
@@ -330,7 +259,9 @@ for (const locale of ["en", "zh-CN"]) {
       // Opaque iframe borders can clip half a CSS pixel of the line box.
       // Require the complete readable line, allowing only that rounding margin.
       await expect(finalLine).toBeInViewport({ ratio: 0.95 });
-      expect(await page.locator("iframe").getAttribute("sandbox")).toBe("");
+      expect(await page.locator("iframe").getAttribute("sandbox")).toBe(
+        "allow-same-origin",
+      );
       await page.screenshot({
         path: resolve(
           evidenceDirectory,
@@ -388,11 +319,11 @@ const crossFolderRows = [
 
 async function crossFolderFixture(page: Page) {
   const t = await localFixture(page, "en");
-  const operations: Array<{
-    path: string;
-    body: { uids: number[]; uid_validity: number };
-  }> = [];
-  let archiveAttempts = 0;
+  const operations: string[] = [];
+  let rows = [...crossFolderRows];
+  const selectedRefs = crossFolderRows.map(
+    ({ folder_enc, uid_validity, uid }) => ({ folder_enc, uid_validity, uid }),
+  );
   await page.route("**/api/v1/mailbox/**", async (route) => {
     const url = new URL(route.request().url());
     let payload: unknown;
@@ -406,22 +337,42 @@ async function crossFolderFixture(page: Page) {
         })),
       };
     } else if (url.pathname.endsWith("/search")) {
-      payload = { messages: crossFolderRows, total: 2, limit: 50, offset: 0 };
-    } else if (url.pathname.endsWith("/messages/trash")) {
-      const body = route.request().postDataJSON() as {
-        uids: number[];
-        uid_validity: number;
-      };
-      operations.push({ path: url.pathname, body });
-      const archive = url.pathname.includes("b64.QXJjaGl2ZQ");
-      if (archive) archiveAttempts++;
+      payload = { messages: rows, total: rows.length, limit: 50, offset: 0 };
+    } else if (url.pathname.endsWith("/selections")) {
+      const body = route.request().postDataJSON();
+      expect(body.refs).toEqual(selectedRefs);
       payload = {
-        results: [
-          {
-            uid: 1,
-            status: archive && archiveAttempts === 1 ? "failed" : "success",
-          },
-        ],
+        token: "matching",
+        count: 2,
+        trash_count: 0,
+        contains_probe: false,
+      };
+    } else if (
+      url.pathname.includes("/selections/") &&
+      url.pathname.endsWith("/apply")
+    ) {
+      expect(route.request().postDataJSON().action).toEqual("trash");
+      const token = url.pathname.split("/").at(-2)!;
+      operations.push(token);
+      const index = token === "matching" ? 0 : 1;
+      const status = token === "archive-first" ? "failed" : "success";
+      const tokenAfter =
+        token === "matching"
+          ? "archive-first"
+          : token === "archive-first"
+            ? "archive-retry"
+            : "done";
+      if (status === "success")
+        rows = rows.filter(
+          (row) => row.folder_enc !== selectedRefs[index].folder_enc,
+        );
+      payload = {
+        token: tokenAfter,
+        applied: status === "success" ? 1 : 0,
+        failed: status === "failed" ? 1 : 0,
+        uncertain: 0,
+        remaining: rows.length,
+        results: [{ ...selectedRefs[index], status }],
       };
     } else if (/\/messages\/1$/.test(url.pathname)) {
       const row = crossFolderRows.find((item) =>
@@ -437,22 +388,8 @@ async function crossFolderFixture(page: Page) {
   return { t, operations };
 }
 
-async function searchEveryFolder(
-  page: Page,
-  t: Record<string, string>,
-  query: string,
-) {
-  const scope = page.getByRole("checkbox", {
-    name: t["page.webmail.search_all_folders"],
-    exact: true,
-  });
-  await scope.check();
-  await expect(scope).toBeChecked();
-  const input = page.getByRole("textbox", {
-    name: t["page.webmail.search_aria"],
-    exact: true,
-  });
-  await expect(input).toBeEnabled();
+async function searchEveryFolder(page: Page, query: string) {
+  const input = page.getByTestId("webmail-search-input");
   await input.fill(query);
   await input.press("Enter");
 }
@@ -462,70 +399,49 @@ test("cross-folder equal UIDs keep separate actions and retry only failed select
 }) => {
   const { t, operations } = await crossFolderFixture(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/webmail/inbox?v=legacy");
+  await page.goto("/webmail/inbox");
   await expect(
     page.getByText("Viewport fixture", { exact: true }),
   ).toBeVisible();
-  await searchEveryFolder(page, t, "cross");
+  await searchEveryFolder(page, "cross");
   for (const row of crossFolderRows) {
     await page.getByText(row.subject, { exact: true }).click();
     await expect(
-      page.getByText(`${row.subject} body`, { exact: true }),
+      page.getByRole("heading", { name: row.subject }),
     ).toBeVisible();
   }
-  await expect(
-    page.getByText("Browser cross inbox body", { exact: true }),
-  ).toHaveCount(0);
-  const listItem = (subject: string) =>
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByText(subject, { exact: true }) });
+  const listRow = (subject: string) =>
+    page.getByTestId("mail-row-1").filter({ hasText: subject });
   for (const row of crossFolderRows)
-    await listItem(row.subject).getByRole("checkbox").check();
-  const removeSelection = async () => {
-    await page
-      .getByRole("toolbar", { name: t["page.webmail.bulk_actions"] })
-      .getByRole("button", { name: t["page.webmail.delete"], exact: true })
+    await listRow(row.subject).getByTestId("mail-check-1").click();
+  await page.getByTestId("bulk-trash").click();
+  const confirm = () =>
+    page
+      .getByRole("dialog")
+      .getByRole("button", {
+        name: t["webmail_next.move_to_trash"],
+        exact: true,
+      })
       .click();
-    const dialog = page.getByRole("dialog");
-    await dialog
-      .getByRole("button", { name: t["action.confirm"], exact: true })
-      .click();
-    await expect(dialog).toHaveCount(0);
-  };
-  await removeSelection();
-  await expect(listItem("Browser cross inbox")).toHaveCount(0);
-  await expect(
-    listItem("Browser cross archive").getByRole("checkbox"),
-  ).toBeChecked();
-  expect(operations).toEqual([
-    {
-      path: "/api/v1/mailbox/folders/b64.SU5CT1g/messages/trash",
-      body: { uids: [1], uid_validity: 9 },
-    },
-    {
-      path: "/api/v1/mailbox/folders/b64.QXJjaGl2ZQ/messages/trash",
-      body: { uids: [1], uid_validity: 11 },
-    },
-  ]);
-  await removeSelection();
-  await expect(listItem("Browser cross archive")).toHaveCount(0);
-  expect(operations).toHaveLength(3);
-  expect(operations[2]).toEqual({
-    path: "/api/v1/mailbox/folders/b64.QXJjaGl2ZQ/messages/trash",
-    body: { uids: [1], uid_validity: 11 },
-  });
-  await mkdir(evidenceDirectory, { recursive: true });
-  await writeFile(
-    resolve(evidenceDirectory, "cross-folder-actions.json"),
-    JSON.stringify(operations, null, 2),
+  await confirm();
+  await expect(listRow(crossFolderRows[0].subject)).toHaveCount(0);
+  await expect(listRow(crossFolderRows[1].subject)).toHaveAttribute(
+    "data-selected",
+    "true",
   );
+  await page
+    .getByRole("status")
+    .getByRole("button", { name: t["action.retry"] })
+    .click();
+  await confirm();
+  await expect(listRow(crossFolderRows[1].subject)).toHaveCount(0);
+  expect(operations).toEqual(["matching", "archive-first", "archive-retry"]);
 });
 
 test("a delayed cross-folder search cannot replace a newer folder search", async ({
   page,
 }) => {
-  const { t } = await crossFolderFixture(page);
+  await crossFolderFixture(page);
   let releaseOld!: () => void;
   const oldGate = new Promise<void>((resolve) => {
     releaseOld = resolve;
@@ -571,28 +487,21 @@ test("a delayed cross-folder search cannot replace a newer folder search", async
       });
     } else return route.fallback();
   });
-  await page.goto("/webmail/inbox?v=legacy");
+  await page.goto("/webmail/inbox");
   await expect(
     page.getByText("Viewport fixture", { exact: true }),
   ).toBeVisible();
-  await searchEveryFolder(page, t, "delayed");
+  await searchEveryFolder(page, "delayed");
   await expect.poll(() => oldRequested).toBe(true);
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(
     page.getByText("Current archive message", { exact: true }),
   ).toBeVisible();
-  const scope = page.getByRole("checkbox", {
-    name: t["page.webmail.search_all_folders"],
-    exact: true,
-  });
-  await scope.uncheck();
-  await expect(scope).not.toBeChecked();
-  const input = page.getByRole("textbox", {
-    name: t["page.webmail.search_aria"],
-    exact: true,
-  });
-  await expect(input).toBeEnabled();
+  const input = page.getByTestId("webmail-search-input");
   await input.fill("latest");
+  await page.getByTestId("btn-open-advanced-search").click();
+  await page.getByTestId("search-select-folder").selectOption("b64.QXJjaGl2ZQ");
+  await page.getByTestId("btn-submit-advanced-search").click();
   await input.press("Enter");
   await expect(
     page.getByText("Newest browser search", { exact: true }),
@@ -632,4 +541,224 @@ test("a delayed cross-folder search cannot replace a newer folder search", async
       2,
     ),
   );
+});
+
+test("sender dates sort ahead of undated imported alerts and filtering stays in the selected mailbox", async ({
+  page,
+}) => {
+  const t = await localFixture(page, "zh-CN");
+  const inbox = "b64.SU5CT1g",
+    spam = "b64.U3BhbQ",
+    archive = "b64.QXJjaGl2ZQ";
+  const folders = [
+    { name: "INBOX", name_enc: inbox, delimiter: "/", flags: [] },
+    { name: "Spam", name_enc: spam, delimiter: "/", flags: ["\\Junk"] },
+    {
+      name: "Archive",
+      name_enc: archive,
+      delimiter: "/",
+      flags: ["\\Archive"],
+    },
+  ];
+  const base = {
+    from: [{ email: "monitor@example.test" }],
+    flags: ["\\Seen"],
+    size: 128,
+  };
+  const recent = {
+    ...base,
+    uid: 38500,
+    subject: "Current service report",
+    date: "2026-12-02T09:01:00Z",
+    internal_date: "2026-12-02T09:02:00Z",
+  };
+  const historic = {
+    ...base,
+    uid: 38590,
+    subject: "Historical service report",
+    date: "2017-06-04T09:01:00Z",
+    internal_date: "2026-12-03T07:00:00Z",
+  };
+  const alert = {
+    ...base,
+    uid: 38711,
+    subject: "Imported storage alert",
+    received_date: "2018-05-04T10:12:00Z",
+    internal_date: "2026-12-03T08:15:00Z",
+  };
+  const junk = {
+    ...alert,
+    subject: "Spam decoy with the same UID",
+    received_date: "2010-02-07T11:22:00Z",
+  };
+  const listRequests: Array<{
+    folder: string;
+    sort: string | null;
+    order: string | null;
+    query: string | null;
+  }> = [];
+  const detailRequests: string[] = [];
+  const globalSearches: URLSearchParams[] = [];
+  await page.route("**/api/v1/mailbox/**", async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname.endsWith("/folders"))
+      return route.fulfill({ json: { folders } });
+    if (pathname.endsWith("/search")) {
+      globalSearches.push(searchParams);
+      const messages =
+        searchParams.get("q") === "is:undated"
+          ? [{ ...alert, folder_enc: inbox, folder: "INBOX", uid_validity: 9 }]
+          : [];
+      return route.fulfill({ json: { messages, total: messages.length } });
+    }
+    const match = pathname.match(/\/folders\/([^/]+)\/messages(?:\/(\d+))?$/);
+    if (!match) return route.fallback();
+    const folder = match[1] === "INBOX" ? inbox : match[1];
+    const validity = folder === inbox ? 9 : folder === spam ? 91 : 28;
+    if (match[2]) {
+      detailRequests.push(folder);
+      const row = folder === inbox ? alert : junk;
+      if (Number(match[2]) !== row.uid || folder === archive)
+        return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({
+        json: {
+          ...row,
+          uid_validity: validity,
+          text: row.subject + " details",
+          attachments: [],
+        },
+      });
+    }
+    const sort = searchParams.get("sort"),
+      order = searchParams.get("order"),
+      query = searchParams.get("q");
+    listRequests.push({ folder, sort, order, query });
+    let messages;
+    if (query === "is:undated")
+      messages = folder === inbox ? [alert] : folder === spam ? [junk] : [];
+    else if (folder === inbox) {
+      if (sort === "arrival")
+        messages =
+          order === "asc"
+            ? [recent, historic, alert]
+            : [alert, historic, recent];
+      else
+        messages =
+          order === "asc"
+            ? [historic, recent, alert]
+            : [recent, historic, alert];
+    } else messages = folder === spam ? [junk] : [historic];
+    return route.fulfill({
+      json: {
+        messages,
+        total: messages.length,
+        uid_validity: validity,
+        limit: 50,
+        offset: 0,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/webmail/inbox");
+  const list = page.getByTestId("webmail-message-list");
+  const rows = list.locator('[data-testid^="mail-row-"]');
+  const pane = page.getByTestId("webmail-reading-pane");
+  const sort = page.getByTestId("sort-toggle-button");
+  const filter = async (folder: string) => {
+    await page.getByTestId("list-filter-button").click();
+    await expect(page.getByTestId("search-select-folder")).toHaveValue(folder);
+    await page.getByTestId("search-undated").check();
+    await page.getByTestId("btn-submit-advanced-search").click();
+    await expect(page.getByTestId("filter-chip-undated")).toHaveText(
+      t["webmail_next.date_missing"],
+    );
+    await expect
+      .poll(() =>
+        listRequests.some(
+          (request) =>
+            request.folder === folder && request.query === "is:undated",
+        ),
+      )
+      .toBe(true);
+  };
+  await expect(sort).toHaveValue("date:desc");
+  await expect(rows).toContainText([
+    recent.subject,
+    historic.subject,
+    alert.subject,
+  ]);
+  await expect(rows.last()).toContainText(t["webmail_next.date_missing"]);
+  await expect(pane).toContainText(t["webmail_next.empty_reading_title"]);
+  expect(listRequests).toContainEqual({
+    folder: inbox,
+    sort: "date",
+    order: "desc",
+    query: null,
+  });
+  await sort.selectOption("date:asc");
+  await expect(rows).toContainText([
+    historic.subject,
+    recent.subject,
+    alert.subject,
+  ]);
+  expect(listRequests).toContainEqual({
+    folder: inbox,
+    sort: "date",
+    order: "asc",
+    query: null,
+  });
+  await sort.selectOption("arrival:desc");
+  await expect(rows).toContainText([
+    alert.subject,
+    historic.subject,
+    recent.subject,
+  ]);
+  await expect(rows.first()).toContainText(t["webmail_next.date_missing"]);
+  await sort.selectOption("date:desc");
+  await filter(inbox);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText([alert.subject]);
+  expect(detailRequests).toEqual([]);
+  await rows.getByText(alert.subject, { exact: true }).click();
+  await expect(pane).toContainText(t["webmail_next.date_missing"]);
+  await expect(pane.getByText(/^原始投递于 /)).toContainText("2018年5月4日");
+  await expect(pane.getByText(/^入箱于 /)).toContainText("2026年12月3日");
+  expect(detailRequests).toEqual([inbox]);
+  await page.getByTestId("btn-clear-all-chips").click();
+  await expect(page.getByTestId("filter-chip-undated")).toHaveCount(0);
+  await expect(rows).toContainText([
+    recent.subject,
+    historic.subject,
+    alert.subject,
+  ]);
+  await page.getByTestId("nav-folder-junk").click();
+  await expect(pane).toContainText(t["webmail_next.empty_reading_title"]);
+  await filter(spam);
+  await expect(rows).toHaveCount(1);
+  await rows.getByText(junk.subject, { exact: true }).click();
+  await expect(pane.getByText(/^原始投递于 /)).toContainText("2010年2月7日");
+  expect(detailRequests.at(-1)).toBe(spam);
+  await page.getByTestId("nav-folder-archive").click();
+  await expect(page.getByTestId("filter-chip-undated")).toHaveCount(0);
+  await expect(rows).toContainText([historic.subject]);
+  await filter(archive);
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByTestId("empty-search")).toContainText(
+    t["webmail_next.empty_search_title"],
+  );
+  await expect(pane).toContainText(t["webmail_next.empty_reading_title"]);
+  await page.getByTestId("btn-clear-all-chips").click();
+  await expect(rows).toContainText([historic.subject]);
+  expect(globalSearches).toHaveLength(0);
+
+  await page.getByTestId("list-filter-button").click();
+  await page.getByTestId("search-select-folder").selectOption("");
+  await page.getByTestId("search-undated").check();
+  await page.getByTestId("btn-submit-advanced-search").click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText([alert.subject]);
+  expect(globalSearches.at(-1)?.get("q")).toBe("is:undated");
+  expect(globalSearches.at(-1)?.get("include_subfolders")).toBe("1");
+  await page.getByTestId("btn-clear-all-chips").click();
+  await expect(rows).toContainText([historic.subject]);
 });
