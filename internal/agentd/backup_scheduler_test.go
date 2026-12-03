@@ -2,6 +2,7 @@ package agentd
 
 import (
 	"context"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,5 +76,32 @@ func TestBackupSchedulerReadinessUsesHealthFileWithoutSystemd(t *testing.T) {
 		if err := heldMgr.probeBackupScheduler(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBackupSchedulerTriggerPassesForceOnlyForManualRuns(t *testing.T) {
+	if got := backupAutoArgsForTrigger("timer"); !reflect.DeepEqual(got, []string{"backup-auto"}) {
+		t.Fatalf("timer args = %v, want [backup-auto]", got)
+	}
+	if got := backupAutoArgsForTrigger("manual"); !reflect.DeepEqual(got, []string{"backup-auto", "--force"}) {
+		t.Fatalf("manual args = %v, want [backup-auto --force]", got)
+	}
+
+	var triggers []string
+	sched := &BackupScheduler{
+		StateRoot: t.TempDir(),
+		RunBackupWithTrigger: func(_ context.Context, trigger string) error {
+			triggers = append(triggers, trigger)
+			return nil
+		},
+	}
+	if err := sched.RunOnce(t.Context(), "timer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.RunOnce(t.Context(), "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(triggers, []string{"timer", "manual"}) {
+		t.Fatalf("triggers = %v, want [timer manual]", triggers)
 	}
 }
