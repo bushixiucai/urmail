@@ -135,9 +135,80 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		fmt.Fprintf(&b, "  }\n")
 		fmt.Fprintf(&b, "}\n\n")
 	}
+	if snapshot.AdminIPPort > 0 {
+		certFile, keyFile := adminIPCertPair(snapshot, domains)
+		fmt.Fprintf(&b, ":%d {\n", snapshot.AdminIPPort)
+		if certFile != "" && keyFile != "" {
+			fmt.Fprintf(&b, "  tls %s %s\n", certFile, keyFile)
+		} else {
+			fmt.Fprintf(&b, "  tls internal\n")
+		}
+		fmt.Fprintf(&b, "  encode zstd gzip\n")
+		if snapshot.GrafanaHostname != "" {
+			writeDashboardRoutes(&b, authProxyTarget(snapshot))
+		}
+		fmt.Fprintf(&b, "  handle /internal/* {\n    respond 404\n  }\n")
+		fmt.Fprintf(&b, "  handle /api/v1/internal/* {\n    respond 404\n  }\n")
+		fmt.Fprintf(&b, "  handle /metrics {\n    respond 404\n  }\n")
+		fmt.Fprintf(&b, "  reverse_proxy 127.0.0.1:8080\n}\n\n")
+	}
 	// The deprecated standalone grafana.<domain> site block (GRAFANA-DESIGN
 	// §5 as written) was removed by the 2026-11-27 entry-path decision.
 	return map[string]string{FileName: b.String()}, nil
+}
+
+func adminIPCertPair(snapshot nginx.Snapshot, domains []nginx.DomainConfig) (string, string) {
+	if snapshot.PanelCertFile != "" && snapshot.PanelKeyFile != "" {
+		return snapshot.PanelCertFile, snapshot.PanelKeyFile
+	}
+	for _, d := range domains {
+		if !d.TransportOnly && d.TLSCertFile != "" && d.TLSKeyFile != "" {
+			return d.TLSCertFile, d.TLSKeyFile
+		}
+	}
+	return "", ""
+}
+
+func writeDashboardRoutes(b *strings.Builder, proxyTarget string) {
+	fmt.Fprintf(b, "  redir /dashboard /dashboard/ 301\n")
+	fmt.Fprintf(b, `  @dashboardPage {
+    method GET
+    header Accept *text/html*
+    not header_regexp Sec-Fetch-Mode ^(cors|no-cors|same-origin|websocket)$
+    path_regexp ^/dashboard/(|d(-solo)?/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)?/?|dashboards(/f/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)?)?/?|explore/?|alerting/(list|groups|history|silences|notifications|routes|grafana/[a-zA-Z0-9_-]+/view)/?)$
+  }
+  handle /dashboard/* {
+    route {
+      vars @dashboardPage dashboard_page yes
+      @guide {
+        vars dashboard_page yes
+        not query __urmail_enter=1
+      }
+      reverse_proxy @guide 127.0.0.1:8080 {
+        rewrite /login
+        header_down Cache-Control no-store
+      }
+      request_header @dashboardPage -Authorization
+      @wasPage vars dashboard_page yes
+      forward_auth %s {
+        uri /api/v1/auth/check
+        copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE
+        @denied status 4xx 5xx
+        handle_response @denied {
+          route {
+            reverse_proxy @wasPage 127.0.0.1:8080 {
+              rewrite /login
+              header_down Cache-Control no-store
+            }
+            copy_response
+          }
+        }
+      }
+      uri @dashboardPage query -__urmail_enter
+      reverse_proxy 127.0.0.1:3000
+    }
+  }
+`, proxyTarget)
 }
 
 // authProxyTarget resolves where forward_auth dials urmaild (the host

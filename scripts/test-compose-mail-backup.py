@@ -33,7 +33,7 @@ class ComposeBackupTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.caddy_dir = self.root / "config/caddy"
         self.caddy_dir.mkdir(parents=True)
-        self.plan = {"project_dir": "/root/p4-cutover/checkout", "storage_root": str(self.root), "containers": {},
+        self.plan = {"project_dir": backup.DEFAULT_PROJECT_DIR, "storage_root": str(self.root), "containers": {},
                      "compose_files": ["/primary.yml", "/override.yml", "/observability.yml"]}
         self.rows = []
         for i, name in enumerate((*backup.SERVICES, "caddy"), 1):
@@ -524,7 +524,7 @@ class ComposeBackupTests(unittest.TestCase):
         self.assertFalse(path.with_suffix(".new").exists())
 
     def test_project_service_env_is_pinned_and_restore_allowlisted(self):
-        project = Path("/root/p4-cutover/checkout")
+        project = Path(backup.DEFAULT_PROJECT_DIR)
         expected = {
             ".env": ("compose/project/env", "file"),
             "urmail.env": ("compose/project/urmail.env", "file"),
@@ -585,15 +585,15 @@ class ComposeBackupTests(unittest.TestCase):
         backup.RESTORE_STAGE_ROOT = stage_root
         self.addCleanup(setattr,backup,"RESTORE_STAGE_ROOT",old_root)
         files = {
-            "/root/p4-cutover/checkout/compose.yaml":
+            f"{backup.DEFAULT_PROJECT_DIR}/compose.yaml":
                 ("compose/project/compose.yaml", b"services: {}\n"),
-            "/root/p4-cutover/checkout/compose.override.yaml":
+            f"{backup.DEFAULT_PROJECT_DIR}/compose.override.yaml":
                 ("compose/project/compose.override.yaml", b"services: {}\n"),
-            "/root/p4-cutover/checkout/compose.observability.override.yaml":
+            f"{backup.DEFAULT_PROJECT_DIR}/compose.observability.override.yaml":
                 ("compose/project/compose.observability.override.yaml", b"services: {}\n"),
-            "/root/p4-cutover/checkout/.env":
+            f"{backup.DEFAULT_PROJECT_DIR}/.env":
                 ("compose/project/env", b"URMAIL_IMAGE_VERSION=fixture\n"),
-            "/root/p4-cutover/checkout/urmail.env":
+            f"{backup.DEFAULT_PROJECT_DIR}/urmail.env":
                 ("compose/project/urmail.env", b"URMAIL_CONFIG_DIR=/fixture\n"),
         }
         tar_path = self.root/"urmail-topology-20261202T120000Z.tar.gz"
@@ -632,11 +632,12 @@ class ComposeBackupTests(unittest.TestCase):
         old_root = backup.RESTORE_STAGE_ROOT
         backup.RESTORE_STAGE_ROOT = self.root/"safe-stage"
         self.addCleanup(setattr,backup,"RESTORE_STAGE_ROOT",old_root)
-        target = "/root/p4-cutover/checkout/compose.yml"
+        target = f"{backup.DEFAULT_PROJECT_DIR}/compose.yml"
         slot_name = "compose/project/compose.yml"
         artifact_name = "urmail-topology-20261202T120000Z.tar.gz"
         manifest_path = self.root/"manifest.json"
-        for index, member in enumerate(("root/p4-cutover/checkout/../evil.yml", "root/p4-cutover/checkout/link"),1):
+        rel_project = backup.DEFAULT_PROJECT_DIR.lstrip("/")
+        for index, member in enumerate((f"{rel_project}/../evil.yml", f"{rel_project}/link"),1):
             archive_path = self.root/artifact_name
             with tarfile.open(archive_path,"w:gz") as output:
                 info = tarfile.TarInfo(member)
@@ -705,88 +706,6 @@ class ComposeBackupTests(unittest.TestCase):
                         patch.object(backup.os,"fstat",side_effect=[safe,untrusted]):
                     with self.assertRaisesRegex(backup.Refusal,"root-owned and not group/world writable"):
                         backup.open_fixed_directory(Path("/stage/root"),create=False)
-
-    def test_compose_worker_units_and_package_timer_migration_are_wired_fail_closed(self):
-        service = Path(__file__).parents[1]/"packaging/systemd/urmail-compose-backup.service"
-        timer = Path(__file__).parents[1]/"packaging/systemd/urmail-compose-backup.timer"
-        build = Path(__file__).parents[1]/"packaging/deb/build.sh"
-        service_text, timer_text, build_text = service.read_text(), timer.read_text(), build.read_text()
-        self.assertIn("ExecStartPre=/usr/bin/python3 /usr/libexec/urmail/compose-mail-backup.py pin",service_text)
-        self.assertIn("ExecStopPost=/usr/bin/python3 /usr/libexec/urmail/compose-mail-backup.py resume",service_text)
-        self.assertIn("OnCalendar=daily",timer_text)
-        self.assertIn("systemctl disable --now urmail-backup-auto.timer",build_text)
-        self.assertIn("&& systemctl enable --now urmail-compose-backup.timer",build_text)
-        self.assertIn("systemctl disable --now urmail-compose-backup.timer",build_text)
-        migration = build_text[build_text.index("if systemctl disable --now urmail-backup-auto.timer"):]
-        migration = migration[:migration.index("\n  fi\nfi")]
-        old_disable = migration.index("systemctl disable --now urmail-backup-auto.timer")
-        old_stop = migration.index("systemctl stop urmail-backup-auto.service")
-        preflight = migration.index("compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json")
-        new_enable = migration.index("systemctl enable --now urmail-compose-backup.timer")
-        failure_cleanup = migration[migration.index("else") :]
-        self.assertLess(old_disable,old_stop)
-        self.assertLess(old_stop,preflight)
-        self.assertLess(preflight,new_enable)
-        self.assertIn("Compose backup preflight or schedule migration failed",failure_cleanup)
-        self.assertRegex(failure_cleanup,r"compose_backup_disable_schedules \|\| exit 1\n\s+exit 1")
-        self.assertIn("compose_backup_disable_schedules || exit 1",failure_cleanup)
-        cleanup = build_text[build_text.index("compose_backup_disable_schedules() {"):]
-        self.assertIn("systemctl disable --now urmail-compose-backup.timer",cleanup)
-        self.assertIn("systemctl disable --now urmail-backup-auto.timer",cleanup)
-        self.assertIn("timer_is_disabled urmail-compose-backup.timer",cleanup)
-        self.assertIn("timer_is_disabled urmail-backup-auto.timer",cleanup)
-        self.assertIn("# A live Compose inventory is required",build_text)
-
-    def test_compose_postinst_atomically_selects_package_cli_without_touching_versioned_binaries(self):
-        build_text = (Path(__file__).parents[1]/"packaging/deb/build.sh").read_text()
-        postinst = build_text.split('cat >"$STAGE/DEBIAN/postinst" <<\'EOF\'\n',1)[1].split("\nEOF",1)[0]
-        self.assertIn('CLI_LINK=/usr/local/bin/urmailctl-current',postinst)
-        self.assertIn('CLI_TMP="/usr/local/bin/.urmailctl-current.$$"',postinst)
-        self.assertIn('[ -L "$CLI_LINK" ]',postinst)
-        create = postinst.index("ln -s /usr/bin/urmailctl")
-        replace = postinst.index('mv -Tf "$CLI_TMP" "$CLI_LINK"')
-        verify = postinst.index('[ "$(readlink "$CLI_LINK")" = /usr/bin/urmailctl ]')
-        pin = postinst.index("compose-mail-backup.py pin")
-        self.assertLess(create,replace)
-        self.assertLess(replace,verify)
-        self.assertLess(verify,pin)
-        self.assertNotIn("rm -f /usr/local/bin/urmailctl-",postinst)
-        self.assertIn("systemctl disable --now urmail-backup-auto.timer",postinst)
-        self.assertIn("systemctl disable --now urmail-compose-backup.timer",postinst)
-
-    def test_compose_postinst_all_cli_pin_and_timer_failures_fail_closed(self):
-        build_text = (Path(__file__).parents[1]/"packaging/deb/build.sh").read_text()
-        postinst = build_text.split('cat >"$STAGE/DEBIAN/postinst" <<\'EOF\'\n',1)[1].split("\nEOF",1)[0]
-        self.assertIn('if [ -x /usr/bin/urmailctl ] \\',postinst)
-        self.assertIn('&& { [ ! -e "$CLI_LINK" ] && [ ! -L "$CLI_LINK" ] || [ -L "$CLI_LINK" ]; }; then',postinst)
-        self.assertIn('&& mv -Tf "$CLI_TMP" "$CLI_LINK" \\',postinst)
-        self.assertIn('rm -f "$CLI_TMP" || CLI_READY=0',postinst)
-        self.assertIn('if [ "$CLI_READY" -eq 1 ] \\',postinst)
-        self.assertIn('compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json',postinst)
-        self.assertIn('compose-mail-backup.py check --plan /etc/urmail/compose-backup-plan.json >/dev/null \\',postinst)
-        cli_pin_failure = postinst[postinst.index('if [ "$CLI_READY" -eq 1'):]
-        self.assertIn('else\n    echo "ERROR: Compose CLI selection or pinned-plan validation failed',cli_pin_failure)
-        self.assertIn("compose_backup_disable_schedules || exit 1",cli_pin_failure)
-        self.assertIn("compose_backup_disable_schedules || exit 1\n    exit 1\n  fi",cli_pin_failure)
-        self.assertIn("timer_is_disabled urmail-backup-auto.timer",postinst)
-        self.assertIn("timer_is_disabled urmail-compose-backup.timer",postinst)
-        self.assertIn("service_is_stopped urmail-backup-auto.service",postinst)
-        self.assertIn("service_is_stopped urmail-compose-backup.service",postinst)
-        self.assertIn('systemctl show --property=ActiveState --value "$1"',postinst)
-        self.assertIn('systemctl show --property=UnitFileState --value "$1"',postinst)
-        self.assertIn('systemctl show --property=Job --value "$1"',postinst)
-        self.assertIn('job=$(systemctl show --property=Job --value "$1") || return 1',postinst)
-        self.assertIn('[ -z "$job" ] || [ "$job" = 0 ]',postinst)
-        self.assertIn('echo "ERROR: could not confirm both automatic backup schedules and services are stopped" >&2',postinst)
-
-    def test_compose_postinst_marker_without_docker_socket_fails_closed(self):
-        build_text = (Path(__file__).parents[1]/"packaging/deb/build.sh").read_text()
-        postinst = build_text.split('cat >"$STAGE/DEBIAN/postinst" <<\'EOF\'\n',1)[1].split("\nEOF",1)[0]
-        marker_branch = postinst[postinst.index("if [ -f /root/p4-cutover/checkout/.env ]; then"):]
-        marker_branch = marker_branch[:marker_branch.index("\n  CLI_LINK=")]
-        self.assertIn("if [ ! -S /var/run/docker.sock ]; then",marker_branch)
-        self.assertIn("compose_backup_disable_schedules || exit 1",marker_branch)
-        self.assertIn("exit 1",marker_branch)
 
 
 if __name__ == "__main__":

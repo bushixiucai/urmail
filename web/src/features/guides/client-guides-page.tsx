@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { usePublicBrand } from "@/components/brand/public-brand";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 /**
@@ -8,8 +9,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
  * Android via DAVx⁵ plus one EAS client. No unspecified-app promises.
  */
 
-export const MAIL_HOST = "box.urmail.cn";
-export const EAS_URL = `https://${MAIL_HOST}/api/v1/mailbox/eas`;
+export function resolveMailHost(brandMailHost?: string): string {
+  if (brandMailHost && brandMailHost.trim() !== "") {
+    return brandMailHost.trim();
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.location.hostname &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+  ) {
+    return window.location.hostname;
+  }
+  return "mail.example.com";
+}
 
 export interface GuideSection {
   id: string;
@@ -73,6 +86,8 @@ export function allGuideKeys(): string[] {
 
 export function ClientGuidesPage() {
   const { t } = useTranslation();
+  const brand = usePublicBrand();
+  const mailHost = resolveMailHost(brand?.mail_host);
 
   return (
     <Card>
@@ -84,7 +99,7 @@ export function ClientGuidesPage() {
         <div className="flex flex-wrap gap-x-2 gap-y-1">
           <span className="font-medium">{t("page.guides.server")}</span>
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-            {MAIL_HOST}
+            {mailHost}
           </code>
           <span className="text-muted-foreground">
             {t("page.guides.ports")}
@@ -95,7 +110,7 @@ export function ClientGuidesPage() {
             <h2 className="text-base font-semibold">{t(section.titleKey)}</h2>
             <ol className="list-decimal space-y-1 pl-5">
               {section.stepKeys.map((key) => (
-                <li key={key}>{t(key)}</li>
+                <li key={key}>{t(key, { host: mailHost })}</li>
               ))}
             </ol>
             {section.id === "thunderbird" && (

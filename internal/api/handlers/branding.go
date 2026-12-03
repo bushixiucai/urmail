@@ -45,6 +45,7 @@ type BrandingStore interface {
 type BrandingHandler struct {
 	Store       BrandingStore
 	PrimaryHost string
+	AppName     string
 	Reconcile   ReconcileTrigger
 
 	// PublicReads serves the public branding reads on the slice runtime
@@ -74,6 +75,7 @@ func NewBrandingHandler(s BrandingStore) *BrandingHandler {
 type PublicBrand struct {
 	Slug         string            `json:"slug"`
 	Name         string            `json:"name"`
+	MailHost     string            `json:"mail_host,omitempty"`
 	Theme        map[string]string `json:"theme"`
 	LogoURL      *string           `json:"logo_url"`
 	FaviconURL   *string           `json:"favicon_url"`
@@ -83,7 +85,11 @@ type PublicBrand struct {
 // Public resolves authorized host branding before link or default branding.
 func (h *BrandingHandler) Public(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	fallback := PublicBrand{Slug: "default", Name: "urMail.cn", Theme: map[string]string{}}
+	defaultName := "urMail"
+	if h.AppName != "" {
+		defaultName = h.AppName
+	}
+	fallback := PublicBrand{Slug: "default", Name: defaultName, MailHost: h.PrimaryHost, Theme: map[string]string{}}
 	// brand174 fix: dual-nil guard — the SQLite/slice runtime carries Store=nil
 	// with PublicReads set (router wires public reads there), so falling back to
 	// the hardcoded default on Store==nil alone would make the whole public
@@ -183,7 +189,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 	if primary != nil && !validBrandThemeValue("primary", *primary) {
 		primary = nil
 	}
-	c.JSON(http.StatusOK, gin.H{"brand": PublicBrand{Slug: row.Slug, Name: row.Name, Theme: theme, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}, "source": source})
+	c.JSON(http.StatusOK, gin.H{"brand": PublicBrand{Slug: row.Slug, Name: row.Name, MailHost: h.PrimaryHost, Theme: theme, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}, "source": source})
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)

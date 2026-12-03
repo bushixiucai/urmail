@@ -205,7 +205,7 @@ export function TenantLayout({ children }: TenantLayoutProps) {
           )}
           <div>
             <h1 className="text-base font-semibold leading-tight">
-              {publicBrand?.name ?? "urMail.cn"}
+              {publicBrand?.name ?? "urMail"}
             </h1>
             <p className="text-xs text-muted-foreground truncate max-w-[130px]">
               {currentTenant ? currentTenant.name : t("layout.tenant_console")}
@@ -275,7 +275,7 @@ export function TenantLayout({ children }: TenantLayoutProps) {
         </SheetTrigger>
         <SheetContent side="left" className="p-0 flex flex-col w-72">
           <SheetHeader className="sr-only">
-            <SheetTitle>urMail.cn</SheetTitle>
+            <SheetTitle>{publicBrand?.name ?? "urMail"}</SheetTitle>
           </SheetHeader>
           <div className="flex flex-col min-h-0 flex-1">
             {renderSidebarBody(() => setMobileNavOpen(false))}
