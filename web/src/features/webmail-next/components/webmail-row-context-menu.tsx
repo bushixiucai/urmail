@@ -29,6 +29,8 @@ export interface RowContextMenuState {
   validity?: number;
   sourceFolders?: string[];
   count?: number;
+  opensConversation?: boolean;
+  targetsSelection?: boolean;
   isDraft?: boolean;
   isTrash?: boolean;
   batch?: BatchTarget;
@@ -218,18 +220,21 @@ export function WebmailRowContextMenu({
           {t("webmail_next.selected_matching", { count: state.count })}
         </p>
       )}
-      {single && (
-        <>
-          {item(
-            t(
-              state.isDraft
+      {(single || state.opensConversation) &&
+        item(
+          t(
+            state.opensConversation
+              ? "webmail_next.open_conversation"
+              : state.isDraft
                 ? "webmail_next.edit_draft"
                 : "webmail_next.open_message",
-            ),
-            <ExternalLink className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
-            () => handlers.onOpen(state.uid, state.folder_enc),
-            "ctx-open",
-          )}
+          ),
+          <ExternalLink className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+          () => handlers.onOpen(state.uid, state.folder_enc),
+          "ctx-open",
+        )}
+      {single && (
+        <>
           {item(
             t("webmail_next.reply"),
             <Reply className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,

@@ -1,4 +1,5 @@
 // web/src/features/webmail-next/lib/thread-relay.ts
+import { sameMailbox } from "./folder-names";
 import { threadMemberKey } from "./thread-members-api";
 
 export interface RelayMember {
@@ -38,15 +39,15 @@ export function resolveStackMember<T extends RelayMember>(
     (m) =>
       m.uid === uid &&
       (folderEncHint == null ||
-        (m.folder_enc ?? originFolderEnc) === folderEncHint),
+        sameMailbox(m.folder_enc ?? originFolderEnc, folderEncHint)),
   );
   if (folderEncHint == null) {
     // List-side entry has no folder hint: only the member belonging to the
     // folder being browsed is safe. Falling back to another box's copy
     // would silently target the WRONG mail (UIUX review) — return nothing
     // so the caller falls back to the list row (origin-folder identity).
-    return matches.find(
-      (m) => (m.folder_enc ?? originFolderEnc) === originFolderEnc,
+    return matches.find((m) =>
+      sameMailbox(m.folder_enc ?? originFolderEnc, originFolderEnc),
     );
   }
   return matches[0];

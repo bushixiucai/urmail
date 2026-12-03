@@ -11,6 +11,7 @@ import {
   applyMailboxSelection,
   prepareMailboxSelection,
 } from "@/features/webmail/mailbox-api";
+import { ApiRequestError } from "@/lib/api/client";
 import { useMailboxBulkActions } from "./use-mailbox-bulk-actions";
 
 vi.mock("@/features/webmail/mailbox-api", () => ({
@@ -24,6 +25,8 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 const seenByWorkbench = vi.fn();
+const clearSelection = vi.fn();
+const advanceSelection = vi.fn();
 const refreshed = vi.fn();
 const ref = { folder_enc: "Trash", uid_validity: 9, uid: 42 };
 const snapshot = {
@@ -83,6 +86,29 @@ function Fixture() {
       >
         Remove
       </button>
+      <button
+        onClick={() =>
+          void operations.execute(
+            "read",
+            {
+              conversationScope: {
+                folder: "INBOX",
+                q: "is:undated",
+                uid_validity: 7,
+                conversation_revision: 3,
+                conversation_ids: ["c"],
+              },
+              label: "Filtered inbox",
+            },
+            undefined,
+            undefined,
+            clearSelection,
+            advanceSelection,
+          )
+        }
+      >
+        Conversation read
+      </button>
       {operations.feedback}
     </>
   );
@@ -133,6 +159,7 @@ it("cancelling folder mark-all leaves unloaded and loaded messages untouched", a
   });
   fireEvent.click(screen.getByRole("button", { name: "action.cancel" }));
   expect(applyMailboxSelection).not.toHaveBeenCalled();
+  expect(refreshed).not.toHaveBeenCalled();
 });
 it("keeps permanent and recoverable deletion separate in a mixed selection", async () => {
   vi.mocked(prepareMailboxSelection).mockResolvedValue({
@@ -143,4 +170,100 @@ it("keeps permanent and recoverable deletion separate in a mixed selection", asy
   fireEvent.click(screen.getByText("Remove"));
   expect(await screen.findByText("webmail_next.bulk_mixed_trash")).toBeTruthy();
   expect(applyMailboxSelection).not.toHaveBeenCalled();
+});
+
+const conversationPreview = {
+  ...snapshot,
+  conversation_scope: true,
+  trash_count: 0,
+};
+async function confirmConversation() {
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "webmail_next.bulk_read" }),
+  );
+}
+
+it("refreshes once after a stale scoped preview and never applies it or previews a broader scope", async () => {
+  vi.mocked(prepareMailboxSelection).mockRejectedValue(
+    new ApiRequestError(409, {
+      error: { code: "FOLDER_CONFLICT", message: "error.FOLDER_CONFLICT" },
+    }),
+  );
+  render(<Fixture />);
+  fireEvent.click(screen.getByText("Conversation read"));
+  await screen.findByText("webmail_next.conversation_scope_changed");
+  expect(refreshed).toHaveBeenCalledTimes(1);
+  expect(prepareMailboxSelection).toHaveBeenCalledTimes(1);
+  expect(applyMailboxSelection).not.toHaveBeenCalled();
+});
+
+it("retains the acknowledged continuation after partial success and refreshes the workbench after each attempt", async () => {
+  const succeeded = {
+    uid: 80,
+    folder_enc: "INBOX",
+    uid_validity: 7,
+    status: "success" as const,
+  };
+  const failed = { ...succeeded, uid: 81, status: "failed" as const };
+  vi.mocked(prepareMailboxSelection).mockResolvedValue(conversationPreview);
+  vi.mocked(applyMailboxSelection)
+    .mockResolvedValueOnce({ ...page, failed: 1, results: [succeeded, failed] })
+    .mockResolvedValueOnce({
+      ...page,
+      remaining: 0,
+      results: [{ ...failed, status: "success" }],
+    });
+  render(<Fixture />);
+  fireEvent.click(screen.getByText("Conversation read"));
+  await confirmConversation();
+  await screen.findByText("webmail_next.bulk_partial");
+  expect(refreshed).toHaveBeenCalledTimes(1);
+  expect(seenByWorkbench).toHaveBeenCalledWith("read", [succeeded], undefined);
+  expect(clearSelection).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("action.retry"));
+  await confirmConversation();
+  await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(2));
+  expect(prepareMailboxSelection).toHaveBeenCalledTimes(1);
+  expect(applyMailboxSelection).toHaveBeenLastCalledWith("next", "read", {
+    to: undefined,
+    folder: undefined,
+  });
+  expect(clearSelection).toHaveBeenCalledTimes(1);
+});
+
+it("replays the original snapshot after a lost HTTP reply without resolving the conversation again", async () => {
+  vi.mocked(prepareMailboxSelection).mockResolvedValue(conversationPreview);
+  vi.mocked(applyMailboxSelection)
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ ...page, remaining: 0, applied: 2 });
+  render(<Fixture />);
+  fireEvent.click(screen.getByText("Conversation read"));
+  await confirmConversation();
+  await screen.findByText("webmail_next.bulk_request_error");
+  expect(advanceSelection).toHaveBeenCalledWith(conversationPreview);
+  expect(refreshed).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("action.retry"));
+  await confirmConversation();
+  await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(2));
+  expect(prepareMailboxSelection).toHaveBeenCalledTimes(1);
+  expect(
+    vi.mocked(applyMailboxSelection).mock.calls.map(([token]) => token),
+  ).toEqual(["preview", "preview"]);
+});
+
+it("drops an uncertain selection and refreshes without offering to repeat its writes", async () => {
+  vi.mocked(prepareMailboxSelection).mockResolvedValue(conversationPreview);
+  vi.mocked(applyMailboxSelection).mockResolvedValue({
+    ...page,
+    uncertain: 1,
+    remaining: 0,
+  });
+  render(<Fixture />);
+  fireEvent.click(screen.getByText("Conversation read"));
+  await confirmConversation();
+  await screen.findByText("webmail_next.bulk_uncertain");
+  expect(refreshed).toHaveBeenCalledTimes(1);
+  expect(clearSelection).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("action.retry")).toBeNull();
 });

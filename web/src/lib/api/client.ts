@@ -51,14 +51,16 @@ export function looksLikeI18nKey(value: string): boolean {
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly retryAfterMs?: number;
   /** The backend-provided message, which doubles as an i18n catalogue key. */
   readonly messageKey: string;
   readonly params: Record<string, unknown>;
 
-  constructor(status: number, body: ApiError) {
+  constructor(status: number, body: ApiError, retryAfterMs?: number) {
     super(body.error.message || body.error.code);
     this.name = "ApiRequestError";
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
     this.code = body.error.code;
     this.messageKey = body.error.message ?? "";
     this.params = body.error.params ?? {};

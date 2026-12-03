@@ -123,6 +123,7 @@ import {
   type MailboxSettingsView,
   type MessageDetail,
   type MessageSummary,
+  type MailboxListResponse,
   type MailboxRulesView,
   type MailboxSortKey,
   type OutgoingAttachment,
@@ -198,6 +199,14 @@ export function buildSearchQuery(
   return parts.join(" ");
 }
 
+function conversationCatchupDelay(error: unknown) {
+  return error instanceof ApiRequestError &&
+    error.status === 409 &&
+    error.code === "FOLDER_CONFLICT"
+    ? error.retryAfterMs
+    : undefined;
+}
+
 export function WebmailNextWorkbench({
   initialFolder = "INBOX",
   initialModule = "mail",
@@ -230,6 +239,13 @@ export function WebmailNextWorkbench({
     folder: string;
     uid: number;
     validity?: number;
+    conversationAnchor?: {
+      id: string;
+      folder: string;
+      uid: number;
+      validity: number;
+      revision?: number;
+    };
   } | null>(null);
   const pendingComposeSource = useRef<AbortController | null>(null);
   const beginComposeSource = () => {
@@ -780,6 +796,7 @@ export function WebmailNextWorkbench({
     isLoading: isListLoading,
     isFetching: isListFetching,
     isFetchingNextPage,
+    isFetchNextPageError,
     hasNextPage,
     fetchNextPage,
     refetch: refetchMessages,
@@ -787,10 +804,22 @@ export function WebmailNextWorkbench({
     error: listError,
   } = useInfiniteQuery({
     queryKey: messageListKey,
-    initialPageParam: 0,
+    retry: (count, error) => {
+      const delay = conversationCatchupDelay(error);
+      if (delay != null) return delay <= 30_000 && count < 3;
+      const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
+      return typeof retry === "function"
+        ? retry(count, error)
+        : typeof retry === "number"
+          ? count < retry
+          : retry;
+    },
+    retryDelay: (count, error) =>
+      conversationCatchupDelay(error) ?? Math.min(1000 * 2 ** count, 30_000),
+    initialPageParam: 0 as number | string,
     enabled: activeModule === "mail" && !isScheduledView && !isSnoozedView,
     staleTime: 10_000,
-    queryFn: async ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }): Promise<MailboxListResponse> => {
       if (isCrossFolder) {
         const page = await crossFolderSearch(
           activeQuery,
@@ -806,6 +835,8 @@ export function WebmailNextWorkbench({
         return {
           messages: page.messages,
           total: page.total,
+          limit: 100,
+          offset: 0,
           truncated: page.truncated,
           uid_validity: undefined as number | undefined,
           next_cursor: 0,
@@ -816,7 +847,12 @@ export function WebmailNextWorkbench({
         activeFolder,
         {
           limit: 50,
-          cursor: pageParam > 0 ? pageParam : undefined,
+          cursor:
+            typeof pageParam === "number" && pageParam > 0
+              ? pageParam
+              : undefined,
+          ...(typeof pageParam === "string" && { pageToken: pageParam }),
+          conversations: true,
           sort: sortKey,
           order: sortOrder,
           q: activeQuery,
@@ -826,13 +862,15 @@ export function WebmailNextWorkbench({
       );
     },
     refetchInterval: (query) =>
-      !activeQuery && (query.state.data?.pages.length ?? 0) <= 1
+      conversationCatchupDelay(query.state.error) == null &&
+      !activeQuery &&
+      (query.state.data?.pages.length ?? 0) <= 1
         ? 30_000
         : false,
-    getNextPageParam: (last, _pages, _param, params) =>
-      last.next_cursor && !params.includes(last.next_cursor)
-        ? last.next_cursor
-        : undefined,
+    getNextPageParam: (last, _pages, _param, params) => {
+      const next = last.next_page_token || last.next_cursor;
+      return next && !params.includes(next) ? next : undefined;
+    },
   });
 
   const pages = messagePages?.pages;
@@ -842,6 +880,8 @@ export function WebmailNextWorkbench({
       (page, i) =>
         i > 0 &&
         (page.cursor_reset ||
+          page.conversation_mode !== firstPage?.conversation_mode ||
+          page.snapshot_revision !== firstPage?.snapshot_revision ||
           (page.uid_validity &&
             firstPage?.uid_validity &&
             page.uid_validity !== firstPage.uid_validity)),
@@ -875,14 +915,20 @@ export function WebmailNextWorkbench({
         : []
       : (pages ?? [])) {
       for (const message of page.messages ?? []) {
-        const key = JSON.stringify([
-          mailboxKey(message.folder_enc ?? activeFolder),
-          message.uid_validity ?? page.uid_validity,
-          message.uid,
-        ]);
+        const key =
+          message.conversation_id ??
+          JSON.stringify([
+            mailboxKey(message.folder_enc ?? activeFolder),
+            message.uid_validity ?? page.uid_validity,
+            message.uid,
+          ]);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push(message);
+        out.push(
+          page.conversation_mode === "indexed"
+            ? { ...message, conversation_revision: page.conversation_revision }
+            : message,
+        );
       }
     }
     return out;
@@ -901,9 +947,9 @@ export function WebmailNextWorkbench({
   }, [searchPhase, committedQuery, activeQuery, isListFetching]);
 
   const loadMore = useCallback(() => {
-    if (!hasNextPage || isFetchingNextPage) return;
+    if (!hasNextPage || isListFetching) return;
     void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isListFetching, fetchNextPage]);
 
   const rememberLoadedUids = useCallback((uids: number[]) => {
     loadedUidsRef.current = uids;
@@ -1008,13 +1054,16 @@ export function WebmailNextWorkbench({
       return;
     }
     const signal = beginComposeSource();
-    const member = findStackMember(uid, folderEnc);
+    const member = fromStack ? findStackMember(uid, folderEnc) : undefined;
     const message =
       member ??
       messages.find(
         (item) =>
           item.uid === uid &&
-          (item.folder_enc ?? activeFolder) === (folderEnc ?? activeFolder),
+          sameMailbox(
+            item.folder_enc ?? activeFolder,
+            folderEnc ?? activeFolder,
+          ),
       );
     const targetFolder =
       member?.folder_enc || folderEnc || message?.folder_enc || activeFolder;
@@ -1076,7 +1125,8 @@ export function WebmailNextWorkbench({
     } else {
       const rowFolder = folderEnc ?? activeFolder;
       const listRow = messages.find(
-        (m) => m.uid === uid && (m.folder_enc ?? activeFolder) === rowFolder,
+        (m) =>
+          m.uid === uid && sameMailbox(m.folder_enc ?? activeFolder, rowFolder),
       );
       if (listRow?.thread_id != null) {
         setStackOrigin({ uid, folder_enc: rowFolder, fromStack: false });
@@ -1086,11 +1136,22 @@ export function WebmailNextWorkbench({
     }
     setOpened({
       scope: activeFolder,
+      conversationAnchor: fromStack
+        ? opened?.conversationAnchor
+        : message?.conversation_id && (message.uid_validity || listValidity)
+          ? {
+              id: message.conversation_id,
+              folder: targetFolder,
+              uid,
+              revision: message.conversation_revision,
+              validity: (message.uid_validity || listValidity)!,
+            }
+          : undefined,
       folder: targetFolder,
       uid,
       validity:
         message?.uid_validity ??
-        (targetFolder === activeFolder
+        (sameMailbox(targetFolder, activeFolder)
           ? messageListData?.uid_validity
           : undefined),
     });
@@ -1497,7 +1558,7 @@ export function WebmailNextWorkbench({
     } else {
       refetchMessages();
       if (
-        readingFolder === activeFolder &&
+        sameMailbox(readingFolder, activeFolder) &&
         selectedUid !== null &&
         uids.includes(selectedUid)
       )
@@ -1524,7 +1585,8 @@ export function WebmailNextWorkbench({
         !fromApiMembers &&
         messages.some(
           (m) =>
-            m.uid === uid && (m.folder_enc ?? activeFolder) === activeFolder,
+            m.uid === uid &&
+            sameMailbox(m.folder_enc ?? activeFolder, activeFolder),
         );
       if (member.folder_enc == null && !isLoadedRow) return;
       const folderEnc = member.folder_enc ?? activeFolder;
@@ -1536,7 +1598,7 @@ export function WebmailNextWorkbench({
         uid_validity: member.uid_validity,
       });
       threadApi.refetch();
-      if (folderEnc === activeFolder) {
+      if (sameMailbox(folderEnc, activeFolder)) {
         refetchMessages();
         if (selectedUid !== null && uid === selectedUid) refetchDetail();
       }
@@ -1843,6 +1905,7 @@ export function WebmailNextWorkbench({
     dragTarget.current = null;
     if (
       !target ||
+      sameMailbox(target.conversationScope?.folder, folderEnc) ||
       (!target.snapshot &&
         target.refs?.every((ref) => sameMailbox(ref.folder_enc, folderEnc)))
     )
@@ -2200,7 +2263,7 @@ export function WebmailNextWorkbench({
       const reading = entries.findIndex(
         (e) =>
           e.uid === cursorUid &&
-          (e.folder_enc ?? activeFolder) === readingFolder,
+          sameMailbox(e.folder_enc ?? activeFolder, readingFolder),
       );
       index = reading >= 0 ? reading : delta > 0 ? -1 : entries.length;
     }
@@ -2274,6 +2337,51 @@ export function WebmailNextWorkbench({
       };
       const batchAction = batchShortcut[action];
       if (batchAction && selectionRef.current?.run(batchAction)) return;
+      if (
+        batchAction &&
+        messageListData?.conversation_mode === "indexed" &&
+        cursorUid !== null
+      ) {
+        const source = cursorFolderEnc ?? activeFolder;
+        const onCard =
+          opened?.uid === cursorUid &&
+          sameMailbox(opened.folder, source) &&
+          (Boolean(
+            document.activeElement?.closest(
+              '[data-testid="webmail-reading-pane"]',
+            ),
+          ) ||
+            !sameMailbox(source, activeFolder));
+        if (onCard && opened?.validity) {
+          const star = action === "toggle-star";
+          if (star && !messageDetail) return;
+          void bulk.execute(
+            star && messageDetail?.flags.includes("\\Flagged")
+              ? "unstar"
+              : batchAction,
+            {
+              refs: [
+                {
+                  folder_enc: opened.folder,
+                  uid: opened.uid,
+                  uid_validity: opened.validity,
+                },
+              ],
+              label: getFolderDisplayName(opened.folder, folders, t),
+            },
+          );
+          return;
+        }
+        if (
+          selectionRef.current?.runRow(
+            cursorUid,
+            source,
+            batchAction,
+            action === "toggle-star",
+          )
+        )
+          return;
+      }
       if (action === "cursor-next") moveCursor(1);
       else if (action === "cursor-prev") moveCursor(-1);
       else if (action === "open") {
@@ -2356,6 +2464,8 @@ export function WebmailNextWorkbench({
     [
       cursorUid,
       cursorFolderEnc,
+      opened,
+      messageListData?.conversation_mode,
       messageDetail,
       inboxEnc,
       isHelpOpen,
@@ -2390,14 +2500,14 @@ export function WebmailNextWorkbench({
     if (
       stackOrigin?.fromStack === true &&
       stackOrigin.uid === selectedUid &&
-      (stackOrigin.folder_enc ?? activeFolder) === readingFolder
+      sameMailbox(stackOrigin.folder_enc ?? activeFolder, readingFolder)
     )
       return false;
     const row =
       messages.find(
         (m) =>
           m.uid === selectedUid &&
-          (m.folder_enc ?? activeFolder) === readingFolder,
+          sameMailbox(m.folder_enc ?? activeFolder, readingFolder),
       ) ?? messages.find((m) => m.uid === selectedUid);
     return row != null && row.folder_enc == null;
   }, [
@@ -2423,34 +2533,38 @@ export function WebmailNextWorkbench({
       messages.find(
         (m) =>
           m.uid === selectedUid &&
-          (m.folder_enc ?? activeFolder) === readingFolder,
+          sameMailbox(m.folder_enc ?? activeFolder, readingFolder),
       ) ??
-      (readingFolder === activeFolder
+      (sameMailbox(readingFolder, activeFolder)
         ? messages.find((m) => m.uid === selectedUid && m.folder_enc == null)
         : undefined);
-    if (!selected?.thread_id) return selected ? [selected] : [];
+    if (messageListData?.conversation_mode || !selected?.thread_id)
+      return selected ? [selected] : [];
     // §8 fallback stack is a SINGLE-BOX safety net only: a selected row
     // from another box (or mixed compat data) never spawns a stack from
     // the loaded list — the reading pane stays single-message instead of
     // reusing an untrusted thread context (QA compat probe).
     const selectedBox = selected.folder_enc ?? activeFolder;
-    if (selectedBox !== activeFolder) {
+    if (!sameMailbox(selectedBox, activeFolder)) {
       return [selected];
     }
     const siblings = messages.filter(
       (m) =>
         m.thread_id === selected.thread_id &&
-        (m.folder_enc ?? activeFolder) === selectedBox,
+        sameMailbox(m.folder_enc ?? activeFolder, selectedBox),
     );
     return siblings.sort(
       (a, b) =>
         new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
     );
-  }, [messages, derivedUnknown, selectedUid, readingFolder, activeFolder]);
-  const threadMemberUids = useMemo(
-    () => threadMembers.map((m) => m.uid),
-    [threadMembers],
-  );
+  }, [
+    messages,
+    derivedUnknown,
+    selectedUid,
+    readingFolder,
+    activeFolder,
+    messageListData?.conversation_mode,
+  ]);
 
   // C1: cross-folder thread members (THREAD-MEMBERS-API-CONTRACT v1).
   // Anchored on the selected row's root; on error the stack falls back to
@@ -2466,7 +2580,7 @@ export function WebmailNextWorkbench({
     const exact = messages.find(
       (m) =>
         m.uid === selectedUid &&
-        (m.folder_enc ?? activeFolder) === readingFolder,
+        sameMailbox(m.folder_enc ?? activeFolder, readingFolder),
     );
     if (exact) return { row: exact, anchoredByOrigin: false };
     // The stack origin wins over a same-uid row of ANOTHER box: opening
@@ -2474,7 +2588,7 @@ export function WebmailNextWorkbench({
     if (
       stackOrigin !== null &&
       stackOrigin.uid === selectedUid &&
-      (stackOrigin.folder_enc ?? activeFolder) === readingFolder
+      sameMailbox(stackOrigin.folder_enc ?? activeFolder, readingFolder)
     ) {
       return {
         row: {
@@ -2488,67 +2602,100 @@ export function WebmailNextWorkbench({
     // (single-box compat). A row that carries folder_enc is a different
     // box's copy when it did not match exactly — substituting it would send
     // the members query to the wrong box (UIUX precise sequence).
-    const legacy =
-      readingFolder === activeFolder
-        ? (messages.find(
-            (m) => m.uid === selectedUid && m.folder_enc == null,
-          ) ?? null)
-        : null;
+    const legacy = sameMailbox(readingFolder, activeFolder)
+      ? (messages.find((m) => m.uid === selectedUid && m.folder_enc == null) ??
+        null)
+      : null;
     return legacy ? { row: legacy, anchoredByOrigin: false } : null;
   }, [messages, stackOrigin, selectedUid, readingFolder, activeFolder]);
   const selectedRow = selectedRowInfo?.row ?? null;
   const selectedRowAnchoredByOrigin =
     selectedRowInfo?.anchoredByOrigin ?? false;
+  const conversation =
+    selectedUid !== null &&
+    messageListData?.conversation_mode === "indexed" &&
+    opened?.conversationAnchor?.validity === listValidity
+      ? opened?.conversationAnchor
+      : undefined;
   const threadApi = useThreadMembers({
+    conversationId: conversation?.id,
+    uidValidity: conversation?.validity,
     originFolderEnc:
-      selectedRow?.folder_enc ?? (selectedRow ? activeFolder : null),
+      conversation?.folder ??
+      selectedRow?.folder_enc ??
+      (selectedRow ? activeFolder : null),
     // Any known member anchors the thread query; list rows expose the
     // in-folder root as thread_id, stack-only members anchor on their uid.
-    originUid: selectedRow?.thread_id ?? selectedRow?.uid ?? null,
-    anchorUid: selectedRow?.uid ?? null,
-    /* DEF-4 (产品决策 2): entry gates on thread_id presence for
-       LIST rows (unverified rows omit it and must never fetch members).
-       A stack-only member (not present in the loaded list) anchors the
-       query via its own folder+uid — any known member is a valid origin
-       (contract §1) — so the stack keeps working after the list row is
-       gone (QA/UIUX review). */
-    /* Gate on the CURRENT reading copy's thread_id only: after a refresh
-     * that returns the row without thread_id (unverified) or removes it,
-     * members must NOT re-fire via a historical origin (QA/PM ruling —
-     * safe end is acceptable). stackOrigin now feeds only cursor/anchor
-     * bookkeeping, not the gate. */
-    /* Gate: enabled for the CURRENT copy with thread_id (verified list
-     * rows), and for members opened FROM THE STACK (their own folder+uid
-     * is a verifiable origin, contract §1). Historical origins must not
-     * re-fire members: a refresh that returns the row without thread_id
-     * (unverified) or removes it safely ENDS the query (QA/PM ruling —
-     * safe end acceptable, no historical-origin re-fire). */
-    /* Gate: current copy with thread_id (verified list rows), or a
-     * STACK-ORIGIN open whose folder matches what is being read (the
-     * member itself is a verifiable origin, contract §1). A refresh that
-     * returns the row without thread_id (unverified) or removes it safely
-     * ENDS the query — no historical list-origin re-fire (QA/PM ruling). */
+    originUid:
+      conversation?.uid ?? selectedRow?.thread_id ?? selectedRow?.uid ?? null,
+    anchorUid: conversation?.uid ?? selectedRow?.uid ?? null,
     enabled: Boolean(
-      !derivedUnknown &&
-      selectedRow &&
-      (selectedRow.thread_id != null ||
-        (selectedRowAnchoredByOrigin &&
-          stackOrigin?.fromStack === true &&
-          stackOrigin.uid === selectedUid &&
-          (stackOrigin.folder_enc ?? activeFolder) === readingFolder)),
+      conversation ||
+      (!messageListData?.conversation_mode &&
+        !opened?.conversationAnchor &&
+        !derivedUnknown &&
+        selectedRow &&
+        (selectedRow.thread_id != null ||
+          (selectedRowAnchoredByOrigin && stackOrigin?.fromStack))),
     ),
   });
-  const useApiMembers = !threadApi.isError && threadApi.members.length > 0;
+  const useApiMembers = threadApi.members.length > 0;
   const stackMembers: MessageSummary[] = useApiMembers
     ? threadApi.members
     : threadMembers;
-  // Thread-level bulk actions must stay within the origin folder scope —
-  // cross-box members (Sent) are flagged through their own folders later.
-  const actionableThreadUids = useApiMembers
-    ? stackMembers
-        .filter((m) => (m.folder ?? activeFolder) === activeFolder)
-        .map((m) => m.uid)
-    : threadMemberUids;
+  const runThreadAction = (action: "read" | "archive" | "trash") => {
+    const label = activeQuery
+      ? t("webmail_next.search_scope", {
+          folder: folderDisplayName,
+          query: activeQuery,
+        })
+      : folderDisplayName;
+    if (conversation) {
+      if (!conversation.revision) {
+        setMoveNotice(t("webmail_next.conversation_scope_changed"));
+        return;
+      }
+      void bulk.execute(action, {
+        label,
+        conversationScope: {
+          folder: activeFolder,
+          uid_validity: conversation.validity,
+          conversation_revision: conversation.revision,
+          q: activeQuery || undefined,
+          conversation_ids: [threadApi.conversationId ?? conversation.id],
+        },
+      });
+      return;
+    }
+    // Older servers can only safely apply a legacy thread action once its full scope is known.
+    if (
+      threadApi.isError ||
+      !useApiMembers ||
+      threadApi.bounded ||
+      threadApi.hasMoreOlder ||
+      threadApi.hasMoreNewer ||
+      isCrossFolder ||
+      activeQuery
+    ) {
+      setMoveNotice(t("webmail_next.conversation_scope_changed"));
+      return;
+    }
+    const members = stackMembers.filter((m) =>
+      sameMailbox(m.folder_enc ?? m.folder, activeFolder),
+    );
+    if (!members.length || members.some((m) => !m.uid_validity)) {
+      reportMutationError();
+      return;
+    }
+    void bulk.execute(action, {
+      label,
+      refs: members.map((m) => ({
+        uid: m.uid,
+        folder_enc: m.folder_enc ?? activeFolder,
+        uid_validity: m.uid_validity!,
+      })),
+    });
+  };
   const threadSummaryState: ThreadSummaryState = threadApi.isError
     ? "error"
     : threadApi.isLoadingEarlier
@@ -2563,7 +2710,8 @@ export function WebmailNextWorkbench({
   // Composite identity of the expanded member (null → uid fallback).
   const expandedStackMember = stackMembers.find(
     (m) =>
-      m.uid === selectedUid && (m.folder_enc ?? activeFolder) === readingFolder,
+      m.uid === selectedUid &&
+      sameMailbox(m.folder_enc ?? activeFolder, readingFolder),
   );
   const threadExpandedKey =
     expandedStackMember?.folder_enc != null
@@ -2947,6 +3095,7 @@ export function WebmailNextWorkbench({
                       sortKey,
                       sortOrder,
                       listValidity,
+                      messageListData?.conversation_mode,
                     ])}
                     uidValidity={listValidity}
                     bulkBusy={bulk.busy}
@@ -3004,6 +3153,16 @@ export function WebmailNextWorkbench({
                     }
                     partialSearch={searchCapped}
                     totalCount={messageTotal}
+                    conversationRevision={
+                      messageListData?.conversation_revision
+                    }
+                    totalMessages={messageListData?.total_messages}
+                    conversationMode={messageListData?.conversation_mode}
+                    query={activeQuery || undefined}
+                    hasMore={hasNextPage}
+                    nextPageFailed={isFetchNextPageError}
+                    catchupFailed={conversationCatchupDelay(listError) != null}
+                    cursorReset={messageListData?.cursor_reset}
                     isLoadingMore={isFetchingNextPage}
                     isInitialLoading={isListLoading}
                     loadError={listError instanceof Error ? listError : null}
@@ -3132,6 +3291,9 @@ export function WebmailNextWorkbench({
                   threadUnreadCount={threadUnreadCount}
                   threadExpandedKey={threadExpandedKey}
                   threadSentFolderName={sentFolderName}
+                  threadFolderLabel={(f) => getFolderDisplayName(f, folders, t)}
+                  threadServerOrdered={useApiMembers}
+                  threadBounded={threadApi.bounded && Boolean(conversation)}
                   threadEarlierCount={
                     useApiMembers ? threadApi.earlierCount : 0
                   }
@@ -3225,34 +3387,9 @@ export function WebmailNextWorkbench({
                     setSettingsTab("ai");
                     setIsSettingsOpen(true);
                   }}
-                  onMarkThreadRead={() => {
-                    if (actionableThreadUids.length === 0) return;
-                    void (async () => {
-                      await flagMessages(activeFolder, {
-                        uids: actionableThreadUids,
-                        add: ["\\Seen"],
-                        remove: [],
-                      });
-                      refetchMessages();
-                      refetchDetail();
-                    })();
-                  }}
-                  onArchiveThread={() =>
-                    void handleMoveSpecial(
-                      "\\Archive",
-                      "Archive",
-                      "webmail_next.folder_archive",
-                      actionableThreadUids,
-                    )
-                  }
-                  onDeleteThread={() =>
-                    void handleMoveSpecial(
-                      "\\Trash",
-                      "Trash",
-                      "webmail_next.folder_trash",
-                      actionableThreadUids,
-                    )
-                  }
+                  onMarkThreadRead={() => runThreadAction("read")}
+                  onArchiveThread={() => runThreadAction("archive")}
+                  onDeleteThread={() => runThreadAction("trash")}
                 />
               </WebmailErrorBoundary>
             </div>

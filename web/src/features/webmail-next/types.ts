@@ -30,6 +30,8 @@ export interface WebmailItem {
   flags?: string[];
   hasAttachments: boolean;
   size: number;
+  conversationId?: string;
+  unreadCount?: number;
   threadId?: number;
   threadCount?: number;
   childUids?: number[];
