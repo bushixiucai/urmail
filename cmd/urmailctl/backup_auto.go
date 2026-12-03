@@ -99,33 +99,52 @@ func offsiteDestinationFromSettings(ctx context.Context, cfg *config.Config, rec
 	return recipient, uri, creds, false, nil
 }
 
-type rootBackupRunner struct{}
+type rootBackupRunner struct {
+	onlineCompose bool
+}
 
-func (rootBackupRunner) RunBackup(ctx context.Context, stamp string) ([]backupauto.LocalArtifact, string, bool, error) {
-	if err := runBackup(ctx, []string{"--include-mail", "--maintenance", "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
+func (r rootBackupRunner) RunBackup(ctx context.Context, stamp string) ([]backupauto.LocalArtifact, string, bool, error) {
+	modeFlag := "--maintenance"
+	if r.onlineCompose {
+		modeFlag = "--online-compose"
+	}
+	if err := runBackup(ctx, []string{"--include-mail", modeFlag, "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
 		return nil, "", false, err
 	}
 	return backupauto.ReadSpoolArtifacts(automaticBackupSpool, stamp)
 }
 
-func (rootBackupRunner) RunBackupManifest(ctx context.Context, stamp string) (*backupauto.Manifest, []backupauto.LocalArtifact, error) {
-	if err := runBackup(ctx, []string{"--include-mail", "--maintenance", "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
+func (r rootBackupRunner) RunBackupManifest(ctx context.Context, stamp string) (*backupauto.Manifest, []backupauto.LocalArtifact, error) {
+	modeFlag := "--maintenance"
+	if r.onlineCompose {
+		modeFlag = "--online-compose"
+	}
+	if err := runBackup(ctx, []string{"--include-mail", modeFlag, "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
 		return nil, nil, err
 	}
 	return backupauto.ReadSpool(automaticBackupSpool, stamp)
 }
 func runBackupAuto(ctx context.Context, args []string) error {
-	if backupAutoEffectiveUID() != 0 || len(args) != 0 {
-		return errors.New("backup-auto requires root and no arguments")
+	force := false
+	for _, arg := range args {
+		if arg == "--force" {
+			force = true
+			continue
+		}
+		return errors.New("backup-auto requires root and only accepts --force")
+	}
+	if backupAutoEffectiveUID() != 0 {
+		return errors.New("backup-auto requires root and only accepts --force")
 	}
 	cfg, err := backupAutoLoadConfig()
 	if err != nil {
 		return err
 	}
-	if composeBackupRuntime(cfg) {
+	if composeBackupRuntime(cfg) && cfg.IsSQLite() {
 		fmt.Println("automatic backup delegated to the host Compose backup coordinator")
 		return nil
 	}
+	onlineCompose := composeBackupRuntime(cfg) && !cfg.IsSQLite()
 	if held, heldErr := backupWritersHeldChecked(); heldErr != nil {
 		return heldErr
 	} else if held {
@@ -246,7 +265,14 @@ func runBackupAuto(ctx context.Context, args []string) error {
 	if _, err = (&backupauto.StateRecorder{Pool: pool}).StaleRunning(ctx, 0, time.Now()); err != nil {
 		return err
 	}
-	worker := backupauto.Worker{Pool: pool, Runner: rootBackupRunner{}, Interval: envDuration("URMAIL_BACKUP_INTERVAL_HOURS", backupauto.DefaultInterval), Retention: envRetention()}
+	worker := backupauto.Worker{
+		Pool:                pool,
+		Runner:              rootBackupRunner{onlineCompose: onlineCompose},
+		AllowOnlineSnapshot: onlineCompose,
+		Force:               force,
+		Interval:            envDuration("URMAIL_BACKUP_INTERVAL_HOURS", backupauto.DefaultInterval),
+		Retention:           envRetention(),
+	}
 	if uri == "" {
 		worker.LocalOnly = true
 	} else {

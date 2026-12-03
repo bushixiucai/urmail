@@ -36,13 +36,14 @@ type BackupSchedulerHealth struct {
 // BackupScheduler runs periodic and manually triggered complete backups
 // driven by configured backup schedules without relying on systemd timers.
 type BackupScheduler struct {
-	StateRoot    string
-	Pool         *db.Pool
-	Interval     time.Duration
-	Clock        func() time.Time
-	RunBackup    func(context.Context) error
-	ReadInterval func(context.Context) (time.Duration, error)
-	Logger       *slog.Logger
+	StateRoot            string
+	Pool                 *db.Pool
+	Interval             time.Duration
+	Clock                func() time.Time
+	RunBackup            func(context.Context) error
+	RunBackupWithTrigger func(context.Context, string) error
+	ReadInterval         func(context.Context) (time.Duration, error)
+	Logger               *slog.Logger
 
 	triggerCh chan struct{}
 	mu        sync.Mutex
@@ -142,12 +143,16 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 // RunOnce executes one backup pass, updates the scheduler health file, and
 // returns any execution error.
 func (s *BackupScheduler) RunOnce(ctx context.Context, trigger string) error {
-	runFn := s.RunBackup
-	if runFn == nil {
-		runFn = defaultRunBackupAuto
-	}
 	interval := s.interval(ctx)
-	runErr := runFn(ctx)
+	var runErr error
+	switch {
+	case s.RunBackupWithTrigger != nil:
+		runErr = s.RunBackupWithTrigger(ctx, trigger)
+	case s.RunBackup != nil:
+		runErr = s.RunBackup(ctx)
+	default:
+		runErr = defaultRunBackupAutoForTrigger(ctx, trigger)
+	}
 
 	s.mu.Lock()
 	s.health.Status = "running"
@@ -187,15 +192,27 @@ func (s *BackupScheduler) writeHealthLocked() error {
 	return err
 }
 
+func backupAutoArgsForTrigger(trigger string) []string {
+	if trigger == "manual" {
+		return []string{"backup-auto", "--force"}
+	}
+	return []string{"backup-auto"}
+}
+
 func defaultRunBackupAuto(ctx context.Context) error {
+	return defaultRunBackupAutoForTrigger(ctx, "timer")
+}
+
+func defaultRunBackupAutoForTrigger(ctx context.Context, trigger string) error {
 	bin := "/usr/bin/urmailctl"
 	if info, err := os.Stat("/usr/local/bin/urmailctl"); err == nil && info.Mode().IsRegular() {
 		bin = "/usr/local/bin/urmailctl"
 	}
-	cmd := exec.CommandContext(ctx, bin, "backup-auto") // #nosec G204 -- fixed binary path and subcommand; no caller input.
+	args := backupAutoArgsForTrigger(trigger)
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- fixed binary path and allowlisted subcommand/flag; no caller input.
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("urmailctl backup-auto: %w: %s", err, string(out))
+		return fmt.Errorf("urmailctl %v: %w: %s", args, err, string(out))
 	}
 	return nil
 }
