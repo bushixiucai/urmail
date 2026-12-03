@@ -1272,6 +1272,17 @@ JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND
 WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.id=$3 AND r.claim_token=$4 AND r.status='accepted' AND r.lease_until>now()
 AND NOT urmail_restore_quarantine_active() AND m.status='active' AND t.status='active' AND d.status='active' AND md5(m.password_hash)=r.smtp_password_version
 `,
+	"PlatformBackupChainMetrics": `-- name: PlatformBackupChainMetrics :one
+SELECT
+ coalesce(max(id),0)::bigint AS last_id,
+ count(*)::bigint AS total_runs,
+ (CASE WHEN count(*)=0 THEN 0 ELSE (max(id)-min(id)+1-count(*)) END)::bigint AS id_gap,
+ coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
+ coalesce((SELECT bytes FROM backup_runs WHERE state='success' ORDER BY finished_at DESC,id DESC LIMIT 1),0)::bigint AS latest_bytes,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success')::timestamptz AS last_success_at,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success' AND offsite_state='uploaded')::timestamptz AS offsite_last_success_at
+FROM backup_runs
+`,
 	"PlatformBackupFreshness": `-- name: PlatformBackupFreshness :one
 SELECT
  coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
@@ -1795,6 +1806,13 @@ UPDATE mailbox_jobs j SET status='failed',last_error='EVENT_CHANGED',updated_at=
 WHERE j.kind='calendar_reminder' AND j.status='pending' AND NOT EXISTS(
  SELECT 1 FROM mailbox_events e WHERE e.tenant_id=j.tenant_id AND e.mailbox_id=j.mailbox_id AND e.id=(j.payload->>'event_id')::bigint
  AND e.version=(j.payload->>'version')::bigint AND e.deleted_at IS NULL AND e.status<>'cancelled' AND e.reminders<>'[]'::jsonb)
+`,
+	"PlatformDomainMailboxBytes": `-- name: PlatformDomainMailboxBytes :many
+SELECT d.fqdn::text AS domain, count(m.id)::bigint AS mailbox_count, coalesce(sum(m.bytes_used),0)::bigint AS bytes_used
+FROM domains d
+LEFT JOIN mailboxes m ON m.domain_id=d.id AND m.status<>'deleted'
+GROUP BY d.fqdn
+ORDER BY d.fqdn
 `,
 	"PlatformDraftDeleteLocked": `-- name: PlatformDraftDeleteLocked :one
 SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND (r.status IN('prepared','submitting','uncertain') OR (r.status='accepted' AND r.sent_copy_state<>'complete'))) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND (s.status IN('pending','preparing','submitting','uncertain','held') OR (s.status='sent' AND s.sent_copy_state<>'complete'))) AS locked

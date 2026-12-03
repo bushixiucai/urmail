@@ -66,6 +66,24 @@ func TestOperationalConditionsTriggerAndRecoverWithoutPIILabels(t *testing.T) {
 	if !absent["telemetry_host_unavailable"] || !absent["telemetry_queue_unavailable"] || !absent["telemetry_collector_stale"] || !absent["telemetry_config_unready"] {
 		t.Fatal("missing data became healthy")
 	}
+
+	composeObs := healthyObservation()
+	composeObs.Host.ComposeMode = true
+	composeObs.Host.Daemons = map[string]bool{"postfix": true, "dovecot": true, "caddy": true}
+	composeConds, _ := Conditions(composeObs, thresholds)
+	for _, legacy := range []string{"telemetry_daemon_nginx_down", "telemetry_daemon_opendkim_down", "telemetry_daemon_nsd_down"} {
+		if composeConds[legacy] {
+			t.Fatalf("compose mode must resolve legacy daemon condition %s", legacy)
+		}
+	}
+	if composeConds["telemetry_daemon_postfix_down"] || composeConds["telemetry_daemon_dovecot_down"] {
+		t.Fatalf("compose mode fired postfix/dovecot down unexpectedly: %+v", composeConds)
+	}
+	composeObs.Host.Daemons["dovecot"] = false
+	composeDownConds, _ := Conditions(composeObs, thresholds)
+	if !composeDownConds["telemetry_daemon_dovecot_down"] {
+		t.Fatal("compose mode must fire telemetry_daemon_dovecot_down when dovecot is false")
+	}
 }
 
 type fixedObserver struct{ Observation Observation }

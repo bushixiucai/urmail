@@ -1,0 +1,744 @@
+{
+  "uid": "urmail-system-disk",
+  "title": "urmail · 系统资源与磁盘",
+  "tags": [
+    "urmail"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "editable": false,
+  "links": [
+    {
+      "title": "urmail 仪表盘",
+      "type": "dashboards",
+      "tags": [
+        "urmail"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "Alertmanager 告警列表",
+      "type": "link",
+      "url": "/dashboard/alerting/list",
+      "icon": "bolt",
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 400,
+      "type": "row",
+      "title": "容量与资源水位",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 401,
+      "type": "stat",
+      "title": "根分区使用率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "1 - (node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.75
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 402,
+      "type": "stat",
+      "title": "根分区剩余空间",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 403,
+      "type": "stat",
+      "title": "主机内存使用率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"memory_used_fraction\"}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.75
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 404,
+      "type": "stat",
+      "title": "邮件目录 Inode 使用率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"mail_inode_used_fraction\"}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.75
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "noValue": "暂无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 410,
+      "type": "row",
+      "title": "CPU、内存与磁盘空间趋势",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 411,
+      "type": "timeseries",
+      "title": "CPU 与内存使用率趋势",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"cpu_used_fraction\"}",
+          "refId": "A",
+          "legendFormat": "CPU 使用率"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"memory_used_fraction\"}",
+          "refId": "B",
+          "legendFormat": "内存使用率"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 412,
+      "type": "timeseries",
+      "title": "根分区已用与可用空间",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "node_filesystem_size_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} - node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "refId": "A",
+          "legendFormat": "已用空间"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "refId": "B",
+          "legendFormat": "可用空间"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 420,
+      "type": "row",
+      "title": "每域邮箱存储占用（隐私合规：仅域级聚合）",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 421,
+      "type": "timeseries",
+      "title": "各域名邮箱已用空间",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_mailbox_bytes",
+          "refId": "A",
+          "legendFormat": "{{domain}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 422,
+      "type": "table",
+      "title": "域名邮箱数量与存储明细",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_domain_mailboxes",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_mailbox_bytes",
+          "refId": "B",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "已用空间"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "domain": "域名",
+              "Value #A": "邮箱数量",
+              "Value #B": "已用空间"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 430,
+      "type": "row",
+      "title": "PostgreSQL 连接池与后台积压",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 431,
+      "type": "timeseries",
+      "title": "PostgreSQL 平台连接池状态",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"db_platform_connections\"}",
+          "refId": "A",
+          "legendFormat": "总连接数"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"db_platform_acquired_connections\"}",
+          "refId": "B",
+          "legendFormat": "使用中"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_observation_value{measurement=\"db_platform_idle_connections\"}",
+          "refId": "C",
+          "legendFormat": "空闲连接"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 432,
+      "type": "timeseries",
+      "title": "归档、通知与持久化任务积压",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "urmail-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "urmail_archive_spool_pending",
+          "refId": "A",
+          "legendFormat": "归档待处理"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "sum(urmail_notification_outbox_items)",
+          "refId": "B",
+          "legendFormat": "通知出箱积压"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "urmail-prometheus"
+          },
+          "expr": "sum(urmail_durable_work_items)",
+          "refId": "C",
+          "legendFormat": "持久化队列积压"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

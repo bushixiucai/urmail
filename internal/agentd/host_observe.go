@@ -22,6 +22,7 @@ const OpHostObserve = "host.observe"
 // HostObservation contains counters, filesystem capacity and fixed daemon names.
 type HostObservation struct {
 	ObservedAt             time.Time                        `json:"observed_at"`
+	ComposeMode            bool                             `json:"compose_mode,omitempty"`
 	CPUTotal               uint64                           `json:"cpu_total"`
 	CPUIdle                uint64                           `json:"cpu_idle"`
 	MemoryTotal            uint64                           `json:"memory_total"`
@@ -72,11 +73,18 @@ func (m *ApplyManager) ObserveHost(raw json.RawMessage) (string, string, error) 
 		blockSize := uint64(stat.Bsize)
 		observation.Filesystems[path] = FilesystemObservation{Total: stat.Blocks * blockSize, Available: stat.Bavail * blockSize, Inodes: stat.Files, AvailableInodes: stat.Ffree}
 	}
-	for _, unit := range []string{"postfix", "dovecot", "nginx", "opendkim", "nsd"} {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		observation.Daemons[unit] = exec.CommandContext(ctx, "/usr/bin/systemctl", "is-active", "--quiet", unit+".service").Run() == nil
-		cancel()
-	} // #nosec G204 G702 -- executable and service allowlist are fixed; no shell.
+	if m != nil && m.isComposeRendered() {
+		observation.ComposeMode = true
+		observation.Daemons["postfix"] = pathExistsAny("/var/spool/postfix/pid/master.pid", "/var/spool/postfix/public/pickup")
+		observation.Daemons["dovecot"] = pathExistsAny("/run/dovecot/master.pid", "/run/dovecot/stats-reader")
+		observation.Daemons["caddy"] = pathExistsAny("/run/urmail-caddy/admin.sock")
+	} else {
+		for _, unit := range []string{"postfix", "dovecot", "nginx", "opendkim", "nsd"} {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			observation.Daemons[unit] = exec.CommandContext(ctx, "/usr/bin/systemctl", "is-active", "--quiet", unit+".service").Run() == nil
+			cancel()
+		} // #nosec G204 G702 -- executable and service allowlist are fixed; no shell.
+	}
 	certificate, readErr := os.ReadFile(certificateCertPath(m.certificatePaths(m.hostname()))) // #nosec G304 -- fixed root-owned certificate path from validated hostname.
 	observation.CertificateUnavailable = true
 	if readErr == nil {
@@ -132,4 +140,13 @@ func parseHostCounters(cpu, memory string) (HostObservation, error) {
 		return result, errors.New("invalid host memory counters")
 	}
 	return result, nil
+}
+
+func pathExistsAny(paths ...string) bool {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }

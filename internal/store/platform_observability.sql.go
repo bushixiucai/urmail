@@ -41,6 +41,77 @@ func (q *Queries) PlatformBackupFreshness(ctx context.Context) (PlatformBackupFr
 	return i, err
 }
 
+const platformBackupChainMetrics = `-- name: PlatformBackupChainMetrics :one
+SELECT
+ coalesce(max(id),0)::bigint AS last_id,
+ count(*)::bigint AS total_runs,
+ (CASE WHEN count(*)=0 THEN 0 ELSE (max(id)-min(id)+1-count(*)) END)::bigint AS id_gap,
+ coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
+ coalesce((SELECT bytes FROM backup_runs WHERE state='success' ORDER BY finished_at DESC,id DESC LIMIT 1),0)::bigint AS latest_bytes,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success')::timestamptz AS last_success_at,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success' AND offsite_state='uploaded')::timestamptz AS offsite_last_success_at
+FROM backup_runs
+`
+
+type PlatformBackupChainMetricsRow struct {
+	LastID               int64  `json:"last_id"`
+	TotalRuns            int64  `json:"total_runs"`
+	IDGap                int64  `json:"id_gap"`
+	LatestState          string `json:"latest_state"`
+	LatestBytes          int64  `json:"latest_bytes"`
+	LastSuccessAt        int64  `json:"last_success_at"`
+	OffsiteLastSuccessAt int64  `json:"offsite_last_success_at"`
+}
+
+func (q *Queries) PlatformBackupChainMetrics(ctx context.Context) (PlatformBackupChainMetricsRow, error) {
+	row := q.db.QueryRow(ctx, platformBackupChainMetrics)
+	var i PlatformBackupChainMetricsRow
+	err := row.Scan(
+		&i.LastID,
+		&i.TotalRuns,
+		&i.IDGap,
+		&i.LatestState,
+		&i.LatestBytes,
+		&i.LastSuccessAt,
+		&i.OffsiteLastSuccessAt,
+	)
+	return i, err
+}
+
+const platformDomainMailboxBytes = `-- name: PlatformDomainMailboxBytes :many
+SELECT d.fqdn::text AS domain, count(m.id)::bigint AS mailbox_count, coalesce(sum(m.bytes_used),0)::bigint AS bytes_used
+FROM domains d
+LEFT JOIN mailboxes m ON m.domain_id=d.id AND m.status<>'deleted'
+GROUP BY d.fqdn
+ORDER BY d.fqdn
+`
+
+type PlatformDomainMailboxBytesRow struct {
+	Domain       string `json:"domain"`
+	MailboxCount int64  `json:"mailbox_count"`
+	BytesUsed    int64  `json:"bytes_used"`
+}
+
+func (q *Queries) PlatformDomainMailboxBytes(ctx context.Context) ([]PlatformDomainMailboxBytesRow, error) {
+	rows, err := q.db.Query(ctx, platformDomainMailboxBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformDomainMailboxBytesRow{}
+	for rows.Next() {
+		var i PlatformDomainMailboxBytesRow
+		if err := rows.Scan(&i.Domain, &i.MailboxCount, &i.BytesUsed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformEnqueueObservabilityAlerts = `-- name: PlatformEnqueueObservabilityAlerts :exec
 INSERT INTO notification_outbox(kind,message_key,params,dedupe_key,channel,state)
 SELECT 'alert_'||CASE WHEN state='firing' THEN 'firing' ELSE 'resolved' END,CASE WHEN state='firing' THEN 'notification.operational_firing' ELSE 'notification.operational_resolved' END,
