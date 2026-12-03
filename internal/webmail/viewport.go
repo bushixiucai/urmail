@@ -382,7 +382,9 @@ func rewriteFixedWidths(n *html.Node, isTop bool) {
 			rewriteRowCellWidths(n)
 		case atom.Colgroup:
 			rewriteColumnGroupWidths(n)
-		case atom.Table, atom.Div, atom.Img:
+		case atom.Img:
+			rewriteImageSize(n)
+		case atom.Table, atom.Div:
 			// Tables are the layout skeleton and stay fluid at any depth;
 			// divs only when they are top-level containers.
 			rewriteFluidWidths(n, isTop || n.DataAtom == atom.Table)
@@ -409,20 +411,7 @@ func rewriteFluidWidths(n *html.Node, forceFluid bool) {
 			n.Attr[i].Val = rewriteWidthStyle(n.Attr[i].Val)
 		}
 	}
-	if n.DataAtom == atom.Img {
-		for i := range n.Attr {
-			if !strings.EqualFold(n.Attr[i].Key, "width") {
-				continue
-			}
-			if m := widthAttrRE.FindStringSubmatch(n.Attr[i].Val); m != nil {
-				if px, _ := strconv.Atoi(m[1]); px >= fluidWidthThreshold {
-					// Keep the attribute for legacy clients but force fluid CSS.
-					n.Attr[i].Val = "100%"
-				}
-			}
-		}
-		return
-	}
+
 	for i := range n.Attr {
 		if !strings.EqualFold(n.Attr[i].Key, "width") {
 			continue
@@ -439,6 +428,52 @@ func rewriteFluidWidths(n *html.Node, forceFluid bool) {
 	// a single vertical column.
 	if forceFluid {
 		ensureFluidStyle(&n.Attr)
+	}
+}
+
+// rewriteImageSize keeps an authored pixel width as the image's natural
+// display limit, so width:100% cannot stretch a logo to its table cell.
+// The inline rules survive the second sanitizer in the browser.
+func rewriteImageSize(n *html.Node) {
+	var width string
+	for _, attr := range n.Attr {
+		if attr.Key == "width" {
+			if pixels, err := strconv.Atoi(attr.Val); err == nil && pixels > 0 {
+				width = strconv.Itoa(pixels) + "px"
+			}
+		}
+	}
+	styleIndex := -1
+	for i, attr := range n.Attr {
+		if attr.Key == "style" {
+			styleIndex = i
+			break
+		}
+	}
+	var declarations []string
+	if styleIndex >= 0 {
+		for _, declaration := range strings.Split(n.Attr[styleIndex].Val, ";") {
+			key, value, ok := strings.Cut(declaration, ":")
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "height", "min-height", "max-height", "min-width", "max-width":
+				continue
+			case "width":
+				if width != "" && strings.Contains(value, "%") {
+					declaration = "width:" + width
+					width = ""
+				}
+			}
+			declarations = append(declarations, strings.TrimSpace(declaration))
+		}
+	}
+	declarations = append(declarations, "max-width:100%", "height:auto")
+	if styleIndex >= 0 {
+		n.Attr[styleIndex].Val = strings.Join(declarations, ";")
+	} else {
+		n.Attr = append(n.Attr, html.Attribute{Key: "style", Val: strings.Join(declarations, ";")})
 	}
 }
 

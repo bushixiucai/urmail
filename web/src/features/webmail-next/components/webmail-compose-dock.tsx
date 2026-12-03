@@ -43,6 +43,7 @@ interface WebmailComposeDockProps {
   initialFrom?: string;
   initialTo?: string[];
   initialCc?: string[];
+  initialBcc?: string[];
   initialSubject?: string;
   initialHtml?: string;
   initialText?: string;
@@ -69,6 +70,7 @@ interface WebmailComposeDockProps {
     inReplyTo?: string;
   }) => void;
   onOpenAISettings?: () => void;
+  onDraftDiscarded?: () => void;
 }
 
 export function WebmailComposeDock({
@@ -77,6 +79,7 @@ export function WebmailComposeDock({
   initialFrom = "",
   initialTo = [],
   initialCc = [],
+  initialBcc = [],
   initialSubject = "",
   initialHtml = "",
   initialText = "",
@@ -90,16 +93,19 @@ export function WebmailComposeDock({
   serverManagedUndo = false,
   onMinimizeToTray,
   onOpenAISettings,
+  onDraftDiscarded,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [showCc, setShowCc] = useState(false);
-  const [showBcc, setShowBcc] = useState(false);
+  const [showCc, setShowCc] = useState(initialCc.length > 0);
+  const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isPlainText, setIsPlainText] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAICompanionOpen, setIsAICompanionOpen] = useState(false);
-  const [from, setFrom] = useState(initialFrom);
+  const [defaultFrom, setDefaultFrom] = useState(initialFrom);
+  const [readingAttachments, setReadingAttachments] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
   const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
   const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
@@ -135,7 +141,7 @@ export function WebmailComposeDock({
           "";
         const preferred =
           (setRes?.preferences?.default_from as string | undefined) || primary;
-        if (preferred) setFrom(preferred);
+        if (preferred) setDefaultFrom(preferred);
       }
     });
   }, [isOpen, initialFrom]);
@@ -145,14 +151,17 @@ export function WebmailComposeDock({
   const initialDraftProp =
     initialTo.length > 0 ||
     initialCc.length > 0 ||
+    initialBcc.length > 0 ||
     Boolean(initialSubject) ||
     Boolean(initialHtml) ||
     Boolean(initialText) ||
     initialAttachments.length > 0 ||
     initialUid != null
       ? {
+          from: initialFrom || undefined,
           to: initialTo,
           cc: initialCc,
+          bcc: initialBcc,
           subject: initialSubject,
           html: initialHtml,
           text: initialText,
@@ -167,12 +176,29 @@ export function WebmailComposeDock({
     draft,
     updateDraft,
     clearDraft,
+    discardDraft,
     isSaving,
     lastSavedAt,
     lastSaveFailed,
+    saveErrorCode,
     retrySave,
+    flushPending,
     restoredFromStash,
-  } = useDebouncedDraft(initialDraftProp);
+  } = useDebouncedDraft(initialDraftProp, defaultFrom);
+  const from = draft.from || defaultFrom;
+  const handleClose = useRef<() => void>(() => {});
+  handleClose.current = () => {
+    if (readingAttachments || discarding || saveErrorCode === "DRAFT_CHANGED")
+      return;
+    const save = flushPending();
+    if (!save) {
+      onClose();
+      return;
+    }
+    void save.then((saved) => {
+      if (saved) onClose();
+    });
+  };
   const sendAction = useRef<() => void>(() => {});
   const seenSend = useRef(0);
   const seenMinimize = useRef(0);
@@ -235,7 +261,7 @@ export function WebmailComposeDock({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") handleClose.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -256,45 +282,52 @@ export function WebmailComposeDock({
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0 || readingAttachments) return;
+    if (files.some((file) => file.size > MAX_SEND_ATTACHMENT_BYTES)) {
+      setAttachmentError(t("webmail_next.attachment_too_large"));
+      return;
+    }
+    const existing = draft.attachments ?? [];
+    const total =
+      existing.reduce(
+        (bytes, part) => bytes + (part.content_base64.length * 3) / 4,
+        0,
+      ) + files.reduce((bytes, file) => bytes + file.size, 0);
+    if (total > MAX_SEND_TOTAL_ATTACHMENT_BYTES) {
+      setAttachmentError(t("webmail_next.total_attachments_too_large"));
+      return;
+    }
+    e.target.value = "";
     setAttachmentError(null);
-    const newAttachments: OutgoingAttachment[] = [...(draft.attachments || [])];
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-
-      // Single file check <= 5MB
-      if (file.size > MAX_SEND_ATTACHMENT_BYTES) {
-        setAttachmentError(t("webmail_next.attachment_too_large"));
-        return;
-      }
-
-      // Read file as base64
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = (reader.result as string).split(",")[1];
-        newAttachments.push({
-          filename: file.name,
-          content_type: file.type || "application/octet-stream",
-          content_base64: base64,
-        });
-
-        // Total size check <= 10MB
-        const totalSize = newAttachments.reduce(
-          (sum, a) => sum + (a.content_base64.length * 3) / 4,
-          0,
-        );
-        if (totalSize > MAX_SEND_TOTAL_ATTACHMENT_BYTES) {
-          setAttachmentError(t("webmail_next.total_attachments_too_large"));
-          return;
-        }
-
-        updateDraft({ attachments: newAttachments });
-      };
-      reader.readAsDataURL(file);
+    setReadingAttachments(true);
+    try {
+      const parts = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<OutgoingAttachment>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () =>
+                resolve({
+                  filename: file.name,
+                  content_type: file.type || "application/octet-stream",
+                  content_base64: String(reader.result).split(",")[1] ?? "",
+                });
+              reader.onerror = reject;
+              reader.onabort = reject;
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
+      updateDraft({
+        attachments: [...existing, ...parts],
+        from: from || undefined,
+      });
+    } catch {
+      setAttachmentError(t("page.webmail.compose_attachment_read_failed"));
+    } finally {
+      setReadingAttachments(false);
     }
   };
 
@@ -305,7 +338,7 @@ export function WebmailComposeDock({
   };
 
   const handleSelectIdentity = (nextAddr: string) => {
-    setFrom(nextAddr);
+    updateDraft({ from: nextAddr });
     if (!settings) return;
     const prof = settings.identity_profiles?.[nextAddr];
     const sigHtml = prof?.signature_html || settings.signature_html || "";
@@ -361,6 +394,7 @@ export function WebmailComposeDock({
   };
 
   const handleSend = async () => {
+    if (readingAttachments || discarding) return;
     if (draft.to.length === 0) return;
 
     const requestKey = crypto.randomUUID();
@@ -534,6 +568,7 @@ export function WebmailComposeDock({
             <button
               type="button"
               onClick={() => {
+                if (readingAttachments || discarding) return;
                 if (onMinimizeToTray && !isMinimized) {
                   onMinimizeToTray({
                     from: from || undefined,
@@ -608,7 +643,7 @@ export function WebmailComposeDock({
             <button
               data-testid="compose-close-button"
               type="button"
-              onClick={onClose}
+              onClick={() => handleClose.current()}
               className="p-1 hover:bg-white/20 rounded text-white"
               aria-label={t("webmail_next.close")}
               title={t("webmail_next.close")}
@@ -893,6 +928,7 @@ export function WebmailComposeDock({
                       data-testid="compose-file-input"
                       type="file"
                       multiple
+                      disabled={readingAttachments || discarding}
                       onChange={handleFileUpload}
                       className="hidden"
                     />
@@ -916,7 +952,11 @@ export function WebmailComposeDock({
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-[var(--vellum-ink-secondary)]">
-                  {isSaving ? (
+                  {readingAttachments ? (
+                    <span role="status">
+                      {t("page.webmail.compose_reading_attachments")}
+                    </span>
+                  ) : isSaving ? (
                     <span data-testid="draft-status-indicator">
                       Saving draft...
                     </span>
@@ -926,7 +966,9 @@ export function WebmailComposeDock({
                       role="status"
                       className="flex items-center gap-2 text-[var(--vellum-danger-strong)]"
                     >
-                      {t("webmail_next.draft_save_failed")}
+                      {saveErrorCode
+                        ? t(`error.${saveErrorCode}`)
+                        : t("webmail_next.draft_save_failed")}
                       <button
                         type="button"
                         data-testid="draft-save-retry"
@@ -951,9 +993,17 @@ export function WebmailComposeDock({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      clearDraft();
-                      onClose();
+                    disabled={readingAttachments || discarding}
+                    onClick={async () => {
+                      setDiscarding(true);
+                      try {
+                        if (await discardDraft()) {
+                          onDraftDiscarded?.();
+                          onClose();
+                        }
+                      } finally {
+                        setDiscarding(false);
+                      }
                     }}
                     className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-border)] rounded transition-colors"
                     title="Discard Draft"

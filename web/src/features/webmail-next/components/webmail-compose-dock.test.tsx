@@ -6,7 +6,7 @@ import {
   act,
   waitFor,
 } from "@testing-library/react";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailComposeDock } from "./webmail-compose-dock";
 import { sendMessage, saveDraft } from "@/features/webmail/mailbox-api";
 
@@ -25,6 +25,13 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
       .mockResolvedValue({ saved: true, uid: 999, uid_validity: 1 }),
     sendMessage: vi.fn().mockResolvedValue({ sent: true }),
   };
+});
+
+beforeEach(() => {
+  window.sessionStorage.setItem(
+    "urmail.mailbox-address",
+    "reader@example.test",
+  );
 });
 
 afterEach(() => {
@@ -139,10 +146,8 @@ describe("WebmailComposeDock", () => {
     }
   });
 
-  // Draft resume: the compose dock mirrors the active draft (content only
-  // until v0.6.22) into sessionStorage, so closing the dock or reloading the
-  // page and reopening compose restores it without any initial* props. The
-  // original Message-ID must survive that round-trip for reply drafts.
+  // Reopening the mailbox's local draft preserves the original Message-ID
+  // when the draft was created as a reply.
   const persistDraftAndReopen = (props: {
     initialTo: string[];
     initialSubject: string;
@@ -367,7 +372,7 @@ describe("draft autosave failure visibility", () => {
 
   it("marks a restored draft without a server uid as local only, then auto-saves it once", async () => {
     localStorage.setItem(
-      "urmail.webmail.active_draft",
+      "urmail.webmail.active_draft:reader@example.test",
       JSON.stringify({
         to: ["partner@example.test"],
         subject: "Restored draft",

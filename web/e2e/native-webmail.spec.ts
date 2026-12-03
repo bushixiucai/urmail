@@ -294,26 +294,22 @@ test("browser reply-all uses granted identity and every Reply-To without self al
   context,
 }) => {
   const fixture = await composeBrowserFixture(context);
-  await page.goto("/webmail/inbox?v=legacy");
-  await page
-    .getByRole("button")
-    .filter({ hasText: "Reply browser source" })
-    .click();
+  await page.goto("/webmail/inbox");
+  await page.getByTestId("mail-row-1").click();
   await page
     .getByRole("button", { name: "Reply all", exact: true })
     .first()
     .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.locator("#compose-from")).toHaveValue(
+  const inline = page.getByTestId("webmail-inline-reply");
+  await expect(inline.getByTestId("inline-reply-from-select")).toHaveValue(
     "team@example.test",
   );
-  await expect(dialog.locator("#compose-to")).toHaveValue(
-    "reply-one@example.test, reply-two@example.test",
+  await inline.getByTestId("inline-reply-popout-dock").click();
+  const dock = page.getByTestId("webmail-compose-dock");
+  await expect(dock.getByTestId("compose-from-select")).toHaveValue(
+    "team@example.test",
   );
-  await expect(dialog.locator("#compose-cc")).toHaveValue(
-    "other@example.test, copy@example.test",
-  );
-  await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
+  await dock.getByTitle("Close", { exact: true }).click();
   await expect.poll(() => fixture.saves.at(-1)?.from).toBe("team@example.test");
   expect(fixture.saves.at(-1)?.to).toEqual([
     "reply-one@example.test",
@@ -344,82 +340,65 @@ test("browser inline expansion and pending attachment preserve one draft through
         pending.splice(0).forEach((finish) => finish()),
     });
   });
-  await page.goto("/webmail/inbox?v=legacy");
-  await page
-    .getByRole("button")
-    .filter({ hasText: "Reply browser source" })
-    .click();
-  await page.getByRole("button", { name: "Reply", exact: true }).last().click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.locator("#compose-from")).toBeEnabled();
-  await dialog.locator("#compose-from").selectOption("team@example.test");
-  await dialog.locator("#compose-to").fill("edited@example.test");
-  await dialog
-    .getByRole("button", { name: "HTML source", exact: true })
-    .click();
-  await dialog
-    .getByRole("textbox", { name: "HTML source", exact: true })
-    .fill("<p><strong>Visible inline browser edit</strong></p>");
-  await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page.goto("/webmail/inbox");
+  await page.getByTestId("mail-row-1").click();
+  await page.getByTestId("reading-reply-button").click();
+  await page.getByTestId("inline-reply-popout-dock").click();
+  const dock = page.getByTestId("webmail-compose-dock");
+  await dock
+    .getByTestId("compose-from-select")
+    .selectOption("team@example.test");
+  const to = dock.getByTestId("compose-to-input");
+  await to.fill("edited@example.test");
+  await to.press("Enter");
+  const editor = dock.getByTestId("tiptap-editor").locator("[contenteditable]");
+  await editor.fill("Visible inline browser edit");
   await expect
-    .poll(() => fixture.saves.at(-1)?.html)
+    .poll(() => fixture.saves.at(-1)?.text)
     .toContain("Visible inline browser edit");
   const beforeRead = fixture.saves.length;
-  await dialog.locator("#compose-attach").setInputFiles({
+  await dock.getByTestId("compose-file-input").setInputFiles({
     name: "retained.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("retained browser attachment"),
   });
   await expect(
-    dialog.getByRole("status").filter({
+    dock.getByRole("status").filter({
       hasText: fixture.t["page.webmail.compose_reading_attachments"],
     }),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog).toBeVisible();
+  await dock.getByTitle("Close", { exact: true }).click();
+  await expect(dock).toBeVisible();
   expect(fixture.saves.length).toBe(beforeRead);
   await page.evaluate(() =>
     (
       window as Window & { releaseFixtureAttachments?: () => void }
     ).releaseFixtureAttachments?.(),
   );
-  await expect(dialog.getByText("retained.txt", { exact: true })).toBeVisible();
-  await dialog.getByTitle("Maximize").click();
-  await expect(dialog.locator("#compose-from")).toHaveValue(
+  await expect(dock.getByText("retained.txt", { exact: true })).toBeVisible();
+  await dock.getByTitle("Maximize", { exact: true }).click();
+  await expect(dock.getByTestId("compose-from-select")).toHaveValue(
     "team@example.test",
   );
-  await expect(dialog.locator("#compose-to")).toHaveValue(
-    "edited@example.test",
-  );
   await expect(
-    dialog.getByRole("textbox", { name: "HTML source", exact: true }),
-  ).toHaveValue("<p><strong>Visible inline browser edit</strong></p>");
-  await expect(dialog.getByText("retained.txt", { exact: true })).toBeVisible();
-  await dialog.getByTitle("Close").click();
-  await expect(dialog).toBeHidden();
+    dock.getByTestId("recipient-pill-edited@example.test"),
+  ).toBeVisible();
+  await expect(editor).toContainText("Visible inline browser edit");
+  await dock.getByTitle("Close", { exact: true }).click();
+  await expect(dock).toBeHidden();
   await expect
     .poll(() => fixture.saves.at(-1)?.attachments?.[0]?.filename)
     .toBe("retained.txt");
+  const uid = [...fixture.drafts.keys()][0];
   await page.getByRole("button", { name: "Drafts", exact: true }).click();
-  await page
-    .getByRole("button")
-    .filter({ hasText: "Re: Reply browser source" })
-    .click();
-  await page
-    .getByRole("button", { name: "Continue draft", exact: true })
-    .click();
-  await expect(dialog.locator("#compose-from")).toBeEnabled();
-  await expect(dialog.locator("#compose-from")).toHaveValue(
+  await page.getByTestId(`mail-row-${uid}`).click();
+  await expect(dock.getByTestId("compose-from-select")).toHaveValue(
     "team@example.test",
   );
-  await expect(dialog.getByText("retained.txt", { exact: true })).toBeVisible();
-  await expect(
-    dialog.getByRole("textbox", { name: "Rich text", exact: true }),
-  ).toContainText("Visible inline browser edit");
-  await dialog
-    .getByRole("button", { name: "Discard draft", exact: true })
-    .click();
-  await expect(dialog).toBeHidden();
+  await expect(dock.getByText("retained.txt", { exact: true })).toBeVisible();
+  await expect(editor).toContainText("Visible inline browser edit");
+  await dock.getByTitle("Discard Draft", { exact: true }).click();
+  await expect(dock).toBeHidden();
   await expect.poll(() => fixture.drafts.size).toBe(0);
   expect(fixture.deleted.length).toBe(1);
 });
@@ -436,45 +415,35 @@ test("browser stale tab cannot replace a draft saved by another tab", async ({
     to: ["recipient@example.test"],
   });
   async function resume(tab: Page) {
-    await tab.goto("/webmail/inbox?v=legacy");
+    await tab.goto("/webmail/inbox");
     await tab.getByRole("button", { name: "Drafts", exact: true }).click();
-    await tab
-      .getByRole("button")
-      .filter({ hasText: "Shared draft conflict" })
-      .click();
-    await tab
-      .getByRole("button", { name: "Continue draft", exact: true })
-      .click();
-    await expect(
-      tab.getByRole("dialog").locator("#compose-from"),
-    ).toBeEnabled();
+    await tab.getByTestId("mail-row-80").click();
+    await expect(tab.getByTestId("compose-from-select")).toHaveValue(
+      "team@example.test",
+    );
   }
   await resume(page);
   const second = await context.newPage();
   await resume(second);
-  const firstDialog = page.getByRole("dialog");
-  await firstDialog
-    .getByRole("textbox", { name: "Rich text", exact: true })
+  const firstDock = page.getByTestId("webmail-compose-dock");
+  await firstDock
+    .getByTestId("tiptap-editor")
+    .locator("[contenteditable]")
     .fill("First tab saved content");
-  await firstDialog
-    .getByRole("button", { name: "Save draft", exact: true })
-    .click();
   await expect
     .poll(() => fixture.saves.at(-1)?.text)
     .toContain("First tab saved content");
-  const stale = second.getByRole("dialog");
-  await stale
-    .getByRole("textbox", { name: "Rich text", exact: true })
-    .fill("Second tab unsaved content");
-  await stale.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(stale.getByRole("alert")).toHaveText(
+  const stale = second.getByTestId("webmail-compose-dock");
+  const staleEditor = stale
+    .getByTestId("tiptap-editor")
+    .locator("[contenteditable]");
+  await staleEditor.fill("Second tab unsaved content");
+  await expect(stale.getByTestId("draft-save-error-notice")).toContainText(
     fixture.t["error.DRAFT_CHANGED"],
   );
-  await stale.getByTitle("Close").click();
+  await stale.getByTitle("Close", { exact: true }).click();
   await expect(stale).toBeVisible();
-  await expect(
-    stale.getByRole("textbox", { name: "Rich text", exact: true }),
-  ).toContainText("Second tab unsaved content");
+  await expect(staleEditor).toContainText("Second tab unsaved content");
   expect([...fixture.drafts.values()][0]?.text).toContain(
     "First tab saved content",
   );

@@ -379,6 +379,9 @@ WHERE table_schema='public'`)
 			}
 			return id, nil
 		},
+		"mailbox_app_passwords.prefix": func(rowIdx int, _ map[string]int64, _ int64) (any, error) {
+			return fmt.Sprintf("%010x", rowIdx), nil
+		},
 		"mailbox_aliases.target": func(rowIdx int, _ map[string]int64, _ int64) (any, error) {
 			return fmt.Sprintf("syn%d@example.test", rowIdx), nil
 		},
