@@ -634,6 +634,7 @@ type Querier interface {
 	// Explicit migration operator authority; runtime API callers cannot invoke this workflow.
 	PlatformLockLegacyImportTarget(ctx context.Context, arg PlatformLockLegacyImportTargetParams) (int64, error)
 	PlatformLockLegacyMFASecrets(ctx context.Context, limit int32) ([]PlatformLockLegacyMFASecretsRow, error)
+	PlatformLockMailboxForwardingRules(ctx context.Context, arg PlatformLockMailboxForwardingRulesParams) (PlatformLockMailboxForwardingRulesRow, error)
 	PlatformLockPlatformAdmin(ctx context.Context, id int64) (int64, error)
 	PlatformLockRecallAuthority(ctx context.Context, arg PlatformLockRecallAuthorityParams) (int64, error)
 	PlatformLockRecallForExpunge(ctx context.Context, arg PlatformLockRecallForExpungeParams) (PlatformLockRecallForExpungeRow, error)

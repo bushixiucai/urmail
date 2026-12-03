@@ -3160,6 +3160,7 @@
   "error.SIEVE_LEGACY_NOT_FOUND": "未检测到旧版 Roundcube 过滤规则。",
   "error.UIDVALIDITY_MISMATCH": "邮箱文件夹状态已变更，请刷新后重试。",
   "error.UPSTREAM_UNAVAILABLE": "上游服务暂时不可用，请稍后重试。",
+  "error.FORWARDING_TARGET_IN_USE": "请先在转发设置和过滤规则中停用此地址，再将其移除。",
   "error.FORWARDING_TARGET_UNVERIFIED": "请先验证转发目标邮箱地址。",
   "error.FORWARDING_CODE_INVALID": "验证码无效或已过期。",
   "webmail_next.back_to_mail": "返回邮件",
