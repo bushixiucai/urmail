@@ -120,6 +120,16 @@ describe("sanitizeHtmlMail", () => {
     expect(imgs).toHaveLength(0);
   });
 
+  it("strips noscript and template to prevent mXSS when mounted in live DOM", () => {
+    const out = sanitizeHtmlMail(
+      '<p>safe</p><noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript><template><img src=x onerror=alert(2)></template>',
+    );
+    expect(out.toLowerCase()).not.toContain("<noscript");
+    expect(out.toLowerCase()).not.toContain("<template");
+    expect(out.toLowerCase()).not.toContain("onerror");
+    expect(out).toContain("safe");
+  });
+
   it("removes untrusted stylesheets while preserving message text", () => {
     const out = sanitizeHtmlMail(
       '<html><head><style>.x{color:red}</style></head><body><p class="x">hi</p></body></html>',

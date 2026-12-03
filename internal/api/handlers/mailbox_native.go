@@ -270,15 +270,6 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
-	if brand, ok := c.Get(middleware.ContextBrandID); ok {
-		bound, ok := h.Sessions.(interface {
-			BrandTenantMatches(context.Context, int64, int64) bool
-		})
-		if !ok || !bound.BrandTenantMatches(c, tenantID, brand.(int64)) {
-			authError(c, 403, "BRAND_HOST_TENANT_MISMATCH")
-			return
-		}
-	}
 	matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, hash)
 	if verifyErr != nil {
 		authError(c, 429, "RATE_LIMITED")
@@ -288,6 +279,16 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 		reservation.RecordFailure()
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
+	}
+	if brand, ok := c.Get(middleware.ContextBrandID); ok {
+		bound, ok := h.Sessions.(interface {
+			BrandTenantMatches(context.Context, int64, int64) bool
+		})
+		if !ok || !bound.BrandTenantMatches(c, tenantID, brand.(int64)) {
+			reservation.RecordFailure()
+			authError(c, 403, "BRAND_HOST_TENANT_MISMATCH")
+			return
+		}
 	}
 	reservation.CompleteSuccess()
 

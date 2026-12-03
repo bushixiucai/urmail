@@ -439,9 +439,12 @@ export function MailboxStandaloneRead() {
       {/* Message Body Content */}
       <main className="flex-1 p-6 overflow-y-auto max-w-4xl w-full mx-auto">
         {sanitizedHtml ? (
-          <div
-            className="prose prose-sm max-w-none dark:prose-invert font-sans"
-            dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+          <iframe
+            title={message.subject || "Email content"}
+            sandbox="allow-same-origin"
+            referrerPolicy="no-referrer"
+            className="w-full min-h-[520px] border-0 rounded bg-white"
+            srcDoc={sanitizedHtml}
           />
         ) : (
           <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed">
