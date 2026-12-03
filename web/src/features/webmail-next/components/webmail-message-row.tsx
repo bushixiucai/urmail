@@ -11,6 +11,7 @@ import {
   CheckSquare,
   Square,
 } from "lucide-react";
+import type { MailboxLabel } from "@/features/webmail/mailbox-api";
 import type { WebmailItem, DensityMode } from "../types";
 import { formatFullDate, formatListDate } from "../lib/format-list-date";
 import { decodeFolderName } from "../lib/folder-names";
@@ -22,6 +23,7 @@ interface WebmailMessageRowProps {
   isActive: boolean;
   density: DensityMode;
   isCursor?: boolean;
+  labels?: MailboxLabel[];
   onSelect: (e: React.MouseEvent) => void;
   onToggleCheck: (e: React.MouseEvent) => void;
   onToggleStar: (e: React.MouseEvent) => void;
@@ -62,6 +64,7 @@ function WebmailMessageRowView({
   isActive,
   density,
   isCursor = false,
+  labels = [],
   onSelect,
   onToggleCheck,
   onToggleStar,
@@ -290,6 +293,20 @@ function WebmailMessageRowView({
           >
             {item.subject}
           </span>
+          {labels.length > 0 && item.flags && item.flags.length > 0 && (
+            <span className="flex items-center gap-1 shrink-0">
+              {labels
+                .filter((lbl) => item.flags?.includes(lbl.keyword))
+                .slice(0, 3)
+                .map((lbl) => (
+                  <span
+                    key={lbl.id}
+                    title={lbl.name}
+                    className={`w-2 h-2 rounded-full vellum-label-dot-${lbl.color_idx % 8}`}
+                  />
+                ))}
+            </span>
+          )}
           {item.folder ? (
             <span
               data-testid={`mail-folder-${item.uid}`}

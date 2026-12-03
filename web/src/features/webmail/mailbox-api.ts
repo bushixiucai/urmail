@@ -128,6 +128,11 @@ export interface MessageDetail extends MessageSummary {
   text?: string;
   html?: string;
   attachments: AttachmentMeta[];
+  list_unsubscribe?: {
+    url?: string;
+    mailto?: string;
+    one_click?: boolean;
+  };
   /** Render-time sanitization tokens (see server sanitize_html.go). */
   notes?: string[];
   /** More parts exist than the capped surfaced attachment list. */
@@ -1040,6 +1045,8 @@ export interface MailboxIdentityProfile {
   display_name: string;
   signature_text: string;
   signature_html: string;
+  reply_to?: string;
+  auto_bcc?: string;
 }
 
 export interface MailboxPreferences {
@@ -1679,4 +1686,90 @@ export function deleteSenderRule(body: {
     method: "DELETE",
     body,
   });
+}
+
+// --- Vellum Wave 3: Custom Labels, Snoozes & List-Unsubscribe ---
+
+export interface MailboxLabel {
+  id: number;
+  name: string;
+  color_idx: number;
+  sort: number;
+  keyword: string;
+}
+
+export function listMailboxLabels(signal?: AbortSignal) {
+  return mailboxRequest<{ labels: MailboxLabel[] }>("/api/v1/mailbox/labels", {
+    signal,
+  });
+}
+
+export function createMailboxLabel(body: {
+  name: string;
+  color_idx: number;
+  sort?: number;
+}) {
+  return mailboxRequest<{ label: MailboxLabel }>("/api/v1/mailbox/labels", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateMailboxLabel(
+  id: number,
+  body: { name: string; color_idx: number; sort?: number },
+) {
+  return mailboxRequest<{ label: MailboxLabel }>(
+    `/api/v1/mailbox/labels/${id}`,
+    { method: "PATCH", body },
+  );
+}
+
+export function deleteMailboxLabel(id: number) {
+  return mailboxRequest<{ deleted: boolean }>(`/api/v1/mailbox/labels/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export interface MailboxSnooze {
+  id: number;
+  folder: string;
+  folder_enc: string;
+  uid: number;
+  uid_validity: number;
+  snooze_until: string;
+  status: string;
+}
+
+export function listMailboxSnoozes(signal?: AbortSignal) {
+  return mailboxRequest<{ snoozes: MailboxSnooze[] }>(
+    "/api/v1/mailbox/snoozes",
+    { signal },
+  );
+}
+
+export function createMailboxSnooze(body: {
+  folder_enc: string;
+  uid: number;
+  uid_validity?: number;
+  snooze_until: string;
+}) {
+  return mailboxRequest<{ snooze: MailboxSnooze }>("/api/v1/mailbox/snoozes", {
+    method: "POST",
+    body,
+  });
+}
+
+export function cancelMailboxSnooze(id: number) {
+  return mailboxRequest<{ canceled: boolean }>(
+    `/api/v1/mailbox/snoozes/${id}`,
+    { method: "DELETE" },
+  );
+}
+
+export function unsubscribeMessage(url: string) {
+  return mailboxRequest<{ unsubscribed: boolean; status: number }>(
+    "/api/v1/mailbox/messages/unsubscribe",
+    { method: "POST", body: { url } },
+  );
 }

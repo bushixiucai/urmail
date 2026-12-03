@@ -5,6 +5,7 @@ import type { DensityMode, SplitViewMode } from "./types";
 export type VellumThemeMode = "light" | "dark" | "system";
 export type DesktopLayoutMode = "split" | "list";
 export type ReadMarkDelay = "800ms" | "instant" | "manual";
+export type UndoSendDelay = 0 | 5 | 10 | 30;
 
 const DENSITY_KEY = "urmail.webmail.density";
 const SPLIT_MODE_KEY = "urmail.webmail.split_mode";
@@ -13,6 +14,7 @@ const PAPER_LIGHT_KEY = "urmail.webmail.paper_light";
 const DESKTOP_LAYOUT_KEY = "urmail.webmail.desktop_layout";
 const LIST_WIDTH_KEY = "urmail.webmail.list_width";
 const READ_MARK_DELAY_KEY = "urmail.webmail.read_mark_delay";
+const UNDO_SEND_DELAY_KEY = "urmail.webmail.undo_send_delay";
 
 function readStorage(key: string): string | null {
   if (typeof window === "undefined") return null;
@@ -59,6 +61,10 @@ export function useWebmailPreferences() {
   const [readMarkDelay, setReadMarkDelayState] = useState<ReadMarkDelay>(() => {
     return (readStorage(READ_MARK_DELAY_KEY) as ReadMarkDelay) || "800ms";
   });
+  const [undoSendDelay, setUndoSendDelayState] = useState<UndoSendDelay>(() => {
+    const raw = Number(readStorage(UNDO_SEND_DELAY_KEY));
+    return raw === 0 || raw === 5 || raw === 10 || raw === 30 ? raw : 5;
+  });
 
   const setDensity = useCallback((mode: DensityMode) => {
     setDensityState(mode);
@@ -95,6 +101,11 @@ export function useWebmailPreferences() {
   const setReadMarkDelay = useCallback((delay: ReadMarkDelay) => {
     setReadMarkDelayState(delay);
     writeStorage(READ_MARK_DELAY_KEY, delay);
+  }, []);
+
+  const setUndoSendDelay = useCallback((delay: UndoSendDelay) => {
+    setUndoSendDelayState(delay);
+    writeStorage(UNDO_SEND_DELAY_KEY, String(delay));
   }, []);
 
   useEffect(() => {
@@ -143,5 +154,7 @@ export function useWebmailPreferences() {
     setListWidth,
     readMarkDelay,
     setReadMarkDelay,
+    undoSendDelay,
+    setUndoSendDelay,
   };
 }

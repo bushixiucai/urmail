@@ -11,10 +11,21 @@ import {
   SquarePen,
   Folder,
   FolderPlus,
+  AlarmClock,
+  Tag,
+  Plus,
+  X,
   type LucideIcon,
 } from "lucide-react";
-import type { MailboxFolder } from "@/features/webmail/mailbox-api";
-import { resolveSpecialFolder, SCHEDULED_VIEW } from "../lib/special-folders";
+import type {
+  MailboxFolder,
+  MailboxLabel,
+} from "@/features/webmail/mailbox-api";
+import {
+  resolveSpecialFolder,
+  SCHEDULED_VIEW,
+  SNOOZED_VIEW,
+} from "../lib/special-folders";
 import {
   WebmailFolderContextMenu,
   type FolderMenuState,
@@ -50,6 +61,11 @@ interface WebmailNavigationRailProps {
     onCancel: () => void;
     onConfirm: () => void;
   }) => React.ReactNode;
+  labels?: MailboxLabel[];
+  activeLabelKeyword?: string | null;
+  onSelectLabel?: (keyword: string) => void;
+  onCreateLabel?: (name: string, colorIdx: number) => Promise<void> | void;
+  onDeleteLabel?: (id: number) => Promise<void> | void;
 }
 
 const SYSTEM: Array<{
@@ -129,8 +145,16 @@ export function WebmailNavigationRail({
   onRenameFolder,
   onDeleteFolder,
   deleteConfirmSlot,
+  labels = [],
+  activeLabelKeyword = null,
+  onSelectLabel,
+  onCreateLabel,
+  onDeleteLabel,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
+  const [labelFormOpen, setLabelFormOpen] = useState(false);
+  const [newLabelName, setNewLabelName] = useState("");
+  const [newLabelColor, setNewLabelColor] = useState(0);
   const resolved = SYSTEM.map((item) => ({
     ...item,
     folder: resolveSpecialFolder(folders, item.flag, item.fallback),
@@ -320,6 +344,21 @@ export function WebmailNavigationRail({
             )}
           </button>
 
+          <button
+            data-testid="nav-folder-snoozed"
+            type="button"
+            onClick={() => onSelectFolder(SNOOZED_VIEW)}
+            className={itemClass(activeFolder === SNOOZED_VIEW)}
+            title={t("webmail_next.folder_snoozed", "Snoozed")}
+          >
+            <AlarmClock className="w-4 h-4 shrink-0" />
+            {!isCollapsed && (
+              <span className="truncate">
+                {t("webmail_next.folder_snoozed", "Snoozed")}
+              </span>
+            )}
+          </button>
+
           {custom.map((folder) =>
             renaming?.nameEnc === folder.name_enc ? (
               <input
@@ -410,6 +449,107 @@ export function WebmailNavigationRail({
             )}
           </div>
         )}
+
+        {!isCollapsed &&
+          (onSelectLabel || labels.length > 0 || onCreateLabel) && (
+            <div className="mt-4 pt-3 border-t border-[var(--vellum-border)] space-y-1">
+              <div className="px-2 flex items-center justify-between text-xs font-medium text-[var(--vellum-ink-secondary)]">
+                <span className="flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.labels_title", "Labels")}</span>
+                </span>
+                {onCreateLabel && (
+                  <button
+                    type="button"
+                    data-testid="label-create-toggle"
+                    onClick={() => setLabelFormOpen((o) => !o)}
+                    className="p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    title={t("webmail_next.label_new", "New label")}
+                    aria-label={t("webmail_next.label_new", "New label")}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {labelFormOpen && onCreateLabel && (
+                <form
+                  className="p-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const name = newLabelName.trim();
+                    if (!name) return;
+                    void onCreateLabel(name, newLabelColor);
+                    setNewLabelName("");
+                    setLabelFormOpen(false);
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={newLabelName}
+                    onChange={(e) => setNewLabelName(e.target.value)}
+                    placeholder={t("webmail_next.label_name_ph", "Label name")}
+                    className="w-full h-7 px-2 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  />
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setNewLabelColor(idx)}
+                          className={`w-3.5 h-3.5 rounded-full vellum-label-dot-${idx} ${
+                            newLabelColor === idx
+                              ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
+                              : ""
+                          }`}
+                          aria-label={`Color ${idx}`}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-2 py-0.5 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
+                    >
+                      {t("webmail_next.label_add", "Add")}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {labels.map((label) => (
+                <div
+                  key={label.id}
+                  className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
+                    activeLabelKeyword === label.keyword
+                      ? "bg-[var(--vellum-row-active)] text-[var(--vellum-ink)] font-medium"
+                      : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                  }`}
+                  onClick={() => onSelectLabel?.(label.keyword)}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+                    />
+                    <span className="truncate">{label.name}</span>
+                  </span>
+                  {onDeleteLabel && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onDeleteLabel(label.id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
+                      aria-label={t("webmail_next.delete", "Delete")}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
       </div>
 
       {showQuota && !isCollapsed && (

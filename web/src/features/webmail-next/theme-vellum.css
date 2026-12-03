@@ -321,3 +321,100 @@
   background-size: 200% 100%;
   animation: vellum-shimmer 1.6s infinite linear;
 }
+
+:root {
+  --vellum-label-0: #64748b;
+  --vellum-label-bg-0: #f1f5f9;
+  --vellum-label-1: #d97706;
+  --vellum-label-bg-1: #fef3c7;
+  --vellum-label-2: #15803d;
+  --vellum-label-bg-2: #dcfce7;
+  --vellum-label-3: #2563eb;
+  --vellum-label-bg-3: #dbeafe;
+  --vellum-label-4: #dc2626;
+  --vellum-label-bg-4: #fee2e2;
+  --vellum-label-5: #7c3aed;
+  --vellum-label-bg-5: #ede9fe;
+  --vellum-label-6: #0d9488;
+  --vellum-label-bg-6: #ccfbf1;
+  --vellum-label-7: #ea580c;
+  --vellum-label-bg-7: #ffedd5;
+}
+
+:root.dark,
+.dark {
+  --vellum-label-0: #94a3b8;
+  --vellum-label-bg-0: rgba(148, 163, 184, 0.18);
+  --vellum-label-1: #fbbf24;
+  --vellum-label-bg-1: rgba(251, 191, 36, 0.16);
+  --vellum-label-2: #4ade80;
+  --vellum-label-bg-2: rgba(74, 222, 128, 0.16);
+  --vellum-label-3: #60a5fa;
+  --vellum-label-bg-3: rgba(96, 165, 250, 0.18);
+  --vellum-label-4: #f87171;
+  --vellum-label-bg-4: rgba(248, 113, 113, 0.18);
+  --vellum-label-5: #a78bfa;
+  --vellum-label-bg-5: rgba(167, 139, 250, 0.18);
+  --vellum-label-6: #2dd4bf;
+  --vellum-label-bg-6: rgba(45, 212, 191, 0.16);
+  --vellum-label-7: #fb923c;
+  --vellum-label-bg-7: rgba(251, 146, 60, 0.16);
+}
+
+.vellum-label-dot-0 {
+  background-color: var(--vellum-label-0);
+}
+.vellum-label-dot-1 {
+  background-color: var(--vellum-label-1);
+}
+.vellum-label-dot-2 {
+  background-color: var(--vellum-label-2);
+}
+.vellum-label-dot-3 {
+  background-color: var(--vellum-label-3);
+}
+.vellum-label-dot-4 {
+  background-color: var(--vellum-label-4);
+}
+.vellum-label-dot-5 {
+  background-color: var(--vellum-label-5);
+}
+.vellum-label-dot-6 {
+  background-color: var(--vellum-label-6);
+}
+.vellum-label-dot-7 {
+  background-color: var(--vellum-label-7);
+}
+
+.vellum-label-chip-0 {
+  color: var(--vellum-label-0);
+  background-color: var(--vellum-label-bg-0);
+}
+.vellum-label-chip-1 {
+  color: var(--vellum-label-1);
+  background-color: var(--vellum-label-bg-1);
+}
+.vellum-label-chip-2 {
+  color: var(--vellum-label-2);
+  background-color: var(--vellum-label-bg-2);
+}
+.vellum-label-chip-3 {
+  color: var(--vellum-label-3);
+  background-color: var(--vellum-label-bg-3);
+}
+.vellum-label-chip-4 {
+  color: var(--vellum-label-4);
+  background-color: var(--vellum-label-bg-4);
+}
+.vellum-label-chip-5 {
+  color: var(--vellum-label-5);
+  background-color: var(--vellum-label-bg-5);
+}
+.vellum-label-chip-6 {
+  color: var(--vellum-label-6);
+  background-color: var(--vellum-label-bg-6);
+}
+.vellum-label-chip-7 {
+  color: var(--vellum-label-7);
+  background-color: var(--vellum-label-bg-7);
+}

@@ -249,6 +249,9 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 	}
 	writeHeader("Date", msg.Date.Format(time.RFC1123Z))
 	writeHeader("From", from)
+	if rt := strings.TrimSpace(msg.ReplyTo); rt != "" {
+		writeHeader("Reply-To", rt)
+	}
 	if len(msg.To) > 0 {
 		writeHeader("To", strings.Join(msg.To, ", "))
 	}

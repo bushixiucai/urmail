@@ -361,11 +361,12 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"folders": folders})
 		return
 	}
-	client, _, ok := h.dialIMAP(c)
+	client, session, ok := h.dialIMAP(c)
 	if !ok {
 		return
 	}
 	defer func() { _ = client.Close() }()
+	h.wakeDueSnoozes(c.Request.Context(), session, client)
 	folders, err := client.ListFolders(c.Request.Context())
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")

@@ -168,18 +168,26 @@ type PhishingFinding struct {
 	AnalyzedAt time.Time `json:"analyzed_at"`
 }
 
+// ListUnsubscribeInfo carries parsed RFC 2369 / RFC 8058 unsubscribe metadata.
+type ListUnsubscribeInfo struct {
+	URL      string `json:"url,omitempty"`
+	Mailto   string `json:"mailto,omitempty"`
+	OneClick bool   `json:"one_click,omitempty"`
+}
+
 // Message is a single message body view for the lean inbox.
 type Message struct {
 	Authentication mailauth.Result `json:"authentication"`
 	MessageSummary
-	UIDValidity uint32           `json:"uid_validity"`
-	To          []Address        `json:"to,omitempty"`
-	Cc          []Address        `json:"cc,omitempty"`
-	ReplyTo     []Address        `json:"reply_to,omitempty"`
-	Bcc         []Address        `json:"bcc,omitempty"` // present on drafts; omitted on normal mail
-	Text        string           `json:"text,omitempty"`
-	HTML        string           `json:"html,omitempty"`
-	Attachments []AttachmentMeta `json:"attachments"`
+	UIDValidity     uint32               `json:"uid_validity"`
+	To              []Address            `json:"to,omitempty"`
+	Cc              []Address            `json:"cc,omitempty"`
+	ReplyTo         []Address            `json:"reply_to,omitempty"`
+	Bcc             []Address            `json:"bcc,omitempty"` // present on drafts; omitted on normal mail
+	Text            string               `json:"text,omitempty"`
+	HTML            string               `json:"html,omitempty"`
+	Attachments     []AttachmentMeta     `json:"attachments"`
+	ListUnsubscribe *ListUnsubscribeInfo `json:"list_unsubscribe,omitempty"`
 	// Phishing carries the persisted phishing_v2 verdict when the message
 	// has been analyzed via the AI assist operation; nil (key omitted)
 	// for unanalyzed mail.
@@ -202,6 +210,7 @@ type Outgoing struct {
 	InReplyTo   string
 	References  string
 	From        string
+	ReplyTo     string
 	To          []string
 	Cc          []string
 	Bcc         []string

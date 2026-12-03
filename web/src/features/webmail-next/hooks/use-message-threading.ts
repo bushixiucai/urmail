@@ -92,6 +92,7 @@ export function useMessageThreading(
         snippet: m.preview && m.preview !== m.subject ? m.preview : undefined,
         isUnread,
         isStarred,
+        flags,
         hasAttachments: Boolean(m.has_attachments),
         size: m.size,
         threadId: m.thread_id,
