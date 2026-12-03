@@ -24,6 +24,7 @@ export function useMessageThreading(
    * Single-box callers keep the legacy "assume browsing box" behavior. */
   unknownProvenanceIsStandalone = false,
   followServerOrder = false,
+  serverRows = false,
 ) {
   // Q3 final-state ratification (interview 2026-11-26): children start
   // COLLAPSED by default (this in-memory Set fills only on an explicit
@@ -65,7 +66,12 @@ export function useMessageThreading(
         standalones.push(msg);
         continue;
       }
-      if (msg.thread_id && msg.thread_count && msg.thread_count > 1) {
+      if (
+        !serverRows &&
+        msg.thread_id &&
+        msg.thread_count &&
+        msg.thread_count > 1
+      ) {
         const gk = groupKeyOf(msg, knownFolderEnc);
         const group = threadGroups.get(gk) || [];
         group.push(msg);
@@ -93,13 +99,20 @@ export function useMessageThreading(
         date: m.date,
         internalDate: m.internal_date,
         snippet: m.preview && m.preview !== m.subject ? m.preview : undefined,
-        isUnread,
+        isUnread:
+          m.conversation_unread == null ? isUnread : m.conversation_unread > 0,
+        unreadCount: m.conversation_unread,
+        conversationId: m.conversation_id,
         isStarred,
         flags,
         hasAttachments: Boolean(m.has_attachments),
         size: m.size,
-        threadId: m.thread_id,
-        threadCount: isChild ? undefined : m.thread_count,
+        threadId: serverRows ? undefined : m.thread_id,
+        threadCount: serverRows
+          ? m.conversation_count
+          : isChild
+            ? undefined
+            : m.thread_count,
         threadVerification: m.thread_verification,
         weakAggregation: m.weak_aggregation,
         threadGroupKey: groupKeyOf(m, knownFolderEnc),
@@ -141,6 +154,7 @@ export function useMessageThreading(
 
       const parentItem = toWebmailItem(root);
       parentItem.threadCount = totalCount;
+      parentItem.isUnread = msgs.some((m) => !m.flags?.includes("\\Seen"));
       parentItem.threadGroupKey = groupKey;
       parentItem.isThreadExpanded = isExpanded;
       parentItem.childUids = children.map((c) => c.uid);
@@ -194,6 +208,7 @@ export function useMessageThreading(
     knownFolderEnc,
     unknownProvenanceIsStandalone,
     followServerOrder,
+    serverRows,
     expandedThreadIds,
   ]);
 

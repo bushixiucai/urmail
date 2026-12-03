@@ -1,0 +1,54 @@
+{{define "scope"}}tenant_id=$1 AND mailbox_id=$2 AND folder=$3 AND uid_validity=$4{{end}}
+
+{{define "head"}}
+SELECT conversation_id,latest_uid,member_count,unread_count FROM mailbox_conversation_rows
+WHERE {{template "scope"}}
+ORDER BY {{.Key}} {{.Order}},conversation_id {{.Order}} LIMIT $5
+{{end}}
+
+{{define "filtered"}}
+WITH grouped AS MATERIALIZED (
+ SELECT conversation_id,count(*) AS member_count,count(*) FILTER (WHERE NOT ('\Seen'=ANY(flags))) AS unread_count,
+ (array_agg(uid ORDER BY sender_date DESC NULLS LAST,uid DESC))[1] AS latest_uid,
+ coalesce(max(sender_date),'-infinity'::timestamptz) AS date_key_desc,
+ coalesce(max(sender_date),'infinity'::timestamptz) AS date_key_asc,
+ max(arrival_date) AS latest_arrival,
+ lower((array_agg(subject ORDER BY sender_date DESC NULLS LAST,uid DESC))[1]) AS subject_key,
+ lower((array_agg(sender ORDER BY sender_date DESC NULLS LAST,uid DESC))[1]) AS sender_key,
+ (array_agg(size_bytes ORDER BY sender_date DESC NULLS LAST,uid DESC))[1] AS representative_size
+ FROM mailbox_conversation_messages
+ WHERE {{template "scope"}} AND NOT ('\Deleted'=ANY(flags)) AND uid=ANY($5::bigint[])
+ GROUP BY conversation_id
+)
+SELECT conversation_id,latest_uid,member_count,unread_count FROM grouped
+{{if .Seek}}WHERE ({{.Key}},conversation_id) {{.Compare}} (SELECT {{.Key}},conversation_id FROM grouped WHERE conversation_id=$6){{end}}
+ORDER BY {{.Key}} {{.Order}},conversation_id {{.Order}} LIMIT {{if .Seek}}$7{{else}}$6{{end}}
+{{end}}
+
+{{define "segmentScope"}}{{template "scope"}}
+{{if .History}}AND start_revision<=$7 AND end_revision>=$7 AND expires_at>now()
+{{else if .Retained}}AND start_revision<=$7{{end}}{{end}}
+
+{{define "seek"}}
+WITH anchor AS MATERIALIZED (
+ {{range $i,$segment:=.Segments}}{{if $i}} UNION ALL {{end}}
+ SELECT {{$.Key}} AS sort_key FROM {{$segment.Table}} WHERE {{template "segmentScope" $segment}} AND conversation_id=$5
+ {{end}}
+), picked AS MATERIALIZED (
+ SELECT * FROM (
+ {{range $i,$segment:=.Segments}}{{if $i}} UNION ALL {{end}}
+ (SELECT conversation_id,{{$.Key}} AS sort_key FROM {{$segment.Table}}
+  WHERE {{template "segmentScope" $segment}} AND {{$.Key}}=(SELECT sort_key FROM anchor) AND conversation_id {{$.Compare}} $5
+  ORDER BY sort_key {{$.Order}},conversation_id {{$.Order}} LIMIT $6)
+ UNION ALL
+ (SELECT conversation_id,{{$.Key}} AS sort_key FROM {{$segment.Table}}
+  WHERE {{template "segmentScope" $segment}} AND {{$.Key}} {{$.Compare}} (SELECT sort_key FROM anchor)
+  ORDER BY sort_key {{$.Order}},conversation_id {{$.Order}} LIMIT $6)
+ {{end}}
+ ) AS ranges ORDER BY sort_key {{.Order}},conversation_id {{.Order}} LIMIT $6
+)
+SELECT p.conversation_id,r.latest_uid,r.member_count,r.unread_count
+FROM picked p JOIN mailbox_conversation_rows r
+ ON r.tenant_id=$1 AND r.mailbox_id=$2 AND r.folder=$3 AND r.uid_validity=$4 AND r.conversation_id=p.conversation_id
+ORDER BY p.sort_key {{.Order}},p.conversation_id {{.Order}}
+{{end}}

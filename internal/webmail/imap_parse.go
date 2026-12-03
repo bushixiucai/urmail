@@ -184,6 +184,16 @@ func envelopeDate(t time.Time) *time.Time {
 	return &t
 }
 
+// ConversationOrderFields derives the same display subject, sender sort value and
+// sender date from Dovecot headers as the webmail list. Missing Date stays nil.
+func ConversationOrderFields(rawDate, rawSubject, rawFrom string) (*time.Time, string, string) {
+	date := parseIMAPDate(rawDate)
+	if date.Year() < 1 || date.Year() > 9999 {
+		date = time.Time{}
+	}
+	return envelopeDate(date), decodeMIMEHeader(rawSubject), firstFrom(MessageSummary{From: addressesFromHeader(rawFrom)})
+}
+
 func parseIMAPDate(s string) time.Time {
 	s = strings.TrimSpace(s)
 	if s == "" {

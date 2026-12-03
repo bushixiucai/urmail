@@ -60,6 +60,11 @@ export interface MessageSummary {
   message_id?: string;
   in_reply_to?: string;
   /** Root UID of the message's thread and size of the loaded group. */
+  conversation_id?: string;
+  /** Scope generation supplied by the enclosing list page. */
+  conversation_revision?: number;
+  conversation_count?: number;
+  conversation_unread?: number;
   thread_id?: number;
   thread_count?: number;
   /** Degraded-contract marker (#119): the server could not verify this
@@ -80,6 +85,11 @@ export type MailboxSortKey =
   "date" | "arrival" | "subject" | "from" | "size" | "";
 
 export interface MailboxListResponse {
+  conversation_mode?: "indexed" | "individual";
+  total_messages?: number;
+  snapshot_revision?: number;
+  conversation_revision?: number;
+  next_page_token?: string;
   uid_validity?: number;
   messages: MessageSummary[];
   total: number;
@@ -546,7 +556,12 @@ export async function mailboxRequest<T>(
         // raced. The running UI stays alive; a banner offers re-login.
         notifyMailboxSessionExpired(token);
       }
-      throw new ApiRequestError(response.status, parsed);
+      const retryAfter = response.headers?.get?.("Retry-After");
+      const retryAfterMs =
+        retryAfter && /^\d+$/.test(retryAfter)
+          ? Number(retryAfter) * 1000
+          : undefined;
+      throw new ApiRequestError(response.status, parsed, retryAfterMs);
     }
 
     if (response.status === 204) return undefined as T;
@@ -624,6 +639,8 @@ export function listMessages(
     order?: "asc" | "desc";
     /** UID anchor from next_cursor for stable pagination. */
     cursor?: number;
+    pageToken?: string;
+    conversations?: boolean;
     thread?: boolean;
   } = {},
   signal?: AbortSignal,
@@ -636,6 +653,8 @@ export function listMessages(
   if (opts.order) params.set("order", opts.order);
   if (opts.cursor) params.set("cursor", String(opts.cursor));
   if (opts.thread) params.set("thread", "1");
+  if (opts.conversations) params.set("conversations", "1");
+  if (opts.pageToken) params.set("page_token", opts.pageToken);
   const qs = params.toString();
   return mailboxRequest<MailboxListResponse>(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages${qs ? `?${qs}` : ""}`,
@@ -680,6 +699,9 @@ export function prepareMailboxSelection(scope: {
   q?: string;
   include_subfolders?: boolean;
   empty_trash?: boolean;
+  conversation_ids?: string[];
+  conversation_revision?: number;
+  uid_validity?: number;
   refs?: MessageRef[];
   probe?: MessageRef;
 }) {
@@ -688,6 +710,7 @@ export function prepareMailboxSelection(scope: {
     count: number;
     trash_count: number;
     contains_probe: boolean;
+    conversation_scope?: boolean;
   }>("/api/v1/mailbox/selections", { method: "POST", body: scope });
 }
 

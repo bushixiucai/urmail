@@ -94,6 +94,9 @@ interface WebmailReadingPaneProps {
   threadFocusNonce?: number;
   /** Sent folder name for the §11-4 cross-box badge. */
   threadSentFolderName?: string;
+  threadFolderLabel?: (folder: string) => string;
+  threadServerOrdered?: boolean;
+  threadBounded?: boolean;
   /** total - loaded - newer; drives the giant-thread summary bar. */
   threadEarlierCount?: number;
   /** Unloaded newer members (deep anchor); renders the bottom entry. */
@@ -333,6 +336,9 @@ export function WebmailReadingPane({
   threadFocusKey,
   threadFocusNonce,
   threadSentFolderName,
+  threadFolderLabel,
+  threadServerOrdered,
+  threadBounded,
   threadEarlierCount,
   threadNewerCount,
   threadSummaryState,
@@ -1112,7 +1118,20 @@ export function WebmailReadingPane({
 
   // Thread stack (VISUAL §3): when the loaded set has 2+ members of the
   // same thread, render the stacked cards instead of the single-message pane.
-  if (threadMembers && threadMembers.length > 1 && message) {
+  const partialThreadNotice = threadBounded && (
+    <p
+      role="status"
+      className="px-3 py-2 text-xs text-[var(--vellum-ink-secondary)]"
+    >
+      {t("webmail_next.thread_partial")}
+    </p>
+  );
+  if (
+    threadMembers &&
+    (threadMembers.length > 1 ||
+      (threadMembers.length && (threadEarlierCount || threadNewerCount))) &&
+    message
+  ) {
     return (
       <div
         data-testid="webmail-reading-pane"
@@ -1131,6 +1150,7 @@ export function WebmailReadingPane({
             </button>
           </div>
         )}
+        {partialThreadNotice}
         {threadSummaryState != null &&
           ((threadEarlierCount ?? 0) > 0 || threadSummaryState === "error") && (
             <div className="px-3 sm:px-6 pt-3 shrink-0">
@@ -1151,6 +1171,8 @@ export function WebmailReadingPane({
           focusKey={threadFocusKey}
           focusNonce={threadFocusNonce}
           sentFolderName={threadSentFolderName}
+          folderLabel={threadFolderLabel}
+          serverOrdered={threadServerOrdered}
           expandedUid={message.uid}
           expandedDetail={message}
           isDetailLoading={isLoading}
@@ -1586,6 +1608,16 @@ export function WebmailReadingPane({
           </div>
         </div>
 
+        {partialThreadNotice}
+        {threadSummaryState === "error" && (
+          <WebmailThreadSummaryBar
+            earlierCount={0}
+            state="error"
+            step={THREAD_LOAD_STEP}
+            onLoadEarlier={() => {}}
+            onRetry={() => onRetryThreadSummary?.()}
+          />
+        )}
         {Boolean(
           message.attachments?.some(
             (a) =>

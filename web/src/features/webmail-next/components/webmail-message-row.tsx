@@ -146,6 +146,7 @@ function WebmailMessageRowView({
     <div
       data-testid={`mail-row-${item.uid}`}
       data-folder-enc={item.folderEnc}
+      data-conversation-id={item.conversationId}
       data-density={density}
       data-thread-child={isChild ? "true" : "false"}
       data-selected={isSelected ? "true" : "false"}
@@ -292,12 +293,27 @@ function WebmailMessageRowView({
           </span>
 
           {/* Thread count badge pill */}
-          {item.threadCount && item.threadCount > 1 && (
+          {item.unreadCount != null && item.unreadCount > 0 && (
+            <span
+              title={t("webmail_next.conversation_unread", {
+                count: item.unreadCount,
+              })}
+              aria-label={t("webmail_next.conversation_unread", {
+                count: item.unreadCount,
+              })}
+              className="shrink-0 font-semibold tabular-nums"
+            >
+              {item.unreadCount}
+            </span>
+          )}
+          {(item.threadCount ?? 0) > 1 && (
             <button
               data-testid={`thread-toggle-${item.threadId || item.uid}`}
               type="button"
               onClick={onToggleThread}
-              aria-expanded={item.isThreadExpanded ? "true" : "false"}
+              aria-expanded={
+                item.conversationId ? undefined : Boolean(item.isThreadExpanded)
+              }
               className="h-4 px-1 rounded-full text-[11px] font-[650] bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border-subtle)] flex items-center gap-0.5 shrink-0"
               title={threadTitle}
             >
@@ -431,6 +447,8 @@ export function webmailMessageRowPropsAreEqual(
     a.hasAttachments === b.hasAttachments &&
     a.threadId === b.threadId &&
     a.threadCount === b.threadCount &&
+    a.conversationId === b.conversationId &&
+    a.unreadCount === b.unreadCount &&
     a.isThreadExpanded === b.isThreadExpanded &&
     a.isThreadChild === b.isThreadChild &&
     a.isLastThreadChild === b.isLastThreadChild &&

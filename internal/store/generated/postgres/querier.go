@@ -64,6 +64,42 @@ type Querier interface {
 	// Removes one recovery code (given as its stored SHA-256 hex hash) from the
 	// user's code list. Zero rows affected means the code did not match.
 	ConsumeRecoveryCode(ctx context.Context, arg ConsumeRecoveryCodeParams) (int64, error)
+	ConversationAddMessages(ctx context.Context, arg ConversationAddMessagesParams) error
+	ConversationAdjustUnreadCounts(ctx context.Context, arg ConversationAdjustUnreadCountsParams) (int64, error)
+	ConversationAdvanceOtherFolders(ctx context.Context, arg ConversationAdvanceOtherFoldersParams) error
+	ConversationBuildGroups(ctx context.Context, arg ConversationBuildGroupsParams) error
+	ConversationClearStaged(ctx context.Context, arg ConversationClearStagedParams) error
+	ConversationCountFolders(ctx context.Context, arg ConversationCountFoldersParams) error
+	ConversationCountMembers(ctx context.Context, arg ConversationCountMembersParams) (int64, error)
+	ConversationDeleteMissing(ctx context.Context, arg ConversationDeleteMissingParams) (int64, error)
+	ConversationDropOldGroups(ctx context.Context, arg ConversationDropOldGroupsParams) error
+	ConversationEdges(ctx context.Context, arg ConversationEdgesParams) ([]ConversationEdgesRow, error)
+	ConversationExpireHistory(ctx context.Context, arg ConversationExpireHistoryParams) error
+	ConversationExpireStage(ctx context.Context, arg ConversationExpireStageParams) error
+	ConversationFlagStates(ctx context.Context, arg ConversationFlagStatesParams) ([]ConversationFlagStatesRow, error)
+	ConversationFolderStates(ctx context.Context, arg ConversationFolderStatesParams) ([]MailboxConversationFolders, error)
+	ConversationForgetFolder(ctx context.Context, arg ConversationForgetFolderParams) error
+	ConversationHasExpiredHistory(ctx context.Context, arg ConversationHasExpiredHistoryParams) (pgtype.Bool, error)
+	ConversationInvalidatePages(ctx context.Context, arg ConversationInvalidatePagesParams) error
+	ConversationLockMailbox(ctx context.Context, mailboxID int64) error
+	ConversationMailboxAddress(ctx context.Context, arg ConversationMailboxAddressParams) (string, error)
+	ConversationPublishStaged(ctx context.Context, arg ConversationPublishStagedParams) (int64, error)
+	ConversationReadAnchor(ctx context.Context, arg ConversationReadAnchorParams) (string, error)
+	ConversationReadFilteredCounts(ctx context.Context, arg ConversationReadFilteredCountsParams) (ConversationReadFilteredCountsRow, error)
+	ConversationReadLongSort(ctx context.Context, arg ConversationReadLongSortParams) (bool, error)
+	ConversationReadMemberCounts(ctx context.Context, arg ConversationReadMemberCountsParams) (ConversationReadMemberCountsRow, error)
+	ConversationReadMemberDate(ctx context.Context, arg ConversationReadMemberDateParams) (pgtype.Timestamptz, error)
+	ConversationReadOlderCount(ctx context.Context, arg ConversationReadOlderCountParams) (int64, error)
+	ConversationReadSelectedUIDs(ctx context.Context, arg ConversationReadSelectedUIDsParams) ([]ConversationReadSelectedUIDsRow, error)
+	// Each directional branch remains an index range scan even with a generic plan.
+	ConversationReadWindow(ctx context.Context, arg ConversationReadWindowParams) ([]ConversationReadWindowRow, error)
+	ConversationSetEnabled(ctx context.Context, arg ConversationSetEnabledParams) (int64, error)
+	ConversationSetGroups(ctx context.Context, arg ConversationSetGroupsParams) error
+	ConversationStageHeaders(ctx context.Context, arg ConversationStageHeadersParams) error
+	ConversationStagedRanges(ctx context.Context, arg ConversationStagedRangesParams) ([]ConversationStagedRangesRow, error)
+	ConversationStoreFolder(ctx context.Context, arg ConversationStoreFolderParams) error
+	ConversationSyncFlags(ctx context.Context, arg ConversationSyncFlagsParams) error
+	ConversationVisibilityChanged(ctx context.Context, arg ConversationVisibilityChangedParams) (bool, error)
 	CountDeliveryEventsByStatus(ctx context.Context, arg CountDeliveryEventsByStatusParams) ([]CountDeliveryEventsByStatusRow, error)
 	CountDomainsByTenant(ctx context.Context, tenantID int64) (int64, error)
 	CountMailboxesByTenant(ctx context.Context, tenantID int64) (int64, error)
