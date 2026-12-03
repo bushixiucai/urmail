@@ -26,7 +26,9 @@ func TestPostfixFromAuthorizationRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	go func() { _ = Serve(listener, fakeHandler{mapRaw: "alice@example.test\talice@example.test\n"}) }()
+	go func() {
+		_ = Serve(listener, fakeHandler{mapRaw: "alice@example.test\talice@example.test\nalias@example.test\talice@example.test\n"})
+	}()
 	fixedCommand := func(binary string, args ...string) {
 		t.Helper()
 		output, e := exec.CommandContext(ctx, binary, args...).CombinedOutput()
@@ -50,7 +52,8 @@ func TestPostfixFromAuthorizationRuntime(t *testing.T) {
 		allowed    bool
 	}{
 		{"owner", "Alice <alice@example.test>", true},
-		{"same_domain", "Other <other@example.test>", true},
+		{"authorized_alias", "Alias <alias@example.test>", true},
+		{"ungranted_same_domain", "Other <other@example.test>", false},
 		{"quoted_display", "\"Display: @ outside.test\" <alice@example.test>", true},
 		{"foreign", "Alice <alice@outside.test>", false},
 		{"list", "alice@example.test, foreign@outside.test", false},
@@ -100,5 +103,5 @@ func TestPostfixFromAuthorizationRuntime(t *testing.T) {
 			}
 		})
 	}
-	t.Log("PASS real Postfix SMTP AUTH + milter negotiation/EOH + strict single From domain authorization")
+	t.Log("PASS real Postfix SMTP AUTH + milter negotiation/EOH + strict single From address authorization")
 }
