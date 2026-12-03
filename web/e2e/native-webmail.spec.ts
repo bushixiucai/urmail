@@ -80,6 +80,64 @@ test("HTML mail blocks CSS, SVG and image tracking in a sandboxed frame", async 
   ).toEqual({ scriptRan: false, opaque: true });
 });
 
+test("one sanitized message reflows when only the reading pane changes width", async ({
+  page,
+  baseURL,
+}) => {
+  const loopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
+  if (!baseURL || !loopbackHosts.includes(new URL(baseURL).hostname)) {
+    throw new Error("Native webmail fixtures require a loopback Vite server");
+  }
+  const html = await readFile(
+    resolve(
+      process.cwd(),
+      "../internal/webmail/testdata/corpus/INBOX-37846-infura-dark.golden.html",
+    ),
+    "utf8",
+  );
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (!loopbackHosts.includes(url.hostname)) {
+      await route.abort();
+      return;
+    }
+    if (url.pathname === "/__webmail_layout_fixture") {
+      await route.fulfill({
+        contentType: "text/html",
+        body: '<iframe sandbox="allow-same-origin" style="border:0;width:955px"></iframe>',
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto("/__webmail_layout_fixture");
+  const frame = page.locator("iframe");
+  await frame.evaluate(async (element, html) => {
+    const modulePath = "/src/features/webmail/sanitize-html-mail.ts";
+    const { sanitizeHtmlMail } = await import(/* @vite-ignore */ modulePath);
+    (element as HTMLIFrameElement).srcdoc = sanitizeHtmlMail(html);
+  }, html);
+  const body = page
+    .frameLocator("iframe")
+    .locator("div[style*='550px']")
+    .first();
+  await expect(body).toBeVisible();
+  const initial = await frame.getAttribute("srcdoc");
+  for (const [width, expected] of [
+    [955, 550],
+    [375, 359],
+    [955, 550],
+  ]) {
+    await frame.evaluate((element, width) => {
+      (element as HTMLIFrameElement).style.width = width + "px";
+    }, width);
+    await expect
+      .poll(async () => (await body.boundingBox())?.width)
+      .toBe(expected);
+  }
+  expect(await frame.getAttribute("srcdoc")).toBe(initial);
+});
+
 interface BrowserDraft {
   uid?: number;
   uid_validity?: number;
