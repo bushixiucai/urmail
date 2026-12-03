@@ -75,12 +75,21 @@ RUN echo "/usr/local/lib" > /etc/ld.so.conf.d/urmail-pg16.conf \
 # dovecot configs keep addressing the mail owner as "vmail", hence a non-unique
 # uid alias instead of a rename. Do not relax the peer policy instead.
 RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
+    && groupadd -g 5001 urmail-mail \
     && useradd -u 5000 -g 5000 -M -N -s /usr/sbin/nologin vmail \
     && useradd -o -u 5000 -g 5000 -M -N -s /usr/sbin/nologin mailinabox \
+    && usermod -aG urmail-mail vmail \
+    && usermod -aG urmail-mail mailinabox \
+    && usermod -aG urmail-mail postfix \
+    && usermod -aG urmail-mail dovecot \
     && test "$(id -u mailinabox)" = "5000" && getent passwd mailinabox >/dev/null \
     && test "$(getent group mailinabox | cut -d: -f3)" = "5000" \
+    && test "$(getent group urmail-mail | cut -d: -f3)" = "5001" \
     && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /srv/urmail/data/sieve /var/lib/urmail /var/lib/urmail-agent /run/urmail \
-    && mkdir -p /run/urmail-policy && chown 5000:5000 /run/urmail-policy /run/urmail /var/lib/urmail \
+    && mkdir -p /run/urmail-policy /var/log/urmail \
+    && chown 5000:5000 /run/urmail /var/lib/urmail \
+    && chown 5000:5001 /run/urmail-policy && chmod 0750 /run/urmail-policy \
+    && chown 0:5001 /var/log/urmail && chmod 0750 /var/log/urmail \
     && install -d -o 0 -g 0 -m 0700 /etc/urmail \
     && install -o 0 -g 0 -m 0600 /dev/null /etc/urmail/agent.env
 

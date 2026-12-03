@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,7 +16,15 @@ import (
 	"time"
 )
 
-var caddyAdminLoadURL = "http://127.0.0.1:2019/load"
+const (
+	defaultCaddyAdminSocket  = "/run/urmail-caddy/admin.sock"
+	defaultCaddyAdminLoadURL = "http://localhost/load"
+)
+
+var (
+	caddyAdminSocketPath = defaultCaddyAdminSocket
+	caddyAdminLoadURL    = defaultCaddyAdminLoadURL
+)
 
 // DefaultCertRenewInterval matches the legacy daily urmail-cert-renew.timer cadence.
 const DefaultCertRenewInterval = 24 * time.Hour
@@ -141,13 +150,22 @@ func (m *ApplyManager) reloadComposeCertificates(domain string) error {
 func reloadCaddyAdmin(caddyfile []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, caddyAdminLoadURL, bytes.NewReader(caddyfile)) // #nosec G107 -- fixed loopback Caddy admin endpoint.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, caddyAdminLoadURL, bytes.NewReader(caddyfile)) // #nosec G107 -- fixed loopback or unix-socket Caddy admin endpoint.
 	if err != nil {
 		return fmt.Errorf("build caddy reload request: %w", err)
 	}
 	req.Header.Set("Content-Type", "text/caddyfile")
 	req.Header.Set("Cache-Control", "must-revalidate")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	client := &http.Client{Timeout: 10 * time.Second}
+	if caddyAdminLoadURL == defaultCaddyAdminLoadURL {
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
+		client.Transport = &http.Transport{
+			DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(dialCtx, "unix", caddyAdminSocketPath)
+			},
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("reload caddy via admin api: %w", err)
 	}

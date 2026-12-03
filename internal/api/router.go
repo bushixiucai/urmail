@@ -569,7 +569,7 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/links/confirm", middleware.RateLimitWindow(60, time.Minute, func(c *gin.Context) (string, bool) {
 			return c.ClientIP(), true
 		}), mailboxNative.LinkConfirm)
-		v1.GET("/internal/status/ready", func(c *gin.Context) {
+		v1.GET("/internal/status/ready", middleware.MetricsAccess(opts.MetricsToken), func(c *gin.Context) {
 			if opts.PlatformPool != nil {
 				c.Set("statusReadyQuerier", opts.PlatformPool)
 			} else {

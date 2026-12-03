@@ -43,10 +43,15 @@ func (s *Server) Start(ctx context.Context) error {
 	// Never fall back to world-writable 0666: restrict to 0660 and chgrp to the
 	// shared mail group (urmail-mail in Compose, postfix on host/systemd) when
 	// resolvable.
+	sockDir := filepath.Dir(s.SocketPath)
 	for _, groupName := range []string{"urmail-mail", "postfix"} {
 		if group, err := user.LookupGroup(groupName); err == nil {
-			if gid, err := strconv.Atoi(group.Gid); err == nil && os.Chown(s.SocketPath, -1, gid) == nil {
-				break
+			if gid, err := strconv.Atoi(group.Gid); err == nil {
+				_ = os.Chown(sockDir, -1, gid)
+				_ = os.Chmod(sockDir, 0o750)
+				if os.Chown(s.SocketPath, -1, gid) == nil {
+					break
+				}
 			}
 		}
 	}
