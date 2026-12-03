@@ -594,7 +594,7 @@ export function WebmailMessageList({
           total: totalCount ?? messages.length,
         })
       : "";
-  // md 档列宽有限，隐藏「已加载」前缀只留数字区间（B3-2 防列头折行）。
+  // Use the actual list width to choose the compact count.
   const loadedLabelShort = partialSearch
     ? loadedLabel
     : messages.length > 0
@@ -1002,8 +1002,8 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
-          <div className="flex flex-1 basis-32 items-center gap-2 min-w-0">
+        <div className="@container/list-header min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
+          <div className="flex flex-auto basis-max max-w-full flex-wrap items-center gap-x-2 gap-y-1">
             <button
               data-testid="select-all-button"
               type="button"
@@ -1023,20 +1023,24 @@ export function WebmailMessageList({
             </button>
             <span
               data-testid="folder-name-header"
-              className="font-semibold text-[var(--vellum-ink)] truncate whitespace-nowrap min-w-0"
+              className="max-w-full font-semibold text-[var(--vellum-ink)] [overflow-wrap:anywhere]"
             >
               {decodeFolderName(folderName)}
             </span>
             <span
               data-testid="loaded-range"
-              className="min-w-0 truncate whitespace-nowrap text-xs text-[var(--vellum-ink-secondary)]"
+              className="max-w-full text-xs text-[var(--vellum-ink-secondary)] [overflow-wrap:anywhere]"
             >
-              <span className="hidden lg:inline">{loadedLabel}</span>
-              <span className="lg:hidden">{loadedLabelShort}</span>
+              <span className="hidden @min-[27rem]/list-header:inline">
+                {loadedLabel}
+              </span>
+              <span className="@min-[27rem]/list-header:hidden">
+                {loadedLabelShort}
+              </span>
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="ml-auto flex items-center gap-1.5 shrink-0">
             {onOpenFilters && (
               <button
                 type="button"
