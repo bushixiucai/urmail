@@ -70,6 +70,10 @@ func retentionRead(ctx context.Context, store OffsiteStore, object RemoteObject,
 	return buf.Bytes(), nil
 }
 func retentionManifest(raw []byte, stamp string, now time.Time) (*Manifest, error) {
+	return retentionManifestWithMode(raw, stamp, now, false)
+}
+
+func retentionManifestWithMode(raw []byte, stamp string, now time.Time, allowOnlineSnapshot bool) (*Manifest, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var m Manifest
@@ -79,7 +83,7 @@ func retentionManifest(raw []byte, stamp string, now time.Time) (*Manifest, erro
 	if decoder.Decode(new(any)) != io.EOF {
 		return nil, fmt.Errorf("retention manifest trailing data")
 	}
-	if (m.Version != ManifestVersion2 && m.Version != ManifestVersion3) || m.Scope != ScopeComplete || !m.Consistent || m.CreatedAt.IsZero() || m.CreatedAt.After(now) || StampFor(m.CreatedAt) != stamp || m.Encryption == nil || m.Encryption.Algorithm != EncryptionAlgorithmAge || (len(m.Artifacts) != 3 && len(m.Artifacts) != 4) {
+	if (m.Version != ManifestVersion2 && m.Version != ManifestVersion3) || m.Scope != ScopeComplete || (!m.Consistent && !allowOnlineSnapshot) || m.CreatedAt.IsZero() || m.CreatedAt.After(now) || StampFor(m.CreatedAt) != stamp || m.Encryption == nil || m.Encryption.Algorithm != EncryptionAlgorithmAge || (len(m.Artifacts) != 3 && len(m.Artifacts) != 4) {
 		return nil, fmt.Errorf("retention requires a complete nonfuture stamp-bound encrypted manifest")
 	}
 	if m.Version == ManifestVersion3 {
@@ -123,7 +127,7 @@ func (w *Worker) inspectRetentionGeneration(ctx context.Context, object RemoteOb
 	if e != nil {
 		return out, e
 	}
-	m, e := retentionManifest(raw, stamp, w.now())
+	m, e := retentionManifestWithMode(raw, stamp, w.now(), w.AllowOnlineSnapshot)
 	if e != nil {
 		return out, e
 	}

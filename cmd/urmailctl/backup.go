@@ -29,7 +29,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		return runBackupOffsite(ctx, args)
 	}
 	outDir := "/var/backups/urmail"
-	includeMail, maintenance := false, false
+	includeMail, maintenance, onlineCompose := false, false, false
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--stamp" {
@@ -50,12 +50,18 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		if args[i] == "--maintenance" {
 			maintenance = true
 		}
+		if args[i] == "--online-compose" {
+			onlineCompose = true
+		}
 		if args[i] == "--out-dir" && i+1 < len(args) {
 			outDir = args[i+1]
 			i++
 		}
 	}
-	if includeMail && !maintenance {
+	if maintenance && onlineCompose {
+		return fmt.Errorf("--maintenance and --online-compose are mutually exclusive")
+	}
+	if includeMail && !maintenance && !onlineCompose {
 		return fmt.Errorf("complete mail backups require --maintenance")
 	}
 	if held, heldErr := backupWritersHeldChecked(); heldErr != nil {
@@ -82,6 +88,9 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if onlineCompose && (!composeBackupRuntime(cfg) || cfg.IsSQLite()) {
+		return errors.New("--online-compose requires a Compose PostgreSQL runtime")
 	}
 	queueRoot, queueArchivePath := "", ""
 	if includeMail {
@@ -130,11 +139,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		}
 	}
 	tarArgs := append([]string{"-czf", configArchive, "-C", "/", "--"}, paths...)
-	cmd := exec.CommandContext(ctx, "tar", tarArgs...) // #nosec G204 G702 -- root CLI uses a fixed executable and separate validated path arguments.
-
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := runTarArchive(ctx, false, tarArgs...); err != nil {
 		return fmt.Errorf("tar config: %w", err)
 	}
 	if err := os.Chmod(configArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
@@ -196,10 +201,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 				return fmt.Errorf("required mail input %s: %w", path, err)
 			}
 		}
-		cmd = exec.CommandContext(ctx, "tar", append([]string{"-czf", mailArchive, "-C", "/", "--"}, mailPaths...)...) // #nosec G204 G702 -- fixed tar command; root-selected storage paths are separate arguments.
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err = cmd.Run(); err != nil {
+		if err = runTarArchive(ctx, onlineCompose, append([]string{"-czf", mailArchive, "-C", "/", "--"}, mailPaths...)...); err != nil {
 			return fmt.Errorf("tar mail: %w", err)
 		}
 		if err = os.Chmod(mailArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
@@ -238,10 +240,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		}
 		queueArchive := filepath.Join(outDir, "urmail-postfix-queue-"+stamp+".tar.gz")
 		queueTarPath := queueArchivePath
-		cmd = exec.CommandContext(ctx, "tar", "-czf", queueArchive, "-C", "/", "--", queueTarPath) // #nosec G204 G702 -- queue root is selected from the fixed native/Compose installation layouts.
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err = cmd.Run(); err != nil {
+		if err = runTarArchive(ctx, onlineCompose, "-czf", queueArchive, "-C", "/", "--", queueTarPath); err != nil {
 			return fmt.Errorf("tar postfix queue: %w", err)
 		}
 		if err = os.Chmod(queueArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
@@ -255,7 +254,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 			Kind:        "dir",
 		}
 	}
-	if includeMail && composeBackupRuntime(cfg) {
+	if includeMail && composeBackupRuntime(cfg) && maintenance {
 		if err = verifyComposeBackupWritersReceipt(currentMaintenanceRoot(), stamp, time.Now()); err != nil {
 			return fmt.Errorf("Compose writers-stopped receipt was not held through queue snapshot: %w", err)
 		}
@@ -273,6 +272,28 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	}
 
 	return nil
+}
+
+var tarExecutable = "tar"
+
+// runTarArchive runs tar with fixed arguments. When allowChanged is true (online
+// snapshots of live Maildir/queue), GNU tar exit code 1 (file changed while
+// reading) is treated as benign, while exit codes > 1 still fail.
+func runTarArchive(ctx context.Context, allowChanged bool, args ...string) error {
+	cmd := exec.CommandContext(ctx, tarExecutable, args...) // #nosec G204 G702 -- fixed tar executable with validated path arguments.
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	if allowChanged {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return nil
+		}
+	}
+	return err
 }
 
 func writeChecksums(path string, files []string) error {
