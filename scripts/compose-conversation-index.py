@@ -69,6 +69,36 @@ def run_once(args):
         command([*ctl, mode, *target], json.dumps(dict(owner, **data),
                 ensure_ascii=False, separators=(",", ":")).encode())
 
+    fields = "uid hdr.date date.received.unixtime size.virtual hdr.from hdr.subject hdr.message-id hdr.references hdr.in-reply-to"
+
+    def fetch_headers(folder, stamp, uids, inline_limit=0):
+        ranges = staged.get((folder, stamp["guid"], stamp["uid_validity"]), [])
+        starts = [start for start, _ in ranges]
+        missing = []
+        for uid in sorted(uids):
+            i = bisect_right(starts, uid) - 1
+            if i < 0 or uid > ranges[i][1]:
+                missing.append(uid)
+        inline_headers = []
+        fetched = 0
+        select = ["mailbox-guid", stamp["guid"]]
+        for i in range(0, len(missing), 512):
+            subset = ",".join(str(uid) for uid in missing[i:i+512])
+            records = command([*base, "fetch", "-u", address, fields, *select, "uid", subset]) or []
+            headers = []
+            for r in records:
+                headers.append(dict(uid=int(r["uid"]), date=r["hdr.date"],
+                    arrival=int(r["date.received.unixtime"]), size=int(r["size.virtual"]),
+                    sender=r["hdr.from"], subject=r["hdr.subject"], message_id=r["hdr.message-id"],
+                    references=r["hdr.references"], in_reply_to=r["hdr.in-reply-to"]))
+            if headers and inline_limit and len(missing) <= inline_limit:
+                inline_headers.extend(headers)
+            elif headers:
+                send("stage", dict(folder=folder, guid=stamp["guid"],
+                                   uid_validity=stamp["uid_validity"], headers=headers))
+            fetched += len(records)
+        return inline_headers, fetched
+
     first = inventory()
     folders = sorted(set(args.folder or (set(first) | set(old))))
     changes = []
@@ -87,40 +117,42 @@ def run_once(args):
         if not stamp:
             continue
         # A matching UIDVALIDITY and folder GUID makes old headers immutable.
-        next_uid = (state["uid_next"] if state.get("guid") == stamp["guid"] and
-                    state.get("uid_validity") == stamp["uid_validity"] else 1)
+        same_gen = (state.get("revision", 0) > 0 and state.get("guid") == stamp["guid"] and
+                    state.get("uid_validity") == stamp["uid_validity"])
+        next_uid = state["uid_next"] if same_gen else 1
         select = ["mailbox-guid", stamp["guid"]]
-        delta = (state and all(state.get(k) == stamp[k] for k in
-                 ("guid", "uid_validity", "uid_next", "message_count")) and
+        delta = (same_gen and
+                 all(state.get(k) == stamp[k] for k in ("uid_next", "message_count")) and
                  state["highest_modseq"] < stamp["highest_modseq"])
-        query = ["modseq", str(state["highest_modseq"] + 1)] if delta else ["all"]
-        flags = command([*base, "fetch", "-u", address, "uid flags", *select, *query]) or []
-        change["flags"] = [dict(uid=int(r["uid"]), flags=r["flags"].split()) for r in flags]
         if delta:
+            flags = command([*base, "fetch", "-u", address, "uid flags", *select,
+                             "modseq", str(state["highest_modseq"] + 1)]) or []
+            change["flags"] = [dict(uid=int(r["uid"]), flags=r["flags"].split()) for r in flags]
             change["flag_delta"] = True
             flag_changes += len(flags)
             continue
-        ranges = staged.get((folder, stamp["guid"], stamp["uid_validity"]), [])
-        starts = [start for start, _ in ranges]
-        uids = []
-        for uid in sorted(r["uid"] for r in change["flags"] if r["uid"] >= next_uid):
-            i = bisect_right(starts, uid) - 1
-            if i < 0 or uid > ranges[i][1]:
-                uids.append(uid)
-        fields = "uid hdr.date date.received.unixtime size.virtual hdr.from hdr.subject hdr.message-id hdr.references hdr.in-reply-to"
-        for i in range(0, len(uids), 512):
-            subset = ",".join(str(uid) for uid in uids[i:i+512])
-            records = command([*base, "fetch", "-u", address, fields, *select, "uid", subset]) or []
-            headers = []
-            for r in records:
-                headers.append(dict(uid=int(r["uid"]), date=r["hdr.date"],
-                    arrival=int(r["date.received.unixtime"]), size=int(r["size.virtual"]),
-                    sender=r["hdr.from"], subject=r["hdr.subject"], message_id=r["hdr.message-id"],
-                    references=r["hdr.references"], in_reply_to=r["hdr.in-reply-to"]))
-            if headers:
-                send("stage", dict(folder=folder, guid=stamp["guid"],
-                                   uid_validity=stamp["uid_validity"], headers=headers))
-            new_headers += len(records)
+        if (same_gen and stamp["uid_next"] > state["uid_next"] and
+                stamp["message_count"] > state["message_count"] and
+                stamp["highest_modseq"] > state["highest_modseq"]):
+            new_rows = command([*base, "fetch", "-u", address, "uid flags", *select,
+                                "uid", f"{state['uid_next']}:*"]) or []
+            new_flags = {int(r["uid"]): r["flags"].split() for r in new_rows if int(r["uid"]) >= state["uid_next"]}
+            if state["message_count"] + len(new_flags) == stamp["message_count"]:
+                mod_rows = command([*base, "fetch", "-u", address, "uid flags", *select,
+                                    "modseq", str(state["highest_modseq"] + 1)]) or []
+                merged = {int(r["uid"]): r["flags"].split() for r in mod_rows}
+                merged.update(new_flags)
+                change["flags"] = [dict(uid=uid, flags=merged[uid]) for uid in sorted(merged)]
+                inline_headers, fetched = fetch_headers(folder, stamp, new_flags.keys(), inline_limit=64)
+                change["headers"] = inline_headers
+                change["append_delta"] = True
+                new_headers += fetched
+                flag_changes += len(mod_rows)
+                continue
+        flags = command([*base, "fetch", "-u", address, "uid flags", *select, "all"]) or []
+        change["flags"] = [dict(uid=int(r["uid"]), flags=r["flags"].split()) for r in flags]
+        _, fetched = fetch_headers(folder, stamp, (r["uid"] for r in change["flags"] if r["uid"] >= next_uid))
+        new_headers += fetched
     if changes:
         last = inventory()
         if any(first.get(folder) != last.get(folder) for folder in folders):

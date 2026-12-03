@@ -116,6 +116,7 @@ func replyIDs(references, inReplyTo string) []string {
 
 type groupUpdate struct {
 	changedExisting bool
+	oldGroup        string
 	Folder          string `json:"folder"`
 	UID             int64  `json:"uid"`
 	GroupID         string `json:"group_id"`
@@ -182,7 +183,7 @@ func assignGroups(rows []storepg.ConversationEdgesRow) []groupUpdate {
 		digest := sha256.Sum256([]byte(anchors[find(keys[i])]))
 		group := hex.EncodeToString(digest[:])
 		if group != r.ConversationID {
-			updates = append(updates, groupUpdate{Folder: r.Folder, UID: r.Uid, GroupID: group, changedExisting: r.ConversationID != ""})
+			updates = append(updates, groupUpdate{Folder: r.Folder, UID: r.Uid, GroupID: group, oldGroup: r.ConversationID, changedExisting: r.ConversationID != ""})
 		}
 	}
 	return updates

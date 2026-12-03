@@ -199,6 +199,7 @@ func TestConversationSnapshotPostgres(t *testing.T) {
 	}
 
 	checkRetainedTraversal(t, platform, app, owner, s.Address)
+	checkAppendDelta(t, platform, owner, s.Address)
 }
 
 // Move a conversation that the reader has not reached above the first page,
@@ -275,11 +276,73 @@ func checkRetainedTraversal(t *testing.T, platform, app *db.Pool, owner Owner, a
 		}
 		pages = read(1, visited[len(visited)-1], 3)
 	}
-	var expected []string
+	expected := make([]string, 0, len(original.Rows))
 	for _, r := range original.Rows {
 		expected = append(expected, r.ID)
 	}
 	if !slices.Equal(expected, visited) {
 		t.Fatalf("retained ordering changed: got %v want %v", visited, expected)
+	}
+}
+
+func checkAppendDelta(t *testing.T, platform *db.Pool, owner Owner, address string) {
+	t.Helper()
+	ctx := t.Context()
+	st := Stamp{"2123456789abcdef0123456789abcdef", 77, 4, 3, 10}
+	initial := Folder{
+		Name:   "AppendDelta",
+		Before: &st,
+		After:  &st,
+		Flags:  []FlagRow{{1, []string{}}, {2, []string{}}, {3, []string{`\Seen`}}},
+		Headers: []Header{
+			{UID: 1, Date: "1 Dec 2025 10:00:00 +0000", Subject: "Root", MessageID: "<ad-1@example.test>"},
+			{UID: 2, Date: "2 Dec 2025 10:00:00 +0000", Subject: "Solo", MessageID: "<ad-2@example.test>"},
+			{UID: 3, Date: "3 Dec 2025 10:00:00 +0000", Subject: "Third", MessageID: "<ad-3@example.test>"},
+		},
+	}
+	if err := Sync(ctx, platform, Snapshot{owner, address, []Folder{initial}}); err != nil {
+		t.Fatal(err)
+	}
+	// Reject append_delta when new count mismatches old.Count + len(newFlags).
+	badStamp := Stamp{st.GUID, st.Validity, 5, 3, 11}
+	bad := Folder{
+		Name:        "AppendDelta",
+		AppendDelta: true,
+		Revision:    1,
+		Before:      &badStamp,
+		After:       &badStamp,
+		Flags:       []FlagRow{{4, []string{}}},
+		Headers:     []Header{{UID: 4, Date: "4 Dec 2025 10:00:00 +0000", MessageID: "<ad-4@example.test>"}},
+	}
+	if err := Sync(ctx, platform, Snapshot{owner, address, []Folder{bad}}); err == nil {
+		t.Fatal("append_delta with unchanged message_count accepted")
+	}
+
+	// Valid pure append: UID 4 replies to UID 1, UID 5 is standalone, and UID 1 is marked \Seen concurrently.
+	nextStamp := Stamp{st.GUID, st.Validity, 6, 5, 12}
+	delta := Folder{
+		Name:        "AppendDelta",
+		AppendDelta: true,
+		Revision:    1,
+		Before:      &nextStamp,
+		After:       &nextStamp,
+		Flags:       []FlagRow{{1, []string{`\Seen`}}, {4, []string{}}, {5, []string{}}},
+		Headers: []Header{
+			{UID: 4, Date: "4 Dec 2025 10:00:00 +0000", Subject: "Re: Root", MessageID: "<ad-4@example.test>", InReplyTo: "<ad-1@example.test>"},
+			{UID: 5, Date: "5 Dec 2025 10:00:00 +0000", Subject: "Fresh", MessageID: "<ad-5@example.test>"},
+		},
+	}
+	if err := Sync(ctx, platform, Snapshot{owner, address, []Folder{delta}}); err != nil {
+		t.Fatal(err)
+	}
+	var rows, visible, threadCount, threadUnread, freshUnread int
+	if err := platform.QueryRow(ctx, `SELECT row_count, visible_count FROM mailbox_conversation_folders WHERE tenant_id=$1 AND mailbox_id=$2 AND folder='AppendDelta'`, owner.TenantID, owner.MailboxID).Scan(&rows, &visible); err != nil || rows != 4 || visible != 5 {
+		t.Fatalf("append_delta folder counts rows=%d visible=%d err=%v", rows, visible, err)
+	}
+	if err := platform.QueryRow(ctx, `SELECT member_count, unread_count FROM mailbox_conversation_rows WHERE tenant_id=$1 AND mailbox_id=$2 AND folder='AppendDelta' AND latest_uid=4`, owner.TenantID, owner.MailboxID).Scan(&threadCount, &threadUnread); err != nil || threadCount != 2 || threadUnread != 1 {
+		t.Fatalf("append_delta thread count=%d unread=%d err=%v", threadCount, threadUnread, err)
+	}
+	if err := platform.QueryRow(ctx, `SELECT unread_count FROM mailbox_conversation_rows WHERE tenant_id=$1 AND mailbox_id=$2 AND folder='AppendDelta' AND latest_uid=5`, owner.TenantID, owner.MailboxID).Scan(&freshUnread); err != nil || freshUnread != 1 {
+		t.Fatalf("append_delta fresh unread=%d err=%v", freshUnread, err)
 	}
 }
