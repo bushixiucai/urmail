@@ -81,9 +81,9 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, bool, error) {
 	for _, tok := range tokens {
 		lower := strings.ToLower(tok)
 		switch {
-		case lower == "unseen" || lower == "is:unseen":
+		case lower == "unseen" || lower == "is:unseen" || lower == "unread" || lower == "is:unread":
 			parts = append(parts, "UNSEEN")
-		case lower == "flagged" || lower == "is:flagged":
+		case lower == "flagged" || lower == "is:flagged" || lower == "starred" || lower == "is:starred":
 			parts = append(parts, "FLAGGED")
 		case lower == "is:undated":
 			onlyUndated = true

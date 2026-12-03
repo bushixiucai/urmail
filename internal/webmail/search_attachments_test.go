@@ -7,6 +7,19 @@ func TestAdvancedSearchGrammar(t *testing.T) {
 	if err != nil || !attachment || criteria != `SINCE 29-Feb-2024 BEFORE 28-Oct-2026 TO "Bob Smith" BODY "invoice"` {
 		t.Fatalf("%q %v %v", criteria, attachment, err)
 	}
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"is:unread", "UNSEEN"},
+		{"unread", "UNSEEN"},
+		{"is:starred", "FLAGGED"},
+		{"starred", "FLAGGED"},
+	} {
+		if got, _, err := buildSearchPlan(tc.query); err != nil || got != tc.want {
+			t.Fatalf("buildSearchPlan(%q) = (%q, %v), want %q", tc.query, got, err, tc.want)
+		}
+	}
 	for _, query := range []string{`since:2025-02-29`, `since:0000-01-01`, `before:2026-1-01`, `has:attachments`, `to:`, `body:`, `before:"2026-10-28 OR ALL"`} {
 		if _, _, err := buildSearchPlan(query); err == nil {
 			t.Fatalf("accepted %q", query)
