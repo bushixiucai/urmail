@@ -33,7 +33,7 @@ const (
 	// 0006_domain_tls_period_check：既有库的 TLS 周期 CHECK 重建 +
 	// 0007_backup_offsite_state：备份运行的异地处置列)。
 	// Startup verification fails closed unless PRAGMA user_version matches this exact version.
-	ExpectedSchemaVersion = 8
+	ExpectedSchemaVersion = 9
 
 	busyTimeoutMs    = 5000
 	pragmaTimeout    = 10 * time.Second

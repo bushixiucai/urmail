@@ -587,6 +587,20 @@ type MailboxAliases struct {
 	SenderLogins []string `json:"sender_logins"`
 }
 
+type MailboxAppPasswords struct {
+	ID           int64         `json:"id"`
+	TenantID     int64         `json:"tenant_id"`
+	MailboxID    int64         `json:"mailbox_id"`
+	Name         string        `json:"name"`
+	Prefix       string        `json:"prefix"`
+	PasswordHash string        `json:"password_hash"`
+	Scopes       string        `json:"scopes"`
+	LastUsedAt   sql.NullInt64 `json:"last_used_at"`
+	ExpiresAt    sql.NullInt64 `json:"expires_at"`
+	RevokedAt    sql.NullInt64 `json:"revoked_at"`
+	CreatedAt    int64         `json:"created_at"`
+}
+
 type MailboxCalendars struct {
 	ID        int64  `json:"id"`
 	TenantID  int64  `json:"tenant_id"`
@@ -755,6 +769,20 @@ type MailboxFolders struct {
 	FlagsJson   string `json:"flags_json"`
 	UidValidity int64  `json:"uid_validity"`
 	CreatedAt   int64  `json:"created_at"`
+}
+
+type MailboxForwardingTargets struct {
+	ID              int64         `json:"id"`
+	TenantID        int64         `json:"tenant_id"`
+	MailboxID       int64         `json:"mailbox_id"`
+	TargetEmail     string        `json:"target_email"`
+	VerifiedAt      sql.NullInt64 `json:"verified_at"`
+	VerifyCodeHash  string        `json:"verify_code_hash"`
+	VerifyExpiresAt sql.NullInt64 `json:"verify_expires_at"`
+	LastForwardedAt sql.NullInt64 `json:"last_forwarded_at"`
+	LastError       string        `json:"last_error"`
+	CreatedAt       int64         `json:"created_at"`
+	UpdatedAt       int64         `json:"updated_at"`
 }
 
 type MailboxImportItems struct {
@@ -1033,24 +1061,28 @@ type MailboxUsage struct {
 }
 
 type Mailboxes struct {
-	ID                    int64       `json:"id"`
-	TenantID              int64       `json:"tenant_id"`
-	DomainID              int64       `json:"domain_id"`
-	LocalPart             string      `json:"local_part"`
-	Address               string      `json:"address"`
-	DisplayName           pgtype.Text `json:"display_name"`
-	PasswordHash          string      `json:"password_hash"`
-	QuotaBytes            int64       `json:"quota_bytes"`
-	Status                string      `json:"status"`
-	SendEnabled           bool        `json:"send_enabled"`
-	SieveScript           pgtype.Text `json:"sieve_script"`
-	CreatedAt             int64       `json:"created_at"`
-	BytesUsed             int64       `json:"bytes_used"`
-	UsageMeasuredAt       int64       `json:"usage_measured_at"`
-	UsageError            pgtype.Text `json:"usage_error"`
-	PasswordVersion       int64       `json:"password_version"`
-	PasswordRevokePending bool        `json:"password_revoke_pending"`
-	SieveMode             string      `json:"sieve_mode"`
+	ID                    int64          `json:"id"`
+	TenantID              int64          `json:"tenant_id"`
+	DomainID              int64          `json:"domain_id"`
+	LocalPart             string         `json:"local_part"`
+	Address               string         `json:"address"`
+	DisplayName           sql.NullString `json:"display_name"`
+	PasswordHash          string         `json:"password_hash"`
+	QuotaBytes            int64          `json:"quota_bytes"`
+	Status                string         `json:"status"`
+	SendEnabled           int64          `json:"send_enabled"`
+	SieveScript           sql.NullString `json:"sieve_script"`
+	CreatedAt             int64          `json:"created_at"`
+	BytesUsed             int64          `json:"bytes_used"`
+	UsageMeasuredAt       sql.NullInt64  `json:"usage_measured_at"`
+	UsageError            sql.NullString `json:"usage_error"`
+	PasswordVersion       int64          `json:"password_version"`
+	PasswordRevokePending int64          `json:"password_revoke_pending"`
+	SieveMode             string         `json:"sieve_mode"`
+	MfaEnabled            int64          `json:"\"mfa_enabled\""`
+	MfaSecret             sql.NullString `json:"\"mfa_secret\""`
+	MfaRecoveryCodes      string         `json:"\"mfa_recovery_codes\""`
+	CredentialVersion     int64          `json:"\"credential_version\""`
 }
 
 type ManagedDnsZones struct {

@@ -115,7 +115,7 @@ type Querier interface {
 	// scope: tenant
 	CreateDomain(ctx context.Context, arg CreateDomainParams) (CreateDomainRow, error)
 	// scope: tenant
-	CreateMailbox(ctx context.Context, arg CreateMailboxParams) (Mailboxes, error)
+	CreateMailbox(ctx context.Context, arg CreateMailboxParams) (CreateMailboxRow, error)
 	// scope: tenant
 	CreateMailboxImportItem(ctx context.Context, arg CreateMailboxImportItemParams) error
 	// scope: tenant
@@ -233,9 +233,9 @@ type Querier interface {
 	// scope: tenant
 	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
 	// scope: tenant
-	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (Mailboxes, error)
+	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error)
 	// scope: tenant
-	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (Mailboxes, error)
+	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error)
 	// scope: tenant
 	GetMailboxEASPingConfig(ctx context.Context, arg GetMailboxEASPingConfigParams) (GetMailboxEASPingConfigRow, error)
 	// scope: tenant
@@ -349,9 +349,9 @@ type Querier interface {
 	// scope: tenant
 	ListMailboxImportJobs(ctx context.Context, arg ListMailboxImportJobsParams) ([]MailboxImportJobs, error)
 	// scope: tenant
-	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]Mailboxes, error)
+	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error)
 	// scope: tenant
-	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]Mailboxes, error)
+	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]ListMailboxesByTenantRow, error)
 	// scope: tenant
 	ListMailboxesWithLegalHold(ctx context.Context, tenantID int64) ([]pgtype.Int8, error)
 	// scope: tenant
@@ -524,17 +524,19 @@ type Querier interface {
 	// scope: tenant
 	UpdateAlias(ctx context.Context, arg UpdateAliasParams) (MailboxAliases, error)
 	// scope: tenant
+	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (MailboxAliases, error)
+	// scope: tenant
 	UpdateDomainModeStatus(ctx context.Context, arg UpdateDomainModeStatusParams) (UpdateDomainModeStatusRow, error)
 	// scope: tenant
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (UpdateDomainStatusRow, error)
 	// scope: tenant
-	UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (Mailboxes, error)
+	UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (UpdateMailboxPasswordRow, error)
 	// scope: tenant
-	UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (Mailboxes, error)
+	UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (UpdateMailboxQuotaRow, error)
 	// scope: tenant
 	UpdateMailboxSettings(ctx context.Context, arg UpdateMailboxSettingsParams) (UpdateMailboxSettingsRow, error)
 	// scope: tenant
-	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (Mailboxes, error)
+	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error)
 	// scope: tenant
 	UpdateMarketingFlowDefinition(ctx context.Context, arg UpdateMarketingFlowDefinitionParams) (MarketingFlowDefinitions, error)
 	// scope: platform

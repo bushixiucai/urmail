@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +28,8 @@ type RuleCondition struct {
 	Value  string `json:"value"`
 }
 
+var labelKeywordPattern = regexp.MustCompile(`^\$urmail_l_[a-z0-9]{1,16}$`)
+
 // Rule is one bounded header condition (or compound conditions) and delivery action.
 type Rule struct {
 	Disabled   bool            `json:"disabled,omitempty"`
@@ -36,16 +40,22 @@ type Rule struct {
 	MatchType  string          `json:"match_type,omitempty"` // "all" or "any"
 	Action     string          `json:"action"`
 	Folder     string          `json:"folder,omitempty"`
+	MarkRead   bool            `json:"mark_read,omitempty"`
+	Star       bool            `json:"star,omitempty"`
+	Labels     []string        `json:"labels,omitempty"`
+	ForwardTo  string          `json:"forward_to,omitempty"`
+	Continue   bool            `json:"continue,omitempty"`
 }
 
-// Vacation is a finite, deduplicated automatic reply schedule.
+// Vacation is a finite or user-controlled automatic reply schedule.
 type Vacation struct {
-	Enabled bool      `json:"enabled"`
-	Subject string    `json:"subject"`
-	Message string    `json:"message"`
-	Days    int       `json:"days"`
-	From    time.Time `json:"from"`
-	Until   time.Time `json:"until"`
+	Enabled    bool      `json:"enabled"`
+	Subject    string    `json:"subject"`
+	Message    string    `json:"message"`
+	Days       int       `json:"days"`
+	From       time.Time `json:"from"`
+	Until      time.Time `json:"until"`
+	Indefinite bool      `json:"indefinite,omitempty"`
 }
 
 // Forwarding is an explicit keep-and-forward or forward-only instruction.
@@ -59,9 +69,10 @@ type Forwarding struct {
 
 // Rules contains the complete user-confirmed mailbox policy.
 type Rules struct {
-	Rules      []Rule      `json:"rules"`
-	Forwarding *Forwarding `json:"forwarding,omitempty"`
-	Vacation   Vacation    `json:"vacation"`
+	Rules             []Rule       `json:"rules"`
+	Forwarding        *Forwarding  `json:"forwarding,omitempty"`
+	ForwardingTargets []Forwarding `json:"forwarding_targets,omitempty"`
+	Vacation          Vacation     `json:"vacation"`
 }
 
 // forwardingTargetValid accepts one concrete mailbox address as target.
@@ -92,6 +103,39 @@ func folderValid(value string) bool {
 	return true
 }
 
+func validateCondition(c RuleCondition) error {
+	switch c.Header {
+	case "subject", "from", "to", "cc", "subaddress", "body":
+		switch c.Match {
+		case "contains", "not_contains", "is", "is_not", "matches":
+		default:
+			return ErrInvalidRules
+		}
+		if len(c.Value) == 0 || len(c.Value) > 2000 || strings.ContainsRune(c.Value, 0) {
+			return ErrInvalidRules
+		}
+		return nil
+	case "has_attachment":
+		if c.Match != "" && c.Match != "is" && c.Match != "is_not" {
+			return ErrInvalidRules
+		}
+		return nil
+	case "size":
+		if c.Match != "over" && c.Match != "under" {
+			return ErrInvalidRules
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(c.Value), 10, 64)
+		if err != nil || n <= 0 || n > 1<<30 {
+			return ErrInvalidRules
+		}
+		return nil
+	case "always":
+		return nil
+	default:
+		return ErrInvalidRules
+	}
+}
+
 func effectiveConditions(rule Rule) ([]RuleCondition, string, error) {
 	if len(rule.Conditions) > 0 {
 		if len(rule.Conditions) > 10 {
@@ -105,42 +149,76 @@ func effectiveConditions(rule Rule) ([]RuleCondition, string, error) {
 			return nil, "", ErrInvalidRules
 		}
 		for _, c := range rule.Conditions {
-			if c.Header != "subject" && c.Header != "from" && c.Header != "to" && c.Header != "cc" {
-				return nil, "", ErrInvalidRules
-			}
-			if c.Match != "contains" && c.Match != "is" {
-				return nil, "", ErrInvalidRules
-			}
-			if len(c.Value) == 0 || len(c.Value) > 2000 || strings.ContainsRune(c.Value, 0) {
-				return nil, "", ErrInvalidRules
+			if err := validateCondition(c); err != nil {
+				return nil, "", err
 			}
 		}
 		return rule.Conditions, matchType, nil
 	}
 
-	if rule.Header != "subject" && rule.Header != "from" && rule.Header != "to" && rule.Header != "cc" {
-		return nil, "", ErrInvalidRules
-	}
-	if rule.Match != "contains" && rule.Match != "is" {
-		return nil, "", ErrInvalidRules
-	}
-	if len(rule.Value) == 0 || len(rule.Value) > 2000 || strings.ContainsRune(rule.Value, 0) {
-		return nil, "", ErrInvalidRules
-	}
-	return []RuleCondition{{
+	single := RuleCondition{
 		Header: rule.Header,
 		Match:  rule.Match,
 		Value:  rule.Value,
-	}}, "all", nil
+	}
+	if err := validateCondition(single); err != nil {
+		return nil, "", err
+	}
+	return []RuleCondition{single}, "all", nil
+}
+
+func renderSingleExpr(c RuleCondition) string {
+	switch c.Header {
+	case "always":
+		return "true"
+	case "size":
+		n, _ := strconv.ParseInt(strings.TrimSpace(c.Value), 10, 64)
+		return fmt.Sprintf("size :%s %d", c.Match, n)
+	case "has_attachment":
+		want := c.Value == "" || c.Value == "true" || c.Value == "1" || c.Value == "yes"
+		if want == (c.Match == "is_not") {
+			return `not header :contains "Content-Type" "multipart/mixed"`
+		}
+		return `header :contains "Content-Type" "multipart/mixed"`
+	case "body":
+		switch c.Match {
+		case "not_contains":
+			return fmt.Sprintf("not body :text :contains %s", literal(c.Value))
+		case "is_not":
+			return fmt.Sprintf("not body :text :is %s", literal(c.Value))
+		default:
+			return fmt.Sprintf("body :text :%s %s", c.Match, literal(c.Value))
+		}
+	case "subaddress":
+		switch c.Match {
+		case "not_contains":
+			return fmt.Sprintf(`not envelope :detail :contains "to" %s`, literal(c.Value))
+		case "is_not":
+			return fmt.Sprintf(`not envelope :detail :is "to" %s`, literal(c.Value))
+		case "matches":
+			return fmt.Sprintf(`envelope :detail :matches "to" %s`, literal(c.Value))
+		default:
+			return fmt.Sprintf(`envelope :detail :%s "to" %s`, c.Match, literal(c.Value))
+		}
+	default:
+		switch c.Match {
+		case "not_contains":
+			return fmt.Sprintf("not header :contains %s %s", literal(c.Header), literal(c.Value))
+		case "is_not":
+			return fmt.Sprintf("not header :is %s %s", literal(c.Header), literal(c.Value))
+		default:
+			return fmt.Sprintf("header :%s %s %s", c.Match, literal(c.Header), literal(c.Value))
+		}
+	}
 }
 
 func renderCondition(conds []RuleCondition, matchType string) string {
 	if len(conds) == 1 {
-		return fmt.Sprintf("if header :%s %s %s {", conds[0].Match, literal(conds[0].Header), literal(conds[0].Value))
+		return fmt.Sprintf("if %s {", renderSingleExpr(conds[0]))
 	}
 	parts := make([]string, len(conds))
 	for i, c := range conds {
-		parts[i] = fmt.Sprintf("header :%s %s %s", c.Match, literal(c.Header), literal(c.Value))
+		parts[i] = renderSingleExpr(c)
 	}
 	if matchType == "any" {
 		return fmt.Sprintf("if anyof (%s) {", strings.Join(parts, ", "))
@@ -157,11 +235,15 @@ func Compile(rules Rules) (string, error) {
 	if err != nil || len(raw) > 32768 {
 		return "", ErrInvalidRules
 	}
-	var out strings.Builder
-	out.WriteString(sourcePrefix + base64.RawStdEncoding.EncodeToString(raw) + "\n")
-	out.WriteString("require [\"fileinto\",\"mailbox\",\"vacation\",\"envelope\",\"date\",\"relational\",\"imap4flags\"];\n")
-	if rules.Forwarding != nil && rules.Forwarding.Enabled && rules.Forwarding.KeepCopy {
-		out.WriteString("require \"copy\";\n")
+	if len(rules.ForwardingTargets) > 5 {
+		return "", ErrInvalidRules
+	}
+	needsCopy := (rules.Forwarding != nil && rules.Forwarding.Enabled && rules.Forwarding.KeepCopy)
+	needsSubaddress, needsBody := false, false
+	for _, f := range rules.ForwardingTargets {
+		if f.Enabled && f.KeepCopy {
+			needsCopy = true
+		}
 	}
 
 	type compiledRule struct {
@@ -175,13 +257,48 @@ func Compile(rules Rules) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		for _, c := range conds {
+			needsSubaddress = needsSubaddress || c.Header == "subaddress"
+			needsBody = needsBody || c.Header == "body"
+		}
 		if rule.Action != "fileinto" && rule.Action != "keep" && rule.Action != "discard" {
 			return "", ErrInvalidRules
 		}
 		if rule.Action == "fileinto" && !folderValid(rule.Folder) {
 			return "", ErrInvalidRules
 		}
+		if len(rule.Labels) > 8 {
+			return "", ErrInvalidRules
+		}
+		for _, kw := range rule.Labels {
+			if !labelKeywordPattern.MatchString(kw) {
+				return "", ErrInvalidRules
+			}
+		}
+		if rule.ForwardTo != "" {
+			if !forwardingTargetValid(rule.ForwardTo) {
+				return "", ErrInvalidRules
+			}
+			needsCopy = true
+		}
+		if rule.Continue && rule.Action == "fileinto" {
+			needsCopy = true
+		}
 		compiled[i] = compiledRule{rule: rule, conds: conds, matchType: matchType}
+	}
+
+	var out strings.Builder
+	out.WriteString(sourcePrefix + base64.RawStdEncoding.EncodeToString(raw) + "\n")
+	out.WriteString("require [\"fileinto\",\"mailbox\",\"vacation\",\"envelope\",\"date\",\"relational\",\"imap4flags\"")
+	if needsSubaddress {
+		out.WriteString(",\"subaddress\"")
+	}
+	if needsBody {
+		out.WriteString(",\"body\"")
+	}
+	out.WriteString("];\n")
+	if needsCopy {
+		out.WriteString("require \"copy\";\n")
 	}
 
 	// 1. Discard rules: explicit discard terminates the script immediately.
@@ -205,16 +322,48 @@ func Compile(rules Rules) (string, error) {
 			fmt.Fprintf(&out, "redirect %s; stop;\n", literal(f.Target))
 		}
 	}
+	for _, f := range rules.ForwardingTargets {
+		if !f.Enabled {
+			continue
+		}
+		if !forwardingTargetValid(f.Target) {
+			return "", ErrInvalidRules
+		}
+		if f.KeepCopy {
+			fmt.Fprintf(&out, "redirect :copy %s;\n", literal(f.Target))
+		} else {
+			fmt.Fprintf(&out, "redirect %s; stop;\n", literal(f.Target))
+		}
+	}
 
 	// 3. Non-spam vacation: reply executed if not spam and within active window.
 	v := rules.Vacation
 	if v.Enabled {
-		if v.From.IsZero() || v.Until.IsZero() || !v.Until.After(v.From) || v.Until.Sub(v.From) > 366*24*time.Hour || v.Days < 1 || v.Days > 30 || len(v.Subject) == 0 || len(v.Subject) > 200 || len(v.Message) == 0 || len(v.Message) > 8192 || strings.ContainsRune(v.Message, 0) || strings.ContainsAny(v.Subject, "\x00\r\n") {
+		if v.Days < 1 || v.Days > 30 || len(v.Subject) == 0 || len(v.Subject) > 200 || len(v.Message) == 0 || len(v.Message) > 8192 || strings.ContainsRune(v.Message, 0) || strings.ContainsAny(v.Subject, "\x00\r\n") {
 			return "", ErrInvalidRules
+		}
+		if !v.Indefinite {
+			if v.From.IsZero() || v.Until.IsZero() || !v.Until.After(v.From) || v.Until.Sub(v.From) > 366*24*time.Hour {
+				return "", ErrInvalidRules
+			}
 		}
 		digest := sha256.Sum256([]byte(v.Subject + "\n" + v.Message))
 		handle := hex.EncodeToString(digest[:])
-		fmt.Fprintf(&out, "if allof (not hasflag \"urmail_spam\", currentdate :zone \"+0000\" :value \"ge\" \"iso8601\" %s, currentdate :zone \"+0000\" :value \"lt\" \"iso8601\" %s, not anyof (exists \"List-Id\",exists \"List-Help\",exists \"List-Subscribe\",exists \"List-Unsubscribe\",exists \"List-Post\",exists \"List-Owner\",exists \"List-Archive\"), not header :is \"Precedence\" [\"bulk\",\"list\",\"junk\"], not allof (exists \"Auto-Submitted\", not header :is \"Auto-Submitted\" \"no\"), not envelope :is \"from\" \"\") {\n", literal(v.From.UTC().Format("2006-01-02T15:04:05-0700")), literal(v.Until.UTC().Format("2006-01-02T15:04:05-0700")))
+		var guards []string
+		guards = append(guards, `not hasflag "urmail_spam"`)
+		if !v.From.IsZero() {
+			guards = append(guards, fmt.Sprintf(`currentdate :zone "+0000" :value "ge" "iso8601" %s`, literal(v.From.UTC().Format("2006-01-02T15:04:05-0700"))))
+		}
+		if !v.Indefinite {
+			guards = append(guards, fmt.Sprintf(`currentdate :zone "+0000" :value "lt" "iso8601" %s`, literal(v.Until.UTC().Format("2006-01-02T15:04:05-0700"))))
+		}
+		guards = append(guards,
+			`not anyof (exists "List-Id",exists "List-Help",exists "List-Subscribe",exists "List-Unsubscribe",exists "List-Post",exists "List-Owner",exists "List-Archive")`,
+			`not header :is "Precedence" ["bulk","list","junk"]`,
+			`not allof (exists "Auto-Submitted", not header :is "Auto-Submitted" "no")`,
+			`not envelope :is "from" ""`,
+		)
+		fmt.Fprintf(&out, "if allof (%s) {\n", strings.Join(guards, ", "))
 		fmt.Fprintf(&out, "  vacation :days %d :subject %s :handle %s %s;\n}\n", v.Days, literal(v.Subject), literal(handle), literal(v.Message))
 	}
 
@@ -224,11 +373,31 @@ func Compile(rules Rules) (string, error) {
 			continue
 		}
 		out.WriteString(renderCondition(cr.conds, cr.matchType) + "\n")
+		if cr.rule.MarkRead {
+			out.WriteString("  addflag \"\\\\Seen\";\n")
+		}
+		if cr.rule.Star {
+			out.WriteString("  addflag \"\\\\Flagged\";\n")
+		}
+		for _, kw := range cr.rule.Labels {
+			fmt.Fprintf(&out, "  addflag %s;\n", literal(kw))
+		}
+		if cr.rule.ForwardTo != "" {
+			fmt.Fprintf(&out, "  redirect :copy %s;\n", literal(cr.rule.ForwardTo))
+		}
 		switch cr.rule.Action {
 		case "fileinto":
-			fmt.Fprintf(&out, "  fileinto :create %s; stop;\n", literal(cr.rule.Folder))
+			if cr.rule.Continue {
+				fmt.Fprintf(&out, "  fileinto :copy :create %s;\n", literal(cr.rule.Folder))
+			} else {
+				fmt.Fprintf(&out, "  fileinto :create %s; stop;\n", literal(cr.rule.Folder))
+			}
 		case "keep":
-			out.WriteString("  keep; stop;\n")
+			if cr.rule.Continue {
+				out.WriteString("  keep;\n")
+			} else {
+				out.WriteString("  keep; stop;\n")
+			}
 		default:
 			return "", ErrInvalidRules
 		}

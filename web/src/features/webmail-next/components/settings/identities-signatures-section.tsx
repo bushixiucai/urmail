@@ -36,6 +36,8 @@ export function IdentitiesSignaturesSection() {
 
   // Editor states
   const [displayName, setDisplayName] = useState("");
+  const [replyTo, setReplyTo] = useState("");
+  const [autoBcc, setAutoBcc] = useState("");
   const [signatureText, setSignatureText] = useState("");
   const [signatureHtml, setSignatureHtml] = useState("");
   const [editorMode, setEditorMode] = useState<"visual" | "html">("visual");
@@ -80,11 +82,15 @@ export function IdentitiesSignaturesSection() {
     const profile = currentSettings.identity_profiles?.[addr];
     if (profile) {
       setDisplayName(profile.display_name || "");
+      setReplyTo(profile.reply_to || "");
+      setAutoBcc(profile.auto_bcc || "");
       setSignatureText(profile.signature_text || "");
       setSignatureHtml(profile.signature_html || "");
     } else {
       // Default to top-level
       setDisplayName(currentSettings.display_name || "");
+      setReplyTo(currentSettings.preferences?.reply_to_address || "");
+      setAutoBcc(currentSettings.preferences?.auto_bcc_address || "");
       setSignatureText(currentSettings.signature_text || "");
       setSignatureHtml(currentSettings.signature_html || "");
     }
@@ -102,6 +108,8 @@ export function IdentitiesSignaturesSection() {
         ...(settings.identity_profiles || {}),
         [currentAddress]: {
           display_name: displayName,
+          reply_to: replyTo.trim() || undefined,
+          auto_bcc: autoBcc.trim() || undefined,
           signature_text: signatureText,
           signature_html: signatureHtml,
         },
@@ -137,6 +145,8 @@ export function IdentitiesSignaturesSection() {
         ...(settings.identity_profiles || {}),
         [currentAddress]: {
           display_name: displayName,
+          reply_to: replyTo.trim() || undefined,
+          auto_bcc: autoBcc.trim() || undefined,
           signature_text: signatureText,
           signature_html: signatureHtml,
         },
@@ -255,6 +265,42 @@ export function IdentitiesSignaturesSection() {
               placeholder="e.g. Alex Example"
               className="w-full max-w-sm h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
+            <div>
+              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+                {t("settings.identities.reply_to", "Reply-To Address")}
+              </label>
+              <input
+                data-testid="input-identity-reply-to"
+                type="email"
+                value={replyTo}
+                onChange={(e) => setReplyTo(e.target.value)}
+                placeholder={t(
+                  "settings.identities.reply_to_placeholder",
+                  "Optional Reply-To address",
+                )}
+                className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+                {t("settings.identities.auto_bcc", "Auto-BCC Address")}
+              </label>
+              <input
+                data-testid="input-identity-auto-bcc"
+                type="email"
+                value={autoBcc}
+                onChange={(e) => setAutoBcc(e.target.value)}
+                placeholder={t(
+                  "settings.identities.auto_bcc_placeholder",
+                  "Optional Auto-BCC address",
+                )}
+                className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+              />
+            </div>
           </div>
 
           {/* Signature Editor */}

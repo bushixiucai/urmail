@@ -6,6 +6,7 @@ import {
   searchCorporateContacts,
   type CorporateContact,
 } from "@/features/webmail/mailbox-api";
+import { peopleContacts } from "@/features/webmail/mailbox-people-api";
 
 interface WebmailRecipientChipsProps {
   label: string;
@@ -40,10 +41,47 @@ export function WebmailRecipientChips({
 
     const timer = setTimeout(async () => {
       try {
-        const res = await searchCorporateContacts(trimmed);
-        const list = res.contacts || [];
-        setSuggestions(list);
-        setIsDropdownOpen(list.length > 0);
+        const needle = trimmed.toLowerCase();
+        const [corpRes, personalRes] = await Promise.all([
+          Promise.resolve(searchCorporateContacts?.(trimmed)).then(
+            (r) => r ?? { contacts: [] },
+            () => ({ contacts: [] }),
+          ),
+          Promise.resolve(peopleContacts?.(0)).then(
+            (r) => r ?? { contacts: [], next_cursor: 0 },
+            () => ({ contacts: [], next_cursor: 0 }),
+          ),
+        ]);
+        const seen = new Set<string>();
+        const merged: CorporateContact[] = [];
+        for (const c of corpRes.contacts || []) {
+          const email = c.emails?.[0]?.address?.toLowerCase();
+          if (email && !seen.has(email)) {
+            seen.add(email);
+            merged.push(c);
+          }
+        }
+        for (const p of personalRes.contacts || []) {
+          const email = p.emails?.[0]?.address;
+          if (!email) continue;
+          const matchesName = p.display_name?.toLowerCase().includes(needle);
+          const matchesEmail = email.toLowerCase().includes(needle);
+          if (!matchesName && !matchesEmail) continue;
+          const lower = email.toLowerCase();
+          if (!seen.has(lower)) {
+            seen.add(lower);
+            merged.push({
+              id: p.id,
+              display_name: p.display_name,
+              organization: p.organization,
+              job_title: p.job_title,
+              emails: p.emails.map((e) => ({ address: e.address })),
+              phones: p.phones.map((ph) => ({ number: ph.number })),
+            });
+          }
+        }
+        setSuggestions(merged);
+        setIsDropdownOpen(merged.length > 0);
         setSelectedIndex(-1);
       } catch {
         setSuggestions([]);

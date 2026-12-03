@@ -90,6 +90,7 @@ type Options struct {
 	AICloudEndpoints []string
 	AILocalEndpoints []string
 	SieveActivator   handlers.SieveActivator
+	StorageRoot      string
 	MetricsToken     string
 	// WebmailVault holds IMAP passwords for live native sessions (process memory).
 	WebmailVault webmail.CredentialVault
@@ -421,6 +422,7 @@ func New(opts Options) *gin.Engine {
 	aiBudgetStatus := &handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:         opts.MyHostname,
+		StorageRoot:      opts.StorageRoot,
 		Enabled:          opts.WebmailNative && (platformQueries != nil || sqliteMode),
 		Auth:             mailboxAuthStore,
 		Sessions:         mailboxSessionsStore,
@@ -551,10 +553,11 @@ func New(opts Options) *gin.Engine {
 			"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
 		})
 	}
-	engine.OPTIONS("/Microsoft-Server-ActiveSync", protocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/Microsoft-Server-ActiveSync", protocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
-	engine.OPTIONS("/api/v1/eas", protocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/api/v1/eas", protocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
+	easProtocolAuth := mailboxNative.EASProtocolAuth()
+	engine.OPTIONS("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
+	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
+	engine.OPTIONS("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
+	engine.POST("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/healthz", healthz(opts))
@@ -767,6 +770,14 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.POST("/folders", mailboxNative.CreateFolder)
 			mailboxAuthed.PATCH("/folders/:name", mailboxNative.RenameFolder)
 			mailboxAuthed.DELETE("/folders/:name", mailboxNative.DeleteFolder)
+			mailboxAuthed.GET("/labels", mailboxNative.ListMailboxLabels)
+			mailboxAuthed.POST("/labels", mailboxNative.CreateMailboxLabel)
+			mailboxAuthed.PATCH("/labels/:id", mailboxNative.UpdateMailboxLabel)
+			mailboxAuthed.DELETE("/labels/:id", mailboxNative.DeleteMailboxLabel)
+			mailboxAuthed.GET("/snoozes", mailboxNative.ListMailboxSnoozes)
+			mailboxAuthed.POST("/snoozes", mailboxNative.CreateMailboxSnooze)
+			mailboxAuthed.DELETE("/snoozes/:id", mailboxNative.CancelMailboxSnooze)
+			mailboxAuthed.POST("/messages/unsubscribe", mailboxNative.UnsubscribeMessage)
 			mailboxAuthed.POST("/folders/:name/messages/copy", mailboxNative.CopyMessages)
 			mailboxAuthed.POST("/folders/:name/messages/trash", mailboxNative.TrashMessages)
 			mailboxAuthed.POST("/folders/:name/messages/restore", mailboxNative.RestoreMessages)
@@ -796,6 +807,13 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/scheduled-sends/:id", mailboxNative.CancelScheduledSend)
 			mailboxAuthed.POST("/scheduled-sends/:id/repair-sent-copy", mailboxNative.RepairScheduledSentCopy)
 			mailboxAuthed.POST("/password", mailboxNative.ChangePassword)
+			mailboxAuthed.GET("/mfa/status", mailboxNative.GetMailboxMFAStatus)
+			mailboxAuthed.POST("/mfa/enroll", mailboxNative.EnrollMailboxMFA)
+			mailboxAuthed.POST("/mfa/verify-enroll", mailboxNative.VerifyEnrollMailboxMFA)
+			mailboxAuthed.POST("/mfa/disable", mailboxNative.DisableMailboxMFA)
+			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
+			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
+			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
 			// WEBMAIL-005 signature, display name, preferences, identities.
 			mailboxAuthed.GET("/settings", mailboxNative.GetSettings)
 			mailboxAuthed.PUT("/settings", mailboxNative.PutSettings)
@@ -805,6 +823,12 @@ func New(opts Options) *gin.Engine {
 			// WEBMAIL-006 user self-service managed-sieve rules.
 			mailboxAuthed.GET("/rules", mailboxNative.GetRules)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
+			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
+			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)
+			mailboxAuthed.GET("/forwarding-targets", mailboxNative.ListForwardingTargets)
+			mailboxAuthed.POST("/forwarding-targets", mailboxNative.CreateForwardingTarget)
+			mailboxAuthed.POST("/forwarding-targets/verify", mailboxNative.VerifyForwardingTarget)
+			mailboxAuthed.DELETE("/forwarding-targets/:id", mailboxNative.DeleteForwardingTarget)
 			// MAIL-002: user spam feedback drives the per-mailbox allow/deny
 			// delivery policies; private rules never classify another recipient.
 			spamFeedbackHandler := &handlers.MailboxSpamFeedback{Pool: opts.AppPool, Reconcile: opts.Reconcile}

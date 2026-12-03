@@ -9,7 +9,7 @@ import (
 
 // MIME metadata is read from Dovecot BODYSTRUCTURE, never inferred from a
 // message subject, top-level Content-Type, or an untrusted cached flag.
-func (c *imapConn) filterAttachmentUIDs(ctx context.Context, uids []uint32) ([]uint32, error) {
+func (c *imapConn) filterAttachmentUIDsWithFilter(ctx context.Context, uids []uint32, filenameFilter string) ([]uint32, error) {
 	if len(uids) > 20000 {
 		return nil, fmt.Errorf("%w: narrow attachment search to at most 20000 candidates", ErrInvalidSearchQuery)
 	}
@@ -17,7 +17,7 @@ func (c *imapConn) filterAttachmentUIDs(ctx context.Context, uids []uint32) ([]u
 	for offset := 0; offset < len(uids); offset += 100 {
 		end := min(offset+100, len(uids))
 		batch := uids[offset:end]
-		found, err := c.fetchAttachmentFlags(ctx, batch)
+		found, err := c.fetchAttachmentFlags(ctx, batch, filenameFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -30,7 +30,7 @@ func (c *imapConn) filterAttachmentUIDs(ctx context.Context, uids []uint32) ([]u
 	return result, nil
 }
 
-func (c *imapConn) fetchAttachmentFlags(ctx context.Context, uids []uint32) (map[uint32]bool, error) {
+func (c *imapConn) fetchAttachmentFlags(ctx context.Context, uids []uint32, filenameFilter string) (map[uint32]bool, error) {
 	finish := c.guardIO(ctx)
 	defer finish()
 	if err := ctx.Err(); err != nil {
@@ -40,6 +40,7 @@ func (c *imapConn) fetchAttachmentFlags(ctx context.Context, uids []uint32) (map
 	if _, err := fmt.Fprintf(c.conn, "%s UID FETCH %s (UID BODYSTRUCTURE)\r\n", tag, formatUIDSet(uids)); err != nil {
 		return nil, err
 	}
+	needle := strings.ToLower(strings.TrimSpace(filenameFilter))
 	result := map[uint32]bool{}
 	for {
 		line, err := c.readLogicalLine()
@@ -50,7 +51,11 @@ func (c *imapConn) fetchAttachmentFlags(ctx context.Context, uids []uint32) (map
 			attrs := parseFetchAttrs(payload)
 			uid, uidErr := parseUID(attrs["UID"])
 			if uidErr == nil && attrs["BODYSTRUCTURE"] != "" {
-				result[uid] = bodyStructureHasAttachment(attrs["BODYSTRUCTURE"], 0)
+				has := bodyStructureHasAttachment(attrs["BODYSTRUCTURE"], 0)
+				if has && needle != "" {
+					has = strings.Contains(strings.ToLower(attrs["BODYSTRUCTURE"]), needle)
+				}
+				result[uid] = has
 			}
 		}
 		if strings.HasPrefix(line, tag+" OK") {

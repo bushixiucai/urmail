@@ -87,6 +87,11 @@ func renderMasterCF(node NodeConfig) string {
 	for _, line := range submissionMilterOverrides(node) {
 		b.WriteString("  " + line + "\n")
 	}
+	b.WriteString("127.0.0.1:10029 inet n  -       n       -       -       smtpd\n")
+	b.WriteString("  -o syslog_name=postfix/forward-relay\n")
+	b.WriteString("  -o mynetworks=127.0.0.0/8\n")
+	b.WriteString("  -o smtpd_client_restrictions=permit_mynetworks,reject\n")
+	b.WriteString("  -o smtpd_recipient_restrictions=permit_mynetworks,reject\n")
 	b.WriteString("pickup    unix  n       -       y       60      1       pickup\n")
 	b.WriteString("cleanup   unix  n       -       y       -       0       cleanup\n")
 	b.WriteString("qmgr      unix  n       -       n       300     1       qmgr\n")

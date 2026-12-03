@@ -18,6 +18,8 @@ import {
   Shield,
   Sparkles,
   Palette,
+  FileText,
+  Upload,
   Settings as SettingsIcon,
 } from "lucide-react";
 import { AppearanceControls } from "@/components/appearance-controls";
@@ -61,15 +63,27 @@ const AiSettingsSection = lazy(() =>
     default: module.AiSettingsSection,
   })),
 );
+const SnippetsSection = lazy(() =>
+  import("./snippets-section").then((module) => ({
+    default: module.SnippetsSection,
+  })),
+);
+const ImportMigrationSection = lazy(() =>
+  import("./import-migration-section").then((module) => ({
+    default: module.ImportMigrationSection,
+  })),
+);
 
 export type SettingsTab =
   | "account"
   | "quota"
   | "signatures"
+  | "snippets"
   | "rules"
   | "vacation"
   | "forwarding"
   | "privacy"
+  | "import"
   | "ai"
   | "appearance";
 
@@ -159,6 +173,11 @@ export function WebmailSettingsDrawer({
         icon: PenTool,
       },
       {
+        key: "snippets",
+        label: t("settings.nav.snippets", "Snippets"),
+        icon: FileText,
+      },
+      {
         key: "rules",
         label: t("settings.nav.rules", "Sieve Filters"),
         icon: Filter,
@@ -172,6 +191,11 @@ export function WebmailSettingsDrawer({
         key: "forwarding",
         label: t("settings.nav.forwarding", "Forwarding"),
         icon: Forward,
+      },
+      {
+        key: "import",
+        label: t("settings.nav.import", "Import & Export"),
+        icon: Upload,
       },
       {
         key: "ai",
@@ -255,7 +279,7 @@ export function WebmailSettingsDrawer({
                 <div
                   data-testid="settings-tab-skeleton"
                   aria-busy="true"
-                  className="animate-pulse space-y-3"
+                  className="vellum-skeleton-fade space-y-3"
                 >
                   <div className="h-4 w-1/3 rounded bg-[var(--vellum-border)]" />
                   <div className="h-24 w-full rounded bg-[var(--vellum-border)]" />
@@ -270,6 +294,7 @@ export function WebmailSettingsDrawer({
               )}
               {activeTab === "quota" && <StorageQuotaSection />}
               {activeTab === "signatures" && <IdentitiesSignaturesSection />}
+              {activeTab === "snippets" && <SnippetsSection />}
               {activeTab === "rules" && (
                 <SieveRulesSection initialRuleDraft={initialRuleDraft} />
               )}
@@ -277,6 +302,7 @@ export function WebmailSettingsDrawer({
                 <VacationSection onVacationUpdated={onVacationUpdated} />
               )}
               {activeTab === "forwarding" && <ForwardingSection />}
+              {activeTab === "import" && <ImportMigrationSection />}
               {activeTab === "ai" && <AiSettingsSection />}
               {activeTab === "appearance" && (
                 <section

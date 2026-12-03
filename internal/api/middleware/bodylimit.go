@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,7 +25,9 @@ func BodyLimitWithMailboxUploads(defaultBytes, uploadBytes int64) gin.HandlerFun
 	return func(c *gin.Context) {
 		maxBytes := defaultBytes
 		if (c.Request.Method == http.MethodPost && c.Request.URL.Path == "/api/v1/mailbox/send") ||
-			(c.Request.Method == http.MethodPut && c.Request.URL.Path == "/api/v1/mailbox/drafts") {
+			(c.Request.Method == http.MethodPut && c.Request.URL.Path == "/api/v1/mailbox/drafts") ||
+			(c.Request.Method == http.MethodPost && c.Request.URL.Path == "/api/v1/mailbox/imports/preview") ||
+			(c.Request.Method == http.MethodPost && strings.HasPrefix(c.Request.URL.Path, "/api/v1/mailbox/imports/") && strings.HasSuffix(c.Request.URL.Path, "/confirm")) {
 			maxBytes = uploadBytes
 		}
 		if c.Request.Body != nil {

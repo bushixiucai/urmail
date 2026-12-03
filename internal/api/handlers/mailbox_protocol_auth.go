@@ -10,10 +10,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -22,6 +24,15 @@ import (
 // mailbox session; neither panel credentials nor an arbitrary mailbox ID can
 // establish a protocol principal. Bearer clients keep the existing contract.
 func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
+	return h.protocolAuth("dav")
+}
+
+// EASProtocolAuth authenticates clients with the EAS credential scope.
+func (h *MailboxNativeHandler) EASProtocolAuth() gin.HandlerFunc {
+	return h.protocolAuth("eas")
+}
+
+func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
 		if err != nil {
@@ -50,11 +61,49 @@ func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
 			return
 		}
 		defer reservation.Discard()
-		tenantID, _, canonical, hash, lookupErr := h.Auth.Lookup(c.Request.Context(), address)
+		tenantID, mailboxID, canonical, hash, lookupErr := h.Auth.Lookup(c.Request.Context(), address)
+		verifyHash := hash
+		var usedAppPasswordID int64
 		if lookupErr != nil {
-			hash = dummyMailboxPasswordHash
+			verifyHash = dummyMailboxPasswordHash
+		} else if h.Pool != nil && mailboxID > 0 {
+			if prefix, _, ok := strings.Cut(strings.TrimPrefix(password, "urma_"), "_"); strings.HasPrefix(password, "urma_") && ok {
+				var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
+				err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+					var lookupErr error
+					row, lookupErr = storepg.New(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
+						TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
+					})
+					return lookupErr
+				})
+				switch {
+				case err == nil:
+					if !strings.Contains(","+row.Scopes+",", ","+scope+",") {
+						reservation.RecordFailure()
+						protocolUnauthorized(c)
+						return
+					}
+					verifyHash = row.PasswordHash
+					usedAppPasswordID = row.ID
+				case !errors.Is(err, pgx.ErrNoRows):
+					c.AbortWithStatus(http.StatusServiceUnavailable)
+					return
+				}
+			}
+			if usedAppPasswordID == 0 {
+				state, err := h.mailboxMFAState(c.Request.Context(), tenantID, mailboxID)
+				if err != nil {
+					c.AbortWithStatus(http.StatusServiceUnavailable)
+					return
+				}
+				if state.MfaEnabled {
+					reservation.RecordFailure()
+					protocolUnauthorized(c)
+					return
+				}
+			}
 		}
-		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, hash)
+		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, verifyHash)
 		if verifyErr != nil {
 			c.AbortWithStatus(http.StatusTooManyRequests)
 			return
@@ -63,6 +112,15 @@ func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
 			reservation.RecordFailure()
 			protocolUnauthorized(c)
 			return
+		}
+		if usedAppPasswordID > 0 && h.Pool != nil {
+			_ = runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+				return storepg.New(tx).PlatformTouchMailboxAppPasswordLastUsed(c.Request.Context(), storepg.PlatformTouchMailboxAppPasswordLastUsedParams{
+					TenantID:  tenantID,
+					MailboxID: mailboxID,
+					ID:        usedAppPasswordID,
+				})
+			})
 		}
 		// SQLite slice-1 runtime (contract V2 §5): authentication is allowed
 		// only as side-effect-free validation. Stop here — no session row is

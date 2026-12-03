@@ -46,27 +46,33 @@ func BuildSearchCriteria(q string) (string, error) {
 }
 
 func buildSearchPlan(q string) (string, bool, error) {
+	criteria, hasAttachment, _, err := buildSearchPlanWithMeta(q)
+	return criteria, hasAttachment, err
+}
+
+func buildSearchPlanWithMeta(q string) (string, bool, string, error) {
 	hasAttachment := false
+	filenameFilter := ""
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return "ALL", hasAttachment, nil
+		return "ALL", hasAttachment, filenameFilter, nil
 	}
 	if utf8.RuneCountInString(q) > MaxSearchQueryLen {
-		return "", false, fmt.Errorf("%w: too long", ErrInvalidSearchQuery)
+		return "", false, "", fmt.Errorf("%w: too long", ErrInvalidSearchQuery)
 	}
 	if strings.ContainsFunc(q, isUnsafeSearchRune) {
-		return "", false, fmt.Errorf("%w: forbidden characters", ErrInvalidSearchQuery)
+		return "", false, "", fmt.Errorf("%w: forbidden characters", ErrInvalidSearchQuery)
 	}
 
 	tokens, err := tokenizeSearchQuery(q)
 	if err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
 	if len(tokens) == 0 {
-		return "ALL", hasAttachment, nil
+		return "ALL", hasAttachment, filenameFilter, nil
 	}
 	if len(tokens) > MaxSearchTokens {
-		return "", false, fmt.Errorf("%w: too many terms", ErrInvalidSearchQuery)
+		return "", false, "", fmt.Errorf("%w: too many terms", ErrInvalidSearchQuery)
 	}
 
 	var parts []string
@@ -80,40 +86,60 @@ func buildSearchPlan(q string) (string, bool, error) {
 			parts = append(parts, "FLAGGED")
 		case lower == "has:attachment":
 			hasAttachment = true
+		case hasSearchField(tok, "label"):
+			val := strings.TrimSpace(searchFieldValue(tok, "label"))
+			if val == "" {
+				return "", false, "", fmt.Errorf("%w: empty label", ErrInvalidSearchQuery)
+			}
+			kw := val
+			if !strings.HasPrefix(kw, "$urmail_l_") {
+				kw = "$urmail_l_" + kw
+			}
+			if !isValidLabelKeyword(kw) {
+				return "", false, "", fmt.Errorf("%w: invalid label", ErrInvalidSearchQuery)
+			}
+			parts = append(parts, "KEYWORD "+quoteIMAP(kw))
+		case hasSearchField(tok, "filename"):
+			val := strings.TrimSpace(searchFieldValue(tok, "filename"))
+			if val == "" {
+				return "", false, "", fmt.Errorf("%w: empty filename", ErrInvalidSearchQuery)
+			}
+			hasAttachment = true
+			filenameFilter = val
 		case hasSearchField(tok, "since") || hasSearchField(tok, "before"):
 			key, value, _ := strings.Cut(tok, ":")
 			date, dateErr := time.Parse("2006-01-02", value)
 			if dateErr != nil || date.Year() < 1 {
-				return "", false, fmt.Errorf("%w: invalid date", ErrInvalidSearchQuery)
+				return "", false, "", fmt.Errorf("%w: invalid date", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, strings.ToUpper(key)+" "+date.Format("02-Jan-2006"))
 		case hasSearchField(tok, "to") || hasSearchField(tok, "body"):
 			key, value, _ := strings.Cut(tok, ":")
 			if value == "" {
-				return "", false, fmt.Errorf("%w: empty field", ErrInvalidSearchQuery)
+				return "", false, "", fmt.Errorf("%w: empty field", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, strings.ToUpper(key)+" "+quoteIMAP(value))
 		case hasSearchField(tok, "from"):
 			val := searchFieldValue(tok, "from")
 			if val == "" {
-				return "", false, fmt.Errorf("%w: empty from", ErrInvalidSearchQuery)
+				return "", false, "", fmt.Errorf("%w: empty from", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "FROM "+quoteIMAP(val))
 		case hasSearchField(tok, "subject"):
 			val := searchFieldValue(tok, "subject")
 			if val == "" {
-				return "", false, fmt.Errorf("%w: empty subject", ErrInvalidSearchQuery)
+				return "", false, "", fmt.Errorf("%w: empty subject", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "SUBJECT "+quoteIMAP(val))
 		case hasSearchField(tok, "text"):
 			val := searchFieldValue(tok, "text")
 			if val == "" {
-				return "", false, fmt.Errorf("%w: empty text", ErrInvalidSearchQuery)
+				return "", false, "", fmt.Errorf("%w: empty text", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "TEXT "+quoteIMAP(val))
 		case strings.Contains(tok, ":"):
 			// Reject unknown key: prefixes so users cannot smuggle IMAP ops.
-			return "", false, fmt.Errorf("%w: unsupported field", ErrInvalidSearchQuery)
+			return "", false, "", fmt.Errorf("%w: unsupported field", ErrInvalidSearchQuery)
 		default:
 			bare = append(bare, tok)
 		}
@@ -127,9 +153,25 @@ func buildSearchPlan(q string) (string, bool, error) {
 	}
 
 	if len(parts) == 0 {
-		return "ALL", hasAttachment, nil
+		return "ALL", hasAttachment, filenameFilter, nil
 	}
-	return strings.Join(parts, " "), hasAttachment, nil
+	return strings.Join(parts, " "), hasAttachment, filenameFilter, nil
+}
+
+func isValidLabelKeyword(kw string) bool {
+	if !strings.HasPrefix(kw, "$urmail_l_") {
+		return false
+	}
+	suffix := strings.TrimPrefix(kw, "$urmail_l_")
+	if len(suffix) == 0 || len(suffix) > 16 {
+		return false
+	}
+	for _, r := range suffix {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 func hasSearchField(tok, key string) bool {

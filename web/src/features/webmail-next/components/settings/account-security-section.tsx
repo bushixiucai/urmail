@@ -1,9 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   changeMailboxPassword,
   clearMailboxSession,
+  getMailboxMFAStatus,
+  enrollMailboxMFA,
+  verifyEnrollMailboxMFA,
+  disableMailboxMFA,
+  listMailboxAppPasswords,
+  createMailboxAppPassword,
+  revokeMailboxAppPassword,
+  type MailboxAppPasswordView,
 } from "@/features/webmail/mailbox-api";
+import { formatFullDate } from "../../lib/format-list-date";
 import {
   Shield,
   KeyRound,
@@ -11,10 +20,14 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Smartphone,
+  Copy,
+  Trash2,
+  Plus,
 } from "lucide-react";
 
 export function AccountSecuritySection() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -24,6 +37,46 @@ export function AccountSecuritySection() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [countdown, setCountdown] = useState(3);
+
+  // TOTP 2FA state
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [recoveryRemaining, setRecoveryRemaining] = useState(0);
+  const [mfaEnrollSecret, setMfaEnrollSecret] = useState<string | null>(null);
+  const [mfaEnrollUri, setMfaEnrollUri] = useState<string | null>(null);
+  const [mfaVerifyCode, setMfaVerifyCode] = useState("");
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[]>([]);
+  const [mfaDisableCode, setMfaDisableCode] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+
+  // Client App Passwords state
+  const [appPasswords, setAppPasswords] = useState<MailboxAppPasswordView[]>(
+    [],
+  );
+  const [appName, setAppName] = useState("");
+  const [newAppSecret, setNewAppSecret] = useState<string | null>(null);
+  const [appBusy, setAppBusy] = useState(false);
+  const [appError, setAppError] = useState<string | null>(null);
+
+  const loadSecurityExtras = async () => {
+    const [mfaRes, appRes] = await Promise.all([
+      Promise.resolve(getMailboxMFAStatus?.()).then(
+        (r) => r ?? { mfa_enabled: false, recovery_codes_remaining: 0 },
+        () => ({ mfa_enabled: false, recovery_codes_remaining: 0 }),
+      ),
+      Promise.resolve(listMailboxAppPasswords?.()).then(
+        (r) => r ?? { app_passwords: [] },
+        () => ({ app_passwords: [] }),
+      ),
+    ]);
+    setMfaEnabled(Boolean(mfaRes.mfa_enabled));
+    setRecoveryRemaining(mfaRes.recovery_codes_remaining || 0);
+    setAppPasswords(appRes.app_passwords || []);
+  };
+
+  useEffect(() => {
+    void loadSecurityExtras();
+  }, []);
 
   // Password strength calculation
   const getPasswordStrength = (
@@ -291,6 +344,349 @@ export function AccountSecuritySection() {
           </button>
         </form>
       )}
+
+      {/* Two-Factor Authentication (TOTP) */}
+      <div
+        data-testid="mailbox-mfa-card"
+        className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
+            <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+              {t(
+                "settings.security.mfa_title",
+                "Two-Factor Authentication (TOTP)",
+              )}
+            </h4>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+              mfaEnabled
+                ? "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+                : "bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)]"
+            }`}
+          >
+            {mfaEnabled
+              ? t("settings.security.mfa_enabled", "Enabled")
+              : t("settings.security.mfa_disabled", "Disabled")}
+          </span>
+        </div>
+
+        <p className="text-xs text-[var(--vellum-ink-secondary)]">
+          {t(
+            "settings.security.mfa_desc",
+            "Protect webmail sign-in with an authenticator app. Mail/DAV clients use app passwords below.",
+          )}
+        </p>
+
+        {mfaError && (
+          <div className="p-2.5 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded text-[var(--vellum-danger-text)] text-xs">
+            {mfaError}
+          </div>
+        )}
+
+        {mfaRecoveryCodes.length > 0 && (
+          <div className="p-3 rounded-lg border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)]/30 space-y-2">
+            <p className="text-xs font-semibold text-[var(--vellum-ink)]">
+              {t(
+                "settings.security.mfa_recovery_save",
+                "Save these one-time recovery codes now (shown once):",
+              )}
+            </p>
+            <div className="grid grid-cols-2 gap-1 font-mono text-xs tabular-nums">
+              {mfaRecoveryCodes.map((code) => (
+                <code
+                  key={code}
+                  className="px-2 py-1 rounded bg-[var(--vellum-surface)]"
+                >
+                  {code}
+                </code>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void navigator.clipboard?.writeText(mfaRecoveryCodes.join("\n"))
+              }
+              className="px-2.5 py-1 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] inline-flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" />
+              <span>{t("settings.security.copy_codes", "Copy codes")}</span>
+            </button>
+          </div>
+        )}
+
+        {!mfaEnabled && !mfaEnrollSecret && (
+          <button
+            data-testid="btn-enroll-mailbox-mfa"
+            type="button"
+            disabled={mfaBusy}
+            onClick={async () => {
+              try {
+                setMfaBusy(true);
+                setMfaError(null);
+                const res = await enrollMailboxMFA();
+                setMfaEnrollSecret(res.secret);
+                setMfaEnrollUri(res.otpauth_url);
+              } catch (err: unknown) {
+                setMfaError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setMfaBusy(false);
+              }
+            }}
+            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
+          >
+            {t("settings.security.mfa_enroll_btn", "Enable 2FA")}
+          </button>
+        )}
+
+        {!mfaEnabled && mfaEnrollSecret && (
+          <div className="space-y-2.5 pt-1">
+            <div className="p-2.5 rounded bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-xs space-y-1">
+              <div className="font-semibold text-[var(--vellum-ink)]">
+                {t("settings.security.mfa_setup_key", "Setup Key")}
+              </div>
+              <code className="block font-mono break-all select-all">
+                {mfaEnrollSecret}
+              </code>
+              {mfaEnrollUri && (
+                <code className="block text-[11px] text-[var(--vellum-ink-secondary)] break-all select-all">
+                  {mfaEnrollUri}
+                </code>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={mfaVerifyCode}
+                onChange={(e) => setMfaVerifyCode(e.target.value)}
+                placeholder="123456"
+                className="w-32 h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={mfaBusy || !mfaVerifyCode.trim()}
+                onClick={async () => {
+                  try {
+                    setMfaBusy(true);
+                    setMfaError(null);
+                    const res = await verifyEnrollMailboxMFA(
+                      mfaVerifyCode.trim(),
+                    );
+                    setMfaEnabled(res.mfa_enabled);
+                    setMfaRecoveryCodes(res.recovery_codes || []);
+                    setRecoveryRemaining((res.recovery_codes || []).length);
+                    setMfaEnrollSecret(null);
+                    setMfaEnrollUri(null);
+                    setMfaVerifyCode("");
+                  } catch (err: unknown) {
+                    setMfaError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  } finally {
+                    setMfaBusy(false);
+                  }
+                }}
+                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded disabled:opacity-50"
+              >
+                {t("settings.security.mfa_verify_btn", "Verify & Activate")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {mfaEnabled && (
+          <div className="space-y-2 pt-1">
+            <div className="text-xs text-[var(--vellum-ink-secondary)] tabular-nums">
+              {t(
+                "settings.security.mfa_recovery_left",
+                "Recovery codes remaining: {{count}}",
+                {
+                  count: recoveryRemaining,
+                },
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={mfaDisableCode}
+                onChange={(e) => setMfaDisableCode(e.target.value)}
+                placeholder={t(
+                  "settings.security.mfa_disable_ph",
+                  "6-digit code or recovery code",
+                )}
+                className="flex-1 max-w-xs h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={mfaBusy || !mfaDisableCode.trim()}
+                onClick={async () => {
+                  try {
+                    setMfaBusy(true);
+                    setMfaError(null);
+                    const res = await disableMailboxMFA(mfaDisableCode.trim());
+                    setMfaEnabled(res.mfa_enabled);
+                    setMfaDisableCode("");
+                    setMfaRecoveryCodes([]);
+                    setRecoveryRemaining(0);
+                  } catch (err: unknown) {
+                    setMfaError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  } finally {
+                    setMfaBusy(false);
+                  }
+                }}
+                className="px-3 h-8 border border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)] text-xs font-semibold rounded disabled:opacity-50"
+              >
+                {t("settings.security.mfa_disable_btn", "Disable 2FA")}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Client App Passwords */}
+      <div
+        data-testid="mailbox-app-passwords-card"
+        className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl"
+      >
+        <div>
+          <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+            {t("settings.security.app_pw_title", "Client App Passwords")}
+          </h4>
+          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+            {t(
+              "settings.security.app_pw_desc",
+              "Generate revocable per-device passwords for IMAP, SMTP, CalDAV, CardDAV, and ActiveSync.",
+            )}
+          </p>
+        </div>
+
+        {appError && (
+          <div className="p-2.5 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded text-[var(--vellum-danger-text)] text-xs">
+            {appError}
+          </div>
+        )}
+
+        {newAppSecret && (
+          <div className="p-3 rounded-lg border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] space-y-1.5">
+            <div className="text-xs font-semibold text-[var(--vellum-ink)]">
+              {t(
+                "settings.security.app_pw_once",
+                "Copy this app password now (it will not be shown again):",
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 px-2 py-1 rounded bg-[var(--vellum-surface)] font-mono text-xs select-all break-all">
+                {newAppSecret}
+              </code>
+              <button
+                type="button"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(newAppSecret)
+                }
+                className="px-2.5 py-1 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] inline-flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{t("common.copy", "Copy")}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!appName.trim()) return;
+            try {
+              setAppBusy(true);
+              setAppError(null);
+              const res = await createMailboxAppPassword({
+                name: appName.trim(),
+              });
+              setNewAppSecret(res.secret);
+              setAppName("");
+              await loadSecurityExtras();
+            } catch (err: unknown) {
+              setAppError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setAppBusy(false);
+            }
+          }}
+          className="flex gap-2"
+        >
+          <input
+            data-testid="input-app-password-name"
+            type="text"
+            value={appName}
+            onChange={(e) => setAppName(e.target.value)}
+            placeholder={t(
+              "settings.security.app_pw_name_ph",
+              "Device name (e.g. Mac Mail)",
+            )}
+            className="flex-1 h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+          />
+          <button
+            data-testid="btn-create-app-password"
+            type="submit"
+            disabled={appBusy || !appName.trim()}
+            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded flex items-center gap-1 disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t("settings.security.app_pw_create", "Generate")}</span>
+          </button>
+        </form>
+
+        {appPasswords.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            {appPasswords.map((ap) => (
+              <div
+                key={ap.id}
+                className="px-3 py-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-[var(--vellum-ink)]">
+                      {ap.name}
+                    </span>
+                    <code className="text-[11px] text-[var(--vellum-ink-secondary)]">
+                      {ap.prefix}...
+                    </code>
+                    {ap.revoked_at && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] text-[10px]">
+                        {t("settings.security.app_pw_revoked", "Revoked")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[var(--vellum-ink-secondary)] tabular-nums">
+                    {formatFullDate(ap.created_at, i18n.language)}
+                    {ap.last_used_at
+                      ? ` • ${t("settings.security.app_pw_last_used", "Last used")}: ${formatFullDate(ap.last_used_at, i18n.language)}`
+                      : ""}
+                  </div>
+                </div>
+                {!ap.revoked_at && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await revokeMailboxAppPassword(ap.id);
+                      await loadSecurityExtras();
+                    }}
+                    className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                    aria-label={t("settings.security.app_pw_revoke", "Revoke")}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

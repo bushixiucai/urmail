@@ -59,7 +59,8 @@ func (h *MailboxNativeHandler) CrossFolderSearch(c *gin.Context) {
 		authError(c, http.StatusNotImplemented, "IMAP_UNAVAILABLE")
 		return
 	}
-	merged, err := webmail.SearchAll(c.Request.Context(), lister, q, folders, perFolder)
+	includeSubfolders := c.Query("include_subfolders") == "1" || c.Query("include_subfolders") == "true"
+	merged, err := webmail.SearchAllWithOptions(c.Request.Context(), lister, q, folders, perFolder, includeSubfolders)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return

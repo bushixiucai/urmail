@@ -112,3 +112,27 @@ func TestSearchAllPreservesEachSourceUIDValidity(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAllWithOptionsIncludesSubfoldersAndSkipsTrashSpam(t *testing.T) {
+	client := &fakeFanoutClient{
+		folders: []Folder{
+			{Name: "INBOX", Delimiter: "/"},
+			{Name: "INBOX/Projects", Delimiter: "/"},
+			{Name: "Trash", Delimiter: "/", Flags: []string{"\\Trash"}},
+			{Name: "Spam", Delimiter: "/", Flags: []string{"\\Junk"}},
+		},
+		messages: map[string][]MessageSummary{
+			"INBOX":          {{UID: 1, Subject: "q"}},
+			"INBOX/Projects": {{UID: 2, Subject: "q sub"}},
+			"Trash":          {{UID: 3, Subject: "q trash"}},
+			"Spam":           {{UID: 4, Subject: "q spam"}},
+		},
+	}
+	rows, err := SearchAllWithOptions(context.Background(), client, "q", nil, 50, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 results (INBOX + INBOX/Projects, excluding Trash/Spam), got %d: %+v", len(rows), rows)
+	}
+}

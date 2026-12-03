@@ -26,6 +26,7 @@ export interface WebmailItem {
   snippet?: string;
   isUnread: boolean;
   isStarred: boolean;
+  flags?: string[];
   hasAttachments: boolean;
   size: number;
   threadId?: number;

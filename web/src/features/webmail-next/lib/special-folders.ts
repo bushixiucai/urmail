@@ -1,7 +1,8 @@
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
 
-/** Synthetic navigation id. Not a mailbox name and never passed to listMessages. */
+/** Synthetic navigation ids. Not mailbox names and never passed to listMessages. */
 export const SCHEDULED_VIEW = "__scheduled__";
+export const SNOOZED_VIEW = "__SNOOZED__";
 
 export function folderHasFlag(folder: MailboxFolder, flag: string): boolean {
   const want = flag.toLowerCase();

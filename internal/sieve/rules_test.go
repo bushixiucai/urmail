@@ -154,3 +154,27 @@ func TestMultiScriptOrderingDiscardForwardingVacationFolder(t *testing.T) {
 		t.Fatalf("failed to decode multi-script rule: %v", err)
 	}
 }
+
+func TestCompileBodyRule(t *testing.T) {
+	rules := Rules{Rules: []Rule{{
+		Conditions: []RuleCondition{
+			{Header: "body", Match: "not_contains", Value: "external"},
+			{Header: "subject", Match: "matches", Value: "Invoice *"},
+		},
+		MatchType: "all",
+		Action:    "fileinto",
+		Folder:    "Finance",
+	}}}
+	script, err := Compile(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{`"imap4flags","body"`, `allof (not body :text :contains "external", header :matches "subject" "Invoice *")`} {
+		if !strings.Contains(script, fragment) {
+			t.Fatalf("missing %q from %s", fragment, script)
+		}
+	}
+	if _, err := Decode(script); err != nil {
+		t.Fatalf("compiled body rule did not round-trip: %v", err)
+	}
+}

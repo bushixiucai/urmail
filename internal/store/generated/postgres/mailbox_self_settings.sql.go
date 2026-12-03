@@ -11,6 +11,197 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const platformCreateMailboxAppPassword = `-- name: PlatformCreateMailboxAppPassword :one
+INSERT INTO mailbox_app_passwords(tenant_id, mailbox_id, name, prefix, password_hash, scopes, expires_at)
+VALUES($1::bigint, $2::bigint, $3::text, $4::text, $5::text, $6::text, $7::timestamptz)
+RETURNING id, tenant_id, mailbox_id, name, prefix, scopes, last_used_at, expires_at, revoked_at, created_at
+`
+
+type PlatformCreateMailboxAppPasswordParams struct {
+	TenantID     int64              `json:"tenant_id"`
+	MailboxID    int64              `json:"mailbox_id"`
+	Name         string             `json:"name"`
+	Prefix       string             `json:"prefix"`
+	PasswordHash string             `json:"password_hash"`
+	Scopes       string             `json:"scopes"`
+	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+}
+
+type PlatformCreateMailboxAppPasswordRow struct {
+	ID         int64              `json:"id"`
+	TenantID   int64              `json:"tenant_id"`
+	MailboxID  int64              `json:"mailbox_id"`
+	Name       string             `json:"name"`
+	Prefix     string             `json:"prefix"`
+	Scopes     string             `json:"scopes"`
+	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) PlatformCreateMailboxAppPassword(ctx context.Context, arg PlatformCreateMailboxAppPasswordParams) (PlatformCreateMailboxAppPasswordRow, error) {
+	row := q.db.QueryRow(ctx, platformCreateMailboxAppPassword,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Name,
+		arg.Prefix,
+		arg.PasswordHash,
+		arg.Scopes,
+		arg.ExpiresAt,
+	)
+	var i PlatformCreateMailboxAppPasswordRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.Prefix,
+		&i.Scopes,
+		&i.LastUsedAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const platformCreateMailboxLabel = `-- name: PlatformCreateMailboxLabel :one
+INSERT INTO labels(tenant_id, mailbox_id, name, color_idx, sort)
+VALUES($1::bigint, $2::bigint, $3::text, $4::integer, $5::integer)
+RETURNING id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+`
+
+type PlatformCreateMailboxLabelParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Name      string `json:"name"`
+	ColorIdx  int32  `json:"color_idx"`
+	Sort      int32  `json:"sort"`
+}
+
+func (q *Queries) PlatformCreateMailboxLabel(ctx context.Context, arg PlatformCreateMailboxLabelParams) (Labels, error) {
+	row := q.db.QueryRow(ctx, platformCreateMailboxLabel,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Name,
+		arg.ColorIdx,
+		arg.Sort,
+	)
+	var i Labels
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.ColorIdx,
+		&i.Sort,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const platformDeleteMailboxForwardingTarget = `-- name: PlatformDeleteMailboxForwardingTarget :execrows
+DELETE FROM mailbox_forwarding_targets
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
+`
+
+type PlatformDeleteMailboxForwardingTargetParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformDeleteMailboxForwardingTarget(ctx context.Context, arg PlatformDeleteMailboxForwardingTargetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformDeleteMailboxForwardingTarget, arg.TenantID, arg.MailboxID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformDeleteMailboxLabel = `-- name: PlatformDeleteMailboxLabel :execrows
+DELETE FROM labels
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
+`
+
+type PlatformDeleteMailboxLabelParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformDeleteMailboxLabel(ctx context.Context, arg PlatformDeleteMailboxLabelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformDeleteMailboxLabel, arg.TenantID, arg.MailboxID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformGetMailboxAppPasswordByPrefix = `-- name: PlatformGetMailboxAppPasswordByPrefix :one
+SELECT id, password_hash, scopes
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint
+  AND mailbox_id = $2::bigint
+  AND prefix = $3::text
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1
+`
+
+type PlatformGetMailboxAppPasswordByPrefixParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Prefix    string `json:"prefix"`
+}
+
+type PlatformGetMailboxAppPasswordByPrefixRow struct {
+	ID           int64  `json:"id"`
+	PasswordHash string `json:"password_hash"`
+	Scopes       string `json:"scopes"`
+}
+
+func (q *Queries) PlatformGetMailboxAppPasswordByPrefix(ctx context.Context, arg PlatformGetMailboxAppPasswordByPrefixParams) (PlatformGetMailboxAppPasswordByPrefixRow, error) {
+	row := q.db.QueryRow(ctx, platformGetMailboxAppPasswordByPrefix, arg.TenantID, arg.MailboxID, arg.Prefix)
+	var i PlatformGetMailboxAppPasswordByPrefixRow
+	err := row.Scan(&i.ID, &i.PasswordHash, &i.Scopes)
+	return i, err
+}
+
+const platformGetMailboxMFAState = `-- name: PlatformGetMailboxMFAState :one
+SELECT id, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
+`
+
+type PlatformGetMailboxMFAStateParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformGetMailboxMFAStateRow struct {
+	ID                int64       `json:"id"`
+	MfaEnabled        bool        `json:"mfa_enabled"`
+	MfaSecret         pgtype.Text `json:"mfa_secret"`
+	MfaRecoveryCodes  []byte      `json:"mfa_recovery_codes"`
+	CredentialVersion int64       `json:"credential_version"`
+}
+
+func (q *Queries) PlatformGetMailboxMFAState(ctx context.Context, arg PlatformGetMailboxMFAStateParams) (PlatformGetMailboxMFAStateRow, error) {
+	row := q.db.QueryRow(ctx, platformGetMailboxMFAState, arg.TenantID, arg.MailboxID)
+	var i PlatformGetMailboxMFAStateRow
+	err := row.Scan(
+		&i.ID,
+		&i.MfaEnabled,
+		&i.MfaSecret,
+		&i.MfaRecoveryCodes,
+		&i.CredentialVersion,
+	)
+	return i, err
+}
+
 const platformGetMailboxQuota = `-- name: PlatformGetMailboxQuota :one
 SELECT m.bytes_used,m.quota_bytes FROM mailboxes m
 WHERE m.tenant_id=$1::bigint AND m.id=$2::bigint AND m.status='active'
@@ -104,6 +295,159 @@ func (q *Queries) PlatformInsertMailboxSettings(ctx context.Context, arg Platfor
 	return result.RowsAffected(), nil
 }
 
+const platformListMailboxAppPasswords = `-- name: PlatformListMailboxAppPasswords :many
+SELECT id, tenant_id, mailbox_id, name, prefix, scopes, last_used_at, expires_at, revoked_at, created_at
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY id DESC
+`
+
+type PlatformListMailboxAppPasswordsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformListMailboxAppPasswordsRow struct {
+	ID         int64              `json:"id"`
+	TenantID   int64              `json:"tenant_id"`
+	MailboxID  int64              `json:"mailbox_id"`
+	Name       string             `json:"name"`
+	Prefix     string             `json:"prefix"`
+	Scopes     string             `json:"scopes"`
+	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) PlatformListMailboxAppPasswords(ctx context.Context, arg PlatformListMailboxAppPasswordsParams) ([]PlatformListMailboxAppPasswordsRow, error) {
+	rows, err := q.db.Query(ctx, platformListMailboxAppPasswords, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformListMailboxAppPasswordsRow{}
+	for rows.Next() {
+		var i PlatformListMailboxAppPasswordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.Name,
+			&i.Prefix,
+			&i.Scopes,
+			&i.LastUsedAt,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformListMailboxForwardingTargets = `-- name: PlatformListMailboxForwardingTargets :many
+SELECT id, tenant_id, mailbox_id, target_email, verified_at, verify_expires_at, last_forwarded_at, last_error, created_at, updated_at
+FROM mailbox_forwarding_targets
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY id ASC
+`
+
+type PlatformListMailboxForwardingTargetsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformListMailboxForwardingTargetsRow struct {
+	ID              int64              `json:"id"`
+	TenantID        int64              `json:"tenant_id"`
+	MailboxID       int64              `json:"mailbox_id"`
+	TargetEmail     string             `json:"target_email"`
+	VerifiedAt      pgtype.Timestamptz `json:"verified_at"`
+	VerifyExpiresAt pgtype.Timestamptz `json:"verify_expires_at"`
+	LastForwardedAt pgtype.Timestamptz `json:"last_forwarded_at"`
+	LastError       string             `json:"last_error"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) PlatformListMailboxForwardingTargets(ctx context.Context, arg PlatformListMailboxForwardingTargetsParams) ([]PlatformListMailboxForwardingTargetsRow, error) {
+	rows, err := q.db.Query(ctx, platformListMailboxForwardingTargets, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformListMailboxForwardingTargetsRow{}
+	for rows.Next() {
+		var i PlatformListMailboxForwardingTargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.TargetEmail,
+			&i.VerifiedAt,
+			&i.VerifyExpiresAt,
+			&i.LastForwardedAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformListMailboxLabels = `-- name: PlatformListMailboxLabels :many
+SELECT id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+FROM labels
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY sort ASC, id ASC
+`
+
+type PlatformListMailboxLabelsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformListMailboxLabels(ctx context.Context, arg PlatformListMailboxLabelsParams) ([]Labels, error) {
+	rows, err := q.db.Query(ctx, platformListMailboxLabels, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Labels{}
+	for rows.Next() {
+		var i Labels
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.Name,
+			&i.ColorIdx,
+			&i.Sort,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformListMailboxSenderIdentities = `-- name: PlatformListMailboxSenderIdentities :many
 SELECT DISTINCT a.local_part,d.fqdn FROM mailbox_aliases a
 JOIN domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
@@ -143,6 +487,73 @@ func (q *Queries) PlatformListMailboxSenderIdentities(ctx context.Context, arg P
 	return items, nil
 }
 
+const platformListMailboxSnoozes = `-- name: PlatformListMailboxSnoozes :many
+SELECT id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status, created_at, updated_at
+FROM snoozes
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND status = 'pending'
+ORDER BY snooze_until ASC
+`
+
+type PlatformListMailboxSnoozesParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformListMailboxSnoozes(ctx context.Context, arg PlatformListMailboxSnoozesParams) ([]Snoozes, error) {
+	rows, err := q.db.Query(ctx, platformListMailboxSnoozes, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Snoozes{}
+	for rows.Next() {
+		var i Snoozes
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.Folder,
+			&i.Uid,
+			&i.UidValidity,
+			&i.SnoozeUntil,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformLockMailboxForwardingRules = `-- name: PlatformLockMailboxForwardingRules :one
+SELECT coalesce(sieve_script, '') AS sieve_script, sieve_mode
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
+FOR UPDATE
+`
+
+type PlatformLockMailboxForwardingRulesParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformLockMailboxForwardingRulesRow struct {
+	SieveScript string `json:"sieve_script"`
+	SieveMode   string `json:"sieve_mode"`
+}
+
+func (q *Queries) PlatformLockMailboxForwardingRules(ctx context.Context, arg PlatformLockMailboxForwardingRulesParams) (PlatformLockMailboxForwardingRulesRow, error) {
+	row := q.db.QueryRow(ctx, platformLockMailboxForwardingRules, arg.TenantID, arg.MailboxID)
+	var i PlatformLockMailboxForwardingRulesRow
+	err := row.Scan(&i.SieveScript, &i.SieveMode)
+	return i, err
+}
+
 const platformMailboxSenderIdentityAllowed = `-- name: PlatformMailboxSenderIdentityAllowed :execrows
 SELECT 1 FROM mailbox_aliases a
 JOIN domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
@@ -165,6 +576,116 @@ func (q *Queries) PlatformMailboxSenderIdentityAllowed(ctx context.Context, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const platformRevokeMailboxAppPassword = `-- name: PlatformRevokeMailboxAppPassword :execrows
+UPDATE mailbox_app_passwords
+SET revoked_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint AND revoked_at IS NULL
+`
+
+type PlatformRevokeMailboxAppPasswordParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformRevokeMailboxAppPassword(ctx context.Context, arg PlatformRevokeMailboxAppPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformRevokeMailboxAppPassword, arg.TenantID, arg.MailboxID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformSetMailboxMFAConfig = `-- name: PlatformSetMailboxMFAConfig :execrows
+UPDATE mailboxes
+SET mfa_enabled = $1::boolean,
+    mfa_secret = $2::text,
+    mfa_recovery_codes = $3::jsonb,
+    credential_version = credential_version + 1
+WHERE tenant_id = $4::bigint AND id = $5::bigint AND status = 'active'
+  AND credential_version = $6::bigint
+`
+
+type PlatformSetMailboxMFAConfigParams struct {
+	MfaEnabled                bool        `json:"mfa_enabled"`
+	MfaSecret                 pgtype.Text `json:"mfa_secret"`
+	MfaRecoveryCodes          []byte      `json:"mfa_recovery_codes"`
+	TenantID                  int64       `json:"tenant_id"`
+	MailboxID                 int64       `json:"mailbox_id"`
+	ExpectedCredentialVersion int64       `json:"expected_credential_version"`
+}
+
+func (q *Queries) PlatformSetMailboxMFAConfig(ctx context.Context, arg PlatformSetMailboxMFAConfigParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformSetMailboxMFAConfig,
+		arg.MfaEnabled,
+		arg.MfaSecret,
+		arg.MfaRecoveryCodes,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ExpectedCredentialVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformTouchMailboxAppPasswordLastUsed = `-- name: PlatformTouchMailboxAppPasswordLastUsed :exec
+UPDATE mailbox_app_passwords
+SET last_used_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
+`
+
+type PlatformTouchMailboxAppPasswordLastUsedParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformTouchMailboxAppPasswordLastUsed(ctx context.Context, arg PlatformTouchMailboxAppPasswordLastUsedParams) error {
+	_, err := q.db.Exec(ctx, platformTouchMailboxAppPasswordLastUsed, arg.TenantID, arg.MailboxID, arg.ID)
+	return err
+}
+
+const platformUpdateMailboxLabel = `-- name: PlatformUpdateMailboxLabel :one
+UPDATE labels
+SET name = $1::text, color_idx = $2::integer, sort = $3::integer, updated_at = now()
+WHERE tenant_id = $4::bigint AND mailbox_id = $5::bigint AND id = $6::bigint
+RETURNING id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+`
+
+type PlatformUpdateMailboxLabelParams struct {
+	Name      string `json:"name"`
+	ColorIdx  int32  `json:"color_idx"`
+	Sort      int32  `json:"sort"`
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) PlatformUpdateMailboxLabel(ctx context.Context, arg PlatformUpdateMailboxLabelParams) (Labels, error) {
+	row := q.db.QueryRow(ctx, platformUpdateMailboxLabel,
+		arg.Name,
+		arg.ColorIdx,
+		arg.Sort,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+	)
+	var i Labels
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.ColorIdx,
+		&i.Sort,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const platformUpdateMailboxSettings = `-- name: PlatformUpdateMailboxSettings :execrows
@@ -201,6 +722,159 @@ func (q *Queries) PlatformUpdateMailboxSettings(ctx context.Context, arg Platfor
 		arg.TenantID,
 		arg.MailboxID,
 		arg.ExpectedVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformUpdateMailboxSnoozeStatus = `-- name: PlatformUpdateMailboxSnoozeStatus :execrows
+UPDATE snoozes
+SET status = $1::text, updated_at = now()
+WHERE tenant_id = $2::bigint AND mailbox_id = $3::bigint AND id = $4::bigint
+`
+
+type PlatformUpdateMailboxSnoozeStatusParams struct {
+	Status    string `json:"status"`
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) PlatformUpdateMailboxSnoozeStatus(ctx context.Context, arg PlatformUpdateMailboxSnoozeStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformUpdateMailboxSnoozeStatus,
+		arg.Status,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformUpsertMailboxForwardingTarget = `-- name: PlatformUpsertMailboxForwardingTarget :one
+INSERT INTO mailbox_forwarding_targets(tenant_id, mailbox_id, target_email, verified_at, verify_code_hash, verify_expires_at)
+VALUES($1::bigint, $2::bigint, $3::text, $4::timestamptz, $5::text, $6::timestamptz)
+ON CONFLICT(tenant_id, mailbox_id, target_email) DO UPDATE
+SET verified_at = COALESCE(EXCLUDED.verified_at, mailbox_forwarding_targets.verified_at),
+    verify_code_hash = EXCLUDED.verify_code_hash,
+    verify_expires_at = EXCLUDED.verify_expires_at,
+    updated_at = now()
+RETURNING id, tenant_id, mailbox_id, target_email, verified_at, verify_expires_at, last_forwarded_at, last_error, created_at, updated_at
+`
+
+type PlatformUpsertMailboxForwardingTargetParams struct {
+	TenantID        int64              `json:"tenant_id"`
+	MailboxID       int64              `json:"mailbox_id"`
+	TargetEmail     string             `json:"target_email"`
+	VerifiedAt      pgtype.Timestamptz `json:"verified_at"`
+	VerifyCodeHash  string             `json:"verify_code_hash"`
+	VerifyExpiresAt pgtype.Timestamptz `json:"verify_expires_at"`
+}
+
+type PlatformUpsertMailboxForwardingTargetRow struct {
+	ID              int64              `json:"id"`
+	TenantID        int64              `json:"tenant_id"`
+	MailboxID       int64              `json:"mailbox_id"`
+	TargetEmail     string             `json:"target_email"`
+	VerifiedAt      pgtype.Timestamptz `json:"verified_at"`
+	VerifyExpiresAt pgtype.Timestamptz `json:"verify_expires_at"`
+	LastForwardedAt pgtype.Timestamptz `json:"last_forwarded_at"`
+	LastError       string             `json:"last_error"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) PlatformUpsertMailboxForwardingTarget(ctx context.Context, arg PlatformUpsertMailboxForwardingTargetParams) (PlatformUpsertMailboxForwardingTargetRow, error) {
+	row := q.db.QueryRow(ctx, platformUpsertMailboxForwardingTarget,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.TargetEmail,
+		arg.VerifiedAt,
+		arg.VerifyCodeHash,
+		arg.VerifyExpiresAt,
+	)
+	var i PlatformUpsertMailboxForwardingTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.TargetEmail,
+		&i.VerifiedAt,
+		&i.VerifyExpiresAt,
+		&i.LastForwardedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const platformUpsertMailboxSnooze = `-- name: PlatformUpsertMailboxSnooze :one
+INSERT INTO snoozes(tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status)
+VALUES($1::bigint, $2::bigint, $3::text, $4::bigint, $5::bigint, $6::timestamptz, 'pending')
+ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE
+SET folder = EXCLUDED.folder, snooze_until = EXCLUDED.snooze_until, status = 'pending', updated_at = now()
+RETURNING id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status, created_at, updated_at
+`
+
+type PlatformUpsertMailboxSnoozeParams struct {
+	TenantID    int64              `json:"tenant_id"`
+	MailboxID   int64              `json:"mailbox_id"`
+	Folder      string             `json:"folder"`
+	Uid         int64              `json:"uid"`
+	UidValidity int64              `json:"uid_validity"`
+	SnoozeUntil pgtype.Timestamptz `json:"snooze_until"`
+}
+
+func (q *Queries) PlatformUpsertMailboxSnooze(ctx context.Context, arg PlatformUpsertMailboxSnoozeParams) (Snoozes, error) {
+	row := q.db.QueryRow(ctx, platformUpsertMailboxSnooze,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Folder,
+		arg.Uid,
+		arg.UidValidity,
+		arg.SnoozeUntil,
+	)
+	var i Snoozes
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Folder,
+		&i.Uid,
+		&i.UidValidity,
+		&i.SnoozeUntil,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const platformVerifyMailboxForwardingTarget = `-- name: PlatformVerifyMailboxForwardingTarget :execrows
+UPDATE mailbox_forwarding_targets
+SET verified_at = now(), verify_code_hash = '', verify_expires_at = NULL, updated_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND target_email = $3::text
+  AND verify_code_hash = $4::text AND verify_expires_at > now()
+`
+
+type PlatformVerifyMailboxForwardingTargetParams struct {
+	TenantID       int64  `json:"tenant_id"`
+	MailboxID      int64  `json:"mailbox_id"`
+	TargetEmail    string `json:"target_email"`
+	VerifyCodeHash string `json:"verify_code_hash"`
+}
+
+func (q *Queries) PlatformVerifyMailboxForwardingTarget(ctx context.Context, arg PlatformVerifyMailboxForwardingTargetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformVerifyMailboxForwardingTarget,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.TargetEmail,
+		arg.VerifyCodeHash,
 	)
 	if err != nil {
 		return 0, err
