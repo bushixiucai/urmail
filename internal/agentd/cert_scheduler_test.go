@@ -7,10 +7,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,9 +88,39 @@ func TestCertSchedulerRunsWithJitterAndReloadsCompose(t *testing.T) {
 		t.Fatal(err)
 	}
 	caddyfilePath := filepath.Join(caddyDir, "Caddyfile")
-	if err := os.WriteFile(caddyfilePath, []byte("mail.example.test {\n  respond 200\n}\n"), 0o644); err != nil {
+	caddyfileBody := "mail.example.test {\n  respond 200\n}\n"
+	if err := os.WriteFile(caddyfilePath, []byte(caddyfileBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	var reloadCalls atomic.Int32
+	var failReload atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/load" {
+			t.Errorf("unexpected method/path: %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Content-Type"); got != "text/caddyfile" {
+			t.Errorf("Content-Type = %q, want text/caddyfile", got)
+		}
+		if got := r.Header.Get("Cache-Control"); got != "must-revalidate" {
+			t.Errorf("Cache-Control = %q, want must-revalidate", got)
+		}
+		gotBody, _ := io.ReadAll(r.Body)
+		if string(gotBody) != caddyfileBody {
+			t.Errorf("Caddyfile body = %q, want %q", string(gotBody), caddyfileBody)
+		}
+		reloadCalls.Add(1)
+		if failReload.Load() {
+			http.Error(w, "bad config", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	origURL := caddyAdminLoadURL
+	caddyAdminLoadURL = srv.URL + "/load"
+	t.Cleanup(func() { caddyAdminLoadURL = origURL })
+
 	if err := mgr.reloadComposeCertificates("mail.example.test"); err != nil {
 		t.Fatalf("reloadComposeCertificates: %v", err)
 	}
@@ -103,22 +135,18 @@ func TestCertSchedulerRunsWithJitterAndReloadsCompose(t *testing.T) {
 			t.Fatalf("expected cert/reload artifact at %s: %v", p, statErr)
 		}
 	}
+	if got := reloadCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 caddy admin reload call, got %d", got)
+	}
 	caddyRaw, err := os.ReadFile(caddyfilePath)
 	if err != nil {
 		t.Fatalf("read Caddyfile: %v", err)
 	}
-	if !strings.Contains(string(caddyRaw), "# cert-reload: mail.example.test ") {
-		t.Fatalf("expected Caddyfile to contain cert-reload comment, got:\n%s", string(caddyRaw))
+	if string(caddyRaw) != caddyfileBody {
+		t.Fatalf("expected Caddyfile unchanged, got:\n%s", string(caddyRaw))
 	}
-	// Calling reloadComposeCertificates again replaces the trailing comment rather than duplicating it.
-	if err := mgr.reloadComposeCertificates("mail.example.test"); err != nil {
-		t.Fatalf("second reloadComposeCertificates: %v", err)
-	}
-	caddyRaw2, err := os.ReadFile(caddyfilePath)
-	if err != nil {
-		t.Fatalf("read Caddyfile: %v", err)
-	}
-	if got := strings.Count(string(caddyRaw2), "# cert-reload:"); got != 1 {
-		t.Fatalf("expected 1 cert-reload comment, got %d:\n%s", got, string(caddyRaw2))
+	failReload.Store(true)
+	if err := mgr.reloadComposeCertificates("mail.example.test"); err == nil {
+		t.Fatal("expected non-2xx caddy admin response to return error")
 	}
 }

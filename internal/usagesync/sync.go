@@ -126,12 +126,19 @@ func QuotaDisplayKiB(bytes int64) int64 {
 	return value
 }
 
+func doveadmQuotaArgs(address string) []string {
+	if renderDir := strings.TrimSpace(os.Getenv("URMAIL_RENDERED_CONFIG_DIR")); renderDir != "" {
+		return []string{"-c", filepath.Join(renderDir, "dovecot", "dovecot.conf"), "-f", "json", "quota", "get", "-u", address}
+	}
+	return []string{"-f", "json", "quota", "get", "-u", address}
+}
+
 // DefaultMeasureMailbox uses doveadm when present in the container/host, and
 // falls back to reading maildirsize directly from the shared Maildir volume
 // when doveadm is not installed (for example inside urmaild/urmaild-agent).
 func DefaultMeasureMailbox(ctx context.Context, storageRoot, address string) (int64, error) {
 	if _, statErr := os.Stat("/usr/bin/doveadm"); statErr == nil {
-		cmd := exec.CommandContext(ctx, "/usr/bin/doveadm", "-f", "json", "quota", "get", "-u", address) // #nosec G204 -- fixed binary and flags; mailbox is a separate validated database argument.
+		cmd := exec.CommandContext(ctx, "/usr/bin/doveadm", doveadmQuotaArgs(address)...) // #nosec G204 -- fixed binary and flags; mailbox is a separate validated database argument.
 		raw, err := cmd.Output()
 		if err != nil {
 			return 0, err
