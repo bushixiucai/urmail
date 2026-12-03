@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -367,7 +368,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		logger.Error("frombind milter listen failed; authenticated submissions will tempfail", zap.Error(frombindErr))
 	} else {
 		authorizer := frombind.MapFileAuthorizer{
-			Path: "/etc/postfix/" + postfix.FileSenderLoginMap,
+			Path: frombindSenderLoginMapPath(cfg),
 		}
 		go func() {
 			logger.Info("frombind milter listening", zap.String("addr", "127.0.0.1:12302"))
@@ -584,6 +585,15 @@ func purgeExpiredSessions(ctx context.Context, pool *db.Pool, logger *zap.Logger
 			}
 		}
 	}
+}
+
+// frombindSenderLoginMapPath resolves the Postfix sender_login.map path for
+// the active topology (Compose rendered config dir vs host /etc/postfix).
+func frombindSenderLoginMapPath(cfg *config.Config) string {
+	if cfg != nil && strings.TrimSpace(cfg.RenderedConfigDir) != "" {
+		return filepath.Join(strings.TrimSpace(cfg.RenderedConfigDir), "postfix", postfix.FileSenderLoginMap)
+	}
+	return "/etc/postfix/" + postfix.FileSenderLoginMap
 }
 
 // startReceiveAuthCapture starts the loopback receive-auth capture milter
