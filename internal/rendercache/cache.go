@@ -46,6 +46,7 @@ type Entry struct {
 // Cache is a process-local LRU-ish map of rendered bodies.
 type Cache struct {
 	mu      sync.Mutex
+	epochs  [256]uint64
 	entries map[Key]Entry
 	ttl     time.Duration
 	max     int
@@ -132,6 +133,33 @@ func (c *Cache) Put(key Key, payload []byte) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.putLocked(key, payload)
+}
+
+// Epoch fences an in-flight render against a concurrent mutation. A bounded
+// slot collision only skips a cache insertion for an unrelated mailbox.
+func (c *Cache) Epoch(mailboxID int64) uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.epochs[mailboxID&255]
+}
+
+// PutAtEpoch stores a rendered body only if no invalidation occurred during rendering.
+func (c *Cache) PutAtEpoch(key Key, payload []byte, epoch uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.epochs[key.MailboxID&255] == epoch {
+		c.putLocked(key, payload)
+	}
+}
+
+func (c *Cache) putLocked(key Key, payload []byte) {
 	if len(c.entries) >= c.max {
 		if _, ok := c.entries[key]; !ok {
 			c.evictOldestLocked()
@@ -147,6 +175,7 @@ func (c *Cache) InvalidateMailbox(mailboxID int64) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.epochs[mailboxID&255]++
 	for key := range c.entries {
 		if key.MailboxID == mailboxID {
 			delete(c.entries, key)
@@ -164,6 +193,7 @@ func (c *Cache) InvalidateMessage(mailboxID int64, folder string, uid, uidValidi
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.epochs[mailboxID&255]++
 	for key := range c.entries {
 		if key.MailboxID == mailboxID && key.Folder == folder && key.UID == uid && key.UIDValidity == uidValidity {
 			delete(c.entries, key)

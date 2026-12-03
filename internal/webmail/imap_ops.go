@@ -24,9 +24,9 @@ const listPreviewBudget = 650 * time.Millisecond
 // FETCHes one cursor-anchored page.
 //
 // Ordering: SortBy "" keeps the historical arrival order (UID descending,
-// newest first). A non-empty SortBy uses UID SORT when the server advertises
-// SORT; otherwise the fallback fetches up to MaxSortScan summaries and sorts
-// them locally (SortSummaries) — ServerSorted=false tells the client which
+// newest first). Sender-date sorting uses the raw Date header index. Other
+// requested keys use UID SORT when available or fetch sort keys in batches
+// for the complete matching set. ServerSorted tells the client which
 // path ran. When opts.Query is set, UID SEARCH criteria from
 // BuildSearchCriteria(q) replace ALL; see BuildSearchCriteria for semantics.
 //
@@ -45,13 +45,18 @@ const listPreviewBudget = 650 * time.Millisecond
 // (ThreadScope "bounded") when it does not.
 func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpts) (ListResult, error) {
 	opts = ClampListOpts(opts)
-	criteria, hasAttachment, filenameFilter, err := buildSearchPlanWithMeta(opts.Query)
+	criteria, hasAttachment, filenameFilter, onlyUndated, err := buildSearchPlanWithMeta(opts.Query)
 	if err != nil {
 		return ListResult{}, err
 	}
 	if err := c.selectFolder(ctx, folder); err != nil {
 		return ListResult{}, err
 	}
+
+	// A client may have flagged a message for deletion without expunging it.
+	// Apply visibility before counting, sorting, threading and cursor pagination.
+	filtered := criteria != "ALL" || onlyUndated || hasAttachment
+	criteria = visibleSearchCriteria(criteria)
 
 	var ordered []uint32
 	serverSorted := false
@@ -61,8 +66,8 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	// the listing bound; it tells the thread path whether the scan covered
 	// the folder or only a prefix of it.
 	matched := 0
-	if opts.SortBy != "" {
-		if uids, sortErr := c.uidSort(ctx, criteria, imapSortKey(opts.SortBy, opts.SortDesc)); sortErr == nil {
+	if opts.SortBy != "" && opts.SortBy != "date" {
+		if uids, sortErr := c.uidSort(ctx, criteria, imapSortKey(opts.SortBy, opts.SortDesc)); sortErr == nil && uids != nil {
 			if hasAttachment || filenameFilter != "" {
 				uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
 				if err != nil {
@@ -95,28 +100,35 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		}
 		ordered = uids
 		matched = len(uids)
-		if opts.SortBy != "" {
-			// Client-side sort fallback: the ordering is computed locally, so
-			// it is bounded by MaxSortScan.
-			if len(ordered) > MaxSortScan {
-				ordered = ordered[:MaxSortScan]
-			}
-			if allSummaries, err = c.uidFetchSummaries(ctx, ordered); err != nil {
+		if opts.SortBy != "" && opts.SortBy != "date" {
+			// Keep full summaries only when a bounded thread fallback may reuse them.
+			if opts.Thread && matched > 0 && matched <= MaxSortScan {
+				if allSummaries, err = c.uidFetchSummaries(ctx, ordered); err != nil {
+					return ListResult{}, err
+				}
+				SortSummaries(allSummaries, opts.SortBy, opts.SortDesc)
+				ordered = ordered[:0]
+				for _, s := range allSummaries {
+					ordered = append(ordered, s.UID)
+				}
+			} else if ordered, err = c.sortMatchingUIDs(ctx, ordered, opts.SortBy, opts.SortDesc); err != nil {
 				return ListResult{}, err
-			}
-			SortSummaries(allSummaries, opts.SortBy, opts.SortDesc)
-			ordered = ordered[:0]
-			for _, s := range allSummaries {
-				ordered = append(ordered, s.UID)
 			}
 		}
 	}
 
+	if opts.SortBy == "date" || onlyUndated {
+		ordered, err = c.senderDateOrder(ctx, folder, ordered, opts.SortBy == "date", opts.SortDesc, onlyUndated)
+		if err != nil {
+			return ListResult{}, err
+		}
+	}
 	total := len(ordered)
 	var page []uint32
 	var next uint32
+	var cursorReset bool
 	if opts.CursorUID != 0 {
-		page, next = PageAfterCursor(ordered, opts.CursorUID, opts.Limit)
+		page, next, cursorReset = PageAfterCursor(ordered, opts.CursorUID, opts.Limit)
 	} else {
 		if opts.Offset >= len(ordered) {
 			page = nil
@@ -132,13 +144,13 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		}
 	}
 	if len(page) == 0 {
-		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted}, nil
+		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset}, nil
 	}
 	// Establish the risk before fetching the page: if counting fails, a
 	// successful subsequent page FETCH is required before degrading safely.
 	folderCount := matched
 	var countErr error
-	if opts.Thread && matched <= maxServerThreadFolderMessages && criteria != "" && criteria != "ALL" {
+	if opts.Thread && matched <= maxServerThreadFolderMessages && filtered {
 		var folderUIDs []uint32
 		folderUIDs, countErr = c.uidSearch(ctx, "")
 		folderCount = len(folderUIDs)
@@ -187,6 +199,14 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 			for i := range summaries {
 				summaries[i].ThreadVerification = "unverified"
 			}
+		} else if onlyUndated || hasAttachment {
+			// These metadata predicates are applied after IMAP SEARCH. THREAD on
+			// its broader criteria would count members absent from this result.
+			set, fetchErr := c.uidFetchSummaries(ctx, ordered)
+			if fetchErr != nil {
+				return ListResult{}, fetchErr
+			}
+			ApplyThreads(summaries, BuildThreads(set))
 		} else if roots, counts, threadErr := c.uidThread(ctx, criteria); threadErr == nil && len(roots) > 0 {
 			unverified, err := c.refineSystemThreads(ctx, summaries, roots, counts)
 			if err != nil {
@@ -246,6 +266,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		Messages:     summaries,
 		Total:        total,
 		NextCursor:   next,
+		CursorReset:  cursorReset,
 		Sort:         opts.SortBy,
 		ServerSorted: serverSorted,
 		ThreadMode:   threadMode,
@@ -284,6 +305,16 @@ func (c *imapConn) GetMessage(ctx context.Context, folder string, uid uint32) (*
 		msg.AttachmentsCapped = len(atts) >= MaxAttachmentsPerMessage
 		msg.ReplyTo, msg.To, msg.Cc, msg.Bcc = parseHeaderRecipients(rawBody)
 		msg.ListUnsubscribe = parseListUnsubscribe(rawBody)
+		if parsed, readErr := mail.ReadMessage(bytes.NewReader(rawBody)); readErr == nil {
+			for _, received := range parsed.Header["Received"] {
+				if cut := strings.LastIndexByte(received, ';'); cut >= 0 {
+					if date := parseIMAPDate(received[cut+1:]); !date.IsZero() {
+						msg.ReceivedDate = &date
+						break
+					}
+				}
+			}
+		}
 		msg.Authentication = mailauth.Read(rawBody, c.authenticationSecrets)
 	}
 	return msg, nil
@@ -644,7 +675,12 @@ func (c *imapConn) uidSearch(ctx context.Context, criteria string) (_ []uint32, 
 	}
 }
 
-func (c *imapConn) uidFetchSummaries(ctx context.Context, uids []uint32) (_ []MessageSummary, resultErr error) {
+func (c *imapConn) uidFetchSummaries(ctx context.Context, uids []uint32) ([]MessageSummary, error) {
+	// References feed client-side threading even when In-Reply-To is missing.
+	return c.uidFetchSummaryFields(ctx, uids, "UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (REFERENCES DATE)]")
+}
+
+func (c *imapConn) uidFetchSummaryFields(ctx context.Context, uids []uint32, fields string) (_ []MessageSummary, resultErr error) {
 	defer func() { c.finishIMAPError(ctx, resultErr) }()
 	finish := c.guardIO(ctx)
 	defer finish()
@@ -652,9 +688,7 @@ func (c *imapConn) uidFetchSummaries(ctx context.Context, uids []uint32) (_ []Me
 		return nil, err
 	}
 	tag := c.nextTag()
-	// HEADER.FIELDS (REFERENCES) joins the summary so the client threading
-	// path can walk full References chains when In-Reply-To is missing.
-	cmd := fmt.Sprintf("%s UID FETCH %s (UID FLAGS RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (REFERENCES)])\r\n", tag, formatUIDSet(uids))
+	cmd := fmt.Sprintf("%s UID FETCH %s (%s)\r\n", tag, formatUIDSet(uids), fields)
 	if _, err := io.WriteString(c.conn, cmd); err != nil {
 		return nil, err
 	}
@@ -667,7 +701,7 @@ func (c *imapConn) uidFetchSummaries(ctx context.Context, uids []uint32) (_ []Me
 		if attrsPayload, ok := extractFetchPayload(line); ok {
 			attrs := parseFetchAttrs(attrsPayload)
 			sum, sumErr := summaryFromAttrs(attrs)
-			if sumErr == nil {
+			if sumErr == nil && (attrs["ENVELOPE"] != "" || attrs["INTERNALDATE"] != "" || attrs["RFC822.SIZE"] != "" || attrs["BODY[HEADER.FIELDS (DATE)]"] != "") {
 				sum.UIDValidity = c.selectedUIDValidity
 				byUID[sum.UID] = sum
 			}

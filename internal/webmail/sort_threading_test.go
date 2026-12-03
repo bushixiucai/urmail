@@ -69,21 +69,21 @@ func uids(msgs []MessageSummary) []uint32 {
 
 func TestPageAfterCursor(t *testing.T) {
 	ordered := []uint32{5, 6, 7, 8, 9}
-	page, next := PageAfterCursor(ordered, 0, 2)
-	if len(page) != 2 || page[0] != 5 || next != 6 {
+	page, next, reset := PageAfterCursor(ordered, 0, 2)
+	if len(page) != 2 || page[0] != 5 || next != 6 || reset {
 		t.Fatalf("first page wrong: %v %d", page, next)
 	}
-	page, next = PageAfterCursor(ordered, 6, 2)
-	if len(page) != 2 || page[0] != 7 || page[1] != 8 || next != 8 {
+	page, next, reset = PageAfterCursor(ordered, 6, 2)
+	if len(page) != 2 || page[0] != 7 || page[1] != 8 || next != 8 || reset {
 		t.Fatalf("cursor page wrong: %v %d", page, next)
 	}
-	page, _ = PageAfterCursor(ordered, 9, 2)
-	if len(page) != 0 {
+	page, _, reset = PageAfterCursor(ordered, 9, 2)
+	if len(page) != 0 || reset {
 		t.Fatalf("exhausted page wrong: %v", page)
 	}
 	// Expunged cursor: resync from head.
-	page, _ = PageAfterCursor(ordered, 99, 2)
-	if page[0] != 5 {
+	page, _, reset = PageAfterCursor(ordered, 99, 2)
+	if page[0] != 5 || !reset {
 		t.Fatalf("resync page wrong: %v", page)
 	}
 }
@@ -92,13 +92,13 @@ func TestPageAfterCursor(t *testing.T) {
 func TestPaginationStableUnderNewMail(t *testing.T) {
 	// UID-descending arrival order snapshot used for page 1.
 	snapshot := []uint32{9, 8, 7}
-	page1, next1 := PageAfterCursor(snapshot, 0, 2)
+	page1, next1, _ := PageAfterCursor(snapshot, 0, 2)
 	if len(page1) != 2 || page1[0] != 9 || page1[1] != 8 || next1 != 8 {
 		t.Fatalf("page1 wrong: %v %d", page1, next1)
 	}
 	// New mail arrives (UID 10) and 5 expires before page 2.
 	newer := []uint32{10, 9, 8, 7, 6}
-	page2, next2 := PageAfterCursor(newer, next1, 2)
+	page2, next2, _ := PageAfterCursor(newer, next1, 2)
 	if len(page2) != 2 || page2[0] != 7 || page2[1] != 6 || next2 != 0 {
 		t.Fatalf("page2 wrong: %v %d", page2, next2)
 	}
@@ -178,5 +178,22 @@ func TestParseThreadRoots(t *testing.T) {
 	}
 	if roots, counts, err := parseThreadRoots(""); err != nil || roots != nil || counts != nil {
 		t.Fatalf("empty wrong: %v %v %v", roots, counts, err)
+	}
+}
+
+func TestSortWithoutIMAPSortIncludesUIDsBeforeThreadScanLimit(t *testing.T) {
+	msgs := make([]fakeThreadMessage, MaxSortScan+1)
+	for i := range msgs {
+		msgs[i] = fakeThreadMessage{uid: uint32(i + 1), subject: "B", date: "Thu, 3 Dec 2026 17:30 +0800"}
+	}
+	msgs[0].subject = "A"
+	msgs[0].date = "not a date"
+	client := dialTestClient(t, startThreadIMAPServer(t, msgs, ""))
+	defer func() { _ = client.Close() }()
+	for _, opts := range []ListOpts{{SortBy: "subject", Limit: 1}, {SortBy: "date", Query: "is:undated", Limit: 1}} {
+		res, err := client.ListMessages(t.Context(), "INBOX", opts)
+		if err != nil || len(res.Messages) != 1 || res.Messages[0].UID != 1 || opts.Query == "" && res.Total != len(msgs) || opts.Query != "" && res.Total != 1 {
+			t.Fatalf("lost old UID %s: total=%d rows=%+v err=%v", opts.SortBy, res.Total, res.Messages, err)
+		}
 	}
 }

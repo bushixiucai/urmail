@@ -148,6 +148,7 @@ func TestSliceSendIdempotentExactlyOnce(t *testing.T) {
 	submitter := &fakeSubmitter{}
 	imap := &sentCopyClient{fakeIMAPClient: &fakeIMAPClient{}, reportFound: true}
 	h := newWritePathHandler(t, ledger, &fakeDialer{wantAddress: "alice@example.test", client: imap}, submitter)
+	h.SelfSettings = &fakeSelfSettings{settings: MailboxSettings{IdentityProfiles: []byte(`{"alice@example.test":{"reply_to":"team@example.test","auto_bcc":"records@example.test"}}`)}}
 	send := func(key string, body map[string]any) (int, string) {
 		return sliceSend(t, h, key, http.MethodPost, "/api/v1/mailbox/send", body)
 	}
@@ -159,6 +160,9 @@ func TestSliceSendIdempotentExactlyOnce(t *testing.T) {
 	}
 	if submitter.calls != 1 {
 		t.Fatalf("submissions = %d, want exactly 1", submitter.calls)
+	}
+	if submitter.last.ReplyTo != "team@example.test" || len(submitter.last.Bcc) != 1 || submitter.last.Bcc[0] != "records@example.test" || strings.Contains(string(submitter.last.Raw), "records@example.test") {
+		t.Fatal("sender profile was not applied privately on SQLite")
 	}
 	row, err := ledger.GetByKey(context.Background(), 7, 9, "key-one-0000000000")
 	if err != nil || row.Status != ledgerAccepted || row.SentCopyState != "complete" {

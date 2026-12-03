@@ -170,3 +170,18 @@ func TestGetLooseRespectsThemeBuckets(t *testing.T) {
 		t.Fatalf("uid_validity tolerance broken: ok=%v", ok)
 	}
 }
+
+func TestInvalidationFencesPendingRender(t *testing.T) {
+	c := New()
+	key := Key{MailboxID: 42, Folder: "Drafts", UID: 5, UIDValidity: 8}
+	before := c.Epoch(key.MailboxID)
+	c.InvalidateMessage(key.MailboxID, key.Folder, key.UID, key.UIDValidity)
+	c.PutAtEpoch(key, []byte("stale"), before)
+	if _, hit := c.Get(key); hit {
+		t.Fatal("late fetch repopulated a moved message")
+	}
+	c.PutAtEpoch(key, []byte("current"), c.Epoch(key.MailboxID))
+	if _, hit := c.Get(key); !hit {
+		t.Fatal("fresh fetch was not cached")
+	}
+}
