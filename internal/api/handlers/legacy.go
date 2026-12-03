@@ -618,5 +618,5 @@ func (h *LegacyHandler) Unsupported(c *gin.Context) {
 	if !h.authorize(c) {
 		return
 	}
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "not supported by urMail.cn"})
+	c.JSON(http.StatusNotImplemented, gin.H{"error": "not supported by urMail"})
 }

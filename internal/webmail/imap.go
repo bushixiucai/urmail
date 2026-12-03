@@ -119,7 +119,7 @@ func (d NetDialer) Dial(ctx context.Context, address, password string) (Client, 
 				// Dovecot over 127.0.0.1, where the dial address cannot match
 				// the public hostname certificate. The exemption is scoped by
 				// certs.LoopbackTLSConfig and never applies off-loopback.
-				policy = &certs.LoopbackCertificatePolicy{ServerName: "box.urmail.cn", SkipVerification: true}
+				policy = &certs.LoopbackCertificatePolicy{ServerName: "localhost", SkipVerification: true}
 			}
 			var cfgErr error
 			cfg, cfgErr = certs.LoopbackTLSConfig(d.Addr, *policy)

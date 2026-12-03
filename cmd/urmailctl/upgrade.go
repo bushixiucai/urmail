@@ -85,8 +85,6 @@ func runUpgrade(ctx context.Context, args []string) error {
 		return runUpgradeRollback(ctx, args[1:])
 	case "backup-preflight":
 		return runUpgradeBackupPreflight(ctx, args[1:], os.Stdout)
-	case "dashboard":
-		return runDashboardRelease(ctx, args[1:])
 	case "compose-control":
 		return runUpgradeComposeControl(ctx, args[1:])
 	case "help", "-h", "--help":

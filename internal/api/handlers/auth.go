@@ -86,6 +86,8 @@ type AuthHandler struct {
 	// (GRAFANA-DESIGN §4 option 1); empty keeps the historical localStorage
 	// token-only behavior.
 	PanelDomain string
+	// Issuer overrides the TOTP authenticator issuer name (defaults to "urMail").
+	Issuer string
 }
 
 // authProxyCookie is the parent-domain HttpOnly session cookie issued on

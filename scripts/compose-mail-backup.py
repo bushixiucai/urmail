@@ -55,14 +55,15 @@ COMPOSE_BACKUP_SERVICE = "urmail-compose-backup.service"
 COMPOSE_BACKUP_TIMER = "urmail-compose-backup.timer"
 PINNED_PLAN = Path("/etc/urmail/compose-backup-plan.json")
 RESTORE_STAGE_ROOT = Path("/var/lib/urmail-compose-backup/restore-stage")
+DEFAULT_PROJECT_DIR = os.environ.get("URMAIL_PROJECT_DIR", "/opt/urmail")
 PROJECT_ENV_FILES = (".env", "urmail.env")
 TOPOLOGY_TARGETS = {
     "/home/user-data/config": ("compose/config", "dir"),
     "/etc/urmail/urmaild.env": ("compose/env/urmaild", "file"),
     "/etc/urmail/agent.env": ("compose/env/agent", "file"),
-    "/root/p4-cutover/checkout/.env": ("compose/project/env", "file"),
-    "/root/p4-cutover/checkout/urmail.env": ("compose/project/urmail.env", "file"),
-    **{f"/root/p4-cutover/checkout/{name}": (f"compose/project/{name}", "file")
+    f"{DEFAULT_PROJECT_DIR}/.env": ("compose/project/env", "file"),
+    f"{DEFAULT_PROJECT_DIR}/urmail.env": ("compose/project/urmail.env", "file"),
+    **{f"{DEFAULT_PROJECT_DIR}/{name}": (f"compose/project/{name}", "file")
        for name in ("compose.yml", "compose.yaml", "compose.override.yml", "compose.override.yaml",
                     "compose.observability.override.yml", "compose.observability.override.yaml",
                     "docker-compose.yml", "docker-compose.yaml",
@@ -448,7 +449,7 @@ def postfix_inputs(row):
 
 
 def discover(rows):
-    project = "/root/p4-cutover/checkout"
+    project = DEFAULT_PROJECT_DIR
     base = "/home/user-data"
     selected = {}
     for row in rows:
@@ -975,7 +976,7 @@ def check_cron(plan):
             continue
         lines = [s.strip() for s in path.read_text(errors="replace").splitlines()
                  if s.strip() and not s.lstrip().startswith("#")]
-        if not any(re.search(r"(?:urmail|/home/user-data|p4-cutover)", s, re.I) for s in lines):
+        if not any(re.search(r"(?:urmail|/home/user-data)", s, re.I) for s in lines):
             continue
         require(allowed.get(str(path)) == file_hash(secure(path)),
                 f"unreviewed site cron command: {path} (decide whether its commands write protected inputs)")
@@ -1578,7 +1579,7 @@ def main():
     raw = secure(args.plan).read_bytes()
     plan = json.loads(raw)
     plan_digest = hashlib.sha256(raw).hexdigest()
-    require(plan["project_dir"] == "/root/p4-cutover/checkout" and plan["spool"] == "/var/backups/urmail",
+    require(plan["project_dir"] == DEFAULT_PROJECT_DIR and plan["spool"] == "/var/backups/urmail",
             "unexpected site project or backup spool")
     roots = root_paths(plan)
     require(not any(overlap(STATE_DIR.resolve(), root) for root in roots),

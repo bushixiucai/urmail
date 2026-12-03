@@ -10,6 +10,14 @@ import { vi } from "vitest";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
+vi.mock("@/components/brand/public-brand", () => ({
+  usePublicBrand: () => ({
+    slug: "default",
+    name: "urMail",
+    mail_host: "mail.example.test",
+    theme: {},
+  }),
+}));
 
 const localesRoot = resolve(__dirname, "../../../../internal/i18n/locales");
 
@@ -42,7 +50,7 @@ describe("client guides page", () => {
     for (const key of allGuideKeys()) {
       expect(view.getAllByText(key).length).toBeGreaterThan(0);
     }
-    expect(view.getByText("box.urmail.cn")).toBeTruthy();
+    expect(view.getByText("mail.example.test")).toBeTruthy();
     expect(view.getByText("page.guides.ports")).toBeTruthy();
   });
 });
