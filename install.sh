@@ -345,6 +345,14 @@ ensure_env_secret() {
     fi
 }
 
+ensure_env_default() {
+    local file=$1 key=$2 default_val=$3 existing=""
+    existing=$(get_env_var "$file" "$key")
+    if [ -z "$existing" ]; then
+        set_env_var "$file" "$key" "$default_val"
+    fi
+}
+
 if [ "$DRY_RUN" = 1 ]; then
     printf '[dry-run] would write .env (domain=%s primary=%s app=%s data_root=%s ip_port=%s obs=%s)\n' \
         "$DOMAIN" "$PRIMARY_DOMAIN" "$APP_NAME" "$DATA_ROOT" "${ADMIN_IP_PORT:-disabled}" "$OBSERVABILITY_MODE"
@@ -360,6 +368,8 @@ else
     set_env_var .env URMAIL_PRIMARY_DOMAIN "$PRIMARY_DOMAIN"
     set_env_var .env URMAIL_GRAFANA_HOSTNAME "$DOMAIN"
     set_env_var .env URMAIL_ADMIN_IP_PORT "$ADMIN_IP_PORT"
+    ensure_env_default .env URMAIL_MAIL_USER vmail
+    ensure_env_default .env URMAIL_MAIL_GROUP vmail
     [ -n "$PUBLIC_IPV4" ] && set_env_var .env URMAIL_PUBLIC_IPV4 "$PUBLIC_IPV4"
     if [ -n "$PG_PASSWORD" ]; then
         set_env_var .env URMAIL_PG_SUPERUSER_PASSWORD "$PG_PASSWORD"
@@ -514,10 +524,11 @@ else
     esac
 fi
 
-# Wait up to 60s for urmail-agent to write manifest.json (initial reconcile)
+# Wait up to 60s for urmail-agent to report ready in manifest.json (initial reconcile)
 manifest_deadline=$(( $(date +%s) + 60 ))
 while [ "$(date +%s)" -lt "$manifest_deadline" ]; do
-    if [ -s "$DATA_ROOT/agent-state/manifest.json" ]; then
+    if [ -s "$DATA_ROOT/agent-state/manifest.json" ] && grep -q '"ready":true' "$DATA_ROOT/agent-state/manifest.json"; then
+        sleep 2
         break
     fi
     sleep 2
