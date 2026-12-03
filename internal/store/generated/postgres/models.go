@@ -648,6 +648,7 @@ type MailboxContacts struct {
 	Birthday      string             `json:"birthday"`
 	Photo         string             `json:"photo"`
 	VcardExtra    []byte             `json:"vcard_extra"`
+	Department    string             `json:"department"`
 }
 
 type MailboxConversationFolders struct {
@@ -912,6 +913,17 @@ type MailboxOperationTickets struct {
 	ConsumedAt  pgtype.Timestamptz `json:"consumed_at"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	Kind        string             `json:"kind"`
+}
+
+type MailboxRecentRecipients struct {
+	ID          int64              `json:"id"`
+	TenantID    int64              `json:"tenant_id"`
+	MailboxID   int64              `json:"mailbox_id"`
+	Email       string             `json:"email"`
+	DisplayName string             `json:"display_name"`
+	UseCount    int32              `json:"use_count"`
+	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
 type MailboxScheduledSends struct {

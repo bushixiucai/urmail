@@ -520,6 +520,7 @@ type Querier interface {
 	PlatformDeleteContactGroup(ctx context.Context, arg PlatformDeleteContactGroupParams) (bool, error)
 	PlatformDeleteEvent(ctx context.Context, arg PlatformDeleteEventParams) (PlatformDeleteEventRow, error)
 	PlatformDeleteMailboxSnippet(ctx context.Context, arg PlatformDeleteMailboxSnippetParams) (int64, error)
+	PlatformDeleteRecentRecipient(ctx context.Context, arg PlatformDeleteRecentRecipientParams) (int64, error)
 	PlatformDeleteSetting(ctx context.Context, key string) error
 	PlatformDeleteTenantDirectoryContact(ctx context.Context, arg PlatformDeleteTenantDirectoryContactParams) (int64, error)
 	PlatformDemotePreviousOwners(ctx context.Context, arg PlatformDemotePreviousOwnersParams) error
@@ -581,6 +582,7 @@ type Querier interface {
 	// predicate per AGENTS.md (platform_*.sql).
 	// Effective branding source row for a tenant's brand.
 	PlatformGetBrandThemeByTenant(ctx context.Context, id int64) (PlatformGetBrandThemeByTenantRow, error)
+	PlatformGetCalendarByID(ctx context.Context, arg PlatformGetCalendarByIDParams) (MailboxCalendars, error)
 	PlatformGetCalendarByName(ctx context.Context, arg PlatformGetCalendarByNameParams) (MailboxCalendars, error)
 	PlatformGetCollectorCheckpoint(ctx context.Context, stream string) (CollectorCheckpoints, error)
 	PlatformGetContact(ctx context.Context, arg PlatformGetContactParams) (MailboxContacts, error)
@@ -647,6 +649,7 @@ type Querier interface {
 	// Platform queries for brand-host ownership verification (OPS-101).
 	// Host lifecycle rows are not tenant-scoped data (platform_*.sql exemption).
 	PlatformInsertBrandHostChallenge(ctx context.Context, arg PlatformInsertBrandHostChallengeParams) error
+	PlatformInsertCalendar(ctx context.Context, arg PlatformInsertCalendarParams) (MailboxCalendars, error)
 	PlatformInsertContact(ctx context.Context, arg PlatformInsertContactParams) (PlatformInsertContactRow, error)
 	PlatformInsertContactEnhanced(ctx context.Context, arg PlatformInsertContactEnhancedParams) (PlatformInsertContactEnhancedRow, error)
 	PlatformInsertContactGroup(ctx context.Context, arg PlatformInsertContactGroupParams) (MailboxContactGroups, error)
@@ -673,11 +676,14 @@ type Querier interface {
 	PlatformListCalendarEventsPage(ctx context.Context, arg PlatformListCalendarEventsPageParams) ([]MailboxEvents, error)
 	PlatformListCalendarReminders(ctx context.Context, arg PlatformListCalendarRemindersParams) ([]PlatformListCalendarRemindersRow, error)
 	PlatformListCalendarSyncEvents(ctx context.Context, arg PlatformListCalendarSyncEventsParams) ([]MailboxEvents, error)
+	PlatformListCalendars(ctx context.Context, arg PlatformListCalendarsParams) ([]MailboxCalendars, error)
 	PlatformListChanges(ctx context.Context, arg PlatformListChangesParams) ([]MailboxChanges, error)
 	PlatformListChannels(ctx context.Context) ([]Channels, error)
 	PlatformListContactGroupMembers(ctx context.Context, arg PlatformListContactGroupMembersParams) ([]MailboxContacts, error)
 	PlatformListContactGroups(ctx context.Context, arg PlatformListContactGroupsParams) ([]MailboxContactGroups, error)
+	PlatformListContactMemberships(ctx context.Context, arg PlatformListContactMembershipsParams) ([]PlatformListContactMembershipsRow, error)
 	PlatformListContacts(ctx context.Context, arg PlatformListContactsParams) ([]MailboxContacts, error)
+	PlatformListContactsOrdered(ctx context.Context, arg PlatformListContactsOrderedParams) ([]MailboxContacts, error)
 	PlatformListContactsPage(ctx context.Context, arg PlatformListContactsPageParams) ([]MailboxContacts, error)
 	// Platform query for DKIM signing configuration.
 	// Exempt from the tenant_id predicate per AGENTS.md (platform_*.sql): the
@@ -702,6 +708,7 @@ type Querier interface {
 	PlatformListMarketingFlowSteps(ctx context.Context, arg PlatformListMarketingFlowStepsParams) ([]PlatformListMarketingFlowStepsRow, error)
 	PlatformListOperationalAlerts(ctx context.Context) ([]OperationalAlerts, error)
 	PlatformListPublishedCorporateContacts(ctx context.Context, tenantID int64) ([]TenantDirectoryContacts, error)
+	PlatformListRecentRecipients(ctx context.Context, arg PlatformListRecentRecipientsParams) ([]MailboxRecentRecipients, error)
 	PlatformListSendReceipts(ctx context.Context, arg PlatformListSendReceiptsParams) ([]MailboxSendReceipts, error)
 	PlatformListSettings(ctx context.Context) ([]PlatformListSettingsRow, error)
 	PlatformListSieveScripts(ctx context.Context) ([]PlatformListSieveScriptsRow, error)
@@ -849,6 +856,7 @@ type Querier interface {
 	// function does.
 	PlatformReleaseMarketingFlowReservation(ctx context.Context, arg PlatformReleaseMarketingFlowReservationParams) (bool, error)
 	PlatformRemoveContactGroupMember(ctx context.Context, arg PlatformRemoveContactGroupMemberParams) (int64, error)
+	PlatformRenameContactGroup(ctx context.Context, arg PlatformRenameContactGroupParams) (MailboxContactGroups, error)
 	PlatformRenameTenant(ctx context.Context, arg PlatformRenameTenantParams) (int64, error)
 	PlatformRenewDNSLease(ctx context.Context, arg PlatformRenewDNSLeaseParams) (int64, error)
 	PlatformRenewOnboardingLease(ctx context.Context, arg PlatformRenewOnboardingLeaseParams) (int64, error)
@@ -884,6 +892,7 @@ type Querier interface {
 	PlatformScheduleCalendarReminder(ctx context.Context, arg PlatformScheduleCalendarReminderParams) error
 	PlatformSealLegacyScheduledCopy(ctx context.Context, arg PlatformSealLegacyScheduledCopyParams) error
 	PlatformSearchContacts(ctx context.Context, arg PlatformSearchContactsParams) ([]MailboxContacts, error)
+	PlatformSearchContactsRich(ctx context.Context, arg PlatformSearchContactsRichParams) ([]MailboxContacts, error)
 	PlatformSearchPublishedCorporateContacts(ctx context.Context, arg PlatformSearchPublishedCorporateContactsParams) ([]TenantDirectoryContacts, error)
 	PlatformSetAIBudget(ctx context.Context, arg PlatformSetAIBudgetParams) error
 	// PlatformSetAIProvider re-implements the generated statement only to refresh the
@@ -914,6 +923,8 @@ type Querier interface {
 	// PlatformSkipMarketingRecipient mirrors urmail_skip_marketing_recipient: it
 	// parks a leased recipient as canceled with the blocking reason.
 	PlatformSkipMarketingRecipient(ctx context.Context, arg PlatformSkipMarketingRecipientParams) (bool, error)
+	PlatformSoftDeleteCalendar(ctx context.Context, arg PlatformSoftDeleteCalendarParams) (MailboxCalendars, error)
+	PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg PlatformSoftDeleteEventsByCalendarParams) error
 	PlatformSubmitDNSAction(ctx context.Context, arg PlatformSubmitDNSActionParams) (int64, error)
 	PlatformSubmitDNSRollback(ctx context.Context, arg PlatformSubmitDNSRollbackParams) (int64, error)
 	PlatformSumAIUsageBetween(ctx context.Context, arg PlatformSumAIUsageBetweenParams) (PlatformSumAIUsageBetweenRow, error)
@@ -928,9 +939,11 @@ type Querier interface {
 	PlatformUnbindBrandHost(ctx context.Context, hostname string) (int64, error)
 	PlatformUpdateAIDraft(ctx context.Context, arg PlatformUpdateAIDraftParams) (int64, error)
 	PlatformUpdateAnnouncement(ctx context.Context, arg PlatformUpdateAnnouncementParams) (Announcements, error)
+	PlatformUpdateCalendar(ctx context.Context, arg PlatformUpdateCalendarParams) (MailboxCalendars, error)
 	PlatformUpdateContact(ctx context.Context, arg PlatformUpdateContactParams) (PlatformUpdateContactRow, error)
 	PlatformUpdateContactEnhanced(ctx context.Context, arg PlatformUpdateContactEnhancedParams) (PlatformUpdateContactEnhancedRow, error)
 	PlatformUpdateEvent(ctx context.Context, arg PlatformUpdateEventParams) (PlatformUpdateEventRow, error)
+	PlatformUpdateEventCalendar(ctx context.Context, arg PlatformUpdateEventCalendarParams) (PlatformUpdateEventCalendarRow, error)
 	PlatformUpdateMailboxSettings(ctx context.Context, arg PlatformUpdateMailboxSettingsParams) (int64, error)
 	PlatformUpdateMailboxSnippet(ctx context.Context, arg PlatformUpdateMailboxSnippetParams) (MailboxSnippets, error)
 	PlatformUpdateMarketingChannel(ctx context.Context, arg PlatformUpdateMarketingChannelParams) (PlatformUpdateMarketingChannelRow, error)
@@ -940,6 +953,7 @@ type Querier interface {
 	PlatformUpsertBrandSetting(ctx context.Context, arg PlatformUpsertBrandSettingParams) error
 	PlatformUpsertChannel(ctx context.Context, arg PlatformUpsertChannelParams) (Channels, error)
 	PlatformUpsertMailboxPhishingFinding(ctx context.Context, arg PlatformUpsertMailboxPhishingFindingParams) error
+	PlatformUpsertRecentRecipient(ctx context.Context, arg PlatformUpsertRecentRecipientParams) error
 	PlatformUpsertSetting(ctx context.Context, arg PlatformUpsertSettingParams) error
 	PlatformUsageMailboxes(ctx context.Context) ([]PlatformUsageMailboxesRow, error)
 	PlatformVerifyBrandHostProof(ctx context.Context, arg PlatformVerifyBrandHostProofParams) (int64, error)

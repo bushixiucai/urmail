@@ -50,10 +50,10 @@ SELECT c.* FROM tenant_directory_contacts c
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
   AND (
-    c.display_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.emails::text ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.department ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.job_title ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
+    c.display_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.emails::text ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.department ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.job_title ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
   )
 ORDER BY c.display_name ASC
 LIMIT 20;
@@ -82,11 +82,11 @@ WHERE tenant_id = $1 AND id = $2;
 WITH next AS (
   INSERT INTO mailbox_contacts(
     tenant_id, mailbox_id, addressbook_id, display_name, given_name, family_name,
-    emails, phones, note, organization, job_title, addresses, birthday, photo, vcard_extra
+    emails, phones, note, organization, department, job_title, addresses, birthday, photo, vcard_extra
   ) VALUES(
     sqlc.arg(tenant_id), sqlc.arg(mailbox_id), sqlc.arg(addressbook_id), sqlc.arg(display_name),
     sqlc.arg(given_name), sqlc.arg(family_name), sqlc.arg(emails), sqlc.arg(phones), sqlc.arg(note),
-    sqlc.arg(organization), sqlc.arg(job_title), sqlc.arg(addresses), sqlc.arg(birthday), sqlc.arg(photo), sqlc.arg(vcard_extra)
+    sqlc.arg(organization), sqlc.arg(department), sqlc.arg(job_title), sqlc.arg(addresses), sqlc.arg(birthday), sqlc.arg(photo), sqlc.arg(vcard_extra)
   ) RETURNING *
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
@@ -99,7 +99,7 @@ WITH next AS (
   UPDATE mailbox_contacts AS c
   SET display_name=sqlc.arg(display_name), given_name=sqlc.arg(given_name), family_name=sqlc.arg(family_name),
       emails=sqlc.arg(emails), phones=sqlc.arg(phones), note=sqlc.arg(note),
-      organization=sqlc.arg(organization), job_title=sqlc.arg(job_title), addresses=sqlc.arg(addresses),
+      organization=sqlc.arg(organization), department=sqlc.arg(department), job_title=sqlc.arg(job_title), addresses=sqlc.arg(addresses),
       birthday=sqlc.arg(birthday), photo=sqlc.arg(photo), vcard_extra=sqlc.arg(vcard_extra),
       version=c.version+1, updated_at=now()
   WHERE c.tenant_id=sqlc.arg(tenant_id) AND c.mailbox_id=sqlc.arg(mailbox_id) AND c.id=sqlc.arg(id)
@@ -108,5 +108,113 @@ WITH next AS (
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
   SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
+)
+SELECT * FROM next;
+
+-- name: PlatformListContactsOrdered :many
+SELECT * FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY lower(display_name), id
+LIMIT sqlc.arg(page_limit);
+
+-- name: PlatformSearchContactsRich :many
+SELECT * FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+  AND length(sqlc.arg(query)::text) BETWEEN 1 AND 100
+  AND (
+    display_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR given_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR family_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR emails::text ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR phones::text ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR organization ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR department ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR job_title ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+  )
+ORDER BY lower(display_name), id
+LIMIT sqlc.arg(page_limit);
+
+-- name: PlatformListContactMemberships :many
+SELECT m.group_id, m.contact_id
+FROM mailbox_contact_group_members m
+JOIN mailbox_contact_groups g ON g.tenant_id = m.tenant_id AND g.mailbox_id = m.mailbox_id AND g.id = m.group_id
+WHERE m.tenant_id = $1 AND m.mailbox_id = $2 AND g.deleted_at IS NULL
+ORDER BY m.group_id, m.contact_id;
+
+-- name: PlatformRenameContactGroup :one
+UPDATE mailbox_contact_groups
+SET name = $4
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL
+RETURNING *;
+
+-- name: PlatformUpsertRecentRecipient :exec
+INSERT INTO mailbox_recent_recipients(tenant_id, mailbox_id, email, display_name, use_count, last_used_at)
+VALUES ($1, $2, lower(btrim(sqlc.arg(email)::text)), sqlc.arg(display_name), 1, now())
+ON CONFLICT (tenant_id, mailbox_id, lower(email))
+DO UPDATE SET
+  display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE mailbox_recent_recipients.display_name END,
+  use_count = mailbox_recent_recipients.use_count + 1,
+  last_used_at = now();
+
+-- name: PlatformListRecentRecipients :many
+SELECT * FROM mailbox_recent_recipients
+WHERE tenant_id = $1 AND mailbox_id = $2
+ORDER BY last_used_at DESC, use_count DESC, id DESC
+LIMIT sqlc.arg(page_limit);
+
+-- name: PlatformDeleteRecentRecipient :execrows
+DELETE FROM mailbox_recent_recipients
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3;
+
+-- name: PlatformListCalendars :many
+SELECT * FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY id;
+
+-- name: PlatformGetCalendarByID :one
+SELECT * FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL;
+
+-- name: PlatformInsertCalendar :one
+INSERT INTO mailbox_calendars(tenant_id, mailbox_id, name, timezone, color)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: PlatformUpdateCalendar :one
+UPDATE mailbox_calendars
+SET name = $4, timezone = $5, color = $6, version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND (sqlc.arg(expected_version)::bigint <= 0 OR version = sqlc.arg(expected_version)::bigint)
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: PlatformSoftDeleteCalendar :one
+UPDATE mailbox_calendars
+SET deleted_at = now(), version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND (sqlc.arg(expected_version)::bigint <= 0 OR version = sqlc.arg(expected_version)::bigint)
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: PlatformSoftDeleteEventsByCalendar :exec
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET deleted_at = now(), status = 'cancelled', version = e.version + 1, sequence = e.sequence + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.calendar_id = $3 AND e.deleted_at IS NULL
+  RETURNING e.tenant_id, e.mailbox_id, e.id, e.version
+)
+INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, true FROM next;
+
+-- name: PlatformUpdateEventCalendar :one
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET calendar_id = $4, version = e.version + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.id = $3 AND e.version = $5 AND e.deleted_at IS NULL
+    AND EXISTS (SELECT 1 FROM mailbox_calendars c WHERE c.tenant_id = $1 AND c.mailbox_id = $2 AND c.id = $4 AND c.deleted_at IS NULL)
+  RETURNING *
+), logged AS (
+  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
 )
 SELECT * FROM next;

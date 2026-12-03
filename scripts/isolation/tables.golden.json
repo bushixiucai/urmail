@@ -735,6 +735,21 @@
    "rls": true,
    "force": false
   },
+  "mailbox_recent_recipients": {
+   "class": "tenant",
+   "basis": "tenant_id 列",
+   "tags": [
+    "RLS"
+   ],
+   "app_privs": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ],
+   "rls": true,
+   "force": false
+  },
   "mailbox_scheduled_sends": {
    "class": "tenant",
    "basis": "tenant_id 列",

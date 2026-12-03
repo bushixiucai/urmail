@@ -52,8 +52,8 @@ func TestSQLiteSchemaHardAssertions(t *testing.T) {
 		"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 124 {
-		t.Fatalf("table count = %d, want 124 (122 prior + 2 webmail v2 suite tables)", tables)
+	if tables != 125 {
+		t.Fatalf("table count = %d, want 125 (124 prior + mailbox_recent_recipients)", tables)
 	}
 
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
@@ -452,8 +452,8 @@ func TestDefaultFidelity(t *testing.T) {
 		nowDefaults += strings.Count(create, "CAST(strftime('%s','now') AS INTEGER)*1000000")
 	}
 	_ = rows.Close()
-	if nowDefaults != 135 {
-		t.Fatalf("now()-style defaults = %d, want 135 (132 prior + 3 webmail v2 suite timestamps)", nowDefaults)
+	if nowDefaults != 137 {
+		t.Fatalf("now()-style defaults = %d, want 137 (135 prior + 2 recent_recipients timestamps)", nowDefaults)
 	}
 	art := loadArtifacts(t)
 	if reg, ok := art["stripped_defaults"].([]any); ok && len(reg) > 0 {
