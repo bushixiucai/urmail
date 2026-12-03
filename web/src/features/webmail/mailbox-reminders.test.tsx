@@ -2,24 +2,28 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { MailboxReminders } from "./mailbox-reminders";
+import { MailboxReminders, WebmailReminderBell } from "./mailbox-reminders";
 import { PeopleCalendarPanel } from "./people-calendar-panel";
+
 const state = vi.hoisted(() => ({
   list: vi.fn(),
   ack: vi.fn(),
   save: vi.fn(),
   events: vi.fn(),
 }));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: { language: "en", exists: () => false },
   }),
 }));
+
 vi.mock("./mailbox-invitation", () => ({
   InvitationStatus: () => null,
   SendInvitationsButton: () => null,
 }));
+
 vi.mock("./mailbox-people-api", async (original) => ({
   ...(await original<typeof import("./mailbox-people-api")>()),
   mailboxReminders: state.list,
@@ -27,6 +31,7 @@ vi.mock("./mailbox-people-api", async (original) => ({
   peopleEvents: state.events,
   savePeopleEvent: state.save,
 }));
+
 let rows: {
   id: number;
   payload: {
@@ -42,6 +47,7 @@ let rows: {
   };
   created_at: string;
 }[];
+
 beforeEach(() => {
   vi.clearAllMocks();
   rows = [
@@ -62,24 +68,30 @@ beforeEach(() => {
     },
   ];
   state.list.mockImplementation(async () => ({ reminders: [...rows] }));
-  state.ack.mockImplementation(async () => {
-    rows = [];
+  state.ack.mockImplementation(async (id: number) => {
+    rows = rows.filter((item) => item.id !== id);
     return { acknowledged: true };
   });
   state.events.mockResolvedValue({ events: [], next_cursor: 0 });
   state.save.mockResolvedValue({});
 });
+
 afterEach(cleanup);
+
 function mount(content = <MailboxReminders />) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
-    <MemoryRouter>
-      <QueryClientProvider client={client}>{content}</QueryClientProvider>
-    </MemoryRouter>,
-  );
+  return {
+    client,
+    ...render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>{content}</QueryClientProvider>
+      </MemoryRouter>,
+    ),
+  };
 }
+
 it("reads pending reminders and acknowledges only the selected notification", async () => {
   const view = mount();
   await view.findByText("Private event");
@@ -91,6 +103,7 @@ it("reads pending reminders and acknowledges only the selected notification", as
   expect(state.ack).toHaveBeenCalledWith(41);
   expect(view.getByText("reminders.empty")).toBeTruthy();
 });
+
 it("does not hide a reminder when acknowledgement fails", async () => {
   state.ack.mockRejectedValue(new Error("offline"));
   const view = mount();
@@ -99,12 +112,14 @@ it("does not hide a reminder when acknowledgement fails", async () => {
   await view.findByRole("alert");
   expect(view.getByText("Private event")).toBeTruthy();
 });
+
 it("reports list failures without claiming there are no reminders", async () => {
   state.list.mockRejectedValue(new Error("offline"));
   const view = mount();
   await view.findByRole("alert");
   expect(view.queryByText("reminders.empty")).toBeNull();
 });
+
 it("creates without reminders by default, bounds entries, and can clear them", async () => {
   const view = mount(<PeopleCalendarPanel />);
   fireEvent.click(view.getByText("page.webmail.event_add"));
@@ -123,6 +138,7 @@ it("creates without reminders by default, bounds entries, and can clear them", a
   fireEvent.click(view.getByText("reminders.clear"));
   expect(view.queryAllByRole("spinbutton")).toHaveLength(0);
 });
+
 it("reads existing reminder settings, saves unique values, and explicitly clears them", async () => {
   const existing = {
     id: 7,
@@ -158,4 +174,41 @@ it("reads existing reminder settings, saves unique values, and explicitly clears
   fireEvent.click(view.getByText("action.save"));
   await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
   expect(state.save.mock.calls[1][0].reminders).toEqual([]);
+});
+
+it("renders WebmailReminderBell with badge, popover, floating toast, and open calendar action", async () => {
+  const onOpenCalendar = vi.fn();
+  const view = mount(<WebmailReminderBell onOpenCalendar={onOpenCalendar} />);
+
+  const badge = await view.findByTestId("webmail-reminder-badge");
+  expect(badge.textContent).toBe("1");
+  const toast = await view.findByTestId("webmail-reminder-toast-41");
+  expect(toast.textContent).toContain("Private event");
+
+  // Dismiss toast only (without acknowledging) and verify it stays gone across refetch
+  fireEvent.click(view.getByLabelText("action.close"));
+  expect(view.queryByTestId("webmail-reminder-toast-41")).toBeNull();
+
+  // Open bell popover and open calendar
+  fireEvent.click(view.getByTestId("webmail-reminder-bell"));
+  const popover = await view.findByTestId("webmail-reminder-popover");
+  expect(popover.textContent).toContain("Private event");
+
+  fireEvent.click(view.getByText("webmail_next.calendar_reminder_open"));
+  expect(onOpenCalendar).toHaveBeenCalledTimes(1);
+  expect(view.queryByTestId("webmail-reminder-popover")).toBeNull();
+
+  // Re-open and acknowledge
+  fireEvent.click(view.getByTestId("webmail-reminder-bell"));
+  fireEvent.click(view.getByText("webmail_next.calendar_reminder_ack"));
+  await waitFor(() => expect(state.ack).toHaveBeenCalledWith(41));
+  await waitFor(() =>
+    expect(view.queryByTestId("webmail-reminder-badge")).toBeNull(),
+  );
+  expect(view.getByText("webmail_next.calendar_reminders_empty")).toBeTruthy();
+});
+
+it("safely renders null when WebmailReminderBell is mounted without a QueryClientProvider", () => {
+  const view = render(<WebmailReminderBell onOpenCalendar={vi.fn()} />);
+  expect(view.container.innerHTML).toBe("");
 });

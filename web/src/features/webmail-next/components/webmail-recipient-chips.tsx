@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, User } from "lucide-react";
+import { User, Users, X } from "lucide-react";
 import { avatarInitial } from "../lib/avatar-initial";
 import {
   searchCorporateContacts,
@@ -8,16 +8,35 @@ import {
 } from "@/features/webmail/mailbox-api";
 import {
   peopleContacts,
+  peopleGroupMembers,
+  peopleGroups,
+  recentRecipients,
   type PeopleContact,
+  type PeopleGroup,
+  type RecentRecipient,
 } from "@/features/webmail/mailbox-people-api";
 
-interface WebmailRecipientChipsProps {
+export interface WebmailRecipientChipsProps {
   label: string;
   recipients: string[];
   onChange: (recipients: string[]) => void;
   placeholder?: string;
   testId?: string;
 }
+
+type AutocompleteItem =
+  | {
+      kind: "email";
+      source: "personal" | "corporate" | "recent";
+      email: string;
+      displayName: string;
+      subtitle?: string;
+      emailLabel?: string;
+    }
+  | {
+      kind: "group";
+      group: PeopleGroup;
+    };
 
 export function WebmailRecipientChips({
   label,
@@ -28,12 +47,13 @@ export function WebmailRecipientChips({
 }: WebmailRecipientChipsProps) {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
-  const [suggestions, setSuggestions] = useState<CorporateContact[]>([]);
+  const [suggestions, setSuggestions] = useState<AutocompleteItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const recentCacheRef = useRef<RecentRecipient[] | null>(null);
+  const groupsCacheRef = useRef<PeopleGroup[] | null>(null);
 
-  // Debounced search for corporate directory autocomplete
   useEffect(() => {
     const trimmed = inputValue.trim();
     if (trimmed.length < 1) {
@@ -46,64 +66,138 @@ export function WebmailRecipientChips({
     setSuggestions([]);
     setIsDropdownOpen(false);
     setSelectedIndex(-1);
+
     const timer = setTimeout(async () => {
       try {
         const needle = trimmed.toLowerCase();
-        const searchPersonal = async () => {
-          const found: PeopleContact[] = [];
-          let cursor = 0;
-          do {
-            const page = await peopleContacts(cursor, abort.signal);
-            if (!page || abort.signal.aborted) break;
-            for (const contact of page.contacts) {
-              const byName = contact.display_name
-                .toLowerCase()
-                .includes(needle);
-              const emails = contact.emails.filter(
-                (e) => byName || e.address.toLowerCase().includes(needle),
-              );
-              if (emails.length) found.push({ ...contact, emails });
-            }
-            if (!page.next_cursor || page.next_cursor <= cursor) break;
-            cursor = page.next_cursor;
-          } while (found.length < 20);
-          return found;
-        };
-        const [corpRes, personal] = await Promise.all([
-          searchCorporateContacts(trimmed, abort.signal)?.catch(() => ({
-            contacts: [],
-          })),
-          searchPersonal().catch(() => []),
-        ]);
+
+        const [personalRes, corpRes, recentList, groupList] = await Promise.all(
+          [
+            Promise.resolve(
+              peopleContacts(0, abort.signal, { q: trimmed }),
+            ).catch(() => ({
+              contacts: [] as PeopleContact[],
+              next_cursor: 0,
+            })),
+            Promise.resolve(
+              searchCorporateContacts(trimmed, abort.signal),
+            ).catch(() => ({ contacts: [] as CorporateContact[] })),
+            recentCacheRef.current !== null
+              ? Promise.resolve(recentCacheRef.current)
+              : Promise.resolve(recentRecipients(50, abort.signal))
+                  .then((res) => {
+                    const list = res?.recipients ?? [];
+                    recentCacheRef.current = list;
+                    return list;
+                  })
+                  .catch(() => [] as RecentRecipient[]),
+            groupsCacheRef.current !== null
+              ? Promise.resolve(groupsCacheRef.current)
+              : Promise.resolve(peopleGroups())
+                  .then((res) => {
+                    const list = res?.groups ?? [];
+                    groupsCacheRef.current = list;
+                    return list;
+                  })
+                  .catch(() => [] as PeopleGroup[]),
+          ],
+        );
+
         if (abort.signal.aborted) return;
-        const seen = new Set<string>();
-        const merged: CorporateContact[] = [];
-        for (const c of corpRes?.contacts || []) {
-          const email = c.emails?.[0]?.address?.toLowerCase();
-          if (email && !seen.has(email)) {
-            seen.add(email);
-            merged.push(c);
+
+        const existingLower = new Set(recipients.map((r) => r.toLowerCase()));
+        const seenEmails = new Set<string>();
+        const merged: AutocompleteItem[] = [];
+
+        const pushEmailItem = (
+          item: Extract<AutocompleteItem, { kind: "email" }>,
+        ) => {
+          const lower = item.email.trim().toLowerCase();
+          if (!lower || seenEmails.has(lower) || existingLower.has(lower)) {
+            return;
           }
-        }
-        for (const p of personal) {
-          const email = p.emails?.[0]?.address;
-          if (!email) continue;
-          const matchesName = p.display_name?.toLowerCase().includes(needle);
-          const matchesEmail = email.toLowerCase().includes(needle);
-          if (!matchesName && !matchesEmail) continue;
-          const lower = email.toLowerCase();
-          if (!seen.has(lower)) {
-            seen.add(lower);
-            merged.push({
-              id: p.id,
-              display_name: p.display_name,
-              organization: p.organization,
-              job_title: p.job_title,
-              emails: p.emails.map((e) => ({ address: e.address })),
-              phones: p.phones.map((ph) => ({ number: ph.number })),
+          seenEmails.add(lower);
+          merged.push({ ...item, email: item.email.trim() });
+        };
+
+        // 1. Personal contacts (all matching emails, labeled if >1 email)
+        for (const p of personalRes?.contacts || []) {
+          const validEmails = (p.emails || []).filter((e) =>
+            e?.address?.trim(),
+          );
+          if (validEmails.length === 0) continue;
+          const multi = validEmails.length > 1;
+          const nameMatches = (p.display_name || "")
+            .toLowerCase()
+            .includes(needle);
+          const matchingEmails = validEmails.filter((e) =>
+            e.address.toLowerCase().includes(needle),
+          );
+          const toInclude =
+            nameMatches || matchingEmails.length === 0
+              ? validEmails
+              : matchingEmails;
+
+          const subtitle = [p.department, p.job_title, p.organization]
+            .filter(Boolean)
+            .join(" · ");
+
+          for (const em of toInclude) {
+            pushEmailItem({
+              kind: "email",
+              source: "personal",
+              email: em.address,
+              displayName: p.display_name || em.address,
+              subtitle: subtitle || undefined,
+              emailLabel: multi && em.label ? em.label : undefined,
             });
           }
         }
+
+        // 2. Corporate directory
+        for (const c of corpRes?.contacts || []) {
+          const validEmails = (c.emails || []).filter((e) =>
+            e?.address?.trim(),
+          );
+          if (validEmails.length === 0) continue;
+          const multi = validEmails.length > 1;
+          const subtitle =
+            c.department || c.job_title || c.organization || undefined;
+          for (const em of validEmails) {
+            pushEmailItem({
+              kind: "email",
+              source: "corporate",
+              email: em.address,
+              displayName: c.display_name || em.address,
+              subtitle,
+              emailLabel: multi && em.type ? em.type : undefined,
+            });
+          }
+        }
+
+        // 3. Recent recipients
+        for (const r of recentList || []) {
+          const email = r.email?.trim();
+          if (!email) continue;
+          const matches =
+            email.toLowerCase().includes(needle) ||
+            (r.display_name || "").toLowerCase().includes(needle);
+          if (!matches) continue;
+          pushEmailItem({
+            kind: "email",
+            source: "recent",
+            email,
+            displayName: r.display_name || email,
+          });
+        }
+
+        // 4. Matching Contact Groups
+        for (const g of groupList || []) {
+          if ((g.name || "").toLowerCase().includes(needle)) {
+            merged.push({ kind: "group", group: g });
+          }
+        }
+
         setSuggestions(merged);
         setIsDropdownOpen(merged.length > 0);
         setSelectedIndex(-1);
@@ -118,7 +212,7 @@ export function WebmailRecipientChips({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [inputValue]);
+  }, [inputValue, recipients]);
 
   // Click outside to close dropdown
   useEffect(() => {
@@ -134,15 +228,40 @@ export function WebmailRecipientChips({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const addRecipient = (email: string) => {
-    const cleanEmail = email.trim();
-    if (cleanEmail && !recipients.includes(cleanEmail)) {
-      onChange([...recipients, cleanEmail]);
+  const addRecipients = (emails: string[]) => {
+    const existingLower = new Set(recipients.map((r) => r.toLowerCase()));
+    const additions: string[] = [];
+    for (const raw of emails) {
+      const clean = raw.trim();
+      const lower = clean.toLowerCase();
+      if (clean && !existingLower.has(lower)) {
+        existingLower.add(lower);
+        additions.push(clean);
+      }
+    }
+    if (additions.length > 0) {
+      onChange([...recipients, ...additions]);
     }
     setInputValue("");
     setSuggestions([]);
     setIsDropdownOpen(false);
     setSelectedIndex(-1);
+  };
+
+  const selectSuggestion = async (item: AutocompleteItem) => {
+    if (item.kind === "email") {
+      addRecipients([item.email]);
+      return;
+    }
+    try {
+      const res = await peopleGroupMembers(item.group.id);
+      const uniqueEmails = (res?.contacts || [])
+        .map((c) => c.emails?.[0]?.address?.trim() || "")
+        .filter(Boolean);
+      addRecipients(uniqueEmails);
+    } catch {
+      setIsDropdownOpen(false);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -167,25 +286,32 @@ export function WebmailRecipientChips({
         selectedIndex < suggestions.length
       ) {
         e.preventDefault();
-        const contact = suggestions[selectedIndex];
-        const email = contact?.emails?.[0]?.address;
-        if (email) {
-          addRecipient(email);
+        e.stopPropagation();
+        const item = suggestions[selectedIndex];
+        if (item) {
+          void selectSuggestion(item);
           return;
         }
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
+        e.nativeEvent.stopImmediatePropagation?.();
         setIsDropdownOpen(false);
         return;
       }
     }
 
-    if (e.key === "Enter" || e.key === "," || e.key === " ") {
+    if (
+      e.key === "Enter" ||
+      e.key === "," ||
+      e.key === ";" ||
+      (e.key === "Tab" && inputValue.trim().length > 0)
+    ) {
       e.preventDefault();
-      const val = inputValue.trim().replace(/,/g, "");
+      const val = inputValue.trim().replace(/[,;]/g, "");
       if (val) {
-        addRecipient(val);
+        addRecipients([val]);
       }
     } else if (e.key === "Backspace" && !inputValue && recipients.length > 0) {
       onChange(recipients.slice(0, -1));
@@ -241,26 +367,59 @@ export function WebmailRecipientChips({
           className="flex-1 min-w-[120px] bg-transparent outline-none text-xs text-[var(--vellum-ink)] py-0.5"
         />
 
-        {/* Corporate Directory Autocomplete Dropdown Card */}
+        {/* Autocomplete Dropdown Card */}
         {isDropdownOpen && suggestions.length > 0 && (
           <div
             data-testid="corporate-autocomplete-dropdown"
-            className="absolute left-0 top-full mt-1 w-80 max-h-56 overflow-y-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl z-50 py-1"
+            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl z-50 py-1"
           >
-            {suggestions.map((contact, idx) => {
-              const primaryEmail = contact?.emails?.[0]?.address || "";
-              const deptOrTitle =
-                contact?.department ||
-                contact?.job_title ||
-                contact?.organization ||
-                "";
+            {suggestions.map((item, idx) => {
               const isSelected = idx === selectedIndex;
+
+              if (item.kind === "group") {
+                return (
+                  <div
+                    key={`group-${item.group.id}`}
+                    data-testid={`corporate-suggestion-${idx}`}
+                    onClick={() => void selectSuggestion(item)}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
+                      isSelected
+                        ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)]"
+                        : "hover:bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                    }`}
+                  >
+                    <div className="w-7 h-7 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] flex items-center justify-center shrink-0">
+                      <Users className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-xs truncate">
+                          {item.group.name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] shrink-0">
+                          {t("webmail_next.contacts_chip_group", {
+                            count: item.group.count ?? 0,
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
+              const sourceBadge =
+                item.source === "corporate"
+                  ? t("webmail_next.contacts_chip_directory")
+                  : item.source === "recent"
+                    ? t("webmail_next.contacts_chip_recent")
+                    : null;
 
               return (
                 <div
-                  key={primaryEmail.toLowerCase()}
+                  key={`${item.source}-${item.email.toLowerCase()}`}
                   data-testid={`corporate-suggestion-${idx}`}
-                  onClick={() => addRecipient(primaryEmail)}
+                  onClick={() => void selectSuggestion(item)}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
                     isSelected
@@ -268,34 +427,35 @@ export function WebmailRecipientChips({
                       : "hover:bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
                   }`}
                 >
-                  {/* Avatar badge */}
                   <div className="w-7 h-7 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-xs flex items-center justify-center shrink-0">
-                    {contact?.display_name?.trim() ? (
-                      avatarInitial(
-                        contact.display_name,
-                        contact.emails?.[0]?.address,
-                      )
+                    {item.displayName.trim() ? (
+                      avatarInitial(item.displayName, item.email)
                     ) : (
                       <User className="w-3.5 h-3.5" />
                     )}
                   </div>
 
-                  {/* Name, department, email */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-xs truncate">
-                        {contact?.display_name?.trim() ||
-                          primaryEmail ||
-                          "Unknown"}
-                      </span>
-                      {deptOrTitle && (
-                        <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
-                          · {deptOrTitle}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-xs truncate">
+                          {item.displayName.trim() || item.email}
+                        </span>
+                        {item.subtitle && (
+                          <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+                            · {item.subtitle}
+                          </span>
+                        )}
+                      </div>
+                      {sourceBadge && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--vellum-surface-muted)] border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] shrink-0">
+                          {sourceBadge}
                         </span>
                       )}
                     </div>
                     <div className="text-xs text-[var(--vellum-ink-secondary)] truncate font-mono">
-                      {primaryEmail}
+                      {item.email}
+                      {item.emailLabel ? ` (${item.emailLabel})` : ""}
                     </div>
                   </div>
                 </div>

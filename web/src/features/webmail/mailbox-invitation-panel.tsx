@@ -2,6 +2,17 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  MapPin,
+  Repeat,
+  ShieldCheck,
+  User,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -15,6 +26,7 @@ export type CalendarInvitationAction =
   | "apply_cancel"
   | "apply_reply"
   | "copy_personal";
+
 export interface CalendarMailInvitation {
   source_digest: string;
   notification_status?: "none" | "sent" | "uncertain";
@@ -40,12 +52,24 @@ export interface CalendarMailInvitation {
   linked_event: { id: number; version: number; response: string } | null;
   actions: CalendarInvitationAction[];
 }
+
 interface Props {
   folderEnc: string;
   uid: number;
   uidValidity: number;
   onCalendarChanged?: () => void;
 }
+
+const ACTION_LABEL_KEY: Record<CalendarInvitationAction, string> = {
+  accept: "invitation.action.accept",
+  decline: "invitation.action.decline",
+  tentative: "invitation.action.tentative",
+  apply_update: "invitation.action.apply_update",
+  apply_cancel: "invitation.action.apply_cancel",
+  apply_reply: "invitation.action.apply_reply",
+  copy_personal: "invitation.action.copy_personal",
+};
+
 export function MailboxInvitationPanel(props: Props) {
   return (
     <InvitationPanelBody
@@ -54,6 +78,7 @@ export function MailboxInvitationPanel(props: Props) {
     />
   );
 }
+
 function InvitationPanelBody(props: Props) {
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
@@ -61,7 +86,7 @@ function InvitationPanelBody(props: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [completed, setCompleted] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+
   const source = {
     folder_enc: props.folderEnc,
     uid: props.uid,
@@ -69,19 +94,26 @@ function InvitationPanelBody(props: Props) {
   };
   const sourceKey = `${props.folderEnc}:${props.uidValidity}:${props.uid}`;
   const key = ["mailbox-invitation", getMailboxToken(), sourceKey] as const;
+
   const invitation = useQuery({
     queryKey: key,
     queryFn: ({ signal }) =>
       mailboxRequest<CalendarMailInvitation>(
-        `/api/v1/mailbox/calendars/invitations?${new URLSearchParams({ folder_enc: props.folderEnc, uid: String(props.uid), uid_validity: String(props.uidValidity) })}`,
+        `/api/v1/mailbox/calendars/invitations?${new URLSearchParams({
+          folder_enc: props.folderEnc,
+          uid: String(props.uid),
+          uid_validity: String(props.uidValidity),
+        })}`,
         { signal },
       ),
     enabled: props.uid > 0 && props.uidValidity > 0,
     retry: false,
   });
+
   const data = invitation.data;
+
   const apply = async (action: CalendarInvitationAction) => {
-    if (!data || !confirmed || pending || completed === sourceKey) return;
+    if (!data || pending || completed === sourceKey) return;
     setPending(true);
     setError("");
     try {
@@ -101,123 +133,202 @@ function InvitationPanelBody(props: Props) {
       });
       if (!result.applied) throw new Error("REQUEST_FAILED");
       setCompleted(sourceKey);
-      setConfirmed(false);
       await cache.invalidateQueries({ queryKey: ["people-events"] });
       props.onCalendarChanged?.();
     } catch (reason) {
       if (
         reason instanceof ApiRequestError &&
         reason.code === "MAILBOX_SEND_UNCERTAIN"
-      )
+      ) {
         setCompleted(sourceKey);
+      }
       setError(apiError(reason));
     } finally {
       setPending(false);
     }
   };
+
   if (
     invitation.error instanceof ApiRequestError &&
     invitation.error.code === "CALENDAR_INVITATION_NOT_FOUND"
-  )
+  ) {
     return null;
-  if (invitation.isError)
+  }
+
+  if (invitation.isError) {
     return (
-      <p role="alert" className="text-sm text-destructive">
+      <p
+        role="alert"
+        className="rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-3 py-2 text-sm text-[var(--vellum-danger-text)]"
+      >
         {apiError(invitation.error)}
       </p>
     );
+  }
+
   if (!data) return null;
-  const formatDate = (value: string) =>
-    new Intl.DateTimeFormat(i18n.language, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: data.event?.timezone || "UTC",
-    }).format(new Date(value));
+
+  const formatDate = (value: string, allDay = false) => {
+    const date = new Date(value);
+    try {
+      return new Intl.DateTimeFormat(i18n.language, {
+        dateStyle: "medium",
+        ...(allDay ? {} : { timeStyle: "short" as const }),
+        timeZone: data.event?.timezone || "UTC",
+      }).format(date);
+    } catch {
+      try {
+        return new Intl.DateTimeFormat(i18n.language, {
+          dateStyle: "medium",
+          ...(allDay ? {} : { timeStyle: "short" as const }),
+          timeZone: "UTC",
+        }).format(date);
+      } catch {
+        return Number.isFinite(date.getTime()) ? date.toISOString() : value;
+      }
+    }
+  };
+
+  const isPrimaryAction = (action: CalendarInvitationAction) =>
+    action === "accept" ||
+    action === "apply_update" ||
+    action === "apply_reply" ||
+    action === "copy_personal";
+
   return (
     <section
       key={sourceKey}
       aria-label={t("invitation.title")}
-      className="space-y-3 rounded-md border bg-muted/20 p-4 text-sm"
+      className="space-y-3 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-4 text-sm text-[var(--vellum-ink)] shadow-2xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{t("invitation.title")}</h3>
-        <Link className="underline underline-offset-4" to="/webmail/calendar">
-          {t("webmail_next.app_calendar")}
-        </Link>
-      </div>
-      <p className="break-words">
-        {t("invitation.organizer", { address: data.organizer })}
-      </p>
-      <p
-        className={
-          data.verification === "verified"
-            ? "text-muted-foreground"
-            : "font-medium"
-        }
-      >
-        {t(
-          data.verification === "verified"
-            ? "invitation.verified"
-            : "invitation.unverified",
-        )}
-      </p>
-      {data.event && (
-        <div className="space-y-1">
-          <p className="font-medium break-words">{data.event.summary}</p>
-          <p>
-            {formatDate(data.event.starts_at)} –{" "}
-            {formatDate(data.event.ends_at)} ({data.event.timezone})
-          </p>
-          {data.event.location && (
-            <p className="break-words">{data.event.location}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-[var(--vellum-ai-accent-strong)]">
+            <Calendar className="h-4 w-4" />
+          </span>
+          <h3 className="font-semibold text-[var(--vellum-ink)]">
+            {t("invitation.title")}
+          </h3>
+          {data.verification === "verified" ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-2 py-0.5 text-xs font-medium text-[var(--vellum-success-text)]">
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              <span>{t("invitation.verified")}</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] px-2 py-0.5 text-xs font-medium text-[var(--vellum-warning-text)]">
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              <span>{t("invitation.unverified")}</span>
+            </span>
           )}
         </div>
+        <Link
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
+          to="/webmail/calendar"
+        >
+          <span>{t("webmail_next.app_calendar")}</span>
+          <ExternalLink className="h-3 w-3 text-[var(--vellum-ink-secondary)]" />
+        </Link>
+      </div>
+
+      {data.event && (
+        <div className="space-y-1.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-3">
+          <p className="break-words text-sm font-semibold text-[var(--vellum-ink)]">
+            {data.event.summary}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--vellum-ink-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+              <span>
+                {formatDate(data.event.starts_at, data.event.all_day)} –{" "}
+                {formatDate(data.event.ends_at, data.event.all_day)} (
+                {data.event.timezone})
+              </span>
+            </span>
+            {data.event.location && (
+              <span className="inline-flex items-center gap-1.5 break-words">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                <span>{data.event.location}</span>
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 break-words">
+              <User className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+              <span>
+                {t("invitation.organizer", { address: data.organizer })}
+              </span>
+            </span>
+          </div>
+        </div>
       )}
-      {data.recurrence_id && <p>{t("invitation.single_occurrence")}</p>}
+
+      {!data.event && (
+        <p className="break-words text-xs text-[var(--vellum-ink-secondary)]">
+          {t("invitation.organizer", { address: data.organizer })}
+        </p>
+      )}
+
+      {data.recurrence_id && (
+        <p className="inline-flex items-center gap-1.5 text-xs text-[var(--vellum-ink-secondary)]">
+          <Repeat className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+          <span>{t("invitation.single_occurrence")}</span>
+        </p>
+      )}
+
       {data.notification_status === "uncertain" && (
-        <p role="alert">{t("invitation.uncertain")}</p>
+        <p
+          role="alert"
+          className="rounded-lg border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] px-3 py-2 text-xs text-[var(--vellum-warning-text)]"
+        >
+          {t("invitation.uncertain")}
+        </p>
       )}
+
       {error && (
-        <p role="alert" className="text-destructive">
+        <p
+          role="alert"
+          className="rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-3 py-2 text-xs text-[var(--vellum-danger-text)]"
+        >
           {error}
         </p>
       )}
+
       {completed === sourceKey ? (
-        <p role="status">
-          {t(error ? "invitation.uncertain" : "invitation.applied")}
+        <p
+          role="status"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-success-text)]"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t(error ? "invitation.uncertain" : "invitation.applied")}
+          </span>
         </p>
       ) : data.actions.length > 0 ? (
-        <>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-              disabled={pending}
-            />
-            <span>{t("invitation.confirm")}</span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {data.actions.map((action) => (
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          {data.actions.map((action) => {
+            const primary = isPrimaryAction(action);
+            return (
               <Button
                 key={action}
+                type="button"
                 size="sm"
-                variant={
-                  action === "decline" || action === "apply_cancel"
-                    ? "outline"
-                    : "default"
-                }
-                disabled={!confirmed || pending}
+                variant={primary ? "default" : "outline"}
+                disabled={pending}
                 onClick={() => void apply(action)}
+                className={
+                  primary
+                    ? "h-8 rounded-lg border-transparent bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                    : "h-8 rounded-lg border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                }
               >
-                {t(`invitation.action.${action}`)}
+                {t(ACTION_LABEL_KEY[action])}
               </Button>
-            ))}
-          </div>
-        </>
+            );
+          })}
+        </div>
       ) : (
         data.notification_status !== "uncertain" && (
-          <p>{t("invitation.no_action")}</p>
+          <p className="text-xs text-[var(--vellum-ink-secondary)]">
+            {t("invitation.no_action")}
+          </p>
         )
       )}
     </section>

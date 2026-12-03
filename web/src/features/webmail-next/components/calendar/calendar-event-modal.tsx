@@ -1,0 +1,946 @@
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Bell, Download, Repeat, Send, Trash2, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ApiRequestError } from "@/lib/api/client";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  deletePeopleEvent,
+  downloadPeopleFile,
+  savePeopleEvent,
+  sendPeopleEventInvitations,
+  type EventDraft,
+  type MailboxCalendar,
+  type OccurrenceOverride,
+  type PeopleEvent,
+} from "@/features/webmail/mailbox-people-api";
+import {
+  formatZonedInput,
+  zonedInputToISO,
+} from "@/features/webmail/people-time";
+import { WebmailRecipientChips } from "@/features/webmail-next/components/webmail-recipient-chips";
+import {
+  COMMON_TIMEZONES,
+  formatLocalDateKey,
+  getLocalTimezone,
+  REMINDER_PRESETS,
+} from "./calendar-utils";
+import {
+  defaultRRuleState,
+  parseRRule,
+  type ParsedRRule,
+  type RRuleFreq,
+  serializeRRule,
+  WEEKDAY_LABEL_KEY,
+  WEEKDAYS,
+} from "./rrule";
+
+export interface EventModalInitialTarget {
+  mode: "create" | "edit";
+  event?: PeopleEvent;
+  override?: OccurrenceOverride;
+  recurrenceId?: string;
+  initialStart?: Date;
+  initialEnd?: Date;
+  initialAllDay?: boolean;
+  defaultCalendarId?: number;
+}
+
+interface CalendarEventModalProps {
+  open: boolean;
+  target: EventModalInitialTarget | null;
+  calendars: MailboxCalendar[];
+  onClose: () => void;
+  onSaved: (notice: string) => Promise<void> | void;
+}
+
+const REPEAT_LABEL_KEY: Record<
+  "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY",
+  string
+> = {
+  DAILY: "people.repeat_daily",
+  WEEKLY: "people.repeat_weekly",
+  MONTHLY: "people.repeat_monthly",
+  YEARLY: "people.repeat_yearly",
+};
+
+const EVENT_STATUS_KEY: Record<string, string> = {
+  confirmed: "people.status_confirmed",
+  tentative: "people.status_tentative",
+  cancelled: "people.status_cancelled",
+};
+
+const RSVP_LABEL_KEY: Record<string, string> = {
+  accepted: "page.webmail.invitation_status_accepted",
+  tentative: "page.webmail.invitation_status_tentative",
+  declined: "page.webmail.invitation_status_declined",
+  "needs-action": "page.webmail.invitation_status_needs-action",
+};
+
+function isAmbiguousDstError(err: unknown): boolean {
+  if (!(err instanceof ApiRequestError)) return false;
+  return /dst|ambiguous|repeated_time/i.test(`${err.code} ${err.message}`);
+}
+
+export function CalendarEventModal({
+  open,
+  target,
+  calendars,
+  onClose,
+  onSaved,
+}: CalendarEventModalProps) {
+  const { t, i18n } = useTranslation();
+  const apiError = useApiErrorMessage();
+
+  const [calendarId, setCalendarId] = useState<number>(0);
+  const [summary, setSummary] = useState("");
+  const [allDay, setAllDay] = useState(false);
+  const [startInput, setStartInput] = useState("");
+  const [endInput, setEndInput] = useState("");
+  const [timezone, setTimezone] = useState(getLocalTimezone);
+  const [location, setLocation] = useState("");
+  const [description, setDescription] = useState("");
+  const [status, setStatus] = useState("confirmed");
+  const [rruleState, setRruleState] = useState<ParsedRRule>(defaultRRuleState);
+  const [clearExceptions, setClearExceptions] = useState(false);
+  const [attendees, setAttendees] = useState<string[]>([]);
+  const [reminders, setReminders] = useState<number[]>([]);
+  const [disambiguation, setDisambiguation] = useState<"earlier" | "later">(
+    "earlier",
+  );
+  const [showDstPrompt, setShowDstPrompt] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [notifyCancel, setNotifyCancel] = useState(false);
+  const [persistedEvent, setPersistedEvent] = useState<PeopleEvent | undefined>(
+    undefined,
+  );
+
+  const calendarsRef = useRef(calendars);
+  calendarsRef.current = calendars;
+
+  const existingEvent = target?.mode === "edit" ? target.event : undefined;
+  const activeEvent = persistedEvent ?? existingEvent;
+  const occurrenceId = target?.recurrenceId || undefined;
+
+  useEffect(() => {
+    if (!open || !target) {
+      setPersistedEvent(undefined);
+      return;
+    }
+    setError("");
+    setShowDstPrompt(false);
+    setDisambiguation("earlier");
+    setDeleting(false);
+    setNotifyCancel(false);
+    setClearExceptions(false);
+    setPersistedEvent(target.mode === "edit" ? target.event : undefined);
+
+    const availableCalendars = calendarsRef.current;
+
+    if (target.mode === "create" || !target.event) {
+      const tz = getLocalTimezone();
+      const baseStart =
+        target.initialStart ??
+        new Date(Math.ceil(Date.now() / 3600000) * 3600000);
+      const baseEnd =
+        target.initialEnd ?? new Date(baseStart.getTime() + 3600000);
+      const isAllDay = Boolean(target.initialAllDay);
+      setCalendarId(target.defaultCalendarId ?? availableCalendars[0]?.id ?? 0);
+      setSummary("");
+      setAllDay(isAllDay);
+      setTimezone(tz);
+      setStartInput(formatZonedInput(baseStart.toISOString(), tz, isAllDay));
+      setEndInput(formatZonedInput(baseEnd.toISOString(), tz, isAllDay));
+      setLocation("");
+      setDescription("");
+      setStatus("confirmed");
+      setRruleState(defaultRRuleState());
+      setAttendees([]);
+      setReminders([]);
+      return;
+    }
+
+    const ev = target.event;
+    const item = target.override ?? ev;
+    const tz = ev.timezone || getLocalTimezone();
+    setCalendarId(
+      ev.calendar_id ??
+        target.defaultCalendarId ??
+        availableCalendars[0]?.id ??
+        0,
+    );
+    setSummary(item.summary || "");
+    setAllDay(item.all_day);
+    setTimezone(tz);
+    setStartInput(formatZonedInput(item.starts_at, tz, item.all_day));
+    setEndInput(formatZonedInput(item.ends_at, tz, item.all_day));
+    setLocation(item.location ?? "");
+    setDescription(item.description ?? "");
+    setStatus(item.status || "confirmed");
+    setRruleState(
+      target.recurrenceId ? defaultRRuleState() : parseRRule(ev.rrule ?? ""),
+    );
+    setAttendees((ev.attendees ?? []).map((a) => a.email));
+    setReminders(ev.reminders ?? []);
+  }, [open, target]);
+
+  useEffect(() => {
+    if (open && calendarId === 0 && calendars[0]?.id) {
+      setCalendarId(calendars[0].id);
+    }
+  }, [open, calendarId, calendars]);
+
+  if (!open || !target) return null;
+
+  const formatOccurrenceLabel = (instant: string) => {
+    try {
+      return new Intl.DateTimeFormat(i18n.language, {
+        timeZone: timezone || "UTC",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(instant));
+    } catch {
+      return instant;
+    }
+  };
+
+  const toggleAllDay = (checked: boolean) => {
+    setAllDay(checked);
+    const startDatePart =
+      startInput.slice(0, 10) || formatLocalDateKey(new Date());
+    const endDatePart = endInput.slice(0, 10) || startDatePart;
+    if (checked) {
+      setStartInput(startDatePart);
+      const nextDay = new Date(`${startDatePart}T00:00:00Z`);
+      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+      setEndInput(nextDay.toISOString().slice(0, 10));
+    } else {
+      setStartInput(`${startDatePart}T09:00`);
+      setEndInput(`${endDatePart}T10:00`);
+    }
+  };
+
+  const toggleWeekday = (wd: (typeof WEEKDAYS)[number]) => {
+    setRruleState((prev) => {
+      const exists = prev.byDay.includes(wd);
+      const next = exists
+        ? prev.byDay.filter((d) => d !== wd)
+        : WEEKDAYS.filter((d) => d === wd || prev.byDay.includes(d));
+      return { ...prev, byDay: next };
+    });
+  };
+
+  const toggleReminderPreset = (minutes: number) => {
+    setReminders((prev) =>
+      prev.includes(minutes)
+        ? prev.filter((m) => m !== minutes)
+        : [...prev, minutes].sort((a, b) => a - b),
+    );
+  };
+
+  const submitSave = async (sendInvites: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const startsAt = zonedInputToISO(startInput, timezone, disambiguation);
+      const endsAt = zonedInputToISO(endInput, timezone, disambiguation);
+      if (endsAt <= startsAt) throw new Error("INVALID_LOCAL_TIME");
+
+      const rrule = occurrenceId
+        ? (activeEvent?.rrule ?? "")
+        : serializeRRule(rruleState, { preserveExdate: !clearExceptions });
+
+      const draft: EventDraft = {
+        ...(calendarId > 0 ? { calendar_id: calendarId } : {}),
+        summary: summary.trim(),
+        description,
+        location,
+        starts_at: startsAt,
+        ends_at: endsAt,
+        all_day: allDay,
+        timezone,
+        status,
+        rrule,
+        attendees,
+        ...(!occurrenceId ? { reminders: [...new Set(reminders)] } : {}),
+        ...(occurrenceId
+          ? { recurrence_id: occurrenceId }
+          : activeEvent?.recurrence_overrides
+            ? {
+                recurrence_overrides: clearExceptions
+                  ? []
+                  : activeEvent.recurrence_overrides,
+              }
+            : {}),
+      };
+
+      const saved = await savePeopleEvent(draft, activeEvent);
+      setPersistedEvent(saved);
+      await onSaved(t("people.saved"));
+      if (sendInvites && attendees.length > 0 && !occurrenceId) {
+        const inviteRes = await sendPeopleEventInvitations(
+          saved.id,
+          saved.version,
+        );
+        await onSaved(
+          t("page.webmail.invitation_sent", {
+            count: inviteRes.queued,
+          }),
+        );
+      }
+      onClose();
+    } catch (err) {
+      if (isAmbiguousDstError(err)) {
+        setShowDstPrompt(true);
+      }
+      setError(
+        err instanceof Error && err.message === "INVALID_LOCAL_TIME"
+          ? t("people.invalid_time")
+          : apiError(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submitSave(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!activeEvent || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deletePeopleEvent(
+        activeEvent,
+        occurrenceId,
+        !occurrenceId && notifyCancel,
+      );
+      setDeleting(false);
+      await onSaved(t("webmail_next.calendar_rescheduled"));
+      onClose();
+    } catch (err) {
+      setError(apiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportEvent = async () => {
+    if (!activeEvent) return;
+    try {
+      const safeName =
+        (activeEvent.summary || "event")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-|-$/g, "") || "event";
+      await downloadPeopleFile(
+        `/calendars/events/${activeEvent.id}/ics`,
+        `${safeName}.ics`,
+      );
+    } catch (err) {
+      setError(apiError(err));
+    }
+  };
+
+  const nonPresetReminders = reminders.filter(
+    (m) => !REMINDER_PRESETS.some((p) => p.value === m),
+  );
+
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && !busy) onClose();
+        }}
+      >
+        <DialogContent
+          data-testid="calendar-event-modal"
+          className="max-h-[90vh] overflow-y-auto sm:max-w-2xl border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {occurrenceId
+                ? t("people.edit_occurrence")
+                : activeEvent
+                  ? t("people.edit_event")
+                  : t("webmail_next.calendar_new_event")}
+            </DialogTitle>
+            {occurrenceId && (
+              <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)]">
+                {t("people.occurrence_help", {
+                  time: formatOccurrenceLabel(occurrenceId),
+                })}
+              </DialogDescription>
+            )}
+          </DialogHeader>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Title */}
+            <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+              {t("webmail_next.calendar_event_summary")}
+              <Input
+                value={summary}
+                required
+                maxLength={500}
+                onChange={(e) => setSummary(e.target.value)}
+                className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-sm"
+              />
+            </label>
+
+            {/* Calendar selector & All-day */}
+            <div className="grid gap-3 sm:grid-cols-2 items-end">
+              {calendars.length > 0 && (
+                <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                  {t("webmail_next.calendar_belong")}
+                  <select
+                    aria-label={t("webmail_next.calendar_belong")}
+                    value={calendarId}
+                    disabled={Boolean(occurrenceId)}
+                    onChange={(e) => setCalendarId(Number(e.target.value))}
+                    className="h-9 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs disabled:opacity-60"
+                  >
+                    {calendars.map((cal) => (
+                      <option key={cal.id} value={cal.id}>
+                        {cal.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="flex h-9 items-center gap-2 text-xs font-medium text-[var(--vellum-ink)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allDay}
+                  onChange={(e) => toggleAllDay(e.target.checked)}
+                />
+                <span>{t("people.all_day")}</span>
+              </label>
+            </div>
+
+            {/* Starts / Ends */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                {t("people.starts")}
+                <Input
+                  type={allDay ? "date" : "datetime-local"}
+                  value={startInput}
+                  required
+                  onChange={(e) => setStartInput(e.target.value)}
+                  className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                {t(allDay ? "people.end_exclusive" : "people.ends")}
+                <Input
+                  type={allDay ? "date" : "datetime-local"}
+                  value={endInput}
+                  required
+                  onChange={(e) => setEndInput(e.target.value)}
+                  className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                />
+              </label>
+            </div>
+
+            {/* Timezone & Status */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                {t("people.timezone")}
+                <Input
+                  value={timezone}
+                  list="vellum-calendar-timezones"
+                  required
+                  maxLength={100}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                />
+                <datalist id="vellum-calendar-timezones">
+                  {COMMON_TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz} />
+                  ))}
+                </datalist>
+              </label>
+
+              <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                {t("people.event_status")}
+                <select
+                  aria-label={t("people.event_status")}
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="h-9 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
+                >
+                  {(["confirmed", "tentative", "cancelled"] as const).map(
+                    (st) => (
+                      <option key={st} value={st}>
+                        {t(EVENT_STATUS_KEY[st])}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </div>
+
+            {/* Conditional DST Disambiguation (shown only on ambiguous/DST conflict) */}
+            {showDstPrompt && (
+              <label
+                data-testid="dst-disambiguation-field"
+                className="grid gap-1 rounded-lg border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] p-3 text-xs font-medium text-[var(--vellum-warning-text)]"
+              >
+                {t("people.repeated_time")}
+                <select
+                  aria-label={t("people.repeated_time")}
+                  value={disambiguation}
+                  onChange={(e) =>
+                    setDisambiguation(e.target.value as "earlier" | "later")
+                  }
+                  className="h-8 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs text-[var(--vellum-ink)]"
+                >
+                  <option value="earlier">{t("people.earlier")}</option>
+                  <option value="later">{t("people.later")}</option>
+                </select>
+              </label>
+            )}
+
+            {/* Full RRULE Recurrence Editor */}
+            {!occurrenceId && (
+              <div className="space-y-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--vellum-ink)]">
+                  <Repeat className="h-3.5 w-3.5 text-[var(--vellum-ai-accent-strong)]" />
+                  <span>{t("people.repeat")}</span>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1 text-xs font-medium">
+                    {t("people.repeat")}
+                    <select
+                      aria-label={t("people.repeat")}
+                      value={rruleState.freq}
+                      onChange={(e) => {
+                        const freq = e.target.value as RRuleFreq;
+                        setRruleState((prev) => ({
+                          ...prev,
+                          freq,
+                          isCustom: freq === "CUSTOM",
+                        }));
+                      }}
+                      className="h-8 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs"
+                    >
+                      <option value="">{t("people.no_repeat")}</option>
+                      {(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as const).map(
+                        (freq) => (
+                          <option key={freq} value={freq}>
+                            {t(REPEAT_LABEL_KEY[freq])}
+                          </option>
+                        ),
+                      )}
+                      {rruleState.isCustom && (
+                        <option value="CUSTOM">
+                          {t("people.custom_repeat")}
+                        </option>
+                      )}
+                    </select>
+                  </label>
+
+                  {rruleState.freq && rruleState.freq !== "CUSTOM" && (
+                    <label className="grid gap-1 text-xs font-medium">
+                      {t("people.interval")}
+                      <Input
+                        type="number"
+                        min={1}
+                        max={366}
+                        value={rruleState.interval}
+                        onChange={(e) =>
+                          setRruleState((prev) => ({
+                            ...prev,
+                            interval: Math.max(1, Number(e.target.value) || 1),
+                          }))
+                        }
+                        className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {rruleState.freq === "WEEKLY" && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAYS.map((wd) => {
+                      const active = rruleState.byDay.includes(wd);
+                      return (
+                        <button
+                          key={wd}
+                          type="button"
+                          data-testid={`rrule-weekday-${wd}`}
+                          aria-pressed={active}
+                          onClick={() => toggleWeekday(wd)}
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                              : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                          }`}
+                        >
+                          {t(WEEKDAY_LABEL_KEY[wd])}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {rruleState.freq && rruleState.freq !== "CUSTOM" && (
+                  <div className="grid gap-3 sm:grid-cols-2 items-end">
+                    <label className="grid gap-1 text-xs font-medium">
+                      {t("webmail_next.calendar_repeat_end")}
+                      <select
+                        aria-label={t("webmail_next.calendar_repeat_end")}
+                        value={rruleState.endMode}
+                        onChange={(e) =>
+                          setRruleState((prev) => ({
+                            ...prev,
+                            endMode: e.target.value as
+                              "never" | "until" | "count",
+                            untilDate:
+                              e.target.value === "until" && !prev.untilDate
+                                ? startInput.slice(0, 10) ||
+                                  formatLocalDateKey(new Date())
+                                : prev.untilDate,
+                          }))
+                        }
+                        className="h-8 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs"
+                      >
+                        <option value="never">
+                          {t("webmail_next.calendar_repeat_never")}
+                        </option>
+                        <option value="until">
+                          {t("webmail_next.calendar_repeat_until")}
+                        </option>
+                        <option value="count">
+                          {t("webmail_next.calendar_repeat_count")}
+                        </option>
+                      </select>
+                    </label>
+
+                    {rruleState.endMode === "until" && (
+                      <Input
+                        type="date"
+                        aria-label={t("webmail_next.calendar_repeat_until")}
+                        value={rruleState.untilDate}
+                        onChange={(e) =>
+                          setRruleState((prev) => ({
+                            ...prev,
+                            untilDate: e.target.value,
+                          }))
+                        }
+                        required
+                        className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                      />
+                    )}
+
+                    {rruleState.endMode === "count" && (
+                      <Input
+                        type="number"
+                        aria-label={t("webmail_next.calendar_repeat_count")}
+                        min={1}
+                        max={400}
+                        value={rruleState.count}
+                        onChange={(e) =>
+                          setRruleState((prev) => ({
+                            ...prev,
+                            count: Math.max(
+                              1,
+                              Math.min(400, Number(e.target.value) || 1),
+                            ),
+                          }))
+                        }
+                        required
+                        className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {rruleState.freq === "CUSTOM" && (
+                  <p className="font-mono text-[11px] text-[var(--vellum-ink-secondary)] break-all">
+                    {rruleState.originalRule}
+                  </p>
+                )}
+
+                {Boolean(
+                  activeEvent?.recurrence_overrides?.length ||
+                  rruleState.extraParts.length > 0 ||
+                  rruleState.isCustom,
+                ) && (
+                  <label className="flex items-start gap-2 text-xs text-[var(--vellum-ink-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={clearExceptions}
+                      onChange={(e) => setClearExceptions(e.target.checked)}
+                    />
+                    <span>{t("people.clear_exceptions")}</span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* Location */}
+            <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+              {t("people.location")}
+              <Input
+                maxLength={500}
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+              />
+            </label>
+
+            {/* Human-Friendly Reminder Presets */}
+            {!occurrenceId && (
+              <div className="space-y-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--vellum-ink)]">
+                  <Bell className="h-3.5 w-3.5 text-[var(--vellum-ai-accent-strong)]" />
+                  <span>{t("webmail_next.calendar_reminders")}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={reminders.length === 0}
+                    onClick={() => setReminders([])}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      reminders.length === 0
+                        ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                        : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                    }`}
+                  >
+                    {t("webmail_next.calendar_reminder_none")}
+                  </button>
+                  {REMINDER_PRESETS.map((preset) => {
+                    const active = reminders.includes(preset.value);
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleReminderPreset(preset.value)}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                            : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                        }`}
+                      >
+                        {t(preset.labelKey)}
+                      </button>
+                    );
+                  })}
+                  {nonPresetReminders.map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      aria-pressed={true}
+                      onClick={() => toggleReminderPreset(val)}
+                      className="rounded-full border border-[var(--vellum-cta)] bg-[var(--vellum-cta)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-cta-foreground)]"
+                    >
+                      {t("reminders.minutes", { number: val })}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Attendees via WebmailRecipientChips + Stored RSVP Badges */}
+            {!occurrenceId && (
+              <div className="space-y-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] p-3">
+                <WebmailRecipientChips
+                  label={t("webmail_next.calendar_attendees_label")}
+                  recipients={attendees}
+                  onChange={setAttendees}
+                  testId="calendar-attendees-input"
+                />
+
+                {Boolean(activeEvent?.attendees?.length) && (
+                  <div className="space-y-1 pt-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                      <Users className="h-3 w-3" />
+                      <span>{t("page.webmail.invitation_attendees")}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeEvent!.attendees.map((att) => {
+                        const statusKey =
+                          RSVP_LABEL_KEY[att.partstat] ??
+                          RSVP_LABEL_KEY["needs-action"];
+                        return (
+                          <span
+                            key={att.email}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2 py-0.5 text-[11px] text-[var(--vellum-ink)]"
+                          >
+                            <span className="font-mono">{att.email}</span>
+                            <span className="text-[var(--vellum-ink-secondary)]">
+                              · {t(statusKey)}
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Description */}
+            <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+              {t("people.description")}
+              <textarea
+                maxLength={8000}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="min-h-20 w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--vellum-ai-accent-strong)]"
+              />
+            </label>
+
+            {error && (
+              <p
+                role="alert"
+                className="rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-3 py-2 text-xs text-[var(--vellum-danger-text)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeEvent && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void handleExportEvent()}
+                      className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-xs hover:bg-[var(--vellum-row-hover)]"
+                    >
+                      <Download className="mr-1.5 h-3.5 w-3.5" />
+                      {t("webmail_next.calendar_export_event")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={busy}
+                      onClick={() => setDeleting(true)}
+                      className="text-xs"
+                    >
+                      <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                      {t(
+                        occurrenceId
+                          ? "people.cancel_occurrence"
+                          : "action.delete",
+                      )}
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={onClose}
+                  className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-xs hover:bg-[var(--vellum-row-hover)]"
+                >
+                  {t("action.cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busy || !summary.trim()}
+                  className="bg-[var(--vellum-cta)] text-xs text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                >
+                  {t("action.save")}
+                </Button>
+                {!occurrenceId && attendees.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || !summary.trim()}
+                    onClick={() => void submitSave(true)}
+                    className="bg-[var(--vellum-ai-accent-strong)] text-xs text-white hover:opacity-90"
+                  >
+                    <Send className="mr-1.5 h-3.5 w-3.5" />
+                    {t("webmail_next.calendar_save_send")}
+                  </Button>
+                )}
+              </div>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={deleting} onOpenChange={setDeleting}>
+        <DialogContent className="sm:max-w-md border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]">
+          <DialogHeader>
+            <DialogTitle>
+              {t(
+                occurrenceId
+                  ? "people.cancel_occurrence"
+                  : "people.delete_event",
+              )}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)]">
+              {t(
+                occurrenceId
+                  ? "people.cancel_occurrence_help"
+                  : "people.delete_event_help",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {!occurrenceId && Boolean(activeEvent?.attendees?.length) && (
+            <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink)]">
+              <input
+                type="checkbox"
+                checked={notifyCancel}
+                onChange={(e) => setNotifyCancel(e.target.checked)}
+              />
+              <span>{t("people.notify_cancel")}</span>
+            </label>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setDeleting(false)}
+              className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+            >
+              {t("action.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {t(occurrenceId ? "people.cancel_occurrence" : "action.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
