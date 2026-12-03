@@ -42,32 +42,31 @@ func TestParseSenderLoginMapSkipsGarbage(t *testing.T) {
 }
 
 func TestDecideAuthenticatedSessions(t *testing.T) {
-	// The fixture map grants alice@a.test the addresses alice@/loop@ (domain
-	// a.test) and the delegated alias ceo@b.test (domain b.test).
+	// The fixture map grants alice@a.test the addresses alice@a.test, loop@a.test,
+	// and the delegated alias ceo@b.test.
 	m := ParseSenderLoginMap(fixtureMap)
-	allowed := AllowedFromDomains(m["alice@a.test"])
+	allowed := m["alice@a.test"]
 
-	// Spoofed From: alice claiming a foreign domain is rejected. The fixture
-	// map has no third domain, so use one that no granted address carries.
-	foreign := AllowedFromDomains(m["bob@b.test"])
-	foreign["outside.test"] = true
-	delete(foreign, "b.test")
-	if d, _ := Decide(true, foreign, []string{"CEO <ceo@b.test>"}); d != RejectDomain {
-		t.Errorf("spoofed From decision = %v, want RejectDomain", d)
+	// Spoofed From: alice claiming a foreign domain or ungranted intra-domain
+	// address (e.g., other@a.test) is rejected.
+	if d, _ := Decide(true, allowed, []string{"Bob <bob@b.test>"}); d != RejectDomain {
+		t.Errorf("spoofed foreign From decision = %v, want RejectDomain", d)
 	}
-	// Own domain passes.
+	if d, _ := Decide(true, allowed, []string{"Other <other@a.test>"}); d != RejectDomain {
+		t.Errorf("intra-domain spoofed From decision = %v, want RejectDomain", d)
+	}
+	// Own address passes.
 	if d, reason := Decide(true, allowed, []string{"Alice <alice@a.test>"}); d != Allow || reason != "ok" {
-		t.Errorf("own domain decision = %v %q", d, reason)
+		t.Errorf("own address decision = %v %q", d, reason)
 	}
-	// A delegated alias address (ceo@b.test granted to alice via explicit
-	// alias senders) passes because its domain is granted to this login.
+	// An explicitly delegated alias address passes.
 	if d, _ := Decide(true, allowed, []string{"CEO <ceo@b.test>"}); d != Allow {
-		t.Errorf("delegated same-login domain decision = %v, want Allow", d)
+		t.Errorf("delegated alias decision = %v, want Allow", d)
 	}
 }
 
 func TestDecideHeaderHygiene(t *testing.T) {
-	allowed := map[string]bool{"a.test": true}
+	allowed := map[string]bool{"a@a.test": true}
 	if d, _ := Decide(true, allowed, nil); d != RejectMissingFrom {
 		t.Errorf("missing From decision = %v", d)
 	}
@@ -107,17 +106,18 @@ func TestExtractFromDomainEdgeCases(t *testing.T) {
 }
 
 func TestFromParsingRejectsListsAndTrailingStructure(t *testing.T) {
-	allowed := map[string]bool{"a.test": true}
+	allowed := map[string]bool{"a@a.test": true}
 	for _, value := range []string{
 		"a@a.test, b@outside.test", "A <a@a.test>, B <b@outside.test>",
 		"A <a@a.test> trailing", "Group: a@a.test;", "a@a.test\r\nBcc: x@outside.test",
 		"用户@a.test", "a@[127.0.0.1]", "a@a.test.", "A <a@a.test> <b@outside.test>",
+		"Other <other@A.TEST>",
 	} {
 		if decision, _ := Decide(true, allowed, []string{value}); decision != RejectDomain {
-			t.Errorf("accepted invalid From structure %q", value)
+			t.Errorf("accepted invalid/unauthorized From structure %q", value)
 		}
 	}
-	for _, value := range []string{"Other <other@A.TEST>", "\"Display @ outside.test\" <a@a.test>", "a@a.test (comment)", "\"Display: name\" <a@a.test>"} {
+	for _, value := range []string{"A <a@A.TEST>", "\"Display @ outside.test\" <a@a.test>", "a@a.test (comment)", "\"Display: name\" <a@a.test>"} {
 		if decision, _ := Decide(true, allowed, []string{value}); decision != Allow {
 			t.Errorf("rejected valid authorized From %q", value)
 		}

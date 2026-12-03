@@ -13,11 +13,14 @@ func TestGeneratedSenderLoginMapAuthorizesOwnDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed := frombind.ParseSenderLoginMap(files[postfix.FileSenderLoginMap])
-	domains := frombind.AllowedFromDomains(allowed["alice@example.test"])
-	if decision, _ := frombind.Decide(true, domains, []string{"Alice <alice@example.test>"}); decision != frombind.Allow {
+	addresses := allowed["alice@example.test"]
+	if decision, _ := frombind.Decide(true, addresses, []string{"Alice <alice@example.test>"}); decision != frombind.Allow {
 		t.Fatalf("generated map rejected mailbox owner: %v", decision)
 	}
-	if decision, _ := frombind.Decide(true, domains, []string{"Other <other@outside.test>"}); decision != frombind.RejectDomain {
+	if decision, _ := frombind.Decide(true, addresses, []string{"Other <other@example.test>"}); decision != frombind.RejectDomain {
+		t.Fatalf("ungranted same-domain address accepted: %v", decision)
+	}
+	if decision, _ := frombind.Decide(true, addresses, []string{"Other <other@outside.test>"}); decision != frombind.RejectDomain {
 		t.Fatalf("foreign domain accepted: %v", decision)
 	}
 }

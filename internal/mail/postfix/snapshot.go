@@ -17,6 +17,7 @@ type NodeConfig struct {
 	SpamMilterAddr           string // Phase 2: spam verdict milter upstream (default urmail-spam:11339)
 	ReceiveAuthMilterAddr    string // URMAIL_RECEIVE_AUTH_MILTER_LISTEN; empty keeps the receive-auth capture slot out of smtpd_milters (default off)
 	ArchiveEnabled           bool   // URMAIL_ARCHIVE_ENABLED, default false
+	ArchiveHMACKey           []byte // Derived 32-byte key for v3 archive recipient HMAC-SHA256
 	ArchiveSocket            string // default private/urmail-archive (relative to Postfix chroot)
 	MessageSizeLimit         int64  // custom message_size_limit; defaults to 25MiB (26214400) when specified
 	// ConfigDir is the absolute Postfix config_dir the rendered main.cf will

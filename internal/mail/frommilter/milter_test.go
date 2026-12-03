@@ -19,7 +19,7 @@ type fakeHandler struct {
 const testMap = "alice@a.test\talice@a.test\nceo@b.test\talice@a.test\n"
 
 func (f fakeHandler) Authorize(login string, froms []string) (bool, string) {
-	allowed := frombind.AllowedFromDomains(frombind.ParseSenderLoginMap(f.mapRaw)[strings.ToLower(login)])
+	allowed := frombind.ParseSenderLoginMap(f.mapRaw)[strings.ToLower(login)]
 	authenticated := login != ""
 	d, _ := frombind.Decide(authenticated, allowed, froms)
 	return d == frombind.RejectMissingFrom || d == frombind.RejectMultipleFrom || d == frombind.RejectDomain, d.Reason()

@@ -29,6 +29,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/opendkim"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
 	"github.com/bushixiucai/urmail/internal/reconcile"
+	"github.com/bushixiucai/urmail/internal/secrets"
 )
 
 // OpConfigApply applies a validated domain snapshot.
@@ -828,8 +829,16 @@ func (m *ApplyManager) render(p ApplyParams) (map[string]string, error) {
 	}
 	cert := filepath.Join(m.root, "certs/mail", host+".cert")
 	key := filepath.Join(m.root, "certs/mail", host+".key")
+	var archiveHMACKey []byte
+	if cfg.ArchiveEnabled {
+		box, keyErr := secrets.Load(cfg.MasterKeyPath)
+		if keyErr != nil {
+			return nil, fmt.Errorf("load master key for archive signing: %w", keyErr)
+		}
+		archiveHMACKey = box.DeriveKey(domainmail.ArchiveHMACKeyLabel)
+	}
 	mailContext := mail.ConfigContext{
-		PostfixNode: postfix.NodeConfig{Hostname: host, PrimaryDomain: cfg.PrimaryDomain, StorageRoot: cfg.StorageRoot, TLSCertFile: cert, TLSKeyFile: key, PolicyEnabled: cfg.PolicyEnabled, V80Preserve: cfg.PostfixV80Preserve, PreserveExternalOpenDKIM: cfg.PreserveExternalOpenDKIM, PolicySocket: cfg.PolicySocket, ArchiveEnabled: cfg.ArchiveEnabled, ReceiveAuthMilterAddr: cfg.ReceiveAuthMilterListen}, PostfixSnap: p.Postfix,
+		PostfixNode: postfix.NodeConfig{Hostname: host, PrimaryDomain: cfg.PrimaryDomain, StorageRoot: cfg.StorageRoot, TLSCertFile: cert, TLSKeyFile: key, PolicyEnabled: cfg.PolicyEnabled, V80Preserve: cfg.PostfixV80Preserve, PreserveExternalOpenDKIM: cfg.PreserveExternalOpenDKIM, PolicySocket: cfg.PolicySocket, ArchiveEnabled: cfg.ArchiveEnabled, ArchiveHMACKey: archiveHMACKey, ReceiveAuthMilterAddr: cfg.ReceiveAuthMilterListen}, PostfixSnap: p.Postfix,
 		DovecotNode: dovecot.NodeConfig{SpamPolicies: p.SpamPolicies, Hostname: host, PrimaryDomain: cfg.PrimaryDomain, StorageRoot: cfg.StorageRoot, TLSCertFile: cert, TLSKeyFile: key, DatabaseURL: cfg.DatabaseURLDovecot, V80Preserve: cfg.PostfixV80Preserve, MailUID: cfg.MailUser, MailGID: cfg.MailGroup, AuthDBPath: cfg.DovecotAuthDB, AuthEngine: cfg.AuthEngineName()},
 		NSDNode:     nsd.NodeConfig{ListenAddresses: cfg.DNSListenAddresses, Hostname: host, PrimaryDomain: cfg.PrimaryDomain, PublicIPv4: cfg.PublicIPv4, Nameservers: cfg.Nameservers}, NSDSnap: p.DNS,
 		NginxNode: nginx.NodeConfig{PrimaryDomain: cfg.PrimaryDomain, StorageRoot: cfg.StorageRoot, BackendHTTP: "http://" + cfg.ListenAddr, WebmailBackend: fixedWebmailBackend(cfg)}, DKIM: p.DKIM,
