@@ -650,6 +650,96 @@ type MailboxContacts struct {
 	VcardExtra    []byte             `json:"vcard_extra"`
 }
 
+type MailboxConversationFolders struct {
+	TenantID        int64              `json:"tenant_id"`
+	MailboxID       int64              `json:"mailbox_id"`
+	Folder          string             `json:"folder"`
+	UidValidity     int64              `json:"uid_validity"`
+	Guid            string             `json:"guid"`
+	UidNext         int64              `json:"uid_next"`
+	MessageCount    int64              `json:"message_count"`
+	HighestModseq   int64              `json:"highest_modseq"`
+	Revision        int64              `json:"revision"`
+	MinPageRevision int64              `json:"min_page_revision"`
+	IndexedAt       pgtype.Timestamptz `json:"indexed_at"`
+	RowCount        int64              `json:"row_count"`
+	VisibleCount    int64              `json:"visible_count"`
+	Enabled         bool               `json:"enabled"`
+}
+
+type MailboxConversationHeaderStage struct {
+	TenantID    int64              `json:"tenant_id"`
+	MailboxID   int64              `json:"mailbox_id"`
+	Folder      string             `json:"folder"`
+	Guid        string             `json:"guid"`
+	UidValidity int64              `json:"uid_validity"`
+	Uid         int64              `json:"uid"`
+	Header      []byte             `json:"header"`
+	StagedAt    pgtype.Timestamptz `json:"staged_at"`
+}
+
+type MailboxConversationMessages struct {
+	TenantID       int64              `json:"tenant_id"`
+	MailboxID      int64              `json:"mailbox_id"`
+	Folder         string             `json:"folder"`
+	UidValidity    int64              `json:"uid_validity"`
+	Uid            int64              `json:"uid"`
+	ConversationID string             `json:"conversation_id"`
+	SenderDate     pgtype.Timestamptz `json:"sender_date"`
+	ArrivalDate    pgtype.Timestamptz `json:"arrival_date"`
+	MemberDate     pgtype.Timestamptz `json:"member_date"`
+	Subject        string             `json:"subject"`
+	Sender         string             `json:"sender"`
+	SizeBytes      int64              `json:"size_bytes"`
+	Flags          []string           `json:"flags"`
+	MessageID      string             `json:"message_id"`
+	ReplyIds       []string           `json:"reply_ids"`
+}
+
+type MailboxConversationRowHistory struct {
+	TenantID              int64              `json:"tenant_id"`
+	MailboxID             int64              `json:"mailbox_id"`
+	Folder                string             `json:"folder"`
+	UidValidity           int64              `json:"uid_validity"`
+	ConversationID        string             `json:"conversation_id"`
+	StartRevision         int64              `json:"start_revision"`
+	EndRevision           int64              `json:"end_revision"`
+	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
+	LatestDate            pgtype.Timestamptz `json:"latest_date"`
+	LatestArrival         pgtype.Timestamptz `json:"latest_arrival"`
+	DateKeyDesc           pgtype.Timestamptz `json:"date_key_desc"`
+	DateKeyAsc            pgtype.Timestamptz `json:"date_key_asc"`
+	RepresentativeSubject string             `json:"representative_subject"`
+	RepresentativeSender  string             `json:"representative_sender"`
+	RepresentativeSize    int64              `json:"representative_size"`
+	SubjectKey            pgtype.Text        `json:"subject_key"`
+	SenderKey             pgtype.Text        `json:"sender_key"`
+}
+
+type MailboxConversationRows struct {
+	TenantID              int64              `json:"tenant_id"`
+	MailboxID             int64              `json:"mailbox_id"`
+	Folder                string             `json:"folder"`
+	UidValidity           int64              `json:"uid_validity"`
+	ConversationID        string             `json:"conversation_id"`
+	StartRevision         int64              `json:"start_revision"`
+	MemberCount           int64              `json:"member_count"`
+	UnreadCount           int64              `json:"unread_count"`
+	LatestUid             int64              `json:"latest_uid"`
+	EarliestUid           int64              `json:"earliest_uid"`
+	LatestDate            pgtype.Timestamptz `json:"latest_date"`
+	EarliestDate          pgtype.Timestamptz `json:"earliest_date"`
+	DateKeyDesc           pgtype.Timestamptz `json:"date_key_desc"`
+	DateKeyAsc            pgtype.Timestamptz `json:"date_key_asc"`
+	LatestArrival         pgtype.Timestamptz `json:"latest_arrival"`
+	EarliestArrival       pgtype.Timestamptz `json:"earliest_arrival"`
+	RepresentativeSubject string             `json:"representative_subject"`
+	RepresentativeSender  string             `json:"representative_sender"`
+	RepresentativeSize    int64              `json:"representative_size"`
+	SubjectKey            pgtype.Text        `json:"subject_key"`
+	SenderKey             pgtype.Text        `json:"sender_key"`
+}
+
 type MailboxEasCollectionState struct {
 	ID          int64              `json:"id"`
 	TenantID    int64              `json:"tenant_id"`
