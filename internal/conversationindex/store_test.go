@@ -7,6 +7,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 
+	"github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
@@ -221,14 +222,14 @@ func checkRetainedTraversal(t *testing.T, platform, app *db.Pool, owner Owner, a
 	if err := Enable(ctx, platform, owner, "Scroll", true); err != nil {
 		t.Fatal(err)
 	}
-	read := func(rev int64, anchor string, limit int) Page {
+	read := func(rev int64, anchor string, limit int) conversationpg.Page {
 		t.Helper()
 		tx, err := app.MailboxTx(ctx, owner.TenantID, owner.MailboxID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		states, err := ReadScopes(ctx, tx, owner)
+		states, err := conversationpg.ReadScopes(ctx, tx, conversationpg.Owner(owner))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +237,7 @@ func checkRetainedTraversal(t *testing.T, platform, app *db.Pool, owner Owner, a
 		if rev < scope.MinPageRevision {
 			t.Fatal("append invalidated safe snapshot")
 		}
-		page, err := ReadPage(ctx, tx, scope, "date", true, limit, anchor, nil, rev)
+		page, err := conversationpg.ReadPage(ctx, tx, scope, "date", true, limit, anchor, nil, rev)
 		if err != nil {
 			t.Fatal(err)
 		}

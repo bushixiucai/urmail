@@ -84,6 +84,15 @@ type Querier interface {
 	ConversationLockMailbox(ctx context.Context, mailboxID int64) error
 	ConversationMailboxAddress(ctx context.Context, arg ConversationMailboxAddressParams) (string, error)
 	ConversationPublishStaged(ctx context.Context, arg ConversationPublishStagedParams) (int64, error)
+	ConversationReadAnchor(ctx context.Context, arg ConversationReadAnchorParams) (string, error)
+	ConversationReadFilteredCounts(ctx context.Context, arg ConversationReadFilteredCountsParams) (ConversationReadFilteredCountsRow, error)
+	ConversationReadLongSort(ctx context.Context, arg ConversationReadLongSortParams) (bool, error)
+	ConversationReadMemberCounts(ctx context.Context, arg ConversationReadMemberCountsParams) (ConversationReadMemberCountsRow, error)
+	ConversationReadMemberDate(ctx context.Context, arg ConversationReadMemberDateParams) (pgtype.Timestamptz, error)
+	ConversationReadOlderCount(ctx context.Context, arg ConversationReadOlderCountParams) (int64, error)
+	ConversationReadSelectedUIDs(ctx context.Context, arg ConversationReadSelectedUIDsParams) ([]ConversationReadSelectedUIDsRow, error)
+	// Each directional branch remains an index range scan even with a generic plan.
+	ConversationReadWindow(ctx context.Context, arg ConversationReadWindowParams) ([]ConversationReadWindowRow, error)
 	ConversationSetEnabled(ctx context.Context, arg ConversationSetEnabledParams) (int64, error)
 	ConversationSetGroups(ctx context.Context, arg ConversationSetGroupsParams) error
 	ConversationStageHeaders(ctx context.Context, arg ConversationStageHeadersParams) error
