@@ -31,6 +31,9 @@ interface WebmailComposeDockProps {
   initialSubject?: string;
   initialHtml?: string;
   initialText?: string;
+  initialAttachments?: OutgoingAttachment[];
+  initialUid?: number;
+  initialUidValidity?: number;
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
   sendNonce?: number;
@@ -46,6 +49,9 @@ export function WebmailComposeDock({
   initialSubject = "",
   initialHtml = "",
   initialText = "",
+  initialAttachments = [],
+  initialUid,
+  initialUidValidity,
   inReplyTo,
   sendNonce = 0,
   minimizeNonce = 0,
@@ -76,13 +82,18 @@ export function WebmailComposeDock({
     initialCc.length > 0 ||
     Boolean(initialSubject) ||
     Boolean(initialHtml) ||
-    Boolean(initialText)
+    Boolean(initialText) ||
+    initialAttachments.length > 0 ||
+    initialUid != null
       ? {
           to: initialTo,
           cc: initialCc,
           subject: initialSubject,
           html: initialHtml,
           text: initialText,
+          attachments: initialAttachments,
+          uid: initialUid,
+          uid_validity: initialUidValidity,
           in_reply_to: inReplyTo,
         }
       : undefined;
@@ -312,7 +323,7 @@ export function WebmailComposeDock({
         data-testid="webmail-compose-dock"
         data-compose-dock="true"
         data-minimized={isMinimized ? "true" : "false"}
-        className={`fixed z-50 transition-all duration-200 bg-white border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
+        className={`fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
           isMaximized
             ? "inset-4 rounded-xl"
             : isMinimized
@@ -379,11 +390,11 @@ export function WebmailComposeDock({
 
         {/* Dock Body (Hidden when minimized) */}
         {!isMinimized && (
-          <div className="flex-1 flex overflow-hidden bg-white">
+          <div className="flex-1 flex overflow-hidden bg-[var(--vellum-surface)]">
             {/* Left Column: Editor & Form Controls */}
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--vellum-surface)]">
               {/* Header Form: Recipient chips & Cc/Bcc */}
-              <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-white shrink-0">
+              <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-[var(--vellum-surface)] shrink-0">
                 <div className="relative">
                   <WebmailRecipientChips
                     label="To"
@@ -460,7 +471,7 @@ export function WebmailComposeDock({
                   {draft.attachments.map((att, idx) => (
                     <div
                       key={att.filename + idx}
-                      className="flex items-center gap-1 px-2 py-0.5 bg-white border border-[var(--vellum-border)] rounded text-xs text-[var(--vellum-ink)]"
+                      className="flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded text-xs text-[var(--vellum-ink)]"
                     >
                       <Paperclip className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
                       <span className="truncate max-w-[140px]">

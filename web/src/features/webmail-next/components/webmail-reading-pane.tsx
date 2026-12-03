@@ -15,6 +15,8 @@ import {
   UserPlus,
   Check,
   Mail,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -33,6 +35,7 @@ import {
 } from "@/features/webmail/sanitize-html-mail-async";
 import {
   createContact,
+  fetchAttachmentBlob,
   fetchMailboxAITarget,
   previewMailboxAI,
   runMailboxAI,
@@ -96,6 +99,8 @@ interface WebmailReadingPaneProps {
   onArchiveThread?: () => void;
   onDeleteThread?: () => void;
   onOpenAISettings?: () => void;
+  mailPaperLight?: boolean;
+  onToggleMailPaperLight?: () => void;
 }
 
 const FRAME_MIN_HEIGHT = 420;
@@ -129,9 +134,11 @@ function measureFrameHeight(frame: HTMLIFrameElement): number {
 function SanitizedHtmlFrame({
   title,
   html,
+  paperLight = true,
 }: {
   title: string;
   html: string | null;
+  paperLight?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [frameHeight, setFrameHeight] = useState(FRAME_MIN_HEIGHT);
@@ -247,7 +254,9 @@ function SanitizedHtmlFrame({
     <div
       data-testid="mail-body-bucket"
       data-mail-body-bucket="true"
-      className="rounded-lg bg-white p-3 sm:p-4 max-w-full"
+      className={`rounded-lg p-3 sm:p-4 max-w-full ${
+        paperLight ? "bg-white" : "bg-[var(--vellum-surface)]"
+      }`}
     >
       <iframe
         ref={frameRef}
@@ -311,6 +320,8 @@ export function WebmailReadingPane({
   onArchiveThread,
   onDeleteThread,
   onOpenAISettings,
+  mailPaperLight = true,
+  onToggleMailPaperLight,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
   // B2-2 防闪：详情请求 in-flight >300ms 才渲染阅读区骨架。
@@ -467,13 +478,73 @@ export function WebmailReadingPane({
   );
   const useWorker = sanitizeWorkerAvailable();
   const [workerHtml, setWorkerHtml] = useState<string | null>(null);
+  const [inlineImages, setInlineImages] = useState<Record<string, string>>({});
 
   useEffect(() => {
     // Reset on the FULL identity (folder+uid): switching between the same
     // numeric uid in two boxes must not carry the image grant over (QA).
     setLocalManualGranted(false);
     setContactAdded(false);
+    setInlineImages({});
   }, [message?.uid, folderEnc]);
+
+  useEffect(() => {
+    if (!message?.uid || !message?.html || !message.attachments?.length) {
+      setInlineImages({});
+      return;
+    }
+    const htmlLower = message.html.toLowerCase();
+    if (!htmlLower.includes("cid:")) {
+      setInlineImages({});
+      return;
+    }
+    const cidParts = message.attachments.filter((att) => att.content_id);
+    if (cidParts.length === 0) {
+      setInlineImages({});
+      return;
+    }
+    let cancelled = false;
+    void Promise.all(
+      cidParts.map(async (att) => {
+        try {
+          const blob = await fetchAttachmentBlob(
+            folderEnc,
+            message.uid,
+            att.part_id,
+            message.uid_validity,
+          );
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+          const cid = (att.content_id || "").replace(/^<|>$/g, "").trim();
+          return cid && dataUrl ? ([cid, dataUrl] as const) : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const map: Record<string, string> = {};
+      for (const entry of entries) {
+        if (!entry) continue;
+        map[entry[0]] = entry[1];
+        map[`cid:${entry[0]}`] = entry[1];
+      }
+      setInlineImages(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    message?.uid,
+    message?.uid_validity,
+    message?.html,
+    message?.attachments,
+    folderEnc,
+  ]);
 
   useEffect(() => {
     if (!useWorker || !message?.html) {
@@ -484,13 +555,14 @@ export function WebmailReadingPane({
     setWorkerHtml(null);
     void sanitizeHtmlMailAsync(message.html, {
       allowRemoteImages: isImageAllowed,
+      inlineImages,
     }).then((html) => {
       if (!cancelled) setWorkerHtml(html);
     });
     return () => {
       cancelled = true;
     };
-  }, [useWorker, message?.html, message?.uid, isImageAllowed]);
+  }, [useWorker, message?.html, message?.uid, isImageAllowed, inlineImages]);
 
   if (showReadingSkeleton) {
     return (
@@ -857,7 +929,7 @@ export function WebmailReadingPane({
               data-testid="show-images-button"
               type="button"
               onClick={handleShowImages}
-              className="px-2 py-1 bg-white border border-[var(--vellum-warning-strong)]/30 text-[var(--vellum-warning-text)] font-medium rounded hover:bg-[var(--vellum-warning-fill)] transition-colors"
+              className="px-2 py-1 bg-[var(--vellum-surface)] border border-[var(--vellum-warning-strong)]/30 text-[var(--vellum-warning-text)] font-medium rounded hover:bg-[var(--vellum-warning-fill)] transition-colors"
             >
               {t("webmail_next.show_images")}
             </button>
@@ -879,11 +951,13 @@ export function WebmailReadingPane({
         {message.html ? (
           <SanitizedHtmlFrame
             title={message.subject || "Email Content"}
+            paperLight={mailPaperLight}
             html={
               useWorker
                 ? workerHtml
                 : sanitizeHtmlMail(message.html, {
                     allowRemoteImages: isImageAllowed,
+                    inlineImages,
                   })
             }
           />
@@ -907,6 +981,7 @@ export function WebmailReadingPane({
                 attachment={att}
                 folderEnc={folderEnc}
                 uid={message.uid}
+                uidValidity={message.uid_validity}
               />
             ))}
           </div>
@@ -1035,6 +1110,36 @@ export function WebmailReadingPane({
         </div>
 
         <div className="flex items-center gap-2">
+          {message.html && onToggleMailPaperLight && (
+            <button
+              data-testid="toggle-mail-paper-light"
+              type="button"
+              onClick={onToggleMailPaperLight}
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              title={
+                mailPaperLight
+                  ? t(
+                      "webmail_next.mail_paper_follow_dark",
+                      "Follow theme surface",
+                    )
+                  : t(
+                      "webmail_next.mail_paper_light_guard",
+                      "Original light paper",
+                    )
+              }
+            >
+              {mailPaperLight ? (
+                <Sun className="w-3.5 h-3.5" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {mailPaperLight
+                  ? t("webmail_next.mail_paper_light_short", "Light paper")
+                  : t("webmail_next.mail_paper_dark_short", "Dark surface")}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleStar?.(message.uid)}
@@ -1180,7 +1285,7 @@ export function WebmailReadingPane({
           data-testid="ai-unconfigured-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4 border border-[var(--vellum-border)]">
+          <div className="bg-[var(--vellum-surface)] rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4 border border-[var(--vellum-border)]">
             <div className="text-sm font-semibold text-[var(--vellum-ink)]">
               {t("page.webmail.ai_settings_title")}
             </div>

@@ -2,50 +2,99 @@
 import { useState, useCallback, useEffect } from "react";
 import type { DensityMode, SplitViewMode } from "./types";
 
+export type VellumThemeMode = "light" | "dark" | "system";
+export type DesktopLayoutMode = "split" | "list";
+export type ReadMarkDelay = "800ms" | "instant" | "manual";
+
 const DENSITY_KEY = "urmail.webmail.density";
 const SPLIT_MODE_KEY = "urmail.webmail.split_mode";
+const THEME_KEY = "urmail.webmail.theme";
+const PAPER_LIGHT_KEY = "urmail.webmail.paper_light";
+const DESKTOP_LAYOUT_KEY = "urmail.webmail.desktop_layout";
+const LIST_WIDTH_KEY = "urmail.webmail.list_width";
+const READ_MARK_DELAY_KEY = "urmail.webmail.read_mark_delay";
+
+function readStorage(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function useWebmailPreferences() {
   const [density, setDensityState] = useState<DensityMode>(() => {
-    if (typeof window === "undefined") return "compact";
-    return (localStorage.getItem(DENSITY_KEY) as DensityMode) || "compact";
+    return (readStorage(DENSITY_KEY) as DensityMode) || "compact";
   });
-  // B2-3：用户是否显式选过密度（localStorage 有值）。移动端只对
-  // 「从未显式设置」的用户把默认密度抬到 comfortable（触控 ≥44px），
-  // 显式设置优先且跨视口一致。
-  const [hasExplicitDensity, setHasExplicitDensity] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return localStorage.getItem(DENSITY_KEY) != null;
-    } catch {
-      return false;
-    }
-  });
-
+  const [hasExplicitDensity, setHasExplicitDensity] = useState<boolean>(
+    () => readStorage(DENSITY_KEY) != null,
+  );
   const [splitMode, setSplitModeState] = useState<SplitViewMode>(() => {
-    if (typeof window === "undefined") return "vertical";
-    return (
-      (localStorage.getItem(SPLIT_MODE_KEY) as SplitViewMode) || "vertical"
-    );
+    return (readStorage(SPLIT_MODE_KEY) as SplitViewMode) || "vertical";
+  });
+  const [themeMode, setThemeModeState] = useState<VellumThemeMode>(() => {
+    return (readStorage(THEME_KEY) as VellumThemeMode) || "light";
+  });
+  const [mailPaperLight, setMailPaperLightState] = useState<boolean>(() => {
+    const raw = readStorage(PAPER_LIGHT_KEY);
+    return raw == null ? true : raw === "1";
+  });
+  const [desktopLayout, setDesktopLayoutState] = useState<DesktopLayoutMode>(
+    () => (readStorage(DESKTOP_LAYOUT_KEY) as DesktopLayoutMode) || "split",
+  );
+  const [listWidth, setListWidthState] = useState<number>(() => {
+    const n = Number(readStorage(LIST_WIDTH_KEY));
+    return Number.isFinite(n) && n >= 280 && n <= 560 ? n : 360;
+  });
+  const [readMarkDelay, setReadMarkDelayState] = useState<ReadMarkDelay>(() => {
+    return (readStorage(READ_MARK_DELAY_KEY) as ReadMarkDelay) || "800ms";
   });
 
   const setDensity = useCallback((mode: DensityMode) => {
     setDensityState(mode);
     setHasExplicitDensity(true);
-    try {
-      localStorage.setItem(DENSITY_KEY, mode);
-    } catch {
-      // ignore
-    }
+    writeStorage(DENSITY_KEY, mode);
   }, []);
 
   const setSplitMode = useCallback((mode: SplitViewMode) => {
     setSplitModeState(mode);
-    try {
-      localStorage.setItem(SPLIT_MODE_KEY, mode);
-    } catch {
-      // ignore
-    }
+    writeStorage(SPLIT_MODE_KEY, mode);
+  }, []);
+
+  const setThemeMode = useCallback((mode: VellumThemeMode) => {
+    setThemeModeState(mode);
+    writeStorage(THEME_KEY, mode);
+  }, []);
+
+  const setMailPaperLight = useCallback((value: boolean) => {
+    setMailPaperLightState(value);
+    writeStorage(PAPER_LIGHT_KEY, value ? "1" : "0");
+  }, []);
+
+  const setDesktopLayout = useCallback((mode: DesktopLayoutMode) => {
+    setDesktopLayoutState(mode);
+    writeStorage(DESKTOP_LAYOUT_KEY, mode);
+  }, []);
+
+  const setListWidth = useCallback((width: number) => {
+    const clamped = Math.max(280, Math.min(560, Math.round(width)));
+    setListWidthState(clamped);
+    writeStorage(LIST_WIDTH_KEY, String(clamped));
+  }, []);
+
+  const setReadMarkDelay = useCallback((delay: ReadMarkDelay) => {
+    setReadMarkDelayState(delay);
+    writeStorage(READ_MARK_DELAY_KEY, delay);
   }, []);
 
   useEffect(() => {
@@ -57,11 +106,42 @@ export function useWebmailPreferences() {
     document.documentElement.classList.add(`density-${density}`);
   }, [density]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const apply = (dark: boolean) => {
+      document.documentElement.classList.toggle("dark", dark);
+    };
+    if (themeMode === "dark") {
+      apply(true);
+      return;
+    }
+    if (themeMode === "light") {
+      apply(false);
+      return;
+    }
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    apply(Boolean(mq?.matches));
+    if (!mq?.addEventListener) return;
+    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [themeMode]);
+
   return {
     density,
     setDensity,
     hasExplicitDensity,
     splitMode,
     setSplitMode,
+    themeMode,
+    setThemeMode,
+    mailPaperLight,
+    setMailPaperLight,
+    desktopLayout,
+    setDesktopLayout,
+    listWidth,
+    setListWidth,
+    readMarkDelay,
+    setReadMarkDelay,
   };
 }

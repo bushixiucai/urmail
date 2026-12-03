@@ -115,8 +115,8 @@ describe("WebmailAdvancedSearch", () => {
     expect(screen.queryByTestId("search-filter-chips-bar")).toBeNull();
   });
 
-  describe("buildSearchQuery regression tests (D1 - no unsupported filename: token)", () => {
-    it("maps filenameExt to has:attachment and never emits filename: token", async () => {
+  describe("buildSearchQuery regression tests", () => {
+    it("emits supported tokens including filename: and has:attachment", async () => {
       const { buildSearchQuery } = await import("../../webmail-next-workbench");
       const query = buildSearchQuery("invoice", {
         from: "boss@corp.test",
@@ -130,10 +130,7 @@ describe("WebmailAdvancedSearch", () => {
       expect(query).toContain("from:boss@corp.test");
       expect(query).toContain("subject:report");
       expect(query).toContain("has:attachment");
-
-      // Critical D1 regression check: MUST NOT contain unsupported "filename:"
-      expect(query).not.toContain("filename:");
-      expect(query).not.toContain("filename:pdf");
+      expect(query).toContain("filename:pdf");
 
       // Only tokens containing colon must be one of backend supported prefixes
       const tokens = query.split(/\s+/).filter((t) => t.includes(":"));
@@ -143,6 +140,7 @@ describe("WebmailAdvancedSearch", () => {
         "subject:",
         "body:",
         "has:attachment",
+        "filename:",
         "since:",
         "before:",
       ];

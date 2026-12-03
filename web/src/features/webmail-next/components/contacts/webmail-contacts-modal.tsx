@@ -158,7 +158,7 @@ export function WebmailContactsModal({
                   "contacts.search_placeholder",
                   "Search contacts by name or email...",
                 )}
-                className="w-full h-8 pl-9 pr-3 text-xs rounded-full border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-white focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+                className="w-full h-8 pl-9 pr-3 text-xs rounded-full border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
               />
             </div>
             <button
@@ -191,7 +191,7 @@ export function WebmailContactsModal({
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder={t("contacts.name_placeholder", "Full Name")}
                   required
-                  className="h-8 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-white focus:outline-none focus:border-[var(--brand-primary,var(--brand-primary))]"
+                  className="h-8 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary,var(--brand-primary))]"
                 />
                 <input
                   data-testid="input-contact-email"
@@ -203,7 +203,7 @@ export function WebmailContactsModal({
                     "email@example.com",
                   )}
                   required
-                  className="h-8 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-white focus:outline-none focus:border-[var(--brand-primary,var(--brand-primary))]"
+                  className="h-8 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary,var(--brand-primary))]"
                 />
               </div>
               <div className="flex justify-end gap-2">

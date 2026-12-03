@@ -137,7 +137,7 @@ export function WebmailEditorTiptap({
     return (
       <div
         ref={containerRef}
-        className="flex-1 flex flex-col min-h-[260px] bg-white relative"
+        className="flex-1 flex flex-col min-h-[260px] bg-[var(--vellum-surface)] relative"
       >
         <textarea
           ref={textareaRef}
@@ -175,7 +175,7 @@ export function WebmailEditorTiptap({
   return (
     <div
       ref={containerRef}
-      className="flex-1 flex flex-col min-h-[260px] bg-white overflow-hidden relative"
+      className="flex-1 flex flex-col min-h-[260px] bg-[var(--vellum-surface)] overflow-hidden relative"
     >
       <div className="flex-1 overflow-y-auto">
         <EditorContent editor={editor} data-testid="tiptap-editor" />

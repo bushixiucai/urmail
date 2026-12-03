@@ -707,7 +707,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className="absolute right-0 top-7 z-20 min-w-36 bg-white text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                  className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
                 >
                   {moveFolders.map((folder) => (
                     <button

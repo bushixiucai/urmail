@@ -28,6 +28,8 @@ export interface MailboxFolder {
   name_enc: string;
   delimiter: string;
   flags?: string[];
+  messages?: number;
+  unseen?: number;
 }
 
 export interface MailboxAddress {
@@ -420,11 +422,24 @@ export function deleteMailboxSession() {
   });
 }
 
-export function listFolders(signal?: AbortSignal) {
-  return mailboxRequest<{ folders: MailboxFolder[] }>(
-    "/api/v1/mailbox/folders",
-    { signal },
-  );
+export function listFolders(
+  signalOrOpts?: AbortSignal | { signal?: AbortSignal; withCounts?: boolean },
+) {
+  const isSignal =
+    signalOrOpts != null &&
+    typeof (signalOrOpts as AbortSignal).aborted === "boolean";
+  const signal = isSignal
+    ? (signalOrOpts as AbortSignal)
+    : (signalOrOpts as { signal?: AbortSignal } | undefined)?.signal;
+  const withCounts = isSignal
+    ? false
+    : Boolean(
+        (signalOrOpts as { withCounts?: boolean } | undefined)?.withCounts,
+      );
+  const path = withCounts
+    ? "/api/v1/mailbox/folders?with_counts=1"
+    : "/api/v1/mailbox/folders";
+  return mailboxRequest<{ folders: MailboxFolder[] }>(path, { signal });
 }
 
 export function listMessages(
@@ -462,12 +477,17 @@ export function listMessages(
  */
 export function crossFolderSearch(
   q: string,
-  opts: { folders?: string[]; limit?: number } = {},
+  opts: {
+    folders?: string[];
+    limit?: number;
+    includeSubfolders?: boolean;
+  } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ q: q.trim() });
   if (opts.folders?.length) params.set("folders", opts.folders.join(","));
   if (opts.limit != null) params.set("limit", String(opts.limit));
+  if (opts.includeSubfolders) params.set("include_subfolders", "1");
   return mailboxRequest<{
     messages: MessageSummary[];
     total: number;
@@ -838,13 +858,12 @@ export async function fetchAttachmentAsOutgoing(
 }
 
 /** Fetch an attachment as a Blob using the mailbox bearer token. */
-export async function downloadAttachment(
+export async function fetchAttachmentBlob(
   nameEnc: string,
   uid: number,
   partId: string,
-  filename: string,
   uidValidity?: number,
-): Promise<void> {
+): Promise<Blob> {
   const token = getMailboxToken();
   const headers: Record<string, string> = {
     Accept: "*/*",
@@ -870,7 +889,18 @@ export async function downloadAttachment(
       notifyMailboxSessionExpired();
     throw new ApiRequestError(response.status, parsed);
   }
-  const blob = await response.blob();
+  return response.blob();
+}
+
+/** Download an attachment using the mailbox bearer token. */
+export async function downloadAttachment(
+  nameEnc: string,
+  uid: number,
+  partId: string,
+  filename: string,
+  uidValidity?: number,
+): Promise<void> {
+  const blob = await fetchAttachmentBlob(nameEnc, uid, partId, uidValidity);
   const url = URL.createObjectURL(blob);
   try {
     const a = document.createElement("a");
