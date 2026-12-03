@@ -273,6 +273,16 @@ func TestMailboxRulesSelfService(t *testing.T) {
 		t.Fatalf("stale rules %d", w.Code)
 	}
 
+	unverified := sieve.Rules{Forwarding: &sieve.Forwarding{Enabled: true, Target: "unverified@example.test", KeepCopy: true}}
+	w = settingsRequest(t, r, token, http.MethodPut, "/api/v1/mailbox/rules", map[string]any{"confirmed": true, "expected_version": view.Version, "rules": unverified})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "FORWARDING_TARGET_UNVERIFIED") || activator.calls != 0 {
+		t.Fatalf("unverified forwarding %d %s", w.Code, w.Body.String())
+	}
+
+	// Existing single-target forwarding remains active while other rules are edited.
+	legacy := sieve.Rules{Forwarding: &sieve.Forwarding{Enabled: true, Target: "archive@example.test", KeepCopy: true}}
+	rulesStore.script, _ = sieve.Compile(legacy)
+	view.Version = sieve.Digest(rulesStore.script)
 	next := sieve.Rules{
 		Rules:      []sieve.Rule{{Header: "subject", Match: "contains", Value: "invoice", Action: "fileinto", Folder: "Finance"}},
 		Forwarding: &sieve.Forwarding{Enabled: true, Target: "archive@example.test", KeepCopy: true},

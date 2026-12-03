@@ -3308,6 +3308,7 @@ SET mfa_enabled = $1::boolean,
     mfa_recovery_codes = $3::jsonb,
     credential_version = credential_version + 1
 WHERE tenant_id = $4::bigint AND id = $5::bigint AND status = 'active'
+  AND credential_version = $6::bigint
 `,
 	"PlatformSetMailboxSieve": `-- name: PlatformSetMailboxSieve :execrows
 UPDATE mailboxes SET sieve_script=$1 WHERE tenant_id=$2 AND id=$3 AND status='active' AND sieve_mode='managed' AND coalesce(sieve_script,'')=$4::text

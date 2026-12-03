@@ -136,7 +136,8 @@ SET mfa_enabled = sqlc.arg(mfa_enabled)::boolean,
     mfa_secret = sqlc.narg(mfa_secret)::text,
     mfa_recovery_codes = sqlc.arg(mfa_recovery_codes)::jsonb,
     credential_version = credential_version + 1
-WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND id = sqlc.arg(mailbox_id)::bigint AND status = 'active';
+WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND id = sqlc.arg(mailbox_id)::bigint AND status = 'active'
+  AND credential_version = sqlc.arg(expected_credential_version)::bigint;
 
 -- name: PlatformGetMailboxAppPasswordByPrefix :one
 SELECT id, password_hash, scopes

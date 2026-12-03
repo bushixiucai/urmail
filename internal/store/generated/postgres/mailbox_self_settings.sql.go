@@ -581,14 +581,16 @@ SET mfa_enabled = $1::boolean,
     mfa_recovery_codes = $3::jsonb,
     credential_version = credential_version + 1
 WHERE tenant_id = $4::bigint AND id = $5::bigint AND status = 'active'
+  AND credential_version = $6::bigint
 `
 
 type PlatformSetMailboxMFAConfigParams struct {
-	MfaEnabled       bool        `json:"mfa_enabled"`
-	MfaSecret        pgtype.Text `json:"mfa_secret"`
-	MfaRecoveryCodes []byte      `json:"mfa_recovery_codes"`
-	TenantID         int64       `json:"tenant_id"`
-	MailboxID        int64       `json:"mailbox_id"`
+	MfaEnabled                bool        `json:"mfa_enabled"`
+	MfaSecret                 pgtype.Text `json:"mfa_secret"`
+	MfaRecoveryCodes          []byte      `json:"mfa_recovery_codes"`
+	TenantID                  int64       `json:"tenant_id"`
+	MailboxID                 int64       `json:"mailbox_id"`
+	ExpectedCredentialVersion int64       `json:"expected_credential_version"`
 }
 
 func (q *Queries) PlatformSetMailboxMFAConfig(ctx context.Context, arg PlatformSetMailboxMFAConfigParams) (int64, error) {
@@ -598,6 +600,7 @@ func (q *Queries) PlatformSetMailboxMFAConfig(ctx context.Context, arg PlatformS
 		arg.MfaRecoveryCodes,
 		arg.TenantID,
 		arg.MailboxID,
+		arg.ExpectedCredentialVersion,
 	)
 	if err != nil {
 		return 0, err

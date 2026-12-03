@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -94,5 +96,50 @@ func TestCreateAppPasswordValidation(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without pool, got %d", w.Code)
+	}
+}
+
+func TestMailboxMFAPostgresCredentialLifecycle(t *testing.T) {
+	f := newIDNDBHarness(t)
+	domain := f.scalar("INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'wave5.example.test','active',now(),'token') RETURNING id", f.tenant)
+	id := f.scalar("INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES($1,$2,'qa','qa@wave5.example.test','primary-hash','active') RETURNING id", f.tenant, domain)
+	ctx := t.Context()
+	h := &MailboxNativeHandler{Pool: f.platform}
+	state, err := h.mailboxMFAState(ctx, f.tenant, id)
+	if err != nil || state.MfaEnabled {
+		t.Fatalf("initial MFA state: %+v, %v", state, err)
+	}
+
+	update := storepg.PlatformSetMailboxMFAConfigParams{
+		TenantID: f.tenant, MailboxID: id, MfaEnabled: true,
+		MfaRecoveryCodes: []byte("[]"), ExpectedCredentialVersion: state.CredentialVersion,
+	}
+	if err := h.setMailboxMFA(ctx, update); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.setMailboxMFA(ctx, update); !errors.Is(err, errMailboxMFAChanged) {
+		t.Fatalf("stale MFA update: %v", err)
+	}
+
+	f.exec("INSERT INTO mailbox_app_passwords(tenant_id,mailbox_id,name,prefix,password_hash,scopes) VALUES($1,$2,'Mail','a123456789','mail-hash','mail'),($1,$2,'DAV','b123456789','dav-hash','dav')", f.tenant, id)
+	resolve := func(prefix, address string) string {
+		t.Helper()
+		return f.text("SELECT coalesce(urmail_dovecot_password_hash($1,$2,'primary-hash',true,$3,$4),'')", f.tenant, id, prefix, address)
+	}
+	for _, check := range []struct{ prefix, ip, want string }{
+		{"", "192.0.2.1", ""},
+		{"", "", ""},
+		{"", "127.0.0.1", "primary-hash"},
+		{"a123456789", "192.0.2.1", "mail-hash"},
+		{"b123456789", "192.0.2.1", ""},
+		{"b123456789", "127.0.0.1", "dav-hash"},
+	} {
+		if got := resolve(check.prefix, check.ip); got != check.want {
+			t.Errorf("resolve(%q, %q) = %q, want %q", check.prefix, check.ip, got, check.want)
+		}
+	}
+	f.exec("UPDATE mailbox_app_passwords SET revoked_at=now() WHERE tenant_id=$1 AND mailbox_id=$2 AND prefix='a123456789'", f.tenant, id)
+	if got := resolve("a123456789", "192.0.2.1"); got != "" {
+		t.Fatalf("revoked app password resolved: %q", got)
 	}
 }

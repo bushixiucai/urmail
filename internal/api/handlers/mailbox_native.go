@@ -296,16 +296,12 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 		}
 	}
 	if h.Pool != nil && mailboxID > 0 {
-		var mfaState storepg.PlatformGetMailboxMFAStateRow
-		var mfaErr error
-		_ = runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-			mfaState, mfaErr = storepg.New(tx).PlatformGetMailboxMFAState(c.Request.Context(), storepg.PlatformGetMailboxMFAStateParams{
-				TenantID:  tenantID,
-				MailboxID: mailboxID,
-			})
-			return mfaErr
-		})
-		if mfaErr == nil && mfaState.MfaEnabled {
+		mfaState, err := h.mailboxMFAState(c.Request.Context(), tenantID, mailboxID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		if mfaState.MfaEnabled {
 			totpCode := strings.TrimSpace(req.TOTPCode)
 			recoveryCode := strings.TrimSpace(req.RecoveryCode)
 			if totpCode == "" && recoveryCode == "" {
@@ -319,15 +315,13 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 				}
 			} else if recoveryCode != "" {
 				if remaining, matched := consumeMailboxRecoveryCode(mfaState.MfaRecoveryCodes, recoveryCode); matched {
-					if saveErr := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-						_, err := storepg.New(tx).PlatformSetMailboxMFAConfig(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
-							MfaEnabled:       true,
-							MfaSecret:        mfaState.MfaSecret,
-							MfaRecoveryCodes: remaining,
-							TenantID:         tenantID,
-							MailboxID:        mailboxID,
-						})
-						return err
+					if saveErr := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+						MfaEnabled:                true,
+						MfaSecret:                 mfaState.MfaSecret,
+						MfaRecoveryCodes:          remaining,
+						TenantID:                  tenantID,
+						MailboxID:                 mailboxID,
+						ExpectedCredentialVersion: mfaState.CredentialVersion,
 					}); saveErr == nil {
 						mfaOK = true
 					}

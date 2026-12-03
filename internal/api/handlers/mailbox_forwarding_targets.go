@@ -159,6 +159,10 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 	alreadyPresent := false
 	for _, item := range existing {
 		if item.TargetEmail == target {
+			if item.VerifiedAt.Valid {
+				c.JSON(http.StatusOK, gin.H{"target": toForwardingTargetView(item.ID, item.TargetEmail, item.VerifiedAt, item.VerifyExpiresAt, item.LastForwardedAt, item.LastError)})
+				return
+			}
 			alreadyPresent = true
 			break
 		}
@@ -171,7 +175,10 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 	// Auto-verify if target domain belongs to the same active tenant.
 	_, targetDomain, _ := strings.Cut(target, "@")
 	var sameTenantActive bool
-	_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE tenant_id = $1 AND lower(fqdn) = $2 AND status = 'active')`, session.TenantID, targetDomain).Scan(&sameTenantActive)
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE tenant_id = $1 AND lower(fqdn) = $2 AND status = 'active')`, session.TenantID, targetDomain).Scan(&sameTenantActive); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 
 	var verifiedAt pgtype.Timestamptz
 	var expiresAt pgtype.Timestamptz
@@ -206,14 +213,23 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 		return
 	}
 
-	if !sameTenantActive && plainCode != "" && h.Submitter != nil {
-		if pw, pwOK := h.vaultPassword(c); pwOK {
-			_, _ = h.Submitter.Send(c.Request.Context(), session.Address, pw, webmail.Outgoing{
-				From:    session.Address,
-				To:      []string{target},
-				Subject: fmt.Sprintf("Email forwarding verification code: %s", plainCode),
-				Text:    fmt.Sprintf("Your urMail forwarding verification code for %s is: %s\nThis code expires in 30 minutes.", session.Address, plainCode),
-			})
+	if plainCode != "" {
+		if h.Submitter == nil {
+			authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+			return
+		}
+		pw, ok := h.vaultPassword(c)
+		if !ok {
+			return
+		}
+		if _, err := h.Submitter.Send(c.Request.Context(), session.Address, pw, webmail.Outgoing{
+			From:    session.Address,
+			To:      []string{target},
+			Subject: "Confirm your urMail forwarding address",
+			Text:    fmt.Sprintf("Your urMail forwarding verification code for %s is: %s\nThis code expires in 30 minutes.", session.Address, plainCode),
+		}); err != nil {
+			authError(c, http.StatusBadGateway, "SMTP_UNAVAILABLE")
+			return
 		}
 	}
 	c.JSON(http.StatusCreated, gin.H{"target": toForwardingTargetView(row.ID, row.TargetEmail, row.VerifiedAt, row.VerifyExpiresAt, row.LastForwardedAt, row.LastError)})
@@ -250,6 +266,14 @@ func (h *MailboxNativeHandler) VerifyForwardingTarget(c *gin.Context) {
 		return
 	}
 
+	identityKey := fmt.Sprintf("forwarding-code|%d|%d", session.TenantID, session.MailboxID)
+	reservation, err := loginAttempts.BeginAttempt(identityKey, "forwarding-ip|"+c.ClientIP(), DefaultLoginBudgets)
+	if err != nil {
+		authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
+		return
+	}
+	defer reservation.Discard()
+
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	tx, err := h.Pool.PlatformTx(ctx)
 	if err != nil {
@@ -269,6 +293,7 @@ func (h *MailboxNativeHandler) VerifyForwardingTarget(c *gin.Context) {
 		return
 	}
 	if n == 0 {
+		reservation.RecordFailure()
 		authError(c, http.StatusBadRequest, "FORWARDING_CODE_INVALID")
 		return
 	}
@@ -276,6 +301,7 @@ func (h *MailboxNativeHandler) VerifyForwardingTarget(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	reservation.CompleteSuccess()
 	c.JSON(http.StatusOK, gin.H{"verified": true})
 }
 
@@ -326,28 +352,22 @@ func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
-func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules) (bool, error) {
-	if h.Pool == nil {
-		return true, nil
-	}
-	var needed []string
-	if rules.Forwarding != nil && rules.Forwarding.Enabled && rules.Forwarding.Target != "" {
-		needed = append(needed, strings.ToLower(strings.TrimSpace(rules.Forwarding.Target)))
-	}
-	for _, ft := range rules.ForwardingTargets {
-		if ft.Enabled && ft.Target != "" {
-			needed = append(needed, strings.ToLower(strings.TrimSpace(ft.Target)))
-		}
-	}
-	for _, r := range rules.Rules {
-		if !r.Disabled && r.ForwardTo != "" {
-			needed = append(needed, strings.ToLower(strings.TrimSpace(r.ForwardTo)))
+func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules, grandfathered *sieve.Forwarding) (bool, error) {
+	needed := forwardingDestinations(rules)
+	if grandfathered != nil && grandfathered.Enabled {
+		// Preserve an already active legacy single-target setting when editing
+		// another part of the rules. New destinations still require validation.
+		if rules.Forwarding != nil && *rules.Forwarding == *grandfathered {
+			needed = forwardingDestinations(sieve.Rules{Rules: rules.Rules, ForwardingTargets: rules.ForwardingTargets})
 		}
 	}
 	if len(needed) == 0 {
 		return true, nil
 	}
 
+	if h.Pool == nil {
+		return false, nil
+	}
 	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	tx, err := h.Pool.PlatformTx(pctx)
 	if err != nil {
@@ -362,11 +382,6 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
-	if len(rows) == 0 {
-		// Backward compat: if mailbox has no rows in mailbox_forwarding_targets yet,
-		// allow legacy single-target saves unless explicit targets are managed.
-		return true, nil
-	}
 	verified := make(map[string]bool, len(rows))
 	for _, r := range rows {
 		if r.VerifiedAt.Valid {
@@ -379,4 +394,22 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 		}
 	}
 	return true, nil
+}
+
+func forwardingDestinations(rules sieve.Rules) []string {
+	var needed []string
+	if f := rules.Forwarding; f != nil && f.Enabled && f.Target != "" {
+		needed = append(needed, strings.ToLower(strings.TrimSpace(f.Target)))
+	}
+	for _, f := range rules.ForwardingTargets {
+		if f.Enabled && f.Target != "" {
+			needed = append(needed, strings.ToLower(strings.TrimSpace(f.Target)))
+		}
+	}
+	for _, r := range rules.Rules {
+		if !r.Disabled && r.ForwardTo != "" {
+			needed = append(needed, strings.ToLower(strings.TrimSpace(r.ForwardTo)))
+		}
+	}
+	return needed
 }
