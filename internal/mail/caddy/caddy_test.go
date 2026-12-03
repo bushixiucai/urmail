@@ -196,3 +196,36 @@ func TestEncodeCompressionPresent(t *testing.T) {
 		t.Fatalf("encode blocks = %d, want one per site block:\n%s", got, out)
 	}
 }
+
+func TestACMEHTTP01Routing(t *testing.T) {
+	snapshot := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+			{FQDN: "mail.example.test", TLSCertFile: "/certs/mail.cert", TLSKeyFile: "/certs/mail.key", TransportOnly: true},
+		},
+	}
+	files, err := Generate(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	// Explicit http:// block for all managed domains serves ACME HTTP-01 and redirects everything else.
+	wantHTTPBlock := "http://box.example.test, http://mail.example.test {\n" +
+		"  handle /.well-known/acme-challenge/* {\n" +
+		"    root * /var/lib/urmail-acme\n" +
+		"    file_server\n" +
+		"  }\n" +
+		"  handle {\n" +
+		"    redir https://{host}{uri} 308\n" +
+		"  }\n" +
+		"}"
+	if !strings.Contains(out, wantHTTPBlock) {
+		t.Fatalf("missing expected http:// ACME block:\n%s", out)
+	}
+
+	// Defense-in-depth: each HTTPS site block also handles /.well-known/acme-challenge/* before other handlers.
+	if got := strings.Count(out, "  handle /.well-known/acme-challenge/* {\n    root * /var/lib/urmail-acme\n    file_server\n  }"); got != 3 {
+		t.Fatalf("expected 3 ACME challenge handlers (2 HTTPS + 1 HTTP), got %d:\n%s", got, out)
+	}
+}

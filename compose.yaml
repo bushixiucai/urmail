@@ -231,6 +231,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/data/maintenance
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent
+      - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
 
@@ -305,6 +306,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/config/caddy:ro
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
+      - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:
