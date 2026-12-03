@@ -231,7 +231,9 @@ describe("WebmailSettingsDrawer", () => {
     });
 
     const preview = screen.getByTestId("signature-rendered-preview");
-    expect(preview.innerHTML).toContain("Alex");
+    const previewDoc =
+      preview.getAttribute("srcDoc") ?? preview.getAttribute("srcdoc") ?? "";
+    expect(previewDoc).toContain("Alex");
 
     // Change display name and text
     const nameInput = screen.getByTestId("input-display-name");
@@ -270,7 +272,8 @@ describe("WebmailSettingsDrawer", () => {
     });
 
     const preview = screen.getByTestId("signature-rendered-preview");
-    const html = preview.innerHTML;
+    const html =
+      preview.getAttribute("srcDoc") ?? preview.getAttribute("srcdoc") ?? "";
 
     // Must strip active script tags
     expect(html).not.toContain("<script");
