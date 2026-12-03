@@ -110,8 +110,8 @@ type aliasSenderLoginsStore interface {
 	UpdateAliasSenderLogins(context.Context, store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error)
 }
 
-func validateTenantSenderLogins(raw []string, mailboxes []store.Mailboxes) ([]string, bool) {
-	if len(raw) > 50 {
+func validateTenantSenderLogins(kind string, raw []string, mailboxes []store.Mailboxes) ([]string, bool) {
+	if len(raw) > 50 || (kind == "catchall" && len(raw) > 0) {
 		return nil, false
 	}
 	allowed := make(map[string]struct{}, len(mailboxes))
@@ -272,7 +272,7 @@ func (h *AliasHandler) Create(c *gin.Context) {
 	var validatedLogins []string
 	if req.SenderLogins != nil {
 		var okLogins bool
-		validatedLogins, okLogins = validateTenantSenderLogins(*req.SenderLogins, existingMailboxes)
+		validatedLogins, okLogins = validateTenantSenderLogins(kind, *req.SenderLogins, existingMailboxes)
 		if !okLogins {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
 			return
@@ -458,7 +458,7 @@ func (h *AliasHandler) Update(c *gin.Context) {
 	var validatedLogins []string
 	if in.SenderLogins != nil {
 		var okLogins bool
-		validatedLogins, okLogins = validateTenantSenderLogins(*in.SenderLogins, mailboxes)
+		validatedLogins, okLogins = validateTenantSenderLogins(kind, *in.SenderLogins, mailboxes)
 		if !okLogins {
 			c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
 			return
