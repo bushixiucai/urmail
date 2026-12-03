@@ -12,14 +12,14 @@ func sampleSnapshot() postfix.Snapshot {
 	return postfix.Snapshot{
 		Domains: []postfix.Domain{{FQDN: "example.com", Status: "active"}},
 		Mailboxes: []postfix.Mailbox{
-			{Address: "user@example.com", Status: "active"},
+			{ID: 1, TenantID: 1, Address: "user@example.com", Status: "active"},
 		},
 	}
 }
 
 // fileMapReference matches every file-based map spec in a rendered main.cf.
 // Group 1 is the map type (hash/regexp/btree), group 2 the absolute path.
-var fileMapReference = regexp.MustCompile(`(?m)^(?:virtual_mailbox_maps|virtual_alias_maps|recipient_bcc_maps|transport_maps|smtpd_sender_login_maps|header_checks)\s*=\s*(\w+):(.+)$`)
+var fileMapReference = regexp.MustCompile(`(?m)^(?:\s*check_recipient_access|(?:virtual_mailbox_maps|virtual_alias_maps|recipient_bcc_maps|transport_maps|smtpd_sender_login_maps|header_checks)\s*=)\s*(\w+):(.+)$`)
 
 // TestConfigDirDrivesFileMapReferences pins the PM-S7 render-path contract:
 // a compose deployment (URMAIL_RENDERED_CONFIG_DIR=/srv/urmail/config) must
@@ -30,6 +30,7 @@ var fileMapReference = regexp.MustCompile(`(?m)^(?:virtual_mailbox_maps|virtual_
 func TestConfigDirDrivesFileMapReferences(t *testing.T) {
 	node := defaultNodeConfig()
 	node.ArchiveEnabled = true
+	node.ArchiveHMACKey = []byte("0123456789abcdef0123456789abcdef")
 
 	out, err := postfix.Generate(node, sampleSnapshot())
 	if err != nil {
@@ -84,6 +85,7 @@ func TestConfigDirDrivesFileMapReferences(t *testing.T) {
 func TestMainCFReferencesMatchRenderedMaps(t *testing.T) {
 	node := defaultNodeConfig()
 	node.ArchiveEnabled = true
+	node.ArchiveHMACKey = []byte("0123456789abcdef0123456789abcdef")
 	node.ConfigDir = "/srv/urmail/config/postfix"
 
 	out, err := postfix.Generate(node, sampleSnapshot())

@@ -37,12 +37,13 @@ func (d Decision) Reason() string {
 	}
 }
 
-// Decide is the pure MAIL-04 policy: for an authenticated session, there must
-// be exactly one From header and its domain must be granted to the login.
+// Decide is the tightened MAIL-04 policy: for an authenticated session, there
+// must be exactly one From header and its canonical address must be explicitly
+// granted to the login in sender_login.map.
 // authenticated=false short-circuits to AllowUnauthenticated because inbound
 // mail legitimately carries any From domain (envelope-side relay control and
 // SPF/DMARC are handled elsewhere).
-func Decide(authenticated bool, allowedDomains map[string]bool, fromHeaders []string) (Decision, string) {
+func Decide(authenticated bool, allowedAddresses map[string]bool, fromHeaders []string) (Decision, string) {
 	if !authenticated {
 		return AllowUnauthenticated, "unauthenticated_inbound"
 	}
@@ -53,9 +54,9 @@ func Decide(authenticated bool, allowedDomains map[string]bool, fromHeaders []st
 	default:
 		return RejectMultipleFrom, "multiple_from_headers"
 	}
-	domain := ExtractFromDomain(fromHeaders[0])
-	if domain == "" || !allowedDomains[domain] {
-		return RejectDomain, "from_domain_not_authorized"
+	address := ExtractFromAddress(fromHeaders[0])
+	if address == "" || !allowedAddresses[address] {
+		return RejectDomain, "from_address_not_authorized"
 	}
 	return Allow, "ok"
 }

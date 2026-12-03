@@ -26,7 +26,8 @@ func TestArchiveSpoolPipeRuntime(t *testing.T) {
 	if os.Getenv("URMAIL_ARCHIVE_PIPE_RUNTIME") != "1" {
 		t.Skip("requires owned Postfix archive pipe fixture")
 	}
-	recipient, err := domainMail.DecodeArchiveRecipient(os.Getenv("URMAIL_ARCHIVE_RECIPIENT"))
+	key := []byte("0123456789abcdef0123456789abcdef")
+	recipient, err := domainMail.DecodeArchiveRecipientSigned(os.Getenv("URMAIL_ARCHIVE_RECIPIENT"), key)
 	if err != nil || recipient.TenantID != 1 || recipient.MailboxID != 2 || recipient.Address != "bob@example.test" {
 		t.Fatalf("pipe recipient identity mismatch: %+v %v", recipient, err)
 	}
@@ -59,7 +60,11 @@ func TestArchivePostfixSizeRuntime(t *testing.T) {
 	}
 	command("/usr/sbin/useradd", "--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", "urmail-archive-fixture")
 	command("/usr/bin/chown", "urmail-archive-fixture:urmail-archive-fixture", runtimeRoot+"/archive-spool")
-	recipient := domainMail.EncodeArchiveRecipient(1, 2, "bob@example.test")
+	key := []byte("0123456789abcdef0123456789abcdef")
+	recipient, err := domainMail.EncodeArchiveRecipientSigned(1, 2, "bob@example.test", key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for path, value := range map[string]string{
 		runtimeRoot + "/archive-bcc":       "bob@example.test " + recipient + "\n",
 		runtimeRoot + "/archive-transport": "archive.invalid urmail-archive:\n",
