@@ -1,16 +1,21 @@
 package agentd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+var caddyAdminLoadURL = "http://127.0.0.1:2019/load"
 
 // DefaultCertRenewInterval matches the legacy daily urmail-cert-renew.timer cadence.
 const DefaultCertRenewInterval = 24 * time.Hour
@@ -124,22 +129,32 @@ func (m *ApplyManager) reloadComposeCertificates(domain string) error {
 	caddyfile := filepath.Join(renderDir, "caddy", "Caddyfile")
 	raw, err := os.ReadFile(caddyfile) // #nosec G304 -- canonical rendered Caddyfile path under RenderedConfigDir.
 	if err == nil {
-		comment := fmt.Sprintf("# cert-reload: %s %s", domain, now)
-		trimmed := strings.TrimRight(string(raw), "\r\n")
-		lines := strings.Split(trimmed, "\n")
-		if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "# cert-reload: ") {
-			lines[len(lines)-1] = comment
-		} else if trimmed == "" {
-			lines = []string{comment}
-		} else {
-			lines = append(lines, comment)
-		}
-		updated := []byte(strings.Join(lines, "\n") + "\n")
-		if _, err := writeFileAtomic(caddyfile, updated, 0o644, []string{renderDir}); err != nil {
-			return fmt.Errorf("update caddy cert reload comment: %w", err)
+		if err := reloadCaddyAdmin(raw); err != nil {
+			return err
 		}
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("read Caddyfile for cert reload: %w", err)
+	}
+	return nil
+}
+
+func reloadCaddyAdmin(caddyfile []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, caddyAdminLoadURL, bytes.NewReader(caddyfile)) // #nosec G107 -- fixed loopback Caddy admin endpoint.
+	if err != nil {
+		return fmt.Errorf("build caddy reload request: %w", err)
+	}
+	req.Header.Set("Content-Type", "text/caddyfile")
+	req.Header.Set("Cache-Control", "must-revalidate")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("reload caddy via admin api: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("reload caddy via admin api: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
 }
