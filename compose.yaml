@@ -328,6 +328,17 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/db:/srv/urmail/data/db
       - ./compose/litestream.yml:/etc/litestream.yml:ro
 
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --web.listen-address=127.0.0.1:${URMAIL_NODE_EXPORTER_PORT:-9100}
+      - --path.rootfs=/host
+    volumes:
+      - /:/host:ro,rslave
+
   prometheus:
     image: prom/prometheus:v2.53.0
     restart: unless-stopped
@@ -405,16 +416,16 @@ services:
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
     network_mode: host
-    command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
-      - --web.listen-address=127.0.0.1:${URMAIL_ALERTMANAGER_PORT:-9093}
-      - --cluster.listen-address=
+    entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
+    environment:
+      URMAIL_ALERTMANAGER_TELEGRAM_BOT_TOKEN: ${URMAIL_ALERTMANAGER_TELEGRAM_BOT_TOKEN:-}
+      URMAIL_ALERTMANAGER_TELEGRAM_CHAT_ID: ${URMAIL_ALERTMANAGER_TELEGRAM_CHAT_ID:-}
+      URMAIL_ALERTMANAGER_PORT: ${URMAIL_ALERTMANAGER_PORT:-9093}
     extra_hosts:
       - "prometheus:127.0.0.1"
       - "urmaild:127.0.0.1"
     volumes:
-      - ./compose/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./compose/alertmanager/entrypoint.sh:/etc/alertmanager/entrypoint.sh:ro
 
   grafana:
     image: grafana/grafana:11.3.0
