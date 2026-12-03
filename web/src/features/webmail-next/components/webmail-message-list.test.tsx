@@ -50,7 +50,7 @@ const mockMessages: MessageSummary[] = [
 ];
 
 describe("WebmailMessageList", () => {
-  it("explains the single-message fallback once and clears it for a fully grouped list", () => {
+  it("shows unverified messages individually without announcing a list error", () => {
     const props = {
       folderName: "Inbox",
       activeUid: null,
@@ -69,18 +69,17 @@ describe("WebmailMessageList", () => {
     const { rerender } = render(
       <WebmailMessageList {...props} messages={degraded} />,
     );
-    expect(
-      screen.getAllByText("webmail_next.thread_single_message_notice"),
-    ).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(
       screen.queryAllByTestId(/^thread-unverified-|^thread-toggle-/),
     ).toHaveLength(0);
     for (const message of degraded)
       expect(screen.getByTestId(`mail-row-${message.uid}`)).toBeTruthy();
-    rerender(<WebmailMessageList {...props} messages={mockMessages} />);
-    expect(
-      screen.queryByText("webmail_next.thread_single_message_notice"),
-    ).toBeNull();
+    const mixed = [mockMessages[0], mockMessages[1], degraded[2]];
+    rerender(<WebmailMessageList {...props} messages={mixed} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("mail-row-103")).toBeTruthy();
     expect(screen.getByTestId("thread-toggle-1")).toBeTruthy();
   });
 
