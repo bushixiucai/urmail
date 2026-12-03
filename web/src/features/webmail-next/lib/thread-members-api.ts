@@ -39,11 +39,13 @@ export interface ThreadMemberSummary extends MessageSummary {
 export interface ThreadMembersResponse {
   /** In-folder root uid, same value space as the list's thread_id. */
   thread_id: number;
+  conversation_id?: string;
+  newest?: string;
   /** Full member count (incl. Sent, incl. unloaded pages). */
   total: number;
   /** Unread count across origin-folder members only (Sent always read). */
   unread_count: number;
-  scope: "server" | "folder" | "bounded";
+  scope: "server" | "folder" | "bounded" | "indexed";
   /** date ascending (stack order) — the frontend must not re-sort. */
   messages: ThreadMemberSummary[];
   /** false → the summary bar is done (thread start reached). */
@@ -62,6 +64,9 @@ export interface FetchThreadMembersOptions {
   anchorUid?: number;
   /** "Load earlier" cursor from a previous response's `oldest`. */
   before?: string;
+  after?: string;
+  conversationId?: string;
+  uidValidity?: number;
   signal?: AbortSignal;
 }
 
@@ -70,11 +75,22 @@ export async function fetchThreadMembers(
   originUid: number,
   options: FetchThreadMembersOptions = {},
 ): Promise<ThreadMembersResponse> {
-  const { limit, anchorUid, before, signal } = options;
+  const {
+    limit,
+    anchorUid,
+    before,
+    after,
+    conversationId,
+    uidValidity,
+    signal,
+  } = options;
   const params = new URLSearchParams();
   if (limit != null) params.set("limit", String(limit));
   if (anchorUid != null) params.set("anchor_uid", String(anchorUid));
   if (before) params.set("before", before);
+  if (after) params.set("after", after);
+  if (conversationId) params.set("conversation_id", conversationId);
+  if (uidValidity) params.set("uid_validity", String(uidValidity));
   const qs = params.toString();
   const page = await mailboxRequest<ThreadMembersResponse>(
     `/api/v1/mailbox/folders/${encodeURIComponent(originFolderEnc)}/messages/${originUid}/thread${qs ? `?${qs}` : ""}`,
@@ -82,6 +98,15 @@ export async function fetchThreadMembers(
   );
   if (!Array.isArray(page?.messages) || page.messages.some((m) => !m?.uid)) {
     throw new Error("Invalid thread member response");
+  }
+  if (
+    conversationId &&
+    (!page.conversation_id ||
+      page.messages.some(
+        (member) => !member.folder_enc || !member.uid_validity,
+      ))
+  ) {
+    throw new Error("Missing indexed conversation provenance");
   }
   return page;
 }

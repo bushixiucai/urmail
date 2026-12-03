@@ -1,5 +1,10 @@
 // web/src/features/webmail-next/hooks/use-thread-members.ts
-import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
+import { ApiRequestError } from "@/lib/api/client";
 import { useEffect, useState } from "react";
 import {
   fetchThreadMembers,
@@ -13,6 +18,8 @@ export interface ThreadMembersState {
   members: ThreadMemberSummary[];
   /** Full member count (incl. Sent, incl. unloaded pages). */
   total: number;
+  bounded: boolean;
+  conversationId?: string;
   /** Unread count, origin-folder members only. */
   unreadCount: number;
   /** False when the thread start has been reached (summary bar done). */
@@ -41,24 +48,29 @@ interface UseThreadMembersArgs {
   originUid: number | null;
   /** Selected member to keep inside the initial window. */
   anchorUid?: number | null;
+  conversationId?: string;
+  uidValidity?: number;
   enabled?: boolean;
 }
 
-function flattenPages(data: InfiniteData<ThreadMembersResponse> | undefined): {
-  members: ThreadMemberSummary[];
-  initial: ThreadMembersResponse | undefined;
-  oldestPage: ThreadMembersResponse | undefined;
-} {
-  if (!data || data.pages.length === 0) {
-    return { members: [], initial: undefined, oldestPage: undefined };
-  }
-  // pages[0] is the initial (latest-window) page; fetchPreviousPage
-  // prepends strictly-older pages, so concatenation stays date-ascending.
-  const members = data.pages.flatMap((page) => page.messages);
+type WindowCursor =
+  { before?: string; after?: string; conversationId?: string } | undefined;
+
+function flattenPages(data: InfiniteData<ThreadMembersResponse> | undefined) {
+  const seen = new Set<string>();
+  const members = (data?.pages ?? [])
+    .flatMap((p) => p.messages)
+    .filter((m) => {
+      const key = JSON.stringify([m.folder_enc, m.uid_validity, m.uid]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   return {
     members,
-    initial: data.pages[data.pages.length - 1],
-    oldestPage: data.pages[0],
+    initial: data?.pages[data.pageParams.indexOf(undefined)] ?? data?.pages[0],
+    oldestPage: data?.pages[0],
+    newestPage: data?.pages.at(-1),
   };
 }
 
@@ -71,6 +83,8 @@ export function useThreadMembers({
   originFolderEnc,
   originUid,
   anchorUid,
+  conversationId,
+  uidValidity,
   enabled = true,
 }: UseThreadMembersArgs): ThreadMembersState {
   const canLoad = enabled && originFolderEnc != null && originUid != null;
@@ -83,50 +97,48 @@ export function useThreadMembers({
   }, [originFolderEnc, originUid]);
   const effectiveAnchor = anchorMode === "latest" ? undefined : anchorUid;
 
+  const client = useQueryClient();
+  const queryKey = [
+    "thread-members",
+    originFolderEnc,
+    originUid,
+    effectiveAnchor ?? null,
+    conversationId ?? null,
+    uidValidity ?? null,
+  ] as const;
   const query = useInfiniteQuery({
-    queryKey: [
-      "thread-members",
-      originFolderEnc,
-      originUid,
-      effectiveAnchor ?? null,
-    ] as (string | number | null)[],
+    queryKey,
     enabled: canLoad,
     staleTime: 10_000,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }): Promise<ThreadMembersResponse> => {
-      if (pageParam === undefined) {
-        return fetchThreadMembers(originFolderEnc!, originUid!, {
-          limit: THREAD_LOAD_STEP,
-          anchorUid: effectiveAnchor ?? undefined,
-          signal,
-        });
-      }
-      return fetchThreadMembers(originFolderEnc!, originUid!, {
+    initialPageParam: undefined as WindowCursor,
+    queryFn: ({ pageParam, signal }) =>
+      fetchThreadMembers(originFolderEnc!, originUid!, {
         limit: THREAD_LOAD_STEP,
-        before: pageParam,
+        conversationId,
+        uidValidity,
+        ...(pageParam ?? { anchorUid: effectiveAnchor ?? undefined }),
         signal,
-      });
-    },
-    // Forward pagination is unused — threads only grow older-side pages.
-    getNextPageParam: () => undefined,
-    getPreviousPageParam: (lastPage) =>
-      lastPage?.has_more_older && lastPage.oldest ? lastPage.oldest : undefined,
+      }),
+    getNextPageParam: (last): WindowCursor =>
+      conversationId && last.has_more_newer && last.newest
+        ? { after: last.newest, conversationId: last.conversation_id }
+        : undefined,
+    getPreviousPageParam: (first): WindowCursor =>
+      first.has_more_older && first.oldest
+        ? { before: first.oldest, conversationId: first.conversation_id }
+        : undefined,
   });
 
   const { data, isLoading, isError, error, fetchPreviousPage, refetch } = query;
-  // With the gate closed (anchor gone / no verified thread_id) the cached
-  // pages must NOT keep feeding the UI: stale members would render a dead
-  // stack and enable actions against an unverified context (Backend/QA).
-  const { members, initial, oldestPage } = canLoad
-    ? flattenPages(data)
-    : { members: [], initial: undefined, oldestPage: undefined };
-
+  const { members, initial, oldestPage, newestPage } = flattenPages(
+    canLoad ? data : undefined,
+  );
   const hasMoreOlder = oldestPage?.has_more_older ?? true;
   const total = initial?.total ?? members.length;
   const unreadCount = initial?.unread_count ?? 0;
   const loadedCount = members.length;
-  const newerCount = initial?.newer_count ?? 0;
-  const hasMoreNewer = initial?.has_more_newer ?? false;
+  const newerCount = newestPage?.newer_count ?? 0;
+  const hasMoreNewer = newestPage?.has_more_newer ?? false;
   const earlierCount = Math.max(total - loadedCount - newerCount, 0);
 
   const loadEarlier = () => {
@@ -138,6 +150,8 @@ export function useThreadMembers({
     members,
     total,
     unreadCount,
+    bounded: initial?.scope === "bounded",
+    conversationId: initial?.conversation_id,
     hasMoreOlder,
     hasMoreNewer,
     newerCount,
@@ -150,11 +164,23 @@ export function useThreadMembers({
     loadEarlier,
     loadNewer: () => {
       if (!canLoad) return;
-      setAnchorMode("latest");
+      if (conversationId) {
+        if (query.hasNextPage && !query.isFetching) void query.fetchNextPage();
+      } else setAnchorMode("latest");
     },
     refetch: () => {
       if (!canLoad) return; // no manual refetch against a disabled gate
-      void refetch();
+      if (
+        conversationId &&
+        error instanceof ApiRequestError &&
+        error.status === 409
+      ) {
+        void client.resetQueries({ queryKey, exact: true });
+        return;
+      }
+      if (query.isFetchPreviousPageError) void fetchPreviousPage();
+      else if (query.isFetchNextPageError) void query.fetchNextPage();
+      else void refetch();
     },
   };
 }

@@ -23,6 +23,19 @@ export function useMailboxShortcuts({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        (target.closest(
+          '[role="dialog"], [role="alertdialog"], [role="menu"]',
+        ) ||
+          ((event.key === "Enter" || event.key === " ") &&
+            target.closest('button, a[href], [role="button"]')))
+      ) {
+        goArmed.current = false;
+        return;
+      }
       const current = state.current;
       const decision = resolveMailboxShortcut({
         key: event.key,

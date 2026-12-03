@@ -56,6 +56,8 @@ export interface ThreadStackProps {
   focusNonce?: number;
   /** Name of the Sent folder (\Sent flag) for the §11-4 cross-box badge. */
   sentFolderName?: string;
+  folderLabel?: (folder: string) => string;
+  serverOrdered?: boolean;
   onMarkThreadRead: () => void;
   onArchiveThread: () => void;
   onDeleteThread: () => void;
@@ -94,6 +96,8 @@ export function WebmailThreadStack({
   focusKey,
   focusNonce,
   sentFolderName,
+  folderLabel,
+  serverOrdered,
   onMarkThreadRead,
   onArchiveThread,
   onDeleteThread,
@@ -106,11 +110,13 @@ export function WebmailThreadStack({
   // Spec: oldest → newest in the stack.
   const ordered = useMemo(
     () =>
-      [...members].sort(
-        (a, b) =>
-          new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
-      ),
-    [members],
+      serverOrdered
+        ? members
+        : [...members].sort(
+            (a, b) =>
+              new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime(),
+          ),
+    [members, serverOrdered],
   );
 
   const ambiguousUids = useMemo(() => {
@@ -418,12 +424,14 @@ export function WebmailThreadStack({
                   >
                     {name}
                   </span>
-                  {isSentMember && (
+                  {(isSentMember || (folderLabel && member.folder_enc)) && (
                     <span
                       data-testid={`thread-card-sent-${memberCardKey}`}
                       className="h-4 px-1 rounded text-[11px] font-medium text-[var(--vellum-ink-secondary)] bg-[var(--vellum-surface-muted)] shrink-0"
                     >
-                      {t("webmail_next.sent_badge")}
+                      {folderLabel && member.folder_enc
+                        ? folderLabel(member.folder_enc)
+                        : t("webmail_next.sent_badge")}
                     </span>
                   )}
                   {!isExpanded && (

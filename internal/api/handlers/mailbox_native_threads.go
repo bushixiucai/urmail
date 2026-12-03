@@ -33,7 +33,7 @@ func (h *MailboxNativeHandler) ThreadMembers(c *gin.Context) {
 		return
 	}
 
-	client, _, ok := h.dialIMAP(c)
+	client, session, ok := h.dialIMAP(c)
 	if !ok {
 		return
 	}
@@ -44,6 +44,10 @@ func (h *MailboxNativeHandler) ThreadMembers(c *gin.Context) {
 		AnchorUID: uint32(anchor64),
 		Before:    before,
 	})
+	if c.Query("conversation_id") != "" {
+		h.indexedMembers(c, client, session, folder, uint32(uid64), opts.Limit)
+		return
+	}
 	result, err := client.GetThreadMembers(c.Request.Context(), folder, uint32(uid64), opts)
 	if err != nil {
 		switch {
