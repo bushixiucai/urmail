@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailComposeDock } from "./webmail-compose-dock";
-import { sendMessage, saveDraft } from "@/features/webmail/mailbox-api";
+import {
+  sendMessage,
+  saveDraft,
+  setMailboxSession,
+} from "@/features/webmail/mailbox-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -28,9 +32,13 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
 });
 
 beforeEach(() => {
-  window.sessionStorage.setItem(
-    "urmail.mailbox-address",
-    "reader@example.test",
+  setMailboxSession(
+    {
+      token: "compose-session",
+      address: "reader@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    },
+    false,
   );
 });
 

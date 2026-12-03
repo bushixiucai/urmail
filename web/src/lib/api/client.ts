@@ -163,6 +163,7 @@ export function clearAuth({ keepMailbox = false } = {}): void {
 }
 
 export interface RequestOptions {
+  cache?: RequestCache;
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
@@ -317,6 +318,7 @@ export async function request<T>(
         headers,
         credentials: "same-origin",
         signal: composed.signal,
+        cache: options.cache,
         body: body === undefined ? undefined : JSON.stringify(body),
       },
       method,
