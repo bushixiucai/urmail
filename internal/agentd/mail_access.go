@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,10 +33,17 @@ type accessSnapshot func(context.Context) ([]MailAccess, time.Time, error)
 // The one-second recovery poll also observes administrative changes; scheduled
 // subscription boundaries are checked immediately rather than waiting for it.
 func WatchMailAccess(ctx context.Context, snapshot accessSnapshot, run CommandRunner, logger *slog.Logger) {
-	watchMailAccess(ctx, snapshot, run, logger, nil)
+	watchMailAccess(ctx, snapshot, run, logger, nil, "")
 }
 
-func watchMailAccess(ctx context.Context, snapshot accessSnapshot, run CommandRunner, logger *slog.Logger, acknowledge func(context.Context, MailAccess) error) {
+func doveadmKickArgs(dovecotConfig, address string) []string {
+	if dovecotConfig != "" {
+		return []string{"-c", dovecotConfig, "kick", "--", address}
+	}
+	return []string{"kick", "--", address}
+}
+
+func watchMailAccess(ctx context.Context, snapshot accessSnapshot, run CommandRunner, logger *slog.Logger, acknowledge func(context.Context, MailAccess) error, dovecotConfig string) {
 	previous := make(map[string]bool)
 	pendingCredentials := make(map[string]MailAccess)
 	pending := make(map[string]bool)
@@ -92,7 +100,7 @@ func watchMailAccess(ctx context.Context, snapshot accessSnapshot, run CommandRu
 		// non-glob address. No client-supplied username or command reaches this path.
 		for address := range pending {
 			kickCtx, stop := context.WithTimeout(ctx, time.Second)
-			kickErr := run(kickCtx, "/usr/bin/doveadm", "kick", "--", address)
+			kickErr := run(kickCtx, "/usr/bin/doveadm", doveadmKickArgs(dovecotConfig, address)...)
 			stop()
 			var exitErr *exec.ExitError
 			if kickErr == nil || (errors.As(kickErr, &exitErr) && exitErr.ExitCode() == 68) {
@@ -121,6 +129,13 @@ func safeKickAddress(address string) bool {
 		validation.IsValidHostname(parts[1])
 }
 
+func (m *ApplyManager) dovecotKickConfigPath() string {
+	if m.cfg != nil && strings.TrimSpace(m.cfg.RenderedConfigDir) != "" {
+		return filepath.Join(strings.TrimSpace(m.cfg.RenderedConfigDir), "dovecot", "dovecot.conf")
+	}
+	return ""
+}
+
 // StartMailAccessWatcher observes the same platform database used by the
 // generated SQL userdb; no secondary entitlement store is introduced.
 func (m *ApplyManager) StartMailAccessWatcher(ctx context.Context, logger *slog.Logger) func() {
@@ -130,6 +145,7 @@ func (m *ApplyManager) StartMailAccessWatcher(ctx context.Context, logger *slog.
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	q := db.Queries(m.pool)
+	dovecotConfig := m.dovecotKickConfigPath()
 	go func() {
 		defer close(done)
 		watchMailAccess(ctx, func(queryCtx context.Context) ([]MailAccess, time.Time, error) {
@@ -155,7 +171,7 @@ func (m *ApplyManager) StartMailAccessWatcher(ctx context.Context, logger *slog.
 			platCtx := isolation.WithScope(ackCtx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 			_, err := q.PlatformAckMailboxPasswordRevocation(platCtx, store.PlatformAckMailboxPasswordRevocationParams{TenantID: row.TenantID, MailboxID: row.MailboxID, Address: row.Address, ExpectedVersion: row.PasswordVersion})
 			return err
-		})
+		}, dovecotConfig)
 	}()
 	return func() { cancel(); <-done }
 }

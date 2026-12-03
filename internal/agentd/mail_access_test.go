@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/config"
 )
 
 func TestMailAccessBoundaryDisconnectsOnlyRegisteredExactUser(t *testing.T) {
@@ -90,8 +93,43 @@ func TestPasswordRevocationSurvivesWatcherRestartAndRetriesBeforeAcknowledgement
 		}
 		cancel()
 		return nil
-	})
+	}, "")
 	if kicks != 3 || acks != 2 {
 		t.Fatalf("kick failure or ack failure lost durable work kicks=%d acks=%d", kicks, acks)
+	}
+}
+
+func TestMailAccessComposeUsesRenderedDovecotConfigAndHostUsesDefault(t *testing.T) {
+	composeMgr := &ApplyManager{cfg: &config.Config{RenderedConfigDir: " /srv/urmail/config "}}
+	wantConf := filepath.Join("/srv/urmail/config", "dovecot", "dovecot.conf")
+	if got := composeMgr.dovecotKickConfigPath(); got != wantConf {
+		t.Fatalf("compose dovecotKickConfigPath() = %q, want %q", got, wantConf)
+	}
+	hostMgr := &ApplyManager{cfg: &config.Config{RenderedConfigDir: "  "}}
+	if got := hostMgr.dovecotKickConfigPath(); got != "" {
+		t.Fatalf("host dovecotKickConfigPath() = %q, want empty", got)
+	}
+	if got := (&ApplyManager{}).dovecotKickConfigPath(); got != "" {
+		t.Fatalf("nil-cfg dovecotKickConfigPath() = %q, want empty", got)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var calls [][]string
+	watchMailAccess(ctx, func(context.Context) ([]MailAccess, time.Time, error) {
+		return []MailAccess{{Address: "alice@example.test", Allowed: false}}, time.Time{}, nil
+	}, func(_ context.Context, command string, args ...string) error {
+		calls = append(calls, append([]string{command}, args...))
+		cancel()
+		return nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, composeMgr.dovecotKickConfigPath())
+
+	want := [][]string{{"/usr/bin/doveadm", "-c", wantConf, "kick", "--", "alice@example.test"}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("compose calls = %v, want %v", calls, want)
+	}
+
+	if got := doveadmKickArgs("", "alice@example.test"); !reflect.DeepEqual(got, []string{"kick", "--", "alice@example.test"}) {
+		t.Fatalf("host doveadmKickArgs = %v", got)
 	}
 }

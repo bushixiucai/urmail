@@ -8,6 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/store"
 )
 
 func TestReadMaildirQuotaBytesFromSharedVolume(t *testing.T) {
@@ -59,5 +62,70 @@ func TestUsageSyncSchedulerRunsPeriodically(t *testing.T) {
 	stop()
 	if runs.Load() < 2 {
 		t.Fatalf("expected Scheduler to run at least twice, got %d", runs.Load())
+	}
+}
+
+type fakeUsageQuerier struct {
+	store.Querier
+	rows       []store.PlatformUsageMailboxesRow
+	listScopes []isolation.ScopeContext
+	recScopes  []isolation.ScopeContext
+	recorded   []store.PlatformRecordMailboxUsageParams
+}
+
+func (f *fakeUsageQuerier) PlatformUsageMailboxes(ctx context.Context) ([]store.PlatformUsageMailboxesRow, error) {
+	sc, _ := isolation.ScopeFromContext(ctx)
+	f.listScopes = append(f.listScopes, sc)
+	return f.rows, nil
+}
+
+func (f *fakeUsageQuerier) PlatformRecordMailboxUsage(ctx context.Context, arg store.PlatformRecordMailboxUsageParams) error {
+	sc, _ := isolation.ScopeFromContext(ctx)
+	f.recScopes = append(f.recScopes, sc)
+	f.recorded = append(f.recorded, arg)
+	return nil
+}
+
+func (f *fakeUsageQuerier) PlatformRecordMailboxUsageError(ctx context.Context, _ store.PlatformRecordMailboxUsageErrorParams) error {
+	sc, _ := isolation.ScopeFromContext(ctx)
+	f.recScopes = append(f.recScopes, sc)
+	return nil
+}
+
+func TestSyncBindsPlatformScopeForPlatformUsageMailboxes(t *testing.T) {
+	fake := &fakeUsageQuerier{
+		rows: []store.PlatformUsageMailboxesRow{{ID: 42, TenantID: 7, Address: "alice@example.test"}},
+	}
+	scoped := isolation.WrapQuerier(nil, fake)
+
+	// Without ScopePlatform, the S3 scoped querier rejects PlatformUsageMailboxes.
+	if _, err := scoped.PlatformUsageMailboxes(context.Background()); err == nil {
+		t.Fatal("expected PlatformUsageMailboxes without ScopePlatform to fail S3 scope check")
+	}
+
+	n, err := syncWithQuerier(context.Background(), Options{
+		SkipHoldCheck: true,
+		MeasureMailbox: func(ctx context.Context, _, _ string) (int64, error) {
+			sc, ok := isolation.ScopeFromContext(ctx)
+			if !ok || sc.Scope != isolation.ScopePlatform {
+				t.Fatalf("MeasureMailbox scope = (%+v, %v), want ScopePlatform", sc, ok)
+			}
+			return 1024, nil
+		},
+	}, scoped)
+	if err != nil {
+		t.Fatalf("syncWithQuerier: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("synced count = %d, want 1", n)
+	}
+	if len(fake.listScopes) != 1 || fake.listScopes[0].Scope != isolation.ScopePlatform {
+		t.Fatalf("PlatformUsageMailboxes scopes = %+v, want [ScopePlatform]", fake.listScopes)
+	}
+	if len(fake.recScopes) != 1 || fake.recScopes[0].Scope != isolation.ScopePlatform {
+		t.Fatalf("PlatformRecordMailboxUsage scopes = %+v, want [ScopePlatform]", fake.recScopes)
+	}
+	if len(fake.recorded) != 1 || fake.recorded[0].BytesUsed != 1024 || fake.recorded[0].ID != 42 || fake.recorded[0].TenantID != 7 {
+		t.Fatalf("recorded usage = %+v, want 1024 bytes for tenant=7 id=42", fake.recorded)
 	}
 }
