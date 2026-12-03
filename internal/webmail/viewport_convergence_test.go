@@ -32,7 +32,7 @@ func TestAdaptHTMLKeepsNestedContainersUnforced(t *testing.T) {
 }
 
 // TestAdaptHTMLRestylesFixedMaxAndMinWidth covers the widthStyleRE extension
-// to the constraint declarations: oversized max-width caps become 100% in
+// to the constraint declarations: fixed max-width caps shrink only when needed in
 // every bucket, oversized min-width floors are dropped on narrow panes only,
 // and small constraints keep the design untouched.
 func TestAdaptHTMLRestylesFixedMaxAndMinWidth(t *testing.T) {
@@ -40,8 +40,8 @@ func TestAdaptHTMLRestylesFixedMaxAndMinWidth(t *testing.T) {
 		`<div style="max-width:200px;min-width:100px"><p>small</p></div>`
 
 	narrow := AdaptHTMLForViewport(in, Viewport{UAClass: "mobile", Width: 375})
-	if strings.Contains(narrow, "max-width:600px") {
-		t.Fatalf("oversized max-width cap kept: %s", narrow)
+	if !strings.Contains(narrow, "max-width:min(100%, 600px)") {
+		t.Fatalf("authored max-width cap lost: %s", narrow)
 	}
 	if strings.Contains(narrow, "min-width:550px") {
 		t.Fatalf("oversized min-width floor kept on narrow: %s", narrow)
@@ -54,8 +54,8 @@ func TestAdaptHTMLRestylesFixedMaxAndMinWidth(t *testing.T) {
 	}
 
 	wide := AdaptHTMLForViewport(in, Viewport{UAClass: "desktop", Width: 1280})
-	if strings.Contains(wide, "max-width:600px") {
-		t.Fatalf("oversized max-width cap kept on desktop: %s", wide)
+	if !strings.Contains(wide, "max-width:min(100%, 600px)") {
+		t.Fatalf("authored max-width cap lost on desktop: %s", wide)
 	}
 	if !strings.Contains(wide, "min-width:550px") {
 		t.Fatalf("desktop lost the design min-width floor: %s", wide)
