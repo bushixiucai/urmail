@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  useScheduledDraft,
+  useDirectDraftSend,
+} from "../hooks/use-scheduled-draft";
 import { useTranslation } from "react-i18next";
 import {
   Send,
@@ -15,9 +19,8 @@ import {
   listMailboxIdentities,
   listMailboxSnippets,
   getMailboxSettings,
-  sendMessage,
+  type MessageRef,
   saveDraft,
-  scheduleSend,
   cancelScheduledSend,
   type MailboxIdentity,
   type MailboxSettingsView,
@@ -33,6 +36,7 @@ export interface InlineReplyDraftTransfer {
   html: string;
   text: string;
   inReplyTo?: string;
+  draftSource?: MessageRef;
 }
 
 interface WebmailInlineReplyProps {
@@ -46,6 +50,7 @@ interface WebmailInlineReplyProps {
   undoDelaySeconds?: number;
   onSent: () => void;
   onDiscard: () => void;
+  onTrashSaved?: (ref: MessageRef) => Promise<boolean>;
   onPopOutDock: (draft: InlineReplyDraftTransfer) => void;
   onOpenAISettings?: () => void;
 }
@@ -61,6 +66,7 @@ export function WebmailInlineReply({
   undoDelaySeconds = 5,
   onSent,
   onDiscard,
+  onTrashSaved,
   onPopOutDock,
   onOpenAISettings,
 }: WebmailInlineReplyProps) {
@@ -83,6 +89,16 @@ export function WebmailInlineReply({
   const [pendingScheduleId, setPendingScheduleId] = useState<number | null>(
     null,
   );
+  const scheduling = useScheduledDraft();
+  const direct = useDirectDraftSend();
+  const savedDraft = useRef<MessageRef | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -141,60 +157,89 @@ export function WebmailInlineReply({
     setHtml((prev) => `${prev}<p>${snip.content}</p>`);
   };
 
+  const submissionLocked = Boolean(
+    sending ||
+    pendingScheduleId ||
+    scheduling.attempt.current ||
+    direct.attempt.current,
+  );
+  const outgoing = {
+    from: from || undefined,
+    to,
+    cc,
+    bcc,
+    subject,
+    text,
+    html: html || undefined,
+    in_reply_to: inReplyTo,
+  };
+  const persistDraft = async (): Promise<MessageRef> => {
+    const saved = await saveDraft({
+      ...outgoing,
+      uid: savedDraft.current?.uid,
+      uid_validity: savedDraft.current?.uid_validity,
+    });
+    if (!saved.saved || !saved.uid || !saved.uid_validity || !saved.name_enc)
+      throw new Error(t("webmail_next.send_failed"));
+    savedDraft.current = {
+      uid: saved.uid,
+      uid_validity: saved.uid_validity,
+      folder_enc: saved.name_enc,
+    };
+    return savedDraft.current;
+  };
+
   const handleSend = async () => {
-    if (to.length === 0 || sending) return;
+    if (to.length === 0 || sending || pendingScheduleId != null) return;
     setSending(true);
     setError(null);
-    const key = crypto.randomUUID();
     try {
-      if (undoDelaySeconds > 0 && hasMailboxSession()) {
-        const draftRes = await saveDraft({
-          to,
-          cc,
-          bcc,
-          subject,
-          text,
-          html: html || undefined,
-          in_reply_to: inReplyTo,
+      if (
+        !direct.attempt.current &&
+        (undoDelaySeconds > 0 || scheduling.attempt.current) &&
+        hasMailboxSession()
+      ) {
+        const scheduled = await scheduling.submit(async () => {
+          const saved = await persistDraft();
+          return {
+            draft_uid: saved.uid,
+            draft_uidvalidity: saved.uid_validity,
+            undo_seconds: undoDelaySeconds,
+          };
         });
-        if (draftRes.uid && draftRes.uid_validity) {
-          const sendAt = new Date(
-            Date.now() + undoDelaySeconds * 1000,
-          ).toISOString();
-          const sched = await scheduleSend(
-            {
-              from: from || undefined,
-              draft_uid: draftRes.uid,
-              draft_uidvalidity: draftRes.uid_validity,
-              send_at: sendAt,
-            },
-            key,
-          );
-          setPendingScheduleId(sched.id);
-          setCountdown(undoDelaySeconds);
-          setSending(false);
+        if (!mounted.current) return;
+        if (scheduled.status === "failed" || scheduled.status === "cancelled")
+          throw new Error(t("webmail_next.send_failed"));
+        if (
+          scheduled.status !== "pending" ||
+          Date.parse(scheduled.send_at) <= Date.now()
+        ) {
+          onSent();
           return;
         }
+        setPendingScheduleId(scheduled.id);
+        setCountdown(
+          Math.max(
+            1,
+            Math.ceil((Date.parse(scheduled.send_at) - Date.now()) / 1000),
+          ),
+        );
+        return;
       }
-      await sendMessage(
-        {
-          from: from || undefined,
-          to,
-          cc,
-          bcc,
-          subject,
-          text,
-          html: html || undefined,
-          in_reply_to: inReplyTo,
-        },
-        key,
-      );
-      onSent();
+      await direct.submit(async () => ({
+        ...outgoing,
+        draft_source: hasMailboxSession() ? await persistDraft() : undefined,
+      }));
+      if (mounted.current) onSent();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : t("webmail_next.send_failed", "Failed to send message"),
+        direct.attempt.current
+          ? t("error.MAILBOX_SEND_UNCERTAIN")
+          : scheduling.attempt.current
+            ? t("page.webmail.compose_schedule_uncertain")
+            : err instanceof Error
+              ? err.message
+              : t("webmail_next.send_failed", "Failed to send message"),
       );
     } finally {
       setSending(false);
@@ -204,10 +249,14 @@ export function WebmailInlineReply({
   const handleUndo = async () => {
     if (pendingScheduleId == null) return;
     try {
-      await cancelScheduledSend(pendingScheduleId);
+      setCountdown(0);
+      if (!(await cancelScheduledSend(pendingScheduleId)).cancelled)
+        throw new Error("Cancellation not confirmed");
     } catch {
-      // ignore if already dispatched
+      setError(t("page.webmail.scheduled_cancel_failed"));
+      return;
     }
+    setError(null);
     setPendingScheduleId(null);
     setCountdown(0);
   };
@@ -224,7 +273,10 @@ export function WebmailInlineReply({
       data-testid="webmail-inline-reply"
       className="mt-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] shadow-sm overflow-hidden"
     >
-      <div className="px-4 py-2 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 bg-[var(--vellum-surface-muted)]">
+      <div
+        inert={submissionLocked || undefined}
+        className="px-4 py-2 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 bg-[var(--vellum-surface-muted)]"
+      >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
             <div className="relative flex items-center">
@@ -261,6 +313,7 @@ export function WebmailInlineReply({
                 html,
                 text,
                 inReplyTo,
+                draftSource: savedDraft.current ?? undefined,
               })
             }
             className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
@@ -281,7 +334,10 @@ export function WebmailInlineReply({
         </div>
       </div>
 
-      <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5">
+      <div
+        inert={submissionLocked || undefined}
+        className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5"
+      >
         <div className="relative">
           <WebmailRecipientChips
             label="To"
@@ -328,7 +384,10 @@ export function WebmailInlineReply({
         )}
       </div>
 
-      <div className="min-h-[160px] flex flex-col">
+      <div
+        inert={submissionLocked || undefined}
+        className="min-h-[160px] flex flex-col"
+      >
         <WebmailEditorTiptap
           content={html || text}
           isPlainText={isPlainText}
@@ -367,7 +426,11 @@ export function WebmailInlineReply({
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{t("webmail_next.send", "Send")}</span>
+              <span>
+                {direct.attempt.current || scheduling.attempt.current
+                  ? t("webmail_next.send_retry")
+                  : t("webmail_next.send", "Send")}
+              </span>
             </button>
           )}
 
@@ -375,6 +438,7 @@ export function WebmailInlineReply({
             <div className="relative">
               <button
                 type="button"
+                disabled={submissionLocked}
                 onClick={() => setSnippetsOpen((o) => !o)}
                 className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
               >
@@ -407,7 +471,23 @@ export function WebmailInlineReply({
         <button
           type="button"
           data-testid="inline-reply-discard-button"
-          onClick={onDiscard}
+          disabled={submissionLocked}
+          onClick={async () => {
+            const saved = savedDraft.current;
+            if (saved) {
+              setSending(true);
+              try {
+                if (!onTrashSaved || !(await onTrashSaved(saved)))
+                  throw new Error();
+              } catch {
+                setError(t("page.webmail.draft_trash_failed"));
+                return;
+              } finally {
+                setSending(false);
+              }
+            }
+            if (mounted.current) onDiscard();
+          }}
           className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)]"
           title={t("webmail_next.discard_draft", "Discard")}
           aria-label={t("webmail_next.discard_draft", "Discard")}

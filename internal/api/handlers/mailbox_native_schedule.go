@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -31,6 +32,7 @@ type mailboxScheduleRequest struct {
 	DraftUID         uint32 `json:"draft_uid"`
 	DraftUIDValidity uint32 `json:"draft_uidvalidity"`
 	SendAt           string `json:"send_at"`
+	UndoSeconds      int    `json:"undo_seconds,omitempty"`
 }
 
 func validScheduleKey(key string) bool {
@@ -49,11 +51,15 @@ func validScheduleKey(key string) bool {
 }
 
 func scheduleRequestHash(req mailboxScheduleRequest, at time.Time) string {
+	schedule := at.UTC().Format(time.RFC3339Nano)
+	if req.UndoSeconds != 0 {
+		schedule = "undo:" + strconv.Itoa(req.UndoSeconds)
+	}
 	raw, _ := json.Marshal(struct {
 		UID      uint32
 		Validity uint32
 		At       string
-	}{req.DraftUID, req.DraftUIDValidity, at.UTC().Format(time.RFC3339Nano)})
+	}{req.DraftUID, req.DraftUIDValidity, schedule})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -82,12 +88,21 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	sendAt, err := time.Parse(time.RFC3339Nano, req.SendAt)
-	if err != nil || sendAt.IsZero() {
-		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
-		return
+	var sendAt time.Time
+	if req.UndoSeconds != 0 {
+		if req.SendAt != "" || (req.UndoSeconds != 5 && req.UndoSeconds != 10 && req.UndoSeconds != 30) {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+	} else {
+		var err error
+		sendAt, err = time.Parse(time.RFC3339Nano, req.SendAt)
+		if err != nil || sendAt.IsZero() {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		sendAt = sendAt.UTC()
 	}
-	sendAt = sendAt.UTC()
 	digest := scheduleRequestHash(req, sendAt)
 	q := db.Queries(h.Pool.Pool)
 	keyArg := store.PlatformGetMailboxScheduledSendByKeyParams{TenantID: session.TenantID, MailboxID: session.MailboxID, IdempotencyKey: key}
@@ -100,7 +115,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if !sendAt.After(time.Now().UTC().Add(5 * time.Second)) {
+	if req.UndoSeconds == 0 && !sendAt.After(time.Now().UTC().Add(5*time.Second)) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
@@ -132,10 +147,11 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if _, _, ok := h.authorizedIdentity(c, session, outgoing.From); !ok {
+	identity, ok := h.deliveryIdentity(c, session, outgoing.From)
+	if !ok {
 		return
 	}
-	sealed, err := mailboxsend.Seal(h.Secrets, password)
+	sealed, err := mailboxschedule.SealCredential(h.Secrets, password, identity)
 	if err != nil || sealed == "" {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return
@@ -172,6 +188,11 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 	if _, e := client.GetMessage(c.Request.Context(), folder, req.DraftUID); e != nil {
 		authError(c, 409, "DRAFT_CHANGED")
 		return
+	}
+	// Start the opt-in undo window after validating the draft, independent
+	// of the browser clock and the time spent downloading attachments.
+	if req.UndoSeconds != 0 {
+		sendAt = time.Now().UTC().Add(time.Duration(req.UndoSeconds) * time.Second)
 	}
 	row, err := lockedQ.PlatformCreateMailboxScheduledSend(platformCtx(c), store.PlatformCreateMailboxScheduledSendParams{
 		TenantID: session.TenantID, MailboxID: session.MailboxID, DraftFolder: folder, DraftUid: int64(req.DraftUID),

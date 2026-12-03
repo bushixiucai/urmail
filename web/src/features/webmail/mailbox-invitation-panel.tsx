@@ -102,7 +102,7 @@ function InvitationPanelBody(props: Props) {
       if (!result.applied) throw new Error("REQUEST_FAILED");
       setCompleted(sourceKey);
       setConfirmed(false);
-      await cache.invalidateQueries({ queryKey: ["mailbox-people-events"] });
+      await cache.invalidateQueries({ queryKey: ["people-events"] });
       props.onCalendarChanged?.();
     } catch (reason) {
       if (
@@ -141,8 +141,8 @@ function InvitationPanelBody(props: Props) {
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">{t("invitation.title")}</h3>
-        <Link className="underline underline-offset-4" to="/webmail/people">
-          {t("people.title")}
+        <Link className="underline underline-offset-4" to="/webmail/calendar">
+          {t("webmail_next.app_calendar")}
         </Link>
       </div>
       <p className="break-words">

@@ -145,7 +145,7 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 	if copyErr == nil {
 		taskCtx, cancel := context.WithTimeout(ctx, w.opts.TaskTimeout)
 		defer cancel()
-		password, err := w.opts.Secrets.DecryptString(copyRow.SmtpSecret)
+		credential, err := openCredential(w.opts.Secrets, copyRow.SmtpSecret)
 		if err != nil {
 			return true, deferSentCopy(taskCtx, w.opts.Store, copyRow, err)
 		}
@@ -153,7 +153,7 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 		if err != nil {
 			return true, deferSentCopy(taskCtx, w.opts.Store, copyRow, err)
 		}
-		client, err := w.opts.Dialer.Dial(taskCtx, address, password)
+		client, err := w.opts.Dialer.Dial(taskCtx, address, credential.Password)
 		if err != nil {
 			return true, deferSentCopy(taskCtx, w.opts.Store, copyRow, err)
 		}
@@ -180,7 +180,8 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		return w.finish(ctx, row, "preparing", "failed", "DRAFT_CHANGED")
 	}
 	uid := uint32(row.DraftUid)
-	password, err := w.opts.Secrets.DecryptString(row.SmtpSecret)
+	credential, err := openCredential(w.opts.Secrets, row.SmtpSecret)
+	password := credential.Password
 	if err != nil || strings.TrimSpace(password) == "" {
 		return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
 	}
@@ -225,6 +226,12 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		if allowed != 1 {
 			return w.finish(ctx, row, "preparing", "failed", "MAILBOX_FROM_NOT_AUTHORIZED")
 		}
+	}
+	if credential.Identity.Address != "" {
+		if !strings.EqualFold(from.Address, credential.Identity.Address) {
+			return w.finish(ctx, row, "preparing", "failed", "DRAFT_CHANGED")
+		}
+		credential.Identity.Apply(&outgoing)
 	}
 	// A stable identifier supports reconciliation; SMTP recipients need not deduplicate it.
 	// Message identity is random once, then retained with the frozen encrypted bytes.

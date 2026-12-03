@@ -84,6 +84,29 @@ func TestTransferRequiresUIDPlusEvidence(t *testing.T) {
 	}
 }
 
+func TestMoveWithRemainingSourceIsUncertain(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go func() {
+		defer func() { _ = server.Close() }()
+		r := bufio.NewReader(server)
+		line, _ := r.ReadString('\n')
+		_, _ = fmt.Fprintf(server, "* OK [UIDVALIDITY 8] valid\r\n%s OK selected\r\n", strings.Fields(line)[0])
+		line, _ = r.ReadString('\n')
+		_, _ = fmt.Fprintf(server, "* OK [COPYUID 75 2:3 11:12] moved\r\n%s OK moved\r\n", strings.Fields(line)[0])
+		line, _ = r.ReadString('\n')
+		if !strings.Contains(line, "UID SEARCH UID ") {
+			return
+		}
+		_, _ = fmt.Fprintf(server, "* SEARCH 3\r\n%s OK searched\r\n", strings.Fields(line)[0])
+	}()
+	c := &imapConn{conn: client, r: bufio.NewReader(client), timeout: time.Second}
+	result, err := c.TransferMessages(context.Background(), "Drafts", []uint32{2, 3}, "Trash", true)
+	if err != nil || result.Results[0].Status != "success" || result.Results[1].Status != "unknown" {
+		t.Fatalf("unexpected move outcome: %+v, %v", result, err)
+	}
+}
+
 func TestUIDPlusSetBounds(t *testing.T) {
 	for _, value := range []string{"0", "1:1000000000", "4294967296", "*", "4:1", "1:2:3"} {
 		if _, err := expandUIDPlusSet(value); err == nil {

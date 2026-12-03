@@ -10,6 +10,7 @@ import (
 // SortKeys accepted by ListOpts.SortBy and the cross-folder search endpoint.
 var SortKeys = map[string]bool{
 	"date":    true,
+	"arrival": true,
 	"subject": true,
 	"from":    true,
 	"size":    true,
@@ -32,6 +33,8 @@ func NormalizeSortKey(s string) (string, error) {
 func imapSortKey(key string, desc bool) string {
 	var crit string
 	switch key {
+	case "arrival":
+		crit = "ARRIVAL"
 	case "subject":
 		crit = "SUBJECT"
 	case "from":
@@ -74,6 +77,11 @@ func SortSummaries(msgs []MessageSummary, key string, desc bool) {
 			return strings.ToLower(a.Subject) < strings.ToLower(b.Subject)
 		case "from":
 			return strings.ToLower(firstFrom(a)) < strings.ToLower(firstFrom(b))
+		case "arrival":
+			if a.InternalDate == nil || b.InternalDate == nil {
+				return a.InternalDate == nil && b.InternalDate != nil
+			}
+			return a.InternalDate.Before(*b.InternalDate)
 		case "size":
 			return a.Size < b.Size
 		default:
@@ -81,23 +89,24 @@ func SortSummaries(msgs []MessageSummary, key string, desc bool) {
 		}
 	}
 	sort.SliceStable(msgs, func(i, j int) bool {
-		if less(msgs[i], msgs[j]) {
+		a, b := msgs[i], msgs[j]
+		if key == "date" && (a.Date == nil) != (b.Date == nil) {
+			return a.Date != nil
+		}
+		if desc {
+			a, b = b, a
+		}
+		if less(a, b) {
 			return true
 		}
-		if less(msgs[j], msgs[i]) {
+		if less(b, a) {
 			return false
 		}
-		return msgs[i].UID < msgs[j].UID
+		if a.UID != b.UID {
+			return a.UID < b.UID
+		}
+		return a.Folder < b.Folder
 	})
-	if desc {
-		reverseSummaries(msgs)
-	}
-}
-
-func reverseSummaries(msgs []MessageSummary) {
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
 }
 
 func firstFrom(m MessageSummary) string {
@@ -115,9 +124,8 @@ func firstFrom(m MessageSummary) string {
 // It returns the UIDs for one page starting immediately after cursor (cursor
 // 0 = sequence start). If cursor is absent from the sequence (expunged since
 // the previous page), the page restarts from the sequence head; callers
-// communicate that to the client via NextCursor, which resyncs on the next
-// request. See the ListOpts contract comment.
-func PageAfterCursor(ordered []uint32, cursor uint32, limit int) (page []uint32, next uint32) {
+// signal that restart explicitly so clients replace previously loaded pages. See the ListOpts contract comment.
+func PageAfterCursor(ordered []uint32, cursor uint32, limit int) (page []uint32, next uint32, reset bool) {
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
@@ -133,10 +141,10 @@ func PageAfterCursor(ordered []uint32, cursor uint32, limit int) (page []uint32,
 		if !found {
 			// Cursor expunged: resync from the sequence head (documented in
 			// the ListOpts contract).
-			start = 0
+			start, reset = 0, true
 		}
 		if start >= len(ordered) {
-			return nil, 0
+			return nil, 0, reset
 		}
 	}
 	end := start + limit
@@ -147,5 +155,5 @@ func PageAfterCursor(ordered []uint32, cursor uint32, limit int) (page []uint32,
 	if end < len(ordered) {
 		next = ordered[end-1]
 	}
-	return page, next
+	return page, next, reset
 }

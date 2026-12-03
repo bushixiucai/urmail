@@ -1,5 +1,6 @@
 import {
   render,
+  act,
   screen,
   fireEvent,
   cleanup,
@@ -46,6 +47,37 @@ const mockMessage: MessageDetail = {
 };
 
 describe("WebmailReadingPane", () => {
+  it("starts the read timer only after HTML renders and restarts it after visibility returns", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const marked = vi.fn();
+      render(
+        <WebmailReadingPane
+          message={{ ...mockMessage, flags: [] }}
+          folderEnc="INBOX"
+          readMarkDelay="5s"
+          onVisibleRead={marked}
+        />,
+      );
+      act(() => vi.advanceTimersByTime(6000));
+      expect(marked).not.toHaveBeenCalled();
+      fireEvent.load(screen.getByTestId("mail-html-frame"));
+      act(() => vi.advanceTimersByTime(4900));
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      act(() => vi.advanceTimersByTime(6000));
+      expect(marked).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      act(() => vi.advanceTimersByTime(5000));
+      expect(marked).toHaveBeenCalledTimes(1);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("displays remote image blocked banner and reloads on click", () => {
     const onLoadRemoteImages = vi.fn();
     render(

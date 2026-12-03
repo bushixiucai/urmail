@@ -45,6 +45,9 @@ describe("formatListDate", () => {
   it("falls back to an em dash for missing or invalid dates", () => {
     expect(formatListDate(undefined, "zh-CN", labels, NOW)).toBe("—");
     expect(formatListDate("", "zh-CN", labels, NOW)).toBe("—");
+    expect(formatListDate("0001-01-01T00:00:00Z", "zh-CN", labels, NOW)).toBe(
+      "—",
+    );
     expect(formatListDate("not-a-date", "zh-CN", labels, NOW)).toBe("—");
   });
 });

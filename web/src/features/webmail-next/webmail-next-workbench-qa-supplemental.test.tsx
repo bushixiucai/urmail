@@ -79,6 +79,7 @@ describe("automatic INBOX origin on refresh", () => {
     vi.unstubAllGlobals();
   });
   function setup() {
+    localStorage.setItem("urmail.webmail.read_mark_delay", "manual");
     vi.stubGlobal("innerWidth", 1440);
     vi.mocked(mailboxApi.listFolders).mockResolvedValue({
       folders: [
@@ -157,6 +158,7 @@ describe("automatic INBOX origin on refresh", () => {
     return client;
   }
   async function initialSelection() {
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
     await waitFor(() =>
       expect(fetchThreadMembers).toHaveBeenCalledWith(
         "INBOX",
@@ -216,33 +218,7 @@ describe("automatic INBOX origin on refresh", () => {
           "Sent same uid",
         );
       });
-      const menu = screen.queryByTestId(`ctx-${action}`);
-      console.log(
-        "QA sequence",
-        action,
-        "two folder rows -> INBOX context -> refresh Sent only -> menu",
-        !!menu,
-      );
-      if (menu) {
-        fireEvent.click(menu);
-        if (action === "move") {
-          expect(screen.getByTestId("ctx-move-submenu")).toBeTruthy();
-          fireEvent.click(screen.getByTestId("ctx-move-Projects"));
-        }
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        });
-      }
-      console.log(
-        "QA mutations",
-        action,
-        JSON.stringify({
-          move: vi.mocked(mailboxApi.moveMessages).mock.calls,
-          flag: vi.mocked(mailboxApi.flagMessages).mock.calls,
-          create: vi.mocked(mailboxApi.createMailboxFolder).mock.calls,
-          menuClosed: !screen.queryByTestId("ctx-archive"),
-        }),
-      );
+      expect(screen.queryByTestId(`ctx-${action}`)).toBeNull();
       expect(mailboxApi.moveMessages).not.toHaveBeenCalled();
       expect(mailboxApi.flagMessages).not.toHaveBeenCalled();
       expect(mailboxApi.createMailboxFolder).not.toHaveBeenCalled();

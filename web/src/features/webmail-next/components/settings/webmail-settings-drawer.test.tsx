@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   render,
@@ -29,6 +30,7 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
     saveMailboxSettings: vi.fn(),
     getMailboxRules: vi.fn(),
     saveMailboxRules: vi.fn(),
+    applyExistingMailboxRules: vi.fn(),
     listFolders: vi.fn(),
     fetchMailboxAIBudget: vi.fn(),
     fetchMailboxAIModels: vi.fn(),
@@ -123,13 +125,54 @@ describe("WebmailSettingsDrawer", () => {
     expect(screen.queryByTestId("webmail-settings-drawer")).toBeNull();
   });
 
+  it("refreshes mailbox caches and reports incomplete rule writes", async () => {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      vi.mocked(mailboxApi.applyExistingMailboxRules).mockResolvedValue({
+        scanned: 2,
+        matched: 2,
+        moved: 1,
+        flagged: 2,
+        unconfirmed: 1,
+        remaining: 3,
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <WebmailSettingsDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            initialTab="rules"
+          />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(await screen.findByTestId("btn-apply-rules-inbox"));
+      expect(
+        await screen.findByText("settings.rules.apply_partial"),
+      ).toBeTruthy();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(mailboxApi.applyExistingMailboxRules).toHaveBeenCalledWith("v1");
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["webmail", "messages"],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["webmail", "folders"],
+      });
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it("navigates through all settings tabs", async () => {
     render(
-      <WebmailSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        initialTab="account"
-      />,
+      <QueryClientProvider client={new QueryClient()}>
+        <WebmailSettingsDrawer
+          isOpen={true}
+          onClose={vi.fn()}
+          initialTab="account"
+        />
+      </QueryClientProvider>,
     );
 
     // Default account security section. Other tabs stay unmounted.
@@ -291,11 +334,13 @@ describe("WebmailSettingsDrawer", () => {
 
   it("toggles and deletes sieve rules", async () => {
     render(
-      <WebmailSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        initialTab="rules"
-      />,
+      <QueryClientProvider client={new QueryClient()}>
+        <WebmailSettingsDrawer
+          isOpen={true}
+          onClose={vi.fn()}
+          initialTab="rules"
+        />
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {

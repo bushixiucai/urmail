@@ -10,6 +10,7 @@ import {
   Folder,
 } from "lucide-react";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
+import { getFolderDisplayName } from "../../lib/folder-names";
 import { useDismissable } from "../../hooks/use-dismissable";
 
 export interface AdvancedSearchParams {
@@ -17,9 +18,11 @@ export interface AdvancedSearchParams {
   to?: string;
   subject?: string;
   body?: string;
+  undated?: boolean;
   hasAttachment?: boolean;
   filenameExt?: string;
   folder?: string;
+  allFolders?: boolean;
   dateRange?: "all" | "7d" | "30d" | "1y" | "custom";
   dateFrom?: string;
   dateTo?: string;
@@ -33,6 +36,7 @@ interface WebmailAdvancedSearchPopoverProps {
   folders: MailboxFolder[];
   onApplySearch: (params: AdvancedSearchParams) => void;
   initialParams?: AdvancedSearchParams;
+  defaultFolder?: string;
 }
 
 const EMPTY_PARAMS: AdvancedSearchParams = {};
@@ -44,6 +48,7 @@ export function WebmailAdvancedSearchPopover({
   folders,
   onApplySearch,
   initialParams = EMPTY_PARAMS,
+  defaultFolder = "",
 }: WebmailAdvancedSearchPopoverProps) {
   const { t } = useTranslation();
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -52,13 +57,16 @@ export function WebmailAdvancedSearchPopover({
   const [to, setTo] = useState(initialParams.to || "");
   const [subject, setSubject] = useState(initialParams.subject || "");
   const [body, setBody] = useState(initialParams.body || "");
+  const [undated, setUndated] = useState(Boolean(initialParams.undated));
   const [hasAttachment, setHasAttachment] = useState(
     initialParams.hasAttachment || false,
   );
   const [filenameExt, setFilenameExt] = useState(
     initialParams.filenameExt || "",
   );
-  const [folder, setFolder] = useState(initialParams.folder || "");
+  const initialFolder =
+    initialParams.folder ?? (initialParams.allFolders ? "" : defaultFolder);
+  const [folder, setFolder] = useState(initialFolder);
   const [dateRange, setDateRange] = useState<
     "all" | "7d" | "30d" | "1y" | "custom"
   >(initialParams.dateRange || "all");
@@ -73,18 +81,19 @@ export function WebmailAdvancedSearchPopover({
       initialParams !== prevInitialParamsRef.current
     ) {
       prevInitialParamsRef.current = initialParams;
+      setUndated(Boolean(initialParams.undated));
       setFrom(initialParams.from || "");
       setTo(initialParams.to || "");
       setSubject(initialParams.subject || "");
       setBody(initialParams.body || "");
       setHasAttachment(initialParams.hasAttachment || false);
       setFilenameExt(initialParams.filenameExt || "");
-      setFolder(initialParams.folder || "");
+      setFolder(initialFolder);
       setDateRange(initialParams.dateRange || "all");
       setDateFrom(initialParams.dateFrom || "");
       setDateTo(initialParams.dateTo || "");
     }
-  }, [initialParams]);
+  }, [initialParams, initialFolder]);
 
   // Click outside or Escape to close (B3-1)
   useDismissable(isOpen, popoverRef, onClose, triggerRef);
@@ -92,13 +101,14 @@ export function WebmailAdvancedSearchPopover({
   if (!isOpen) return null;
 
   const handleReset = () => {
+    setUndated(false);
     setFrom("");
     setTo("");
     setSubject("");
     setBody("");
     setHasAttachment(false);
     setFilenameExt("");
-    setFolder("");
+    setFolder(defaultFolder);
     setDateRange("all");
     setDateFrom("");
     setDateTo("");
@@ -112,8 +122,10 @@ export function WebmailAdvancedSearchPopover({
       subject: subject.trim() || undefined,
       body: body.trim() || undefined,
       hasAttachment: hasAttachment || undefined,
+      undated: undated || undefined,
       filenameExt: filenameExt.trim() || undefined,
       folder: folder || undefined,
+      allFolders: !folder || undefined,
       dateRange: dateRange !== "all" ? dateRange : undefined,
       dateFrom: dateRange === "custom" && dateFrom ? dateFrom : undefined,
       dateTo: dateRange === "custom" && dateTo ? dateTo : undefined,
@@ -135,7 +147,7 @@ export function WebmailAdvancedSearchPopover({
           triggerRef?.current?.focus();
         }
       }}
-      className="absolute right-0 top-full mt-2 w-[420px] bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl shadow-2xl z-40 p-5 space-y-4 select-none text-xs"
+      className="absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl shadow-2xl z-40 p-5 space-y-4 select-none text-xs"
     >
       <div className="flex items-center justify-between border-b border-[var(--vellum-border)] pb-2">
         <div className="flex items-center gap-2 font-bold text-[var(--vellum-ink)] text-xs">
@@ -229,9 +241,15 @@ export function WebmailAdvancedSearchPopover({
             <option value="">
               {t("search.all_folders", "All Mailboxes (Cross-Folder)")}
             </option>
+            {defaultFolder &&
+              !folders.some((f) => f.name_enc === defaultFolder) && (
+                <option value={defaultFolder}>
+                  {getFolderDisplayName(defaultFolder, folders, t)}
+                </option>
+              )}
             {folders.map((f) => (
               <option key={f.name_enc} value={f.name_enc}>
-                {f.name}
+                {getFolderDisplayName(f.name_enc, folders, t)}
               </option>
             ))}
           </select>
@@ -269,7 +287,7 @@ export function WebmailAdvancedSearchPopover({
           <div className="flex items-center gap-2">
             <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
               <Calendar className="w-3 h-3" />
-              <span>{t("search.date", "Date:")}</span>
+              <span>{t("search.date", "Arrival date:")}</span>
             </label>
             <select
               data-testid="search-select-daterange"
@@ -299,6 +317,8 @@ export function WebmailAdvancedSearchPopover({
                 data-testid="search-input-date-from"
                 type="date"
                 value={dateFrom}
+                aria-label={t("search.arrival_from")}
+                max={dateTo || undefined}
                 onChange={(e) => setDateFrom(e.target.value)}
                 className="h-7 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)]"
               />
@@ -306,6 +326,8 @@ export function WebmailAdvancedSearchPopover({
                 data-testid="search-input-date-to"
                 type="date"
                 value={dateTo}
+                aria-label={t("search.arrival_to")}
+                min={dateFrom || undefined}
                 onChange={(e) => setDateTo(e.target.value)}
                 className="h-7 px-2 text-xs rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)]"
               />
@@ -313,6 +335,15 @@ export function WebmailAdvancedSearchPopover({
           )}
         </div>
 
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="search-undated"
+            checked={undated}
+            onChange={(event) => setUndated(event.target.checked)}
+          />
+          {t("webmail_next.date_missing")}
+        </label>
         {/* Buttons */}
         <div className="pt-3 border-t border-[var(--vellum-border)] flex items-center justify-between">
           <button

@@ -1,5 +1,6 @@
 // web/src/features/webmail-next/hooks/use-message-threading.ts
 import { useMemo, useState, useCallback } from "react";
+import { usableMessageDate } from "@/features/webmail/message-date";
 import type { MessageSummary } from "@/features/webmail/mailbox-api";
 import type { WebmailItem } from "../types";
 
@@ -22,6 +23,7 @@ export function useMessageThreading(
    * provenance — it must stay standalone (no grouping by bare thread_id).
    * Single-box callers keep the legacy "assume browsing box" behavior. */
   unknownProvenanceIsStandalone = false,
+  followServerOrder = false,
 ) {
   // Q3 final-state ratification (interview 2026-11-26): children start
   // COLLAPSED by default (this in-memory Set fills only on an explicit
@@ -89,6 +91,7 @@ export function useMessageThreading(
         sender: senderName,
         senderEmail: senderObj?.email || "",
         date: m.date,
+        internalDate: m.internal_date,
         snippet: m.preview && m.preview !== m.subject ? m.preview : undefined,
         isUnread,
         isStarred,
@@ -107,7 +110,6 @@ export function useMessageThreading(
     };
 
     type TopEntry = {
-      sortTime: number;
       order: number;
       rows: WebmailItem[];
     };
@@ -122,9 +124,11 @@ export function useMessageThreading(
       // Sort msgs newest first
       const sorted = [...msgs].sort(
         (a, b) =>
-          new Date(b?.date || 0).getTime() - new Date(a?.date || 0).getTime(),
+          (usableMessageDate(b.date)?.getTime() ?? Number.NEGATIVE_INFINITY) -
+          (usableMessageDate(a.date)?.getTime() ?? Number.NEGATIVE_INFINITY),
       );
-      const root = sorted[0];
+      const root = followServerOrder ? msgs[0] : sorted[0];
+      const children = sorted.filter((member) => member !== root);
       const groupKey = groupKeyOf(root, knownFolderEnc);
       const isExpanded = expandedThreadIds.has(groupKey);
 
@@ -139,7 +143,7 @@ export function useMessageThreading(
       parentItem.threadCount = totalCount;
       parentItem.threadGroupKey = groupKey;
       parentItem.isThreadExpanded = isExpanded;
-      parentItem.childUids = sorted.slice(1).map((c) => c.uid);
+      parentItem.childUids = children.map((c) => c.uid);
 
       // Senders summary
       const uniqueSenders = Array.from(
@@ -155,8 +159,7 @@ export function useMessageThreading(
       if (isExpanded) {
         // Spec: children under the parent, oldest → newest (exclude the
         // representative which is the newest message).
-        const children = sorted.slice(1).reverse();
-        children.forEach((child, index) => {
+        children.reverse().forEach((child, index) => {
           const item = toWebmailItem(child, true);
           if (index === children.length - 1) item.isLastThreadChild = true;
           rows.push(item);
@@ -166,7 +169,6 @@ export function useMessageThreading(
         ...msgs.map((m) => indexOfMsg.get(m) ?? Number.MAX_SAFE_INTEGER),
       );
       entries.push({
-        sortTime: new Date(root?.date || 0).getTime() || 0,
         order: minOrder,
         rows,
       });
@@ -175,7 +177,6 @@ export function useMessageThreading(
     // Process standalones
     for (const msg of standalones) {
       entries.push({
-        sortTime: new Date(msg?.date || 0).getTime() || 0,
         order: indexOfMsg.get(msg) ?? Number.MAX_SAFE_INTEGER,
         rows: [toWebmailItem(msg)],
       });
@@ -192,6 +193,7 @@ export function useMessageThreading(
     messages,
     knownFolderEnc,
     unknownProvenanceIsStandalone,
+    followServerOrder,
     expandedThreadIds,
   ]);
 

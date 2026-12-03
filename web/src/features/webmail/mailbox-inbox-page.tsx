@@ -503,17 +503,25 @@ export function MailboxInboxPage() {
       crossResults == null
         ? null
         : [...crossResults].sort((a, b) => {
-            const compare =
-              sortBy === "subject"
-                ? a.subject.localeCompare(b.subject)
-                : sortBy === "from"
-                  ? (a.from[0]?.email ?? "").localeCompare(
-                      b.from[0]?.email ?? "",
-                    )
-                  : sortBy === "size"
-                    ? a.size - b.size
-                    : Date.parse(a.date) - Date.parse(b.date);
-            return (sortAsc ? 1 : -1) * (Number.isNaN(compare) ? 0 : compare);
+            let compare: number;
+            if (sortBy === "subject")
+              compare = a.subject.localeCompare(b.subject);
+            else if (sortBy === "from")
+              compare = (a.from[0]?.email ?? "").localeCompare(
+                b.from[0]?.email ?? "",
+              );
+            else if (sortBy === "size") compare = a.size - b.size;
+            else {
+              const left = usableMessageDate(
+                sortBy === "arrival" ? a.internal_date : a.date,
+              );
+              const right = usableMessageDate(
+                sortBy === "arrival" ? b.internal_date : b.date,
+              );
+              if (!left || !right) return Number(!left) - Number(!right);
+              compare = left.getTime() - right.getTime();
+            }
+            return sortAsc ? compare : -compare;
           }),
     [crossResults, sortBy, sortAsc],
   );
@@ -1624,9 +1632,9 @@ export function MailboxInboxPage() {
     forceRelogin();
   };
 
-  const dateFmt = (iso: string) => {
+  const dateFmt = (iso?: string) => {
     const date = usableMessageDate(iso);
-    if (!date) return "—";
+    if (!date) return t("webmail_next.date_missing");
     try {
       const preference = datePreferences.date_format;
       const locale =
@@ -1646,7 +1654,7 @@ export function MailboxInboxPage() {
           : {}),
       }).format(date);
     } catch {
-      return iso;
+      return iso ?? t("webmail_next.date_missing");
     }
   };
 

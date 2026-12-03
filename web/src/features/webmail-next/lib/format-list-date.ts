@@ -1,5 +1,7 @@
 // web/src/features/webmail-next/lib/format-list-date.ts
 
+import { usableMessageDate } from "@/features/webmail/message-date";
+
 export interface ListDateLabels {
   /** Localized "Yesterday" label (e.g. 昨天 / Yesterday). */
   yesterday: string;
@@ -22,10 +24,8 @@ export function formatListDate(
   labels: ListDateLabels,
   now: Date = new Date(),
 ): string {
-  if (!date) return "—";
-
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "—";
+  const parsed = usableMessageDate(date);
+  if (!parsed) return "—";
 
   const startOfDay = (d: Date) =>
     new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -80,9 +80,8 @@ export function formatFullDate(
   date: string | undefined,
   locale: string | undefined,
 ): string {
-  if (!date) return "—";
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "—";
+  const parsed = usableMessageDate(date);
+  if (!parsed) return "—";
   try {
     return new Intl.DateTimeFormat(locale, {
       year: "numeric",

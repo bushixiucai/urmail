@@ -22,12 +22,17 @@ export function WebmailContactsWorkspace({
   const [corpEnabled, setCorpEnabled] = useState(false);
   const [corpContacts, setCorpContacts] = useState<CorporateContact[]>([]);
   const [corpQuery, setCorpQuery] = useState("");
+  const [corpError, setCorpError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [loadingCorp, setLoadingCorp] = useState(false);
 
   useEffect(() => {
+    if (tab !== "personal") return;
+    const controller = new AbortController();
     let active = true;
     setLoadingCorp(true);
-    Promise.resolve(listCorporateContacts?.())
+    setCorpError(false);
+    Promise.resolve(listCorporateContacts?.(controller.signal))
       .then(
         (res) => {
           if (!active || !res) return;
@@ -35,7 +40,7 @@ export function WebmailContactsWorkspace({
           setCorpContacts(res.contacts || []);
         },
         () => {
-          if (active) setCorpEnabled(false);
+          if (active) setCorpError(true);
         },
       )
       .finally(() => {
@@ -43,27 +48,33 @@ export function WebmailContactsWorkspace({
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [tab, retryCount]);
 
   useEffect(() => {
     if (tab !== "corporate") return;
     const trimmed = corpQuery.trim();
-    const timer = setTimeout(() => {
-      const req = trimmed
-        ? searchCorporateContacts(trimmed)
-        : listCorporateContacts();
-      Promise.resolve(req).then(
-        (res) => {
-          setCorpContacts(res?.contacts || []);
-        },
-        () => {
-          setCorpContacts([]);
-        },
-      );
+    const controller = new AbortController();
+    setLoadingCorp(true);
+    setCorpError(false);
+    const timer = setTimeout(async () => {
+      try {
+        const res = trimmed
+          ? await searchCorporateContacts(trimmed, controller.signal)
+          : await listCorporateContacts(controller.signal);
+        if (!controller.signal.aborted) setCorpContacts(res.contacts);
+      } catch {
+        if (!controller.signal.aborted) setCorpError(true);
+      } finally {
+        if (!controller.signal.aborted) setLoadingCorp(false);
+      }
     }, 180);
-    return () => clearTimeout(timer);
-  }, [corpQuery, tab]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [corpQuery, tab, retryCount]);
 
   return (
     <section
@@ -119,6 +130,14 @@ export function WebmailContactsWorkspace({
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-5xl mx-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl p-4 sm:p-6 shadow-xs">
+          {corpError && (
+            <div role="alert" className="mb-2 text-xs">
+              {t("error.DIRECTORY_UNAVAILABLE")}{" "}
+              <button type="button" onClick={() => setRetryCount((n) => n + 1)}>
+                {t("action.retry")}
+              </button>
+            </div>
+          )}
           {tab === "personal" ? (
             <PeopleContactsPanel />
           ) : (
@@ -141,7 +160,7 @@ export function WebmailContactsWorkspace({
                 <div className="text-xs text-[var(--vellum-ink-secondary)]">
                   {t("common.loading", "Loading...")}
                 </div>
-              ) : corpContacts.length === 0 ? (
+              ) : corpError ? null : corpContacts.length === 0 ? (
                 <div className="text-xs text-[var(--vellum-ink-secondary)]">
                   {t(
                     "webmail_next.contacts_dir_empty",

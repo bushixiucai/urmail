@@ -380,6 +380,69 @@ it("does not broadcast expiry for non-auth errors or unauthenticated requests", 
   }
 });
 
+it("preserves the session when MFA verification rejects a code", async () => {
+  const session = {
+    token: "active",
+    address: "user@example.test",
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  setMailboxSession(session);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "MFA_INVALID_CODE",
+            message: "error.MFA_INVALID_CODE",
+          },
+        }),
+        { status: 401 },
+      ),
+    ),
+  );
+  await expect(
+    mailboxRequest("/api/v1/mailbox/mfa/verify-enroll", { method: "POST" }),
+  ).rejects.toMatchObject({ code: "MFA_INVALID_CODE" });
+  expect(getMailboxToken()).toBe("active");
+  expect(isMailboxSessionExpired()).toBe(false);
+});
+
+it("ignores an old request rejecting a token after another login", async () => {
+  const session = {
+    token: "before",
+    address: "user@example.test",
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  setMailboxSession(session);
+  let finish!: (value: Response) => void;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  const pending = listFolders();
+  setMailboxSession({ ...session, token: "after" });
+  finish(
+    new Response(
+      JSON.stringify({
+        error: {
+          code: "MAILBOX_AUTHORIZATION_DENIED",
+          message: "error.MAILBOX_AUTHORIZATION_DENIED",
+        },
+      }),
+      { status: 401 },
+    ),
+  );
+  await expect(pending).rejects.toMatchObject({ status: 401 });
+  expect(getMailboxToken()).toBe("after");
+  expect(isMailboxSessionExpired()).toBe(false);
+});
+
 it("re-arms the expiry funnel on a fresh login", async () => {
   const sink = vi.fn();
   setMailboxSessionExpiryHandler(sink);

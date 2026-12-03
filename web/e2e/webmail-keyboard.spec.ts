@@ -70,6 +70,7 @@ async function setupKeyboardFixture(page: Page) {
             name_enc: "INBOX",
             delimiter: "/",
             flags: ["\\Inbox"],
+            unseen: 4,
           },
         ],
       };
@@ -80,6 +81,13 @@ async function setupKeyboardFixture(page: Page) {
       };
       moves.push(body);
       payload = { moved: body.uids?.length ?? 0, to: body.to };
+    } else if (path.endsWith("/messages/trash")) {
+      const body = route.request().postDataJSON();
+      moves.push({ ...body, to: "Trash" });
+      payload = {
+        name_enc: "Trash",
+        results: body.uids.map((uid: number) => ({ uid, status: "success" })),
+      };
     } else if (path.endsWith("/messages/delete")) {
       await route.fulfill({
         status: 500,
@@ -149,6 +157,11 @@ test("keyboard moves the cursor, archives, and trashes without deleting", async 
   await expect(page.getByTestId("inbox-unread-badge")).toHaveText("4");
 
   await page.keyboard.press("j");
+  await expect(page.getByTestId("mail-row-11")).toHaveAttribute(
+    "data-cursor",
+    "true",
+  );
+  await page.keyboard.press("j");
   await expect(page.getByTestId("mail-row-12")).toHaveAttribute(
     "data-cursor",
     "true",
@@ -173,8 +186,8 @@ test("keyboard moves the cursor, archives, and trashes without deleting", async 
     page.getByTestId("webmail-move-notice").locator("button"),
   ).toHaveCount(0);
 
+  await page.keyboard.press("k");
   await page.keyboard.press("#");
-  await expect.poll(() => fixture.created).toContain("Trash");
   await expect
     .poll(() => fixture.moves.some((move) => move.to === "Trash"))
     .toBe(true);

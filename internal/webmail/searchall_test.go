@@ -24,7 +24,8 @@ func (f *fakeFanoutClient) ListMessages(_ context.Context, folder string, opts L
 	if err, ok := f.errFor[folder]; ok {
 		return ListResult{}, err
 	}
-	return ListResult{UIDValidity: f.validities[folder], Messages: f.messages[folder], Total: len(f.messages[folder])}, nil
+	rows := f.messages[folder]
+	return ListResult{UIDValidity: f.validities[folder], Messages: rows[:min(len(rows), opts.Limit)], Total: len(rows)}, nil
 }
 
 func TestSearchAllFanoutMerge(t *testing.T) {
@@ -134,5 +135,26 @@ func TestSearchAllWithOptionsIncludesSubfoldersAndSkipsTrashSpam(t *testing.T) {
 	}
 	if len(rows) != 2 {
 		t.Fatalf("expected 2 results (INBOX + INBOX/Projects, excluding Trash/Spam), got %d: %+v", len(rows), rows)
+	}
+}
+
+func TestSearchAllReportsTruncatedScopes(t *testing.T) {
+	client := &fakeFanoutClient{messages: map[string][]MessageSummary{"INBOX": {{UID: 1}, {UID: 2}}}}
+	_, cut, err := SearchAllSorted(t.Context(), client, "x", []string{"INBOX"}, 1, false, "date", true)
+	if err != nil || !cut {
+		t.Fatalf("missing per-folder truncation: %v %v", cut, err)
+	}
+	_, cut, err = SearchAllSorted(t.Context(), client, "x", []string{"INBOX"}, 2, false, "date", true)
+	if err != nil || cut {
+		t.Fatalf("incorrect truncation on exact boundary: %v %v", cut, err)
+	}
+	_, cut, err = SearchAllSorted(t.Context(), client, "x", make([]string, MaxSearchFolders+1), 2, false, "date", true)
+	if err != nil || !cut {
+		t.Fatalf("missing folder truncation: %v %v", cut, err)
+	}
+	client.errFor = map[string]error{"INBOX": errors.New("unavailable")}
+	_, cut, err = SearchAllSorted(t.Context(), client, "x", []string{"INBOX"}, 2, false, "date", true)
+	if err != nil || !cut {
+		t.Fatalf("missing incomplete folder: %v %v", cut, err)
 	}
 }

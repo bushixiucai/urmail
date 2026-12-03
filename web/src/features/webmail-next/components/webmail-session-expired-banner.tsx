@@ -6,6 +6,7 @@ import {
   getLastSessionReturnTo,
   isMailboxSessionExpired,
   MAILBOX_SESSION_EXPIRED_EVENT,
+  MAILBOX_SESSION_RESTORED_EVENT,
   type MailboxSessionExpiryInfo,
 } from "@/features/webmail/mailbox-api";
 
@@ -24,8 +25,11 @@ export function WebmailSessionExpiredBanner() {
   useEffect(() => {
     const onExpired = (): void => setExpired(isMailboxSessionExpired());
     window.addEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
-    return () =>
+    window.addEventListener(MAILBOX_SESSION_RESTORED_EVENT, onExpired);
+    return () => {
       window.removeEventListener(MAILBOX_SESSION_EXPIRED_EVENT, onExpired);
+      window.removeEventListener(MAILBOX_SESSION_RESTORED_EVENT, onExpired);
+    };
   }, []);
 
   if (!expired) return null;

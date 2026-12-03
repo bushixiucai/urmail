@@ -3,6 +3,7 @@ package webmail
 import (
 	"fmt"
 	"mime"
+	"net/mail"
 	"regexp"
 	"strconv"
 	"strings"
@@ -184,26 +185,16 @@ func envelopeDate(t time.Time) *time.Time {
 }
 
 func parseIMAPDate(s string) time.Time {
-	// A trailing timezone comment ("… +0800 (CST)") is informational and
-	// breaks every strict layout below; drop it (THREAD-UX-REVIEW F3:
-	// single-digit-day sender dates rendered as em dash).
-	if idx := strings.LastIndex(s, " ("); idx >= 0 && strings.HasSuffix(s, ")") {
-		s = s[:idx]
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}
 	}
-	layouts := []string{
-		"02-Jan-2006 15:04:05 -0700",
-		"2-Jan-2006 15:04:05 -0700",
-		time.RFC1123Z,
-		// Single-digit day with a weekday: RFC1123Z only accepts the
-		// zero-padded form, yet it is the common real-world Date header.
-		"Mon, 2 Jan 2006 15:04:05 -0700",
-		time.RFC1123,
-		"2 Jan 2006 15:04:05 -0700",
+	if date, err := mail.ParseDate(s); err == nil {
+		return date.UTC()
 	}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC()
-		}
+	// INTERNALDATE uses IMAP date-time instead of the mail Date header syntax.
+	if date, err := time.Parse("2-Jan-2006 15:04:05 -0700", s); err == nil {
+		return date.UTC()
 	}
 	return time.Time{}
 }
@@ -335,6 +326,9 @@ func parseFlags(v string) []string {
 }
 
 func formatUIDSet(uids []uint32) string {
+	if len(uids) > MaxPageSize {
+		return compactUIDSet(uids)
+	}
 	if len(uids) == 0 {
 		return ""
 	}
@@ -389,6 +383,22 @@ func summaryFromAttrs(attrs map[string]string) (MessageSummary, error) {
 		return MessageSummary{}, fmt.Errorf("missing uid")
 	}
 	subject, from, to, cc, _, date := parseEnvelopeParties(attrs["ENVELOPE"])
+	references := fetchReferences(attrs)
+	// Parse the same header both in list rows and in the date index. Dovecot
+	// may unfold or normalize ENVELOPE independently of the original header.
+	for key, value := range attrs {
+		if !strings.HasPrefix(key, "BODY[HEADER.FIELDS (") || !strings.Contains(key, "DATE") {
+			continue
+		}
+		date = time.Time{}
+		if header, err := mail.ReadMessage(strings.NewReader(nstring(value))); err == nil {
+			date = parseIMAPDate(header.Header.Get("Date"))
+			if strings.Contains(key, "REFERENCES") {
+				references = parseMessageIDs(header.Header.Get("References"))
+			}
+		}
+		break
+	}
 	inReplyTo, messageID := parseEnvelopeIDs(attrs["ENVELOPE"])
 	return MessageSummary{
 		UID:            uid,
@@ -397,11 +407,12 @@ func summaryFromAttrs(attrs map[string]string) (MessageSummary, error) {
 		To:             to,
 		Cc:             cc,
 		Date:           envelopeDate(date),
+		InternalDate:   envelopeDate(parseIMAPDate(nstring(attrs["INTERNALDATE"]))),
 		Flags:          parseFlags(attrs["FLAGS"]),
 		Size:           parseSize(attrs["RFC822.SIZE"]),
 		InReplyTo:      inReplyTo,
 		MessageID:      messageID,
-		References:     fetchReferences(attrs),
+		References:     references,
 		HasAttachments: bodyStructureHasAttachment(attrs["BODYSTRUCTURE"], 0),
 	}, nil
 }

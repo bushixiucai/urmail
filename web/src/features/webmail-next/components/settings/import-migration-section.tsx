@@ -35,12 +35,15 @@ export function ImportMigrationSection() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const [historyFailed, setHistoryFailed] = useState(false);
+
   const loadHistory = async () => {
     try {
       const res = await peopleImportHistory();
       setHistory(res.imports || []);
+      setHistoryFailed(false);
     } catch {
-      // ignore if unsupported in mocked environments
+      setHistoryFailed(true);
     }
   };
 
@@ -48,15 +51,33 @@ export function ImportMigrationSection() {
     void loadHistory();
   }, []);
 
+  const exportFile = async (url: string, filename: string) => {
+    setError(null);
+    try {
+      await downloadPeopleFile(url, filename);
+    } catch {
+      setError(t("settings.import.err_export"));
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setContent(text);
     setPreview(null);
-    if (file.name.endsWith(".ics")) setFormat("ics");
-    else if (file.name.endsWith(".csv")) setFormat("csv");
-    else if (file.name.endsWith(".vcf")) setFormat("vcf");
+    setBusy(true);
+    try {
+      const text = await file.text();
+      setContent(text);
+      setPreview(null);
+      if (file.name.toLowerCase().endsWith(".ics")) setFormat("ics");
+      else if (file.name.toLowerCase().endsWith(".csv")) setFormat("csv");
+      else if (file.name.toLowerCase().endsWith(".vcf")) setFormat("vcf");
+    } catch {
+      setContent("");
+      setError(t("settings.import.err_preview"));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handlePreview = async () => {
@@ -78,15 +99,15 @@ export function ImportMigrationSection() {
   };
 
   const handleCommit = async () => {
-    if (!content.trim()) return;
+    if (!preview?.digest || preview.committed || !preview.valid) return;
     try {
       setBusy(true);
       setError(null);
       const kind: "contacts" | "calendar" =
         format === "ics" ? "calendar" : "contacts";
-      const key = `import-${format}-${preview?.digest || Date.now()}`;
+      const key = `import-${format}-${preview.digest}`;
       const res = await commitPeopleImport(
-        { kind, format, content, mode, digest: preview?.digest },
+        { kind, format, content, mode, digest: preview.digest },
         key,
       );
       setPreview(res);
@@ -144,7 +165,7 @@ export function ImportMigrationSection() {
           <button
             type="button"
             onClick={() =>
-              void downloadPeopleFile("/contacts/export.vcf", "contacts.vcf")
+              void exportFile("/contacts/export.vcf", "contacts.vcf")
             }
             className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs rounded-md hover:bg-[var(--vellum-ground)] flex items-center gap-1.5"
           >
@@ -159,7 +180,7 @@ export function ImportMigrationSection() {
               const now = new Date();
               const start = new Date(now.getFullYear() - 1, 0, 1).toISOString();
               const end = new Date(now.getFullYear() + 2, 11, 31).toISOString();
-              void downloadPeopleFile(
+              void exportFile(
                 `/calendars/export.ics?${new URLSearchParams({ from: start, to: end })}`,
                 "calendar.ics",
               );
@@ -186,6 +207,7 @@ export function ImportMigrationSection() {
               {t("settings.import.format", "Format")}
             </label>
             <select
+              disabled={busy}
               value={format}
               onChange={(e) => {
                 setFormat(e.target.value as ImportFormat);
@@ -203,8 +225,13 @@ export function ImportMigrationSection() {
               {t("settings.import.duplicate_mode", "Duplicates")}
             </label>
             <select
+              disabled={busy}
               value={mode}
-              onChange={(e) => setMode(e.target.value as "skip" | "keep_both")}
+              onChange={(e) => {
+                setMode(e.target.value as "skip" | "keep_both");
+                setPreview(null);
+                setSuccess(null);
+              }}
               className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             >
               <option value="skip">
@@ -218,6 +245,7 @@ export function ImportMigrationSection() {
         </div>
 
         <input
+          disabled={busy}
           type="file"
           accept=".vcf,.csv,.ics,text/vcard,text/csv,text/calendar"
           onChange={handleFileChange}
@@ -237,6 +265,17 @@ export function ImportMigrationSection() {
                 },
               )}
             </div>
+            {preview.errors.length > 0 && (
+              <p role="status">
+                {t("settings.import.invalid_items", {
+                  count: preview.errors.length,
+                  indices: preview.errors
+                    .map((item) => item.index)
+                    .slice(0, 12)
+                    .join(", "),
+                })}
+              </p>
+            )}
           </div>
         )}
 
@@ -251,7 +290,9 @@ export function ImportMigrationSection() {
           </button>
           <button
             type="button"
-            disabled={busy || !content.trim()}
+            disabled={
+              busy || !preview?.valid || !preview.digest || preview.committed
+            }
             onClick={handleCommit}
             className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
           >
@@ -260,6 +301,14 @@ export function ImportMigrationSection() {
         </div>
       </div>
 
+      {historyFailed && (
+        <p role="status">
+          {t("settings.import.err_history")}{" "}
+          <button type="button" onClick={() => void loadHistory()}>
+            {t("action.retry")}
+          </button>
+        </p>
+      )}
       {history.length > 0 && (
         <div className="space-y-2 max-w-xl">
           <h4 className="text-xs font-semibold text-[var(--vellum-ink)] flex items-center gap-1.5">

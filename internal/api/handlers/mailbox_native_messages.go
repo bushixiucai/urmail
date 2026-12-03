@@ -154,6 +154,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		"offset":        opts.Offset,
 		"q":             q,
 		"next_cursor":   result.NextCursor,
+		"cursor_reset":  result.CursorReset,
 		"sort":          result.Sort,
 		"server_sorted": result.ServerSorted,
 		"thread_mode":   result.ThreadMode,
@@ -291,6 +292,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		return
 	}
 	defer func() { _ = client.Close() }()
+	cacheEpoch := h.RenderCache.Epoch(session.MailboxID)
 	if expectedValidity != 0 {
 		actual, readErr := client.FolderUIDValidity(c.Request.Context(), folder)
 		if readErr != nil || uint64(actual) != uint64(expectedValidity) {
@@ -376,7 +378,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	}
 	xCache := ""
 	if h.RenderCache != nil {
-		h.RenderCache.Put(rendercache.Key{
+		h.RenderCache.PutAtEpoch(rendercache.Key{
 			MailboxID:      session.MailboxID,
 			Folder:         folder,
 			UID:            uint32(uid),
@@ -386,7 +388,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 			ViewportBucket: vpBucket,
 			ColorScheme:    string(colorScheme),
 			TextScale:      string(textScale),
-		}, payload)
+		}, payload, cacheEpoch)
 		xCache = "miss"
 	}
 	serveMessagePayload(c, payload, xCache)
@@ -625,6 +627,9 @@ func (h *MailboxNativeHandler) MoveMessages(c *gin.Context) {
 	}
 	defer release()
 	result, err := client.MoveMessages(c.Request.Context(), folder, req.UIDs, dest)
+	for _, uid := range req.UIDs {
+		h.RenderCache.InvalidateMessage(session.MailboxID, folder, uid, req.UIDValidity)
+	}
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
@@ -673,7 +678,11 @@ func (h *MailboxNativeHandler) DeleteMessages(c *gin.Context) {
 		return
 	}
 	defer release()
-	if err := client.DeleteMessages(c.Request.Context(), folder, req.UIDs, req.Expunge); err != nil {
+	err := client.DeleteMessages(c.Request.Context(), folder, req.UIDs, req.Expunge)
+	for _, uid := range req.UIDs {
+		h.RenderCache.InvalidateMessage(session.MailboxID, folder, uid, req.UIDValidity)
+	}
+	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}

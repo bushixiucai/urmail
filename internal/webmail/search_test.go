@@ -79,7 +79,7 @@ func TestBuildSearchCriteriaNoInjection(t *testing.T) {
 }
 
 func TestBuildSearchPlanLabelAndFilename(t *testing.T) {
-	criteria, hasAtt, fn, err := buildSearchPlanWithMeta(`label:7 filename:.pdf invoice`)
+	criteria, hasAtt, fn, _, err := buildSearchPlanWithMeta(`label:7 filename:.pdf invoice`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestBuildSearchPlanLabelAndFilename(t *testing.T) {
 	if !strings.Contains(criteria, `KEYWORD "$urmail_l_7"`) {
 		t.Fatalf("missing KEYWORD criterion: %q", criteria)
 	}
-	if _, _, _, err := buildSearchPlanWithMeta(`label:bad!name`); !errors.Is(err, ErrInvalidSearchQuery) {
+	if _, _, _, _, err := buildSearchPlanWithMeta(`label:bad!name`); !errors.Is(err, ErrInvalidSearchQuery) {
 		t.Fatalf("expected invalid label rejection, got %v", err)
 	}
 }

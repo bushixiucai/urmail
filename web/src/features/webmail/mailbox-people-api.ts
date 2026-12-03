@@ -94,9 +94,10 @@ export type EventDraft = Pick<
   recurrence_overrides?: OccurrenceOverride[];
 };
 const root = "/api/v1/mailbox";
-export const peopleContacts = (cursor = 0) =>
+export const peopleContacts = (cursor = 0, signal?: AbortSignal) =>
   mailboxRequest<{ contacts: PeopleContact[]; next_cursor: number }>(
     `${root}/contacts?cursor=${cursor}`,
+    { signal },
   );
 export const savePeopleContact = (
   draft: ContactDraft,

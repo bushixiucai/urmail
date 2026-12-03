@@ -27,7 +27,11 @@ export function resolveSpecialFolder(
       (folder) =>
         folder.name.toLowerCase() === want ||
         folder.name_enc.toLowerCase() === want,
-    ) ?? null
+    ) ??
+    (flag === "\\Junk"
+      ? folders.find((folder) => folder.name.toLowerCase() === "spam")
+      : undefined) ??
+    null
   );
 }
 

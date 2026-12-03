@@ -11,6 +11,7 @@ import {
   SquarePen,
   Folder,
   FolderPlus,
+  MoreHorizontal,
   AlarmClock,
   Tag,
   Plus,
@@ -30,11 +31,16 @@ import {
   WebmailFolderContextMenu,
   type FolderMenuState,
 } from "./webmail-folder-context-menu";
+import { sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
 
 interface WebmailNavigationRailProps {
   isCollapsed: boolean;
   activeFolder: string;
+  onFolderAction?: (
+    action: "read" | "expunge",
+    folder: FolderMenuState,
+  ) => void;
   onSelectFolder: (folderEnc: string) => void;
   folders: MailboxFolder[];
   onCompose: () => void;
@@ -136,6 +142,7 @@ export function WebmailNavigationRail({
   isCollapsed,
   activeFolder,
   onSelectFolder,
+  onFolderAction,
   folders,
   onCompose,
   inboxUnread = 0,
@@ -192,7 +199,8 @@ export function WebmailNavigationRail({
     nameEnc: string;
     name: string;
   } | null>(null);
-  const createInputRef = useRef<HTMLInputElement>(null);
+  const creating = useRef(false);
+  const savingRename = useRef(false);
 
   const readDraggedUids = (event: React.DragEvent): number[] => {
     try {
@@ -212,6 +220,63 @@ export function WebmailNavigationRail({
         ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold"
         : "text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
     }`;
+
+  const folderMenuHandlers = (
+    folder: MailboxFolder,
+    name: string,
+    system = false,
+    trash = false,
+  ) => {
+    if (system && !onFolderAction) return {};
+    const open = (x: number, y: number) =>
+      setFolderMenu({ nameEnc: folder.name_enc, name, system, trash, x, y });
+    return {
+      onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        open(event.clientX, event.clientY);
+      },
+      onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (
+          event.key !== "ContextMenu" &&
+          !(event.shiftKey && event.key === "F10")
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        open(rect.left, rect.bottom);
+      },
+    };
+  };
+
+  const moreFolderActions = (
+    folder: MailboxFolder,
+    name: string,
+    system = false,
+    trash = false,
+  ) =>
+    !isCollapsed &&
+    (!system || onFolderAction) && (
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-label={t("webmail_next.folder_menu_label", { folder: name })}
+        className="shrink-0 rounded px-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-hover)]"
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setFolderMenu({
+            nameEnc: folder.name_enc,
+            name,
+            system,
+            trash,
+            x: rect.left,
+            y: rect.bottom,
+          });
+        }}
+      >
+        <MoreHorizontal className="w-4 h-4" />
+      </button>
+    );
 
   const dropHandlers = (folderEnc: string) =>
     onDropUids
@@ -241,28 +306,39 @@ export function WebmailNavigationRail({
       : {};
 
   const submitCreate = async () => {
+    if (creating.current) return;
     const name = createName.trim();
     if (!name || !onCreateFolder) {
       setCreateOpen(false);
       setCreateName("");
       return;
     }
-    const created = await onCreateFolder(name);
-    if (created) {
-      setCreateOpen(false);
-      setCreateName("");
-      onSelectFolder(created.name_enc);
-    } else {
-      createInputRef.current?.focus();
+    creating.current = true;
+    try {
+      const created = await onCreateFolder(name);
+      if (created) {
+        setCreateOpen(false);
+        setCreateName("");
+        onSelectFolder(created.name_enc);
+      }
+    } finally {
+      creating.current = false;
     }
   };
 
   const submitRename = async () => {
-    if (!renaming) return;
+    if (!renaming || savingRename.current) return;
     const name = renameValue.trim();
-    if (name && name !== renaming.name)
-      await onRenameFolder?.(renaming.nameEnc, name);
-    setRenaming(null);
+    if (!name || name === renaming.name) {
+      setRenaming(null);
+      return;
+    }
+    savingRename.current = true;
+    try {
+      if (await onRenameFolder?.(renaming.nameEnc, name)) setRenaming(null);
+    } finally {
+      savingRename.current = false;
+    }
   };
 
   return (
@@ -296,42 +372,57 @@ export function WebmailNavigationRail({
             const folder = item.folder;
             if (!folder) return null;
             const Icon = item.icon;
-            const isActive = activeFolder === folder.name_enc;
+            const isActive = sameMailbox(activeFolder, folder.name_enc);
             const isInbox = item.flag === "\\Inbox";
             const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
             return (
-              <button
-                key={item.testId}
-                data-testid={`nav-folder-${item.testId}`}
-                type="button"
-                onClick={() => onSelectFolder(folder.name_enc)}
-                aria-current={isActive ? "page" : undefined}
-                className={itemClass(isActive)}
-                style={
-                  dropTargetEnc === folder.name_enc
-                    ? { backgroundColor: "var(--vellum-row-active)" }
-                    : undefined
-                }
-                title={t(item.labelKey)}
-                {...dropHandlers(folder.name_enc)}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between overflow-hidden">
-                    <span className="truncate">{t(item.labelKey)}</span>
-                    {unread > 0 && (
-                      <span
-                        data-testid={
-                          isInbox ? "inbox-unread-badge" : "folder-unread-badge"
-                        }
-                        className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
-                      >
-                        {unread}
-                      </span>
-                    )}
-                  </div>
+              <div className="group flex" key={item.testId}>
+                <button
+                  data-testid={`nav-folder-${item.testId}`}
+                  type="button"
+                  onClick={() => onSelectFolder(folder.name_enc)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={itemClass(isActive)}
+                  style={
+                    dropTargetEnc === folder.name_enc
+                      ? { backgroundColor: "var(--vellum-row-active)" }
+                      : undefined
+                  }
+                  title={t(item.labelKey)}
+                  {...folderMenuHandlers(
+                    folder,
+                    t(item.labelKey),
+                    true,
+                    item.flag === "\\Trash",
+                  )}
+                  {...dropHandlers(folder.name_enc)}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between overflow-hidden">
+                      <span className="truncate">{t(item.labelKey)}</span>
+                      {unread > 0 && (
+                        <span
+                          data-testid={
+                            isInbox
+                              ? "inbox-unread-badge"
+                              : "folder-unread-badge"
+                          }
+                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                        >
+                          {unread}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+                {moreFolderActions(
+                  folder,
+                  t(item.labelKey),
+                  true,
+                  item.flag === "\\Trash",
                 )}
-              </button>
+              </div>
             );
           })}
 
@@ -380,45 +471,40 @@ export function WebmailNavigationRail({
                 aria-label={t("webmail_next.rename_folder")}
               />
             ) : (
-              <button
-                key={folder.name_enc}
-                data-testid={`nav-folder-${folder.name_enc}`}
-                type="button"
-                onClick={() => onSelectFolder(folder.name_enc)}
-                onContextMenu={(event) => {
-                  if (isCollapsed) return;
-                  event.preventDefault();
-                  setFolderMenu({
-                    nameEnc: folder.name_enc,
-                    name: folder.name,
-                    x: event.clientX,
-                    y: event.clientY,
-                  });
-                }}
-                className={itemClass(activeFolder === folder.name_enc)}
-                style={
-                  dropTargetEnc === folder.name_enc
-                    ? { backgroundColor: "var(--vellum-row-active)" }
-                    : undefined
-                }
-                title={folder.name}
-                {...dropHandlers(folder.name_enc)}
-              >
-                <Folder className="w-4 h-4 shrink-0" />
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between overflow-hidden">
-                    <span className="truncate">{folder.name}</span>
-                    {!!folder.unseen && (
-                      <span
-                        data-testid="folder-unread-badge"
-                        className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
-                      >
-                        {folder.unseen}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </button>
+              <div className="group flex" key={folder.name_enc}>
+                <button
+                  data-testid={`nav-folder-${folder.name_enc}`}
+                  type="button"
+                  onClick={() => onSelectFolder(folder.name_enc)}
+                  {...folderMenuHandlers(folder, folder.name)}
+                  className={itemClass(
+                    sameMailbox(activeFolder, folder.name_enc),
+                  )}
+                  style={
+                    dropTargetEnc === folder.name_enc
+                      ? { backgroundColor: "var(--vellum-row-active)" }
+                      : undefined
+                  }
+                  title={folder.name}
+                  {...dropHandlers(folder.name_enc)}
+                >
+                  <Folder className="w-4 h-4 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between overflow-hidden">
+                      <span className="truncate">{folder.name}</span>
+                      {!!folder.unseen && (
+                        <span
+                          data-testid="folder-unread-badge"
+                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                        >
+                          {folder.unseen}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+                {moreFolderActions(folder, folder.name)}
+              </div>
             ),
           )}
         </nav>
@@ -428,7 +514,6 @@ export function WebmailNavigationRail({
           <div className="mt-2">
             {createOpen ? (
               <input
-                ref={createInputRef}
                 data-testid="folder-create-input"
                 autoFocus
                 value={createName}
@@ -604,6 +689,7 @@ export function WebmailNavigationRail({
           never receive this menu, so no delete path exists for them. */}
       <WebmailFolderContextMenu
         state={folderMenu}
+        onFolderAction={onFolderAction}
         onRename={(nameEnc, currentName) => {
           setRenameValue(currentName);
           setRenaming({ nameEnc, name: currentName });

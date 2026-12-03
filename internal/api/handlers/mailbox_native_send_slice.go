@@ -83,13 +83,13 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 			authError(c, 409, "IDEMPOTENCY_CONFLICT")
 			return
 		}
-		returnSendReceipt(c, prior)
+		h.returnSendReceipt(c, prior)
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 		authError(c, 503, "DB_ERROR")
 		return
 	}
-	_, from, ok := h.authorizedIdentity(c, session, req.From)
+	identity, ok := h.deliveryIdentity(c, session, req.From)
 	if !ok {
 		return
 	}
@@ -147,8 +147,10 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 			return
 		}
 	}
-	out := webmail.FreezeOutgoing(webmail.Outgoing{From: from, InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts})
-	out.Raw = []byte(webmail.BuildMIME(from, out))
+	out := webmail.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
+	identity.Apply(&out)
+	out = webmail.FreezeOutgoing(out)
+	out.Raw = []byte(webmail.BuildMIME(out.From, out))
 	rawSealed, err := mailboxsend.Seal(h.Secrets, string(out.Raw))
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
@@ -177,7 +179,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 		return
 	}
 	if !created {
-		returnSendReceipt(c, row)
+		h.returnSendReceipt(c, row)
 		return
 	}
 	// Cross the SMTP boundary exactly once under the claim lease. An HTTP
@@ -228,7 +230,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 		authError(c, http.StatusBadGateway, code)
 		return
 	}
-	returnSendReceipt(c, final)
+	h.returnSendReceipt(c, final)
 }
 
 // reconcileSentCopySlice mirrors mailboxsend.Service.Repair: verify the exact

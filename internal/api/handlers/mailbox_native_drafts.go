@@ -177,7 +177,9 @@ func (h *MailboxNativeHandler) DeleteDraft(c *gin.Context) {
 		authError(c, http.StatusConflict, "DRAFT_CHANGED")
 		return
 	}
-	if err = client.DeleteMessages(c.Request.Context(), folder, []uint32{uint32(uid)}, true); err != nil {
+	err = client.DeleteMessages(c.Request.Context(), folder, []uint32{uint32(uid)}, true)
+	h.RenderCache.InvalidateMessage(session.MailboxID, folder, uint32(uid), uint32(validity))
+	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}

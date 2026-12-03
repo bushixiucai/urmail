@@ -7,19 +7,20 @@ test.skip(
   "Requires the isolated local Vite fixture",
 );
 
-async function setupListFixture(page: Page) {
+async function setupListFixture(page: Page, locale = "zh-CN") {
   const catalogue = JSON.parse(
     await readFile(
-      resolve(process.cwd(), "../internal/i18n/locales/zh-CN.json"),
+      resolve(process.cwd(), `../internal/i18n/locales/${locale}.json`),
       "utf8",
     ),
   ) as Record<string, string>;
 
-  await page.addInitScript(() => {
+  await page.addInitScript((locale) => {
+    localStorage.setItem("urmail.locale", locale);
     sessionStorage.setItem("urmail.mailbox-token", "fixture-token");
     sessionStorage.setItem("urmail.mailbox-address", "reader@example.test");
     localStorage.setItem("urmail.webmail_version", "next");
-  });
+  }, locale);
 
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -71,6 +72,7 @@ async function setupListFixture(page: Page) {
           },
         ],
         total: 3,
+        uid_validity: 7,
       };
     else if (path.includes("/messages/202"))
       payload = {
@@ -104,7 +106,7 @@ async function setupListFixture(page: Page) {
 }
 
 test.describe("Webmail List & Threading", () => {
-  test("renders threads, expands/collapses threads, cycles sort, and toggles selection", async ({
+  test("renders threads, expands/collapses threads, selects a sort field and direction, and toggles selection", async ({
     page,
   }) => {
     await setupListFixture(page);
@@ -134,23 +136,181 @@ test.describe("Webmail List & Threading", () => {
     await threadToggle.click();
     await expect(page.getByTestId("mail-row-201")).toHaveCount(0);
 
-    // 2. Sort cycle button
-    const sortBtn = page.getByTestId("sort-toggle-button");
-    await expect(sortBtn).toBeVisible();
-    const initialSortTitle = await sortBtn.getAttribute("title");
-    await sortBtn.click();
-    const newSortTitle = await sortBtn.getAttribute("title");
-    expect(newSortTitle).not.toEqual(initialSortTitle);
+    const sort = page.getByTestId("sort-toggle-button");
+    await expect(sort).toHaveValue("date:desc");
+    const sortedRequest = page.waitForRequest((req) => {
+      const url = new URL(req.url());
+      return (
+        url.pathname.endsWith("/messages") &&
+        url.searchParams.get("sort") === "subject" &&
+        url.searchParams.get("order") === "asc"
+      );
+    });
+    await sort.selectOption("subject:asc");
+    await sortedRequest;
+    await expect(sort).toHaveValue("subject:asc");
 
     // 3. Select all and range selection
     const selectAllBtn = page.getByTestId("select-all-button");
     await expect(selectAllBtn).toBeVisible();
     await selectAllBtn.click();
-    await expect(row202).toHaveAttribute("data-selected", "true");
+    await expect(row201).toHaveAttribute("data-selected", "true");
 
     await selectAllBtn.click();
-    await expect(row202).toHaveAttribute("data-selected", "false");
+    await expect(row201).toHaveAttribute("data-selected", "false");
   });
+
+  for (const [locale, currentLabel, nextLabel] of [
+    ["zh-CN", "发件日期 · 最新在前", "大小 · 从小到大"],
+    ["en", "Sent date · Newest first", "Size · Smallest first"],
+  ]) {
+    test(`shows the full sort before opening the menu in a 320px ${locale} viewport`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await setupListFixture(page, locale);
+      await page.goto("/webmail/inbox");
+      await expect(page.getByTestId("mail-row-202")).toBeVisible();
+      const select = page.getByTestId("sort-toggle-button");
+      const checkLabel = async (expected: string) => {
+        await expect(select.locator("option:checked")).toHaveText(expected);
+        const box = await select.evaluate((element) => {
+          const el = element as HTMLSelectElement;
+          const style = getComputedStyle(el);
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          ctx.font = style.fontSize + " " + style.fontFamily;
+          const { right, left, width } = el.getBoundingClientRect();
+          return {
+            left,
+            right,
+            width,
+            content: ctx.measureText(el.selectedOptions[0].textContent || "")
+              .width,
+          };
+        });
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(320);
+        expect(box.width).toBeGreaterThanOrEqual(box.content + 16);
+      };
+      await checkLabel(currentLabel);
+      const requests: string[] = [];
+      page.on("request", (request) => {
+        const u = new URL(request.url());
+        if (u.pathname.endsWith("/messages"))
+          requests.push(
+            u.searchParams.get("sort") + ":" + u.searchParams.get("order"),
+          );
+      });
+      await select.click();
+      await page.keyboard.press("Escape");
+      await checkLabel(currentLabel);
+      expect(requests).toEqual([]);
+      await select.selectOption("size:asc");
+      await expect.poll(() => requests).toEqual(["size:asc"]);
+      await checkLabel(nextLabel);
+    });
+  }
+
+  test("changing an all-folder search sort requests the new order", async ({
+    page,
+  }) => {
+    await setupListFixture(page);
+    const requested: string[] = [];
+    await page.route("**/api/v1/mailbox/search?**", async (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      const sort = (q.get("sort") || "date") + ":" + (q.get("order") || "desc");
+      requested.push(sort);
+      await route.fulfill({
+        json: {
+          messages: [
+            {
+              uid: 1,
+              uid_validity: 7,
+              folder: "INBOX",
+              folder_enc: "INBOX",
+              subject: sort,
+              flags: [],
+              from: [],
+              size: 5,
+            },
+          ],
+          total: 1,
+          truncated: true,
+          q: "search",
+        },
+      });
+    });
+    await page.goto("/webmail/inbox");
+    const search = page.getByTestId("webmail-search-input");
+    await search.fill("search");
+    await search.press("Enter");
+    const row = page.getByTestId("mail-row-1");
+    await expect(row).toContainText("date:desc");
+    await expect(page.getByTestId("webmail-search-capped")).toContainText(
+      "仅显示部分搜索结果",
+    );
+    await expect(page.getByTestId("loaded-range")).not.toContainText("共 1");
+    await expect(page.getByTestId("folder-name-header")).toHaveText(
+      "所有文件夹",
+    );
+    await page.getByTestId("sort-toggle-button").selectOption("arrival:asc");
+    await expect(row).toContainText("arrival:asc");
+    expect(requested).toEqual(["date:desc", "arrival:asc"]);
+  });
+
+  for (const cause of ["the IMAP cursor disappears", "UIDVALIDITY changes"]) {
+    test(`replaces loaded pages when ${cause}`, async ({ page }) => {
+      await setupListFixture(page);
+      const row = (uid: number) => ({
+        uid,
+        subject: `Subject ${uid}`,
+        date: "2026-11-06T09:00:00Z",
+        from: [],
+        flags: [],
+        size: 10,
+      });
+      let cursorRequested = false;
+      let resyncReads = 0;
+      const cursorReset = cause === "the IMAP cursor disappears";
+      await page.route("**/folders/*/messages?**", async (route) => {
+        const next = new URL(route.request().url()).searchParams.has("cursor");
+        if (next) cursorRequested = true;
+        else if (cursorRequested) resyncReads++;
+        if (next && !cursorReset)
+          return route.fulfill({
+            json: {
+              messages: [row(888)],
+              total: 3,
+              uid_validity: 8,
+              next_cursor: 0,
+            },
+          });
+        const restarted = cursorRequested;
+        return route.fulfill({
+          json: {
+            messages: restarted
+              ? [row(999)]
+              : Array.from({ length: 50 }, (_, i) => row(i + 1)),
+            total: restarted ? 1 : 150,
+            uid_validity: cursorReset || !restarted ? 7 : 8,
+            next_cursor: restarted ? 0 : 50,
+            cursor_reset: next && cursorReset,
+          },
+        });
+      });
+      await page.goto("/webmail/inbox");
+      await expect(page.getByTestId("mail-row-1")).toBeVisible();
+      await page.getByTestId("message-rows-container").evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event("scroll"));
+      });
+      await expect(page.getByTestId("mail-row-999")).toBeVisible();
+      await expect(page.getByTestId("mail-row-1")).toHaveCount(0);
+      await expect(page.getByTestId("mail-row-888")).toHaveCount(0);
+      await expect(page.getByTestId("loaded-range")).toContainText("1–1");
+      expect(resyncReads).toBe(cursorReset ? 0 : 1);
+    });
+  }
 
   test("thread stack: opens with only the newest card expanded and navigates", async ({
     page,
@@ -158,10 +318,9 @@ test.describe("Webmail List & Threading", () => {
     await setupListFixture(page);
     await page.goto("/webmail/inbox");
 
-    // Wait for the list to settle before opening (auto-select effect runs
-    // once messages arrive; clicking a just-mounted virtual row can race).
+    // Opening a thread requires an explicit row action.
     await expect(page.getByTestId("mail-row-202")).toBeVisible();
-    await page.waitForTimeout(500);
+    await expect(page.getByTestId("thread-stack")).toHaveCount(0);
 
     // Open the thread representative (newest = uid 202). Click the subject
     // area — the row's center sits on the thread badge, which only expands.

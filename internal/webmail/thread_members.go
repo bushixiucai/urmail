@@ -109,7 +109,7 @@ func (c *imapConn) GetThreadMembers(ctx context.Context, folder string, uid uint
 			bounded = true
 			continue // a vanished auxiliary folder must not sink the query
 		}
-		uids, err := c.uidSearch(ctx, "")
+		uids, err := c.uidSearch(ctx, "UNDELETED")
 		if err != nil {
 			if fatal := scanError(err); fatal != nil {
 				return ThreadMembersResult{}, fatal

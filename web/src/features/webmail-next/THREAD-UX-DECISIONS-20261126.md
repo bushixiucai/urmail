@@ -22,7 +22,7 @@
 ## Q4 · 巨线程豁免（真链线程子行 >20 条不自动展开）
 
 - `weak_aggregation`（>20 成员）线程 pill 点击一律进栈（`onSelectMessage`），不再内联展开；子行默认收起，pill/栈入口保留 —— `components/webmail-message-list.tsx` `onToggleThread` Q4 gate。
-- 边界注记：≥1024px 首封自动打开（`webmail-next-workbench.tsx`）不在本次决策文本内，保持现状；评审 V2 Q4 选项 B 的「首行不自动打开」未被采纳，如需另开单。
+- 2026-12-03 更新：各屏幕尺寸均由用户主动打开邮件。进入收件箱、切换文件夹及删除当前邮件后，阅读区保持空态。
 
 ## O1 · 隐私纵深保持现状（无行为改动）
 

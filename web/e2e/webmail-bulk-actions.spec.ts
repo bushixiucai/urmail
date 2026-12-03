@@ -15,6 +15,13 @@ async function setupBulkFixture(page: Page) {
     ),
   ) as Record<string, string>;
   const moves: Array<{ to?: string; uids?: number[] }> = [];
+  let remaining = [21, 22, 23];
+  let selection: Array<{
+    folder_enc: string;
+    uid_validity: number;
+    uid: number;
+  }> = [];
+  const details: number[] = [];
 
   await page.addInitScript(() => {
     sessionStorage.setItem("urmail.mailbox-token", "fixture-token");
@@ -64,6 +71,12 @@ async function setupBulkFixture(page: Page) {
       payload = {
         folders: [
           {
+            name: "Archive",
+            name_enc: "Archive",
+            flags: ["\\Archive"],
+            delimiter: "/",
+          },
+          {
             name: "INBOX",
             name_enc: "INBOX",
             delimiter: "/",
@@ -71,20 +84,46 @@ async function setupBulkFixture(page: Page) {
           },
         ],
       };
-    else if (path.endsWith("/messages/move")) {
-      const body = JSON.parse(route.request().postData() || "{}") as {
-        to?: string;
-        uids?: number[];
+    else if (path.endsWith("/mailbox/selections")) {
+      selection = route.request().postDataJSON().refs;
+      expect(
+        selection.every(
+          (ref) => ref.uid_validity === 9 && ref.folder_enc === "INBOX",
+        ),
+      ).toBeTruthy();
+      payload = {
+        token: "bulk-preview",
+        count: selection.length,
+        trash_count: 0,
+        contains_probe: false,
       };
-      moves.push(body);
-      payload = { moved: body.uids?.length ?? 0, to: body.to };
+    } else if (path.endsWith("/selections/bulk-preview/apply")) {
+      const { action, to } = route.request().postDataJSON();
+      expect(action).toBe("move");
+      const uids = selection.map((ref) => ref.uid);
+      moves.push({ uids, to });
+      remaining = remaining.filter((uid) => !uids.includes(uid));
+      payload = {
+        token: "done",
+        applied: uids.length,
+        failed: 0,
+        uncertain: 0,
+        remaining: 0,
+        destination_enc: "Archive",
+        destination_uid_validity: 12,
+        results: selection.map((ref, i) => ({
+          ...ref,
+          status: "success",
+          destination_uid: 70 + i,
+        })),
+      };
     } else if (path.endsWith("/messages"))
       payload = {
         uid_validity: 9,
-        total: 2,
+        total: remaining.length,
         limit: 50,
         offset: 0,
-        messages: [21, 22].map((uid) => ({
+        messages: remaining.map((uid) => ({
           uid,
           subject: `Loaded ${uid}`,
           from: [{ name: "Ann", email: "ann@example.test" }],
@@ -93,10 +132,13 @@ async function setupBulkFixture(page: Page) {
           size: 80,
         })),
       };
-    else if (path.includes("/messages/"))
+    else if (path.includes("/messages/")) {
+      const uid = Number(path.split("/").at(-1));
+      details.push(uid);
       payload = {
-        uid: 21,
-        subject: "Loaded 21",
+        uid,
+        uid_validity: 9,
+        subject: `Loaded ${uid}`,
         from: [{ name: "Ann", email: "ann@example.test" }],
         to: [{ email: "reader@example.test" }],
         date: "2026-11-06T10:00:00Z",
@@ -105,14 +147,14 @@ async function setupBulkFixture(page: Page) {
         html: "<p>Stay</p>",
         attachments: [],
       };
-
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(payload),
     });
   });
-  return { moves };
+  return { moves, details };
 }
 
 test("checkbox selection archives loaded rows without changing the open message", async ({
@@ -120,28 +162,30 @@ test("checkbox selection archives loaded rows without changing the open message"
 }) => {
   const fixture = await setupBulkFixture(page);
   await page.goto("/webmail/inbox");
-  await expect(page.getByRole("heading", { name: "Loaded 21" })).toBeVisible();
-  await expect(page.getByTestId("mail-row-21")).toHaveAttribute(
-    "data-active",
-    "true",
-  );
-
+  await expect(page.getByTestId("mail-row-21")).toBeVisible();
+  expect(fixture.details).toEqual([]);
+  await page.getByTestId("mail-row-23").click();
+  await expect(page.getByRole("heading", { name: "Loaded 23" })).toBeVisible();
   await page.getByTestId("mail-check-21").click();
-  await page.getByTestId("mail-check-22").click({ modifiers: ["Shift"] });
-  await expect(page.getByTestId("mail-row-22")).toHaveAttribute(
-    "data-active",
-    "false",
-  );
-  await expect(page.getByTestId("bulk-selected-label")).toContainText(
-    "已选已加载的 2 封",
-  );
+  await page.getByTestId("mail-check-22").click();
+  await expect(page.getByTestId("bulk-selected-label")).toContainText("2 封");
   await page.getByTestId("bulk-archive").click();
-  await expect.poll(() => fixture.moves[0]?.uids).toEqual([21, 22]);
-  await expect(page.getByTestId("mail-row-21")).toHaveAttribute(
+  await expect(page.getByRole("dialog")).toContainText("2 封");
+  expect(fixture.moves).toEqual([]);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "归档", exact: true })
+    .click();
+  await expect
+    .poll(() => fixture.moves)
+    .toEqual([{ to: "Archive", uids: [21, 22] }]);
+  await expect(page.getByTestId("mail-row-21")).toHaveCount(0);
+  await expect(page.getByTestId("mail-row-22")).toHaveCount(0);
+  await expect(page.getByTestId("mail-row-23")).toHaveAttribute(
     "data-active",
     "true",
   );
   await expect(
-    page.getByTestId("webmail-move-notice").locator("button"),
-  ).toHaveCount(0);
+    page.getByRole("button", { name: "撤销", exact: true }),
+  ).toBeVisible();
 });
