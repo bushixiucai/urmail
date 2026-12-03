@@ -267,3 +267,43 @@ func validAttendee(email string) bool {
 	name, domain, ok := strings.Cut(email, "@")
 	return ok && name != "" && domain != "" && !strings.ContainsAny(email, " \t\r\n,;") && len(email) <= 200
 }
+
+// DefaultCalendarColor is the fallback hex accent used when creating calendars without a color.
+const DefaultCalendarColor = "#C4704F"
+
+// NormalizeCalendar validates and normalizes user-editable calendar metadata.
+// Blank timezone defaults to "UTC"; blank color defaults to DefaultCalendarColor.
+func NormalizeCalendar(name, timezone, color string) (string, string, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n") {
+		return "", "", "", ErrInvalidEvent
+	}
+	timezone = strings.TrimSpace(timezone)
+	if timezone == "" {
+		timezone = "UTC"
+	}
+	if _, err := time.LoadLocation(timezone); err != nil {
+		return "", "", "", ErrInvalidEvent
+	}
+	color = strings.TrimSpace(color)
+	if color == "" {
+		color = DefaultCalendarColor
+	} else if !validHexColor(color) {
+		return "", "", "", ErrInvalidEvent
+	}
+	return name, timezone, color, nil
+}
+
+func validHexColor(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}

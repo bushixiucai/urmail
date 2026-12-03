@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 
 	"github.com/gin-gonic/gin"
 
@@ -231,7 +233,100 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		}
 		cancel()
 	}
+	if row.Status == "accepted" {
+		names := extractRecipientDisplayNames(req.To, req.Cc, req.Bcc)
+		recordRecentRecipients(c.Request.Context(), q, session.TenantID, session.MailboxID, names, to, cc, bcc)
+	}
 	h.returnSendReceipt(c, row)
+}
+
+type recentRecipientRecorder interface {
+	PlatformUpsertRecentRecipient(context.Context, store.PlatformUpsertRecentRecipientParams) error
+}
+
+func extractRecipientDisplayNames(lists ...[]string) map[string]string {
+	names := map[string]string{}
+	for _, list := range lists {
+		for _, raw := range list {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+				continue
+			}
+			parsed, err := mail.ParseAddress(trimmed)
+			if err != nil || parsed.Address == "" {
+				continue
+			}
+			addr := strings.ToLower(strings.TrimSpace(parsed.Address))
+			name := strings.TrimSpace(parsed.Name)
+			if name == "" {
+				continue
+			}
+			if utf8.RuneCountInString(name) > 200 {
+				name = string([]rune(name)[:200])
+			}
+			if _, exists := names[addr]; !exists {
+				names[addr] = name
+			}
+		}
+	}
+	return names
+}
+
+func recordRecentRecipients(ctx context.Context, q recentRecipientRecorder, tenantID, mailboxID int64, displayNames map[string]string, lists ...[]string) {
+	if q == nil || tenantID <= 0 || mailboxID <= 0 {
+		return
+	}
+	recCtx, cancel := context.WithTimeout(isolation.WithScope(context.WithoutCancel(ctx), isolation.ScopeContext{Scope: isolation.ScopePlatform}), 2*time.Second)
+	defer cancel()
+
+	type entry struct {
+		email string
+		name  string
+	}
+	seen := map[string]int{}
+	var recipients []entry
+	for _, list := range lists {
+		for _, raw := range list {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+				continue
+			}
+			parsed, err := mail.ParseAddress(trimmed)
+			if err != nil || parsed.Address == "" {
+				continue
+			}
+			addr := strings.ToLower(strings.TrimSpace(parsed.Address))
+			name := strings.TrimSpace(parsed.Name)
+			if name == "" && displayNames != nil {
+				name = displayNames[addr]
+			}
+			at := strings.IndexByte(addr, '@')
+			if at <= 0 || at >= len(addr)-1 || strings.Count(addr, "@") != 1 || len(addr) < 3 || len(addr) > 254 || strings.ContainsAny(addr, "<> \t\r\n\x00") {
+				continue
+			}
+			if utf8.RuneCountInString(name) > 200 {
+				name = string([]rune(name)[:200])
+			}
+			if idx, exists := seen[addr]; exists {
+				if recipients[idx].name == "" && name != "" {
+					recipients[idx].name = name
+				}
+				continue
+			}
+			seen[addr] = len(recipients)
+			recipients = append(recipients, entry{email: addr, name: name})
+		}
+	}
+	for _, rec := range recipients {
+		if err := q.PlatformUpsertRecentRecipient(recCtx, store.PlatformUpsertRecentRecipientParams{
+			TenantID:    tenantID,
+			MailboxID:   mailboxID,
+			Email:       rec.email,
+			DisplayName: rec.name,
+		}); err != nil {
+			log.Printf("urmail: recent recipient upsert failed tenant=%d mailbox=%d err=%v", tenantID, mailboxID, err)
+		}
+	}
 }
 
 func cleanAddrs(in []string) []string {

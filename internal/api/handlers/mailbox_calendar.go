@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +26,20 @@ import (
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
-const defaultCalendarName = "Calendar"
+const (
+	defaultCalendarName    = "Calendar"
+	newDefaultCalendarName = "Default"
+)
+
+type calendarStore interface {
+	PlatformListCalendars(ctx context.Context, arg store.PlatformListCalendarsParams) ([]store.MailboxCalendars, error)
+	PlatformGetCalendarByID(ctx context.Context, arg store.PlatformGetCalendarByIDParams) (store.MailboxCalendars, error)
+	PlatformInsertCalendar(ctx context.Context, arg store.PlatformInsertCalendarParams) (store.MailboxCalendars, error)
+	PlatformUpdateCalendar(ctx context.Context, arg store.PlatformUpdateCalendarParams) (store.MailboxCalendars, error)
+	PlatformSoftDeleteCalendar(ctx context.Context, arg store.PlatformSoftDeleteCalendarParams) (store.MailboxCalendars, error)
+	PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg store.PlatformSoftDeleteEventsByCalendarParams) error
+	PlatformUpdateEventCalendar(ctx context.Context, arg store.PlatformUpdateEventCalendarParams) (store.PlatformUpdateEventCalendarRow, error)
+}
 
 // MailboxCalendarHandler serves events for the authenticated mailbox only.
 // Attendees and their PARTSTAT answers are stored on the event. Real mail
@@ -71,6 +88,7 @@ func (h MailboxCalendarHandler) invitationSender(c *gin.Context) (collab.InviteS
 }
 
 type eventRequest struct {
+	CalendarID     int64                       `json:"calendar_id"`
 	Reminders      []int                       `json:"reminders"`
 	Overrides      []collab.OccurrenceOverride `json:"recurrence_overrides"`
 	Version        int64                       `json:"version"`
@@ -89,6 +107,66 @@ type eventRequest struct {
 	AttendeeStatus map[string]string           `json:"attendee_status"`
 }
 
+type calendarRequest struct {
+	Name     string `json:"name"`
+	Timezone string `json:"timezone"`
+	Color    string `json:"color"`
+	Version  int64  `json:"version"`
+}
+
+type calendarView struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Timezone  string `json:"timezone"`
+	Color     string `json:"color"`
+	Version   int64  `json:"version"`
+	IsDefault bool   `json:"is_default"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func formatRFC3339(micro int64) string {
+	return timeutil.FromMicro(micro).UTC().Format(time.RFC3339)
+}
+
+func formatCalendarView(row store.MailboxCalendars, isDefault bool) calendarView {
+	return calendarView{
+		ID:        row.ID,
+		Name:      row.Name,
+		Timezone:  row.Timezone,
+		Color:     row.Color,
+		Version:   row.Version,
+		IsDefault: isDefault,
+		CreatedAt: formatRFC3339(row.CreatedAt),
+		UpdatedAt: formatRFC3339(row.UpdatedAt),
+	}
+}
+
+func formatCalendarViews(rows []store.MailboxCalendars) []calendarView {
+	out := make([]calendarView, 0, len(rows))
+	if len(rows) == 0 {
+		return out
+	}
+	minID := lowestCalendarID(rows)
+	for _, row := range rows {
+		out = append(out, formatCalendarView(row, row.ID == minID))
+	}
+	return out
+}
+
+func lowestCalendarID(rows []store.MailboxCalendars) int64 {
+	if len(rows) == 0 {
+		return 0
+	}
+	minID := rows[0].ID
+	for _, row := range rows[1:] {
+		if row.ID < minID {
+			minID = row.ID
+		}
+	}
+	return minID
+}
+
 func (h MailboxCalendarHandler) principal(c *gin.Context) (appcollab.Principal, bool) {
 	bindPlatformScope(c)
 	session, ok := middleware.GetMailboxSession(c)
@@ -99,22 +177,412 @@ func (h MailboxCalendarHandler) principal(c *gin.Context) (appcollab.Principal, 
 	return appcollab.Principal{TenantID: session.TenantID, MailboxID: session.MailboxID}, true
 }
 
-type calendarEventJSON struct {
-	store.MailboxEvents
-	StartsAt  time.Time `json:"starts_at"`
-	EndsAt    time.Time `json:"ends_at"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+type calendarEventView struct {
+	ID                  int64                       `json:"id"`
+	TenantID            int64                       `json:"tenant_id"`
+	MailboxID           int64                       `json:"mailbox_id"`
+	CalendarID          int64                       `json:"calendar_id"`
+	UID                 string                      `json:"uid"`
+	Version             int64                       `json:"version"`
+	Sequence            int32                       `json:"sequence"`
+	Summary             string                      `json:"summary"`
+	Description         string                      `json:"description"`
+	Location            string                      `json:"location"`
+	StartsAt            string                      `json:"starts_at"`
+	EndsAt              string                      `json:"ends_at"`
+	AllDay              bool                        `json:"all_day"`
+	Timezone            string                      `json:"timezone"`
+	Rrule               string                      `json:"rrule"`
+	Status              string                      `json:"status"`
+	CreatedAt           string                      `json:"created_at"`
+	UpdatedAt           string                      `json:"updated_at"`
+	Attendees           []collab.AttendeeState      `json:"attendees"`
+	RecurrenceOverrides []collab.OccurrenceOverride `json:"recurrence_overrides"`
+	Organizer           string                      `json:"organizer"`
+	InvitationSequence  int32                       `json:"invitation_sequence"`
+	InvitationDigest    string                      `json:"invitation_digest"`
+	InvitationResponse  string                      `json:"invitation_response"`
+	Reminders           []int                       `json:"reminders"`
+	Instances           []collab.OccurrenceOverride `json:"instances"`
+	Occurrences         []string                    `json:"occurrences"`
+	rawStartsAt         int64
 }
 
-func formatCalendarEventJSON(row store.MailboxEvents) calendarEventJSON {
-	return calendarEventJSON{
-		MailboxEvents: row,
-		StartsAt:      timeutil.FromMicro(row.StartsAt).UTC(),
-		EndsAt:        timeutil.FromMicro(row.EndsAt).UTC(),
-		CreatedAt:     timeutil.FromMicro(row.CreatedAt).UTC(),
-		UpdatedAt:     timeutil.FromMicro(row.UpdatedAt).UTC(),
+func formatEventView(row store.MailboxEvents, event collab.Event, instances []collab.OccurrenceOverride, occurrences []time.Time) calendarEventView {
+	overrides := event.Overrides
+	if overrides == nil {
+		overrides = []collab.OccurrenceOverride{}
 	}
+	reminders := event.ReminderMinutes
+	if reminders == nil {
+		reminders = []int{}
+	}
+	if instances == nil {
+		instances = []collab.OccurrenceOverride{}
+	}
+	occ := make([]string, 0, len(occurrences))
+	for _, stamp := range occurrences {
+		occ = append(occ, stamp.UTC().Format(time.RFC3339))
+	}
+	return calendarEventView{
+		ID:                  row.ID,
+		TenantID:            row.TenantID,
+		MailboxID:           row.MailboxID,
+		CalendarID:          row.CalendarID,
+		UID:                 row.Uid,
+		Version:             row.Version,
+		Sequence:            row.Sequence,
+		Summary:             row.Summary,
+		Description:         row.Description,
+		Location:            row.Location,
+		StartsAt:            formatRFC3339(row.StartsAt),
+		EndsAt:              formatRFC3339(row.EndsAt),
+		AllDay:              row.AllDay,
+		Timezone:            row.Timezone,
+		Rrule:               row.Rrule,
+		Status:              row.Status,
+		CreatedAt:           formatRFC3339(row.CreatedAt),
+		UpdatedAt:           formatRFC3339(row.UpdatedAt),
+		Attendees:           collab.AttendeeStates(event),
+		RecurrenceOverrides: overrides,
+		Organizer:           row.Organizer,
+		InvitationSequence:  row.InvitationSequence,
+		InvitationDigest:    row.InvitationDigest,
+		InvitationResponse:  row.InvitationResponse,
+		Reminders:           reminders,
+		Instances:           instances,
+		Occurrences:         occ,
+		rawStartsAt:         row.StartsAt,
+	}
+}
+
+func formatEventRow(row store.MailboxEvents) (calendarEventView, error) {
+	event, _, err := appcollab.EventFromRow(row)
+	if err != nil {
+		return calendarEventView{}, err
+	}
+	return formatEventView(row, event, nil, nil), nil
+}
+
+// ListCalendars returns all active calendars for the authenticated mailbox,
+// ensuring a default calendar exists on first read.
+func (h MailboxCalendarHandler) ListCalendars(c *gin.Context) {
+	p, ok := h.principal(c)
+	if !ok {
+		return
+	}
+	cs, ok := h.Service.Q.(calendarStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	ctx := platformCtx(c)
+	cals, err := cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	if len(cals) == 0 {
+		if _, err = h.Service.EnsureCalendar(ctx, p, newDefaultCalendarName, "UTC"); err != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		cals, err = cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
+		if err != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"calendars": formatCalendarViews(cals)})
+}
+
+// CreateCalendar creates an additional calendar for the authenticated mailbox.
+func (h MailboxCalendarHandler) CreateCalendar(c *gin.Context) {
+	p, ok := h.principal(c)
+	if !ok {
+		return
+	}
+	cs, ok := h.Service.Q.(calendarStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	var req calendarRequest
+	if !bindMailboxMessage(c, &req) {
+		return
+	}
+	name, tz, color, err := collab.NormalizeCalendar(req.Name, req.Timezone, req.Color)
+	if err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
+		return
+	}
+	ctx := platformCtx(c)
+	row, err := cs.PlatformInsertCalendar(ctx, store.PlatformInsertCalendarParams{
+		TenantID:  p.TenantID,
+		MailboxID: p.MailboxID,
+		Name:      name,
+		Timezone:  tz,
+		Color:     color,
+	})
+	if appcollab.IsConflict(err) {
+		authError(c, http.StatusConflict, "CALENDAR_CONFLICT")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	isDefault := false
+	if cals, listErr := cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID}); listErr == nil {
+		isDefault = row.ID == lowestCalendarID(cals)
+	}
+	c.JSON(http.StatusCreated, formatCalendarView(row, isDefault))
+}
+
+// UpdateCalendar updates one calendar owned by the authenticated mailbox.
+func (h MailboxCalendarHandler) UpdateCalendar(c *gin.Context) {
+	p, ok := h.principal(c)
+	if !ok {
+		return
+	}
+	cs, ok := h.Service.Q.(calendarStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	var req calendarRequest
+	if !bindMailboxMessage(c, &req) {
+		return
+	}
+	if req.Version < 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	name, tz, color, err := collab.NormalizeCalendar(req.Name, req.Timezone, req.Color)
+	if err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
+		return
+	}
+	ctx := platformCtx(c)
+	row, err := cs.PlatformUpdateCalendar(ctx, store.PlatformUpdateCalendarParams{
+		TenantID:        p.TenantID,
+		MailboxID:       p.MailboxID,
+		ID:              id,
+		Name:            name,
+		Timezone:        tz,
+		Color:           color,
+		ExpectedVersion: req.Version,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if req.Version > 0 {
+			if _, getErr := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id}); getErr == nil {
+				authError(c, http.StatusConflict, "CALENDAR_CONFLICT")
+				return
+			} else if !errors.Is(getErr, pgx.ErrNoRows) {
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+		}
+		authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
+		return
+	}
+	if appcollab.IsConflict(err) {
+		authError(c, http.StatusConflict, "CALENDAR_CONFLICT")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	isDefault := false
+	if cals, listErr := cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID}); listErr == nil {
+		isDefault = row.ID == lowestCalendarID(cals)
+	}
+	c.JSON(http.StatusOK, formatCalendarView(row, isDefault))
+}
+
+func optionalDeleteCalendarVersion(c *gin.Context) (int64, bool) {
+	if raw := strings.TrimSpace(c.Query("version")); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return 0, false
+		}
+		return v, true
+	}
+	if c.Request.Body == nil {
+		return 0, true
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4096))
+	if err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return 0, false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return 0, true
+	}
+	var body struct {
+		Version int64 `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Version < 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return 0, false
+	}
+	return body.Version, true
+}
+
+func deleteCalendarWithStore(ctx context.Context, cs calendarStore, p appcollab.Principal, id, version int64) (int, string) {
+	cals, err := cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
+	if err != nil {
+		return http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+	}
+	if len(cals) <= 1 {
+		return http.StatusBadRequest, "CANNOT_DELETE_LAST_CALENDAR"
+	}
+	found := false
+	for _, cal := range cals {
+		if cal.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return http.StatusNotFound, "CALENDAR_NOT_FOUND"
+	}
+	if err = cs.PlatformSoftDeleteEventsByCalendar(ctx, store.PlatformSoftDeleteEventsByCalendarParams{TenantID: p.TenantID, MailboxID: p.MailboxID, CalendarID: id}); err != nil {
+		return http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+	}
+	if _, err = cs.PlatformSoftDeleteCalendar(ctx, store.PlatformSoftDeleteCalendarParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, ExpectedVersion: version}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if version > 0 {
+				if _, getErr := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id}); getErr == nil {
+					return http.StatusConflict, "CALENDAR_CONFLICT"
+				} else if !errors.Is(getErr, pgx.ErrNoRows) {
+					return http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+				}
+			}
+			return http.StatusNotFound, "CALENDAR_NOT_FOUND"
+		}
+		return http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+	}
+	return 0, ""
+}
+
+// DeleteCalendar soft-deletes a non-final calendar and its events.
+func (h MailboxCalendarHandler) DeleteCalendar(c *gin.Context) {
+	p, ok := h.principal(c)
+	if !ok {
+		return
+	}
+	cs, ok := h.Service.Q.(calendarStore)
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	version, ok := optionalDeleteCalendarVersion(c)
+	if !ok {
+		return
+	}
+	ctx := platformCtx(c)
+	if h.Pool != nil {
+		tx, txErr := h.Pool.MailboxTx(c.Request.Context(), p.TenantID, p.MailboxID)
+		if txErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if status, code := deleteCalendarWithStore(ctx, db.Queries(tx), p, id, version); code != "" {
+			authError(c, status, code)
+			return
+		}
+		if err = tx.Commit(c.Request.Context()); err != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+	} else if status, code := deleteCalendarWithStore(ctx, cs, p, id, version); code != "" {
+		authError(c, status, code)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func eventMatchesSearch(event collab.Event, query string) bool {
+	if query == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(event.Summary), query) ||
+		strings.Contains(strings.ToLower(event.Description), query) ||
+		strings.Contains(strings.ToLower(event.Location), query) {
+		return true
+	}
+	for _, attendee := range event.Attendees {
+		if strings.Contains(strings.ToLower(attendee), query) {
+			return true
+		}
+	}
+	for _, override := range event.Overrides {
+		if strings.Contains(strings.ToLower(override.Summary), query) ||
+			strings.Contains(strings.ToLower(override.Description), query) ||
+			strings.Contains(strings.ToLower(override.Location), query) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildListedEventView(row store.MailboxEvents, start, end time.Time, searchQ string) (calendarEventView, bool, error) {
+	event, _, normErr := appcollab.EventFromRow(row)
+	if normErr != nil {
+		return calendarEventView{}, false, normErr
+	}
+	if !eventMatchesSearch(event, searchQ) {
+		return calendarEventView{}, false, nil
+	}
+	times, expandErr := collab.ExpandInstances(event, start, end)
+	if expandErr != nil {
+		return calendarEventView{}, false, expandErr
+	}
+	if len(times) == 0 && (!event.StartsAt.Before(end) || !event.EndsAt.After(start)) {
+		visibleException := false
+		for _, exception := range event.Overrides {
+			if exception.StartsAt.Before(end) && exception.EndsAt.After(start) {
+				visibleException = true
+				break
+			}
+		}
+		if !visibleException {
+			return calendarEventView{}, false, nil
+		}
+	}
+	instances := make([]collab.OccurrenceOverride, 0, len(times))
+	for _, occStart := range times {
+		one := collab.InstanceAt(event, occStart)
+		original := occStart
+		if one.RecurrenceID != "" {
+			original, _ = time.Parse(time.RFC3339, one.RecurrenceID)
+		}
+		instances = append(instances, collab.OccurrenceOverride{
+			RecurrenceID: original,
+			Summary:      one.Summary,
+			Description:  one.Description,
+			Location:     one.Location,
+			StartsAt:     one.StartsAt,
+			EndsAt:       one.EndsAt,
+			AllDay:       one.AllDay,
+			Status:       one.Status,
+		})
+	}
+	return formatEventView(row, event, instances, times), true, nil
 }
 
 // ListEvents returns events overlapping the requested window.
@@ -128,89 +596,183 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var rows []store.MailboxEvents
-	var err error
-	next := int64(0)
-	if q, ok := h.Service.Q.(*store.Queries); ok {
-		cursor, e := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
-		if e != nil || cursor < 0 {
-			authError(c, 400, "INVALID_PARAMS")
-			return
-		}
-		rows, err = q.PlatformListCalendarEventsPage(platformCtx(c), store.PlatformListCalendarEventsPageParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor, RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 201})
-		if len(rows) > 200 {
-			rows = rows[:200]
-			next = rows[len(rows)-1].ID
-		}
-	} else {
-		rows, err = h.Service.Q.PlatformListEvents(platformCtx(c), store.PlatformListEventsParams{TenantID: p.TenantID, MailboxID: p.MailboxID, RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 200})
-	}
-	if err != nil {
-		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+	cursor, err := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
+	if err != nil || cursor < 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	type listedEvent struct {
-		Reminders []int `json:"reminders"`
-		store.MailboxEvents
-		StartsAt            time.Time                   `json:"starts_at"`
-		EndsAt              time.Time                   `json:"ends_at"`
-		CreatedAt           time.Time                   `json:"created_at"`
-		UpdatedAt           time.Time                   `json:"updated_at"`
-		Instances           []collab.OccurrenceOverride `json:"instances"`
-		Occurrences         []time.Time                 `json:"occurrences"`
-		RecurrenceOverrides []collab.OccurrenceOverride `json:"recurrence_overrides"`
-		Attendees           []collab.AttendeeState      `json:"attendees"`
+	var filterCalID int64
+	if raw := strings.TrimSpace(c.Query("calendar_id")); raw != "" {
+		parsed, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || parsed <= 0 {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		filterCalID = parsed
 	}
-	out := make([]listedEvent, 0, len(rows))
-	for _, row := range rows {
-		event, _, normErr := appcollab.EventFromRow(row)
-		if normErr != nil {
-			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
-			return
-		}
-		times, expandErr := collab.ExpandInstances(event, start, end)
-		if expandErr != nil {
-			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
-			return
-		}
-		if len(times) == 0 && (!event.StartsAt.Before(end) || !event.EndsAt.After(start)) {
-			visibleException := false
-			for _, exception := range event.Overrides {
-				if exception.StartsAt.Before(end) && exception.EndsAt.After(start) {
-					visibleException = true
-					break
+	searchQ := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	ctx := platformCtx(c)
+	const pageLimit = 200
+	out := make([]calendarEventView, 0)
+	next := int64(0)
+
+	if q, isPG := h.Service.Q.(*store.Queries); isPG {
+		if filterCalID == 0 && searchQ == "" {
+			rows, listErr := q.PlatformListCalendarEventsPage(ctx, store.PlatformListCalendarEventsPageParams{
+				TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor,
+				RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: pageLimit + 1,
+			})
+			if listErr != nil {
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+			if len(rows) > pageLimit {
+				rows = rows[:pageLimit]
+				next = rows[len(rows)-1].ID
+			}
+			for _, row := range rows {
+				view, keep, buildErr := buildListedEventView(row, start, end, "")
+				if buildErr != nil {
+					authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+					return
+				}
+				if keep {
+					out = append(out, view)
 				}
 			}
-			if !visibleException {
+		} else {
+			pageCursor := cursor
+			const maxScanPages = 25
+			for range maxScanPages {
+				page, listErr := q.PlatformListCalendarEventsPage(ctx, store.PlatformListCalendarEventsPageParams{
+					TenantID: p.TenantID, MailboxID: p.MailboxID, ID: pageCursor,
+					RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: pageLimit + 1,
+				})
+				if listErr != nil {
+					authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+					return
+				}
+				hasMore := len(page) > pageLimit
+				if hasMore {
+					page = page[:pageLimit]
+				}
+				if len(page) == 0 {
+					next = 0
+					break
+				}
+				lastExamined := pageCursor
+				hitLimit := false
+				for _, row := range page {
+					if filterCalID > 0 && row.CalendarID != filterCalID {
+						lastExamined = row.ID
+						continue
+					}
+					view, keep, buildErr := buildListedEventView(row, start, end, searchQ)
+					if buildErr != nil {
+						authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+						return
+					}
+					if keep {
+						if len(out) >= pageLimit {
+							next = lastExamined
+							hitLimit = true
+							break
+						}
+						out = append(out, view)
+					}
+					lastExamined = row.ID
+				}
+				if hitLimit {
+					break
+				}
+				if !hasMore {
+					next = 0
+					break
+				}
+				pageCursor = page[len(page)-1].ID
+				next = pageCursor
+			}
+		}
+	} else {
+		rows, listErr := h.Service.Q.PlatformListEvents(ctx, store.PlatformListEventsParams{
+			TenantID: p.TenantID, MailboxID: p.MailboxID,
+			RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: pageLimit,
+		})
+		if listErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		for _, row := range rows {
+			if cursor > 0 && row.ID <= cursor {
 				continue
 			}
-		}
-		instances := make([]collab.OccurrenceOverride, 0, len(times))
-		for _, start := range times {
-			one := collab.InstanceAt(event, start)
-			original := start
-			if one.RecurrenceID != "" {
-				original, _ = time.Parse(time.RFC3339, one.RecurrenceID)
+			if filterCalID > 0 && row.CalendarID != filterCalID {
+				continue
 			}
-			instances = append(instances, collab.OccurrenceOverride{RecurrenceID: original, Summary: one.Summary, Description: one.Description, Location: one.Location, StartsAt: one.StartsAt, EndsAt: one.EndsAt, AllDay: one.AllDay, Status: one.Status})
+			view, keep, buildErr := buildListedEventView(row, start, end, searchQ)
+			if buildErr != nil {
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+			if keep {
+				out = append(out, view)
+			}
 		}
-		out = append(out, listedEvent{
-			Reminders:           event.ReminderMinutes,
-			Instances:           instances,
-			MailboxEvents:       row,
-			StartsAt:            timeutil.FromMicro(row.StartsAt).UTC(),
-			EndsAt:              timeutil.FromMicro(row.EndsAt).UTC(),
-			CreatedAt:           timeutil.FromMicro(row.CreatedAt).UTC(),
-			UpdatedAt:           timeutil.FromMicro(row.UpdatedAt).UTC(),
-			Occurrences:         times,
-			Attendees:           collab.AttendeeStates(event),
-			RecurrenceOverrides: event.Overrides,
-		})
 	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].rawStartsAt != out[j].rawStartsAt {
+			return out[i].rawStartsAt < out[j].rawStartsAt
+		}
+		return out[i].ID < out[j].ID
+	})
 	c.JSON(http.StatusOK, gin.H{"events": out, "next_cursor": next})
 }
 
-// CreateEvent stores one normalized event on the default calendar.
+func (h MailboxCalendarHandler) resolveTargetCalendar(ctx context.Context, p appcollab.Principal, calID int64, timezone string) (store.MailboxCalendars, int, string) {
+	if calID < 0 {
+		return store.MailboxCalendars{}, http.StatusBadRequest, "INVALID_PARAMS"
+	}
+	if calID > 0 {
+		cs, ok := h.Service.Q.(calendarStore)
+		if !ok {
+			return store.MailboxCalendars{}, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE"
+		}
+		cal, err := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: calID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.MailboxCalendars{}, http.StatusNotFound, "CALENDAR_NOT_FOUND"
+		}
+		if err != nil {
+			return store.MailboxCalendars{}, http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+		}
+		return cal, 0, ""
+	}
+	if cs, ok := h.Service.Q.(calendarStore); ok {
+		cals, err := cs.PlatformListCalendars(ctx, store.PlatformListCalendarsParams{TenantID: p.TenantID, MailboxID: p.MailboxID})
+		if err != nil {
+			return store.MailboxCalendars{}, http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+		}
+		if len(cals) > 0 {
+			minID := lowestCalendarID(cals)
+			for _, cal := range cals {
+				if cal.ID == minID {
+					return cal, 0, ""
+				}
+			}
+			return cals[0], 0, ""
+		}
+	}
+	cal, err := h.Service.EnsureCalendar(ctx, p, newDefaultCalendarName, timezone)
+	if errors.Is(err, collab.ErrInvalidEvent) {
+		return store.MailboxCalendars{}, http.StatusBadRequest, "INVALID_PARAMS"
+	}
+	if err != nil {
+		return store.MailboxCalendars{}, http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
+	}
+	return cal, 0, ""
+}
+
+// CreateEvent stores one normalized event on the target or default calendar.
 func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 	p, ok := h.principal(c)
 	if !ok {
@@ -224,16 +786,13 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 	if !ok {
 		return
 	}
-	cal, err := h.Service.EnsureCalendar(c.Request.Context(), p, defaultCalendarName, event.Timezone)
-	if errors.Is(err, collab.ErrInvalidEvent) {
-		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+	ctx := platformCtx(c)
+	cal, status, errCode := h.resolveTargetCalendar(ctx, p, req.CalendarID, event.Timezone)
+	if errCode != "" {
+		authError(c, status, errCode)
 		return
 	}
-	if err != nil {
-		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
-		return
-	}
-	row, err := h.Service.CreateEvent(c.Request.Context(), p, cal.ID, req.UID, event)
+	row, err := h.Service.CreateEvent(ctx, p, cal.ID, req.UID, event)
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -246,7 +805,61 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusCreated, formatCalendarEventJSON(store.MailboxEvents(row)))
+	view, err := formatEventRow(store.MailboxEvents(row))
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	c.JSON(http.StatusCreated, view)
+}
+
+func preserveAttendeeStatuses(event collab.Event, rawAttendees []byte) collab.Event {
+	if len(event.Attendees) == 0 {
+		return event
+	}
+	_, rawStatus := appcollab.DecodeAttendees(rawAttendees)
+	if len(rawStatus) == 0 {
+		return event
+	}
+	existingStatus := make(map[string]string, len(rawStatus))
+	for k, v := range rawStatus {
+		normKey := strings.ToLower(strings.TrimSpace(k))
+		if normKey != "" && collab.ValidPartStat(v) {
+			existingStatus[normKey] = v
+		}
+	}
+	if len(existingStatus) == 0 {
+		return event
+	}
+	merged := make(map[string]string, len(event.Attendees))
+	for _, email := range event.Attendees {
+		if explicit, ok := event.AttendeeStatus[email]; ok && collab.ValidPartStat(explicit) {
+			merged[email] = explicit
+			continue
+		}
+		if stored, ok := existingStatus[email]; ok {
+			merged[email] = stored
+		}
+	}
+	if len(merged) > 0 {
+		event.AttendeeStatus = merged
+	}
+	return event
+}
+
+func (h MailboxCalendarHandler) writeMoveEventCalendarError(ctx context.Context, c *gin.Context, cs calendarStore, p appcollab.Principal, calID int64, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, calErr := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: calID}); errors.Is(calErr, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
+			return
+		} else if calErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		authError(c, http.StatusConflict, "EVENT_CONFLICT")
+		return
+	}
+	h.writeUpdateEventError(c, err)
 }
 
 // UpdateEvent requires the version the user last read.
@@ -261,7 +874,7 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 		return
 	}
 	var req eventRequest
-	if !bindMailboxMessage(c, &req) || req.Version <= 0 {
+	if !bindMailboxMessage(c, &req) || req.Version <= 0 || req.CalendarID < 0 {
 		if !c.IsAborted() {
 			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		}
@@ -271,14 +884,123 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ctx := platformCtx(c)
+	var currentCalID int64
 	if req.RecurrenceID != "" {
 		var good bool
 		event, good = h.occurrenceEdit(c, p, id, req.Version, req.RecurrenceID, event)
 		if !good {
 			return
 		}
+		if req.CalendarID > 0 {
+			existingRow, getErr := h.Service.Q.PlatformGetEvent(ctx, store.PlatformGetEventParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id})
+			if errors.Is(getErr, pgx.ErrNoRows) {
+				authError(c, http.StatusConflict, "EVENT_CONFLICT")
+				return
+			}
+			if getErr != nil {
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+			currentCalID = existingRow.CalendarID
+		}
+	} else {
+		existingRow, getErr := h.Service.Q.PlatformGetEvent(ctx, store.PlatformGetEventParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id})
+		if errors.Is(getErr, pgx.ErrNoRows) {
+			authError(c, http.StatusConflict, "EVENT_CONFLICT")
+			return
+		}
+		if getErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		currentCalID = existingRow.CalendarID
+		event = preserveAttendeeStatuses(event, existingRow.Attendees)
 	}
-	row, err := h.Service.UpdateEvent(c.Request.Context(), p, id, req.Version, event)
+
+	moveCalendar := req.CalendarID > 0 && req.CalendarID != currentCalID
+	var cs calendarStore
+	if moveCalendar {
+		var csOK bool
+		cs, csOK = h.Service.Q.(calendarStore)
+		if !csOK {
+			authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+			return
+		}
+	}
+
+	var resultRow store.MailboxEvents
+	if moveCalendar && h.Pool != nil {
+		tx, txErr := h.Pool.MailboxTx(c.Request.Context(), p.TenantID, p.MailboxID)
+		if txErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		q := db.Queries(tx)
+		if _, calErr := q.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: req.CalendarID}); calErr != nil {
+			if errors.Is(calErr, pgx.ErrNoRows) {
+				authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
+				return
+			}
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		updated, upErr := (appcollab.Service{Q: q}).UpdateEvent(ctx, p, id, req.Version, event)
+		if upErr != nil {
+			h.writeUpdateEventError(c, upErr)
+			return
+		}
+		moved, moveErr := q.PlatformUpdateEventCalendar(ctx, store.PlatformUpdateEventCalendarParams{
+			TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, CalendarID: req.CalendarID, Version: updated.Version,
+		})
+		if moveErr != nil {
+			h.writeMoveEventCalendarError(ctx, c, q, p, req.CalendarID, moveErr)
+			return
+		}
+		if commitErr := tx.Commit(c.Request.Context()); commitErr != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
+		resultRow = store.MailboxEvents(moved)
+	} else {
+		if moveCalendar {
+			if _, calErr := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: req.CalendarID}); calErr != nil {
+				if errors.Is(calErr, pgx.ErrNoRows) {
+					authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
+					return
+				}
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+		}
+		updated, upErr := h.Service.UpdateEvent(ctx, p, id, req.Version, event)
+		if upErr != nil {
+			h.writeUpdateEventError(c, upErr)
+			return
+		}
+		resultRow = store.MailboxEvents(updated)
+		if moveCalendar {
+			moved, moveErr := cs.PlatformUpdateEventCalendar(ctx, store.PlatformUpdateEventCalendarParams{
+				TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, CalendarID: req.CalendarID, Version: updated.Version,
+			})
+			if moveErr != nil {
+				h.writeMoveEventCalendarError(ctx, c, cs, p, req.CalendarID, moveErr)
+				return
+			}
+			resultRow = store.MailboxEvents(moved)
+		}
+	}
+
+	view, err := formatEventRow(resultRow)
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+func (h MailboxCalendarHandler) writeUpdateEventError(c *gin.Context, err error) {
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -287,11 +1009,7 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 		authError(c, http.StatusConflict, "EVENT_CONFLICT")
 		return
 	}
-	if err != nil {
-		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
-		return
-	}
-	c.JSON(http.StatusOK, formatCalendarEventJSON(store.MailboxEvents(row)))
+	authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 }
 
 // DeleteEvent tombstones one event at the expected version.
@@ -326,10 +1044,10 @@ func (h MailboxCalendarHandler) DeleteEvent(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
-// ExportCalendarICS streams every event in the mailbox default calendar as a
-// single iCalendar (RFC 5545) document. Optional from/to bound the stored
-// window; the default covers a wide historical/future range so a full export
-// is the default behavior.
+// ExportCalendarICS streams every event in the requested calendar (or all active
+// calendars when calendar_id is omitted) as a single iCalendar (RFC 5545) document.
+// Optional from/to bound the stored window; the default covers a wide
+// historical/future range so a full export is the default behavior.
 // GET /mailbox/calendars/export.ics
 func (h MailboxCalendarHandler) ExportCalendarICS(c *gin.Context) {
 	p, ok := h.principal(c)
@@ -354,13 +1072,86 @@ func (h MailboxCalendarHandler) ExportCalendarICS(c *gin.Context) {
 		}
 		end = parsed
 	}
-	rows, err := h.Service.Q.PlatformListEvents(platformCtx(c), store.PlatformListEventsParams{
-		TenantID: p.TenantID, MailboxID: p.MailboxID,
-		RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 1001,
-	})
-	if err != nil {
-		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
-		return
+	var filterCalID int64
+	if raw := strings.TrimSpace(c.Query("calendar_id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		filterCalID = parsed
+	}
+	ctx := platformCtx(c)
+	if filterCalID > 0 {
+		if cs, ok := h.Service.Q.(calendarStore); ok {
+			if _, err := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: filterCalID}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
+					return
+				}
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+		}
+	}
+
+	var rows []store.MailboxEvents
+	if filterCalID > 0 {
+		if q, isPG := h.Service.Q.(*store.Queries); isPG {
+			pageCursor := int64(0)
+			const maxExportScanPages = 50
+			for range maxExportScanPages {
+				page, err := q.PlatformListCalendarEventsPage(ctx, store.PlatformListCalendarEventsPageParams{
+					TenantID: p.TenantID, MailboxID: p.MailboxID, ID: pageCursor,
+					RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 201,
+				})
+				if err != nil {
+					authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+					return
+				}
+				hasMore := len(page) > 200
+				if hasMore {
+					page = page[:200]
+				}
+				for _, row := range page {
+					if row.CalendarID == filterCalID {
+						rows = append(rows, row)
+						if len(rows) > 1000 {
+							authError(c, 413, "DATA_EXPORT_TOO_LARGE")
+							return
+						}
+					}
+				}
+				if !hasMore || len(page) == 0 {
+					break
+				}
+				pageCursor = page[len(page)-1].ID
+			}
+		} else {
+			allRows, err := h.Service.Q.PlatformListEvents(ctx, store.PlatformListEventsParams{
+				TenantID: p.TenantID, MailboxID: p.MailboxID,
+				RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 1001,
+			})
+			if err != nil {
+				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+				return
+			}
+			for _, row := range allRows {
+				if row.CalendarID == filterCalID {
+					rows = append(rows, row)
+				}
+			}
+		}
+	} else {
+		var err error
+		rows, err = h.Service.Q.PlatformListEvents(ctx, store.PlatformListEventsParams{
+			TenantID: p.TenantID, MailboxID: p.MailboxID,
+			RangeStart: timestamptz(start), RangeEnd: timestamptz(end), PageLimit: 1001,
+		})
+		if err != nil {
+			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+			return
+		}
 	}
 	if len(rows) > 1000 {
 		authError(c, 413, "DATA_EXPORT_TOO_LARGE")
@@ -434,17 +1225,23 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	cal, err := h.Service.EnsureCalendar(c.Request.Context(), p, defaultCalendarName, event.Timezone)
+	ctx := platformCtx(c)
+	cal, status, errCode := h.resolveTargetCalendar(ctx, p, 0, event.Timezone)
+	if errCode != "" {
+		authError(c, status, errCode)
+		return
+	}
+	row, err := h.Service.CreateEvent(ctx, p, cal.ID, "", event)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	row, err := h.Service.CreateEvent(c.Request.Context(), p, cal.ID, "", event)
+	view, err := formatEventRow(store.MailboxEvents(row))
 	if err != nil {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusCreated, formatCalendarEventJSON(store.MailboxEvents(row)))
+	c.JSON(http.StatusCreated, view)
 }
 
 func eventFrom(c *gin.Context, req eventRequest) (collab.Event, bool) {
@@ -519,13 +1316,14 @@ func (h MailboxCalendarHandler) ImportEventsCSV(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	cal, err := h.Service.EnsureCalendar(c.Request.Context(), p, defaultCalendarName, "UTC")
-	if err != nil {
-		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+	ctx := platformCtx(c)
+	cal, status, errCode := h.resolveTargetCalendar(ctx, p, 0, "UTC")
+	if errCode != "" {
+		authError(c, status, errCode)
 		return
 	}
 	for _, event := range events {
-		if _, err = h.Service.CreateEvent(c.Request.Context(), p, cal.ID, "", event); err != nil {
+		if _, err = h.Service.CreateEvent(ctx, p, cal.ID, "", event); err != nil {
 			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 			return
 		}
