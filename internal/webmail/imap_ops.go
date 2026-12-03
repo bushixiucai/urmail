@@ -9,12 +9,16 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/mailauth"
 )
 
 // maxServerThreadFolderMessages bounds server-side UID THREAD execution.
 const maxServerThreadFolderMessages = 2000
+
+// Previews are optional. A cold message store must not hold the entire page.
+const listPreviewBudget = 650 * time.Millisecond
 
 // ListMessages SELECTs the folder, computes the ordered UID sequence, then
 // FETCHes one cursor-anchored page.
@@ -132,10 +136,12 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	}
 	// Establish the risk before fetching the page: if counting fails, a
 	// successful subsequent page FETCH is required before degrading safely.
-	var folderUIDs []uint32
+	folderCount := matched
 	var countErr error
-	if opts.Thread {
+	if opts.Thread && matched <= maxServerThreadFolderMessages && criteria != "" && criteria != "ALL" {
+		var folderUIDs []uint32
 		folderUIDs, countErr = c.uidSearch(ctx, "")
+		folderCount = len(folderUIDs)
 		if ctx.Err() != nil {
 			c.discard()
 			return ListResult{}, ctx.Err()
@@ -150,12 +156,23 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	if err != nil {
 		return ListResult{}, err
 	}
+	previewTimedOut := false
 	if opts.Preview {
-		// One batched command downloads the page's snippets; failures only
-		// leave the previews empty (see preview_fetch.go).
-		if err := c.attachPreviews(ctx, summaries); err != nil {
+		previewCtx, cancel := context.WithTimeout(ctx, listPreviewBudget)
+		previewErr := c.attachPreviews(previewCtx, summaries)
+		deadline, _ := previewCtx.Deadline()
+		cancel()
+		if err := ctx.Err(); err != nil {
 			return ListResult{}, err
 		}
+		if previewErr != nil {
+			if time.Now().Before(deadline) {
+				return ListResult{}, previewErr
+			}
+			previewTimedOut = true
+		}
+		// A timed-out optional FETCH was discarded by finishIMAPError.
+		// The already verified page can still be returned without snippets.
 	}
 
 	threadMode := ""
@@ -165,7 +182,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		threadScope = ThreadScopeFolder
 		// Count the entire folder, not just a filtered search. This guard
 		// does not bound header byte sizes in smaller folders.
-		if countErr != nil || len(folderUIDs) > maxServerThreadFolderMessages {
+		if previewTimedOut || countErr != nil || folderCount > maxServerThreadFolderMessages {
 			threadScope = "unverified"
 			for i := range summaries {
 				summaries[i].ThreadVerification = "unverified"
@@ -223,6 +240,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 			}
 		}
 	}
+
 	return ListResult{
 		UIDValidity:  c.selectedUIDValidity,
 		Messages:     summaries,

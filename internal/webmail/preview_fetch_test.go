@@ -304,6 +304,14 @@ func TestListMessagesPreviewByteBudgets(t *testing.T) {
 }
 
 func TestListMessagesPreviewFetchFailureDegradesGracefully(t *testing.T) {
+	testListMessagesPreviewFailure(t, false)
+}
+
+func TestListMessagesReturnsPageWhenPreviewTimesOut(t *testing.T) {
+	testListMessagesPreviewFailure(t, true)
+}
+
+func testListMessagesPreviewFailure(t *testing.T, waitForDeadline bool) {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -335,6 +343,12 @@ func TestListMessagesPreviewFetchFailureDegradesGracefully(t *testing.T) {
 			case strings.Contains(line, "UID SEARCH"):
 				_, _ = io.WriteString(w, "* SEARCH 4\r\n"+tag+" OK\r\n")
 			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):
+				if waitForDeadline {
+					// Hold the optional response until the client abandons the
+					// interrupted stream. The verified summary is already sent.
+					_, _ = r.ReadByte()
+					return
+				}
 				_, _ = io.WriteString(w, tag+" NO server refuses partial fetch\r\n")
 			case strings.Contains(line, "UID FETCH"):
 				_, _ = io.WriteString(w, "* 1 FETCH (UID 4 FLAGS () RFC822.SIZE 10 ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n"+tag+" OK\r\n")

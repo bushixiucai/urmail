@@ -56,3 +56,16 @@ func TestAdaptHTMLLeavesSmallWidths(t *testing.T) {
 		t.Fatalf("wide bucket missing: %s", out)
 	}
 }
+
+func TestAdaptHTMLPreservesImageSizeInFluidCells(t *testing.T) {
+	in := `<table width="600"><tr><td><img width="204" height="204" style="height:204px;width:100%"><img width="20" height="20" style="height:20px;width:100%"></td></tr></table>`
+	out := AdaptHTMLForViewport(in, Viewport{Width: 950})
+	for _, want := range []string{
+		`width="204" height="204" style="width:204px;max-width:100%;height:auto"`,
+		`width="20" height="20" style="width:20px;max-width:100%;height:auto"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+}

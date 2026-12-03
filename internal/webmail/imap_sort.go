@@ -2,8 +2,8 @@ package webmail
 
 import (
 	"context"
-	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -95,7 +95,6 @@ func (c *imapConn) uidThread(ctx context.Context, criteria string) (_ map[uint32
 }
 
 func parseUIDField(s string) (uint32, error) {
-	var n uint32
-	_, err := fmt.Sscanf(strings.TrimSpace(s), "%d", &n)
-	return n, err
+	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 32)
+	return uint32(n), err
 }
