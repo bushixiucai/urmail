@@ -3140,6 +3140,7 @@
   "webmail_next.mark_unread": "标为未读",
   "webmail_next.delete": "删除",
   "webmail_next.back_to_list": "返回列表",
+  "webmail_next.close_reading_pane": "关闭邮件详情",
   "webmail_next.star": "加星标",
   "webmail_next.ai_cue_long_mail": "这封邮件较长。",
   "webmail_next.ai_cue_foreign_mail": "需要先了解这封外语邮件的大意？",

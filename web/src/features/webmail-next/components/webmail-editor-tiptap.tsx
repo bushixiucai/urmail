@@ -65,7 +65,7 @@ export function WebmailEditorTiptap({
       const currentHtml = editor.getHTML();
       const currentText = editor.getText();
       if (content !== currentHtml && content !== currentText) {
-        editor.commands.setContent(content);
+        editor.commands.setContent(content, { emitUpdate: false });
       }
     }
   }, [content, editor]);

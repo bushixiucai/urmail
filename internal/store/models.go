@@ -849,6 +849,7 @@ type MailboxSessions struct {
 	RevokedAt       int64  `json:"revoked_at"`
 	CreatedAt       int64  `json:"created_at"`
 	OriginHost      string `json:"origin_host"`
+	ImapSecret      string `json:"imap_secret"`
 }
 
 type MailboxSettings struct {

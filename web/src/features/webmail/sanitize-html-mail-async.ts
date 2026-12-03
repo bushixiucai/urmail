@@ -90,6 +90,57 @@ function getWorker(): SanitizeWorker | null {
   }
 }
 
+const SANITIZE_CACHE_MAX = 64;
+const sanitizedCache = new Map<string, string>();
+const inflight = new Map<string, Promise<string>>();
+
+function inlineImagesFingerprint(
+  inlineImages?: Record<string, string>,
+): string {
+  if (!inlineImages) return "";
+  const keys = Object.keys(inlineImages);
+  if (keys.length === 0) return "";
+  keys.sort();
+  return keys
+    .map((k) => `${k}=${inlineImages[k].length}:${inlineImages[k].slice(-16)}`)
+    .join("|");
+}
+
+function sanitizeCacheKey(html: string, opts?: SanitizeOptions): string {
+  const remote = opts?.allowRemoteImages === true ? "1" : "0";
+  const inline = inlineImagesFingerprint(opts?.inlineImages);
+  return `${remote}:${inline}:${html}`;
+}
+
+function touchCache(key: string, value: string): string {
+  if (sanitizedCache.has(key)) sanitizedCache.delete(key);
+  sanitizedCache.set(key, value);
+  if (sanitizedCache.size > SANITIZE_CACHE_MAX) {
+    const oldest = sanitizedCache.keys().next().value;
+    if (oldest !== undefined) sanitizedCache.delete(oldest);
+  }
+  return value;
+}
+
+export function getCachedSanitizedHtml(
+  html: string,
+  opts?: SanitizeOptions,
+): string | null {
+  if (!html) return "";
+  const key = sanitizeCacheKey(html, opts);
+  const hit = sanitizedCache.get(key);
+  if (hit === undefined) return null;
+  // Refresh LRU order.
+  sanitizedCache.delete(key);
+  sanitizedCache.set(key, hit);
+  return hit;
+}
+
+export function clearSanitizeHtmlCacheForTests(): void {
+  sanitizedCache.clear();
+  inflight.clear();
+}
+
 /** True when a worker can be started. A missing Worker uses the sync sanitizer. */
 export function sanitizeWorkerAvailable(): boolean {
   if (workerBroken) return false;
@@ -102,11 +153,30 @@ export function sanitizeHtmlMailAsync(
   opts?: SanitizeOptions,
 ): Promise<string> {
   if (!html) return Promise.resolve("");
+  const key = sanitizeCacheKey(html, opts);
+  const cached = sanitizedCache.get(key);
+  if (cached !== undefined) {
+    touchCache(key, cached);
+    return Promise.resolve(cached);
+  }
+  const existing = inflight.get(key);
+  if (existing) return existing;
+
   const current = getWorker();
-  if (!current) return Promise.resolve(fallback(html, opts));
-  return new Promise((resolve) => {
+  if (!current) {
+    const result = touchCache(key, fallback(html, opts));
+    return Promise.resolve(result);
+  }
+  const promise = new Promise<string>((resolve) => {
     const id = nextId++;
-    const job: PendingJob = { html, opts, resolve };
+    const job: PendingJob = {
+      html,
+      opts,
+      resolve: (out) => {
+        inflight.delete(key);
+        resolve(touchCache(key, out));
+      },
+    };
     pending.set(id, job);
     try {
       current.postMessage({
@@ -117,9 +187,12 @@ export function sanitizeHtmlMailAsync(
       });
     } catch {
       pending.delete(id);
-      resolve(fallback(html, opts));
+      inflight.delete(key);
+      resolve(touchCache(key, fallback(html, opts)));
     }
   });
+  inflight.set(key, promise);
+  return promise;
 }
 
 /** Test hook. Pass null to restore the default Worker constructor. */
@@ -130,6 +203,8 @@ export function resetSanitizeWorkerForTests(
   worker = null;
   workerBroken = false;
   factoryOverride = factory;
+  inflight.clear();
+  sanitizedCache.clear();
   for (const [id, job] of pending) {
     pending.delete(id);
     job.resolve(fallback(job.html, job.opts));

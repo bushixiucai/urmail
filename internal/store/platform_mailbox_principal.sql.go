@@ -166,19 +166,20 @@ func (q *Queries) PlatformCreateSieveBridge(ctx context.Context, arg PlatformCre
 }
 
 const platformCreateVerifiedMailboxSession = `-- name: PlatformCreateVerifiedMailboxSession :one
-INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host)
-SELECT $1,m.tenant_id,m.id,md5(m.password_hash),now()+$2::interval,$3::text
+INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host,imap_secret)
+SELECT $1,m.tenant_id,m.id,md5(m.password_hash),now()+$2::interval,$3::text,$4::text
 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
-WHERE m.address=$4 AND m.password_hash=$5
+WHERE m.address=$5 AND m.password_hash=$6
 AND m.status='active' AND t.status='active' AND d.status='active'
 FOR UPDATE OF m
-RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host
+RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host,imap_secret
 `
 
 type PlatformCreateVerifiedMailboxSessionParams struct {
 	TokenHash    string          `json:"token_hash"`
 	Ttl          pgtype.Interval `json:"ttl"`
 	OriginHost   string          `json:"origin_host"`
+	ImapSecret   string          `json:"imap_secret"`
 	Address      string          `json:"address"`
 	ExpectedHash string          `json:"expected_hash"`
 }
@@ -191,6 +192,7 @@ func (q *Queries) PlatformCreateVerifiedMailboxSession(ctx context.Context, arg 
 		arg.TokenHash,
 		arg.Ttl,
 		arg.OriginHost,
+		arg.ImapSecret,
 		arg.Address,
 		arg.ExpectedHash,
 	)
@@ -204,12 +206,13 @@ func (q *Queries) PlatformCreateVerifiedMailboxSession(ctx context.Context, arg 
 		&i.RevokedAt,
 		&i.CreatedAt,
 		&i.OriginHost,
+		&i.ImapSecret,
 	)
 	return i, err
 }
 
 const platformGetMailboxSession = `-- name: PlatformGetMailboxSession :one
-SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host FROM mailbox_sessions s
+SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host,s.imap_secret FROM mailbox_sessions s
 JOIN mailboxes m ON m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
 JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
 WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
@@ -224,6 +227,7 @@ type PlatformGetMailboxSessionRow struct {
 	Address         string `json:"address"`
 	PasswordVersion string `json:"password_version"`
 	OriginHost      string `json:"origin_host"`
+	ImapSecret      string `json:"imap_secret"`
 }
 
 func (q *Queries) PlatformGetMailboxSession(ctx context.Context, tokenHash string) (PlatformGetMailboxSessionRow, error) {
@@ -237,6 +241,7 @@ func (q *Queries) PlatformGetMailboxSession(ctx context.Context, tokenHash strin
 		&i.Address,
 		&i.PasswordVersion,
 		&i.OriginHost,
+		&i.ImapSecret,
 	)
 	return i, err
 }
@@ -325,7 +330,7 @@ func (q *Queries) PlatformRecordRoundcubeNonce(ctx context.Context, nonce string
 }
 
 const platformRevokeMailboxSession = `-- name: PlatformRevokeMailboxSession :exec
-UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1
+UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,now()), imap_secret='' WHERE token_hash=$1
 `
 
 func (q *Queries) PlatformRevokeMailboxSession(ctx context.Context, tokenHash string) error {

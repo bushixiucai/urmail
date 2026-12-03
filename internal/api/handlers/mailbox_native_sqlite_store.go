@@ -72,16 +72,21 @@ func (s SQLiteMailboxStore) Lookup(ctx context.Context, address string) (int64, 
 	return row.TenantID, row.MailboxID, row.Address, row.PasswordHash, nil
 }
 
-const createVerifiedSessionSQL = `INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host)
-SELECT ?1,m.tenant_id,m.id,md5(m.password_hash),(CAST(strftime('%s','now') AS INTEGER)*1000000)+?2,?3
+const createVerifiedSessionSQL = `INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host,imap_secret)
+SELECT ?1,m.tenant_id,m.id,md5(m.password_hash),(CAST(strftime('%s','now') AS INTEGER)*1000000)+?2,?3,?4
 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
-WHERE m.address=?4 AND m.password_hash=?5
+WHERE m.address=?5 AND m.password_hash=?6
 AND m.status='active' AND t.status='active' AND d.status='active'
-RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host`
+RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host,imap_secret`
 
 // Create inserts a mailbox_sessions row; ErrNoRows-style mapping keeps the
 // handler's existing 401 semantics when the verified insert finds no row.
 func (s SQLiteMailboxStore) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (webmail.Session, error) {
+	return s.CreateWithSecret(ctx, tokenHash, address, expectedHash, remember, "")
+}
+
+// CreateWithSecret inserts a mailbox_sessions row with an optional sealed IMAP secret.
+func (s SQLiteMailboxStore) CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (webmail.Session, error) {
 	if s.DB == nil {
 		return webmail.Session{}, sql.ErrNoRows
 	}
@@ -98,10 +103,11 @@ func (s SQLiteMailboxStore) Create(ctx context.Context, tokenHash, address, expe
 		revokedAt       sql.NullInt64
 		createdAt       int64
 		originHost      string
+		outImapSecret   string
 	)
 	err := s.DB.QueryRowContext(ctx, createVerifiedSessionSQL,
-		tokenHash, ttl, webmail.OriginHost(ctx), address, expectedHash,
-	).Scan(&outTokenHash, &tenantID, &mailboxID, &passwordVersion, &expiresAt, &revokedAt, &createdAt, &originHost)
+		tokenHash, ttl, webmail.OriginHost(ctx), imapSecret, address, expectedHash,
+	).Scan(&outTokenHash, &tenantID, &mailboxID, &passwordVersion, &expiresAt, &revokedAt, &createdAt, &originHost, &outImapSecret)
 	if err != nil {
 		return webmail.Session{}, err
 	}
@@ -111,12 +117,13 @@ func (s SQLiteMailboxStore) Create(ctx context.Context, tokenHash, address, expe
 		TenantID:        tenantID,
 		MailboxID:       mailboxID,
 		PasswordVersion: passwordVersion,
+		IMAPSecret:      outImapSecret,
 		Address:         address,
 		ExpiresAt:       timeutil.FromMicro(expiresAt),
 	}, nil
 }
 
-const getMailboxSessionSQL = `SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host FROM mailbox_sessions s
+const getMailboxSessionSQL = `SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host,s.imap_secret FROM mailbox_sessions s
 JOIN mailboxes m ON m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
 JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
 WHERE s.token_hash=?1 AND s.revoked_at IS NULL AND s.expires_at>(CAST(strftime('%s','now') AS INTEGER)*1000000)
@@ -135,9 +142,10 @@ func (s SQLiteMailboxStore) Get(ctx context.Context, tokenHash string) (webmail.
 		address         string
 		passwordVersion string
 		originHost      string
+		imapSecret      string
 	)
 	err := s.DB.QueryRowContext(ctx, getMailboxSessionSQL, tokenHash).
-		Scan(&outTokenHash, &tenantID, &mailboxID, &expiresAt, &address, &passwordVersion, &originHost)
+		Scan(&outTokenHash, &tenantID, &mailboxID, &expiresAt, &address, &passwordVersion, &originHost, &imapSecret)
 	if err != nil {
 		return webmail.Session{}, err
 	}
@@ -147,6 +155,7 @@ func (s SQLiteMailboxStore) Get(ctx context.Context, tokenHash string) (webmail.
 		TenantID:        tenantID,
 		MailboxID:       mailboxID,
 		PasswordVersion: passwordVersion,
+		IMAPSecret:      imapSecret,
 		Address:         address,
 		ExpiresAt:       timeutil.FromMicro(expiresAt),
 	}, nil
@@ -157,7 +166,7 @@ func (s SQLiteMailboxStore) GetMailboxSession(ctx context.Context, tokenHash str
 	return s.Get(ctx, tokenHash)
 }
 
-const revokeMailboxSessionSQL = `UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,(CAST(strftime('%s','now') AS INTEGER)*1000000)) WHERE token_hash=?1`
+const revokeMailboxSessionSQL = `UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,(CAST(strftime('%s','now') AS INTEGER)*1000000)), imap_secret='' WHERE token_hash=?1`
 
 // Revoke marks the session revoked (idempotent, same COALESCE as PG).
 func (s SQLiteMailboxStore) Revoke(ctx context.Context, tokenHash string) error {

@@ -266,6 +266,9 @@ func holdRestoredWork(ctx context.Context, tx pgx.Tx, restoreID string, strict b
 		if columns["revoked_at"] {
 			assignments = append(assignments, "revoked_at=coalesce(revoked_at,statement_timestamp())")
 		}
+		if columns["imap_secret"] {
+			assignments = append(assignments, "imap_secret=''")
+		}
 		if _, err = tx.Exec(ctx, "UPDATE "+pgx.Identifier{"public", table}.Sanitize()+" SET "+strings.Join(assignments, ",")); err != nil {
 			return err
 		}

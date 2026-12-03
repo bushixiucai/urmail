@@ -1966,13 +1966,13 @@ WHERE ticket.token_hash=$2 AND ticket.kind='operation' AND ticket.scope='sieve' 
 AND s.revoked_at IS NULL AND s.expires_at>now()
 `,
 	"PlatformCreateVerifiedMailboxSession": `-- name: PlatformCreateVerifiedMailboxSession :one
-INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host)
-SELECT $1,m.tenant_id,m.id,md5(m.password_hash),now()+$2::interval,$3::text
+INSERT INTO mailbox_sessions(token_hash,tenant_id,mailbox_id,password_version,expires_at,origin_host,imap_secret)
+SELECT $1,m.tenant_id,m.id,md5(m.password_hash),now()+$2::interval,$3::text,$4::text
 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
-WHERE m.address=$4 AND m.password_hash=$5
+WHERE m.address=$5 AND m.password_hash=$6
 AND m.status='active' AND t.status='active' AND d.status='active'
 FOR UPDATE OF m
-RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host
+RETURNING token_hash,tenant_id,mailbox_id,password_version,expires_at,revoked_at,created_at,origin_host,imap_secret
 `,
 	"PlatformCurrentManagedDNS": `-- name: PlatformCurrentManagedDNS :one
 SELECT tenant_id, domain_id, records, plan_id, updated_at FROM managed_dns_zones WHERE tenant_id=$1 AND domain_id=$2 FOR UPDATE
@@ -2369,7 +2369,7 @@ SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, atte
 WHERE tenant_id=$1 AND mailbox_id=$2 AND idempotency_key=$3
 `,
 	"PlatformGetMailboxSession": `-- name: PlatformGetMailboxSession :one
-SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host FROM mailbox_sessions s
+SELECT s.token_hash,s.tenant_id,s.mailbox_id,s.expires_at,m.address,s.password_version,s.origin_host,s.imap_secret FROM mailbox_sessions s
 JOIN mailboxes m ON m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
 JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
 WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
@@ -3391,7 +3391,7 @@ UPDATE mailbox_operation_tickets SET consumed_at=COALESCE(consumed_at,now())
 WHERE tenant_id=$1::bigint AND mailbox_id=$2::bigint
 `,
 	"PlatformRevokeMailboxSession": `-- name: PlatformRevokeMailboxSession :exec
-UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1
+UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,now()), imap_secret='' WHERE token_hash=$1
 `,
 	"PlatformRevokeSieveBridge": `-- name: PlatformRevokeSieveBridge :exec
 UPDATE mailbox_operation_tickets SET consumed_at=now() WHERE token_hash=$1 AND kind='sieve_bridge'

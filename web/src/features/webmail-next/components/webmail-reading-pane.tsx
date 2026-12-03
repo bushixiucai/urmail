@@ -29,6 +29,7 @@ import {
   AlarmClock,
   BellOff,
   Filter,
+  X,
 } from "lucide-react";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -44,9 +45,12 @@ import { MailboxInvitationPanel } from "@/features/webmail/mailbox-invitation-pa
 import { MailboxMessageTools } from "@/features/webmail/mailbox-message-tools";
 import { sanitizeHtmlMail } from "@/features/webmail/sanitize-html-mail";
 import {
+  getCachedSanitizedHtml,
   sanitizeHtmlMailAsync,
   sanitizeWorkerAvailable,
 } from "@/features/webmail/sanitize-html-mail-async";
+
+const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 import {
   createContact,
   fetchAttachmentBlob,
@@ -566,15 +570,28 @@ export function WebmailReadingPane({
     localManualGranted,
   );
   const useWorker = sanitizeWorkerAvailable();
-  const [workerHtml, setWorkerHtml] = useState<string | null>(null);
-  const [inlineImages, setInlineImages] = useState<Record<string, string>>({});
+  const [inlineImages, setInlineImages] =
+    useState<Record<string, string>>(EMPTY_INLINE_IMAGES);
+  const [workerHtml, setWorkerHtml] = useState<string | null>(() =>
+    useWorker && message?.html
+      ? getCachedSanitizedHtml(message.html, {
+          allowRemoteImages: isImageAllowed,
+          inlineImages: EMPTY_INLINE_IMAGES,
+        })
+      : null,
+  );
+  const lastSanitizedRef = useRef<{
+    html: string;
+    allowRemote: boolean;
+    inlineImages: Record<string, string>;
+  } | null>(null);
 
   useEffect(() => {
     // Reset on the FULL identity (folder+uid): switching between the same
     // numeric uid in two boxes must not carry the image grant over (QA).
     setLocalManualGranted(false);
     setContactAdded(false);
-    setInlineImages({});
+    setInlineImages(EMPTY_INLINE_IMAGES);
     setLabelMenuOpen(false);
     setSnoozeMenuOpen(false);
     setUnsubscribing(false);
@@ -583,17 +600,23 @@ export function WebmailReadingPane({
 
   useEffect(() => {
     if (!message?.uid || !message?.html || !message.attachments?.length) {
-      setInlineImages({});
+      setInlineImages((prev) =>
+        prev === EMPTY_INLINE_IMAGES ? prev : EMPTY_INLINE_IMAGES,
+      );
       return;
     }
     const htmlLower = message.html.toLowerCase();
     if (!htmlLower.includes("cid:")) {
-      setInlineImages({});
+      setInlineImages((prev) =>
+        prev === EMPTY_INLINE_IMAGES ? prev : EMPTY_INLINE_IMAGES,
+      );
       return;
     }
     const cidParts = message.attachments.filter((att) => att.content_id);
     if (cidParts.length === 0) {
-      setInlineImages({});
+      setInlineImages((prev) =>
+        prev === EMPTY_INLINE_IMAGES ? prev : EMPTY_INLINE_IMAGES,
+      );
       return;
     }
     let cancelled = false;
@@ -626,7 +649,7 @@ export function WebmailReadingPane({
         map[entry[0]] = entry[1];
         map[`cid:${entry[0]}`] = entry[1];
       }
-      setInlineImages(map);
+      setInlineImages(Object.keys(map).length > 0 ? map : EMPTY_INLINE_IMAGES);
     });
     return () => {
       cancelled = true;
@@ -641,7 +664,30 @@ export function WebmailReadingPane({
 
   useEffect(() => {
     if (!useWorker || !message?.html) {
+      lastSanitizedRef.current = null;
       setWorkerHtml(null);
+      return;
+    }
+    const cached = getCachedSanitizedHtml(message.html, {
+      allowRemoteImages: isImageAllowed,
+      inlineImages,
+    });
+    if (cached !== null) {
+      lastSanitizedRef.current = {
+        html: message.html,
+        allowRemote: isImageAllowed,
+        inlineImages,
+      };
+      setWorkerHtml(cached);
+      return;
+    }
+    const prev = lastSanitizedRef.current;
+    if (
+      prev &&
+      prev.html === message.html &&
+      prev.allowRemote === isImageAllowed &&
+      prev.inlineImages === inlineImages
+    ) {
       return;
     }
     let cancelled = false;
@@ -650,12 +696,19 @@ export function WebmailReadingPane({
       allowRemoteImages: isImageAllowed,
       inlineImages,
     }).then((html) => {
-      if (!cancelled) setWorkerHtml(html);
+      if (!cancelled) {
+        lastSanitizedRef.current = {
+          html: message.html!,
+          allowRemote: isImageAllowed,
+          inlineImages,
+        };
+        setWorkerHtml(html);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [useWorker, message?.html, message?.uid, isImageAllowed, inlineImages]);
+  }, [useWorker, message?.html, isImageAllowed, inlineImages]);
 
   if (showReadingSkeleton) {
     return (
@@ -904,24 +957,49 @@ export function WebmailReadingPane({
   const activeIndicators = activePhishing?.indicators ?? message.indicators;
   const activeReasons = activePhishing?.reasons;
   const isHighRisk = isHighPhishingRisk(activeRiskScore, activeRiskLevel);
+  const primaryDateStr = usableMessageDate(message.date)
+    ? formatFullDate(message.date, i18n.language)
+    : "";
+  const receivedDateStr = message.received_date
+    ? formatFullDate(message.received_date, i18n.language)
+    : "";
+  const arrivalDateStr = message.internal_date
+    ? formatFullDate(message.internal_date, i18n.language)
+    : "";
+  const showReceivedInline =
+    Boolean(receivedDateStr) &&
+    (!primaryDateStr || receivedDateStr !== primaryDateStr);
+  const showArrivalInline =
+    Boolean(arrivalDateStr) &&
+    (!primaryDateStr ||
+      (arrivalDateStr !== primaryDateStr &&
+        arrivalDateStr !== receivedDateStr));
+  const dateTitleParts = [
+    primaryDateStr || t("webmail_next.date_missing"),
+    receivedDateStr &&
+      t("webmail_next.date_received_at", { value: receivedDateStr }),
+    arrivalDateStr &&
+      t("webmail_next.date_arrival_at", { value: arrivalDateStr }),
+  ].filter(Boolean);
   const messageDates = (
-    <div className="text-xs text-[var(--vellum-ink-secondary)]">
-      <div>
-        {usableMessageDate(message.date)
-          ? formatFullDate(message.date, i18n.language)
-          : t("webmail_next.date_missing")}
+    <div
+      title={dateTitleParts.join("\n")}
+      className="shrink-0 text-right text-xs text-[var(--vellum-ink-secondary)] tabular-nums"
+    >
+      <div className="whitespace-nowrap">
+        {primaryDateStr || t("webmail_next.date_missing")}
       </div>
-      {message.received_date && (
-        <div>
+      {showReceivedInline && (
+        <div className="whitespace-nowrap">
           {t("webmail_next.date_received_at", {
-            value: formatFullDate(message.received_date, i18n.language),
+            value: receivedDateStr,
           })}
         </div>
       )}
-      {message.internal_date && (
-        <div>
+      {showArrivalInline && (
+        <div className="whitespace-nowrap">
           {t("webmail_next.date_arrival_at", {
-            value: formatFullDate(message.internal_date, i18n.language),
+            value: arrivalDateStr,
           })}
         </div>
       )}
@@ -1138,15 +1216,25 @@ export function WebmailReadingPane({
         className="flex-1 h-full flex flex-col bg-[var(--vellum-ground)] overflow-hidden"
       >
         {onBack && (
-          <div className="md:hidden h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center shrink-0">
+          <div className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0">
             <button
               data-testid="reading-back-button"
               type="button"
               onClick={onBack}
-              className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
+              className="md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
               aria-label={t("webmail_next.back_to_list")}
             >
               <ArrowLeft className="w-4 h-4" />
+            </button>
+            <button
+              data-testid="reading-close-button"
+              type="button"
+              onClick={onBack}
+              className="hidden md:inline-flex ml-auto p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
+              aria-label={t("webmail_next.close_reading_pane")}
+              title={t("webmail_next.close_reading_pane")}
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
         )}
@@ -1440,6 +1528,18 @@ export function WebmailReadingPane({
           >
             <Trash2 className="w-4 h-4" />
           </button>
+          {onBack && (
+            <button
+              data-testid="reading-close-button"
+              type="button"
+              onClick={onBack}
+              className="hidden md:inline-flex p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={t("webmail_next.close_reading_pane")}
+              title={t("webmail_next.close_reading_pane")}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1511,19 +1611,30 @@ export function WebmailReadingPane({
                 )}
               </div>
             )}
-          <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="w-9 h-9 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
+          <div className="flex items-start justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className="w-9 h-9 mt-0.5 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
                 {avatarInitial(senderName, senderEmail)}
               </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                   <span className="text-xs font-semibold text-[var(--vellum-ink)]">
                     {senderName}
                   </span>
                   <span className="break-all text-xs text-[var(--vellum-ink-secondary)]">
                     &lt;{senderEmail}&gt;
                   </span>
+                </div>
+                <div className="text-xs text-[var(--vellum-ink-secondary)]">
+                  {message.to && message.to.length > 0
+                    ? t("webmail_next.to_recipients", {
+                        recipients: message.to
+                          .map((t) => t.name || t.email)
+                          .join(", "),
+                      })
+                    : t("webmail_next.to_me")}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {securityDetails}
                   {/* On-demand phishing/safety check entry: the button is
                       always visible on every message (verified or already
@@ -1561,7 +1672,7 @@ export function WebmailReadingPane({
                     type="button"
                     onClick={handleAddContact}
                     disabled={contactAdded || isAddingContact}
-                    className={`ml-1 flex items-center gap-1 px-1.5 py-0.5 rounded text-xs transition-colors ${
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-xs transition-colors ${
                       contactAdded
                         ? "text-[var(--vellum-success-text)] bg-[var(--vellum-success-fill)]"
                         : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]"
@@ -1591,15 +1702,6 @@ export function WebmailReadingPane({
                       </>
                     )}
                   </button>
-                </div>
-                <div className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
-                  {message.to && message.to.length > 0
-                    ? t("webmail_next.to_recipients", {
-                        recipients: message.to
-                          .map((t) => t.name || t.email)
-                          .join(", "),
-                      })
-                    : t("webmail_next.to_me")}
                 </div>
               </div>
             </div>
