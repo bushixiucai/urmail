@@ -573,6 +573,9 @@ func (h *MailboxNativeHandler) FlagMessages(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}
+	for _, uid := range req.UIDs {
+		h.RenderCache.InvalidateMessage(session.MailboxID, folder, uid, req.UIDValidity)
+	}
 	c.JSON(http.StatusOK, gin.H{"updated": len(req.UIDs)})
 }
 
