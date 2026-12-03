@@ -156,6 +156,25 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	if err != nil {
 		return ListResult{}, err
 	}
+	previewTimedOut := false
+	if opts.Preview {
+		previewCtx, cancel := context.WithTimeout(ctx, listPreviewBudget)
+		previewErr := c.attachPreviews(previewCtx, summaries)
+		deadline, _ := previewCtx.Deadline()
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return ListResult{}, err
+		}
+		if previewErr != nil {
+			if time.Now().Before(deadline) {
+				return ListResult{}, previewErr
+			}
+			previewTimedOut = true
+		}
+		// A timed-out optional FETCH was discarded by finishIMAPError.
+		// The already verified page can still be returned without snippets.
+	}
+
 	threadMode := ""
 	threadScope := ""
 	if opts.Thread {
@@ -163,7 +182,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		threadScope = ThreadScopeFolder
 		// Count the entire folder, not just a filtered search. This guard
 		// does not bound header byte sizes in smaller folders.
-		if countErr != nil || folderCount > maxServerThreadFolderMessages {
+		if previewTimedOut || countErr != nil || folderCount > maxServerThreadFolderMessages {
 			threadScope = "unverified"
 			for i := range summaries {
 				summaries[i].ThreadVerification = "unverified"
@@ -221,20 +240,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 			}
 		}
 	}
-	if opts.Preview {
-		previewCtx, cancel := context.WithTimeout(ctx, listPreviewBudget)
-		previewErr := c.attachPreviews(previewCtx, summaries)
-		deadline, _ := previewCtx.Deadline()
-		cancel()
-		if err := ctx.Err(); err != nil {
-			return ListResult{}, err
-		}
-		if previewErr != nil && time.Now().Before(deadline) {
-			return ListResult{}, previewErr
-		}
-		// A timed-out optional FETCH was discarded by finishIMAPError.
-		// The already verified page can still be returned without snippets.
-	}
+
 	return ListResult{
 		UIDValidity:  c.selectedUIDValidity,
 		Messages:     summaries,
