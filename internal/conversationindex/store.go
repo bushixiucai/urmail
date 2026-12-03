@@ -63,13 +63,14 @@ type Header struct {
 
 // Folder carries one complete flag inventory and its incremental header additions.
 type Folder struct {
-	Name      string    `json:"name"`
-	FlagDelta bool      `json:"flag_delta,omitempty"`
-	Revision  int64     `json:"revision"`
-	Before    *Stamp    `json:"before"`
-	After     *Stamp    `json:"after"`
-	Flags     []FlagRow `json:"flags"`
-	Headers   []Header  `json:"headers"`
+	Name        string    `json:"name"`
+	FlagDelta   bool      `json:"flag_delta,omitempty"`
+	AppendDelta bool      `json:"append_delta,omitempty"`
+	Revision    int64     `json:"revision"`
+	Before      *Stamp    `json:"before"`
+	After       *Stamp    `json:"after"`
+	Flags       []FlagRow `json:"flags"`
+	Headers     []Header  `json:"headers"`
 }
 
 // Snapshot is a batch of folder changes captured for the same mailbox.
@@ -183,18 +184,27 @@ func Sync(ctx context.Context, p *db.Pool, s Snapshot) error {
 		}
 		invalidate := false
 		onlyFlags := true
+		fullRebuild := false
 		visibilityGroups := map[string]bool{}
 		seen := map[string]bool{}
 		for _, f := range s.Folders {
 			if seen[f.Name] || f.Name == "" || len(f.Name) > 1024 || strings.ContainsAny(f.Name, "\x00\r\n") {
 				return errors.New("invalid or duplicate folder")
 			}
+			if f.FlagDelta && f.AppendDelta {
+				return errors.New("folder cannot set both flag_delta and append_delta")
+			}
 			seen[f.Name] = true
 			var changed bool
-			if f.FlagDelta {
+			switch {
+			case f.FlagDelta:
 				changed, err = syncFlagDelta(ctx, q, s.Owner, states[f.Name], f, visibilityGroups)
-			} else {
+			case f.AppendDelta:
 				onlyFlags = false
+				changed, err = syncAppendDelta(ctx, q, s.Owner, states[f.Name], f, visibilityGroups)
+			default:
+				onlyFlags = false
+				fullRebuild = true
 				changed, err = syncFolder(ctx, q, s.Owner, states[f.Name], f)
 			}
 			if err != nil {
@@ -223,7 +233,12 @@ func Sync(ctx context.Context, p *db.Pool, s Snapshot) error {
 		for _, u := range changes {
 			if u.changedExisting {
 				invalidate = true
-				break
+			}
+			if !fullRebuild {
+				visibilityGroups[u.GroupID] = true
+				if u.oldGroup != "" {
+					visibilityGroups[u.oldGroup] = true
+				}
 			}
 		}
 		if invalidate {
@@ -241,20 +256,59 @@ func Sync(ctx context.Context, p *db.Pool, s Snapshot) error {
 			}
 		}
 		var groupFilter []string
-		if onlyFlags {
+		if !fullRebuild {
 			groupFilter = slices.Collect(maps.Keys(visibilityGroups))
 		}
-		if err = q.ConversationDropOldGroups(ctx, storepg.ConversationDropOldGroupsParams{TenantID: s.TenantID, MailboxID: s.MailboxID, Groups: groupFilter}); err != nil {
-			return err
-		}
-		if err = q.ConversationBuildGroups(ctx, storepg.ConversationBuildGroupsParams{TenantID: s.TenantID, MailboxID: s.MailboxID, Groups: groupFilter}); err != nil {
-			return err
+		if fullRebuild || len(groupFilter) > 0 {
+			if err = q.ConversationDropOldGroups(ctx, storepg.ConversationDropOldGroupsParams{TenantID: s.TenantID, MailboxID: s.MailboxID, Groups: groupFilter}); err != nil {
+				return err
+			}
+			if err = q.ConversationBuildGroups(ctx, storepg.ConversationBuildGroupsParams{TenantID: s.TenantID, MailboxID: s.MailboxID, Groups: groupFilter}); err != nil {
+				return err
+			}
 		}
 		if err = q.ConversationCountFolders(ctx, storepg.ConversationCountFoldersParams(s.Owner)); err != nil {
 			return err
 		}
 		return q.ConversationExpireHistory(ctx, storepg.ConversationExpireHistoryParams(s.Owner))
 	})
+}
+
+func publishFolderHeaders(ctx context.Context, q *storepg.Queries, o Owner, folder, guid string, validity int64, headers []Header, flags map[int64][]string, need map[int64]bool) error {
+	for batch := range slices.Chunk(headers, 1024) {
+		additions := make([]storedHeader, 0, len(batch))
+		for _, h := range batch {
+			if !need[h.UID] || h.Size < 0 {
+				return errors.New("unexpected or duplicate message header")
+			}
+			delete(need, h.UID)
+			normalized, err := normalizeHeader(h)
+			if err != nil {
+				return err
+			}
+			normalized.Flags = flags[h.UID]
+			additions = append(additions, normalized)
+		}
+		data, e := json.Marshal(additions)
+		if e != nil {
+			return e
+		}
+		if e = q.ConversationAddMessages(ctx, storepg.ConversationAddMessagesParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: folder, UidValidity: validity, Data: data}); e != nil {
+			return e
+		}
+	}
+	if len(need) != 0 {
+		for wanted := range slices.Chunk(slices.Collect(maps.Keys(need)), 2048) {
+			n, err := q.ConversationPublishStaged(ctx, storepg.ConversationPublishStagedParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: folder, Guid: guid, UidValidity: validity, Uids: wanted})
+			if err != nil {
+				return err
+			}
+			if n != int64(len(wanted)) {
+				return errors.New("immutable headers missing from inventory")
+			}
+		}
+	}
+	return nil
 }
 
 func syncFolder(ctx context.Context, q *storepg.Queries, o Owner, old storepg.MailboxConversationFolders, f Folder) (bool, error) {
@@ -315,38 +369,8 @@ func syncFolder(ctx context.Context, q *storepg.Queries, o Owner, old storepg.Ma
 			return false, err
 		}
 	}
-	for batch := range slices.Chunk(f.Headers, 1024) {
-		additions := make([]storedHeader, 0, len(batch))
-		for _, h := range batch {
-			if !need[h.UID] || h.Size < 0 {
-				return false, errors.New("unexpected or duplicate message header")
-			}
-			delete(need, h.UID)
-			normalized, err := normalizeHeader(h)
-			if err != nil {
-				return false, err
-			}
-			normalized.Flags = flags[h.UID]
-			additions = append(additions, normalized)
-		}
-		data, e := json.Marshal(additions)
-		if e != nil {
-			return false, e
-		}
-		if e = q.ConversationAddMessages(ctx, storepg.ConversationAddMessagesParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, UidValidity: st.Validity, Data: data}); e != nil {
-			return false, e
-		}
-	}
-	if len(need) != 0 {
-		for wanted := range slices.Chunk(slices.Collect(maps.Keys(need)), 2048) {
-			n, err := q.ConversationPublishStaged(ctx, storepg.ConversationPublishStagedParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, Guid: st.GUID, UidValidity: st.Validity, Uids: wanted})
-			if err != nil {
-				return false, err
-			}
-			if n != int64(len(wanted)) {
-				return false, errors.New("immutable headers missing from inventory")
-			}
-		}
+	if err := publishFolderHeaders(ctx, q, o, f.Name, st.GUID, st.Validity, f.Headers, flags, need); err != nil {
+		return false, err
 	}
 	for batch := range slices.Chunk(f.Flags, 2048) {
 		data, e := json.Marshal(batch)
@@ -518,4 +542,109 @@ func syncFlagDelta(ctx context.Context, q *storepg.Queries, o Owner, old storepg
 
 	}
 	return visibilityChanged, q.ConversationStoreFolder(ctx, storepg.ConversationStoreFolderParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, UidValidity: st.Validity, Guid: st.GUID, UidNext: st.Next, MessageCount: st.Count, HighestModseq: st.Modseq, Revision: old.Revision + 1, Enabled: old.Enabled})
+}
+
+// syncAppendDelta processes pure new-message deliveries (and any concurrent
+// MODSEQ flag updates on existing messages) without scanning or rebuilding
+// the entire mailbox.
+func syncAppendDelta(ctx context.Context, q *storepg.Queries, o Owner, old storepg.MailboxConversationFolders, f Folder, affectedGroups map[string]bool) (bool, error) {
+	if old.Revision == 0 || old.Revision != f.Revision || f.Before == nil || f.After == nil || *f.Before != *f.After {
+		return false, errors.New("invalid append delta checkpoint")
+	}
+	st := *f.Before
+	if !guidPattern.MatchString(st.GUID) || st.Validity < 1 || st.Validity > math.MaxUint32 || st.Next < 1 || st.Next > math.MaxUint32 || st.Modseq < 1 || st.Count >= st.Next {
+		return false, errors.New("incomplete Dovecot inventory")
+	}
+	if old.Guid != st.GUID || old.UidValidity != st.Validity || st.Next <= old.UidNext || st.Count <= old.MessageCount || st.Modseq <= old.HighestModseq {
+		return false, errors.New("append delta requires monotonic pure-append advance")
+	}
+	seenUID := map[int64]bool{}
+	existingFlags := make([]FlagRow, 0)
+	newFlags := make([]FlagRow, 0)
+	newFlagMap := map[int64][]string{}
+	need := map[int64]bool{}
+	for _, r := range f.Flags {
+		if seenUID[r.UID] || r.UID < 1 || r.UID >= st.Next || r.Flags == nil {
+			return false, errors.New("invalid append delta UID")
+		}
+		seenUID[r.UID] = true
+		if r.UID < old.UidNext {
+			existingFlags = append(existingFlags, r)
+		} else {
+			newFlags = append(newFlags, r)
+			newFlagMap[r.UID] = r.Flags
+			need[r.UID] = true
+		}
+	}
+	if old.MessageCount+int64(len(newFlags)) != st.Count {
+		return false, errors.New("append delta message count mismatch")
+	}
+	invalidated := false
+	if len(existingFlags) > 0 {
+		byUID := make(map[int64][]string, len(existingFlags))
+		for _, r := range existingFlags {
+			byUID[r.UID] = r.Flags
+		}
+		for batch := range slices.Chunk(existingFlags, 2048) {
+			uids := make([]int64, len(batch))
+			for i, r := range batch {
+				uids[i] = r.UID
+			}
+			previous, err := q.ConversationFlagStates(ctx, storepg.ConversationFlagStatesParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, UidValidity: st.Validity, Uids: uids})
+			if err != nil {
+				return false, err
+			}
+			if len(previous) != len(batch) {
+				return false, errors.New("append delta contains unknown existing UID")
+			}
+			changed := make([]FlagRow, 0, len(previous))
+			for _, r := range previous {
+				flags := byUID[r.Uid]
+				if slices.Equal(flags, r.Flags) {
+					continue
+				}
+				changed = append(changed, FlagRow{r.Uid, flags})
+				affectedGroups[r.ConversationID] = true
+				if slices.Contains(flags, `\Deleted`) != slices.Contains(r.Flags, `\Deleted`) {
+					invalidated = true
+				}
+			}
+			if len(changed) == 0 {
+				continue
+			}
+			data, err := json.Marshal(changed)
+			if err != nil {
+				return false, err
+			}
+			if err = q.ConversationSyncFlags(ctx, storepg.ConversationSyncFlagsParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, Data: data}); err != nil {
+				return false, err
+			}
+		}
+	}
+	stagedLeftover := len(need) > len(f.Headers)
+	if err := publishFolderHeaders(ctx, q, o, f.Name, st.GUID, st.Validity, f.Headers, newFlagMap, need); err != nil {
+		return false, err
+	}
+	if stagedLeftover {
+		for batch := range slices.Chunk(newFlags, 2048) {
+			data, err := json.Marshal(batch)
+			if err != nil {
+				return false, err
+			}
+			if err = q.ConversationSyncFlags(ctx, storepg.ConversationSyncFlagsParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, Data: data}); err != nil {
+				return false, err
+			}
+		}
+	}
+	count, err := q.ConversationCountMembers(ctx, storepg.ConversationCountMembersParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name})
+	if err != nil {
+		return false, err
+	}
+	if count != st.Count {
+		return false, errors.New("UID inventory and stored headers disagree")
+	}
+	if err = q.ConversationClearStaged(ctx, storepg.ConversationClearStagedParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name}); err != nil {
+		return false, err
+	}
+	return invalidated, q.ConversationStoreFolder(ctx, storepg.ConversationStoreFolderParams{TenantID: o.TenantID, MailboxID: o.MailboxID, Folder: f.Name, UidValidity: st.Validity, Guid: st.GUID, UidNext: st.Next, MessageCount: st.Count, HighestModseq: st.Modseq, Revision: old.Revision + 1, Enabled: old.Enabled})
 }
