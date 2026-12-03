@@ -16,7 +16,7 @@ func TestAdaptHTMLKeepsColumnProportions(t *testing.T) {
 	if !strings.Contains(out, `width="70%"`) || !strings.Contains(out, `width="30%"`) {
 		t.Fatalf("column shares lost: %s", out)
 	}
-	if strings.Count(out, `width="100%"`) != 1 { // only the table is fluid
+	if !strings.Contains(out, `width:min(100%, 600px)`) || strings.Contains(out, `width="100%"`) {
 		t.Fatalf("a cell became full width: %s", out)
 	}
 }

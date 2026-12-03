@@ -26,14 +26,8 @@ func TestParseUAClassAndViewportBucket(t *testing.T) {
 func TestAdaptHTMLRewritesFixedWidths(t *testing.T) {
 	in := `<table width="600" style="width:600px"><tr><td width="600"><div style="width: 600px; color:red">hello</div></td></tr></table>`
 	out := AdaptHTMLForViewport(in, Viewport{UAClass: "mobile", Width: 375})
-	if strings.Contains(out, `width="600"`) {
-		t.Fatalf("attr width survived: %s", out)
-	}
-	if strings.Contains(strings.ToLower(out), "width:600px") {
-		t.Fatalf("style width survived: %s", out)
-	}
-	if !strings.Contains(out, "max-width:100%") || !strings.Contains(out, "width:100%") {
-		t.Fatalf("fluid style missing: %s", out)
+	if strings.Count(out, "width:min(100%, 600px)") != 2 {
+		t.Fatalf("fixed widths lost their original cap: %s", out)
 	}
 	if !strings.Contains(out, "urmail-vp-narrow") || !strings.Contains(out, "urmail-ua-mobile") {
 		t.Fatalf("breakpoint class missing: %s", out)
@@ -66,6 +60,16 @@ func TestAdaptHTMLPreservesImageSizeInFluidCells(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+}
+
+func TestAdaptHTMLPreservesInfuraContentWidth(t *testing.T) {
+	in := `<div style="max-width:550px;margin:0 auto"><table width="100%"><tr><td>Body</td></tr></table></div>`
+	for _, width := range []int{375, 955} {
+		out := AdaptHTMLForViewport(in, Viewport{Width: width})
+		if !strings.Contains(out, "max-width:min(100%, 550px);margin:0 auto") {
+			t.Fatalf("sender cap or centering missing at %dpx: %s", width, out)
 		}
 	}
 }
