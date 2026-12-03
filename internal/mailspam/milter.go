@@ -87,6 +87,10 @@ const (
 	// maxHeaders bounds collected headers per message (header storms are a
 	// known milter resource risk).
 	maxHeaders = 512
+	// maxMacroEntries and maxMacroBytes bound per-connection and per-message
+	// SMFIC_MACRO storage against multi-packet memory exhaustion.
+	maxMacroEntries = 64
+	maxMacroBytes   = 16 << 10 // 16 KiB
 	// DefaultMaxBodySampleBytes bounds the body kept for classification;
 	// token evidence rarely needs more, and the memory ceiling is then
 	// bounded per connection.
@@ -150,8 +154,10 @@ type VerdictRequest struct {
 	// FullBody carries the complete body (raw wire bytes) when the milter
 	// config enables KeepFullBody; nil otherwise.
 	FullBody []byte
-	// ClientAddr is the {client_addr} macro (connecting peer, host:port).
+	// ClientAddr is the {client_addr} macro / SMFIC_CONNECT peer address.
 	ClientAddr string
+	// PeerAddr is the actual transport RemoteAddr() of the milter TCP peer.
+	PeerAddr string
 	// FullBodyIncomplete / HeadersIncomplete mark captures that were
 	// truncated by size caps; transformation handlers must degrade to
 	// pass-through because a signature over a truncated capture would not
@@ -319,7 +325,10 @@ type session struct {
 	// SMTP connection lose {client_addr} and skip signing).
 	connectionMacros         map[string]string
 	messageMacros            map[string]string
+	connectionMacroBytes     int
+	messageMacroBytes        int
 	connectionAddr           string
+	peerAddr                 string
 	recipients               []string
 	headers                  []Header
 	body                     []byte
@@ -393,16 +402,31 @@ func (s *session) handlePacket(ctx context.Context, pkt []byte, w io.Writer) (do
 		stage := payload[0]
 		fields := splitNUL(payload[1:])
 		dst := &s.messageMacros
+		bytesUsed := &s.messageMacroBytes
 		if stage == 'C' || stage == 'H' {
 			if s.connectionMacros == nil {
 				s.connectionMacros = make(map[string]string, 8)
 			}
 			dst = &s.connectionMacros
+			bytesUsed = &s.connectionMacroBytes
 		} else if *dst == nil {
 			*dst = make(map[string]string, 8)
 		}
 		for i := 0; i+1 < len(fields); i += 2 {
-			(*dst)[fields[i]] = fields[i+1]
+			k, v := fields[i], fields[i+1]
+			prev, exists := (*dst)[k]
+			if !exists && len(*dst) >= maxMacroEntries {
+				return true, errors.New("mailspam: too many milter macros")
+			}
+			delta := len(k) + len(v)
+			if exists {
+				delta -= len(k) + len(prev)
+			}
+			if *bytesUsed+delta > maxMacroBytes {
+				return true, errors.New("mailspam: milter macros exceed byte limit")
+			}
+			*bytesUsed += delta
+			(*dst)[k] = v
 		}
 		return false, nil
 	case cmdConnect:
@@ -565,6 +589,7 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 		BodySample:         s.body,
 		FullBody:           s.fullBody,
 		ClientAddr:         s.clientAddr(),
+		PeerAddr:           s.peerAddr,
 		FullBodyIncomplete: s.fullBodyIncomplete,
 		HeadersIncomplete:  s.headersIncomplete,
 	}
@@ -573,7 +598,14 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 		// A handler panic must not take the whole milter process down; the
 		// degrade path (accept unflagged) is Postfix-side, so we surface the
 		// panic as a connection error and let the metrics see it.
-		verdict = s.handler.Decide(ctx, req)
+		var decideErr error
+		verdict, decideErr = decideSafely(ctx, s.handler, req)
+		if decideErr != nil {
+			s.resetMessage()
+			s.messageMacros = nil
+			s.messageMacroBytes = 0
+			return decideErr
+		}
 	}
 	if s.cfg.Authentication != nil && s.authenticationSlot && !s.authenticationIncomplete {
 		headers := make([]mailauth.Header, 0, len(s.headers))
@@ -606,6 +638,7 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 	// Connection-level macros and the connection address survive: they
 	// describe the TCP peer, not this message (QA wiring-fix-2 S-2b).
 	s.messageMacros = nil
+	s.messageMacroBytes = 0
 	if verdict.Reject {
 		recordVerdict(Verdict{Class: ClassSpam}, true)
 		return writeResponse(w, resReject)
@@ -633,7 +666,11 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 // serveConn runs one connection to completion.
 func serveConn(ctx context.Context, conn net.Conn, cfg MilterConfig, h VerdictHandler) error {
 	defer func() { _ = conn.Close() }()
-	s := &session{cfg: cfg.withDefaults(), handler: h}
+	peerAddr := ""
+	if conn != nil && conn.RemoteAddr() != nil {
+		peerAddr = conn.RemoteAddr().String()
+	}
+	s := &session{cfg: cfg.withDefaults(), handler: h, peerAddr: peerAddr}
 	defer s.resetMessage()
 	for {
 		pkt, err := packet(conn, cfg.withDefaults().IdleTimeout)
@@ -677,15 +714,23 @@ func (s *session) macro(name string) string {
 	return s.connectionMacros[name]
 }
 
-// clientAddr resolves the connecting peer for the signing gate: an explicit
-// {client_addr} macro wins, else the SMFIC_CONNECT address, else the
-// connection-level macro.
+// clientAddr resolves the connecting peer for the signing gate: SMFIC_CONNECT
+// address takes precedence over client-supplied macros when present.
 func (s *session) clientAddr() string {
-	if v, ok := s.messageMacros["{client_addr}"]; ok && v != "" {
-		return v
-	}
 	if s.connectionAddr != "" {
 		return s.connectionAddr
 	}
-	return s.connectionMacros["{client_addr}"]
+	if v, ok := s.connectionMacros["{client_addr}"]; ok && v != "" {
+		return v
+	}
+	return s.messageMacros["{client_addr}"]
+}
+
+func decideSafely(ctx context.Context, h VerdictHandler, req VerdictRequest) (resp VerdictResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.New("mailspam: verdict handler panicked")
+		}
+	}()
+	return h.Decide(ctx, req), nil
 }

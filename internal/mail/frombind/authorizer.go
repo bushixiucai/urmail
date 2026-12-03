@@ -24,7 +24,6 @@ func (a MapFileAuthorizer) Authorize(login string, fromHeaders []string) (reject
 		raw = nil
 	}
 	allowedAddresses := ParseSenderLoginMap(string(raw))[strings.ToLower(login)]
-	allowed := AllowedFromDomains(allowedAddresses)
-	decision, reason := Decide(login != "", allowed, fromHeaders)
+	decision, reason := Decide(login != "", allowedAddresses, fromHeaders)
 	return decision == RejectMissingFrom || decision == RejectMultipleFrom || decision == RejectDomain, reason
 }

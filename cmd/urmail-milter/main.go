@@ -39,11 +39,13 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/dkimsign"
+	"github.com/bushixiucai/urmail/internal/mail/frombind"
 	"github.com/bushixiucai/urmail/internal/mailspam"
 )
 
 type signHandler struct {
-	store *dkimsign.Store
+	store          *dkimsign.Store
+	senderLoginMap string
 }
 
 // Decide signs AUTHENTICATED LOCAL submissions only: the submission must
@@ -55,6 +57,9 @@ type signHandler struct {
 // 1). Unkeyed domains, foreign senders, unauthenticated external mail and
 // truncated messages all pass through unsigned.
 func (h *signHandler) Decide(_ context.Context, req mailspam.VerdictRequest) mailspam.VerdictResponse {
+	if req.PeerAddr != "" && !isTrustedMilterPeer(req.PeerAddr) {
+		return mailspam.VerdictResponse{}
+	}
 	if req.SASLUser == "" && !isLoopbackClient(req.ClientAddr) {
 		return mailspam.VerdictResponse{}
 	}
@@ -62,11 +67,19 @@ func (h *signHandler) Decide(_ context.Context, req mailspam.VerdictRequest) mai
 		// Truncated capture cannot produce a verifiable signature.
 		return mailspam.VerdictResponse{}
 	}
-	from := ""
+	var fromHeaders []string
 	for _, header := range req.Headers {
 		if strings.EqualFold(header.Name, "From") {
-			from = header.Value
-			break
+			fromHeaders = append(fromHeaders, header.Value)
+		}
+	}
+	if len(fromHeaders) != 1 {
+		return mailspam.VerdictResponse{}
+	}
+	from := fromHeaders[0]
+	if req.SASLUser != "" && h.senderLoginMap != "" {
+		if reject, _ := (frombind.MapFileAuthorizer{Path: h.senderLoginMap}).Authorize(req.SASLUser, fromHeaders); reject {
+			return mailspam.VerdictResponse{}
 		}
 	}
 	address, err := mail.ParseAddress(strings.TrimPrefix(from, " "))
@@ -109,6 +122,19 @@ func headersBytes(headers []mailspam.Header) []byte {
 	}
 	out = append(out, '\r', '\n')
 	return out
+}
+
+// isTrustedMilterPeer accepts loopback and private-network (Docker bridge) peers.
+func isTrustedMilterPeer(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return false
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		addr = host
+	}
+	ip := net.ParseIP(strings.Trim(addr, "[]"))
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 // isLoopbackClient accepts the loopback {client_addr} forms Postfix macro
@@ -158,7 +184,7 @@ func main() {
 func runSign() error {
 	listen := os.Getenv("URMAIL_MILTER_LISTEN")
 	if listen == "" {
-		listen = "0.0.0.0:12301"
+		listen = "127.0.0.1:12301"
 	}
 	selector := os.Getenv("URMAIL_DKIM_SELECTOR")
 	if selector == "" {
@@ -176,7 +202,7 @@ func runSign() error {
 	}
 	server := &mailspam.Server{
 		Addr:    listen,
-		Handler: &signHandler{store: store},
+		Handler: &signHandler{store: store, senderLoginMap: os.Getenv("URMAIL_SENDER_LOGIN_MAP")},
 		Config:  mailspam.MilterConfig{KeepFullBody: true, MaxFullBodyBytes: 32 << 20},
 	}
 	// Graceful SIGTERM: stop accepting, let the in-flight milter session

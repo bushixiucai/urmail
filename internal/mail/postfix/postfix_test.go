@@ -68,7 +68,12 @@ func TestGoldenCases(t *testing.T) {
 	}{
 		{
 			name: "archive_on",
-			node: func() postfix.NodeConfig { cfg := defaultNodeConfig(); cfg.ArchiveEnabled = true; return cfg }(),
+			node: func() postfix.NodeConfig {
+				cfg := defaultNodeConfig()
+				cfg.ArchiveEnabled = true
+				cfg.ArchiveHMACKey = []byte("0123456789abcdef0123456789abcdef")
+				return cfg
+			}(),
 			snap: postfix.Snapshot{Domains: []postfix.Domain{{FQDN: "example.com", Status: "active"}}, Mailboxes: []postfix.Mailbox{{ID: 11, TenantID: 7, Address: "alice@example.com", Status: "active"}}},
 		},
 		{
@@ -215,7 +220,10 @@ func TestGoldenCases(t *testing.T) {
 				}{postfix.FileArchiveBCCMap, "archive_bcc.map"}, struct {
 					key      string
 					filename string
-				}{postfix.FileArchiveTransportMap, "archive_transport.map"})
+				}{postfix.FileArchiveTransportMap, "archive_transport.map"}, struct {
+					key      string
+					filename string
+				}{postfix.FileArchiveDenyMap, "archive_deny.map"})
 			}
 			if len(out) != len(files) {
 				t.Fatalf("expected %d files, got %d", len(files), len(out))
