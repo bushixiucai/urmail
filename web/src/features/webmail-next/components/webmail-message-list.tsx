@@ -1096,17 +1096,6 @@ export function WebmailMessageList({
         </div>
       )}
 
-      {messages.some(
-        (message) => message.thread_verification === "unverified",
-      ) && (
-        <p
-          role="status"
-          className="px-3 py-1 text-xs text-[var(--vellum-ink-secondary)]"
-        >
-          {t("webmail_next.thread_single_message_notice")}
-        </p>
-      )}
-
       <div
         ref={parentRef}
         data-testid="message-rows-container"
