@@ -273,3 +273,29 @@ func TestCaddyHardeningAdminUnixSocketAndInternalRouteBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminIPPortHTTPSBlock(t *testing.T) {
+	files, err := Generate(nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "mail.example.test", TLSCertFile: "/certs/mail.cert", TLSKeyFile: "/certs/mail.key"},
+		},
+		GrafanaHostname: "mail.example.test",
+		AdminIPPort:     34567,
+		PanelCertFile:   "/certs/panel/fullchain.pem",
+		PanelKeyFile:    "/certs/panel/privkey.pem",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+	for _, want := range []string{
+		":34567 {\n",
+		"  tls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
+		"  handle /api/v1/internal/* {\n    respond 404\n  }",
+		"  reverse_proxy 127.0.0.1:8080\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("admin IP port block missing %q:\n%s", want, out)
+		}
+	}
+}

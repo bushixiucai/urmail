@@ -138,7 +138,7 @@ func TestBrandingSQLiteDefaultRowVsHardcodedFallback(t *testing.T) {
 	if payload.Source != "default" || payload.Brand.Slug != "default" || payload.Brand.Name != "Default Brand" {
 		t.Fatalf("default row = %+v, want the seeded row (not hardcoded)", payload)
 	}
-	if strings.Contains(string(body), "urMail.cn") {
+	if strings.Contains(string(body), `"urMail"`) {
 		t.Fatalf("hardcoded fallback leaked on a valid default row: %s", body)
 	}
 }

@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	// mfaIssuer is the issuer shown in authenticator apps.
-	mfaIssuer = "urMail.cn"
+	// mfaIssuer is the fallback issuer shown in authenticator apps.
+	mfaIssuer = "urMail"
 	// mfaTokenTTL bounds how long a first-factor-approved login may wait
 	// for its second factor.
 	mfaTokenTTL = 5 * time.Minute
@@ -216,8 +216,12 @@ func (h *AuthHandler) MFASetup(c *gin.Context) {
 		return
 	}
 
+	issuer := strings.TrimSpace(h.Issuer)
+	if issuer == "" {
+		issuer = mfaIssuer
+	}
 	key, err := totp.Generate(totp.GenerateOpts{
-		Issuer:      mfaIssuer,
+		Issuer:      issuer,
 		AccountName: user.Email,
 	})
 	if err != nil {

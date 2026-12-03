@@ -30,15 +30,6 @@
 # restore / post-up rollback-runbook semantics were unreachable (D2).
 set -Eeuo pipefail
 
-# The application-only dashboard procedure has its own signed admission and
-# commit. The target-built control binary is staged beside the frozen checkout.
-# The versioned full-stack procedure below continues to use its original gate.
-if [[ "${1:-}" == "dashboard" ]]; then
-    shift
-    checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-    exec "${checkout}/../bin/urmailctl" upgrade dashboard "$@"
-fi
-
 V=""
 DRY_RUN=0
 WRITERS_STOPPED=""

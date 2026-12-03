@@ -36,6 +36,9 @@ type ConfigContext struct {
 	// means the host loopback chain 127.0.0.1:8080.
 	GrafanaHostname string
 	AuthProxyTarget string
+	AdminIPPort     int
+	PanelCertFile   string
+	PanelKeyFile    string
 }
 
 // RenderAll renders configuration files for Postfix, Dovecot, NSD, and Nginx.
@@ -132,6 +135,15 @@ func RenderAll(ctx ConfigContext) (map[string]string, error) {
 		caddySnap := ctx.NginxSnap
 		caddySnap.GrafanaHostname = ctx.GrafanaHostname
 		caddySnap.AuthProxyTarget = ctx.AuthProxyTarget
+		if ctx.AdminIPPort > 0 {
+			caddySnap.AdminIPPort = ctx.AdminIPPort
+		}
+		if ctx.PanelCertFile != "" {
+			caddySnap.PanelCertFile = ctx.PanelCertFile
+		}
+		if ctx.PanelKeyFile != "" {
+			caddySnap.PanelKeyFile = ctx.PanelKeyFile
+		}
 		caddyFiles, caddyErr := caddy.Generate(caddySnap)
 		if caddyErr != nil {
 			return nil, fmt.Errorf("render caddy: %w", caddyErr)
