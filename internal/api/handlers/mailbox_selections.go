@@ -32,12 +32,15 @@ type selectionRef struct {
 }
 
 type selectionScope struct {
-	Folder     string         `json:"folder"`
-	Query      string         `json:"q"`
-	Subfolders bool           `json:"include_subfolders"`
-	EmptyTrash bool           `json:"empty_trash"`
-	Refs       []selectionRef `json:"refs"`
-	Probe      *selectionRef  `json:"probe"`
+	ConversationIDs []string       `json:"conversation_ids"`
+	Validity        uint32         `json:"uid_validity"`
+	Revision        int64          `json:"conversation_revision"`
+	Folder          string         `json:"folder"`
+	Query           string         `json:"q"`
+	Subfolders      bool           `json:"include_subfolders"`
+	EmptyTrash      bool           `json:"empty_trash"`
+	Refs            []selectionRef `json:"refs"`
+	Probe           *selectionRef  `json:"probe"`
 }
 
 type selectionGroup struct {
@@ -160,6 +163,11 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		return
 	}
 	req.Query = strings.TrimSpace(req.Query)
+	conversations := req.ConversationIDs != nil
+	if conversations && !validConversationSelection(req) {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
 	explicit := req.Refs != nil
 	if explicit && (len(req.Refs) == 0 || req.Folder != "" || req.Query != "" || req.Subfolders) || !explicit && req.Folder == "" && req.Query == "" {
 		authError(c, 400, "INVALID_PARAMS")
@@ -193,7 +201,14 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 			return
 		}
 	}
-	if explicit {
+	switch {
+	case conversations:
+		group, ok := h.conversationSelection(c, client, owner, folders, req)
+		if !ok {
+			return
+		}
+		snapshot.groups = []selectionGroup{group}
+	case explicit:
 		indices := map[string]int{}
 		seen := map[selectionRef]bool{}
 		for _, ref := range req.Refs {
@@ -216,7 +231,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 			}
 			group.uids = append(group.uids, ref.UID)
 		}
-	} else {
+	default:
 		var names []string
 		if req.Folder != "" {
 			snapshot.folder, err = decodeSelectionFolder(req.Folder)
@@ -277,7 +292,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"token": token, "count": snapshot.count, "trash_count": snapshot.trashCount, "contains_probe": contains})
+	c.JSON(200, gin.H{"token": token, "count": snapshot.count, "trash_count": snapshot.trashCount, "contains_probe": contains, "conversation_scope": conversations})
 }
 
 // take serializes writes to one preview and replays the preceding HTTP result

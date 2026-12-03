@@ -57,6 +57,9 @@ type MailboxNativeHandler struct {
 	SendLedger SendLedger
 	// Pool is required for self-service password change (platform transaction).
 	Pool *db.Pool
+	// Conversation reads use a distinct, tenant-role pool subject to mailbox RLS.
+	ConversationPool    *db.Pool
+	ConversationFilters *ConversationFilters
 	// SelfSettings serves per-mailbox signature, preferences, quota and
 	// authorized sending identities; nil keeps those endpoints disabled.
 	SelfSettings MailboxSelfSettingsStore
