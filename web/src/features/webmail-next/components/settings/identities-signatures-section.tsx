@@ -373,14 +373,18 @@ export function IdentitiesSignaturesSection() {
                 --{" "}
               </div>
               {signatureHtml ? (
-                <div
+                <iframe
                   data-testid="signature-rendered-preview"
-                  className="text-xs text-[var(--vellum-ink)]"
-                  dangerouslySetInnerHTML={{
-                    __html: sanitizeHtmlMail(signatureHtml, {
-                      allowRemoteImages: true,
-                    }),
-                  }}
+                  title={t(
+                    "settings.identities.live_preview",
+                    "Live Email Signature Preview",
+                  )}
+                  sandbox=""
+                  referrerPolicy="no-referrer"
+                  className="w-full min-h-[120px] border-0 bg-transparent"
+                  srcDoc={sanitizeHtmlMail(signatureHtml, {
+                    allowRemoteImages: true,
+                  })}
                 />
               ) : (
                 <div className="text-xs text-[var(--vellum-ink-secondary)] italic">

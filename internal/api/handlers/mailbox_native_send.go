@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -236,14 +237,19 @@ func cleanAddrs(in []string) []string {
 	seen := map[string]struct{}{}
 	for _, a := range in {
 		a = strings.TrimSpace(strings.ToLower(a))
-		if a == "" || len(a) > 320 || !strings.Contains(a, "@") {
+		if a == "" || len(a) > 320 || strings.ContainsAny(a, "<> \t\r\n\x00") {
 			continue
 		}
-		if _, ok := seen[a]; ok {
+		parsed, err := mail.ParseAddress(a)
+		if err != nil || parsed.Address == "" || strings.ContainsAny(parsed.Address, "<> \t\r\n\x00") {
 			continue
 		}
-		seen[a] = struct{}{}
-		out = append(out, a)
+		addr := strings.ToLower(parsed.Address)
+		if _, ok := seen[addr]; ok {
+			continue
+		}
+		seen[addr] = struct{}{}
+		out = append(out, addr)
 	}
 	return out
 }

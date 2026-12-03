@@ -99,8 +99,18 @@ func (h *MailboxImports) fresh(c *gin.Context, sess webmail.Session, password st
 		authError(c, 401, "MAIL_IMPORT_FRESH_AUTH_REQUIRED")
 		return false
 	}
+	ipKey := "ip|" + c.ClientIP()
+	limiterKey := "mbox-import|" + c.ClientIP() + "|" + sess.Address
+	reservation, err := loginAttempts.BeginAttempt(limiterKey, ipKey, DefaultLoginBudgets)
+	if err != nil {
+		authError(c, 429, "AUTH_RATE_LIMITED")
+		return false
+	}
+	defer reservation.Discard()
+
 	tenant, mailbox, address, hash, e := h.Native.Auth.Lookup(c.Request.Context(), sess.Address)
 	if e != nil || tenant != sess.TenantID || mailbox != sess.MailboxID || address != sess.Address {
+		reservation.RecordFailure()
 		authError(c, 401, "MAILBOX_AUTHORIZATION_DENIED")
 		return false
 	}
@@ -110,9 +120,11 @@ func (h *MailboxImports) fresh(c *gin.Context, sess webmail.Session, password st
 		return false
 	}
 	if !valid {
+		reservation.RecordFailure()
 		authError(c, 401, "MAIL_IMPORT_FRESH_AUTH_REQUIRED")
 		return false
 	}
+	reservation.CompleteSuccess()
 	return true
 }
 func (h *MailboxImports) slot(c *gin.Context) bool {

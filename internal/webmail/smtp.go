@@ -130,7 +130,11 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 		return Submission{}, fmt.Errorf("%w: no recipients", ErrSubmitFailed)
 	}
 	for _, rcpt := range rcpts {
-		if err = client.Rcpt(rcpt); err != nil {
+		parsed, rcptErr := parseBareEnvelopeAddress(rcpt)
+		if rcptErr != nil {
+			return Submission{}, fmt.Errorf("%w: invalid recipient", ErrSubmitFailed)
+		}
+		if err = client.Rcpt(parsed); err != nil {
 			return Submission{}, fmt.Errorf("%w: %w", ErrSubmitFailed, err)
 		}
 	}
@@ -155,6 +159,18 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 	// tears down the session; its failure must never cause another delivery.
 	_ = client.Quit()
 	return Submission{Raw: []byte(payload)}, nil
+}
+
+func parseBareEnvelopeAddress(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 320 || strings.ContainsAny(trimmed, "<> \t\r\n\x00") {
+		return "", errors.New("invalid envelope address")
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || parsed.Address == "" || strings.ContainsAny(parsed.Address, "<> \t\r\n\x00") {
+		return "", errors.New("invalid envelope address")
+	}
+	return strings.ToLower(parsed.Address), nil
 }
 
 func uniqueAddrs(in []string) []string {

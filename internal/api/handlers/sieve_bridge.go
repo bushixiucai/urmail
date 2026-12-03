@@ -253,6 +253,7 @@ func (h *SieveBridgeHandler) rules(c *gin.Context, write bool) {
 
 // Logout revokes the scoped rule editor credential.
 func (h *SieveBridgeHandler) Logout(c *gin.Context) {
+	bindPlatformScope(c)
 	var auditTenant, auditMailbox int64
 	defer func() { h.failedAudit(c, auditTenant, auditMailbox) }()
 	if !h.enabled(c) {
