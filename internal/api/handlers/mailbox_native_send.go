@@ -100,11 +100,27 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		authError(c, 503, "DB_ERROR")
 		return
 	}
-	_, from, ok := h.authorizedIdentity(c, session, req.From)
+	fromAddress, from, ok := h.authorizedIdentity(c, session, req.From)
 	if !ok {
 		return
 	}
 	to, cc, bcc := cleanAddrs(req.To), cleanAddrs(req.Cc), cleanAddrs(req.Bcc)
+	var replyToHeader string
+	if h.SelfSettings != nil {
+		if settings, serr := h.SelfSettings.Settings(c, session.TenantID, session.MailboxID); serr == nil {
+			var profiles map[string]mailboxIdentityProfile
+			if json.Unmarshal(settings.IdentityProfiles, &profiles) == nil {
+				if prof, found := profiles[fromAddress]; found {
+					if prof.ReplyTo != "" {
+						replyToHeader = prof.ReplyTo
+					}
+					if prof.AutoBcc != "" {
+						bcc = cleanAddrs(append(bcc, prof.AutoBcc))
+					}
+				}
+			}
+		}
+	}
 	if len(to)+len(cc)+len(bcc) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || len(req.Attachments) > maxSendAttachments {
 		authError(c, 400, "INVALID_PARAMS")
 		return
@@ -158,7 +174,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return
 		}
 	}
-	out := webmail.FreezeOutgoing(webmail.Outgoing{From: from, InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts})
+	out := webmail.FreezeOutgoing(webmail.Outgoing{From: from, ReplyTo: replyToHeader, InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts})
 	out.Raw = []byte(webmail.BuildMIME(from, out))
 	service := h.sendReceiptService()
 	service.ValidateDraft = func(ctx context.Context, ref mailboxsend.DraftRef) error {

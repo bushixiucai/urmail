@@ -265,9 +265,42 @@ func (c *imapConn) GetMessage(ctx context.Context, folder string, uid uint32) (*
 		msg.Attachments = atts
 		msg.AttachmentsCapped = len(atts) >= MaxAttachmentsPerMessage
 		msg.ReplyTo, msg.To, msg.Cc, msg.Bcc = parseHeaderRecipients(rawBody)
+		msg.ListUnsubscribe = parseListUnsubscribe(rawBody)
 		msg.Authentication = mailauth.Read(rawBody, c.authenticationSecrets)
 	}
 	return msg, nil
+}
+
+func parseListUnsubscribe(raw []byte) *ListUnsubscribeInfo {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	header := strings.TrimSpace(msg.Header.Get("List-Unsubscribe"))
+	if header == "" {
+		return nil
+	}
+	info := &ListUnsubscribeInfo{}
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		part = strings.TrimPrefix(part, "<")
+		part = strings.TrimSuffix(part, ">")
+		part = strings.TrimSpace(part)
+		lower := strings.ToLower(part)
+		if info.URL == "" && (strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")) {
+			info.URL = part
+		} else if info.Mailto == "" && strings.HasPrefix(lower, "mailto:") {
+			info.Mailto = part
+		}
+	}
+	if info.URL == "" && info.Mailto == "" {
+		return nil
+	}
+	postHeader := strings.ToLower(strings.TrimSpace(msg.Header.Get("List-Unsubscribe-Post")))
+	if info.URL != "" && strings.Contains(postHeader, "list-unsubscribe=one-click") {
+		info.OneClick = true
+	}
+	return info
 }
 
 func parseHeaderRecipients(raw []byte) (replyTo, to, cc, bcc []Address) {

@@ -17,6 +17,9 @@ import {
   Mail,
   Sun,
   Moon,
+  Tag,
+  AlarmClock,
+  BellOff,
 } from "lucide-react";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -39,8 +42,10 @@ import {
   fetchMailboxAITarget,
   previewMailboxAI,
   runMailboxAI,
+  unsubscribeMessage,
   type MailboxAIAssistResponse,
   type MailboxAIIndicator,
+  type MailboxLabel,
   type MessageDetail,
   type MessageSummary,
 } from "@/features/webmail/mailbox-api";
@@ -101,6 +106,15 @@ interface WebmailReadingPaneProps {
   onOpenAISettings?: () => void;
   mailPaperLight?: boolean;
   onToggleMailPaperLight?: () => void;
+  labels?: MailboxLabel[];
+  onToggleLabel?: (
+    uid: number,
+    keyword: string,
+    active: boolean,
+    folderEnc?: string,
+  ) => void;
+  onSnooze?: (uid: number, untilIso: string, folderEnc?: string) => void;
+  inlineReplySlot?: React.ReactNode;
 }
 
 const FRAME_MIN_HEIGHT = 420;
@@ -322,8 +336,16 @@ export function WebmailReadingPane({
   onOpenAISettings,
   mailPaperLight = true,
   onToggleMailPaperLight,
+  labels = [],
+  onToggleLabel,
+  onSnooze,
+  inlineReplySlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const [unsubscribing, setUnsubscribing] = useState(false);
+  const [unsubscribedDone, setUnsubscribedDone] = useState(false);
   // B2-2 防闪：详情请求 in-flight >300ms 才渲染阅读区骨架。
   const showReadingSkeleton = useDelayedFlag(isLoading, 300);
   const [localManualGranted, setLocalManualGranted] = useState(false);
@@ -486,6 +508,10 @@ export function WebmailReadingPane({
     setLocalManualGranted(false);
     setContactAdded(false);
     setInlineImages({});
+    setLabelMenuOpen(false);
+    setSnoozeMenuOpen(false);
+    setUnsubscribing(false);
+    setUnsubscribedDone(false);
   }, [message?.uid, folderEnc]);
 
   useEffect(() => {
@@ -1058,6 +1084,9 @@ export function WebmailReadingPane({
             />
           </div>
         )}
+        {inlineReplySlot && (
+          <div className="px-3 sm:px-6 pb-4 shrink-0">{inlineReplySlot}</div>
+        )}
       </div>
     );
   }
@@ -1109,7 +1138,126 @@ export function WebmailReadingPane({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 relative">
+          {labels.length > 0 && onToggleLabel && (
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="reading-labels-button"
+                onClick={() => {
+                  setLabelMenuOpen((o) => !o);
+                  setSnoozeMenuOpen(false);
+                }}
+                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+                aria-label={t("webmail_next.labels_title", "Labels")}
+                title={t("webmail_next.labels_title", "Labels")}
+              >
+                <Tag className="w-4 h-4" />
+              </button>
+              {labelMenuOpen && (
+                <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1">
+                  {labels.map((lbl) => {
+                    const active = (message.flags || []).includes(lbl.keyword);
+                    return (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        onClick={() => {
+                          onToggleLabel(
+                            message.uid,
+                            lbl.keyword,
+                            active,
+                            folderEnc,
+                          );
+                          setLabelMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                          />
+                          <span className="truncate">{lbl.name}</span>
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+          {onSnooze && (
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="reading-snooze-button"
+                onClick={() => {
+                  setSnoozeMenuOpen((o) => !o);
+                  setLabelMenuOpen(false);
+                }}
+                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+                aria-label={t("webmail_next.snooze", "Snooze")}
+                title={t("webmail_next.snooze", "Snooze")}
+              >
+                <AlarmClock className="w-4 h-4" />
+              </button>
+              {snoozeMenuOpen && (
+                <div className="absolute right-0 top-9 z-30 w-48 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs">
+                  {[
+                    {
+                      label: t(
+                        "webmail_next.snooze_later_today",
+                        "Later today (+3h)",
+                      ),
+                      at: () => new Date(Date.now() + 3 * 3600 * 1000),
+                    },
+                    {
+                      label: t(
+                        "webmail_next.snooze_tomorrow",
+                        "Tomorrow 09:00",
+                      ),
+                      at: () => {
+                        const d = new Date();
+                        d.setDate(d.getDate() + 1);
+                        d.setHours(9, 0, 0, 0);
+                        return d;
+                      },
+                    },
+                    {
+                      label: t(
+                        "webmail_next.snooze_next_week",
+                        "Next Monday 09:00",
+                      ),
+                      at: () => {
+                        const d = new Date();
+                        const delta = (8 - d.getDay()) % 7 || 7;
+                        d.setDate(d.getDate() + delta);
+                        d.setHours(9, 0, 0, 0);
+                        return d;
+                      },
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        setSnoozeMenuOpen(false);
+                        onSnooze(
+                          message.uid,
+                          opt.at().toISOString(),
+                          folderEnc,
+                        );
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {message.html && onToggleMailPaperLight && (
             <button
               data-testid="toggle-mail-paper-light"
@@ -1176,6 +1324,65 @@ export function WebmailReadingPane({
           <h1 className="text-[20px] leading-7 font-[650] text-[var(--vellum-ink)] tracking-tight">
             {message.subject || "(No subject)"}
           </h1>
+          {labels.some((lbl) =>
+            (message.flags || []).includes(lbl.keyword),
+          ) && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {labels
+                .filter((lbl) => (message.flags || []).includes(lbl.keyword))
+                .map((lbl) => (
+                  <span
+                    key={lbl.id}
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${lbl.color_idx % 8}`}
+                  >
+                    {lbl.name}
+                  </span>
+                ))}
+            </div>
+          )}
+          {message.list_unsubscribe &&
+            (message.list_unsubscribe.url ||
+              message.list_unsubscribe.mailto) && (
+              <div
+                data-testid="list-unsubscribe-banner"
+                className="mt-2.5 px-3 py-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="flex items-center gap-2 text-[var(--vellum-ink-secondary)]">
+                  <BellOff className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {unsubscribedDone
+                      ? t(
+                          "webmail_next.unsubscribed_done",
+                          "Unsubscribe request sent.",
+                        )
+                      : t(
+                          "webmail_next.unsubscribe_hint",
+                          "This message is from a mailing list.",
+                        )}
+                  </span>
+                </span>
+                {!unsubscribedDone && message.list_unsubscribe.url && (
+                  <button
+                    type="button"
+                    disabled={unsubscribing}
+                    onClick={() => {
+                      const targetUrl = message.list_unsubscribe?.url;
+                      if (!targetUrl) return;
+                      setUnsubscribing(true);
+                      void unsubscribeMessage(targetUrl)
+                        .then(() => setUnsubscribedDone(true))
+                        .catch(() => {
+                          window.open(targetUrl, "_blank", "noopener");
+                        })
+                        .finally(() => setUnsubscribing(false));
+                    }}
+                    className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                  >
+                    {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
+                  </button>
+                )}
+              </div>
+            )}
           <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
             <div className="flex min-w-0 items-start gap-3">
               <div className="w-9 h-9 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
@@ -1278,6 +1485,7 @@ export function WebmailReadingPane({
         </div>
 
         {bodySlot}
+        {inlineReplySlot}
       </div>
 
       {showUnconfiguredModal && (
