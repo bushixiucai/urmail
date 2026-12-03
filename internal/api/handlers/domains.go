@@ -68,7 +68,7 @@ func (h *DomainHandler) mxHost() string {
 	if h.Hostname != "" {
 		return h.Hostname
 	}
-	return "box.urmail.cn"
+	return "localhost"
 }
 
 // NewDomainHandler serves the tenant management operation.

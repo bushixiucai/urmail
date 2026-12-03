@@ -185,7 +185,7 @@ func TestBrand174PageAcceptance(t *testing.T) {
 	if code != http.StatusOK || payload.Source != "default" || payload.Brand.Slug != "default" || payload.Brand.Name != "Default174 Brand" {
 		t.Fatalf("default fallback = %d %s", code, body)
 	}
-	if strings.Contains(body, "urMail.cn") {
+	if strings.Contains(body, "urMail") {
 		t.Fatalf("hardcoded fallback leaked: %s", body)
 	}
 

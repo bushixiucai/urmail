@@ -22,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/autoconfig"
 	"github.com/bushixiucai/urmail/internal/caldav"
 	"github.com/bushixiucai/urmail/internal/carddav"
+	"github.com/bushixiucai/urmail/internal/certs"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -62,6 +63,8 @@ type Options struct {
 	Messages *i18n.Store
 	// Version is reported by /api/v1/healthz.
 	Version string
+	// AppName overrides the default fallback brand and MFA issuer ("urMail").
+	AppName string
 	// MyHostname is the public MX host advertised in domain DNS guidance.
 	MyHostname string
 	// PrimaryDomain is the mail primary domain; it drives the parent-domain
@@ -285,6 +288,7 @@ func New(opts Options) *gin.Engine {
 	}
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
+	authHandler.Issuer = opts.AppName
 	var platformQueries *store.Queries
 	if opts.PlatformPool != nil {
 		platformQueries = db.Queries(opts.PlatformPool)
@@ -338,6 +342,7 @@ func New(opts Options) *gin.Engine {
 	complianceGrantHandler := &handlers.ComplianceGrantHandler{Store: appQueries}
 	brandingHandler := handlers.NewBrandingHandler(platformQueries)
 	brandingHandler.PrimaryHost = opts.MyHostname
+	brandingHandler.AppName = opts.AppName
 	brandingHandler.Reconcile = opts.Reconcile
 	// pm-be-brand174-sqlite-public-read: the slice runtime serves the public
 	// branding reads from SQLite with application-layer tenant binding.
@@ -406,8 +411,12 @@ func New(opts Options) *gin.Engine {
 	if smtpAddr == "" {
 		smtpAddr = "127.0.0.1:587"
 	}
+	var loopbackPolicy *certs.LoopbackCertificatePolicy
+	if strings.TrimSpace(opts.MyHostname) != "" {
+		loopbackPolicy = &certs.LoopbackCertificatePolicy{ServerName: opts.MyHostname, SkipVerification: true}
+	}
 	aiDrafts := handlers.AIDrafts{Q: aiPlatformQueries}
-	aiSearchAsk := &handlers.AISearchAsk{Pool: opts.AIPlatformPool, Dialer: webmail.NetDialer{Addr: opts.IMAPAddr}, Vault: webmailVault, ModelFor: handlers.TenantCitationModel(opts.AIPlatformPool, opts.Secrets, opts.AICloudEndpoints, opts.AILocalEndpoints)}
+	aiSearchAsk := &handlers.AISearchAsk{Pool: opts.AIPlatformPool, Dialer: webmail.NetDialer{Addr: opts.IMAPAddr, LoopbackPolicy: loopbackPolicy}, Vault: webmailVault, ModelFor: handlers.TenantCitationModel(opts.AIPlatformPool, opts.Secrets, opts.AICloudEndpoints, opts.AILocalEndpoints)}
 	aiSearchAsk.Accounting = handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	aiBudgetStatus := &handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	mailboxNative := &handlers.MailboxNativeHandler{
@@ -417,8 +426,8 @@ func New(opts Options) *gin.Engine {
 		Sessions:         mailboxSessionsStore,
 		ReadOnlyStore:    mailboxReadOnly,
 		Vault:            webmailVault,
-		Dialer:           webmail.NetDialer{Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets},
-		Submitter:        webmail.NetSubmitter{Addr: smtpAddr},
+		Dialer:           webmail.NetDialer{Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
+		Submitter:        webmail.NetSubmitter{Addr: smtpAddr, LoopbackPolicy: loopbackPolicy},
 		Secrets:          opts.Secrets,
 		AILocalEndpoints: opts.AILocalEndpoints,
 		Pool:             opts.PlatformPool,

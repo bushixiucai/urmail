@@ -44,6 +44,13 @@ type Config struct {
 	// /internal/metrics (GRAFANA-DESIGN §2.1 option A); the bearer-token
 	// gate on that endpoint is unaffected by the bind address.
 	ListenAddr string
+	// AppName is the default brand/issuer display name (URMAIL_APP_NAME).
+	AppName string
+
+	// AdminIPPort optionally exposes the HTTPS panel/webmail on a dedicated
+	// high TCP port for direct IP access during/after onboarding.
+	AdminIPPort int
+
 	// GrafanaHostname is the public HOST that carries the monitoring entry
 	// path /dashboard (URMAIL_GRAFANA_HOSTNAME, the primary site host such
 	// as box.<primary domain> — user decision 2026-11-27 replaced the
@@ -350,6 +357,7 @@ func load(legacyPath string) (*Config, error) {
 		ReceiveAuthMilterListen:     values["URMAIL_RECEIVE_AUTH_MILTER_LISTEN"],
 		GrafanaHostname:             strings.TrimSpace(values["URMAIL_GRAFANA_HOSTNAME"]),
 		AuthProxyTarget:             strings.TrimSpace(values["URMAIL_AUTH_PROXY_TARGET"]),
+		AppName:                     strings.TrimSpace(values["URMAIL_APP_NAME"]),
 		DatabaseURL:                 values["URMAIL_DATABASE_URL"],
 		DatabaseURLPlatform:         values["URMAIL_DATABASE_URL_PLATFORM"],
 		DatabaseURLMigrate:          values["URMAIL_DATABASE_URL_MIGRATE"],
@@ -400,6 +408,13 @@ func load(legacyPath string) (*Config, error) {
 		AILocalEndpoints:            splitCSV(values["URMAIL_AI_LOCAL_ENDPOINTS"]),
 	}
 	cfg.applyDefaults()
+	if rawPort := strings.TrimSpace(values["URMAIL_ADMIN_IP_PORT"]); rawPort != "" {
+		port, convErr := strconv.Atoi(rawPort)
+		if convErr != nil {
+			return nil, fmt.Errorf("invalid URMAIL_ADMIN_IP_PORT %q: %w", rawPort, convErr)
+		}
+		cfg.AdminIPPort = port
+	}
 	cfg.DNSListenAddresses, err = resolveDNSListenAddresses(values["URMAIL_DNS_LISTEN_ADDRESSES"])
 	if err != nil {
 		return nil, err
@@ -446,8 +461,11 @@ func (c *Config) applyDefaults() {
 	if len(c.Nameservers) == 0 && c.MyHostname != "" {
 		c.Nameservers = []string{c.MyHostname}
 	}
-	if c.PrimaryDomain == "" {
-		c.PrimaryDomain = "urmail.cn"
+	if c.AppName == "" {
+		c.AppName = "urMail"
+	}
+	if c.PrimaryDomain == "" && c.MyHostname != "" {
+		c.PrimaryDomain = c.MyHostname
 	}
 	if c.IMAPAddr == "" {
 		// Production Dovecot disables cleartext 143; prefer IMAPS loopback.
@@ -556,6 +574,15 @@ func (c *Config) validate() error {
 		host := strings.TrimSpace(c.GrafanaHostname)
 		if host == "" || strings.ContainsAny(host, " \t\r\n{}$") {
 			return errors.New("URMAIL_GRAFANA_HOSTNAME must be a bare hostname without whitespace or Caddy-site metacharacters")
+		}
+	}
+	if c.AdminIPPort != 0 {
+		if c.AdminIPPort < 1024 || c.AdminIPPort > 65535 {
+			return fmt.Errorf("URMAIL_ADMIN_IP_PORT %d must be between 1024 and 65535", c.AdminIPPort)
+		}
+		switch c.AdminIPPort {
+		case 3000, 5432, 8080, 9090, 9093, 9100, 12301:
+			return fmt.Errorf("URMAIL_ADMIN_IP_PORT %d conflicts with reserved internal service port", c.AdminIPPort)
 		}
 	}
 	// CFG-01: outside development the SaaS policy service is the only place

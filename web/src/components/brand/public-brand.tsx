@@ -5,6 +5,7 @@ import { ThemeInjector, type BrandTheme } from "./theme-injector";
 export interface PublicBrand {
   slug: string;
   name: string;
+  mail_host?: string;
   theme: BrandTheme;
   primary_color?: string | null;
   logo_url?: string | null;

@@ -98,7 +98,7 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 			// Deployment default: loopback submission accepts the local
 			// Postfix certificate without public PKI; the exemption is scoped
 			// by certs.LoopbackTLSConfig and never applies off-loopback.
-			policy = &certs.LoopbackCertificatePolicy{ServerName: "box.urmail.cn", SkipVerification: true}
+			policy = &certs.LoopbackCertificatePolicy{ServerName: "localhost", SkipVerification: true}
 		}
 		tlsCfg, tlsErr := certs.LoopbackTLSConfig(addr, *policy)
 		if tlsErr != nil {

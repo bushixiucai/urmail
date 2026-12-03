@@ -849,6 +849,9 @@ func (m *ApplyManager) render(p ApplyParams) (map[string]string, error) {
 	// An explicit panel hostname wins over the distribution's default HTTP
 	// server, so HTTP-01 never falls through to /var/www/html.
 	panelPaths := m.certificatePaths(host)
+	mailContext.AdminIPPort = cfg.AdminIPPort
+	mailContext.PanelCertFile = certificateCertPath(panelPaths)
+	mailContext.PanelKeyFile = certificateKeyPath(panelPaths)
 	mailContext.NginxSnap.Domains = append(mailContext.NginxSnap.Domains, nginx.DomainConfig{FQDN: host, TLSCertFile: certificateCertPath(panelPaths), TLSKeyFile: certificateKeyPath(panelPaths), EnableWebmail: cfg.RoundcubeEnabled})
 	for _, d := range p.Postfix.Domains {
 		if !m.customWebEnabled(d.FQDN) {

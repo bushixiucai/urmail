@@ -33,6 +33,9 @@ type Snapshot struct {
 	// renderer ignores them.
 	GrafanaHostname string
 	AuthProxyTarget string
+	AdminIPPort     int
+	PanelCertFile   string
+	PanelKeyFile    string
 }
 
 // ACMEWebroot is root-owned and publicly traversable by nginx workers.

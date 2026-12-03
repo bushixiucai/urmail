@@ -157,7 +157,7 @@ export function LoginPage() {
             </div>
           )}
           <CardTitle className="text-2xl font-bold">
-            {brand?.name ?? "urMail.cn"}
+            {brand?.name ?? "urMail"}
           </CardTitle>
           <CardDescription>{t("login.subtitle")}</CardDescription>
         </CardHeader>

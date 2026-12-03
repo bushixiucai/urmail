@@ -132,7 +132,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	req.Host = "unknown.example.test"
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Default Brand") || strings.Contains(w.Body.String(), "urMail.cn") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Default Brand") || strings.Contains(w.Body.String(), `"urMail"`) {
 		t.Fatalf("default row on unknown host = %d %s, want seeded default row without hardcoded leak", w.Code, w.Body.String())
 	}
 	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
@@ -145,7 +145,7 @@ func TestBrandingPublicRouteContract(t *testing.T) {
 	w2 := httptest.NewRecorder()
 	req3 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/branding", nil)
 	r2.ServeHTTP(w2, req3)
-	if w2.Code != http.StatusOK || !strings.Contains(w2.Body.String(), "urMail.cn") {
+	if w2.Code != http.StatusOK || !strings.Contains(w2.Body.String(), `"urMail"`) {
 		t.Fatalf("dual-nil fallback = %d %s, want hardcoded default brand", w2.Code, w2.Body.String())
 	}
 	if cc := w2.Header().Get("Cache-Control"); cc != "no-store" {

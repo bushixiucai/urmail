@@ -530,6 +530,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MarketingPlatformPool: marketingPool,
 		Messages:              messages,
 		Version:               version,
+		AppName:               cfg.AppName,
 		MyHostname:            cfg.MyHostname,
 		PrimaryDomain:         cfg.PrimaryDomain,
 		Reconcile:             reconcilePipeline,

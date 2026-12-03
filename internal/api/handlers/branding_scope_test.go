@@ -99,7 +99,7 @@ func TestBrandingPublicRouteBindsPlatformScope(t *testing.T) {
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/branding", nil)
 	req.Host = "unknown.example"
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "urMail.cn") || strings.Contains(w.Body.String(), "Hosted Brand") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"urMail"`) || strings.Contains(w.Body.String(), "Hosted Brand") {
 		t.Fatalf("unknown host = %d %s", w.Code, w.Body.String())
 	}
 }

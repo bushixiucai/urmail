@@ -154,14 +154,6 @@ dev: ## 启动本地全栈（PG + 服务 + 前端）
 dev-down: ## 停止本地全栈
 	bash scripts/dev.sh down
 
-# ---------------------------------------------------------------------------
-# Package
-# ---------------------------------------------------------------------------
-
-.PHONY: package
-package: build ## 构建 deb 包
-	bash packaging/deb/build.sh $(PKG_VERSION)
-
 .PHONY: clean
 clean: ## 清理构建产物
 	rm -rf $(DIST) $(WEB)/dist $(EMBED_DIR)
