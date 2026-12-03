@@ -155,6 +155,19 @@ if [ "${MEM_MIB:-0}" -lt 2048 ] && [ "${SWAP_MIB:-0}" -eq 0 ]; then
         fi
     fi
 fi
+if [ "${MEM_MIB:-0}" -lt 2048 ] && { [ "${swap_gb:-0}" -gt 0 ] || grep -q '^/' /proc/swaps 2>/dev/null; }; then
+    swappiness=$(sysctl -n vm.swappiness 2>/dev/null || echo 60)
+    if [ "${swappiness:-60}" -lt 10 ]; then
+        if [ "$DRY_RUN" = 1 ]; then
+            printf '[dry-run] would set vm.swappiness=60 (currently %s)\n' "$swappiness"
+        else
+            sysctl -w vm.swappiness=60 >/dev/null
+            mkdir -p /etc/sysctl.d
+            printf 'vm.swappiness = 60\n' > /etc/sysctl.d/99-urmail-swap.conf
+            log "set vm.swappiness=60 (was ${swappiness})"
+        fi
+    fi
+fi
 
 docker_ok() {
     local major compose_ver minor_ok
@@ -438,7 +451,15 @@ else
 fi
 
 # ---- 8. build, start & wait for health -----------------------------------
-run "build urmaild image" docker compose build urmaild
+if [ "${MEM_MIB:-0}" -lt 1024 ]; then
+    run "build urmaild image (low-RAM mode)" env \
+        COMPOSE_BAKE=false \
+        COMPOSE_BUILD_NODE_OPTIONS=--max-old-space-size=1024 \
+        COMPOSE_BUILD_GOMAXPROCS=1 \
+        docker compose build urmaild
+else
+    run "build urmaild image" docker compose build urmaild
+fi
 run "start compose stack" docker compose up -d
 
 if [ "$DRY_RUN" = 1 ]; then
