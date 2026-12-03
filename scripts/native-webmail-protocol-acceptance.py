@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--image", default="urmail-v3-runtime:22.04")
     parser.add_argument("--evidence", default="tmp/native-webmail-remediation-2026-10-26")
     parser.add_argument("--date-scale", action="store_true", help="Measure cold and warm sorting of 38,000 fixture messages")
+    parser.add_argument("--conversation-scale", action="store_true", help="Verify indexed conversations over authenticated HTTP with 37,923 messages")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     evidence = (root / args.evidence).resolve()
@@ -50,6 +51,9 @@ def main():
     run(["go", "test", "-c", "-o", str(binary), "./internal/webmail"], cwd=root, env=env)
     api_binary = evidence / "webmail-api-runtime.test"
     run(["go", "test", "-c", "-o", str(api_binary), "./internal/api/handlers"], cwd=root, env=env)
+    ctl = evidence / "urmailctl"
+    if args.conversation_scale:
+        run(["go", "build", "-o", str(ctl), "./cmd/urmailctl"], cwd=root, env=env)
     milter_binary = evidence / "frommilter-runtime.test"
     run(["go", "test", "-c", "-o", str(milter_binary), "./internal/mail/frommilter"], cwd=root, env=env)
     archive_binary = evidence / "archive-runtime.test"
@@ -283,6 +287,22 @@ runuser -u postgres -- createdb -h 127.0.0.1 urmail_runtime
             result["date_scale_exit_code"] = stage.returncode
             if stage.returncode or "--- PASS: TestMailboxDateScaleRuntime" not in stage.stdout:
                 raise RuntimeError("date-scale acceptance failed or was skipped")
+        if args.conversation_scale:
+            for source, dest in ((ctl, "urmailctl"),
+                                 (root / "scripts/native-conversation-fixture.py", "conversation-fixture.py"),
+                                 (root / "scripts/compose-conversation-index.py", "compose-conversation-index.py")):
+                run(["docker", "cp", str(source), f"{name}:/tmp/{dest}"])
+            run(["docker", "exec", name, "python3", "/tmp/conversation-fixture.py", "seed"])
+            stage = subprocess.run(["docker", "exec", "-e", "URMAIL_CONVERSATION_RUNTIME=1",
+                                    "-e", "URMAIL_QUOTE_HMAC_KEY=isolated-fixture-key",
+                                    "-e", "URMAIL_POLICY_ENABLED=true",
+                                    "-e", "URMAIL_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/urmail_runtime?sslmode=disable",
+                                    name, "/tmp/webmail-api-runtime.test", "-test.run", "^TestConversationMailboxRuntime$",
+                                    "-test.v", "-test.count=1", "-test.timeout=6m"], text=True, capture_output=True)
+            (evidence / "runtime-conversations.log").write_text(stage.stdout + stage.stderr)
+            result["conversation_scale_exit_code"] = stage.returncode
+            if stage.returncode or "--- PASS: TestConversationMailboxRuntime" not in stage.stdout:
+                raise RuntimeError("conversation-scale acceptance failed or was skipped")
         result["status"] = "PASS"
     finally:
         if created:
