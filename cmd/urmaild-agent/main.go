@@ -16,6 +16,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/usagesync"
 )
 
@@ -93,12 +94,13 @@ func run() error {
 		usageSched := &usagesync.Scheduler{
 			Logger: logger,
 			SyncFn: func(syncCtx context.Context) (int, error) {
-				pool, poolErr := db.OpenPlatform(syncCtx, cfg.DatabaseURLPlatform)
+				platCtx := isolation.WithScope(syncCtx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+				pool, poolErr := db.OpenPlatform(platCtx, cfg.DatabaseURLPlatform)
 				if poolErr != nil {
 					return 0, poolErr
 				}
 				defer pool.Close()
-				return usagesync.Sync(syncCtx, usagesync.Options{
+				return usagesync.Sync(platCtx, usagesync.Options{
 					Pool:            pool,
 					StorageRoot:     cfg.StorageRoot,
 					MaintenanceRoot: os.Getenv("URMAIL_MAINTENANCE_ROOT"),

@@ -232,6 +232,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
+      - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -276,6 +277,7 @@ services:
     command: ["dovecot", "-F", "-c", "/srv/urmail/config/dovecot/dovecot.conf"]
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot:/srv/urmail/config/dovecot:ro
+      - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
       - ${URMAIL_DATA_ROOT:-./data}/config/run:/run/urmail-policy
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
       - ${URMAIL_DATA_ROOT:-./data}/sieve:/srv/urmail/data/sieve
