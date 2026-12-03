@@ -501,6 +501,17 @@ type Domains struct {
 	CustomWebEnabled      bool               `json:"custom_web_enabled"`
 }
 
+type Labels struct {
+	ID        int64              `json:"id"`
+	TenantID  int64              `json:"tenant_id"`
+	MailboxID int64              `json:"mailbox_id"`
+	Name      string             `json:"name"`
+	ColorIdx  int32              `json:"color_idx"`
+	Sort      int32              `json:"sort"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MailboxAddressbooks struct {
 	ID        int64              `json:"id"`
 	TenantID  int64              `json:"tenant_id"`
@@ -559,6 +570,20 @@ type MailboxAliases struct {
 	Active       bool               `json:"active"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	SenderLogins []string           `json:"sender_logins"`
+}
+
+type MailboxAppPasswords struct {
+	ID           int64              `json:"id"`
+	TenantID     int64              `json:"tenant_id"`
+	MailboxID    int64              `json:"mailbox_id"`
+	Name         string             `json:"name"`
+	Prefix       string             `json:"prefix"`
+	PasswordHash string             `json:"password_hash"`
+	Scopes       string             `json:"scopes"`
+	LastUsedAt   pgtype.Timestamptz `json:"last_used_at"`
+	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt    pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 }
 
 type MailboxCalendars struct {
@@ -703,6 +728,20 @@ type MailboxEvents struct {
 	InvitationResponse  string             `json:"invitation_response"`
 	Reminders           []byte             `json:"reminders"`
 	ReminderScannedAt   pgtype.Timestamptz `json:"reminder_scanned_at"`
+}
+
+type MailboxForwardingTargets struct {
+	ID              int64              `json:"id"`
+	TenantID        int64              `json:"tenant_id"`
+	MailboxID       int64              `json:"mailbox_id"`
+	TargetEmail     string             `json:"target_email"`
+	VerifiedAt      pgtype.Timestamptz `json:"verified_at"`
+	VerifyCodeHash  string             `json:"verify_code_hash"`
+	VerifyExpiresAt pgtype.Timestamptz `json:"verify_expires_at"`
+	LastForwardedAt pgtype.Timestamptz `json:"last_forwarded_at"`
+	LastError       string             `json:"last_error"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
 type MailboxImportItems struct {
@@ -949,6 +988,10 @@ type Mailboxes struct {
 	PasswordVersion       int64              `json:"password_version"`
 	PasswordRevokePending bool               `json:"password_revoke_pending"`
 	SieveMode             string             `json:"sieve_mode"`
+	MfaEnabled            bool               `json:"mfa_enabled"`
+	MfaSecret             pgtype.Text        `json:"mfa_secret"`
+	MfaRecoveryCodes      []byte             `json:"mfa_recovery_codes"`
+	CredentialVersion     int64              `json:"credential_version"`
 }
 
 type ManagedDnsZones struct {
@@ -1317,6 +1360,19 @@ type Settings struct {
 	Key       string             `json:"key"`
 	Value     []byte             `json:"value"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type Snoozes struct {
+	ID          int64              `json:"id"`
+	TenantID    int64              `json:"tenant_id"`
+	MailboxID   int64              `json:"mailbox_id"`
+	Folder      string             `json:"folder"`
+	Uid         int64              `json:"uid"`
+	UidValidity int64              `json:"uid_validity"`
+	SnoozeUntil pgtype.Timestamptz `json:"snooze_until"`
+	Status      string             `json:"status"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type TenantDirectoryContacts struct {

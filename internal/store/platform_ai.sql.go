@@ -692,3 +692,23 @@ type TenantConsentAICloudParams struct {
 	ScopeHash           string `json:"scope_hash"`
 	AllowCloud          bool   `json:"allow_cloud"`
 }
+
+const platformTakeoverLegacySieve = `-- name: PlatformTakeoverLegacySieve :execrows
+UPDATE mailboxes
+SET sieve_mode = 'managed', sieve_script = $3
+WHERE tenant_id = $1 AND id = $2 AND status = 'active' AND sieve_mode = 'legacy_v80'
+`
+
+type PlatformTakeoverLegacySieveParams struct {
+	TenantID    int64       `json:"tenant_id"`
+	ID          int64       `json:"id"`
+	SieveScript pgtype.Text `json:"sieve_script"`
+}
+
+func (q *Queries) PlatformTakeoverLegacySieve(ctx context.Context, arg PlatformTakeoverLegacySieveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformTakeoverLegacySieve, arg.TenantID, arg.ID, arg.SieveScript)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

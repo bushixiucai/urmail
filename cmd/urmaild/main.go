@@ -32,6 +32,7 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/logging"
+	"github.com/bushixiucai/urmail/internal/mail/forwardrelay"
 	"github.com/bushixiucai/urmail/internal/mail/frombind"
 	"github.com/bushixiucai/urmail/internal/mail/frommilter"
 	"github.com/bushixiucai/urmail/internal/mail/policy"
@@ -378,6 +379,54 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		}()
 	}
 
+	if !cfg.DevMode && !cfg.Quarantined {
+		onForwardResult := func(fctx context.Context, mailboxAddr, targetAddr string, ferr error) {
+			if platformPool == nil {
+				return
+			}
+			localPart, domainFQDN, ok := strings.Cut(strings.ToLower(strings.TrimSpace(mailboxAddr)), "@")
+			if !ok {
+				return
+			}
+			pctx := isolation.WithScope(fctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+			tx, err := platformPool.PlatformTx(pctx)
+			if err != nil {
+				return
+			}
+			defer func() { _ = tx.Rollback(pctx) }()
+			errMsg := ""
+			if ferr != nil {
+				errMsg = ferr.Error()
+				if len(errMsg) > 500 {
+					errMsg = errMsg[:500]
+				}
+			}
+			_, _ = tx.Exec(pctx, `
+				UPDATE mailbox_forwarding_targets mft
+				SET last_forwarded_at = CASE WHEN $4 = '' THEN now() ELSE mft.last_forwarded_at END,
+				    last_error = $4,
+				    updated_at = now()
+				FROM mailboxes m
+				JOIN domains d ON d.id = m.domain_id AND d.tenant_id = m.tenant_id
+				WHERE mft.mailbox_id = m.id AND mft.tenant_id = m.tenant_id
+				  AND lower(m.local_part) = $1 AND lower(d.fqdn) = $2
+				  AND lower(mft.target_email) = $3`,
+				localPart, domainFQDN, strings.ToLower(strings.TrimSpace(targetAddr)), errMsg,
+			)
+			_ = tx.Commit(pctx)
+		}
+		if relayLn, relaySrv, relayErr := forwardrelay.ListenAndServeFromEnv(ctx, cfg.MyHostname, onForwardResult); relayErr != nil {
+			logger.Warn("forward relay listen failed", zap.Error(relayErr))
+		} else if relayLn != nil && relaySrv != nil {
+			go func() {
+				logger.Info("forward relay listening", zap.String("addr", relayLn.Addr().String()))
+				if err := relaySrv.Serve(ctx, relayLn); err != nil && ctx.Err() == nil {
+					logger.Warn("forward relay stopped", zap.Error(err))
+				}
+			}()
+		}
+	}
+
 	// The Postfix submission/smtps services ask this socket whether an
 	// authenticated sender is still within their plan's daily send limit.
 	if cfg.PolicyEnabled && !cfg.Quarantined {
@@ -511,6 +560,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		WebmailVault:          webmailVault,
 		MetricsToken:          cfg.MetricsToken,
 		SieveActivator:        sieveActivator,
+		StorageRoot:           cfg.StorageRoot,
 		AICloudEndpoints:      cfg.AICloudEndpoints,
 		AILocalEndpoints:      cfg.AILocalEndpoints,
 		Quarantined:           cfg.Quarantined,

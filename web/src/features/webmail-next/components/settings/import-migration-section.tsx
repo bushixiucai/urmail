@@ -1,0 +1,285 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  previewPeopleImport,
+  commitPeopleImport,
+  peopleImportHistory,
+  downloadPeopleFile,
+  type MetadataImportResult,
+} from "@/features/webmail/mailbox-people-api";
+import {
+  Upload,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+  History,
+} from "lucide-react";
+
+type ImportFormat = "vcf" | "csv" | "ics";
+
+export function ImportMigrationSection() {
+  const { t } = useTranslation();
+  const [format, setFormat] = useState<ImportFormat>("vcf");
+  const [mode, setMode] = useState<"skip" | "keep_both">("skip");
+  const [content, setContent] = useState("");
+  const [preview, setPreview] = useState<MetadataImportResult | null>(null);
+  const [history, setHistory] = useState<
+    {
+      id: number;
+      kind: string;
+      idempotency_key: string;
+      result: MetadataImportResult;
+    }[]
+  >([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const loadHistory = async () => {
+    try {
+      const res = await peopleImportHistory();
+      setHistory(res.imports || []);
+    } catch {
+      // ignore if unsupported in mocked environments
+    }
+  };
+
+  useEffect(() => {
+    void loadHistory();
+  }, []);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setContent(text);
+    setPreview(null);
+    if (file.name.endsWith(".ics")) setFormat("ics");
+    else if (file.name.endsWith(".csv")) setFormat("csv");
+    else if (file.name.endsWith(".vcf")) setFormat("vcf");
+  };
+
+  const handlePreview = async () => {
+    if (!content.trim()) return;
+    try {
+      setBusy(true);
+      setError(null);
+      setSuccess(null);
+      const kind: "contacts" | "calendar" =
+        format === "ics" ? "calendar" : "contacts";
+      const res = await previewPeopleImport({ kind, format, content, mode });
+      setPreview(res);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg || t("settings.import.err_preview", "Preview failed."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCommit = async () => {
+    if (!content.trim()) return;
+    try {
+      setBusy(true);
+      setError(null);
+      const kind: "contacts" | "calendar" =
+        format === "ics" ? "calendar" : "contacts";
+      const key = `import-${format}-${preview?.digest || Date.now()}`;
+      const res = await commitPeopleImport(
+        { kind, format, content, mode, digest: preview?.digest },
+        key,
+      );
+      setPreview(res);
+      setSuccess(
+        t(
+          "settings.import.commit_success",
+          "Imported {{added}} items ({{skipped}} skipped).",
+          { added: res.added, skipped: res.skipped },
+        ),
+      );
+      await loadHistory();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg || t("settings.import.err_commit", "Import failed."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6" data-testid="import-migration-section">
+      <div className="border-b border-[var(--vellum-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
+          <Upload className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+          <span>{t("settings.import.title", "Import & Export")}</span>
+        </h3>
+        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+          {t(
+            "settings.import.subtitle",
+            "Import contacts (vCard/CSV) and calendar events (ICS), or export your mailbox data.",
+          )}
+        </p>
+      </div>
+
+      {error && (
+        <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Quick Exports */}
+      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl">
+        <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+          {t("settings.import.export_title", "Export Mailbox Data")}
+        </h4>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void downloadPeopleFile("/contacts/export.vcf", "contacts.vcf")
+            }
+            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs rounded-md hover:bg-[var(--vellum-ground)] flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {t("settings.import.export_vcf", "Export Contacts (.vcf)")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const now = new Date();
+              const start = new Date(now.getFullYear() - 1, 0, 1).toISOString();
+              const end = new Date(now.getFullYear() + 2, 11, 31).toISOString();
+              void downloadPeopleFile(
+                `/calendars/export.ics?${new URLSearchParams({ from: start, to: end })}`,
+                "calendar.ics",
+              );
+            }}
+            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs rounded-md hover:bg-[var(--vellum-ground)] flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {t("settings.import.export_ics", "Export Calendar (.ics)")}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Import Form */}
+      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl">
+        <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+          {t("settings.import.import_title", "Import Data")}
+        </h4>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              {t("settings.import.format", "Format")}
+            </label>
+            <select
+              value={format}
+              onChange={(e) => {
+                setFormat(e.target.value as ImportFormat);
+                setPreview(null);
+              }}
+              className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            >
+              <option value="vcf">vCard (.vcf)</option>
+              <option value="csv">CSV Contacts (.csv)</option>
+              <option value="ics">iCalendar (.ics)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              {t("settings.import.duplicate_mode", "Duplicates")}
+            </label>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as "skip" | "keep_both")}
+              className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            >
+              <option value="skip">
+                {t("settings.import.mode_skip", "Skip duplicates")}
+              </option>
+              <option value="keep_both">
+                {t("settings.import.mode_keep_both", "Keep both")}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <input
+          type="file"
+          accept=".vcf,.csv,.ics,text/vcard,text/csv,text/calendar"
+          onChange={handleFileChange}
+          className="block w-full text-xs text-[var(--vellum-ink-secondary)]"
+        />
+
+        {preview && (
+          <div className="p-3 rounded-lg bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-xs space-y-1 tabular-nums">
+            <div>
+              {t(
+                "settings.import.preview_summary",
+                "Valid: {{valid}} • Added: {{added}} • Skipped: {{skipped}}",
+                {
+                  valid: preview.valid,
+                  added: preview.added,
+                  skipped: preview.skipped,
+                },
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || !content.trim()}
+            onClick={handlePreview}
+            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium rounded-md disabled:opacity-50"
+          >
+            {t("settings.import.preview_btn", "Preview")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !content.trim()}
+            onClick={handleCommit}
+            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
+          >
+            {t("settings.import.commit_btn", "Import Now")}
+          </button>
+        </div>
+      </div>
+
+      {history.length > 0 && (
+        <div className="space-y-2 max-w-xl">
+          <h4 className="text-xs font-semibold text-[var(--vellum-ink)] flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+            <span>{t("settings.import.history_title", "Recent Imports")}</span>
+          </h4>
+          {history.slice(0, 5).map((item) => (
+            <div
+              key={item.id}
+              className="p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs flex items-center justify-between tabular-nums"
+            >
+              <span className="font-medium uppercase">{item.kind}</span>
+              <span className="text-[var(--vellum-ink-secondary)]">
+                +{item.result.added} / {item.result.skipped}{" "}
+                {t("settings.import.skipped_label", "skipped")}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -16,6 +16,8 @@ type mailboxIdentityProfile struct {
 	DisplayName   string `json:"display_name"`
 	SignatureText string `json:"signature_text"`
 	SignatureHTML string `json:"signature_html"`
+	ReplyTo       string `json:"reply_to,omitempty"`
+	AutoBcc       string `json:"auto_bcc,omitempty"`
 }
 
 func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess webmail.Session, raw string) (string, string, bool) {
@@ -104,7 +106,23 @@ func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess we
 			return nil, false
 		}
 		html, _ = webmail.SanitizeHTML(html)
-		normalized[canonical] = mailboxIdentityProfile{DisplayName: name, SignatureText: text, SignatureHTML: html}
+		replyTo := normalizeFromCandidate(profile.ReplyTo)
+		if strings.TrimSpace(profile.ReplyTo) != "" && replyTo == "" {
+			authError(c, 400, "INVALID_PARAMS")
+			return nil, false
+		}
+		autoBcc := normalizeFromCandidate(profile.AutoBcc)
+		if strings.TrimSpace(profile.AutoBcc) != "" && autoBcc == "" {
+			authError(c, 400, "INVALID_PARAMS")
+			return nil, false
+		}
+		normalized[canonical] = mailboxIdentityProfile{
+			DisplayName:   name,
+			SignatureText: text,
+			SignatureHTML: html,
+			ReplyTo:       replyTo,
+			AutoBcc:       autoBcc,
+		}
 	}
 	encoded, _ := json.Marshal(normalized)
 	if len(encoded) > 65536 {

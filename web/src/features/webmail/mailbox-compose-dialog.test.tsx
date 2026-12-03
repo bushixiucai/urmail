@@ -1204,7 +1204,9 @@ describe("standalone read and compose tabs", () => {
     );
 
     await screen.findAllByText("Important announcement");
-    expect(screen.getByText("HTML message")).toBeDefined();
+    expect(
+      screen.getByTitle("Important announcement").getAttribute("srcdoc"),
+    ).toContain("HTML message");
     expect(screen.getByText("INBOX")).toBeDefined();
   });
 

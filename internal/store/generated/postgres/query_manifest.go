@@ -300,7 +300,7 @@ INSERT INTO mailboxes (
     tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
-) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 `,
 	"CreateMailboxImportItem": `-- name: CreateMailboxImportItem :exec
 INSERT INTO mailbox_import_items(tenant_id,mailbox_id,job_id,item_index,subject,message_id,raw_sha256,raw_bytes,raw_secret,status,error_code,duplicate_of,baseline_uids)
@@ -548,12 +548,12 @@ FROM mailbox_ai_chunks
 WHERE id = $3 AND tenant_id = $1 AND mailbox_id = $2
 `,
 	"GetMailboxByAddress": `-- name: GetMailboxByAddress :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes
 WHERE tenant_id = $1 AND address = $2 AND status <> 'deleted'
 `,
 	"GetMailboxByID": `-- name: GetMailboxByID :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes
 WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'
 `,
@@ -825,13 +825,13 @@ SELECT tenant_id, mailbox_id, job_id, item_index, subject, message_id, raw_sha25
 SELECT id, tenant_id, mailbox_id, request_key, format, filename, folder, uid_validity, source_digest, preview_digest, duplicate_policy, source_bytes, status, version, preview_expires_at, payload_expires_at, confirmed_at, cancel_requested, lease_token, lease_until, created_at, updated_at FROM mailbox_import_jobs WHERE tenant_id=$1 AND mailbox_id=$2 ORDER BY id DESC LIMIT 20
 `,
 	"ListMailboxesByDomain": `-- name: ListMailboxesByDomain :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes
 WHERE tenant_id = $1 AND domain_id = $2 AND status <> 'deleted'
 ORDER BY address ASC
 `,
 	"ListMailboxesByTenant": `-- name: ListMailboxesByTenant :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes
 WHERE tenant_id = $1 AND status <> 'deleted'
 ORDER BY address ASC
@@ -1663,6 +1663,16 @@ VALUES($1::bigint,$2::bigint,$3::text,$4::text,
  $5::text,$6::bigint,'active',true,'legacy_v80')
 RETURNING id
 `,
+	"PlatformCreateMailboxAppPassword": `-- name: PlatformCreateMailboxAppPassword :one
+INSERT INTO mailbox_app_passwords(tenant_id, mailbox_id, name, prefix, password_hash, scopes, expires_at)
+VALUES($1::bigint, $2::bigint, $3::text, $4::text, $5::text, $6::text, $7::timestamptz)
+RETURNING id, tenant_id, mailbox_id, name, prefix, scopes, last_used_at, expires_at, revoked_at, created_at
+`,
+	"PlatformCreateMailboxLabel": `-- name: PlatformCreateMailboxLabel :one
+INSERT INTO labels(tenant_id, mailbox_id, name, color_idx, sort)
+VALUES($1::bigint, $2::bigint, $3::text, $4::integer, $5::integer)
+RETURNING id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+`,
 	"PlatformCreateMailboxScheduledSend": `-- name: PlatformCreateMailboxScheduledSend :one
 
 INSERT INTO mailbox_scheduled_sends(
@@ -1786,6 +1796,14 @@ WITH next AS (
  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, true FROM next
 )
 SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+`,
+	"PlatformDeleteMailboxForwardingTarget": `-- name: PlatformDeleteMailboxForwardingTarget :execrows
+DELETE FROM mailbox_forwarding_targets
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
+`,
+	"PlatformDeleteMailboxLabel": `-- name: PlatformDeleteMailboxLabel :execrows
+DELETE FROM labels
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
 `,
 	"PlatformDeleteMailboxSnippet": `-- name: PlatformDeleteMailboxSnippet :execrows
 DELETE FROM mailbox_snippets
@@ -2061,12 +2079,27 @@ WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3 AND deleted_at IS NULL
 	"PlatformGetLegacyScheduledCopy": `-- name: PlatformGetLegacyScheduledCopy :one
 SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends WHERE sent_raw IS NOT NULL ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
 `,
+	"PlatformGetMailboxAppPasswordByPrefix": `-- name: PlatformGetMailboxAppPasswordByPrefix :one
+SELECT id, password_hash, scopes
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint
+  AND mailbox_id = $2::bigint
+  AND prefix = $3::text
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1
+`,
 	"PlatformGetMailboxByAddress": `-- name: PlatformGetMailboxByAddress :one
 
 SELECT m.id, m.tenant_id, m.address
 FROM mailboxes m
 JOIN tenants t ON t.id = m.tenant_id
 WHERE m.address = $1 AND m.status = 'active' AND t.status = 'active'
+`,
+	"PlatformGetMailboxMFAState": `-- name: PlatformGetMailboxMFAState :one
+SELECT id, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
 `,
 	"PlatformGetMailboxPhishingFinding": `-- name: PlatformGetMailboxPhishingFinding :one
 SELECT result, updated_at FROM mailbox_ai_phishing_findings
@@ -2473,6 +2506,24 @@ WHERE s.tenant_id=$1 AND s.investigation_id=$2 AND m.user_id=$3 AND m.removed_at
  AND i.status='open' AND i.expires_at>now()
 ORDER BY s.archive_entry_id
 `,
+	"PlatformListMailboxAppPasswords": `-- name: PlatformListMailboxAppPasswords :many
+SELECT id, tenant_id, mailbox_id, name, prefix, scopes, last_used_at, expires_at, revoked_at, created_at
+FROM mailbox_app_passwords
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY id DESC
+`,
+	"PlatformListMailboxForwardingTargets": `-- name: PlatformListMailboxForwardingTargets :many
+SELECT id, tenant_id, mailbox_id, target_email, verified_at, verify_expires_at, last_forwarded_at, last_error, created_at, updated_at
+FROM mailbox_forwarding_targets
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY id ASC
+`,
+	"PlatformListMailboxLabels": `-- name: PlatformListMailboxLabels :many
+SELECT id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+FROM labels
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+ORDER BY sort ASC, id ASC
+`,
 	"PlatformListMailboxScheduledSends": `-- name: PlatformListMailboxScheduledSends :many
 SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends
 WHERE tenant_id=$1 AND mailbox_id=$2
@@ -2492,6 +2543,12 @@ ORDER BY a.local_part,d.fqdn
 SELECT id, tenant_id, mailbox_id, title, content, shortcut, created_at, updated_at FROM mailbox_snippets
 WHERE tenant_id = $1 AND mailbox_id = $2
 ORDER BY title ASC
+`,
+	"PlatformListMailboxSnoozes": `-- name: PlatformListMailboxSnoozes :many
+SELECT id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status, created_at, updated_at
+FROM snoozes
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND status = 'pending'
+ORDER BY snooze_until ASC
 `,
 	"PlatformListMailboxes": `-- name: PlatformListMailboxes :many
 SELECT m.id, m.tenant_id, m.address, m.status
@@ -2634,6 +2691,12 @@ FOR SHARE OF actor,administrator
 SELECT id, mfa_secret FROM users
 WHERE mfa_secret IS NOT NULL AND mfa_secret NOT LIKE 'enc:v1:%'
 ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
+`,
+	"PlatformLockMailboxForwardingRules": `-- name: PlatformLockMailboxForwardingRules :one
+SELECT coalesce(sieve_script, '') AS sieve_script, sieve_mode
+FROM mailboxes
+WHERE tenant_id = $1::bigint AND id = $2::bigint AND status = 'active'
+FOR UPDATE
 `,
 	"PlatformLockPlatformAdmin": `-- name: PlatformLockPlatformAdmin :one
 SELECT u.id FROM users u JOIN platform_admins a ON a.user_id=u.id WHERE u.id=$1 AND u.status='active' FOR SHARE OF u,a
@@ -3071,6 +3134,11 @@ UPDATE dns_change_plans SET status='completed',fence=fence+1,lease_owner=NULL,le
 UPDATE archive_investigation_members SET removed_at=now()
 WHERE tenant_id=$1 AND investigation_id=$2 AND user_id=$3 AND removed_at IS NULL
 `,
+	"PlatformRevokeMailboxAppPassword": `-- name: PlatformRevokeMailboxAppPassword :execrows
+UPDATE mailbox_app_passwords
+SET revoked_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint AND revoked_at IS NULL
+`,
 	"PlatformRevokeMailboxCredentials": `-- name: PlatformRevokeMailboxCredentials :exec
 WITH revoked_sessions AS (
  UPDATE mailbox_sessions SET revoked_at=COALESCE(revoked_at,now())
@@ -3239,6 +3307,15 @@ UPDATE domains SET dkim_selector=$1::text,dkim_private_key=$2::text
 WHERE tenant_id=$3::bigint AND id=$4::bigint
  AND status='pending_dns' AND provisioning_state='pending' AND dkim_private_key IS NULL
 `,
+	"PlatformSetMailboxMFAConfig": `-- name: PlatformSetMailboxMFAConfig :execrows
+UPDATE mailboxes
+SET mfa_enabled = $1::boolean,
+    mfa_secret = $2::text,
+    mfa_recovery_codes = $3::jsonb,
+    credential_version = credential_version + 1
+WHERE tenant_id = $4::bigint AND id = $5::bigint AND status = 'active'
+  AND credential_version = $6::bigint
+`,
 	"PlatformSetMailboxSieve": `-- name: PlatformSetMailboxSieve :execrows
 UPDATE mailboxes SET sieve_script=$1 WHERE tenant_id=$2 AND id=$3 AND status='active' AND sieve_mode='managed' AND coalesce(sieve_script,'')=$4::text
 `,
@@ -3302,8 +3379,18 @@ WITH candidate AS (
 )
 UPDATE mailbox_events e SET reminder_scanned_at=now() FROM candidate c WHERE e.id=c.id RETURNING e.id, e.tenant_id, e.mailbox_id, e.calendar_id, e.uid, e.version, e.sequence, e.summary, e.description, e.location, e.starts_at, e.ends_at, e.all_day, e.timezone, e.rrule, e.status, e.created_at, e.updated_at, e.deleted_at, e.attendees, e.recurrence_overrides, e.organizer, e.invitation_sequence, e.invitation_stamp, e.invitation_digest, e.invitation_response, e.reminders, e.reminder_scanned_at
 `,
+	"PlatformTakeoverLegacySieve": `-- name: PlatformTakeoverLegacySieve :execrows
+UPDATE mailboxes
+SET sieve_mode = 'managed', sieve_script = $1
+WHERE tenant_id = $2 AND id = $3 AND status = 'active' AND sieve_mode = 'legacy_v80'
+`,
 	"PlatformTenantBrandMatches": `-- name: PlatformTenantBrandMatches :one
 SELECT EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND brand_id=$2 AND status IN ('active','pending'))
+`,
+	"PlatformTouchMailboxAppPasswordLastUsed": `-- name: PlatformTouchMailboxAppPasswordLastUsed :exec
+UPDATE mailbox_app_passwords
+SET last_used_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND id = $3::bigint
 `,
 	"PlatformTransportCertificateAllowed": `-- name: PlatformTransportCertificateAllowed :one
 SELECT EXISTS(SELECT 1 FROM domain_transport_security t JOIN domains d ON d.id=t.domain_id AND d.tenant_id=t.tenant_id
@@ -3372,6 +3459,12 @@ WITH next AS (
 )
 SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
 `,
+	"PlatformUpdateMailboxLabel": `-- name: PlatformUpdateMailboxLabel :one
+UPDATE labels
+SET name = $1::text, color_idx = $2::integer, sort = $3::integer, updated_at = now()
+WHERE tenant_id = $4::bigint AND mailbox_id = $5::bigint AND id = $6::bigint
+RETURNING id, tenant_id, mailbox_id, name, color_idx, sort, created_at, updated_at
+`,
 	"PlatformUpdateMailboxSettings": `-- name: PlatformUpdateMailboxSettings :execrows
 UPDATE mailbox_settings
 SET display_name=$1::text,
@@ -3389,6 +3482,11 @@ UPDATE mailbox_snippets
 SET title = $4, content = $5, shortcut = $6, updated_at = now()
 WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
 RETURNING id, tenant_id, mailbox_id, title, content, shortcut, created_at, updated_at
+`,
+	"PlatformUpdateMailboxSnoozeStatus": `-- name: PlatformUpdateMailboxSnoozeStatus :execrows
+UPDATE snoozes
+SET status = $1::text, updated_at = now()
+WHERE tenant_id = $2::bigint AND mailbox_id = $3::bigint AND id = $4::bigint
 `,
 	"PlatformUpdateMarketingChannel": `-- name: PlatformUpdateMarketingChannel :one
 UPDATE marketing_channels SET name=$3,kind=$4,sender_address=$5,encrypted_config=$6,enabled=$7 WHERE tenant_id=$1 AND id=$2 RETURNING id,tenant_id,name,kind,enabled,created_at
@@ -3436,6 +3534,16 @@ ON CONFLICT (code) DO UPDATE SET
     active = EXCLUDED.active
 RETURNING id, brand_id, code, name, kind, commission_bps, parent_id, contact, active, created_at
 `,
+	"PlatformUpsertMailboxForwardingTarget": `-- name: PlatformUpsertMailboxForwardingTarget :one
+INSERT INTO mailbox_forwarding_targets(tenant_id, mailbox_id, target_email, verified_at, verify_code_hash, verify_expires_at)
+VALUES($1::bigint, $2::bigint, $3::text, $4::timestamptz, $5::text, $6::timestamptz)
+ON CONFLICT(tenant_id, mailbox_id, target_email) DO UPDATE
+SET verified_at = COALESCE(EXCLUDED.verified_at, mailbox_forwarding_targets.verified_at),
+    verify_code_hash = EXCLUDED.verify_code_hash,
+    verify_expires_at = EXCLUDED.verify_expires_at,
+    updated_at = now()
+RETURNING id, tenant_id, mailbox_id, target_email, verified_at, verify_expires_at, last_forwarded_at, last_error, created_at, updated_at
+`,
 	"PlatformUpsertMailboxPhishingFinding": `-- name: PlatformUpsertMailboxPhishingFinding :exec
 INSERT INTO mailbox_ai_phishing_findings(
   tenant_id, mailbox_id, folder, uid_validity, uid, input_digest, result
@@ -3444,6 +3552,13 @@ ON CONFLICT(mailbox_id, folder, uid_validity, uid) DO UPDATE
 SET input_digest = EXCLUDED.input_digest,
     result = EXCLUDED.result,
     updated_at = now()
+`,
+	"PlatformUpsertMailboxSnooze": `-- name: PlatformUpsertMailboxSnooze :one
+INSERT INTO snoozes(tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status)
+VALUES($1::bigint, $2::bigint, $3::text, $4::bigint, $5::bigint, $6::timestamptz, 'pending')
+ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE
+SET folder = EXCLUDED.folder, snooze_until = EXCLUDED.snooze_until, status = 'pending', updated_at = now()
+RETURNING id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status, created_at, updated_at
 `,
 	"PlatformUpsertSetting": `-- name: PlatformUpsertSetting :exec
 INSERT INTO settings(scope,scope_id,key,value) VALUES('platform',0,$1,$2)
@@ -3463,6 +3578,12 @@ UPDATE brand_hosts h SET status='verified',verified_at=now(),cert_issued_at=NULL
  activated_at=NULL,failure_reason=NULL,updated_at=now()
 FROM consumed WHERE h.hostname=consumed.hostname AND h.brand_id=$1
 AND h.updated_at=$2
+`,
+	"PlatformVerifyMailboxForwardingTarget": `-- name: PlatformVerifyMailboxForwardingTarget :execrows
+UPDATE mailbox_forwarding_targets
+SET verified_at = now(), verify_code_hash = '', verify_expires_at = NULL, updated_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND target_email = $3::text
+  AND verify_code_hash = $4::text AND verify_expires_at > now()
 `,
 	"PlatformVersionedMarketingFlowMayAdvance": `-- name: PlatformVersionedMarketingFlowMayAdvance :one
 SELECT CASE WHEN EXISTS(SELECT 1 FROM marketing_flow_versions v WHERE v.tenant_id=$1 AND v.runtime_flow_id=$2)
@@ -3724,6 +3845,12 @@ SET local_part = $3, target = $4, kind = $5, active = $6
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins
 `,
+	"UpdateAliasSenderLogins": `-- name: UpdateAliasSenderLogins :one
+UPDATE mailbox_aliases
+SET sender_logins = $3
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins
+`,
 	"UpdateDomainModeStatus": `-- name: UpdateDomainModeStatus :one
 UPDATE domains
 SET mode = $3, status = $4
@@ -3742,13 +3869,13 @@ RETURNING id, tenant_id, fqdn, mode, status, dns_provider, provider_ref, verific
 UPDATE mailboxes
 SET password_hash = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 `,
 	"UpdateMailboxQuota": `-- name: UpdateMailboxQuota :one
 UPDATE mailboxes
 SET quota_bytes = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 `,
 	"UpdateMailboxSettings": `-- name: UpdateMailboxSettings :one
 UPDATE mailboxes
@@ -3760,7 +3887,7 @@ RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_
 UPDATE mailboxes
 SET status = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 `,
 	"UpdateMarketingFlowDefinition": `-- name: UpdateMarketingFlowDefinition :one
 UPDATE marketing_flow_definitions SET name=$3,draft=$4,draft_revision=draft_revision+1,updated_at=now()

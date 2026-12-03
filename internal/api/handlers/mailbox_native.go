@@ -22,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -61,6 +62,8 @@ type MailboxNativeHandler struct {
 	SelfSettings MailboxSelfSettingsStore
 	// Sieve activates persisted mailbox rule scripts; nil keeps rules read-only.
 	Sieve SieveActivator
+	// StorageRoot locates legacy ManageSieve scripts for read-only preview & takeover.
+	StorageRoot string
 	// Rules reads and writes the mailbox's own managed Sieve script.
 	Rules MailboxRulesStore
 	// EAS serves the ActiveSync transport; nil keeps the not-implemented stub.
@@ -211,7 +214,9 @@ type mailboxNativeLoginRequest struct {
 	Password string `json:"password"`
 	// Remember extends the session TTL from 30 minutes to 30 days. The session
 	// stays bound to password_version, so a password change still revokes it.
-	Remember bool `json:"remember"`
+	Remember     bool   `json:"remember"`
+	TOTPCode     string `json:"totp_code"`
+	RecoveryCode string `json:"recovery_code"`
 }
 
 // Status reports whether the native webmail API is enabled.
@@ -290,6 +295,45 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 			return
 		}
 	}
+	if h.Pool != nil && mailboxID > 0 {
+		mfaState, err := h.mailboxMFAState(c.Request.Context(), tenantID, mailboxID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		if mfaState.MfaEnabled {
+			totpCode := strings.TrimSpace(req.TOTPCode)
+			recoveryCode := strings.TrimSpace(req.RecoveryCode)
+			if totpCode == "" && recoveryCode == "" {
+				authError(c, http.StatusUnauthorized, "MAILBOX_MFA_REQUIRED")
+				return
+			}
+			mfaOK := false
+			if totpCode != "" && h.Secrets != nil && mfaState.MfaSecret.Valid {
+				if secret, decErr := h.Secrets.DecryptString(mfaState.MfaSecret.String); decErr == nil {
+					mfaOK = validateTOTP(totpCode, secret)
+				}
+			} else if recoveryCode != "" {
+				if remaining, matched := consumeMailboxRecoveryCode(mfaState.MfaRecoveryCodes, recoveryCode); matched {
+					if saveErr := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+						MfaEnabled:                true,
+						MfaSecret:                 mfaState.MfaSecret,
+						MfaRecoveryCodes:          remaining,
+						TenantID:                  tenantID,
+						MailboxID:                 mailboxID,
+						ExpectedCredentialVersion: mfaState.CredentialVersion,
+					}); saveErr == nil {
+						mfaOK = true
+					}
+				}
+			}
+			if !mfaOK {
+				reservation.RecordFailure()
+				authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
+				return
+			}
+		}
+	}
 	reservation.CompleteSuccess()
 
 	token, tokenHash, err := mailboxprincipal.NewToken()
@@ -359,11 +403,12 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"folders": folders})
 		return
 	}
-	client, _, ok := h.dialIMAP(c)
+	client, session, ok := h.dialIMAP(c)
 	if !ok {
 		return
 	}
 	defer func() { _ = client.Close() }()
+	h.wakeDueSnoozes(c.Request.Context(), session, client)
 	folders, err := client.ListFolders(c.Request.Context())
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
@@ -371,6 +416,27 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 	}
 	if folders == nil {
 		folders = []webmail.Folder{}
+	}
+	if c.Query("with_counts") == "1" {
+		if statusReader, ok := client.(webmail.FolderStatusReader); ok {
+			for i := range folders {
+				skip := false
+				for _, fl := range folders[i].Flags {
+					if strings.EqualFold(fl, `\Noselect`) {
+						skip = true
+						break
+					}
+				}
+				if skip {
+					continue
+				}
+				if msgs, unseen, countErr := statusReader.FolderCounts(c.Request.Context(), folders[i].Name); countErr == nil {
+					m, u := msgs, unseen
+					folders[i].Messages = &m
+					folders[i].Unseen = &u
+				}
+			}
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"folders": folders})
 }

@@ -23,6 +23,8 @@ func TestMailboxBodyLimitOverridesAreExact(t *testing.T) {
 	}{
 		{http.MethodPost, "/api/v1/mailbox/send", 16 << 20},
 		{http.MethodPut, "/api/v1/mailbox/drafts", 16 << 20},
+		{http.MethodPost, "/api/v1/mailbox/imports/preview", 16 << 20},
+		{http.MethodPost, "/api/v1/mailbox/imports/42/confirm", 16 << 20},
 		{http.MethodPost, "/api/v1/mailbox/drafts", 1 << 20},
 		{http.MethodPut, "/api/v1/mailbox/send", 1 << 20},
 		{http.MethodPost, "/api/v1/mailbox/scheduled-sends", 1 << 20},

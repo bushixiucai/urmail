@@ -236,6 +236,7 @@ services:
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
       - ${URMAIL_DATA_ROOT:-./data}/mail:/srv/urmail/data/mail
+      - ${URMAIL_DATA_ROOT:-./data}/sieve:/srv/urmail/data/sieve
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/backup:/srv/urmail/data/backup
       - ${URMAIL_DATA_ROOT:-./data}/archive:/var/lib/urmail

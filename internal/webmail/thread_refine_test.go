@@ -105,7 +105,7 @@ func TestThreadExplicitCancellationClosesConnection(t *testing.T) {
 }
 
 func TestServerThreadFolderCountBoundary(t *testing.T) {
-	for _, count := range []int{300, 301} {
+	for _, count := range []int{2000, 2001} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			msgs := make([]fakeThreadMessage, count)
 			for i := range msgs {
@@ -119,15 +119,15 @@ func TestServerThreadFolderCountBoundary(t *testing.T) {
 			}
 			select {
 			case <-calls:
-				if count > 300 {
+				if count > 2000 {
 					t.Fatal("large folder sent THREAD")
 				}
 			default:
-				if count <= 300 {
+				if count <= 2000 {
 					t.Fatal("small folder did not send THREAD")
 				}
 			}
-			if count > 300 && (result.ThreadScope != "unverified" || result.Messages[0].ThreadVerification != "unverified" || result.Messages[0].ThreadID != 0 || result.Messages[0].ThreadCount != 0) {
+			if count > 2000 && (result.ThreadScope != "unverified" || result.Messages[0].ThreadVerification != "unverified" || result.Messages[0].ThreadID != 0 || result.Messages[0].ThreadCount != 0) {
 				t.Fatalf("unexpected large-folder result: %+v", result)
 			}
 		})

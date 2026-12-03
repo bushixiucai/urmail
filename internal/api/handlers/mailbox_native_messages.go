@@ -677,6 +677,22 @@ func (h *MailboxNativeHandler) DeleteMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": len(req.UIDs), "expunged": req.Expunge})
 }
 
+func isValidCustomLabelFlag(flag string) bool {
+	if !strings.HasPrefix(flag, "$urmail_l_") {
+		return false
+	}
+	suffix := strings.TrimPrefix(flag, "$urmail_l_")
+	if len(suffix) == 0 || len(suffix) > 16 {
+		return false
+	}
+	for _, r := range suffix {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
 func sanitizeFlags(flags []string) []string {
 	allowed := map[string]struct{}{
 		`\Seen`: {}, `\Answered`: {}, `\Flagged`: {}, `\Deleted`: {}, `\Draft`: {},
@@ -685,7 +701,7 @@ func sanitizeFlags(flags []string) []string {
 	var out []string
 	for _, f := range flags {
 		f = strings.TrimSpace(f)
-		if _, ok := allowed[f]; ok {
+		if _, ok := allowed[f]; ok || isValidCustomLabelFlag(f) {
 			out = append(out, f)
 		}
 	}

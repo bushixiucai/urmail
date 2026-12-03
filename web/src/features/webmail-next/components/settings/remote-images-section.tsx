@@ -3,8 +3,16 @@ import { useTranslation } from "react-i18next";
 import {
   getMailboxSettings,
   saveMailboxSettings,
+  listSenderRules,
+  addSenderRule,
+  deleteSenderRule,
   type MailboxSettingsView,
+  type SenderRule,
 } from "@/features/webmail/mailbox-api";
+import {
+  useWebmailPreferences,
+  type UndoSendDelay,
+} from "../../use-webmail-preferences";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -12,6 +20,8 @@ import {
   AlertCircle,
   Loader2,
   RefreshCw,
+  Plus,
+  Trash2,
 } from "lucide-react";
 
 export const REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT =
@@ -32,14 +42,26 @@ export function RemoteImagesSection({
   const [isConflict, setIsConflict] = useState(false);
 
   const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
+  const [senderRules, setSenderRules] = useState<SenderRule[]>([]);
+  const [ruleValue, setRuleValue] = useState("");
+  const [ruleList, setRuleList] = useState<"allow" | "deny">("allow");
+  const [savingSenderRule, setSavingSenderRule] = useState(false);
+  const { undoSendDelay, setUndoSendDelay } = useWebmailPreferences();
 
   const loadSettings = async () => {
     try {
       setLoading(true);
       setError(null);
       setIsConflict(false);
-      const data = await getMailboxSettings();
+      const [data, sendersRes] = await Promise.all([
+        getMailboxSettings(),
+        Promise.resolve(listSenderRules?.()).then(
+          (r) => r ?? { rules: [] },
+          () => ({ rules: [] }),
+        ),
+      ]);
       setSettings(data);
+      setSenderRules(sendersRes.rules || []);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(
@@ -270,6 +292,158 @@ export function RemoteImagesSection({
           >
             <AlertCircle className="w-3.5 h-3.5" />
             <span>{error}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Undo Send Window */}
+      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between gap-4">
+        <div>
+          <span className="text-sm font-semibold text-[var(--vellum-ink)] block">
+            {t("settings.privacy.undo_send_title", "Undo Send Delay")}
+          </span>
+          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+            {t(
+              "settings.privacy.undo_send_desc",
+              "Hold outbound messages briefly so you can cancel before delivery.",
+            )}
+          </p>
+        </div>
+        <select
+          data-testid="select-undo-send-delay"
+          value={undoSendDelay}
+          onChange={(e) =>
+            setUndoSendDelay(Number(e.target.value) as UndoSendDelay)
+          }
+          className="h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+        >
+          <option value={0}>{t("settings.privacy.undo_off", "Off")}</option>
+          <option value={5}>5 s</option>
+          <option value={10}>10 s</option>
+          <option value={30}>30 s</option>
+        </select>
+      </div>
+
+      {/* Sender Allow / Block Rules */}
+      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
+        <div>
+          <h4 className="text-sm font-semibold text-[var(--vellum-ink)]">
+            {t(
+              "settings.privacy.sender_rules_title",
+              "Spam Allow & Block List",
+            )}
+          </h4>
+          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+            {t(
+              "settings.privacy.sender_rules_desc",
+              "Enter an email address (user@domain.com) or domain (domain.com) to always allow or block.",
+            )}
+          </p>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const val = ruleValue.trim().toLowerCase();
+            if (!val) return;
+            try {
+              setSavingSenderRule(true);
+              setError(null);
+              await addSenderRule(
+                val.includes("@")
+                  ? { address: val, list: ruleList }
+                  : { domain: val, list: ruleList },
+              );
+              setRuleValue("");
+              const refreshed = await listSenderRules().catch(() => ({
+                rules: [],
+              }));
+              setSenderRules(refreshed.rules || []);
+            } catch (err: unknown) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setSavingSenderRule(false);
+            }
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <input
+            data-testid="input-sender-rule"
+            type="text"
+            value={ruleValue}
+            onChange={(e) => setRuleValue(e.target.value)}
+            placeholder="sender@example.com or example.com"
+            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+          />
+          <select
+            value={ruleList}
+            onChange={(e) => setRuleList(e.target.value as "allow" | "deny")}
+            className="h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+          >
+            <option value="allow">
+              {t("settings.privacy.rule_allow", "Allow")}
+            </option>
+            <option value="deny">
+              {t("settings.privacy.rule_deny", "Block")}
+            </option>
+          </select>
+          <button
+            type="submit"
+            disabled={savingSenderRule || !ruleValue.trim()}
+            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded flex items-center gap-1 disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t("settings.privacy.add_rule", "Add")}</span>
+          </button>
+        </form>
+
+        {senderRules.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            {senderRules.map((rule, i) => {
+              const target = rule.address || rule.domain;
+              return (
+                <div
+                  key={`${rule.scope}-${rule.list}-${target}-${i}`}
+                  className="px-3 py-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                        rule.list === "allow"
+                          ? "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+                          : "bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)]"
+                      }`}
+                    >
+                      {rule.list === "allow"
+                        ? t("settings.privacy.rule_allow", "Allow")
+                        : t("settings.privacy.rule_deny", "Block")}
+                    </span>
+                    <span className="truncate font-mono">{target}</span>
+                  </div>
+                  {rule.scope === "mailbox" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteSenderRule({
+                          ...(rule.address
+                            ? { address: rule.address }
+                            : { domain: rule.domain }),
+                          list: rule.list,
+                        });
+                        const refreshed = await listSenderRules().catch(() => ({
+                          rules: [],
+                        }));
+                        setSenderRules(refreshed.rules || []);
+                      }}
+                      className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                      aria-label={t("common.delete", "Delete")}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

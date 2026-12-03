@@ -51,7 +51,7 @@ export function WebmailShortcutHelp({
         aria-modal="true"
         aria-label={t("webmail_next.shortcut_help_title")}
         data-testid="webmail-shortcut-help"
-        className="w-[520px] max-w-[92vw] bg-white border border-[var(--vellum-border)] rounded-lg shadow-xl p-5"
+        className="w-[520px] max-w-[92vw] bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl p-5"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">

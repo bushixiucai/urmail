@@ -5839,6 +5839,14 @@ func (s *ScopedQuerier) PlatformTakeReminderScan(ctx context.Context) ([]store.M
 	return s.inner.PlatformTakeReminderScan(ctx)
 }
 
+func (s *ScopedQuerier) PlatformTakeoverLegacySieve(ctx context.Context, arg store.PlatformTakeoverLegacySieveParams) (int64, error) {
+	if _, err := CheckMethod(ctx, "PlatformTakeoverLegacySieve", ScopePlatform); err != nil {
+		var zero int64
+		return zero, err
+	}
+	return s.inner.PlatformTakeoverLegacySieve(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformTenantBrandMatches(ctx context.Context, arg store.PlatformTenantBrandMatchesParams) (bool, error) {
 	if _, err := CheckMethod(ctx, "PlatformTenantBrandMatches", ScopePlatform); err != nil {
 		var zero bool
@@ -6462,6 +6470,19 @@ func (s *ScopedQuerier) UpdateAlias(ctx context.Context, arg store.UpdateAliasPa
 		return zero, err
 	}
 	return s.inner.UpdateAlias(ctx, arg)
+}
+
+func (s *ScopedQuerier) UpdateAliasSenderLogins(ctx context.Context, arg store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error) {
+	sc, err := CheckMethod(ctx, "UpdateAliasSenderLogins", ScopeTenant)
+	if err != nil {
+		var zero store.MailboxAliases
+		return zero, err
+	}
+	if err := CheckTenantMatch(sc, "UpdateAliasSenderLogins", arg.TenantID); err != nil {
+		var zero store.MailboxAliases
+		return zero, err
+	}
+	return s.inner.UpdateAliasSenderLogins(ctx, arg)
 }
 
 func (s *ScopedQuerier) UpdateDomainModeStatus(ctx context.Context, arg store.UpdateDomainModeStatusParams) (store.UpdateDomainModeStatusRow, error) {

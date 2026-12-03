@@ -774,7 +774,7 @@ describe("WebmailNextWorkbench Layout", () => {
     await waitFor(() => {
       expect(mailboxApi.crossFolderSearch).toHaveBeenCalledWith(
         "hello",
-        { limit: 100 },
+        { limit: 100, includeSubfolders: true },
         expect.anything(),
       );
     });
@@ -2167,7 +2167,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     } as never);
     renderWorkbench();
     const rows = await screen.findAllByTestId("mail-row-148");
-    fireEvent.click(rows[1]); // INBOX copy renders second (desc order)
+    fireEvent.click(rows[0]); // unverified INBOX copy renders first (order preserved)
     await waitFor(() => expect(fetchThreadMembers).not.toHaveBeenCalled());
     const callsBefore = vi.mocked(fetchThreadMembers).mock.calls.length;
     vi.mocked(mailboxApi.listMessages).mockResolvedValue({

@@ -28,6 +28,8 @@ export interface MailboxFolder {
   name_enc: string;
   delimiter: string;
   flags?: string[];
+  messages?: number;
+  unseen?: number;
 }
 
 export interface MailboxAddress {
@@ -126,6 +128,11 @@ export interface MessageDetail extends MessageSummary {
   text?: string;
   html?: string;
   attachments: AttachmentMeta[];
+  list_unsubscribe?: {
+    url?: string;
+    mailto?: string;
+    one_click?: boolean;
+  };
   /** Render-time sanitization tokens (see server sanitize_html.go). */
   notes?: string[];
   /** More parts exist than the capped surfaced attachment list. */
@@ -406,11 +413,18 @@ export function createMailboxSession(
   email: string,
   password: string,
   remember = false,
+  mfa?: { totpCode?: string; recoveryCode?: string },
 ) {
   return mailboxRequest<MailboxSession>("/api/v1/mailbox/session", {
     method: "POST",
     auth: false,
-    body: { email, password, remember },
+    body: {
+      email,
+      password,
+      remember,
+      ...(mfa?.totpCode ? { totp_code: mfa.totpCode } : {}),
+      ...(mfa?.recoveryCode ? { recovery_code: mfa.recoveryCode } : {}),
+    },
   });
 }
 
@@ -420,11 +434,24 @@ export function deleteMailboxSession() {
   });
 }
 
-export function listFolders(signal?: AbortSignal) {
-  return mailboxRequest<{ folders: MailboxFolder[] }>(
-    "/api/v1/mailbox/folders",
-    { signal },
-  );
+export function listFolders(
+  signalOrOpts?: AbortSignal | { signal?: AbortSignal; withCounts?: boolean },
+) {
+  const isSignal =
+    signalOrOpts != null &&
+    typeof (signalOrOpts as AbortSignal).aborted === "boolean";
+  const signal = isSignal
+    ? (signalOrOpts as AbortSignal)
+    : (signalOrOpts as { signal?: AbortSignal } | undefined)?.signal;
+  const withCounts = isSignal
+    ? false
+    : Boolean(
+        (signalOrOpts as { withCounts?: boolean } | undefined)?.withCounts,
+      );
+  const path = withCounts
+    ? "/api/v1/mailbox/folders?with_counts=1"
+    : "/api/v1/mailbox/folders";
+  return mailboxRequest<{ folders: MailboxFolder[] }>(path, { signal });
 }
 
 export function listMessages(
@@ -462,12 +489,17 @@ export function listMessages(
  */
 export function crossFolderSearch(
   q: string,
-  opts: { folders?: string[]; limit?: number } = {},
+  opts: {
+    folders?: string[];
+    limit?: number;
+    includeSubfolders?: boolean;
+  } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ q: q.trim() });
   if (opts.folders?.length) params.set("folders", opts.folders.join(","));
   if (opts.limit != null) params.set("limit", String(opts.limit));
+  if (opts.includeSubfolders) params.set("include_subfolders", "1");
   return mailboxRequest<{
     messages: MessageSummary[];
     total: number;
@@ -838,13 +870,12 @@ export async function fetchAttachmentAsOutgoing(
 }
 
 /** Fetch an attachment as a Blob using the mailbox bearer token. */
-export async function downloadAttachment(
+export async function fetchAttachmentBlob(
   nameEnc: string,
   uid: number,
   partId: string,
-  filename: string,
   uidValidity?: number,
-): Promise<void> {
+): Promise<Blob> {
   const token = getMailboxToken();
   const headers: Record<string, string> = {
     Accept: "*/*",
@@ -870,7 +901,18 @@ export async function downloadAttachment(
       notifyMailboxSessionExpired();
     throw new ApiRequestError(response.status, parsed);
   }
-  const blob = await response.blob();
+  return response.blob();
+}
+
+/** Download an attachment using the mailbox bearer token. */
+export async function downloadAttachment(
+  nameEnc: string,
+  uid: number,
+  partId: string,
+  filename: string,
+  uidValidity?: number,
+): Promise<void> {
+  const blob = await fetchAttachmentBlob(nameEnc, uid, partId, uidValidity);
   const url = URL.createObjectURL(blob);
   try {
     const a = document.createElement("a");
@@ -1010,6 +1052,8 @@ export interface MailboxIdentityProfile {
   display_name: string;
   signature_text: string;
   signature_html: string;
+  reply_to?: string;
+  auto_bcc?: string;
 }
 
 export interface MailboxPreferences {
@@ -1089,21 +1133,39 @@ export function getMailboxQuota() {
   }>("/api/v1/mailbox/quota");
 }
 
+export type RuleHeader =
+  | "subject"
+  | "from"
+  | "to"
+  | "cc"
+  | "body"
+  | "subaddress"
+  | "has_attachment"
+  | "size";
+
+export type RuleMatchOperator =
+  "contains" | "not_contains" | "is" | "is_not" | "matches" | "over" | "under";
+
 export interface RuleCondition {
-  header: "subject" | "from" | "to" | "cc";
-  match: "contains" | "is";
+  header: RuleHeader;
+  match: RuleMatchOperator;
   value: string;
 }
 
 export interface MailboxSieveRule {
   disabled?: boolean;
-  header: "subject" | "from" | "to" | "cc";
-  match: "contains" | "is";
+  header: RuleHeader;
+  match: RuleMatchOperator;
   value: string;
   conditions?: RuleCondition[];
   match_type?: "all" | "any";
   action: "fileinto" | "keep" | "discard";
   folder?: string;
+  mark_read?: boolean;
+  star?: boolean;
+  labels?: string[];
+  forward_to?: string;
+  continue?: boolean;
 }
 
 export interface MailboxForwarding {
@@ -1115,6 +1177,7 @@ export interface MailboxForwarding {
 export interface MailboxVacation {
   from?: string;
   until?: string;
+  indefinite?: boolean;
   enabled: boolean;
   subject: string;
   message: string;
@@ -1125,10 +1188,15 @@ export interface MailboxRulesView {
   rules: {
     rules: MailboxSieveRule[];
     forwarding?: MailboxForwarding;
+    forwarding_targets?: MailboxForwarding[];
     vacation: MailboxVacation;
   };
   version: string;
   state: string;
+  legacy?: boolean;
+  read_only?: boolean;
+  unparsed_count?: number;
+  legacy_source_preview?: string;
 }
 
 export function getMailboxRules() {
@@ -1143,6 +1211,65 @@ export function saveMailboxRules(body: {
   return mailboxRequest<{ saved: boolean; state: string; version: string }>(
     "/api/v1/mailbox/rules",
     { method: "PUT", body },
+  );
+}
+
+export function takeoverMailboxRules(body: {
+  rules?: MailboxRulesView["rules"];
+  use_parsed: boolean;
+  confirmed: boolean;
+}) {
+  return mailboxRequest<{
+    taken_over: boolean;
+    state: string;
+    version: string;
+  }>("/api/v1/mailbox/rules/takeover", { method: "POST", body });
+}
+
+export function applyExistingMailboxRules() {
+  return mailboxRequest<{
+    scanned: number;
+    matched: number;
+    moved: number;
+    flagged: number;
+  }>("/api/v1/mailbox/rules/apply-existing", { method: "POST" });
+}
+
+export interface ForwardingTargetView {
+  id: number;
+  target_email: string;
+  verified: boolean;
+  verified_at?: string;
+  verify_expires_at?: string;
+  last_forwarded_at?: string;
+  last_error?: string;
+}
+
+export function listForwardingTargets(signal?: AbortSignal) {
+  return mailboxRequest<{ targets: ForwardingTargetView[] }>(
+    "/api/v1/mailbox/forwarding-targets",
+    { signal },
+  );
+}
+
+export function createForwardingTarget(targetEmail: string) {
+  return mailboxRequest<{ target: ForwardingTargetView }>(
+    "/api/v1/mailbox/forwarding-targets",
+    { method: "POST", body: { target_email: targetEmail } },
+  );
+}
+
+export function verifyForwardingTarget(targetEmail: string, code: string) {
+  return mailboxRequest<{ verified: boolean }>(
+    "/api/v1/mailbox/forwarding-targets/verify",
+    { method: "POST", body: { target_email: targetEmail, code } },
+  );
+}
+
+export function deleteForwardingTarget(id: number) {
+  return mailboxRequest<{ deleted: boolean }>(
+    `/api/v1/mailbox/forwarding-targets/${id}`,
+    { method: "DELETE" },
   );
 }
 
@@ -1649,4 +1776,160 @@ export function deleteSenderRule(body: {
     method: "DELETE",
     body,
   });
+}
+
+// --- Vellum Wave 3: Custom Labels, Snoozes & List-Unsubscribe ---
+
+export interface MailboxLabel {
+  id: number;
+  name: string;
+  color_idx: number;
+  sort: number;
+  keyword: string;
+}
+
+export function listMailboxLabels(signal?: AbortSignal) {
+  return mailboxRequest<{ labels: MailboxLabel[] }>("/api/v1/mailbox/labels", {
+    signal,
+  });
+}
+
+export function createMailboxLabel(body: {
+  name: string;
+  color_idx: number;
+  sort?: number;
+}) {
+  return mailboxRequest<{ label: MailboxLabel }>("/api/v1/mailbox/labels", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateMailboxLabel(
+  id: number,
+  body: { name: string; color_idx: number; sort?: number },
+) {
+  return mailboxRequest<{ label: MailboxLabel }>(
+    `/api/v1/mailbox/labels/${id}`,
+    { method: "PATCH", body },
+  );
+}
+
+export function deleteMailboxLabel(id: number) {
+  return mailboxRequest<{ deleted: boolean }>(`/api/v1/mailbox/labels/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export interface MailboxSnooze {
+  id: number;
+  folder: string;
+  folder_enc: string;
+  uid: number;
+  uid_validity: number;
+  snooze_until: string;
+  status: string;
+}
+
+export function listMailboxSnoozes(signal?: AbortSignal) {
+  return mailboxRequest<{ snoozes: MailboxSnooze[] }>(
+    "/api/v1/mailbox/snoozes",
+    { signal },
+  );
+}
+
+export function createMailboxSnooze(body: {
+  folder_enc: string;
+  uid: number;
+  uid_validity?: number;
+  snooze_until: string;
+}) {
+  return mailboxRequest<{ snooze: MailboxSnooze }>("/api/v1/mailbox/snoozes", {
+    method: "POST",
+    body,
+  });
+}
+
+export function cancelMailboxSnooze(id: number) {
+  return mailboxRequest<{ canceled: boolean }>(
+    `/api/v1/mailbox/snoozes/${id}`,
+    { method: "DELETE" },
+  );
+}
+
+export function unsubscribeMessage(url: string) {
+  return mailboxRequest<{ unsubscribed: boolean; status: number }>(
+    "/api/v1/mailbox/messages/unsubscribe",
+    { method: "POST", body: { url } },
+  );
+}
+
+// --- Vellum Wave 5: Mailbox TOTP 2FA & Client App Passwords ---
+
+export interface MailboxMFAStatusView {
+  mfa_enabled: boolean;
+  recovery_codes_remaining: number;
+}
+
+export function getMailboxMFAStatus() {
+  return mailboxRequest<MailboxMFAStatusView>("/api/v1/mailbox/mfa/status");
+}
+
+export function enrollMailboxMFA() {
+  return mailboxRequest<{
+    secret: string;
+    otpauth_url: string;
+    mfa_enabled: boolean;
+  }>("/api/v1/mailbox/mfa/enroll", { method: "POST" });
+}
+
+export function verifyEnrollMailboxMFA(code: string) {
+  return mailboxRequest<{ mfa_enabled: boolean; recovery_codes: string[] }>(
+    "/api/v1/mailbox/mfa/verify-enroll",
+    { method: "POST", body: { code } },
+  );
+}
+
+export function disableMailboxMFA(code: string) {
+  return mailboxRequest<{ mfa_enabled: boolean }>(
+    "/api/v1/mailbox/mfa/disable",
+    { method: "POST", body: { code } },
+  );
+}
+
+export interface MailboxAppPasswordView {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string;
+  last_used_at?: string;
+  expires_at?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export function listMailboxAppPasswords() {
+  return mailboxRequest<{ app_passwords: MailboxAppPasswordView[] }>(
+    "/api/v1/mailbox/app-passwords",
+  );
+}
+
+export function createMailboxAppPassword(body: {
+  name: string;
+  scopes?: string;
+}) {
+  return mailboxRequest<{
+    app_password: MailboxAppPasswordView;
+    secret: string;
+  }>("/api/v1/mailbox/app-passwords", {
+    method: "POST",
+    body,
+  });
+}
+
+export function revokeMailboxAppPassword(id: number) {
+  return mailboxRequest<{ revoked: boolean }>(
+    `/api/v1/mailbox/app-passwords/${id}`,
+    { method: "DELETE" },
+  );
 }

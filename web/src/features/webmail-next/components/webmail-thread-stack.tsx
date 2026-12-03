@@ -542,7 +542,7 @@ export function WebmailThreadStack({
                     className="border-t border-[var(--vellum-border-subtle)] pl-4 sm:pl-12 pr-3 sm:pr-4 py-3 sm:py-4"
                   >
                     {isDetailLoading && !expandedDetail ? (
-                      <div className="animate-pulse space-y-2">
+                      <div className="vellum-skeleton-fade space-y-2">
                         <div className="h-3 w-2/3 rounded bg-[var(--vellum-border)]" />
                         <div className="h-3 w-1/2 rounded bg-[var(--vellum-border)]" />
                         <div className="h-24 w-full rounded bg-[var(--vellum-border)]" />

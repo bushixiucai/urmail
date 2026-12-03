@@ -11,6 +11,10 @@ import {
   AlertCircle,
   RotateCcw,
   Sparkles,
+  Clock,
+  FileText,
+  ExternalLink,
+  ChevronDown,
 } from "lucide-react";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
 import { WebmailEditorTiptap } from "./webmail-editor-tiptap";
@@ -18,37 +22,73 @@ import { WebmailComposeAICompanion } from "./ai/webmail-compose-ai-companion";
 import { useDebouncedDraft } from "../hooks/use-debounced-draft";
 import {
   sendMessage,
+  saveDraft,
+  scheduleSend,
+  cancelScheduledSend,
+  hasMailboxSession,
+  listMailboxIdentities,
+  listMailboxSnippets,
+  getMailboxSettings,
   MAX_SEND_ATTACHMENT_BYTES,
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
+  type MailboxIdentity,
+  type MailboxSettingsView,
+  type MailboxSnippet,
   type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
 
 interface WebmailComposeDockProps {
   isOpen: boolean;
   onClose: () => void;
+  initialFrom?: string;
   initialTo?: string[];
   initialCc?: string[];
   initialSubject?: string;
   initialHtml?: string;
   initialText?: string;
+  initialAttachments?: OutgoingAttachment[];
+  initialUid?: number;
+  initialUidValidity?: number;
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
   sendNonce?: number;
   minimizeNonce?: number;
+  undoDelaySeconds?: number;
+  serverManagedUndo?: boolean;
+  onMinimizeToTray?: (draft: {
+    from?: string;
+    to: string[];
+    cc: string[];
+    bcc: string[];
+    subject: string;
+    html: string;
+    text: string;
+    attachments: OutgoingAttachment[];
+    uid?: number;
+    uidValidity?: number;
+    inReplyTo?: string;
+  }) => void;
   onOpenAISettings?: () => void;
 }
 
 export function WebmailComposeDock({
   isOpen,
   onClose,
+  initialFrom = "",
   initialTo = [],
   initialCc = [],
   initialSubject = "",
   initialHtml = "",
   initialText = "",
+  initialAttachments = [],
+  initialUid,
+  initialUidValidity,
   inReplyTo,
   sendNonce = 0,
   minimizeNonce = 0,
+  undoDelaySeconds = 10,
+  serverManagedUndo = false,
+  onMinimizeToTray,
   onOpenAISettings,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
@@ -59,6 +99,14 @@ export function WebmailComposeDock({
   const [isPlainText, setIsPlainText] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAICompanionOpen, setIsAICompanionOpen] = useState(false);
+  const [from, setFrom] = useState(initialFrom);
+  const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
+  const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
+  const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [customScheduleAt, setCustomScheduleAt] = useState("");
+  const [scheduledToast, setScheduledToast] = useState<string | null>(null);
 
   // Undo Toast State
   type SendPhase = "sending" | "sent" | "failed";
@@ -67,7 +115,30 @@ export function WebmailComposeDock({
     countdown: number;
     phase: SendPhase;
     requestKey?: string;
-  }>({ visible: false, countdown: 10, phase: "sending" });
+    scheduledId?: number;
+  }>({ visible: false, countdown: undoDelaySeconds, phase: "sending" });
+
+  useEffect(() => {
+    if (!isOpen || !hasMailboxSession()) return;
+    void Promise.all([
+      listMailboxIdentities().catch(() => ({ identities: [] })),
+      getMailboxSettings().catch(() => null),
+      listMailboxSnippets().catch(() => ({ snippets: [] })),
+    ]).then(([idRes, setRes, snipRes]) => {
+      setIdentities(idRes.identities ?? []);
+      setSettings(setRes);
+      setSnippets(snipRes.snippets ?? []);
+      if (!initialFrom) {
+        const primary =
+          (idRes.identities ?? []).find((i) => i.primary)?.address ||
+          setRes?.address ||
+          "";
+        const preferred =
+          (setRes?.preferences?.default_from as string | undefined) || primary;
+        if (preferred) setFrom(preferred);
+      }
+    });
+  }, [isOpen, initialFrom]);
 
   const undoTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -76,13 +147,18 @@ export function WebmailComposeDock({
     initialCc.length > 0 ||
     Boolean(initialSubject) ||
     Boolean(initialHtml) ||
-    Boolean(initialText)
+    Boolean(initialText) ||
+    initialAttachments.length > 0 ||
+    initialUid != null
       ? {
           to: initialTo,
           cc: initialCc,
           subject: initialSubject,
           html: initialHtml,
           text: initialText,
+          attachments: initialAttachments,
+          uid: initialUid,
+          uid_validity: initialUidValidity,
           in_reply_to: inReplyTo,
         }
       : undefined;
@@ -228,10 +304,126 @@ export function WebmailComposeDock({
     setAttachmentError(null);
   };
 
+  const handleSelectIdentity = (nextAddr: string) => {
+    setFrom(nextAddr);
+    if (!settings) return;
+    const prof = settings.identity_profiles?.[nextAddr];
+    const sigHtml = prof?.signature_html || settings.signature_html || "";
+    const sigText = prof?.signature_text || settings.signature_text || "";
+    if (sigHtml && !(draft.html || "").includes(sigHtml)) {
+      updateDraft({
+        html: `${draft.html || ""}<div class="urmail-sig">${sigHtml}</div>`,
+      });
+    }
+    if (sigText && !(draft.text || "").includes(sigText)) {
+      updateDraft({
+        text: `${draft.text || ""}\n\n-- \n${sigText}`,
+      });
+    }
+  };
+
+  const handleScheduleAt = async (isoDate: string) => {
+    if (draft.to.length === 0 || !isoDate) return;
+    setScheduleOpen(false);
+    try {
+      const saved = await saveDraft({
+        to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
+        subject: draft.subject,
+        text: draft.text,
+        html: draft.html || undefined,
+        attachments: draft.attachments,
+        in_reply_to: inReplyTo || draft.in_reply_to || undefined,
+        uid: draft.uid,
+        uid_validity: draft.uid_validity,
+      });
+      if (saved.uid && saved.uid_validity) {
+        await scheduleSend(
+          {
+            from: from || undefined,
+            draft_uid: saved.uid,
+            draft_uidvalidity: saved.uid_validity,
+            send_at: new Date(isoDate).toISOString(),
+          },
+          crypto.randomUUID(),
+        );
+        setScheduledToast(
+          t("webmail_next.scheduled_success", "Message scheduled"),
+        );
+        setTimeout(() => setScheduledToast(null), 3000);
+        clearDraft();
+        onClose();
+      }
+    } catch {
+      setUndoToast({ visible: true, countdown: 0, phase: "failed" });
+    }
+  };
+
   const handleSend = async () => {
     if (draft.to.length === 0) return;
 
     const requestKey = crypto.randomUUID();
+
+    if (serverManagedUndo && undoDelaySeconds > 0 && hasMailboxSession()) {
+      try {
+        const saved = await saveDraft({
+          to: draft.to,
+          cc: draft.cc,
+          bcc: draft.bcc,
+          subject: draft.subject,
+          text: draft.text,
+          html: draft.html || undefined,
+          attachments: draft.attachments,
+          in_reply_to: inReplyTo || draft.in_reply_to || undefined,
+          uid: draft.uid,
+          uid_validity: draft.uid_validity,
+        });
+        if (saved.uid && saved.uid_validity) {
+          const sched = await scheduleSend(
+            {
+              from: from || undefined,
+              draft_uid: saved.uid,
+              draft_uidvalidity: saved.uid_validity,
+              send_at: new Date(
+                Date.now() + undoDelaySeconds * 1000,
+              ).toISOString(),
+            },
+            requestKey,
+          );
+          setUndoToast({
+            visible: true,
+            countdown: undoDelaySeconds,
+            phase: "sending",
+            requestKey,
+            scheduledId: sched.id,
+          });
+          let rem = undoDelaySeconds;
+          undoTimerRef.current = setInterval(() => {
+            rem -= 1;
+            if (rem <= 0) {
+              if (undoTimerRef.current) {
+                clearInterval(undoTimerRef.current);
+                undoTimerRef.current = null;
+              }
+              setUndoToast({ visible: true, countdown: 0, phase: "sent" });
+              setTimeout(() => {
+                setUndoToast((prev) =>
+                  prev.phase === "sent" ? { ...prev, visible: false } : prev,
+                );
+              }, 3000);
+              clearDraft();
+              onClose();
+            } else {
+              setUndoToast((prev) => ({ ...prev, countdown: rem }));
+            }
+          }, 1000);
+          return;
+        }
+      } catch {
+        // Fall through to direct sendMessage if scheduled-send fails
+      }
+    }
 
     // Strict terminal-state toast (global-review 追加①): the "sent" surface
     // only appears after POST /mailbox/send resolves successfully. The
@@ -239,12 +431,12 @@ export function WebmailComposeDock({
     // during it cancels the send entirely (Undo semantics preserved).
     setUndoToast({
       visible: true,
-      countdown: 10,
+      countdown: undoDelaySeconds,
       phase: "sending",
       requestKey,
     });
 
-    let remaining = 10;
+    let remaining = undoDelaySeconds;
     const finishSend = async () => {
       if (undoTimerRef.current) {
         clearInterval(undoTimerRef.current);
@@ -254,6 +446,7 @@ export function WebmailComposeDock({
       try {
         await sendMessage(
           {
+            from: from || undefined,
             to: draft.to,
             cc: draft.cc,
             bcc: draft.bcc,
@@ -284,6 +477,11 @@ export function WebmailComposeDock({
       }
     };
 
+    if (remaining <= 0) {
+      void finishSend();
+      return;
+    }
+
     undoTimerRef.current = setInterval(() => {
       remaining -= 1;
       if (remaining <= 0) {
@@ -301,7 +499,14 @@ export function WebmailComposeDock({
     if (undoTimerRef.current) {
       clearInterval(undoTimerRef.current);
     }
-    setUndoToast({ visible: false, countdown: 10, phase: "sending" });
+    if (undoToast.scheduledId != null) {
+      void cancelScheduledSend(undoToast.scheduledId).catch(() => {});
+    }
+    setUndoToast({
+      visible: false,
+      countdown: undoDelaySeconds,
+      phase: "sending",
+    });
     // Keep draft intact for modification
   };
 
@@ -312,7 +517,7 @@ export function WebmailComposeDock({
         data-testid="webmail-compose-dock"
         data-compose-dock="true"
         data-minimized={isMinimized ? "true" : "false"}
-        className={`fixed z-50 transition-all duration-200 bg-white border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
+        className={`fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
           isMaximized
             ? "inset-4 rounded-xl"
             : isMinimized
@@ -328,7 +533,25 @@ export function WebmailComposeDock({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setIsMinimized((p) => !p)}
+              onClick={() => {
+                if (onMinimizeToTray && !isMinimized) {
+                  onMinimizeToTray({
+                    from: from || undefined,
+                    to: draft.to,
+                    cc: draft.cc || [],
+                    bcc: draft.bcc || [],
+                    subject: draft.subject,
+                    html: draft.html || "",
+                    text: draft.text,
+                    attachments: draft.attachments || [],
+                    uid: draft.uid,
+                    uidValidity: draft.uid_validity,
+                    inReplyTo: inReplyTo || draft.in_reply_to,
+                  });
+                  return;
+                }
+                setIsMinimized((p) => !p);
+              }}
               className="p-1 hover:bg-white/20 rounded text-white"
               aria-label={
                 isMinimized
@@ -342,6 +565,24 @@ export function WebmailComposeDock({
               }
             >
               <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const params = new URLSearchParams();
+                if (draft.to.length) params.set("to", draft.to.join(","));
+                if (draft.subject) params.set("subject", draft.subject);
+                window.open(
+                  `/webmail/compose?${params.toString()}`,
+                  "_blank",
+                  "noopener",
+                );
+              }}
+              className="p-1 hover:bg-white/20 rounded text-white"
+              aria-label={t("webmail_next.popout_window", "Open in new window")}
+              title={t("webmail_next.popout_window", "Open in new window")}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -379,11 +620,33 @@ export function WebmailComposeDock({
 
         {/* Dock Body (Hidden when minimized) */}
         {!isMinimized && (
-          <div className="flex-1 flex overflow-hidden bg-white">
+          <div className="flex-1 flex overflow-hidden bg-[var(--vellum-surface)]">
             {/* Left Column: Editor & Form Controls */}
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white">
-              {/* Header Form: Recipient chips & Cc/Bcc */}
-              <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-white shrink-0">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--vellum-surface)]">
+              {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
+              <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-[var(--vellum-surface)] shrink-0">
+                {identities.length > 0 && (
+                  <div className="flex items-center gap-2 py-1 border-b border-[var(--vellum-border-subtle)]">
+                    <span className="text-xs text-[var(--vellum-ink-secondary)] shrink-0">
+                      {t("webmail_next.from_label", "From")}
+                    </span>
+                    <div className="relative flex items-center">
+                      <select
+                        data-testid="compose-from-select"
+                        value={from}
+                        onChange={(e) => handleSelectIdentity(e.target.value)}
+                        className="appearance-none bg-transparent pr-5 text-xs font-medium text-[var(--vellum-ink)] focus:outline-none"
+                      >
+                        {identities.map((id) => (
+                          <option key={id.address} value={id.address}>
+                            {id.address}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3 h-3 text-[var(--vellum-ink-secondary)] pointer-events-none -ml-4" />
+                    </div>
+                  </div>
+                )}
                 <div className="relative">
                   <WebmailRecipientChips
                     label="To"
@@ -460,7 +723,7 @@ export function WebmailComposeDock({
                   {draft.attachments.map((att, idx) => (
                     <div
                       key={att.filename + idx}
-                      className="flex items-center gap-1 px-2 py-0.5 bg-white border border-[var(--vellum-border)] rounded text-xs text-[var(--vellum-ink)]"
+                      className="flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded text-xs text-[var(--vellum-ink)]"
                     >
                       <Paperclip className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
                       <span className="truncate max-w-[140px]">
@@ -490,20 +753,136 @@ export function WebmailComposeDock({
               {/* Dock Bottom Footer Bar */}
               <div className="h-12 px-4 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between shrink-0 select-none">
                 <div className="flex items-center gap-2">
-                  <button
-                    data-testid="compose-send-button"
-                    type="button"
-                    onClick={handleSend}
-                    disabled={
-                      draft.to.length === 0 ||
-                      Boolean(attachmentError) ||
-                      (undoToast.visible && undoToast.phase === "sending")
-                    }
-                    className="flex items-center gap-2 px-4 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-lg shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{t("webmail_next.send")}</span>
-                  </button>
+                  <div className="relative flex items-center">
+                    <button
+                      data-testid="compose-send-button"
+                      type="button"
+                      onClick={handleSend}
+                      disabled={
+                        draft.to.length === 0 ||
+                        Boolean(attachmentError) ||
+                        (undoToast.visible && undoToast.phase === "sending")
+                      }
+                      className="flex items-center gap-2 px-4 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-l-lg shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{t("webmail_next.send")}</span>
+                    </button>
+                    <button
+                      data-testid="compose-schedule-toggle"
+                      type="button"
+                      disabled={
+                        draft.to.length === 0 || Boolean(attachmentError)
+                      }
+                      onClick={() => setScheduleOpen((o) => !o)}
+                      className="px-1.5 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] border-l border-white/20 rounded-r-lg hover:brightness-105 disabled:opacity-50"
+                      title={t("webmail_next.schedule_send", "Schedule send")}
+                      aria-label={t(
+                        "webmail_next.schedule_send",
+                        "Schedule send",
+                      )}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                    </button>
+                    {scheduleOpen && (
+                      <div className="absolute bottom-10 left-0 z-40 w-60 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl p-2 space-y-1.5 text-xs">
+                        {[
+                          {
+                            label: t(
+                              "webmail_next.schedule_tomorrow_morning",
+                              "Tomorrow 09:00",
+                            ),
+                            at: () => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(9, 0, 0, 0);
+                              return d.toISOString();
+                            },
+                          },
+                          {
+                            label: t(
+                              "webmail_next.schedule_tomorrow_afternoon",
+                              "Tomorrow 14:00",
+                            ),
+                            at: () => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(14, 0, 0, 0);
+                              return d.toISOString();
+                            },
+                          },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => void handleScheduleAt(preset.at())}
+                            className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink)]"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                        <div className="pt-1 border-t border-[var(--vellum-border)] flex items-center gap-1">
+                          <input
+                            type="datetime-local"
+                            value={customScheduleAt}
+                            onChange={(e) =>
+                              setCustomScheduleAt(e.target.value)
+                            }
+                            className="flex-1 h-7 px-1.5 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={!customScheduleAt}
+                            onClick={() =>
+                              void handleScheduleAt(customScheduleAt)
+                            }
+                            className="px-2 h-7 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                          >
+                            {t("webmail_next.schedule_go", "Set")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {snippets.length > 0 && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setSnippetsOpen((o) => !o)}
+                        className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded transition-colors"
+                        title={t("webmail_next.snippets", "Snippets")}
+                        aria-label={t("webmail_next.snippets", "Snippets")}
+                      >
+                        <FileText className="w-4 h-4" />
+                      </button>
+                      {snippetsOpen && (
+                        <div className="absolute bottom-10 left-0 z-40 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1">
+                          {snippets.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => {
+                                setSnippetsOpen(false);
+                                updateDraft({
+                                  text: `${draft.text || ""}${draft.text ? "\n" : ""}${s.content}`,
+                                  html: `${draft.html || ""}<p>${s.content}</p>`,
+                                });
+                              }}
+                              className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
+                            >
+                              <div className="font-medium text-[var(--vellum-ink)] truncate">
+                                {s.title}
+                              </div>
+                              <div className="text-[var(--vellum-ink-secondary)] truncate">
+                                /{s.shortcut}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <label
                     className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded cursor-pointer transition-colors"
@@ -616,6 +995,11 @@ export function WebmailComposeDock({
       {/* 2. Send Toast — strictly reflects the send API terminal state:
           countdown/cancel window while "sending", success only after the
           POST resolves, failure keeps the draft with an explicit retry. */}
+      {scheduledToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-white rounded-lg shadow-2xl text-xs font-medium">
+          {scheduledToast}
+        </div>
+      )}
       {undoToast.visible && (
         <div
           data-testid="undo-send-toast"

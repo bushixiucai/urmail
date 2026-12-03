@@ -21,6 +21,11 @@ smtps     inet  n       -       n       -       -       smtpd
   -o milter_macro_daemon_name=ORIGINATING
   -o smtpd_milters=inet:127.0.0.1:12301,inet:127.0.0.1:8893,inet:127.0.0.1:12302
   -o milter_default_action=tempfail
+127.0.0.1:10029 inet n  -       n       -       -       smtpd
+  -o syslog_name=postfix/forward-relay
+  -o mynetworks=127.0.0.0/8
+  -o smtpd_client_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
 pickup    unix  n       -       y       60      1       pickup
 cleanup   unix  n       -       y       -       0       cleanup
 qmgr      unix  n       -       n       300     1       qmgr

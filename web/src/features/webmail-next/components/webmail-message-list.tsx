@@ -32,6 +32,7 @@ import { useRangeSelection } from "../hooks/use-range-selection";
 import type {
   MessageSummary,
   MailboxSortKey,
+  MailboxLabel,
 } from "@/features/webmail/mailbox-api";
 import type { DensityMode, WebmailItem } from "../types";
 import { decodeFolderName } from "../lib/folder-names";
@@ -136,6 +137,7 @@ interface WebmailMessageListProps {
   onCompose?: () => void;
   /** B2-3：批量选择数量变化上报（移动端写信 FAB 让位批量条）。 */
   onSelectionCountChange?: (count: number) => void;
+  labels?: MailboxLabel[];
 }
 
 export function WebmailMessageList({
@@ -178,6 +180,7 @@ export function WebmailMessageList({
   onClearSearch,
   onCompose,
   onSelectionCountChange,
+  labels = [],
 }: WebmailMessageListProps) {
   const { t } = useTranslation();
   const { items, toggleThreadExpand } = useMessageThreading(
@@ -501,6 +504,7 @@ export function WebmailMessageList({
   const renderMessageRow = (item: WebmailItem) => (
     <WebmailMessageRow
       item={item}
+      labels={labels}
       isSelected={selectedUids.has(item.uid) && !isForeignRow(item)}
       isActive={isRowActive(item)}
       isCursor={
@@ -707,7 +711,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className="absolute right-0 top-7 z-20 min-w-36 bg-white text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                  className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
                 >
                   {moveFolders.map((folder) => (
                     <button

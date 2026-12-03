@@ -57,10 +57,11 @@ ARG http_proxy=""
 RUN apt-get update \
     && env https_proxy=$https_proxy http_proxy=$http_proxy \
        apt-get install -y --no-install-recommends \
-         ca-certificates curl bash openssl sqlite3 libpq5 \
+         ca-certificates curl bash openssl sqlite3 libpq5 python3 \
          postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve \
          dovecot-managesieved dovecot-sqlite dovecot-pgsql \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && /usr/bin/python3 -I -c "import json, os, signal, socket, sys"
 
 COPY --from=pg16 /out/pg16/bin/ /usr/bin/
 COPY --from=pg16 /out/pg16/lib/ /usr/local/lib/
