@@ -36,6 +36,7 @@ Usage:
   urmailctl config render [--dry-run] [--out-dir <dir>]
   urmailctl cert issue <domain>     obtain an ACME certificate via certbot
   urmailctl cert renew              renew ACME certificates and install them
+  urmailctl conversation-index status|sync|enable|disable|prune --tenant-id N --mailbox-id N [--folder NAME]
   urmailctl usage sync             collect canonical Dovecot storage usage
   urmailctl import-miadb --dry-run --config FILE --sqlite FILE [--mapping FILE]
   urmailctl import-legacy-core --apply --config FILE --sqlite FILE --mapping FILE --expected-snapshot SHA --tenant-id N --actor-id N --tenant-ref REF --reason TEXT
@@ -108,6 +109,8 @@ func run(args []string) error {
 		return runAliasSenders(ctx, args[1:])
 	case "cert":
 		return runCert(ctx, args[1:])
+	case "conversation-index":
+		return runConversationIndex(ctx, args[1:])
 	case "usage":
 		return runUsageSync(ctx, args[1:])
 	case "telemetry":
