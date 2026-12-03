@@ -31,3 +31,21 @@ SELECT key,value FROM settings WHERE scope='platform' AND scope_id=0 AND key='ob
 
 -- name: PlatformArchivePathIndexed :one
 SELECT EXISTS(SELECT 1 FROM archive_entries WHERE path= @path::text)::boolean;
+
+-- name: PlatformBackupChainMetrics :one
+SELECT
+ coalesce(max(id),0)::bigint AS last_id,
+ count(*)::bigint AS total_runs,
+ (CASE WHEN count(*)=0 THEN 0 ELSE (max(id)-min(id)+1-count(*)) END)::bigint AS id_gap,
+ coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
+ coalesce((SELECT bytes FROM backup_runs WHERE state='success' ORDER BY finished_at DESC,id DESC LIMIT 1),0)::bigint AS latest_bytes,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success')::timestamptz AS last_success_at,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success' AND offsite_state='uploaded')::timestamptz AS offsite_last_success_at
+FROM backup_runs;
+
+-- name: PlatformDomainMailboxBytes :many
+SELECT d.fqdn::text AS domain, count(m.id)::bigint AS mailbox_count, coalesce(sum(m.bytes_used),0)::bigint AS bytes_used
+FROM domains d
+LEFT JOIN mailboxes m ON m.domain_id=d.id AND m.status<>'deleted'
+GROUP BY d.fqdn
+ORDER BY d.fqdn;

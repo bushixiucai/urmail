@@ -1405,7 +1405,7 @@ func (s *ScopedQuerier) GetMailboxByID(ctx context.Context, arg store.GetMailbox
 }
 
 func (s *ScopedQuerier) GetMailboxDailySent(ctx context.Context, address string) (store.GetMailboxDailySentRow, error) {
-	if _, err := CheckMethod(ctx, "GetMailboxDailySent", ScopePlatform); err != nil {
+	if _, err := CheckMethod(ctx, "GetMailboxDailySent", ScopeTenant); err != nil {
 		var zero store.GetMailboxDailySentRow
 		return zero, err
 	}
@@ -1413,7 +1413,7 @@ func (s *ScopedQuerier) GetMailboxDailySent(ctx context.Context, address string)
 }
 
 func (s *ScopedQuerier) GetMailboxDailySentForUpdate(ctx context.Context, address string) (store.GetMailboxDailySentForUpdateRow, error) {
-	if _, err := CheckMethod(ctx, "GetMailboxDailySentForUpdate", ScopePlatform); err != nil {
+	if _, err := CheckMethod(ctx, "GetMailboxDailySentForUpdate", ScopeTenant); err != nil {
 		var zero store.GetMailboxDailySentForUpdateRow
 		return zero, err
 	}
@@ -2870,6 +2870,14 @@ func (s *ScopedQuerier) PlatformAuthorizeSendCopy(ctx context.Context, arg store
 	return s.inner.PlatformAuthorizeSendCopy(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformBackupChainMetrics(ctx context.Context) (store.PlatformBackupChainMetricsRow, error) {
+	if _, err := CheckMethod(ctx, "PlatformBackupChainMetrics", ScopePlatform); err != nil {
+		var zero store.PlatformBackupChainMetricsRow
+		return zero, err
+	}
+	return s.inner.PlatformBackupChainMetrics(ctx)
+}
+
 func (s *ScopedQuerier) PlatformBackupFreshness(ctx context.Context) (store.PlatformBackupFreshnessRow, error) {
 	if _, err := CheckMethod(ctx, "PlatformBackupFreshness", ScopePlatform); err != nil {
 		var zero store.PlatformBackupFreshnessRow
@@ -3593,6 +3601,14 @@ func (s *ScopedQuerier) PlatformDiscardStaleCalendarReminders(ctx context.Contex
 		return err
 	}
 	return s.inner.PlatformDiscardStaleCalendarReminders(ctx)
+}
+
+func (s *ScopedQuerier) PlatformDomainMailboxBytes(ctx context.Context) ([]store.PlatformDomainMailboxBytesRow, error) {
+	if _, err := CheckMethod(ctx, "PlatformDomainMailboxBytes", ScopePlatform); err != nil {
+		var zero []store.PlatformDomainMailboxBytesRow
+		return zero, err
+	}
+	return s.inner.PlatformDomainMailboxBytes(ctx)
 }
 
 func (s *ScopedQuerier) PlatformDraftDeleteLocked(ctx context.Context, arg store.PlatformDraftDeleteLockedParams) (pgtype.Bool, error) {

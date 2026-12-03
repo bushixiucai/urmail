@@ -314,6 +314,7 @@ type Querier interface {
 	PlatformAuthorizeMarketingSend(ctx context.Context, arg PlatformAuthorizeMarketingSendParams) (string, error)
 	PlatformAuthorizeScheduledCopy(ctx context.Context, arg PlatformAuthorizeScheduledCopyParams) (int64, error)
 	PlatformAuthorizeSendCopy(ctx context.Context, arg PlatformAuthorizeSendCopyParams) (int64, error)
+	PlatformBackupChainMetrics(ctx context.Context) (PlatformBackupChainMetricsRow, error)
 	// OPS-003: single-row backup freshness facts for the alert evaluator. The
 	// latest run's state detects a failed pipeline; the newest successful
 	// finished_at detects a stale (missed) backup schedule.
@@ -421,6 +422,7 @@ type Querier interface {
 	PlatformDeleteTenantDirectoryContact(ctx context.Context, arg PlatformDeleteTenantDirectoryContactParams) (int64, error)
 	PlatformDemotePreviousOwners(ctx context.Context, arg PlatformDemotePreviousOwnersParams) error
 	PlatformDiscardStaleCalendarReminders(ctx context.Context) error
+	PlatformDomainMailboxBytes(ctx context.Context) ([]PlatformDomainMailboxBytesRow, error)
 	PlatformDraftDeleteLocked(ctx context.Context, arg PlatformDraftDeleteLockedParams) (pgtype.Bool, error)
 	PlatformDraftReplacementPending(ctx context.Context, arg PlatformDraftReplacementPendingParams) (bool, error)
 	PlatformDraftSendLocked(ctx context.Context, arg PlatformDraftSendLockedParams) (pgtype.Bool, error)

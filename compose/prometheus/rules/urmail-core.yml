@@ -61,5 +61,41 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "urmaild has active internal alerts"
-          description: "urmaild reports urmail_alert_active > 0 for 5 minutes."
+          summary: "urmaild operational alert firing: {{ $labels.kind }}"
+          description: "urmaild reports urmail_alert_active{kind=\"{{ $labels.kind }}\"} > 0 for 5 minutes."
+
+      - alert: UrmailSMTPProbeDown
+        expr: urmail_probe_smtp_success == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SMTP protocol probe failed"
+          description: "urmaild synthetic SMTP handshake probe has failed for 3 minutes."
+
+      - alert: UrmailIMAPSProbeDown
+        expr: urmail_probe_imaps_success == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "IMAPS protocol probe failed"
+          description: "urmaild synthetic IMAPS TLS handshake probe has failed for 3 minutes."
+
+      - alert: UrmailPostfixQueueHigh
+        expr: urmail_postfix_queue_depth > 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Postfix queue depth above threshold"
+          description: "Postfix queue depth has remained above 20 messages for 15 minutes (current: {{ $value }})."
+
+      - alert: UrmailCertificateExpiringSoon
+        expr: urmail_observation_value{measurement="certificate_remaining_seconds"} < 14 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS certificate expires within 14 days"
+          description: "Primary mail/panel TLS certificate has less than 14 days remaining."
