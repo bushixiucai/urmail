@@ -56,6 +56,12 @@ type Worker struct {
 	// backup when no offsite destination is configured. The run is marked
 	// pending_local_only; it is never reported as uploaded.
 	LocalOnly bool
+	// AllowOnlineSnapshot permits complete backups with consistent_maintenance=false
+	// (such as Compose PostgreSQL 16 MVCC pg_dump + live Maildir/queue snapshots).
+	AllowOnlineSnapshot bool
+	// Force bypasses the periodic interval and failure-backoff checks so manual
+	// runs execute immediately (still respecting active running/verifying rows).
+	Force bool
 	// Interval is the minimum spacing between successful full runs.
 	Interval time.Duration
 	// Retention policy applied to remote generations after a verified run.
@@ -160,6 +166,9 @@ func (w *Worker) due(ctx context.Context, recorder *StateRecorder) (bool, error)
 		// A fresh crash is not yet stale; do not double-run on top of it.
 		return false, nil
 	}
+	if w.Force {
+		return true, nil
+	}
 	if last.State == StateFailed {
 		// B1 (v0.6.25): a failing pipeline retries on an exponential backoff
 		// derived from the consecutive failure streak, not on the next tick.
@@ -246,7 +255,7 @@ func (w *Worker) runPipeline(ctx context.Context, recorder *StateRecorder) (retu
 	if err != nil {
 		return fmt.Errorf("local backup: %w", err)
 	}
-	if !consistent || scope != ScopeComplete {
+	if scope != ScopeComplete || (!consistent && !w.AllowOnlineSnapshot) {
 		return fmt.Errorf("local backup scope %q consistent=%t is not a complete maintenance backup", scope, consistent)
 	}
 
@@ -349,7 +358,7 @@ func (w *Worker) runOffsitePhase(ctx context.Context, stamp string, backupTime t
 	if err != nil {
 		return nil, err
 	}
-	if _, err = retentionManifest(raw, stamp, w.now()); err != nil {
+	if _, err = retentionManifestWithMode(raw, stamp, w.now(), w.AllowOnlineSnapshot); err != nil {
 		return nil, fmt.Errorf("new backup manifest is incomplete: %w", err)
 	}
 	w.manifestName = ManifestName(stamp)
