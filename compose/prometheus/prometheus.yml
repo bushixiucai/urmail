@@ -26,19 +26,7 @@ scrape_configs:
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/conf/metrics.token
-  # node-exporter must be reachable from the bridge network the
-  # Prometheus container sits on (QA PR150 P1-3): target the service name
-  # and publish the exporter on the compose network — the compose service
-  # definition (DevOps) aligns with GRAFANA-DESIGN §5 by NOT using host
-  # network loopback for this exporter.
+  # node-exporter runs with network_mode: host and binds to loopback 127.0.0.1:9100.
   - job_name: node_exporter
     static_configs:
-      - targets: ["node-exporter:9100"]
-  # W3 (compose v2 contract): the pushgateway is scraped ONLY through the
-  # restricted read-only collection entry (fixed GET /metrics route, fixed
-  # internal upstream). No direct-target fallback; requires the w3monitor
-  # profile to be explicitly enabled at the approved window.
-  - job_name: pushgateway
-    honor_labels: true
-    static_configs:
-      - targets: ["w3-readproxy:9091"]
+      - targets: ["127.0.0.1:9100"]

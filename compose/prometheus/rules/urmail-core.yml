@@ -1,0 +1,65 @@
+groups:
+  - name: urmail-core
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node_exporter"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "node_exporter scrape target is down"
+          description: "Prometheus cannot scrape node_exporter on {{ $labels.instance }} for 2 minutes."
+
+      - alert: HostRootDiskLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host root filesystem available space below 15%"
+          description: "Root filesystem on {{ $labels.instance }} has less than 15% free space (current: {{ $value | humanizePercentage }})."
+
+      - alert: HostMemoryLow
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host available memory below 10%"
+          description: "Available memory on {{ $labels.instance }} is below 10% (current: {{ $value | humanizePercentage }})."
+
+      - alert: UrmailDatabaseUnreachable
+        expr: urmail_database_reachable == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "urmaild database is unreachable"
+          description: "urmaild reports urmail_database_reachable == 0 for 1 minute."
+
+      - alert: UrmailReconcileNotReady
+        expr: urmail_reconcile_ready == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "urmaild reconcile loop is not ready"
+          description: "urmaild reports urmail_reconcile_ready == 0 for 5 minutes."
+
+      - alert: UrmailSpamMilterUnavailable
+        expr: urmail_spam_milter_available == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "urmaild spam milter is unavailable"
+          description: "urmaild reports urmail_spam_milter_available == 0 for 5 minutes."
+
+      - alert: UrmailActiveAlert
+        expr: urmail_alert_active > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "urmaild has active internal alerts"
+          description: "urmaild reports urmail_alert_active > 0 for 5 minutes."
