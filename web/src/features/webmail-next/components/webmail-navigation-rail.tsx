@@ -297,13 +297,15 @@ export function WebmailNavigationRail({
             if (!folder) return null;
             const Icon = item.icon;
             const isActive = activeFolder === folder.name_enc;
-            const unread = item.flag === "\\Inbox" ? inboxUnread : 0;
+            const isInbox = item.flag === "\\Inbox";
+            const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
             return (
               <button
                 key={item.testId}
                 data-testid={`nav-folder-${item.testId}`}
                 type="button"
                 onClick={() => onSelectFolder(folder.name_enc)}
+                aria-current={isActive ? "page" : undefined}
                 className={itemClass(isActive)}
                 style={
                   dropTargetEnc === folder.name_enc
@@ -319,7 +321,9 @@ export function WebmailNavigationRail({
                     <span className="truncate">{t(item.labelKey)}</span>
                     {unread > 0 && (
                       <span
-                        data-testid="inbox-unread-badge"
+                        data-testid={
+                          isInbox ? "inbox-unread-badge" : "folder-unread-badge"
+                        }
                         className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
                       >
                         {unread}
@@ -402,9 +406,17 @@ export function WebmailNavigationRail({
               >
                 <Folder className="w-4 h-4 shrink-0" />
                 {!isCollapsed && (
-                  <span className="truncate flex-1 text-left">
-                    {folder.name}
-                  </span>
+                  <div className="flex-1 flex items-center justify-between overflow-hidden">
+                    <span className="truncate">{folder.name}</span>
+                    {!!folder.unseen && (
+                      <span
+                        data-testid="folder-unread-badge"
+                        className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                      >
+                        {folder.unseen}
+                      </span>
+                    )}
+                  </div>
                 )}
               </button>
             ),

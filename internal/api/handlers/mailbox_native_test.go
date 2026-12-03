@@ -19,6 +19,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
+	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -352,6 +353,7 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 		},
 		message: &webmail.Message{
 			MessageSummary: webmail.MessageSummary{UID: 7, Subject: "Hello"},
+			UIDValidity:    9,
 			Text:           "plain",
 			HTML:           "<p>plain</p>",
 			Attachments:    []webmail.AttachmentMeta{{PartID: "3", Filename: "a.txt", ContentType: "text/plain", Size: 1}},
@@ -359,12 +361,13 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 	}
 	submit := &fakeSubmitter{}
 	h := &MailboxNativeHandler{
-		Enabled:   true,
-		Auth:      fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
-		Sessions:  sessions,
-		Vault:     webmail.NewMemoryVault(),
-		Dialer:    &fakeDialer{wantAddress: "alice@example.test", client: imap},
-		Submitter: submit,
+		Enabled:     true,
+		Auth:        fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
+		Sessions:    sessions,
+		Vault:       webmail.NewMemoryVault(),
+		Dialer:      &fakeDialer{wantAddress: "alice@example.test", client: imap},
+		Submitter:   submit,
+		RenderCache: rendercache.New(),
 	}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", password)
@@ -395,6 +398,10 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7", nil)
 	if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte(`"plain"`)) {
 		t.Fatalf("get message %d %s", w.Code, w.Body.String())
+	}
+	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7", nil)
+	if w.Header().Get("X-Render-Cache") != "hit" {
+		t.Fatalf("expected initial detail cache hit, got %q", w.Header().Get("X-Render-Cache"))
 	}
 	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7/attachments/3", nil)
 	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), []byte("attachment-bytes")) {
@@ -438,6 +445,12 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 	if w.Code != http.StatusOK || len(imap.flagged) != 1 {
 		t.Fatalf("flags %d %#v", w.Code, imap.flagged)
 	}
+	imap.message.Flags = []string{`\Seen`}
+	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7", nil)
+	if w.Code != http.StatusOK || w.Header().Get("X-Render-Cache") != "miss" || !bytes.Contains(w.Body.Bytes(), []byte(`"flags":["\\Seen"]`)) {
+		t.Fatalf("expected refreshed read state, got %d %s %s", w.Code, w.Header().Get("X-Render-Cache"), w.Body.String())
+	}
+
 	w = auth(http.MethodPost, "/api/v1/mailbox/folders/"+folder+"/messages/move", map[string]any{
 		"uid_validity": 9, "uids": []int{7}, "to": webmail.EncodeFolderName("Archive"),
 	})

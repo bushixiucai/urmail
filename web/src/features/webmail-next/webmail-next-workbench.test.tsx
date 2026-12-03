@@ -4,6 +4,7 @@ import {
   fireEvent,
   cleanup,
   waitFor,
+  within,
   act,
 } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
@@ -154,6 +155,59 @@ describe("WebmailNextWorkbench Layout", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("refreshes read flags, the folder badge, and the tab title after marking unread", async () => {
+    const inbox = {
+      name: "Inbox",
+      name_enc: "INBOX",
+      delimiter: "/",
+      unseen: 0,
+    };
+    const row = {
+      uid: 101,
+      uid_validity: 7,
+      subject: "Message 1",
+      from: [{ email: "sender@example.com" }],
+      date: "2026-11-06T10:00:00Z",
+      flags: ["\\Seen"],
+      size: 100,
+    };
+    const page = {
+      messages: [row],
+      total: 1,
+      limit: 100,
+      offset: 0,
+      uid_validity: 7,
+    };
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({ folders: [inbox] });
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue(page);
+    vi.mocked(mailboxApi.flagMessages).mockImplementationOnce(async () => {
+      vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+        folders: [{ ...inbox, unseen: 1 }],
+      });
+      vi.mocked(mailboxApi.listMessages).mockResolvedValue({
+        ...page,
+        messages: [{ ...row, flags: [] }],
+      });
+      return { updated: 1 };
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/webmail/inbox"]}>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const message = await screen.findByTestId("mail-row-101");
+    fireEvent.click(within(message).getByLabelText("webmail_next.mark_unread"));
+    expect((await screen.findByTestId("inbox-unread-badge")).textContent).toBe(
+      "1",
+    );
+    expect(document.title).toMatch(/^\(1\)/);
+    expect(
+      within(message).getByLabelText("webmail_next.mark_read"),
+    ).toBeTruthy();
   });
 
   it("renders header, navigation rail, list, and reading pane", () => {
@@ -2898,10 +2952,9 @@ describe("search recovery and folder URL sync (W2 review batch)", () => {
     window.history.back();
     await waitFor(() => {
       expect(window.location.search).not.toContain("folder=");
-      expect(mailboxApi.listMessages).toHaveBeenCalledWith(
-        "INBOX",
-        expect.anything(),
-      );
+      expect(
+        screen.getByTestId("nav-folder-inbox").getAttribute("aria-current"),
+      ).toBe("page");
     });
   });
 });
