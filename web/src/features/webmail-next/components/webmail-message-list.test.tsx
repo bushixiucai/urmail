@@ -367,7 +367,7 @@ describe("list header hotzones and no-wrap (B3-2/B3-3)", () => {
     );
   });
 
-  it("keeps the loaded range on one line with an md short form", () => {
+  it("offers a compact count without truncating folder information", () => {
     render(
       <WebmailMessageList
         folderName="Inbox"
@@ -381,8 +381,8 @@ describe("list header hotzones and no-wrap (B3-2/B3-3)", () => {
       />,
     );
     const range = screen.getByTestId("loaded-range");
-    expect(range.className).toContain("truncate");
-    expect(range.className).toContain("whitespace-nowrap");
+    expect(range.className).not.toContain("truncate");
+    expect(screen.getByTestId("folder-name-header").textContent).toBe("Inbox");
     expect(range.textContent).toContain("webmail_next.loaded_range_short");
     expect(screen.getByTestId("sort-toggle-button").className).toContain(
       "whitespace-nowrap",
