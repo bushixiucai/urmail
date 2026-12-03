@@ -55,6 +55,8 @@ services:
       - "pg:127.0.0.1"
     # 非 root 运行（QA P1-5）：uid=数据目录属主（install 侧需 chown 5000:5000）
     user: "5000:5000"
+    group_add:
+      - "5001"
     depends_on:
       pg:
         condition: service_healthy
@@ -237,6 +239,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
+      - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -306,12 +309,13 @@ services:
     command:
       - /bin/sh
       - -ec
-      - "while [ ! -s /srv/urmail/config/caddy/Caddyfile ]; do echo '[caddy] waiting for rendered Caddyfile'; sleep 1; done; exec caddy run --config /srv/urmail/config/caddy/Caddyfile --watch"
+      - "mkdir -p /run/urmail-caddy && chmod 0700 /run/urmail-caddy && while [ ! -s /srv/urmail/config/caddy/Caddyfile ]; do echo '[caddy] waiting for rendered Caddyfile'; sleep 1; done; exec caddy run --config /srv/urmail/config/caddy/Caddyfile --watch"
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/config/caddy:ro
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
+      - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:

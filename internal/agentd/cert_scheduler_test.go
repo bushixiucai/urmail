@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,5 +149,70 @@ func TestCertSchedulerRunsWithJitterAndReloadsCompose(t *testing.T) {
 	failReload.Store(true)
 	if err := mgr.reloadComposeCertificates("mail.example.test"); err == nil {
 		t.Fatal("expected non-2xx caddy admin response to return error")
+	}
+}
+
+func TestReloadCaddyAdminUnixSocket(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "urmail-caddy-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "admin.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	var failReload atomic.Bool
+	var calls atomic.Int32
+	wantBody := "mail.example.test {\n  respond 200\n}\n"
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/load" {
+				t.Errorf("unexpected method/path: %s %s", r.Method, r.URL.Path)
+			}
+			if got := r.Header.Get("Content-Type"); got != "text/caddyfile" {
+				t.Errorf("Content-Type = %q, want text/caddyfile", got)
+			}
+			if got := r.Header.Get("Cache-Control"); got != "must-revalidate" {
+				t.Errorf("Cache-Control = %q, want must-revalidate", got)
+			}
+			gotBody, _ := io.ReadAll(r.Body)
+			if string(gotBody) != wantBody {
+				t.Errorf("Caddyfile body = %q, want %q", string(gotBody), wantBody)
+			}
+			calls.Add(1)
+			if failReload.Load() {
+				http.Error(w, "invalid caddyfile", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	origSock := caddyAdminSocketPath
+	origURL := caddyAdminLoadURL
+	caddyAdminSocketPath = sockPath
+	caddyAdminLoadURL = defaultCaddyAdminLoadURL
+	t.Cleanup(func() {
+		caddyAdminSocketPath = origSock
+		caddyAdminLoadURL = origURL
+	})
+
+	if err := reloadCaddyAdmin([]byte(wantBody)); err != nil {
+		t.Fatalf("reloadCaddyAdmin unix socket: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 unix reload call, got %d", calls.Load())
+	}
+
+	failReload.Store(true)
+	if err := reloadCaddyAdmin([]byte(wantBody)); err == nil {
+		t.Fatal("expected non-2xx unix caddy admin response to return error")
 	}
 }
