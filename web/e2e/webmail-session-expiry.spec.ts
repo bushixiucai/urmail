@@ -143,3 +143,154 @@ test("a mid-session 401 preserves the workbench and offers one login recovery", 
   expect(stored).toBeNull();
   expect(loginLoads).toHaveLength(0);
 });
+
+for (const remembered of [false, true]) {
+  test(`unlock clears the banner without reloading ${remembered ? "in both remembered-session tabs" : "in the current private tab"}`, async ({
+    page,
+    context,
+  }) => {
+    const seeded = {
+      token: "fixture-old-session",
+      address: "reader@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    };
+    await page.addInitScript(
+      ({ seeded, remembered }) => {
+        const s = remembered ? localStorage : sessionStorage;
+        s.setItem("urmail.mailbox-address", seeded.address);
+        s.setItem("urmail.mailbox-expires", seeded.expires_at);
+        s.setItem("urmail.mailbox-token", seeded.token);
+      },
+      { seeded, remembered },
+    );
+    let expire = false;
+    let delayIdentity = false;
+    let releaseLate!: () => void;
+    let pendingLate = false;
+    let lateResponded = false;
+    const delayed = new Promise<void>((resolve) => {
+      releaseLate = resolve;
+    });
+    const fresh = "fixture-fresh-session";
+    const recoveries: boolean[] = [];
+    await context.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
+      const token = request.headers().authorization;
+      if (path.endsWith("/session") && request.method() === "POST") {
+        recoveries.push(request.postDataJSON().remember);
+        return route.fulfill({ json: { ...seeded, token: fresh } });
+      }
+      if (
+        path.endsWith("/identities") &&
+        delayIdentity &&
+        token === "Bearer " + seeded.token
+      ) {
+        pendingLate = true;
+        await delayed;
+        await route.fulfill({
+          status: 401,
+          json: { error: { code: "MAILBOX_UNAUTHORIZED", message: "expired" } },
+        });
+        lateResponded = true;
+        return;
+      }
+      if (
+        path.endsWith("/folders") &&
+        expire &&
+        token === "Bearer " + seeded.token
+      ) {
+        return route.fulfill({
+          status: 401,
+          json: { error: { code: "MAILBOX_UNAUTHORIZED", message: "expired" } },
+        });
+      }
+      if (path.endsWith("/messages"))
+        return route.fulfill({
+          json: {
+            uid_validity: 7,
+            total: 1,
+            messages: [
+              {
+                uid: 9,
+                subject:
+                  token === "Bearer " + fresh
+                    ? "Recovered inbox"
+                    : "Before expiry",
+                date: "2026-12-01T12:00:00Z",
+                from: [],
+                flags: [],
+                size: 12,
+              },
+            ],
+          },
+        });
+      if (path.endsWith("/folders"))
+        return route.fulfill({
+          json: {
+            folders: [
+              { name: "INBOX", name_enc: "INBOX", delimiter: "/", flags: [] },
+            ],
+          },
+        });
+      if (path.endsWith("/status"))
+        return route.fulfill({ json: { native: true } });
+      if (path.endsWith("/drafts"))
+        return route.fulfill({
+          json: { saved: true, uid: 8, uid_validity: 7, name_enc: "Drafts" },
+        });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("/webmail/inbox");
+    await expect(
+      page.getByText("Before expiry", { exact: true }),
+    ).toBeVisible();
+    const peer = remembered ? await context.newPage() : null;
+    if (peer) {
+      await peer.goto(new URL("/webmail/inbox", page.url()).href);
+      await expect(
+        peer.getByText("Before expiry", { exact: true }),
+      ).toBeVisible();
+    }
+    const pages = peer ? [page, peer] : [page];
+    const navCounts = pages.map(() => 0);
+    pages.forEach((p, i) =>
+      p.on("framenavigated", (frame) => {
+        if (frame === p.mainFrame()) navCounts[i]++;
+      }),
+    );
+    delayIdentity = true;
+    await page.getByTestId("webmail-compose-button").click();
+    await page
+      .getByTestId("compose-subject-input")
+      .fill("Keep this draft open");
+    await expect.poll(() => pendingLate).toBe(true);
+    expire = true;
+    await page.getByTestId("webmail-refresh-btn").click();
+    for (const p of pages) {
+      await expect(p.getByTestId("session-expired-banner")).toBeVisible();
+      await expect(p.getByTestId("webmail-reauth-modal")).toBeVisible();
+    }
+    const modal = (peer ?? page).getByTestId("webmail-reauth-modal");
+    await modal.locator("input[type=password]").fill("fixture-pass");
+    await modal.locator("button[type=submit]").click();
+    for (const p of pages) {
+      await expect(p.getByTestId("session-expired-banner")).toHaveCount(0);
+      await expect(p.getByTestId("webmail-reauth-modal")).toHaveCount(0);
+      await expect(
+        p.getByText("Recovered inbox", { exact: true }),
+      ).toBeVisible();
+    }
+    releaseLate();
+    await expect.poll(() => lateResponded).toBe(true);
+    await page.getByTestId("webmail-refresh-btn").click();
+    for (const p of pages)
+      await expect(p.getByTestId("session-expired-banner")).toHaveCount(0);
+    await expect(page.getByTestId("compose-subject-input")).toHaveValue(
+      "Keep this draft open",
+    );
+    expect(recoveries).toEqual([remembered]);
+    expect(navCounts).toEqual(pages.map(() => 0));
+  });
+}

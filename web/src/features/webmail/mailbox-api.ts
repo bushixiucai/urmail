@@ -152,12 +152,38 @@ export interface MailboxSession {
   address: string;
 }
 
+const MAILBOX_PRIVATE_KEY = "urmail.mailbox-private-tab";
+const mailboxSessionKeys = [
+  MAILBOX_ADDRESS_KEY,
+  MAILBOX_EXPIRES_KEY,
+  MAILBOX_TOKEN_KEY,
+] as const;
+
+function removeStoredMailboxSession(storage: Storage): void {
+  for (const key of mailboxSessionKeys) storage.removeItem(key);
+}
+
+type ExpiredMailboxSession = { address: string; remembered: boolean };
+let expiredSession: ExpiredMailboxSession | null = null;
+let rejectedSharedToken: string | null = null;
+// Remember which shared account owns this mounted workbench. An unrelated
+// sign-in in another tab must never attach its bearer to the old account's UI.
+let sharedOwner: string | null = null;
+let sessionSubscribers = 0;
+
 function getMailboxStorageItem(key: string): string | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || expiredSession) return null;
   try {
-    return (
-      window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key)
-    );
+    if (window.sessionStorage.getItem(MAILBOX_TOKEN_KEY))
+      return window.sessionStorage.getItem(key);
+    if (window.sessionStorage.getItem(MAILBOX_PRIVATE_KEY)) return null;
+    const shared = window.localStorage;
+    if (
+      sharedOwner &&
+      shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase() !== sharedOwner
+    )
+      return null;
+    return shared.getItem(key);
   } catch {
     return null;
   }
@@ -180,42 +206,71 @@ export function setMailboxSession(
   remember = true,
 ): void {
   if (typeof window === "undefined") return;
-  // A new session re-arms the expiry funnel after any prior expiry.
-  sessionExpiryFired = false;
-  lastSessionReturnTo = null;
+  const tab = window.sessionStorage;
+  const target = remember ? window.localStorage : tab;
+  const previousPrivate = tab.getItem(MAILBOX_PRIVATE_KEY);
+  const previous = mailboxSessionKeys.map((key) => target.getItem(key));
   try {
-    window.sessionStorage.removeItem(SESSION_RETURN_TO_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-  try {
-    const target = remember ? window.localStorage : window.sessionStorage;
-    const clean = remember ? window.sessionStorage : window.localStorage;
-
-    target.setItem(MAILBOX_TOKEN_KEY, session.token);
+    // Publish the token last so peers process a complete identity.
     target.setItem(MAILBOX_ADDRESS_KEY, session.address);
     target.setItem(MAILBOX_EXPIRES_KEY, session.expires_at);
-
-    clean.removeItem(MAILBOX_TOKEN_KEY);
-    clean.removeItem(MAILBOX_ADDRESS_KEY);
-    clean.removeItem(MAILBOX_EXPIRES_KEY);
-    window.dispatchEvent(new Event(MAILBOX_SESSION_RESTORED_EVENT));
-  } catch {
-    // Ignore storage errors
+    if (!remember) tab.setItem(MAILBOX_PRIVATE_KEY, "1");
+    target.setItem(MAILBOX_TOKEN_KEY, session.token);
+    if (remember) {
+      removeStoredMailboxSession(tab);
+      tab.removeItem(MAILBOX_PRIVATE_KEY);
+    }
+  } catch (error) {
+    // A quota error may leave the new address paired with the old bearer.
+    // Restore the last complete identity before reporting a failed unlock.
+    for (const [i, key] of mailboxSessionKeys.entries()) {
+      if (target.getItem(key) === previous[i]) continue;
+      if (previous[i] === null) target.removeItem(key);
+      else target.setItem(key, previous[i]);
+    }
+    if (tab.getItem(MAILBOX_PRIVATE_KEY) !== previousPrivate) {
+      if (previousPrivate === null) tab.removeItem(MAILBOX_PRIVATE_KEY);
+      else tab.setItem(MAILBOX_PRIVATE_KEY, previousPrivate);
+    }
+    throw error;
   }
+  if (!remember) {
+    try {
+      const shared = window.localStorage;
+      if (
+        shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase() ===
+        session.address.toLowerCase()
+      )
+        removeStoredMailboxSession(shared);
+    } catch {
+      // Private sessions also work with persistent storage disabled.
+    }
+  }
+  sharedOwner =
+    remember && sessionSubscribers ? session.address.toLowerCase() : null;
+  restoreMailboxSession();
 }
 
 export function clearMailboxSession(): void {
   if (typeof window === "undefined") return;
   try {
-    for (const key of [
-      MAILBOX_TOKEN_KEY,
-      MAILBOX_ADDRESS_KEY,
-      MAILBOX_EXPIRES_KEY,
-    ]) {
-      window.localStorage.removeItem(key);
-      window.sessionStorage.removeItem(key);
-    }
+    const tab = window.sessionStorage;
+    const privateAddress =
+      tab.getItem(MAILBOX_ADDRESS_KEY) || expiredSession?.address;
+    const privateTab = !!(
+      tab.getItem(MAILBOX_PRIVATE_KEY) || tab.getItem(MAILBOX_TOKEN_KEY)
+    );
+    if (privateTab) tab.setItem(MAILBOX_PRIVATE_KEY, "1");
+    removeStoredMailboxSession(tab);
+    const shared = window.localStorage;
+    const sharedAddress = shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase();
+    if (
+      !sharedAddress ||
+      (privateTab
+        ? privateAddress?.toLowerCase() === sharedAddress
+        : !sharedOwner || sharedOwner === sharedAddress)
+    )
+      removeStoredMailboxSession(shared);
   } catch {
     // Ignore storage errors
   }
@@ -227,13 +282,19 @@ export function clearMailboxSession(): void {
  * of firing a burst of doomed requests.
  */
 export function hasMailboxSession(): boolean {
-  if (!getMailboxToken()) return false;
+  const token = getMailboxToken();
+  if (!token) return false;
   const expiresAt = getMailboxExpiresAt();
   if (!expiresAt) return true;
   const expiresMs = Date.parse(expiresAt);
   if (Number.isNaN(expiresMs)) return true;
   if (expiresMs <= Date.now()) {
-    clearMailboxSession();
+    if (sessionSubscribers) {
+      // This check may run during render. Publish after React commits.
+      queueMicrotask(() => notifyMailboxSessionExpired(token));
+    } else {
+      clearMailboxSession();
+    }
     return false;
   }
   return true;
@@ -278,7 +339,6 @@ function defaultSessionExpirySink(info: MailboxSessionExpiryInfo): void {
   );
 }
 
-let sessionExpiryFired = false;
 let lastSessionReturnTo: string | null = null;
 let sessionExpirySink: (info: MailboxSessionExpiryInfo) => void =
   defaultSessionExpirySink;
@@ -306,40 +366,108 @@ export function getLastSessionReturnTo(): string | null {
 
 /** Whether the current mailbox session has already been declared dead. */
 export function isMailboxSessionExpired(): boolean {
-  return sessionExpiryFired;
+  return expiredSession !== null;
 }
 
-export function rememberMailboxAfterExpiry(): boolean {
-  try {
-    return (
-      window.sessionStorage.getItem("urmail.webmail.remember-after-expiry") ===
-      "1"
-    );
-  } catch {
-    return false;
-  }
+export function getExpiredMailboxSession() {
+  return expiredSession;
 }
 
-function notifyMailboxSessionExpired(requestToken: string | null): void {
-  if (!requestToken || requestToken !== getMailboxToken() || sessionExpiryFired)
-    return;
-  sessionExpiryFired = true;
+function restoreMailboxSession(): void {
+  expiredSession = null;
+  rejectedSharedToken = null;
+  lastSessionReturnTo = null;
   try {
-    window.sessionStorage.setItem(
-      "urmail.webmail.remember-after-expiry",
-      window.localStorage.getItem(MAILBOX_TOKEN_KEY) === requestToken
-        ? "1"
-        : "0",
-    );
+    window.sessionStorage.removeItem(SESSION_RETURN_TO_KEY);
   } catch {
-    /* Browser storage is optional. */
+    // The route also has an in-memory copy.
   }
-  clearMailboxSession();
-  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(MAILBOX_SESSION_RESTORED_EVENT));
+}
+
+function expireMailboxSession(address: string, remembered: boolean): void {
+  if (expiredSession) return;
+  expiredSession = { address, remembered };
   const returnTo = currentRoutePath();
   if (returnTo === "/webmail/login") return;
   lastSessionReturnTo = returnTo;
   sessionExpirySink({ loginPath: "/webmail/login", returnTo });
+}
+
+function notifyMailboxSessionExpired(requestToken: string | null): void {
+  if (!requestToken || requestToken !== getMailboxToken() || expiredSession)
+    return;
+  const address = getMailboxAddress() || "";
+  const remembered =
+    window.sessionStorage.getItem(MAILBOX_TOKEN_KEY) !== requestToken;
+  if (remembered) rejectedSharedToken = requestToken;
+  // Lock the workbench even if the browser refuses to remove the dead token.
+  try {
+    if (!remembered) window.sessionStorage.setItem(MAILBOX_PRIVATE_KEY, "1");
+    removeStoredMailboxSession(
+      remembered ? window.localStorage : window.sessionStorage,
+    );
+  } catch {
+    // The in-memory lock also blocks a bearer that could not be removed.
+  }
+  expireMailboxSession(address, remembered);
+}
+
+function reconcileSharedSession(): void {
+  try {
+    if (
+      window.sessionStorage.getItem(MAILBOX_TOKEN_KEY) ||
+      window.sessionStorage.getItem(MAILBOX_PRIVATE_KEY)
+    )
+      return;
+    const shared = window.localStorage;
+    const address = shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase();
+    const token = shared.getItem(MAILBOX_TOKEN_KEY);
+    if (expiredSession) {
+      const expires = Date.parse(shared.getItem(MAILBOX_EXPIRES_KEY) ?? "");
+      if (
+        expiredSession.remembered &&
+        expiredSession.address.toLowerCase() === address &&
+        token &&
+        token !== rejectedSharedToken &&
+        expires > Date.now()
+      ) {
+        sharedOwner = address ?? null;
+        restoreMailboxSession();
+      }
+    } else if (sharedOwner && (!token || address !== sharedOwner)) {
+      expireMailboxSession(sharedOwner, true);
+    } else if (address && token) {
+      sharedOwner = address;
+    }
+  } catch {
+    // Same-tab events remain available when shared storage is restricted.
+  }
+}
+
+function onMailboxStorage(event: StorageEvent): void {
+  if (
+    event.storageArea === window.localStorage &&
+    (event.key == null || event.key === MAILBOX_TOKEN_KEY)
+  )
+    reconcileSharedSession();
+}
+
+export function subscribeMailboxSession(listener: () => void): () => void {
+  window.addEventListener(MAILBOX_SESSION_EXPIRED_EVENT, listener);
+  window.addEventListener(MAILBOX_SESSION_RESTORED_EVENT, listener);
+  if (++sessionSubscribers === 1) {
+    window.addEventListener("storage", onMailboxStorage);
+    reconcileSharedSession();
+  }
+  return () => {
+    window.removeEventListener(MAILBOX_SESSION_EXPIRED_EVENT, listener);
+    window.removeEventListener(MAILBOX_SESSION_RESTORED_EVENT, listener);
+    if (--sessionSubscribers === 0) {
+      window.removeEventListener("storage", onMailboxStorage);
+      sharedOwner = null;
+    }
+  };
 }
 
 function isMailboxAuthError(status: number, code?: string): boolean {
