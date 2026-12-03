@@ -1,53 +1,69 @@
 #!/usr/bin/env bash
-# urMail compose installer skeleton (Phase 2, ARCH-PLAN §1.3).
-# One-shot: checks -> .env -> data dirs -> build -> up -> healthy -> hints.
-# Never prints secrets; --dry-run performs read-only checks and prints the
-# plan without writing anything.
+# urMail turnkey Docker Compose installer.
+# One-shot: prerequisites (Docker/Swap) -> optional Cloudflare DNS -> .env ->
+# hardened data dirs & keys -> bootstrap TLS -> build & up -> setup -> ACME.
+# Never prints secrets; --dry-run performs read-only checks and prints the plan.
 #
-# Usage: ./install.sh [--data-root DIR] [--domain FQDN] [--admin-email ADDR]
-#                     [--pg-password SECRET] [--proxy URL] [--yes] [--dry-run]
+# Usage: ./install.sh [--domain FQDN] [--primary-domain FQDN] [--app-name NAME]
+#                     [--admin-email ADDR] [--admin-password SECRET]
+#                     [--pg-password SECRET] [--pg-password-file FILE]
+#                     [--data-root DIR] [--admin-ip-port PORT|auto|none]
+#                     [--cloudflare-token TOKEN] [--with-observability|--no-observability]
+#                     [--proxy URL] [--skip-acme] [--yes] [--dry-run]
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 DATA_ROOT=""
-DOMAIN=""           # myhostname (FQDN of this machine)
-PRIMARY_DOMAIN=""   # mail domain (defaults to DOMAIN when empty)
+DOMAIN=""
+PRIMARY_DOMAIN=""
+APP_NAME=""
 ADMIN_EMAIL=""
+ADMIN_PASSWORD=""
+ADMIN_PW_SOURCE="generated"
 PG_PASSWORD=""
+PG_PW_SOURCE="generated"
+ADMIN_IP_PORT="auto"
+CLOUDFLARE_TOKEN=""
+OBSERVABILITY_MODE="auto" # auto | on | off
 PROXY=""
+SKIP_ACME=0
+YES=0
 DRY_RUN=0
+
 log()  { printf '[install] %s\n' "$*"; }
 warn() { printf '[install] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[install] ABORT: %s\n' "$*" >&2; exit 4; }
 
-usage() { sed -n '2,12p' "$0"; exit 0; }
+usage() { sed -n '2,13p' "$0"; exit 0; }
+
+need_arg() { [ "$1" -ge 2 ] || die "option $2 requires an argument"; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --data-root)    DATA_ROOT=$2; shift 2 ;;
-        --domain)       DOMAIN=$2; shift 2 ;;
-        --primary-domain) PRIMARY_DOMAIN=$2; shift 2 ;;
-        --admin-email)  ADMIN_EMAIL=$2; shift 2 ;;
-        --pg-password)  PG_PASSWORD=$2; PG_PW_SOURCE="flag"; shift 2 ;;
-        --pg-password-file)
-            PG_PASSWORD=$(cat "$2")
-            PG_PW_SOURCE="file"
-            shift 2 ;;
-        --proxy)        PROXY=$2; shift 2 ;;
-        --dry-run)      DRY_RUN=1; shift ;;
-        -h|--help)      usage ;;
+        --data-root)         need_arg $# "$1"; DATA_ROOT=$2; shift 2 ;;
+        --domain)            need_arg $# "$1"; DOMAIN=$2; shift 2 ;;
+        --primary-domain)    need_arg $# "$1"; PRIMARY_DOMAIN=$2; shift 2 ;;
+        --app-name)          need_arg $# "$1"; APP_NAME=$2; shift 2 ;;
+        --admin-email)       need_arg $# "$1"; ADMIN_EMAIL=$2; shift 2 ;;
+        --admin-password)    need_arg $# "$1"; ADMIN_PASSWORD=$2; ADMIN_PW_SOURCE="flag"; shift 2 ;;
+        --pg-password)       need_arg $# "$1"; PG_PASSWORD=$2; PG_PW_SOURCE="flag"; shift 2 ;;
+        --pg-password-file)  need_arg $# "$1"; PG_PASSWORD=$(cat "$2"); PG_PW_SOURCE="file"; shift 2 ;;
+        --admin-ip-port)     need_arg $# "$1"; ADMIN_IP_PORT=$2; shift 2 ;;
+        --cloudflare-token)  need_arg $# "$1"; CLOUDFLARE_TOKEN=$2; shift 2 ;;
+        --with-observability) OBSERVABILITY_MODE="on"; shift ;;
+        --no-observability)  OBSERVABILITY_MODE="off"; shift ;;
+        --proxy)             need_arg $# "$1"; PROXY=$2; shift 2 ;;
+        --skip-acme)         SKIP_ACME=1; shift ;;
+        --yes|-y)            YES=1; shift ;;
+        --dry-run)           DRY_RUN=1; shift ;;
+        -h|--help)           usage ;;
         *) die "unknown argument: $1" ;;
     esac
 done
-[ -n "$DOMAIN" ] || DOMAIN=${URMAIL_MYHOSTNAME:-}
-[ -n "$PRIMARY_DOMAIN" ] || PRIMARY_DOMAIN=$DOMAIN
 
-# Compose resolves the existing .env. The installer never executes it.
-root_helper="$(dirname "${BASH_SOURCE[0]}")/scripts/install-compose-root.py"
-DATA_ROOT=$(python3 "$root_helper" resolve "$DATA_ROOT") || die "invalid installation data root or engine"
-export URMAIL_DATA_ROOT="$DATA_ROOT"
-[ -n "$DOMAIN" ] || { [ "$DRY_RUN" = 1 ] && DOMAIN="example.test"; } || die "--domain (or URMAIL_MYHOSTNAME) is required"
-
-run() { # run <description> <cmd...> — honours --dry-run
+run() {
     local desc=$1; shift
     if [ "$DRY_RUN" = 1 ]; then
         printf '[dry-run] would %s: %s\n' "$desc" "$*"
@@ -57,147 +73,379 @@ run() { # run <description> <cmd...> — honours --dry-run
     fi
 }
 
-# ---- 1. prerequisites ----------------------------------------------------
 [ "$(uname -s)" = "Linux" ] || die "Linux is required (got: $(uname -s))"
-[ "$EUID" = 0 ] || [ "$DRY_RUN" = 1 ] || die "root is required (install -d -o 5000 needs it)"
+[ "$EUID" = 0 ] || [ "$DRY_RUN" = 1 ] || die "root is required (run with sudo or as root)"
+command -v python3 >/dev/null 2>&1 || die "python3 is required"
+command -v openssl >/dev/null 2>&1 || die "openssl is required"
 
-docker_major=$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1) || true
-[ "${docker_major:-0}" -ge 24 ] 2>/dev/null || die "Docker >= 24 required (server: ${docker_major:-not reachable})"
-compose_version=$(docker compose version --short 2>/dev/null) || true
-compose_minor_ok=$(printf '%s\n' "$compose_version" | awk '{
-    v=$1; sub(/^v/, "", v); n=split(v, a, ".");
-    if (n >= 2 && (a[1] > 2 || (a[1] == 2 && a[2] >= 20))) print "yes"; else print "no"
-}') || true
-[ "$compose_minor_ok" = "yes" ] || die "docker compose v2.20+ required (got: ${compose_version:-not reachable})"
-log "prerequisites: docker ${docker_major}.x, compose $compose_version"
+# ---- 1. hardware / RAM / swap detection ----------------------------------
+MEM_MIB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+SWAP_MIB=$(awk '/SwapTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+log "system memory: ${MEM_MIB} MiB RAM, ${SWAP_MIB} MiB swap"
+
+if [ "$OBSERVABILITY_MODE" = "auto" ]; then
+    if [ "${MEM_MIB:-0}" -lt 1024 ]; then
+        OBSERVABILITY_MODE="off"
+        log "observability auto-disabled (RAM ${MEM_MIB} MiB < 1024 MiB; override with --with-observability)"
+    else
+        OBSERVABILITY_MODE="on"
+    fi
+fi
+
+# ---- 2. interactive prompts when TTY and not --yes -----------------------
+DOMAIN=${DOMAIN:-${URMAIL_MYHOSTNAME:-}}
+PRIMARY_DOMAIN=${PRIMARY_DOMAIN:-${URMAIL_PRIMARY_DOMAIN:-}}
+APP_NAME=${APP_NAME:-${URMAIL_APP_NAME:-urMail}}
+CLOUDFLARE_TOKEN=${CLOUDFLARE_TOKEN:-${URMAIL_CLOUDFLARE_TOKEN:-}}
+
+if [ "$YES" != 1 ] && [ "$DRY_RUN" != 1 ] && [ -t 0 ]; then
+    if [ -z "$DOMAIN" ]; then
+        printf 'Mail server hostname (FQDN, e.g. mail.example.com): '
+        read -r DOMAIN
+    fi
+    if [ -z "$PRIMARY_DOMAIN" ]; then
+        printf 'Primary mail domain [%s]: ' "$DOMAIN"
+        read -r PRIMARY_DOMAIN
+        PRIMARY_DOMAIN=${PRIMARY_DOMAIN:-$DOMAIN}
+    fi
+    printf 'Application brand name [%s]: ' "$APP_NAME"
+    read -r input_app_name
+    APP_NAME=${input_app_name:-$APP_NAME}
+    if [ -z "$ADMIN_EMAIL" ]; then
+        printf 'Initial admin email [admin@%s]: ' "$PRIMARY_DOMAIN"
+        read -r ADMIN_EMAIL
+        ADMIN_EMAIL=${ADMIN_EMAIL:-admin@$PRIMARY_DOMAIN}
+    fi
+    if [ -z "$CLOUDFLARE_TOKEN" ]; then
+        printf 'Cloudflare API token for DNS A record automation (optional, Enter to skip): '
+        read -r -s CLOUDFLARE_TOKEN
+        echo
+    fi
+fi
+
+[ -n "$DOMAIN" ] || { [ "$DRY_RUN" = 1 ] && DOMAIN="mail.example.test"; } || die "--domain (or URMAIL_MYHOSTNAME) is required"
+[ -n "$PRIMARY_DOMAIN" ] || PRIMARY_DOMAIN=$DOMAIN
+[ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL="admin@$PRIMARY_DOMAIN"
+
+root_helper="$SCRIPT_DIR/scripts/install-compose-root.py"
+DATA_ROOT=$(python3 "$root_helper" resolve "$DATA_ROOT") || die "invalid installation data root"
+export URMAIL_DATA_ROOT="$DATA_ROOT"
+
+# ---- 3. auto swap + Docker/Compose installation --------------------------
+if [ "${MEM_MIB:-0}" -lt 2048 ] && [ "${SWAP_MIB:-0}" -eq 0 ]; then
+    avail_gb=$(df -BG --output=avail / 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
+    swap_gb=0
+    if [ "${avail_gb:-0}" -ge 8 ]; then
+        swap_gb=4
+    elif [ "${avail_gb:-0}" -ge 4 ]; then
+        swap_gb=2
+    elif [ "${avail_gb:-0}" -ge 2 ]; then
+        swap_gb=1
+    fi
+    if [ "$swap_gb" -gt 0 ] && [ ! -e /swapfile ]; then
+        if [ "$DRY_RUN" = 1 ]; then
+            printf '[dry-run] would create %sG /swapfile and enable swap\n' "$swap_gb"
+        else
+            log "creating ${swap_gb}G swap at /swapfile (RAM ${MEM_MIB} MiB < 2048 MiB)"
+            fallocate -l "${swap_gb}G" /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=$((swap_gb * 1024)) status=none
+            chmod 0600 /swapfile
+            mkswap /swapfile >/dev/null
+            swapon /swapfile
+            grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+        fi
+    fi
+fi
+
+docker_ok() {
+    local major compose_ver minor_ok
+    major=$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1) || true
+    [ "${major:-0}" -ge 24 ] 2>/dev/null || return 1
+    compose_ver=$(docker compose version --short 2>/dev/null) || true
+    minor_ok=$(printf '%s\n' "$compose_ver" | awk '{
+        v=$1; sub(/^v/, "", v); n=split(v, a, ".");
+        if (n >= 2 && (a[1] > 2 || (a[1] == 2 && a[2] >= 20))) print "yes"; else print "no"
+    }') || true
+    [ "$minor_ok" = "yes" ]
+}
+
+if ! docker_ok; then
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '[dry-run] would install Docker >= 24 and docker compose v2.20+\n'
+    else
+        log "installing Docker and Compose v2..."
+        if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq curl ca-certificates gnupg dnsutils >/dev/null
+        fi
+        if curl -fsSL https://get.docker.com | sh; then
+            systemctl enable --now docker >/dev/null 2>&1 || service docker start >/dev/null 2>&1 || true
+        else
+            die "automatic Docker installation failed; install Docker >= 24 and Compose v2.20+ manually"
+        fi
+        docker_ok || die "Docker >= 24 and docker compose v2.20+ still not reachable after install"
+    fi
+fi
+log "prerequisites: Docker and Compose v2 ready"
+
+# ---- 4. port checks & random IP admin port -------------------------------
+port_in_use() {
+    local p=$1
+    command -v ss >/dev/null 2>&1 || return 1
+    ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${p}\$"
+}
 
 for port in 25 80 443 465 587 993; do
-    if ! command -v ss >/dev/null 2>&1; then
-        warn "ss not found; skipping the port-availability check for $port"
-        continue
-    fi
-    if ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)$port\$"; then
-        die "port $port is already in use on this host (free all of 25/80/443/465/587/993 first)"
+    if port_in_use "$port"; then
+        die "port $port is already in use on this host (free 25/80/443/465/587/993 first)"
     fi
 done
 log "ports 25/80/443/465/587/993 are free"
 
-# rDNS hint (non-fatal; needs a reachable resolver, skipped on failure)
-if command -v dig >/dev/null 2>&1; then
-    ip=$(curl -4 -s -m 5 https://api.ipify.org 2>/dev/null || true)
-    rdns=""
-    if [ -n "$ip" ]; then
-        rdns=$(dig +short -x "$ip" 2>/dev/null | head -n1)
-    fi
-    if [ -n "$rdns" ]; then
-        log "rDNS hint: $ip -> $rdns (must resolve back to $DOMAIN before production mail)"
-    else
-        warn "rDNS lookup unavailable now; set PTR of your public IP to $DOMAIN before production mail"
-    fi
+if [ "$ADMIN_IP_PORT" = "none" ] || [ "$ADMIN_IP_PORT" = "0" ]; then
+    ADMIN_IP_PORT=""
+elif [ "$ADMIN_IP_PORT" = "auto" ]; then
+    ADMIN_IP_PORT=$(python3 -c '
+import random, socket
+reserved = {3000, 5432, 8080, 9090, 9093, 9100, 12301}
+for _ in range(128):
+    p = random.randint(20000, 59999)
+    if p in reserved:
+        continue
+    s = socket.socket()
+    try:
+        s.bind(("0.0.0.0", p))
+        print(p)
+        break
+    except OSError:
+        pass
+    finally:
+        s.close()
+')
+    [ -n "$ADMIN_IP_PORT" ] || die "failed to pick a free random IP admin port"
 else
-    warn "dig not installed; set rDNS (PTR) of your public IP to $DOMAIN before production mail"
+    case "$ADMIN_IP_PORT" in
+        ''|*[!0-9]*) die "invalid --admin-ip-port: $ADMIN_IP_PORT" ;;
+    esac
+    if [ "$ADMIN_IP_PORT" -lt 1024 ] || [ "$ADMIN_IP_PORT" -gt 65535 ]; then
+        die "--admin-ip-port must be in 1024..65535"
+    fi
+    if port_in_use "$ADMIN_IP_PORT"; then
+        die "port $ADMIN_IP_PORT is already in use"
+    fi
 fi
 
+# ---- 5. public IPv4 & optional Cloudflare DNS A record -------------------
+PUBLIC_IPV4=${URMAIL_PUBLIC_IPV4:-}
+if [ -z "$PUBLIC_IPV4" ]; then
+    PUBLIC_IPV4=$(curl -4 -fsS -m 5 https://api.ipify.org 2>/dev/null || curl -4 -fsS -m 5 https://ifconfig.me 2>/dev/null || true)
+fi
+if [ -n "$PUBLIC_IPV4" ]; then
+    log "detected public IPv4: $PUBLIC_IPV4"
+fi
+
+if [ -n "$CLOUDFLARE_TOKEN" ] && [ -n "$PUBLIC_IPV4" ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '[dry-run] would upsert Cloudflare DNS A record %s -> %s (proxied=false)\n' "$DOMAIN" "$PUBLIC_IPV4"
+    else
+        log "upserting Cloudflare DNS A record: $DOMAIN -> $PUBLIC_IPV4"
+        CF_TOKEN="$CLOUDFLARE_TOKEN" CF_HOST="$DOMAIN" CF_IP="$PUBLIC_IPV4" python3 - <<'PY'
+import json, os, sys, urllib.error, urllib.parse, urllib.request
+
+token = os.environ["CF_TOKEN"]
+host = os.environ["CF_HOST"].rstrip(".")
+ip = os.environ["CF_IP"]
+headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+def cf_req(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        payload = json.loads(resp.read().decode())
+    if not payload.get("success"):
+        raise RuntimeError(f"Cloudflare API error: {payload.get('errors')}")
+    return payload["result"]
+
+zones = cf_req("GET", "/zones?status=active&per_page=50")
+matches = [z for z in zones if host == z["name"] or host.endswith("." + z["name"])]
+if not matches:
+    raise SystemExit(f"no active Cloudflare zone matches {host}")
+zone = max(matches, key=lambda z: len(z["name"]))
+existing = cf_req("GET", f"/zones/{zone['id']}/dns_records?type=A&name={urllib.parse.quote(host)}")
+record_body = {"type": "A", "name": host, "content": ip, "ttl": 120, "proxied": False}
+if existing:
+    cf_req("PUT", f"/zones/{zone['id']}/dns_records/{existing[0]['id']}", record_body)
+else:
+    cf_req("POST", f"/zones/{zone['id']}/dns_records", record_body)
+PY
+    fi
+fi
+
+# ---- 6. write .env (never echoes secrets) --------------------------------
+get_env_var() {
+    local file=$1 key=$2
+    [ -f "$file" ] || return 0
+    ENV_FILE="$file" ENV_KEY="$key" python3 - <<'PY'
+import os, re
+from pathlib import Path
+
+key = os.environ["ENV_KEY"]
+pattern = re.compile(rf"^{re.escape(key)}=(.*)$")
+for line in Path(os.environ["ENV_FILE"]).read_text().splitlines():
+    m = pattern.match(line)
+    if m:
+        print(m.group(1))
+        break
+PY
+}
+
+set_env_var() {
+    local file=$1 key=$2 val=$3
+    ENV_FILE="$file" ENV_KEY="$key" ENV_VAL="$val" python3 - <<'PY'
+import os, re
+from pathlib import Path
+
+path = Path(os.environ["ENV_FILE"])
+key = os.environ["ENV_KEY"]
+val = os.environ["ENV_VAL"]
+lines = path.read_text().splitlines() if path.exists() else []
+pattern = re.compile(rf"^(?:#\s*)?{re.escape(key)}=")
+out = []
+replaced = False
+for line in lines:
+    if not replaced and pattern.match(line):
+        out.append(f"{key}={val}")
+        replaced = True
+    else:
+        out.append(line)
+if not replaced:
+    out.append(f"{key}={val}")
+path.write_text("\n".join(out) + "\n")
+PY
+}
+
+ensure_env_secret() {
+    local file=$1 key=$2 bytes=$3 existing=""
+    existing=$(get_env_var "$file" "$key")
+    if [ -z "$existing" ]; then
+        set_env_var "$file" "$key" "$(openssl rand -hex "$bytes")"
+    fi
+}
+
 if [ "$DRY_RUN" = 1 ]; then
-    cat <<PLAN
-[dry-run] plan:
-  1. write .env (chmod 600): URMAIL_MYHOSTNAME=$DOMAIN URMAIL_PRIMARY_DOMAIN=$PRIMARY_DOMAIN
-     admin=$ADMIN_EMAIL PG superuser password source: ${PG_PW_SOURCE:-generated}
-  2. install -d -o 5000 -g 5000 -m 0750 $DATA_ROOT/{db,mail,certs,config,backup,holds}
-  3. docker compose build${PROXY:+ with a configured proxy}
-  4. docker compose up -d
-  5. wait for urmaild health, then print admin bootstrap + DNS checklist
-PLAN
+    printf '[dry-run] would write .env (domain=%s primary=%s app=%s data_root=%s ip_port=%s obs=%s)\n' \
+        "$DOMAIN" "$PRIMARY_DOMAIN" "$APP_NAME" "$DATA_ROOT" "${ADMIN_IP_PORT:-disabled}" "$OBSERVABILITY_MODE"
+else
+    if [ ! -f .env ]; then
+        [ -f .env.example ] || die ".env.example missing"
+        cp .env.example .env
+        chmod 0600 .env
+    fi
+    set_env_var .env URMAIL_DATA_ROOT "$DATA_ROOT"
+    set_env_var .env URMAIL_APP_NAME "$APP_NAME"
+    set_env_var .env URMAIL_MYHOSTNAME "$DOMAIN"
+    set_env_var .env URMAIL_PRIMARY_DOMAIN "$PRIMARY_DOMAIN"
+    set_env_var .env URMAIL_GRAFANA_HOSTNAME "$DOMAIN"
+    set_env_var .env URMAIL_ADMIN_IP_PORT "$ADMIN_IP_PORT"
+    [ -n "$PUBLIC_IPV4" ] && set_env_var .env URMAIL_PUBLIC_IPV4 "$PUBLIC_IPV4"
+    if [ -n "$PG_PASSWORD" ]; then
+        set_env_var .env URMAIL_PG_SUPERUSER_PASSWORD "$PG_PASSWORD"
+    else
+        ensure_env_secret .env URMAIL_PG_SUPERUSER_PASSWORD 24
+    fi
+    ensure_env_secret .env URMAIL_PG_APP_PASSWORD 24
+    ensure_env_secret .env URMAIL_PG_PLATFORM_PASSWORD 24
+    ensure_env_secret .env URMAIL_PG_MIGRATE_PASSWORD 24
+    ensure_env_secret .env URMAIL_PG_DOVECOT_PASSWORD 24
+    ensure_env_secret .env URMAIL_METRICS_TOKEN 24
+    ensure_env_secret .env URMAIL_QUOTE_HMAC_KEY 32
+    if [ "$OBSERVABILITY_MODE" = "on" ]; then
+        set_env_var .env COMPOSE_PROFILES "observability"
+        ensure_env_secret .env URMAIL_GRAFANA_ADMIN_PASSWORD 16
+    else
+        set_env_var .env COMPOSE_PROFILES ""
+    fi
+    if [ -n "$CLOUDFLARE_TOKEN" ]; then
+        set_env_var .env URMAIL_DNS_PROVIDER "cloudflare"
+        set_env_var .env URMAIL_CLOUDFLARE_TOKEN "$CLOUDFLARE_TOKEN"
+    fi
+    if [ -n "$PROXY" ]; then
+        set_env_var .env COMPOSE_BUILD_https_proxy "$PROXY"
+        set_env_var .env COMPOSE_BUILD_http_proxy "$PROXY"
+        set_env_var .env COMPOSE_BUILD_no_proxy "localhost,127.0.0.1,.local"
+    fi
+    chmod 0600 .env
+    log ".env configured (chmod 0600)"
+    python3 "$root_helper" persist "$DATA_ROOT" || die "cannot persist selected data root"
+fi
+
+# ---- 7. hardened directories, keys & bootstrap TLS -----------------------
+if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] would prepare directories, master.key, bootstrap SAN TLS cert, and seed Caddyfile under %s\n' "$DATA_ROOT"
+else
+    [ -d compose ] && chmod -R a+rX compose || true
+    install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
+    for d in db mail certs certs/panel certs/mail certs/domains \
+             config config/run config/postfix config/dovecot config/dovecot-run config/spool config/caddy \
+             backup holds maintenance archive agent-run sieve logs acme agent-state \
+             caddy-admin caddy-data caddy-config dkim dkim/keys; do
+        install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT/$d"
+    done
+    install -d -o 65534 -g 65534 -m 0750 "$DATA_ROOT/prometheus"
+    install -d -o 472 -g 472 -m 0750 "$DATA_ROOT/grafana"
+
+    if [ ! -s "$DATA_ROOT/config/master.key" ]; then
+        openssl rand -out "$DATA_ROOT/config/master.key" 32
+        chown 5000:5000 "$DATA_ROOT/config/master.key"
+        chmod 0600 "$DATA_ROOT/config/master.key"
+        log "generated 32-byte master.key"
+    fi
+
+    panel_cert="$DATA_ROOT/certs/panel/fullchain.pem"
+    panel_key="$DATA_ROOT/certs/panel/privkey.pem"
+    mail_cert="$DATA_ROOT/certs/mail/${DOMAIN}.cert"
+    mail_key="$DATA_ROOT/certs/mail/${DOMAIN}.key"
+    if [ ! -s "$panel_cert" ] || [ ! -s "$panel_key" ]; then
+        san="DNS:${DOMAIN}"
+        [ -n "$PUBLIC_IPV4" ] && san="${san},IP:${PUBLIC_IPV4}"
+        openssl req -x509 -newkey rsa:2048 -nodes -days 90 \
+            -subj "/CN=${DOMAIN}" -addext "subjectAltName=${san}" \
+            -keyout "$panel_key" -out "$panel_cert" >/dev/null 2>&1
+        chown 5000:5000 "$panel_cert" "$panel_key"
+        chmod 0644 "$panel_cert"
+        chmod 0600 "$panel_key"
+        log "generated bootstrap SAN certificate for ${DOMAIN}"
+    fi
+    if [ ! -s "$mail_cert" ] || [ ! -s "$mail_key" ]; then
+        cp "$panel_cert" "$mail_cert"
+        cp "$panel_key" "$mail_key"
+        chown 5000:5000 "$mail_cert" "$mail_key"
+        chmod 0644 "$mail_cert"
+        chmod 0600 "$mail_key"
+    fi
+
+    if [ ! -s "$DATA_ROOT/config/caddy/Caddyfile" ] && [ -f compose/caddy/Caddyfile ]; then
+        cp compose/caddy/Caddyfile "$DATA_ROOT/config/caddy/Caddyfile"
+        chown 5000:5000 "$DATA_ROOT/config/caddy/Caddyfile"
+        chmod 0644 "$DATA_ROOT/config/caddy/Caddyfile"
+    fi
+
+    [ -f scripts/writer-lease-preflight.sh ] || die "scripts/writer-lease-preflight.sh missing"
+    # shellcheck source=scripts/writer-lease-preflight.sh
+    . scripts/writer-lease-preflight.sh
+    data_root_fs_preflight "$DATA_ROOT"
+    lease_preflight "$DATA_ROOT/.urmail-writer.lease"
+fi
+
+# ---- 8. build, start & wait for health -----------------------------------
+run "build urmaild image" docker compose build urmaild
+run "start compose stack" docker compose up -d
+
+if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] would bootstrap admin (%s) and primary domain (%s)\n' "$ADMIN_EMAIL" "$PRIMARY_DOMAIN"
     exit 0
 fi
 
-# ---- 2. .env (secrets land only in the 0600 file, never in logs) ---------
-if [ -f .env ]; then
-    log ".env already exists; keeping it (edit it manually if needed)"
-else
-    [ -f .env.example ] || die ".env.example missing from this checkout"
-    cp .env.example .env
-    chmod 600 .env
-    if [ -z "$PG_PASSWORD" ] && [ -t 0 ]; then
-        printf '[install] PG password (input hidden): '
-        read -rs PG_PASSWORD
-        printf '\n'
-        PG_PW_SOURCE="tty"
-    fi
-    if [ -z "$PG_PASSWORD" ]; then
-        PG_PASSWORD=$(openssl rand -hex 24)
-        PG_PW_SOURCE="generated"
-    fi
-    case $PG_PW_SOURCE in
-        flag)  log "PG superuser password: taken from --pg-password (stored in .env only)" ;;
-        file)  log "PG superuser password: taken from --pg-password-file (stored in .env only)" ;;
-        tty)   log "PG superuser password: read interactively (stored in .env only)" ;;
-        *)     log "generated PG superuser password (stored in .env only)" ;;
-    esac
-    PG_APP_PASSWORD=$(openssl rand -hex 24)
-    PG_PLATFORM_PASSWORD=$(openssl rand -hex 24)
-    PG_MIGRATE_PASSWORD=$(openssl rand -hex 24)
-    PG_DOVECOT_PASSWORD=$(openssl rand -hex 24)
-    sed -i "s|^URMAIL_MYHOSTNAME=.*|URMAIL_MYHOSTNAME=$DOMAIN|" .env
-    sed -i "s|^URMAIL_PRIMARY_DOMAIN=.*|URMAIL_PRIMARY_DOMAIN=$PRIMARY_DOMAIN|" .env
-    sed -i "s|^URMAIL_PG_SUPERUSER_PASSWORD=.*|URMAIL_PG_SUPERUSER_PASSWORD=$PG_PASSWORD|" .env
-    sed -i "s|^URMAIL_PG_APP_PASSWORD=.*|URMAIL_PG_APP_PASSWORD=$PG_APP_PASSWORD|" .env
-    sed -i "s|^URMAIL_PG_PLATFORM_PASSWORD=.*|URMAIL_PG_PLATFORM_PASSWORD=$PG_PLATFORM_PASSWORD|" .env
-    sed -i "s|^URMAIL_PG_MIGRATE_PASSWORD=.*|URMAIL_PG_MIGRATE_PASSWORD=$PG_MIGRATE_PASSWORD|" .env
-    sed -i "s|^URMAIL_PG_DOVECOT_PASSWORD=.*|URMAIL_PG_DOVECOT_PASSWORD=$PG_DOVECOT_PASSWORD|" .env
-    if [ -n "$PROXY" ]; then
-        sed -i "s|^# COMPOSE_BUILD_https_proxy=.*|COMPOSE_BUILD_https_proxy=$PROXY|" .env
-        sed -i "s|^# COMPOSE_BUILD_http_proxy=.*|COMPOSE_BUILD_http_proxy=$PROXY|" .env
-        sed -i "s|^# COMPOSE_BUILD_no_proxy=.*|COMPOSE_BUILD_no_proxy=goproxy.cn,.cn,localhost,127.0.0.1|" .env
-    fi
-    log ".env written (chmod 600)"
-fi
-
-python3 "$root_helper" persist "$DATA_ROOT" || die "cannot persist the selected Compose data root"
-[ -n "$ADMIN_EMAIL" ] || { warn "--admin-email not given; create the first administrator later with: urmailctl setup --email <admin>"; }
-
-# Mounted service configs must be world-readable: the official Prometheus and
-# Alertmanager images run as nobody, so a checkout made with umask 077 would
-# otherwise leave config files 0600 and crash-loop both containers.
-[ -d compose ] && chmod -R a+rX compose || true
-
-# ---- 3. data dirs (uid 5000 owns everything under the root) --------------
-for d in db mail certs config backup holds maintenance archive agent-run; do
-    install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT/$d"
-done
-# Prometheus runs as nobody (65534) in the official image; its TSDB dir must be
-# writable by that uid or the server panics on the active-query log.
-install -d -o 65534 -g 65534 -m 0750 "$DATA_ROOT/prometheus"
-# db/pg is intentionally NOT pre-created: PGDATA belongs to the postgres
-# container user (uid 70 in postgres:16-alpine) and is initialised by the
-# image entrypoint (bootstrap.sql runs there on first init).
-log "data dirs ready under $DATA_ROOT (0750, 5000:5000)"
-
-# ---- 3b. single-writer lease pre-flight (P3-DW-01) -----------------------
-# The running urmaild holds an exclusive flock on <DATA_ROOT>/.urmail-writer.lease.
-# A second stack against the same data root must never start: refuse here and
-# name the holder instead of letting two writers race the DB.
-install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
-[ -f scripts/writer-lease-preflight.sh ] || die "scripts/writer-lease-preflight.sh missing from this checkout"
-# shellcheck source=scripts/writer-lease-preflight.sh
-. scripts/writer-lease-preflight.sh
-data_root_fs_preflight "$DATA_ROOT"
-lease_preflight "$DATA_ROOT/.urmail-writer.lease"
-
-# ---- 4./5. caddy render + build + up ------------------------------------
-# Phase 2 (§1.3): the real Caddyfile is rendered by the agent into the
-# config volume. Operators may wire the renderer via URMAIL_CADDY_RENDER_CMD
-# (fail-closed: a failed render aborts the install instead of starting a
-# half-configured stack). Without it the placeholder Caddyfile stays — fine
-# for smoke, NOT for production (documented in compose/README.md).
-if [ -n "${URMAIL_CADDY_RENDER_CMD:-}" ]; then
-    run "render Caddyfile (URMAIL_CADDY_RENDER_CMD, fail-closed)" \
-        bash -c "$URMAIL_CADDY_RENDER_CMD"
-fi
-run "docker compose build" docker compose build
-run "docker compose up -d" docker compose up -d
-
-# ---- 6. wait for health --------------------------------------------------
 log "waiting for urmaild health (max 10m)"
 deadline=$(( $(date +%s) + 600 ))
 svc=""
@@ -209,23 +457,91 @@ done
 case $svc in *healthy*) log "urmaild healthy" ;;
     *) die "urmaild did not become healthy in 10m; inspect: docker compose logs urmaild" ;;
 esac
-docker compose exec urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz
-echo
+docker compose exec -T urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz >/dev/null
 
-# ---- 7. admin bootstrap + DNS checklist ---------------------------------
-cat <<HINT
+# ---- 9. bootstrap admin + primary domain + initial reconcile -------------
+pw_file="$DATA_ROOT/config/.initial-admin-password"
+if [ -z "$ADMIN_PASSWORD" ]; then
+    ADMIN_PASSWORD=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 20)
+fi
 
-Bootstrap & DNS checklist (domain: $PRIMARY_DOMAIN)
-  admin bootstrap : docker compose exec urmaild urmailctl setup \
-                      --email ${ADMIN_EMAIL:-<admin@$PRIMARY_DOMAIN>} --password <at least 12 bytes> \
-                      --brand default --tenant default
-                    (or inject URMAIL_SETUP_PASSWORD into the container and omit --password)
-                    ${ADMIN_EMAIL:+admin email: $ADMIN_EMAIL}
-  MX   : $PRIMARY_DOMAIN.  IN MX 10 $DOMAIN.
-  SPF  : $PRIMARY_DOMAIN.  IN TXT "v=spf1 mx -all"
-  DKIM : selector/config rendered by the agent (Phase 2 continuation);
-         publish the key shown in the admin console after first boot
-  DMARC: _dmarc.$PRIMARY_DOMAIN.  IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@$PRIMARY_DOMAIN"
-  PTR  : public IP -> $DOMAIN (set at your ISP/VPS provider)
-HINT
-log "install complete"
+setup_status=0
+setup_out=$(docker compose exec -T -e URMAIL_SETUP_PASSWORD="$ADMIN_PASSWORD" urmaild urmailctl setup \
+    --email "$ADMIN_EMAIL" \
+    --brand default \
+    --tenant default \
+    --tenant-name "$APP_NAME" 2>&1) || setup_status=$?
+
+if [ "$setup_status" -eq 0 ]; then
+    umask 077
+    printf '%s\n' "$ADMIN_PASSWORD" > "$pw_file"
+    chown 0:0 "$pw_file"
+    chmod 0600 "$pw_file"
+    log "admin and primary domain bootstrapped"
+else
+    case "$setup_out" in
+        *"already exists"*|*"already configured"*)
+            if [ "$ADMIN_PW_SOURCE" = "flag" ] || [ ! -s "$pw_file" ]; then
+                umask 077
+                printf '%s\n' "$ADMIN_PASSWORD" > "$pw_file"
+                chown 0:0 "$pw_file"
+                chmod 0600 "$pw_file"
+            fi
+            log "initial setup already applied"
+            ;;
+        *) die "urmailctl setup failed: $setup_out" ;;
+    esac
+fi
+
+# Wait up to 60s for urmail-agent to write manifest.json (initial reconcile)
+manifest_deadline=$(( $(date +%s) + 60 ))
+while [ "$(date +%s)" -lt "$manifest_deadline" ]; do
+    if [ -s "$DATA_ROOT/agent-state/manifest.json" ]; then
+        break
+    fi
+    sleep 2
+done
+
+# ---- 10. optional ACME TLS certificate -----------------------------------
+if [ "$SKIP_ACME" != 1 ] && [ -n "$PUBLIC_IPV4" ]; then
+    resolved_ip=$(python3 -c '
+import socket, sys
+try:
+    print(socket.gethostbyname(sys.argv[1]))
+except Exception:
+    pass
+' "$DOMAIN" 2>/dev/null || true)
+    if [ "$resolved_ip" = "$PUBLIC_IPV4" ]; then
+        log "DNS $DOMAIN -> $PUBLIC_IPV4 verified; requesting ACME certificate..."
+        if docker compose exec -T urmaild urmailctl cert issue "$DOMAIN"; then
+            log "ACME certificate issued for $DOMAIN"
+        else
+            warn "ACME certificate issue failed; bootstrap self-signed cert remains active"
+        fi
+    else
+        warn "DNS $DOMAIN resolves to '${resolved_ip:-none}' (expected $PUBLIC_IPV4); skipping ACME for now"
+    fi
+fi
+
+# ---- 11. final summary ---------------------------------------------------
+cat <<SUMMARY
+
+========================================================================
+${APP_NAME} installation complete!
+========================================================================
+  Domain Web UI : https://${DOMAIN}
+$([ -n "$ADMIN_IP_PORT" ] && [ -n "$PUBLIC_IPV4" ] && printf '  Direct IP UI  : https://%s:%s\n' "$PUBLIC_IPV4" "$ADMIN_IP_PORT")
+  Admin Email   : ${ADMIN_EMAIL}
+  Admin Password: stored in ${pw_file} (chmod 0600)
+  Observability : ${OBSERVABILITY_MODE}
+  Data Root     : ${DATA_ROOT}
+
+Required DNS records for ${PRIMARY_DOMAIN}:
+  A     ${DOMAIN}.                -> ${PUBLIC_IPV4:-<server-public-ipv4>}
+  MX    ${PRIMARY_DOMAIN}.        -> 10 ${DOMAIN}.
+  SPF   ${PRIMARY_DOMAIN}.        -> "v=spf1 mx -all"
+  DMARC _dmarc.${PRIMARY_DOMAIN}. -> "v=DMARC1; p=quarantine; rua=mailto:dmarc@${PRIMARY_DOMAIN}"
+  DKIM  (copy TXT key from the Domains page in the Admin UI)
+  PTR   ${PUBLIC_IPV4:-<server-public-ipv4>} -> ${DOMAIN} (configure with your VPS provider)
+========================================================================
+SUMMARY

@@ -66,6 +66,10 @@ services:
       URMAIL_ENV_FILE: /srv/urmail/config/urmail.env
       URMAIL_MAINTENANCE_ROOT: /srv/urmail/data/maintenance
       URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_HTTP_PORT:-8080}
+      URMAIL_APP_NAME: ${URMAIL_APP_NAME:-urMail}
+      URMAIL_ADMIN_IP_PORT: ${URMAIL_ADMIN_IP_PORT:-}
+      URMAIL_DNS_PROVIDER: ${URMAIL_DNS_PROVIDER:-}
+      URMAIL_CLOUDFLARE_TOKEN: ${URMAIL_CLOUDFLARE_TOKEN:-}
       # "-" (not ":-"): an explicitly empty value must reach setup so it can
       # reject it; only an unset variable falls back to the default.
       URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
@@ -161,7 +165,7 @@ services:
     volumes:
       # DKIM keys are operator-provisioned on the host (OpenDKIM-compatible
       # layout), read-only: the signer never mutates key material.
-      - ${URMAIL_DKIM_KEY_HOST_DIR:-/etc/opendkim/keys}:/srv/urmail/dkim/keys:ro
+      - ${URMAIL_DKIM_KEY_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/dkim/keys}:/srv/urmail/dkim/keys:ro
       - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
 
   # 垃圾判定 milter（§1.1）：需要 urmail-milter spam 二进制；当前 urmaild 进程
@@ -202,6 +206,7 @@ services:
       URMAIL_MYHOSTNAME: ${URMAIL_MYHOSTNAME-urmail.local}
       URMAIL_PRIMARY_DOMAIN: ${URMAIL_PRIMARY_DOMAIN:-urmail.local}
       URMAIL_GRAFANA_HOSTNAME: ${URMAIL_GRAFANA_HOSTNAME:-${URMAIL_MYHOSTNAME:-urmail.local}}
+      URMAIL_ADMIN_IP_PORT: ${URMAIL_ADMIN_IP_PORT:-}
       URMAIL_MAIL_USER: ${URMAIL_MAIL_USER:-mail}
       URMAIL_MAIL_GROUP: ${URMAIL_MAIL_GROUP:-mail}
       URMAIL_POLICY_ENABLED: "true"
@@ -264,6 +269,7 @@ services:
       # hold 门（QA 终判③+复审 CONDITION）：只 ro 挂 holds/ 子目录，
       # 绝不把含 master.key/db 的整数据根暴露给 MTA 容器
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs:ro
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:
       test: ["CMD", "postfix", "-c", "/srv/urmail/config/postfix", "status"]
@@ -293,6 +299,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs:ro
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:
       # doveadm process status talks to the running master; Dovecot 2.3 has
@@ -337,6 +344,7 @@ services:
 
   node-exporter:
     image: prom/node-exporter:v1.8.2
+    profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
     pid: host
@@ -348,6 +356,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.53.0
+    profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
     command:
@@ -423,6 +432,7 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
+    profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
     entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
@@ -438,6 +448,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.0
+    profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
     environment:
@@ -459,7 +470,7 @@ services:
       GF_COOKIE_SECURE: "true"
       GF_COOKIE_SAMESITE: "lax"
       GF_SECURITY_ADMIN_USER: "admin"
-      GF_SECURITY_ADMIN_PASSWORD: "${URMAIL_GRAFANA_ADMIN_PASSWORD:?set URMAIL_GRAFANA_ADMIN_PASSWORD in .env}"
+      GF_SECURITY_ADMIN_PASSWORD: "${URMAIL_GRAFANA_ADMIN_PASSWORD:-}"
     volumes:
       - ./compose/grafana/provisioning:/etc/grafana/provisioning:ro
       - ${URMAIL_DATA_ROOT:-./data}/grafana:/var/lib/grafana
