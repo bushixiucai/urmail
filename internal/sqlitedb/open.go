@@ -28,9 +28,9 @@ import (
 
 const (
 	// ExpectedSchemaVersion is the current migrations_sqlite chain tip
-	// (0001_init .. 0010_mailbox_session_imap_secret).
+	// (0001_init .. 0011_contacts_calendar_enhancements).
 	// Startup verification fails closed unless PRAGMA user_version matches this exact version.
-	ExpectedSchemaVersion = 10
+	ExpectedSchemaVersion = 11
 
 	busyTimeoutMs    = 5000
 	pragmaTimeout    = 10 * time.Second

@@ -663,6 +663,7 @@ type MailboxContacts struct {
 	Birthday      string `json:"birthday"`
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
+	Department    string `json:"department"`
 }
 
 type MailboxDraftJournal struct {
@@ -885,6 +886,17 @@ type MailboxOperationTickets struct {
 	Kind        string `json:"kind"`
 }
 
+type MailboxRecentRecipients struct {
+	ID          int64  `json:"id"`
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	UseCount    int32  `json:"use_count"`
+	LastUsedAt  int64  `json:"last_used_at"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
 type MailboxScheduledSends struct {
 	ID                  int64         `json:"id"`
 	TenantID            int64         `json:"tenant_id"`
@@ -971,15 +983,15 @@ type MailboxSendReceipts struct {
 }
 
 type MailboxSessions struct {
-	TokenHash       string        `json:"token_hash"`
-	TenantID        int64         `json:"tenant_id"`
-	MailboxID       int64         `json:"mailbox_id"`
-	PasswordVersion string        `json:"password_version"`
-	ExpiresAt       int64         `json:"expires_at"`
-	RevokedAt       sql.NullInt64 `json:"revoked_at"`
-	CreatedAt       int64         `json:"created_at"`
-	OriginHost      string        `json:"origin_host"`
-	ImapSecret      string        `json:"\"imap_secret\""`
+	TokenHash       string `json:"token_hash"`
+	TenantID        int64  `json:"tenant_id"`
+	MailboxID       int64  `json:"mailbox_id"`
+	PasswordVersion string `json:"password_version"`
+	ExpiresAt       int64  `json:"expires_at"`
+	RevokedAt       int64  `json:"revoked_at"`
+	CreatedAt       int64  `json:"created_at"`
+	OriginHost      string `json:"origin_host"`
+	ImapSecret      string `json:"\"imap_secret\""`
 }
 
 type MailboxSettings struct {

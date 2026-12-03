@@ -136,6 +136,8 @@ mailbox_scheduled_sends.lease_until
 mailbox_scheduled_sends.next_attempt_at
 mailbox_scheduled_sends.sent_at
 mailbox_scheduled_sends.copy_pending_since
+mailbox_recent_recipients.created_at
+mailbox_recent_recipients.last_used_at
 mailbox_send_receipts.lease_until
 mailbox_send_receipts.next_attempt_at
 mailbox_send_receipts.copy_pending_since

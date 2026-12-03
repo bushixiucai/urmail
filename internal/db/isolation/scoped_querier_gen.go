@@ -3569,6 +3569,14 @@ func (s *ScopedQuerier) PlatformDeleteMailboxSnippet(ctx context.Context, arg st
 	return s.inner.PlatformDeleteMailboxSnippet(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformDeleteRecentRecipient(ctx context.Context, arg store.PlatformDeleteRecentRecipientParams) (int64, error) {
+	if _, err := CheckMethod(ctx, "PlatformDeleteRecentRecipient", ScopePlatform); err != nil {
+		var zero int64
+		return zero, err
+	}
+	return s.inner.PlatformDeleteRecentRecipient(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformDeleteSetting(ctx context.Context, key string) error {
 	if _, err := CheckMethod(ctx, "PlatformDeleteSetting", ScopePlatform); err != nil {
 		return err
@@ -3940,6 +3948,14 @@ func (s *ScopedQuerier) PlatformGetBrandThemeByTenant(ctx context.Context, id in
 		return zero, err
 	}
 	return s.inner.PlatformGetBrandThemeByTenant(ctx, id)
+}
+
+func (s *ScopedQuerier) PlatformGetCalendarByID(ctx context.Context, arg store.PlatformGetCalendarByIDParams) (store.MailboxCalendars, error) {
+	if _, err := CheckMethod(ctx, "PlatformGetCalendarByID", ScopePlatform); err != nil {
+		var zero store.MailboxCalendars
+		return zero, err
+	}
+	return s.inner.PlatformGetCalendarByID(ctx, arg)
 }
 
 func (s *ScopedQuerier) PlatformGetCalendarByName(ctx context.Context, arg store.PlatformGetCalendarByNameParams) (store.MailboxCalendars, error) {
@@ -4353,6 +4369,14 @@ func (s *ScopedQuerier) PlatformInsertBrandHostChallenge(ctx context.Context, ar
 	return s.inner.PlatformInsertBrandHostChallenge(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformInsertCalendar(ctx context.Context, arg store.PlatformInsertCalendarParams) (store.MailboxCalendars, error) {
+	if _, err := CheckMethod(ctx, "PlatformInsertCalendar", ScopePlatform); err != nil {
+		var zero store.MailboxCalendars
+		return zero, err
+	}
+	return s.inner.PlatformInsertCalendar(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformInsertContact(ctx context.Context, arg store.PlatformInsertContactParams) (store.PlatformInsertContactRow, error) {
 	if _, err := CheckMethod(ctx, "PlatformInsertContact", ScopePlatform); err != nil {
 		var zero store.PlatformInsertContactRow
@@ -4543,6 +4567,14 @@ func (s *ScopedQuerier) PlatformListCalendarSyncEvents(ctx context.Context, arg 
 	return s.inner.PlatformListCalendarSyncEvents(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformListCalendars(ctx context.Context, arg store.PlatformListCalendarsParams) ([]store.MailboxCalendars, error) {
+	if _, err := CheckMethod(ctx, "PlatformListCalendars", ScopePlatform); err != nil {
+		var zero []store.MailboxCalendars
+		return zero, err
+	}
+	return s.inner.PlatformListCalendars(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformListChanges(ctx context.Context, arg store.PlatformListChangesParams) ([]store.MailboxChanges, error) {
 	if _, err := CheckMethod(ctx, "PlatformListChanges", ScopePlatform); err != nil {
 		var zero []store.MailboxChanges
@@ -4575,12 +4607,28 @@ func (s *ScopedQuerier) PlatformListContactGroups(ctx context.Context, arg store
 	return s.inner.PlatformListContactGroups(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformListContactMemberships(ctx context.Context, arg store.PlatformListContactMembershipsParams) ([]store.PlatformListContactMembershipsRow, error) {
+	if _, err := CheckMethod(ctx, "PlatformListContactMemberships", ScopePlatform); err != nil {
+		var zero []store.PlatformListContactMembershipsRow
+		return zero, err
+	}
+	return s.inner.PlatformListContactMemberships(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformListContacts(ctx context.Context, arg store.PlatformListContactsParams) ([]store.MailboxContacts, error) {
 	if _, err := CheckMethod(ctx, "PlatformListContacts", ScopePlatform); err != nil {
 		var zero []store.MailboxContacts
 		return zero, err
 	}
 	return s.inner.PlatformListContacts(ctx, arg)
+}
+
+func (s *ScopedQuerier) PlatformListContactsOrdered(ctx context.Context, arg store.PlatformListContactsOrderedParams) ([]store.MailboxContacts, error) {
+	if _, err := CheckMethod(ctx, "PlatformListContactsOrdered", ScopePlatform); err != nil {
+		var zero []store.MailboxContacts
+		return zero, err
+	}
+	return s.inner.PlatformListContactsOrdered(ctx, arg)
 }
 
 func (s *ScopedQuerier) PlatformListContactsPage(ctx context.Context, arg store.PlatformListContactsPageParams) ([]store.MailboxContacts, error) {
@@ -4709,6 +4757,14 @@ func (s *ScopedQuerier) PlatformListPublishedCorporateContacts(ctx context.Conte
 		return zero, err
 	}
 	return s.inner.PlatformListPublishedCorporateContacts(ctx, tenantID)
+}
+
+func (s *ScopedQuerier) PlatformListRecentRecipients(ctx context.Context, arg store.PlatformListRecentRecipientsParams) ([]store.MailboxRecentRecipients, error) {
+	if _, err := CheckMethod(ctx, "PlatformListRecentRecipients", ScopePlatform); err != nil {
+		var zero []store.MailboxRecentRecipients
+		return zero, err
+	}
+	return s.inner.PlatformListRecentRecipients(ctx, arg)
 }
 
 func (s *ScopedQuerier) PlatformListSendReceipts(ctx context.Context, arg store.PlatformListSendReceiptsParams) ([]store.MailboxSendReceipts, error) {
@@ -5425,6 +5481,14 @@ func (s *ScopedQuerier) PlatformRemoveContactGroupMember(ctx context.Context, ar
 	return s.inner.PlatformRemoveContactGroupMember(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformRenameContactGroup(ctx context.Context, arg store.PlatformRenameContactGroupParams) (store.MailboxContactGroups, error) {
+	if _, err := CheckMethod(ctx, "PlatformRenameContactGroup", ScopePlatform); err != nil {
+		var zero store.MailboxContactGroups
+		return zero, err
+	}
+	return s.inner.PlatformRenameContactGroup(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformRenameTenant(ctx context.Context, arg store.PlatformRenameTenantParams) (int64, error) {
 	if _, err := CheckMethod(ctx, "PlatformRenameTenant", ScopePlatform); err != nil {
 		var zero int64
@@ -5641,6 +5705,14 @@ func (s *ScopedQuerier) PlatformSearchContacts(ctx context.Context, arg store.Pl
 	return s.inner.PlatformSearchContacts(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformSearchContactsRich(ctx context.Context, arg store.PlatformSearchContactsRichParams) ([]store.MailboxContacts, error) {
+	if _, err := CheckMethod(ctx, "PlatformSearchContactsRich", ScopePlatform); err != nil {
+		var zero []store.MailboxContacts
+		return zero, err
+	}
+	return s.inner.PlatformSearchContactsRich(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformSearchPublishedCorporateContacts(ctx context.Context, arg store.PlatformSearchPublishedCorporateContactsParams) ([]store.TenantDirectoryContacts, error) {
 	if _, err := CheckMethod(ctx, "PlatformSearchPublishedCorporateContacts", ScopePlatform); err != nil {
 		var zero []store.TenantDirectoryContacts
@@ -5794,6 +5866,21 @@ func (s *ScopedQuerier) PlatformSkipMarketingRecipient(ctx context.Context, arg 
 	return s.inner.PlatformSkipMarketingRecipient(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformSoftDeleteCalendar(ctx context.Context, arg store.PlatformSoftDeleteCalendarParams) (store.MailboxCalendars, error) {
+	if _, err := CheckMethod(ctx, "PlatformSoftDeleteCalendar", ScopePlatform); err != nil {
+		var zero store.MailboxCalendars
+		return zero, err
+	}
+	return s.inner.PlatformSoftDeleteCalendar(ctx, arg)
+}
+
+func (s *ScopedQuerier) PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg store.PlatformSoftDeleteEventsByCalendarParams) error {
+	if _, err := CheckMethod(ctx, "PlatformSoftDeleteEventsByCalendar", ScopePlatform); err != nil {
+		return err
+	}
+	return s.inner.PlatformSoftDeleteEventsByCalendar(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformSubmitDNSAction(ctx context.Context, arg store.PlatformSubmitDNSActionParams) (int64, error) {
 	if _, err := CheckMethod(ctx, "PlatformSubmitDNSAction", ScopePlatform); err != nil {
 		var zero int64
@@ -5882,6 +5969,14 @@ func (s *ScopedQuerier) PlatformUpdateAnnouncement(ctx context.Context, arg stor
 	return s.inner.PlatformUpdateAnnouncement(ctx, arg)
 }
 
+func (s *ScopedQuerier) PlatformUpdateCalendar(ctx context.Context, arg store.PlatformUpdateCalendarParams) (store.MailboxCalendars, error) {
+	if _, err := CheckMethod(ctx, "PlatformUpdateCalendar", ScopePlatform); err != nil {
+		var zero store.MailboxCalendars
+		return zero, err
+	}
+	return s.inner.PlatformUpdateCalendar(ctx, arg)
+}
+
 func (s *ScopedQuerier) PlatformUpdateContact(ctx context.Context, arg store.PlatformUpdateContactParams) (store.PlatformUpdateContactRow, error) {
 	if _, err := CheckMethod(ctx, "PlatformUpdateContact", ScopePlatform); err != nil {
 		var zero store.PlatformUpdateContactRow
@@ -5904,6 +5999,14 @@ func (s *ScopedQuerier) PlatformUpdateEvent(ctx context.Context, arg store.Platf
 		return zero, err
 	}
 	return s.inner.PlatformUpdateEvent(ctx, arg)
+}
+
+func (s *ScopedQuerier) PlatformUpdateEventCalendar(ctx context.Context, arg store.PlatformUpdateEventCalendarParams) (store.PlatformUpdateEventCalendarRow, error) {
+	if _, err := CheckMethod(ctx, "PlatformUpdateEventCalendar", ScopePlatform); err != nil {
+		var zero store.PlatformUpdateEventCalendarRow
+		return zero, err
+	}
+	return s.inner.PlatformUpdateEventCalendar(ctx, arg)
 }
 
 func (s *ScopedQuerier) PlatformUpdateMailboxSettings(ctx context.Context, arg store.PlatformUpdateMailboxSettingsParams) (int64, error) {
@@ -5974,6 +6077,13 @@ func (s *ScopedQuerier) PlatformUpsertMailboxPhishingFinding(ctx context.Context
 		return err
 	}
 	return s.inner.PlatformUpsertMailboxPhishingFinding(ctx, arg)
+}
+
+func (s *ScopedQuerier) PlatformUpsertRecentRecipient(ctx context.Context, arg store.PlatformUpsertRecentRecipientParams) error {
+	if _, err := CheckMethod(ctx, "PlatformUpsertRecentRecipient", ScopePlatform); err != nil {
+		return err
+	}
+	return s.inner.PlatformUpsertRecentRecipient(ctx, arg)
 }
 
 func (s *ScopedQuerier) PlatformUpsertSetting(ctx context.Context, arg store.PlatformUpsertSettingParams) error {

@@ -30,6 +30,25 @@ func (q *Queries) PlatformDeleteMailboxSnippet(ctx context.Context, arg Platform
 	return result.RowsAffected(), nil
 }
 
+const platformDeleteRecentRecipient = `-- name: PlatformDeleteRecentRecipient :execrows
+DELETE FROM mailbox_recent_recipients
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+`
+
+type PlatformDeleteRecentRecipientParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformDeleteRecentRecipient(ctx context.Context, arg PlatformDeleteRecentRecipientParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformDeleteRecentRecipient, arg.TenantID, arg.MailboxID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const platformDeleteTenantDirectoryContact = `-- name: PlatformDeleteTenantDirectoryContact :execrows
 DELETE FROM tenant_directory_contacts
 WHERE tenant_id = $1 AND id = $2
@@ -46,6 +65,35 @@ func (q *Queries) PlatformDeleteTenantDirectoryContact(ctx context.Context, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const platformGetCalendarByID = `-- name: PlatformGetCalendarByID :one
+SELECT id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL
+`
+
+type PlatformGetCalendarByIDParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) PlatformGetCalendarByID(ctx context.Context, arg PlatformGetCalendarByIDParams) (MailboxCalendars, error) {
+	row := q.db.QueryRow(ctx, platformGetCalendarByID, arg.TenantID, arg.MailboxID, arg.ID)
+	var i MailboxCalendars
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.Timezone,
+		&i.Color,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const platformGetMailboxSnippet = `-- name: PlatformGetMailboxSnippet :one
@@ -87,21 +135,59 @@ func (q *Queries) PlatformGetTenantDirectorySettings(ctx context.Context, tenant
 	return i, err
 }
 
+const platformInsertCalendar = `-- name: PlatformInsertCalendar :one
+INSERT INTO mailbox_calendars(tenant_id, mailbox_id, name, timezone, color)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`
+
+type PlatformInsertCalendarParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Name      string `json:"name"`
+	Timezone  string `json:"timezone"`
+	Color     string `json:"color"`
+}
+
+func (q *Queries) PlatformInsertCalendar(ctx context.Context, arg PlatformInsertCalendarParams) (MailboxCalendars, error) {
+	row := q.db.QueryRow(ctx, platformInsertCalendar,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Name,
+		arg.Timezone,
+		arg.Color,
+	)
+	var i MailboxCalendars
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.Timezone,
+		&i.Color,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const platformInsertContactEnhanced = `-- name: PlatformInsertContactEnhanced :one
 WITH next AS (
   INSERT INTO mailbox_contacts(
     tenant_id, mailbox_id, addressbook_id, display_name, given_name, family_name,
-    emails, phones, note, organization, job_title, addresses, birthday, photo, vcard_extra
+    emails, phones, note, organization, department, job_title, addresses, birthday, photo, vcard_extra
   ) VALUES(
     $1, $2, $3, $4,
     $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15
-  ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+    $10, $11, $12, $13, $14, $15, $16
+  ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
   SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `
 
 type PlatformInsertContactEnhancedParams struct {
@@ -115,6 +201,7 @@ type PlatformInsertContactEnhancedParams struct {
 	Phones        []byte `json:"phones"`
 	Note          string `json:"note"`
 	Organization  string `json:"organization"`
+	Department    string `json:"department"`
 	JobTitle      string `json:"job_title"`
 	Addresses     []byte `json:"addresses"`
 	Birthday      string `json:"birthday"`
@@ -143,6 +230,7 @@ type PlatformInsertContactEnhancedRow struct {
 	Birthday      string             `json:"birthday"`
 	Photo         string             `json:"photo"`
 	VcardExtra    []byte             `json:"vcard_extra"`
+	Department    string             `json:"department"`
 }
 
 func (q *Queries) PlatformInsertContactEnhanced(ctx context.Context, arg PlatformInsertContactEnhancedParams) (PlatformInsertContactEnhancedRow, error) {
@@ -157,6 +245,7 @@ func (q *Queries) PlatformInsertContactEnhanced(ctx context.Context, arg Platfor
 		arg.Phones,
 		arg.Note,
 		arg.Organization,
+		arg.Department,
 		arg.JobTitle,
 		arg.Addresses,
 		arg.Birthday,
@@ -185,6 +274,7 @@ func (q *Queries) PlatformInsertContactEnhanced(ctx context.Context, arg Platfor
 		&i.Birthday,
 		&i.Photo,
 		&i.VcardExtra,
+		&i.Department,
 	)
 	return i, err
 }
@@ -282,6 +372,141 @@ func (q *Queries) PlatformInsertTenantDirectoryContact(ctx context.Context, arg 
 	return i, err
 }
 
+const platformListCalendars = `-- name: PlatformListCalendars :many
+SELECT id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at FROM mailbox_calendars
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY id
+`
+
+type PlatformListCalendarsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformListCalendars(ctx context.Context, arg PlatformListCalendarsParams) ([]MailboxCalendars, error) {
+	rows, err := q.db.Query(ctx, platformListCalendars, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MailboxCalendars{}
+	for rows.Next() {
+		var i MailboxCalendars
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.Name,
+			&i.Timezone,
+			&i.Color,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformListContactMemberships = `-- name: PlatformListContactMemberships :many
+SELECT m.group_id, m.contact_id
+FROM mailbox_contact_group_members m
+JOIN mailbox_contact_groups g ON g.tenant_id = m.tenant_id AND g.mailbox_id = m.mailbox_id AND g.id = m.group_id
+WHERE m.tenant_id = $1 AND m.mailbox_id = $2 AND g.deleted_at IS NULL
+ORDER BY m.group_id, m.contact_id
+`
+
+type PlatformListContactMembershipsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+type PlatformListContactMembershipsRow struct {
+	GroupID   int64 `json:"group_id"`
+	ContactID int64 `json:"contact_id"`
+}
+
+func (q *Queries) PlatformListContactMemberships(ctx context.Context, arg PlatformListContactMembershipsParams) ([]PlatformListContactMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, platformListContactMemberships, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformListContactMembershipsRow{}
+	for rows.Next() {
+		var i PlatformListContactMembershipsRow
+		if err := rows.Scan(&i.GroupID, &i.ContactID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const platformListContactsOrdered = `-- name: PlatformListContactsOrdered :many
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+ORDER BY lower(display_name), id
+LIMIT $3
+`
+
+type PlatformListContactsOrderedParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	PageLimit int32 `json:"page_limit"`
+}
+
+func (q *Queries) PlatformListContactsOrdered(ctx context.Context, arg PlatformListContactsOrderedParams) ([]MailboxContacts, error) {
+	rows, err := q.db.Query(ctx, platformListContactsOrdered, arg.TenantID, arg.MailboxID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MailboxContacts{}
+	for rows.Next() {
+		var i MailboxContacts
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.AddressbookID,
+			&i.Version,
+			&i.DisplayName,
+			&i.GivenName,
+			&i.FamilyName,
+			&i.Emails,
+			&i.Phones,
+			&i.Note,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Organization,
+			&i.JobTitle,
+			&i.Addresses,
+			&i.Birthday,
+			&i.Photo,
+			&i.VcardExtra,
+			&i.Department,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformListMailboxSnippets = `-- name: PlatformListMailboxSnippets :many
 
 SELECT id, tenant_id, mailbox_id, title, content, shortcut, created_at, updated_at FROM mailbox_snippets
@@ -366,6 +591,48 @@ func (q *Queries) PlatformListPublishedCorporateContacts(ctx context.Context, te
 	return items, nil
 }
 
+const platformListRecentRecipients = `-- name: PlatformListRecentRecipients :many
+SELECT id, tenant_id, mailbox_id, email, display_name, use_count, last_used_at, created_at FROM mailbox_recent_recipients
+WHERE tenant_id = $1 AND mailbox_id = $2
+ORDER BY last_used_at DESC, use_count DESC, id DESC
+LIMIT $3
+`
+
+type PlatformListRecentRecipientsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+	PageLimit int32 `json:"page_limit"`
+}
+
+func (q *Queries) PlatformListRecentRecipients(ctx context.Context, arg PlatformListRecentRecipientsParams) ([]MailboxRecentRecipients, error) {
+	rows, err := q.db.Query(ctx, platformListRecentRecipients, arg.TenantID, arg.MailboxID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MailboxRecentRecipients{}
+	for rows.Next() {
+		var i MailboxRecentRecipients
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.Email,
+			&i.DisplayName,
+			&i.UseCount,
+			&i.LastUsedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformListTenantDirectoryContacts = `-- name: PlatformListTenantDirectoryContacts :many
 SELECT id, tenant_id, display_name, given_name, family_name, organization, department, job_title, emails, phones, addresses, note, created_at, updated_at FROM tenant_directory_contacts
 WHERE tenant_id = $1
@@ -407,15 +674,121 @@ func (q *Queries) PlatformListTenantDirectoryContacts(ctx context.Context, tenan
 	return items, nil
 }
 
+const platformRenameContactGroup = `-- name: PlatformRenameContactGroup :one
+UPDATE mailbox_contact_groups
+SET name = $4
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3 AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, addressbook_id, name, created_at, deleted_at
+`
+
+type PlatformRenameContactGroupParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+}
+
+func (q *Queries) PlatformRenameContactGroup(ctx context.Context, arg PlatformRenameContactGroupParams) (MailboxContactGroups, error) {
+	row := q.db.QueryRow(ctx, platformRenameContactGroup,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.Name,
+	)
+	var i MailboxContactGroups
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.AddressbookID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const platformSearchContactsRich = `-- name: PlatformSearchContactsRich :many
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
+  AND length($3::text) BETWEEN 1 AND 100
+  AND (
+    display_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR given_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR family_name ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR emails::text ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR phones::text ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR organization ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR department ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR job_title ILIKE '%' || replace(replace(replace($3::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+  )
+ORDER BY lower(display_name), id
+LIMIT $4
+`
+
+type PlatformSearchContactsRichParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Query     string `json:"query"`
+	PageLimit int32  `json:"page_limit"`
+}
+
+func (q *Queries) PlatformSearchContactsRich(ctx context.Context, arg PlatformSearchContactsRichParams) ([]MailboxContacts, error) {
+	rows, err := q.db.Query(ctx, platformSearchContactsRich,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Query,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MailboxContacts{}
+	for rows.Next() {
+		var i MailboxContacts
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.AddressbookID,
+			&i.Version,
+			&i.DisplayName,
+			&i.GivenName,
+			&i.FamilyName,
+			&i.Emails,
+			&i.Phones,
+			&i.Note,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Organization,
+			&i.JobTitle,
+			&i.Addresses,
+			&i.Birthday,
+			&i.Photo,
+			&i.VcardExtra,
+			&i.Department,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformSearchPublishedCorporateContacts = `-- name: PlatformSearchPublishedCorporateContacts :many
 SELECT c.id, c.tenant_id, c.display_name, c.given_name, c.family_name, c.organization, c.department, c.job_title, c.emails, c.phones, c.addresses, c.note, c.created_at, c.updated_at FROM tenant_directory_contacts c
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
   AND (
-    c.display_name ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.emails::text ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.department ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
-    OR c.job_title ILIKE '%' || replace(replace(replace($2::text, '', '\'), '%', '%'), '_', '_') || '%' ESCAPE ''
+    c.display_name ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.emails::text ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.department ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
+    OR c.job_title ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
   )
 ORDER BY c.display_name ASC
 LIMIT 20
@@ -480,22 +853,128 @@ func (q *Queries) PlatformSetTenantDirectorySettings(ctx context.Context, arg Pl
 	return i, err
 }
 
+const platformSoftDeleteCalendar = `-- name: PlatformSoftDeleteCalendar :one
+UPDATE mailbox_calendars
+SET deleted_at = now(), version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND ($4::bigint <= 0 OR version = $4::bigint)
+  AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`
+
+type PlatformSoftDeleteCalendarParams struct {
+	TenantID        int64 `json:"tenant_id"`
+	MailboxID       int64 `json:"mailbox_id"`
+	ID              int64 `json:"id"`
+	ExpectedVersion int64 `json:"expected_version"`
+}
+
+func (q *Queries) PlatformSoftDeleteCalendar(ctx context.Context, arg PlatformSoftDeleteCalendarParams) (MailboxCalendars, error) {
+	row := q.db.QueryRow(ctx, platformSoftDeleteCalendar,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.ExpectedVersion,
+	)
+	var i MailboxCalendars
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.Timezone,
+		&i.Color,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const platformSoftDeleteEventsByCalendar = `-- name: PlatformSoftDeleteEventsByCalendar :exec
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET deleted_at = now(), status = 'cancelled', version = e.version + 1, sequence = e.sequence + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.calendar_id = $3 AND e.deleted_at IS NULL
+  RETURNING e.tenant_id, e.mailbox_id, e.id, e.version
+)
+INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, true FROM next
+`
+
+type PlatformSoftDeleteEventsByCalendarParams struct {
+	TenantID   int64 `json:"tenant_id"`
+	MailboxID  int64 `json:"mailbox_id"`
+	CalendarID int64 `json:"calendar_id"`
+}
+
+func (q *Queries) PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg PlatformSoftDeleteEventsByCalendarParams) error {
+	_, err := q.db.Exec(ctx, platformSoftDeleteEventsByCalendar, arg.TenantID, arg.MailboxID, arg.CalendarID)
+	return err
+}
+
+const platformUpdateCalendar = `-- name: PlatformUpdateCalendar :one
+UPDATE mailbox_calendars
+SET name = $4, timezone = $5, color = $6, version = version + 1, updated_at = now()
+WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
+  AND ($7::bigint <= 0 OR version = $7::bigint)
+  AND deleted_at IS NULL
+RETURNING id, tenant_id, mailbox_id, name, timezone, color, version, created_at, updated_at, deleted_at
+`
+
+type PlatformUpdateCalendarParams struct {
+	TenantID        int64  `json:"tenant_id"`
+	MailboxID       int64  `json:"mailbox_id"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Timezone        string `json:"timezone"`
+	Color           string `json:"color"`
+	ExpectedVersion int64  `json:"expected_version"`
+}
+
+func (q *Queries) PlatformUpdateCalendar(ctx context.Context, arg PlatformUpdateCalendarParams) (MailboxCalendars, error) {
+	row := q.db.QueryRow(ctx, platformUpdateCalendar,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.Name,
+		arg.Timezone,
+		arg.Color,
+		arg.ExpectedVersion,
+	)
+	var i MailboxCalendars
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.Name,
+		&i.Timezone,
+		&i.Color,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const platformUpdateContactEnhanced = `-- name: PlatformUpdateContactEnhanced :one
 WITH next AS (
   UPDATE mailbox_contacts AS c
   SET display_name=$1, given_name=$2, family_name=$3,
       emails=$4, phones=$5, note=$6,
-      organization=$7, job_title=$8, addresses=$9,
-      birthday=$10, photo=$11, vcard_extra=$12,
+      organization=$7, department=$8, job_title=$9, addresses=$10,
+      birthday=$11, photo=$12, vcard_extra=$13,
       version=c.version+1, updated_at=now()
-  WHERE c.tenant_id=$13 AND c.mailbox_id=$14 AND c.id=$15
-    AND c.version=$16 AND c.deleted_at IS NULL
-  RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra
+  WHERE c.tenant_id=$14 AND c.mailbox_id=$15 AND c.id=$16
+    AND c.version=$17 AND c.deleted_at IS NULL
+  RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
 ), logged AS (
   INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
   SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
 `
 
 type PlatformUpdateContactEnhancedParams struct {
@@ -506,6 +985,7 @@ type PlatformUpdateContactEnhancedParams struct {
 	Phones          []byte `json:"phones"`
 	Note            string `json:"note"`
 	Organization    string `json:"organization"`
+	Department      string `json:"department"`
 	JobTitle        string `json:"job_title"`
 	Addresses       []byte `json:"addresses"`
 	Birthday        string `json:"birthday"`
@@ -538,6 +1018,7 @@ type PlatformUpdateContactEnhancedRow struct {
 	Birthday      string             `json:"birthday"`
 	Photo         string             `json:"photo"`
 	VcardExtra    []byte             `json:"vcard_extra"`
+	Department    string             `json:"department"`
 }
 
 func (q *Queries) PlatformUpdateContactEnhanced(ctx context.Context, arg PlatformUpdateContactEnhancedParams) (PlatformUpdateContactEnhancedRow, error) {
@@ -549,6 +1030,7 @@ func (q *Queries) PlatformUpdateContactEnhanced(ctx context.Context, arg Platfor
 		arg.Phones,
 		arg.Note,
 		arg.Organization,
+		arg.Department,
 		arg.JobTitle,
 		arg.Addresses,
 		arg.Birthday,
@@ -581,6 +1063,102 @@ func (q *Queries) PlatformUpdateContactEnhanced(ctx context.Context, arg Platfor
 		&i.Birthday,
 		&i.Photo,
 		&i.VcardExtra,
+		&i.Department,
+	)
+	return i, err
+}
+
+const platformUpdateEventCalendar = `-- name: PlatformUpdateEventCalendar :one
+WITH next AS (
+  UPDATE mailbox_events AS e
+  SET calendar_id = $4, version = e.version + 1, updated_at = now()
+  WHERE e.tenant_id = $1 AND e.mailbox_id = $2 AND e.id = $3 AND e.version = $5 AND e.deleted_at IS NULL
+    AND EXISTS (SELECT 1 FROM mailbox_calendars c WHERE c.tenant_id = $1 AND c.mailbox_id = $2 AND c.id = $4 AND c.deleted_at IS NULL)
+  RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+), logged AS (
+  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
+  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
+)
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+`
+
+type PlatformUpdateEventCalendarParams struct {
+	TenantID   int64 `json:"tenant_id"`
+	MailboxID  int64 `json:"mailbox_id"`
+	ID         int64 `json:"id"`
+	CalendarID int64 `json:"calendar_id"`
+	Version    int64 `json:"version"`
+}
+
+type PlatformUpdateEventCalendarRow struct {
+	ID                  int64              `json:"id"`
+	TenantID            int64              `json:"tenant_id"`
+	MailboxID           int64              `json:"mailbox_id"`
+	CalendarID          int64              `json:"calendar_id"`
+	Uid                 string             `json:"uid"`
+	Version             int64              `json:"version"`
+	Sequence            int32              `json:"sequence"`
+	Summary             string             `json:"summary"`
+	Description         string             `json:"description"`
+	Location            string             `json:"location"`
+	StartsAt            pgtype.Timestamptz `json:"starts_at"`
+	EndsAt              pgtype.Timestamptz `json:"ends_at"`
+	AllDay              bool               `json:"all_day"`
+	Timezone            string             `json:"timezone"`
+	Rrule               string             `json:"rrule"`
+	Status              string             `json:"status"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	DeletedAt           pgtype.Timestamptz `json:"deleted_at"`
+	Attendees           []byte             `json:"attendees"`
+	RecurrenceOverrides []byte             `json:"recurrence_overrides"`
+	Organizer           string             `json:"organizer"`
+	InvitationSequence  int32              `json:"invitation_sequence"`
+	InvitationStamp     pgtype.Timestamptz `json:"invitation_stamp"`
+	InvitationDigest    string             `json:"invitation_digest"`
+	InvitationResponse  string             `json:"invitation_response"`
+	Reminders           []byte             `json:"reminders"`
+	ReminderScannedAt   pgtype.Timestamptz `json:"reminder_scanned_at"`
+}
+
+func (q *Queries) PlatformUpdateEventCalendar(ctx context.Context, arg PlatformUpdateEventCalendarParams) (PlatformUpdateEventCalendarRow, error) {
+	row := q.db.QueryRow(ctx, platformUpdateEventCalendar,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.CalendarID,
+		arg.Version,
+	)
+	var i PlatformUpdateEventCalendarRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.CalendarID,
+		&i.Uid,
+		&i.Version,
+		&i.Sequence,
+		&i.Summary,
+		&i.Description,
+		&i.Location,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.AllDay,
+		&i.Timezone,
+		&i.Rrule,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Attendees,
+		&i.RecurrenceOverrides,
+		&i.Organizer,
+		&i.InvitationSequence,
+		&i.InvitationStamp,
+		&i.InvitationDigest,
+		&i.InvitationResponse,
+		&i.Reminders,
+		&i.ReminderScannedAt,
 	)
 	return i, err
 }
@@ -681,4 +1259,31 @@ func (q *Queries) PlatformUpdateTenantDirectoryContact(ctx context.Context, arg 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const platformUpsertRecentRecipient = `-- name: PlatformUpsertRecentRecipient :exec
+INSERT INTO mailbox_recent_recipients(tenant_id, mailbox_id, email, display_name, use_count, last_used_at)
+VALUES ($1, $2, lower(btrim($3::text)), $4, 1, now())
+ON CONFLICT (tenant_id, mailbox_id, lower(email))
+DO UPDATE SET
+  display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE mailbox_recent_recipients.display_name END,
+  use_count = mailbox_recent_recipients.use_count + 1,
+  last_used_at = now()
+`
+
+type PlatformUpsertRecentRecipientParams struct {
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
+func (q *Queries) PlatformUpsertRecentRecipient(ctx context.Context, arg PlatformUpsertRecentRecipientParams) error {
+	_, err := q.db.Exec(ctx, platformUpsertRecentRecipient,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Email,
+		arg.DisplayName,
+	)
+	return err
 }
