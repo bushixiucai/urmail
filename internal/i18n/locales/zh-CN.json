@@ -2687,6 +2687,7 @@
   "webmail_next.list_more_rows": "加载更多",
   "webmail_next.list_reset": "列表已更新，已重新定位。",
   "webmail_next.list_catchup_failed": "会话列表仍在同步，请稍后重试。",
+  "webmail_next.folder_unavailable": "此文件夹已无法访问，请选择其他文件夹或重试。",
   "webmail_next.list_next_failed": "下一页加载失败。",
   "webmail_next.thread_partial": "此处仅显示可核验的会话邮件，部分文件夹的邮件暂未计入。",
   "webmail_next.bulk_no_matches": "没有符合此操作条件的邮件。",

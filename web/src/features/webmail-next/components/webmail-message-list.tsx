@@ -160,6 +160,7 @@ interface WebmailMessageListProps {
   hasMore?: boolean;
   nextPageFailed?: boolean;
   catchupFailed?: boolean;
+  folderUnavailable?: boolean;
   cursorReset?: boolean;
   isLoadingMore?: boolean;
   isInitialLoading?: boolean;
@@ -226,6 +227,7 @@ export function WebmailMessageList({
   hasMore,
   nextPageFailed,
   catchupFailed,
+  folderUnavailable,
   cursorReset,
   partialSearch = false,
   isLoadingMore = false,
@@ -1283,9 +1285,11 @@ export function WebmailMessageList({
               <p>
                 <span>
                   {t(
-                    catchupFailed
-                      ? "webmail_next.list_catchup_failed"
-                      : "webmail_next.list_load_failed",
+                    folderUnavailable
+                      ? "webmail_next.folder_unavailable"
+                      : catchupFailed
+                        ? "webmail_next.list_catchup_failed"
+                        : "webmail_next.list_load_failed",
                   )}
                 </span>
               </p>
