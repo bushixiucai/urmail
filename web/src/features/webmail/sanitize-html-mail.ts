@@ -10,6 +10,8 @@
 
 const STRIP_TAGS = new Set([
   "script",
+  "noscript",
+  "template",
   "iframe",
   "object",
   "embed",

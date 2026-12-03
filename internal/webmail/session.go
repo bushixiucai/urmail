@@ -130,6 +130,7 @@ type MemoryVault struct {
 	now                    func() time.Time
 	maxEntries             int
 	maxMailbox             int
+	maxPerTenant           int
 	nextGen                uint64
 	itemTimeout            time.Duration
 	sweepInterval          time.Duration
@@ -144,8 +145,9 @@ func NewMemoryVault() *MemoryVault {
 		byID:                   make(map[string]vaultEntry),
 		bySchedID:              make(map[int64]scheduleEntry),
 		now:                    time.Now,
-		maxEntries:             1000,
+		maxEntries:             2000,
 		maxMailbox:             5,
+		maxPerTenant:           50,
 		itemTimeout:            2 * time.Second,
 		sweepInterval:          time.Minute,
 		minBackoff:             50 * time.Millisecond,
@@ -188,12 +190,16 @@ func (v *MemoryVault) PutSession(session Session, password string) error {
 		return errors.New("expired credential vault entry")
 	}
 	count := 0
+	tenantCount := 0
 	for key, e := range v.byID {
-		if key != session.TokenHash && e.session.TenantID == session.TenantID && e.session.MailboxID == session.MailboxID {
-			count++
+		if key != session.TokenHash && e.session.TenantID == session.TenantID {
+			tenantCount++
+			if e.session.MailboxID == session.MailboxID {
+				count++
+			}
 		}
 	}
-	if _, exists := v.byID[session.TokenHash]; !exists && (len(v.byID) >= v.maxEntries || count >= v.maxMailbox) {
+	if _, exists := v.byID[session.TokenHash]; !exists && (len(v.byID) >= v.maxEntries || count >= v.maxMailbox || (v.maxPerTenant > 0 && session.TenantID > 0 && tenantCount >= v.maxPerTenant)) {
 		vaultCapacityRejections.Inc()
 		return errors.New("credential vault capacity exhausted")
 	}
