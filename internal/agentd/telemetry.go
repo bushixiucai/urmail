@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -18,9 +19,14 @@ import (
 
 // Typed read-only telemetry operations accept no caller-controlled paths.
 const (
-	OpMailLogRead     = "mail.log.read"
-	OpPostfixQueue    = "postfix.queue.read"
-	maxTelemetryBytes = 256 << 10
+	OpMailLogRead             = "mail.log.read"
+	OpPostfixQueue            = "postfix.queue.read"
+	maxTelemetryBytes         = 256 << 10
+	composeMailLogPath        = "/var/log/urmail/mail.log"
+	composeMailLogRotatedPath = "/var/log/urmail/mail.log.1"
+	hostMailLogPath           = "/var/log/mail.log"
+	hostMailLogRotatedPath    = "/var/log/mail.log.1"
+	mailLogMaxBytes           = 50 << 20 // 50 MiB
 )
 
 // MailLogReadParams selects a bounded cursor, never a caller-controlled path.
@@ -57,6 +63,77 @@ func decodeTelemetryParams(raw json.RawMessage, target any) error {
 	return nil
 }
 
+func selectMailLogPaths() (current, rotated string, isCompose bool) {
+	if strings.TrimSpace(os.Getenv("URMAIL_RENDERED_CONFIG_DIR")) != "" {
+		return composeMailLogPath, composeMailLogRotatedPath, true
+	}
+	if _, err := os.Lstat(composeMailLogPath); err == nil {
+		return composeMailLogPath, composeMailLogRotatedPath, true
+	}
+	return hostMailLogPath, hostMailLogRotatedPath, false
+}
+
+func composeRenderDir() string {
+	dir := strings.TrimSpace(os.Getenv("URMAIL_RENDERED_CONFIG_DIR"))
+	if dir == "" {
+		return "/srv/urmail/config"
+	}
+	cleaned := filepath.Clean(dir)
+	if !filepath.IsAbs(cleaned) || cleaned == "/" {
+		return "/srv/urmail/config"
+	}
+	return cleaned
+}
+
+func reopenComposeMailLogs() {
+	renderDir := composeRenderDir()
+	dovecotConf := filepath.Join(renderDir, "dovecot", "dovecot.conf")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "/usr/bin/doveadm", "-c", dovecotConf, "log", "reopen").Run() // #nosec G204 -- fixed doveadm binary and validated config root.
+
+	stampPath := filepath.Join(renderDir, "postfix", ".reload-stamp")
+	if info, err := os.Stat(filepath.Dir(stampPath)); err == nil && info.IsDir() {
+		stamp := []byte(fmt.Sprintf("log-rotate %s\n", time.Now().UTC().Format(time.RFC3339Nano)))
+		_ = os.WriteFile(stampPath, stamp, 0o644)
+	}
+}
+
+func rotateMailLogIfNeeded(current, rotated string, maxBytes int64, reopen func()) (bool, error) {
+	if maxBytes <= 0 {
+		return false, nil
+	}
+	info, err := os.Lstat(current)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, errors.New("mail log is not a regular file")
+	}
+	if info.Size() <= maxBytes {
+		return false, nil
+	}
+	if err := os.Rename(current, rotated); err != nil {
+		return false, err
+	}
+	// Recreate the shared log file with mode 0666 so postfix/dovecot can
+	// continue writing immediately without root/uid mismatch.
+	f, err := os.OpenFile(current, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o666) // #nosec G304 -- private helper; caller supplies fixed log path; O_NOFOLLOW rejects symlinks.
+	if err == nil {
+		_ = f.Close()
+		_ = os.Chmod(current, 0o666)
+	} else if !os.IsExist(err) {
+		return true, err
+	}
+	if reopen != nil {
+		reopen()
+	}
+	return true, nil
+}
+
 // ReadMailLog exposes only the primary mail log and its first renamed
 // rotation. Missing generations produce a gap instead of a healthy empty log.
 func ReadMailLog(raw json.RawMessage) (string, string, error) {
@@ -67,9 +144,13 @@ func ReadMailLog(raw json.RawMessage) (string, string, error) {
 	if params.Offset < 0 || len(params.Identity) > 160 {
 		return "", "", fmt.Errorf("%w: invalid log cursor", ErrRejected)
 	}
-	batch, err := readMailLogFiles("/var/log/mail.log", "/var/log/mail.log.1", params)
+	current, rotated, isCompose := selectMailLogPaths()
+	batch, err := readMailLogFiles(current, rotated, params)
 	if err != nil {
 		return "", "", err
+	}
+	if isCompose {
+		_, _ = rotateMailLogIfNeeded(current, rotated, mailLogMaxBytes, reopenComposeMailLogs)
 	}
 	encoded, err := json.Marshal(batch)
 	return string(encoded), "", err
@@ -116,35 +197,40 @@ func readMailLogFiles(current, rotated string, p MailLogReadParams) (MailLogBatc
 		return batch, fmt.Errorf("read fixed mail log: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	identity, size, err := logFileIdentity(file)
-	if err != nil {
-		return batch, err
-	}
+	identity, size, identityErr := logFileIdentity(file)
 	start := p.Offset
 	readingRotation := false
-	if p.Identity != "" && p.Identity != identity {
-		old, openErr := os.OpenFile(rotated, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- private helper; production supplies the fixed first rotation only; O_NOFOLLOW rejects symlinks.
-		if openErr == nil {
-			oldIdentity, oldSize, identityErr := logFileIdentity(old)
-			if identityErr == nil && oldIdentity == p.Identity && p.Offset < oldSize {
-				_ = file.Close()
-				file = old
-				readingRotation = true
-				identity = oldIdentity
-				size = oldSize
-				defer func() { _ = old.Close() }()
-			} else {
-				_ = old.Close()
+	if identityErr != nil || (p.Identity != "" && p.Identity != identity) {
+		if p.Identity != "" {
+			old, openErr := os.OpenFile(rotated, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- private helper; production supplies the fixed first rotation only; O_NOFOLLOW rejects symlinks.
+			if openErr == nil {
+				oldIdentity, oldSize, oldIDErr := logFileIdentity(old)
+				if oldIDErr == nil && oldIdentity == p.Identity && p.Offset < oldSize {
+					_ = file.Close()
+					file = old
+					readingRotation = true
+					identity = oldIdentity
+					size = oldSize
+					identityErr = nil
+					defer func() { _ = old.Close() }()
+				} else {
+					_ = old.Close()
+					if identityErr == nil {
+						start = 0
+						batch.Reset = true
+						if oldIDErr != nil || oldIdentity != p.Identity {
+							batch.GapReason = "rotation_generation_missing"
+						}
+					}
+				}
+			} else if identityErr == nil {
 				start = 0
 				batch.Reset = true
-				if identityErr != nil || oldIdentity != p.Identity {
-					batch.GapReason = "rotation_generation_missing"
-				}
+				batch.GapReason = "rotation_generation_missing"
 			}
-		} else {
-			start = 0
-			batch.Reset = true
-			batch.GapReason = "rotation_generation_missing"
+		}
+		if identityErr != nil {
+			return batch, identityErr
 		}
 	} else if p.Identity == "" {
 		start = 0

@@ -92,15 +92,16 @@ func TestComposeSubmissionHasSignerAndFromBindMilters(t *testing.T) {
 	}
 }
 
-// TestComposePostfixLogsToStdout is the QA TC-12 regression: the container
-// has no syslog, so the rendered main.cf must route mail logging to stdout
-// (docker logs); the host deployment keeps the syslog path unchanged.
-func TestComposePostfixLogsToStdout(t *testing.T) {
+// TestComposePostfixLogsToSharedFile is the Compose mail log regression: the
+// container has no syslog, so the rendered main.cf must route mail logging to
+// the shared /var/log/urmail/mail.log; the host deployment keeps the syslog
+// path unchanged.
+func TestComposePostfixLogsToSharedFile(t *testing.T) {
 	out, err := postfix.Generate(composeNode(), sampleSnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out[postfix.FileMainCF], "maillog_file = /dev/stdout") {
+	if !strings.Contains(out[postfix.FileMainCF], "maillog_file = /var/log/urmail/mail.log") {
 		t.Fatalf("compose main.cf missing maillog_file:\n%s", out[postfix.FileMainCF])
 	}
 	out, err = postfix.Generate(defaultNodeConfig(), sampleSnapshot())
