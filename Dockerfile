@@ -82,6 +82,7 @@ RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
     && usermod -aG urmail-mail mailinabox \
     && usermod -aG urmail-mail postfix \
     && usermod -aG urmail-mail dovecot \
+    && usermod -aG urmail-mail mail \
     && test "$(id -u mailinabox)" = "5000" && getent passwd mailinabox >/dev/null \
     && test "$(getent group mailinabox | cut -d: -f3)" = "5000" \
     && test "$(getent group urmail-mail | cut -d: -f3)" = "5001" \

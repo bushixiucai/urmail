@@ -32,11 +32,11 @@ func startSieveGate(ctx context.Context, pool *db.Pool, cfg *config.Config, logg
 		return nil, err
 	}
 	directory := filepath.Dir(sievegate.SocketPath)
-	if err = os.MkdirAll(directory, 0755); err != nil {
+	if err = os.MkdirAll(directory, 0o750); err != nil {
 		return nil, err
 	}
 	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0005 != 0005 {
+	if !isSafelyTraversableRuntimeDir(info) || err != nil {
 		return nil, errors.New("sieve gate runtime directory is not safely traversable")
 	}
 	if previous, e := os.Lstat(sievegate.SocketPath); e == nil {
@@ -62,7 +62,18 @@ func startSieveGate(ctx context.Context, pool *db.Pool, cfg *config.Config, logg
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Chmod(sievegate.SocketPath, 0666); err != nil {
+	for _, groupName := range []string{"urmail-mail", "postfix"} {
+		if group, grpErr := user.LookupGroup(groupName); grpErr == nil {
+			if gid, convErr := strconv.Atoi(group.Gid); convErr == nil {
+				_ = os.Chown(directory, -1, gid)
+				_ = os.Chmod(directory, 0o750)
+				if os.Chown(sievegate.SocketPath, -1, gid) == nil {
+					break
+				}
+			}
+		}
+	}
+	if err = os.Chmod(sievegate.SocketPath, 0o660); err != nil {
 		_ = listener.Close()
 		return nil, err
 	}
@@ -98,4 +109,15 @@ func resolveMailUID(name string) (uint32, error) {
 		return 0, errors.New("mail UID exceeds the credential range")
 	}
 	return uint32(uid), nil
+}
+
+func isSafelyTraversableRuntimeDir(info os.FileInfo) bool {
+	if info == nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	perm := info.Mode().Perm()
+	if perm&0o002 != 0 {
+		return false
+	}
+	return perm&0o050 == 0o050 || perm&0o005 == 0o005
 }

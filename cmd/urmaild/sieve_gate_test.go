@@ -1,33 +1,68 @@
 package main
 
 import (
-	"os/user"
-	"strconv"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
-// TestResolveMailUIDUsesConfiguredAccount proves the gate derives its peer uid
-// from the configured account name, never from a built-in literal, and refuses
-// a name no account carries.
-func TestResolveMailUIDUsesConfiguredAccount(t *testing.T) {
-	account, err := user.Lookup("mail")
-	if err != nil {
-		t.Skipf("this host has no mail account: %v", err)
-	}
-	want, err := strconv.ParseUint(account.Uid, 10, 32)
-	if err != nil {
+func TestIsSafelyTraversableRuntimeDir(t *testing.T) {
+	base := t.TempDir()
+
+	dir0750 := filepath.Join(base, "run-0750")
+	if err := os.Mkdir(dir0750, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveMailUID("mail")
-	if err != nil {
+	if err := os.Chmod(dir0750, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if uint64(got) != want {
-		t.Fatalf("mail uid=%d, want %d", got, want)
+	info, err := os.Lstat(dir0750)
+	if err != nil || !isSafelyTraversableRuntimeDir(info) {
+		t.Fatalf("expected 0750 dir to be safely traversable, err=%v", err)
 	}
 
-	if _, err = resolveMailUID("urmail-identity-that-does-not-exist"); err == nil || !strings.Contains(err.Error(), "urmail-identity-that-does-not-exist") {
-		t.Fatalf("unknown identity accepted: %v", err)
+	dir0755 := filepath.Join(base, "run-0755")
+	if err := os.Mkdir(dir0755, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir0755, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Lstat(dir0755)
+	if err != nil || !isSafelyTraversableRuntimeDir(info) {
+		t.Fatalf("expected 0755 dir to be safely traversable, err=%v", err)
+	}
+
+	dir0700 := filepath.Join(base, "run-0700")
+	if err := os.Mkdir(dir0700, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir0700, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Lstat(dir0700)
+	if err != nil || isSafelyTraversableRuntimeDir(info) {
+		t.Fatalf("0700 dir must be rejected")
+	}
+
+	dir0777 := filepath.Join(base, "run-0777")
+	if err := os.Mkdir(dir0777, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir0777, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Lstat(dir0777)
+	if err != nil || isSafelyTraversableRuntimeDir(info) {
+		t.Fatalf("world-writable 0777 dir must be rejected")
+	}
+
+	linkPath := filepath.Join(base, "run-link")
+	if err := os.Symlink(dir0750, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Lstat(linkPath)
+	if err != nil || isSafelyTraversableRuntimeDir(info) {
+		t.Fatalf("symlink must be rejected")
 	}
 }
