@@ -155,6 +155,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	}
 
 	var mailFrom string
+	var mailReceived bool
 	var rcpts []string
 
 	for {
@@ -183,6 +184,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			}
 		case strings.HasPrefix(upper, "RSET"):
 			mailFrom = ""
+			mailReceived = false
 			rcpts = nil
 			if !writeLine("250 2.0.0 Ok") {
 				return
@@ -199,12 +201,13 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 				continue
 			}
 			mailFrom = addr
+			mailReceived = true
 			rcpts = make([]string, 0, 1)
 			if !writeLine("250 2.1.0 Ok") {
 				return
 			}
 		case strings.HasPrefix(upper, "RCPT TO:"):
-			if mailFrom == "" && !strings.Contains(upper, "<>") {
+			if !mailReceived {
 				if !writeLine("503 5.5.1 Need MAIL command") {
 					return
 				}
@@ -258,6 +261,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 				}
 			}
 			mailFrom = ""
+			mailReceived = false
 			rcpts = nil
 		default:
 			if !writeLine("502 5.5.2 Command not recognized") {
@@ -334,7 +338,9 @@ func (s *Server) relayMessage(ctx context.Context, mailFrom string, rcpts []stri
 	if err := wc.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The message is already queued after a successful DATA reply.
+	_ = c.Quit()
+	return nil
 }
 
 func (s *Server) dialSMTPTimeout(ctx context.Context, addr string, timeout time.Duration) (*smtp.Client, error) {

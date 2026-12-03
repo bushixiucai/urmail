@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 type stubDMARCLookup struct {
@@ -147,5 +148,34 @@ func TestServerRelaysToUpstream(t *testing.T) {
 	got := <-received
 	if !strings.Contains(got, "<tiger@urmail.cn>") || !strings.Contains(got, "Reply-To: Bank <no-reply@bank.test>") {
 		t.Fatalf("relayed message missing DMARC encapsulation: %s", got)
+	}
+}
+
+func TestNullReversePathCanReceiveRecipients(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go New(Config{}).handleConn(t.Context(), server)
+	in := bufio.NewReader(client)
+	if _, err := in.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ command, reply string }{
+		{"RCPT TO:<recipient@example.test>", "503 "},
+		{"MAIL FROM:<>", "250 "},
+		{"RCPT TO:<recipient@example.test>", "250 "},
+		{"RSET", "250 "},
+		{"RCPT TO:<recipient@example.test>", "503 "},
+		{"QUIT", "221 "},
+	} {
+		if _, err := client.Write([]byte(step.command + "\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		line, err := in.ReadString('\n')
+		if err != nil || !strings.HasPrefix(line, step.reply) {
+			t.Fatalf("%s: %q, %v", step.command, line, err)
+		}
 	}
 }
