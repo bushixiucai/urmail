@@ -1015,4 +1015,70 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     fireEvent.click(screen.getByTestId("thread-card-delete-148"));
     expect(onDelete).toHaveBeenCalledWith(148, "b64.U2VudA");
   });
+
+  it("renders a desktop close button that invokes onBack", () => {
+    const onBack = vi.fn();
+    render(
+      <WebmailReadingPane
+        message={mockMessage}
+        folderEnc="INBOX"
+        onBack={onBack}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("reading-close-button"));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides duplicate received/arrival lines when they match date, but shows differing ones", () => {
+    const sameTs = "2026-12-03T10:48:00Z";
+    const { rerender } = render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          date: sameTs,
+          received_date: sameTs,
+          internal_date: sameTs,
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(screen.queryByText(/webmail_next\.date_received_at/)).toBeNull();
+    expect(screen.queryByText(/webmail_next\.date_arrival_at/)).toBeNull();
+
+    rerender(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          date: sameTs,
+          received_date: "2026-12-03T11:15:00Z",
+          internal_date: "2026-12-03T11:20:00Z",
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    expect(screen.getByText(/webmail_next\.date_received_at/)).toBeTruthy();
+    expect(screen.getByText(/webmail_next\.date_arrival_at/)).toBeTruthy();
+  });
+
+  it("renders DKIM details as a floating popover that dismisses on Escape", () => {
+    render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          authentication: {
+            source: "urmail-receive-dkim",
+            status: "pass",
+            domain: "github.com",
+            reason: "dkim_aligned",
+          },
+        }}
+        folderEnc="INBOX"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("security-badge-button"));
+    const popover = screen.getByTestId("security-details-popover");
+    expect(popover.className).toContain("absolute");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("security-details-popover")).toBeNull();
+  });
 });

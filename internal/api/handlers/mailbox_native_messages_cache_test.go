@@ -96,9 +96,10 @@ func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
 		t.Fatalf("exact hit = %q", subject)
 	}
 
-	// A different viewport dimension must miss and re-render.
+	// Viewport/UA class no longer forks the server RenderCache key: responsive
+	// styling is handled client-side so mobile and desktop share one cached render.
 	subject, _ = decode(get(path, "mobile"))
-	if subject != "changed render" {
-		t.Fatalf("changed UA class must re-render, got cached %q", subject)
+	if subject != "original render" {
+		t.Fatalf("mobile UA class should reuse canonical cached render, got %q", subject)
 	}
 }

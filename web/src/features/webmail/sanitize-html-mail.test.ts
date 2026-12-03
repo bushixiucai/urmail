@@ -130,11 +130,16 @@ describe("sanitizeHtmlMail", () => {
     expect(out).toContain("safe");
   });
 
-  it("removes untrusted stylesheets while preserving message text", () => {
+  it("removes untrusted stylesheets while preserving message text and controlled base CSS", () => {
     const out = sanitizeHtmlMail(
-      '<html><head><style>.x{color:red}</style></head><body><p class="x">hi</p></body></html>',
+      '<html><head><style>.x{color:red}</style></head><body><p class="x">hi</p><img src="/api/v1/mailbox/images/proxy?u=a&sig=b" width="800" height="400"></body></html>',
     );
-    expect(out).not.toContain("<style");
+    expect(out).not.toContain(".x{color:red}");
+    expect(out).not.toContain("color:red");
+    expect(out).toContain('data-urmail-base="1"');
+    expect(out).toContain(
+      "img{max-width:100%!important;height:auto!important}",
+    );
     expect(out).toContain("hi");
   });
 

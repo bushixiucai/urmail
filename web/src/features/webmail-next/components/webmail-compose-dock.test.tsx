@@ -594,4 +594,27 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("notifies onMailChanged after draft save succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      const onMailChanged = vi.fn();
+      render(
+        <WebmailComposeDock
+          isOpen={true}
+          onClose={vi.fn()}
+          onMailChanged={onMailChanged}
+        />,
+      );
+      fireEvent.change(screen.getByTestId("compose-subject-input"), {
+        target: { value: "Notify list" },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(onMailChanged).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

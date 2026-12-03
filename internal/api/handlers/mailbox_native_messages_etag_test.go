@@ -203,3 +203,32 @@ func TestGetMessageETagWithoutRenderCache(t *testing.T) {
 		t.Fatalf("cache-disabled 304 sets X-Render-Cache=%q", got)
 	}
 }
+
+func TestGetMessageRenderCacheIgnoresViewportWidth(t *testing.T) {
+	r, _, token := etagTestHandler(t, true)
+	folder := webmail.EncodeFolderName("INBOX")
+	path := "/api/v1/mailbox/folders/" + folder + "/messages/7"
+
+	reqWide := httptest.NewRequest(http.MethodGet, path, nil)
+	reqWide.Header.Set("Authorization", "Bearer "+token)
+	reqWide.Header.Set("X-Viewport-Width", "1440")
+	reqWide.Header.Set("X-UA-Class", "desktop")
+	wWide := httptest.NewRecorder()
+	r.ServeHTTP(wWide, reqWide)
+	if wWide.Code != http.StatusOK || wWide.Header().Get("X-Render-Cache") != "miss" {
+		t.Fatalf("wide open: code=%d cache=%q", wWide.Code, wWide.Header().Get("X-Render-Cache"))
+	}
+
+	reqNarrow := httptest.NewRequest(http.MethodGet, path, nil)
+	reqNarrow.Header.Set("Authorization", "Bearer "+token)
+	reqNarrow.Header.Set("X-Viewport-Width", "375")
+	reqNarrow.Header.Set("X-UA-Class", "mobile")
+	wNarrow := httptest.NewRecorder()
+	r.ServeHTTP(wNarrow, reqNarrow)
+	if wNarrow.Code != http.StatusOK || wNarrow.Header().Get("X-Render-Cache") != "hit" {
+		t.Fatalf("narrow open expected cache hit: code=%d cache=%q", wNarrow.Code, wNarrow.Header().Get("X-Render-Cache"))
+	}
+	if wWide.Header().Get("ETag") != wNarrow.Header().Get("ETag") {
+		t.Fatalf("ETag drifted across viewport widths: %q vs %q", wWide.Header().Get("ETag"), wNarrow.Header().Get("ETag"))
+	}
+}

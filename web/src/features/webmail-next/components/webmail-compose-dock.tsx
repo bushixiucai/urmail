@@ -211,7 +211,12 @@ export function WebmailComposeDock({
     flushPending,
     savedForSend,
     restoredFromStash,
-  } = useDebouncedDraft(initialDraftProp, defaultFrom, onTrashDraft);
+  } = useDebouncedDraft(
+    initialDraftProp,
+    defaultFrom,
+    onTrashDraft,
+    onMailChanged,
+  );
   const from = draft.from || defaultFrom;
   const handleClose = useRef<() => void>(() => {});
   handleClose.current = () => {

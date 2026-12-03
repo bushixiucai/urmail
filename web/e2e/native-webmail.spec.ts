@@ -125,7 +125,7 @@ test("one sanitized message reflows when only the reading pane changes width", a
   const initial = await frame.getAttribute("srcdoc");
   for (const [width, expected] of [
     [955, 550],
-    [375, 359],
+    [375, 375],
     [955, 550],
   ]) {
     await frame.evaluate((element, width) => {
