@@ -12,7 +12,10 @@ import type { MessageDetail } from "@/features/webmail/mailbox-api";
 import { resetSanitizeWorkerForTests } from "@/features/webmail/sanitize-html-mail-async";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (k: string) => k }),
+  useTranslation: () => ({
+    t: (k: string) => k,
+    i18n: { exists: () => true, language: "en" },
+  }),
 }));
 
 afterEach(() => {
@@ -223,26 +226,229 @@ describe("WebmailReadingPane", () => {
     });
   });
 
-  it("handles instant add sender to contacts", async () => {
-    const mailboxApi = await import("@/features/webmail/mailbox-api");
-    vi.spyOn(mailboxApi, "createContact").mockResolvedValue({
+  it("handles instant add sender to contacts with toast and cache invalidation", async () => {
+    const peopleApi = await import("@/features/webmail/mailbox-people-api");
+    const { QueryClient, QueryClientProvider } =
+      await import("@tanstack/react-query");
+    vi.spyOn(peopleApi, "peopleContacts").mockResolvedValue({
+      contacts: [],
+      next_cursor: 0,
+    });
+    vi.spyOn(peopleApi, "savePeopleContact").mockResolvedValue({
       id: 99,
+      addressbook_id: 1,
       version: 1,
       display_name: "Finance Director",
-      emails: [{ address: "finance@company.com" }],
+      given_name: "",
+      family_name: "",
+      emails: [{ address: "finance@company.com", label: "work" }],
+      phones: [],
+      note: "",
     });
+    const client = new QueryClient();
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const onOpenContacts = vi.fn();
 
-    render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
+    render(
+      <QueryClientProvider client={client}>
+        <WebmailReadingPane
+          message={mockMessage}
+          folderEnc="INBOX"
+          onOpenContacts={onOpenContacts}
+        />
+      </QueryClientProvider>,
+    );
 
     const addContactBtn = screen.getByTestId("btn-add-contact");
     expect(addContactBtn).toBeTruthy();
 
     fireEvent.click(addContactBtn);
 
-    expect(mailboxApi.createContact).toHaveBeenCalledWith(
-      "Finance Director",
-      "finance@company.com",
+    await waitFor(() => {
+      expect(peopleApi.savePeopleContact).toHaveBeenCalledWith({
+        display_name: "Finance Director",
+        given_name: "",
+        family_name: "",
+        emails: [{ address: "finance@company.com", label: "work" }],
+        phones: [],
+        note: "",
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["people-contacts"],
+      });
+      expect(screen.getByTestId("btn-contact-saved-pill")).toBeTruthy();
+      expect(screen.getByTestId("contact-saved-toast")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("contact-saved-toast-link"));
+    expect(onOpenContacts).toHaveBeenCalledWith("finance@company.com");
+  });
+
+  it("shows clickable saved-contact pill when sender already exists in contacts", async () => {
+    const peopleApi = await import("@/features/webmail/mailbox-people-api");
+    vi.spyOn(peopleApi, "peopleContacts").mockResolvedValue({
+      contacts: [
+        {
+          id: 55,
+          addressbook_id: 1,
+          version: 1,
+          display_name: "Finance Director",
+          given_name: "",
+          family_name: "",
+          emails: [{ address: "FINANCE@COMPANY.COM", label: "work" }],
+          phones: [],
+          note: "",
+        },
+      ],
+      next_cursor: 0,
+    });
+    const onOpenContacts = vi.fn();
+
+    render(
+      <WebmailReadingPane
+        message={mockMessage}
+        folderEnc="INBOX"
+        onOpenContacts={onOpenContacts}
+      />,
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("btn-contact-saved-pill")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("btn-add-contact")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("btn-contact-saved-pill"));
+    expect(onOpenContacts).toHaveBeenCalledWith("finance@company.com");
+  });
+
+  it("shows an error alert when saving sender to contacts fails", async () => {
+    const peopleApi = await import("@/features/webmail/mailbox-people-api");
+    vi.spyOn(peopleApi, "peopleContacts").mockResolvedValue({
+      contacts: [],
+      next_cursor: 0,
+    });
+    vi.spyOn(peopleApi, "savePeopleContact").mockRejectedValue(
+      new Error("Network error"),
+    );
+
+    render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
+
+    fireEvent.click(screen.getByTestId("btn-add-contact"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-save-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("btn-add-contact")).toBeTruthy();
+  });
+
+  it("renders the ICS RSVP slot without a double outer border in both single-message and thread-stack views", async () => {
+    const { QueryClient, QueryClientProvider } =
+      await import("@tanstack/react-query");
+    const { MemoryRouter } = await import("react-router-dom");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          source_digest: "abc",
+          verification: "verified",
+          verification_reason: "",
+          method: "REQUEST",
+          uid: "evt-1",
+          sequence: 0,
+          organizer: "org@company.com",
+          from: "org@company.com",
+          recipient: "me@company.com",
+          recurrence_id: "",
+          event: {
+            summary: "Roadmap Sync",
+            description: "",
+            location: "Room A",
+            starts_at: "2026-12-05T10:00:00Z",
+            ends_at: "2026-12-05T11:00:00Z",
+            timezone: "UTC",
+            all_day: false,
+            rrule: "",
+          },
+          linked_event: null,
+          actions: ["accept"],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    try {
+      const icsMessage: MessageDetail = {
+        ...mockMessage,
+        uid: 301,
+        uid_validity: 7,
+        attachments: [
+          {
+            part_id: "3",
+            filename: "invite.ics",
+            content_type: "text/calendar",
+            size: 512,
+          },
+        ],
+      };
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      const { rerender } = render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <WebmailReadingPane message={icsMessage} folderEnc="INBOX" />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+
+      const wrapper = screen.getByTestId("reading-ics-rsvp-card");
+      expect(wrapper.className).not.toContain("border");
+      expect(wrapper.className).toContain("empty:hidden");
+
+      await waitFor(() => {
+        expect(screen.getByText("Roadmap Sync")).toBeTruthy();
+      });
+
+      rerender(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <WebmailReadingPane
+              message={icsMessage}
+              folderEnc="INBOX"
+              threadMembers={[
+                {
+                  uid: 300,
+                  subject: "Earlier",
+                  from: [{ name: "Other", email: "other@company.com" }],
+                  date: "2026-12-04T09:00:00Z",
+                  flags: [],
+                  size: 100,
+                  folder: "INBOX",
+                  folder_enc: "INBOX",
+                },
+                {
+                  uid: 301,
+                  subject: "Roadmap Sync",
+                  from: [{ name: "Org", email: "org@company.com" }],
+                  date: "2026-12-04T10:00:00Z",
+                  flags: [],
+                  size: 200,
+                  folder: "INBOX",
+                  folder_enc: "INBOX",
+                },
+              ]}
+              threadExpandedKey="INBOX:301"
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByTestId("reading-ics-rsvp-card")).toBeTruthy();
+      expect(screen.getByText("Roadmap Sync")).toBeTruthy();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("handles malformed/corrupted message objects safely without crashing", () => {

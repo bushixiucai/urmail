@@ -7,19 +7,24 @@ import {
   MailboxInvitationPanel,
   type CalendarMailInvitation,
 } from "./mailbox-invitation-panel";
+
 const state = vi.hoisted(() => ({ request: vi.fn() }));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: { language: "en", exists: () => false },
   }),
 }));
+
 vi.mock("./mailbox-api", async (original) => ({
   ...(await original<typeof import("./mailbox-api")>()),
   getMailboxToken: () => "test-mailbox",
   mailboxRequest: state.request,
 }));
+
 let invitation: CalendarMailInvitation;
+
 beforeEach(() => {
   vi.clearAllMocks();
   invitation = {
@@ -53,7 +58,9 @@ beforeEach(() => {
         : invitation,
   );
 });
+
 afterEach(cleanup);
+
 function mount() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -72,7 +79,8 @@ function mount() {
   const view = render(wrap(10));
   return { ...view, client, source: (uid: number) => view.rerender(wrap(uid)) };
 }
-it("requires explicit confirmation and submits only the original message identity", async () => {
+
+it("submits 1-click invitation action directly with confirmed: true and original message identity", async () => {
   const view = mount();
   const calendar = ["people-events", { start: "2026-11-01" }];
   view.client.setQueryData(calendar, { events: [] });
@@ -82,13 +90,14 @@ it("requires explicit confirmation and submits only the original message identit
       .getByRole("link", { name: "webmail_next.app_calendar" })
       .getAttribute("href"),
   ).toBe("/webmail/calendar");
-  expect(
-    view.getByRole("button", { name: "invitation.action.accept" }),
-  ).toHaveProperty("disabled", true);
-  fireEvent.click(view.getByRole("checkbox"));
-  fireEvent.click(
-    view.getByRole("button", { name: "invitation.action.accept" }),
-  );
+  expect(view.queryByRole("checkbox")).toBeNull();
+  const acceptBtn = view.getByRole("button", {
+    name: "invitation.action.accept",
+  });
+  expect(acceptBtn).toHaveProperty("disabled", false);
+
+  fireEvent.click(acceptBtn);
+
   await view.findByRole("status");
   expect(view.client.getQueryState(calendar)?.isInvalidated).toBe(true);
   const call = state.request.mock.calls.find(
@@ -103,6 +112,34 @@ it("requires explicit confirmation and submits only the original message identit
   });
   expect(JSON.stringify(call?.[1].body)).not.toContain("BEGIN:VCALENDAR");
 });
+
+it("disables action buttons while submitting", async () => {
+  let resolvePost: (val: unknown) => void = () => {};
+  state.request.mockImplementation(
+    async (_path: string, options?: { method?: string }) => {
+      if (options?.method === "POST") {
+        return new Promise((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return invitation;
+    },
+  );
+  const view = mount();
+  const acceptBtn = await view.findByRole("button", {
+    name: "invitation.action.accept",
+  });
+  const declineBtn = view.getByRole("button", {
+    name: "invitation.action.decline",
+  });
+  fireEvent.click(acceptBtn);
+  expect(acceptBtn).toHaveProperty("disabled", true);
+  expect(declineBtn).toHaveProperty("disabled", true);
+
+  resolvePost({ applied: true, notification_status: "sent" });
+  await view.findByRole("status");
+});
+
 it("never presents accept for an unverified source", async () => {
   invitation.verification = "unverified";
   invitation.actions = ["copy_personal"];
@@ -115,18 +152,23 @@ it("never presents accept for an unverified source", async () => {
     view.getByRole("button", { name: "invitation.action.copy_personal" }),
   ).toBeTruthy();
 });
-it("resets confirmation for a different message", async () => {
+
+it("resets completed state when switching to a different message", async () => {
   const view = mount();
-  await view.findByRole("checkbox");
-  fireEvent.click(view.getByRole("checkbox"));
+  const acceptBtn = await view.findByRole("button", {
+    name: "invitation.action.accept",
+  });
+  fireEvent.click(acceptBtn);
+  await view.findByRole("status");
+
   view.source(11);
   await waitFor(() =>
-    expect(view.getByRole("checkbox")).toHaveProperty("checked", false),
+    expect(
+      view.getByRole("button", { name: "invitation.action.accept" }),
+    ).toHaveProperty("disabled", false),
   );
-  expect(
-    view.getByRole("button", { name: "invitation.action.accept" }),
-  ).toHaveProperty("disabled", true);
 });
+
 it("keeps an unknown response disabled after reloading its durable state", async () => {
   invitation.notification_status = "uncertain";
   invitation.actions = [];
@@ -135,6 +177,7 @@ it("keeps an unknown response disabled after reloading its durable state", async
   expect(view.queryByRole("button")).toBeNull();
   expect(view.queryByText("invitation.no_action")).toBeNull();
 });
+
 it("does not hide source failures as an empty invitation", async () => {
   state.request.mockRejectedValue(
     new ApiRequestError(409, { error: { code: "CALENDAR_SOURCE_CHANGED" } }),
@@ -142,4 +185,10 @@ it("does not hide source failures as an empty invitation", async () => {
   const view = mount();
   await view.findByRole("alert");
   expect(view.queryByText("invitation.no_action")).toBeNull();
+});
+
+it("falls back cleanly when an imported invitation has an unsupported timezone", async () => {
+  invitation.event!.timezone = "Invalid/Bogus_Zone";
+  const view = mount();
+  await view.findByText("Verified calendar meeting");
 });
