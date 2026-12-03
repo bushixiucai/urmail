@@ -477,7 +477,7 @@ func New(opts Options) *gin.Engine {
 	// AI methods get their own pool without moving core mailbox operations.
 	mailboxNativeAI := *mailboxNative
 	mailboxNativeAI.Pool = opts.AIPlatformPool
-	contactsHandler := handlers.MailboxContactsHandler{Service: appcollab.Service{Q: platformQueries}, GroupStore: platformQueries, Groups: platformQueries}
+	contactsHandler := handlers.MailboxContactsHandler{Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, GroupStore: platformQueries, Groups: platformQueries}
 	calendarHandler := handlers.MailboxCalendarHandler{Native: mailboxNative, Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, Submitter: mailboxNative.Submitter, Vault: webmailVault, MaySend: mailboxNative.MaySend}
 	deliveryHandler := &handlers.DeliveryHandler{Store: appQueries, Platform: platformQueries, Queue: opts.Queue, Stream: opts.TelemetryStream}
 	marketingHandler := &handlers.MarketingHandler{Store: marketingAppQueries, Platform: marketingPlatformQueries, Secrets: opts.Secrets}
@@ -864,10 +864,17 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/contacts/:id", contactsHandler.DeleteContact)
 			mailboxAuthed.GET("/contacts/:id/vcard", contactsHandler.ExportContact)
 			mailboxAuthed.GET("/contacts/export.vcf", contactsHandler.ExportContactsVCF)
+			mailboxAuthed.GET("/contacts/export.csv", contactsHandler.ExportContactsCSV)
+			mailboxAuthed.POST("/contacts/bulk", contactsHandler.BulkContacts)
+			mailboxAuthed.GET("/contacts/recent", contactsHandler.ListRecentRecipients)
+			mailboxAuthed.DELETE("/contacts/recent/:id", contactsHandler.DeleteRecentRecipient)
+			mailboxAuthed.GET("/contacts/duplicates", contactsHandler.ListDuplicates)
+			mailboxAuthed.POST("/contacts/merge", contactsHandler.MergeContacts)
 			mailboxAuthed.POST("/contacts/import", contactsHandler.ImportContact)
 			mailboxAuthed.POST("/contacts/import.csv", contactsHandler.ImportContactsCSV)
 			mailboxAuthed.GET("/contacts/groups", contactsHandler.ListGroups)
 			mailboxAuthed.POST("/contacts/groups", contactsHandler.CreateGroup)
+			mailboxAuthed.PUT("/contacts/groups/:id", contactsHandler.RenameGroup)
 			mailboxAuthed.DELETE("/contacts/groups/:id", contactsHandler.DeleteGroup)
 			mailboxAuthed.POST("/contacts/groups/members", contactsHandler.AddGroupMember)
 			mailboxAuthed.GET("/contacts/groups/:id/members", contactsHandler.ListGroupMembers)
@@ -897,6 +904,10 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/ai/budget", aiBudgetStatus.BudgetStatus)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
+			mailboxAuthed.GET("/calendars", calendarHandler.ListCalendars)
+			mailboxAuthed.POST("/calendars", calendarHandler.CreateCalendar)
+			mailboxAuthed.PUT("/calendars/:id", calendarHandler.UpdateCalendar)
+			mailboxAuthed.DELETE("/calendars/:id", calendarHandler.DeleteCalendar)
 			mailboxAuthed.GET("/calendars/events", calendarHandler.ListEvents)
 			mailboxAuthed.POST("/calendars/events", calendarHandler.CreateEvent)
 			mailboxAuthed.POST("/calendars/events/:id/invitations", calendarHandler.SendInvitations)
@@ -1179,7 +1190,7 @@ func New(opts Options) *gin.Engine {
 			protected.PATCH("/tenants/current", middleware.RequireRole("owner", "admin"), tenantHandler.UpdateSettings)
 
 			// Domains
-			handlers.RegisterAdminCorporateDirectoryRoutes(protected, &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
+			handlers.RegisterAdminCorporateDirectoryRoutes(protected.Group("", middleware.RequireRole("owner", "admin")), &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
 			protected.GET("/domains", domainHandler.List)
 			protected.POST("/domains", middleware.RequireRole("owner", "admin"), domainHandler.Create)
 			protected.POST("/domains/:id/challenge", middleware.RequireRole("owner", "admin"), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), domainHandler.ReissueChallenge)

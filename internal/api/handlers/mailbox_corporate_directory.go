@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
@@ -138,7 +140,7 @@ func (h *MailboxCorporateDirectoryHandler) List(c *gin.Context) {
 
 	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	settings, err := q.PlatformGetTenantDirectorySettings(pctx, session.TenantID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, pgx.ErrNoRows) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -196,12 +198,12 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 
 	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	settings, err := q.PlatformGetTenantDirectorySettings(pctx, session.TenantID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, pgx.ErrNoRows) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
 	if !settings.Enabled {
-		c.JSON(http.StatusOK, gin.H{"contacts": []corporateContactJSON{}})
+		c.JSON(http.StatusOK, gin.H{"contacts": []corporateContactJSON{}, "enabled": false})
 		return
 	}
 
@@ -233,23 +235,81 @@ func (h *MailboxCorporateDirectoryHandler) resolveAdminTenant(c *gin.Context) (i
 	return 0, false
 }
 
-func (h *MailboxCorporateDirectoryHandler) getAdminQueries(c *gin.Context, tenantID int64) (*store.Queries, func(), error) {
+func (h *MailboxCorporateDirectoryHandler) getAdminQueries(c *gin.Context, tenantID int64) (*store.Queries, func() error, func(), error) {
 	if v, ok := middleware.QueriesFromCtx(c); ok {
 		if q, ok := v.(*store.Queries); ok {
-			return q, func() {}, nil
+			return q, func() error { return nil }, func() {}, nil
 		}
 	}
 	if h.Pool != nil {
 		tx, err := h.Pool.TenantTx(c.Request.Context(), tenantID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		return db.Queries(tx), func() { _ = tx.Rollback(c.Request.Context()) }, nil
+		return db.Queries(tx), func() error { return tx.Commit(c.Request.Context()) }, func() { _ = tx.Rollback(c.Request.Context()) }, nil
 	}
 	if h.AdminStore != nil {
-		return h.AdminStore, func() {}, nil
+		return h.AdminStore, func() error { return nil }, func() {}, nil
 	}
-	return nil, nil, errors.New("no store available")
+	return nil, nil, nil, errors.New("no store available")
+}
+
+func validateDirectoryContactRequest(req *directoryContactRequest) (string, bool) {
+	cleanSingle := func(s string, maxLen int) (string, bool) {
+		s = strings.TrimSpace(s)
+		if utf8.RuneCountInString(s) > maxLen {
+			return "", false
+		}
+		for _, r := range s {
+			if r < 0x20 || r == 0x7f {
+				return "", false
+			}
+		}
+		return s, true
+	}
+	var ok bool
+	if req.DisplayName, ok = cleanSingle(req.DisplayName, 200); !ok || req.DisplayName == "" {
+		return "DISPLAY_NAME_INVALID", false
+	}
+	if req.GivenName, ok = cleanSingle(req.GivenName, 100); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.FamilyName, ok = cleanSingle(req.FamilyName, 100); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.Organization, ok = cleanSingle(req.Organization, 200); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.Department, ok = cleanSingle(req.Department, 200); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.JobTitle, ok = cleanSingle(req.JobTitle, 200); !ok {
+		return "INVALID_REQUEST", false
+	}
+	req.Note = strings.TrimSpace(req.Note)
+	if utf8.RuneCountInString(req.Note) > 4000 {
+		return "INVALID_REQUEST", false
+	}
+	normalizeJSONArray := func(raw json.RawMessage) (json.RawMessage, bool) {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return []byte("[]"), true
+		}
+		if !json.Valid(trimmed) || trimmed[0] != '[' {
+			return nil, false
+		}
+		return trimmed, true
+	}
+	if req.Emails, ok = normalizeJSONArray(req.Emails); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.Phones, ok = normalizeJSONArray(req.Phones); !ok {
+		return "INVALID_REQUEST", false
+	}
+	if req.Addresses, ok = normalizeJSONArray(req.Addresses); !ok {
+		return "INVALID_REQUEST", false
+	}
+	return "", true
 }
 
 // GetSettings returns directory enablement status for the tenant administrator.
@@ -258,7 +318,7 @@ func (h *MailboxCorporateDirectoryHandler) GetSettings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, _, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -268,7 +328,7 @@ func (h *MailboxCorporateDirectoryHandler) GetSettings(c *gin.Context) {
 	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	settings, err := q.PlatformGetTenantDirectorySettings(pctx, tenantID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusOK, gin.H{"enabled": false})
 			return
 		}
@@ -292,7 +352,7 @@ func (h *MailboxCorporateDirectoryHandler) UpdateSettings(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, commit, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -308,6 +368,10 @@ func (h *MailboxCorporateDirectoryHandler) UpdateSettings(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	if err := commit(); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"enabled":    res.Enabled,
 		"updated_at": timeutil.FromMicro(res.UpdatedAt).UTC().Format(time.RFC3339Nano),
@@ -320,7 +384,7 @@ func (h *MailboxCorporateDirectoryHandler) AdminListContacts(c *gin.Context) {
 	if !ok {
 		return
 	}
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, _, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -351,25 +415,12 @@ func (h *MailboxCorporateDirectoryHandler) AdminCreateContact(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}
-	displayName := strings.TrimSpace(req.DisplayName)
-	if len(displayName) == 0 || len(displayName) > 200 {
-		authError(c, http.StatusBadRequest, "DISPLAY_NAME_INVALID")
+	if errCode, valid := validateDirectoryContactRequest(&req); !valid {
+		authError(c, http.StatusBadRequest, errCode)
 		return
 	}
-	emailsRaw := req.Emails
-	if len(emailsRaw) == 0 || !json.Valid(emailsRaw) {
-		emailsRaw = []byte("[]")
-	}
-	phonesRaw := req.Phones
-	if len(phonesRaw) == 0 || !json.Valid(phonesRaw) {
-		phonesRaw = []byte("[]")
-	}
-	addressesRaw := req.Addresses
-	if len(addressesRaw) == 0 || !json.Valid(addressesRaw) {
-		addressesRaw = []byte("[]")
-	}
 
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, commit, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -379,18 +430,22 @@ func (h *MailboxCorporateDirectoryHandler) AdminCreateContact(c *gin.Context) {
 	pctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	created, err := q.PlatformInsertTenantDirectoryContact(pctx, store.PlatformInsertTenantDirectoryContactParams{
 		TenantID:     tenantID,
-		DisplayName:  displayName,
+		DisplayName:  req.DisplayName,
 		GivenName:    req.GivenName,
 		FamilyName:   req.FamilyName,
 		Organization: req.Organization,
 		Department:   req.Department,
 		JobTitle:     req.JobTitle,
-		Emails:       emailsRaw,
-		Phones:       phonesRaw,
-		Addresses:    addressesRaw,
+		Emails:       req.Emails,
+		Phones:       req.Phones,
+		Addresses:    req.Addresses,
 		Note:         req.Note,
 	})
 	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if err := commit(); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -413,25 +468,12 @@ func (h *MailboxCorporateDirectoryHandler) AdminUpdateContact(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}
-	displayName := strings.TrimSpace(req.DisplayName)
-	if len(displayName) == 0 || len(displayName) > 200 {
-		authError(c, http.StatusBadRequest, "DISPLAY_NAME_INVALID")
+	if errCode, valid := validateDirectoryContactRequest(&req); !valid {
+		authError(c, http.StatusBadRequest, errCode)
 		return
 	}
-	emailsRaw := req.Emails
-	if len(emailsRaw) == 0 || !json.Valid(emailsRaw) {
-		emailsRaw = []byte("[]")
-	}
-	phonesRaw := req.Phones
-	if len(phonesRaw) == 0 || !json.Valid(phonesRaw) {
-		phonesRaw = []byte("[]")
-	}
-	addressesRaw := req.Addresses
-	if len(addressesRaw) == 0 || !json.Valid(addressesRaw) {
-		addressesRaw = []byte("[]")
-	}
 
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, commit, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -442,22 +484,26 @@ func (h *MailboxCorporateDirectoryHandler) AdminUpdateContact(c *gin.Context) {
 	updated, err := q.PlatformUpdateTenantDirectoryContact(pctx, store.PlatformUpdateTenantDirectoryContactParams{
 		TenantID:     tenantID,
 		ID:           id,
-		DisplayName:  displayName,
+		DisplayName:  req.DisplayName,
 		GivenName:    req.GivenName,
 		FamilyName:   req.FamilyName,
 		Organization: req.Organization,
 		Department:   req.Department,
 		JobTitle:     req.JobTitle,
-		Emails:       emailsRaw,
-		Phones:       phonesRaw,
-		Addresses:    addressesRaw,
+		Emails:       req.Emails,
+		Phones:       req.Phones,
+		Addresses:    req.Addresses,
 		Note:         req.Note,
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CONTACT_NOT_FOUND")
 			return
 		}
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if err := commit(); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
@@ -476,7 +522,7 @@ func (h *MailboxCorporateDirectoryHandler) AdminDeleteContact(c *gin.Context) {
 		return
 	}
 
-	q, cleanup, err := h.getAdminQueries(c, tenantID)
+	q, commit, cleanup, err := h.getAdminQueries(c, tenantID)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DIRECTORY_UNAVAILABLE")
 		return
@@ -494,6 +540,10 @@ func (h *MailboxCorporateDirectoryHandler) AdminDeleteContact(c *gin.Context) {
 	}
 	if deleted == 0 {
 		authError(c, http.StatusNotFound, "CONTACT_NOT_FOUND")
+		return
+	}
+	if err := commit(); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
