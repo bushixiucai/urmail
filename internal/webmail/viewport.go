@@ -295,12 +295,8 @@ func rewriteWideInsets(n *html.Node) {
 	}
 }
 
-// rewriteMaxWidthCaps restates oversized fixed-pixel max-width caps as 100%
-// across every element: a max-width is already a cap, so pointing it at the
-// reading pane keeps the design intent without the overflow risk. Small
-// caps below the fluid threshold are design details and stay untouched.
-// Runs for every bucket, after the width rewrites (which never read
-// max-width, so the order is observationally equivalent).
+// rewriteMaxWidthCaps keeps the sender's desktop width while allowing the
+// same block to fit in a narrower reading pane.
 func rewriteMaxWidthCaps(n *html.Node) {
 	if n == nil {
 		return
@@ -319,7 +315,7 @@ func rewriteMaxWidthCaps(n *html.Node) {
 				if err != nil || px < fluidWidthThreshold {
 					return match
 				}
-				return m[1] + "100%"
+				return m[1] + "min(100%, " + strconv.Itoa(px) + "px)"
 			})
 		}
 	}
@@ -397,8 +393,8 @@ func rewriteFixedWidths(n *html.Node, isTop bool) {
 	}
 }
 
-// rewriteFluidWidths turns a full-width element (table, div, img) fluid:
-// large fixed widths stop clipping the reading pane by becoming 100%.
+// rewriteFluidWidths caps a fixed-width table or div at the reading pane
+// without expanding it beyond the original design width.
 // When forceFluid is set the element also gains the fluid style outright;
 // nested divs without it keep their markup when they declare no width of
 // their own, so flex and inline-block wrappers stop being stretched into
@@ -411,16 +407,10 @@ func rewriteFluidWidths(n *html.Node, forceFluid bool) {
 			n.Attr[i].Val = rewriteWidthStyle(n.Attr[i].Val)
 		}
 	}
-
-	for i := range n.Attr {
-		if !strings.EqualFold(n.Attr[i].Key, "width") {
-			continue
-		}
-		if m := widthAttrRE.FindStringSubmatch(n.Attr[i].Val); m != nil {
-			if px, _ := strconv.Atoi(m[1]); px >= fluidWidthThreshold {
-				n.Attr[i].Val = "100%"
-			}
-		}
+	if width, ok := fixedPixelWidth(n); ok && width >= fluidWidthThreshold {
+		// An HTML width attribute is a fallback for layouts without an
+		// inline width. Promote it to a capped rule so a narrow pane fits.
+		addFixedWidthStyle(n, width)
 	}
 	// Top-level containers and tables fill the pane so the layout scales
 	// as a whole. Nested divs with no width of their own are left alone:
@@ -429,6 +419,21 @@ func rewriteFluidWidths(n *html.Node, forceFluid bool) {
 	if forceFluid {
 		ensureFluidStyle(&n.Attr)
 	}
+}
+
+func addFixedWidthStyle(n *html.Node, width int) {
+	value := "width:min(100%, " + strconv.Itoa(width) + "px)"
+	for i := range n.Attr {
+		attr := &n.Attr[i]
+		if attr.Key != "style" {
+			continue
+		}
+		if !hasExplicitWidthRE.MatchString(attr.Val) {
+			attr.Val = strings.TrimRight(attr.Val, "; ") + ";" + value
+		}
+		return
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: "style", Val: value})
 }
 
 // rewriteImageSize keeps an authored pixel width as the image's natural
@@ -655,15 +660,12 @@ func rewriteWidthStyle(style string) string {
 			return match
 		}
 		px, _ := strconv.Atoi(m[2])
-		if px < 320 {
+		if px < fluidWidthThreshold {
 			return match
 		}
 		prefix := m[1]
 		suffix := m[3]
-		if prefix == "" {
-			return "max-width:100%;width:100%" + suffix
-		}
-		return prefix + "max-width:100%;width:100%" + suffix
+		return prefix + "width:min(100%, " + strconv.Itoa(px) + "px)" + suffix
 	})
 }
 
