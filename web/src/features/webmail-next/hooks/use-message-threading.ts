@@ -73,8 +73,6 @@ export function useMessageThreading(
       }
     }
 
-    const result: WebmailItem[] = [];
-
     // Helper to format MessageSummary into WebmailItem
     const toWebmailItem = (m: MessageSummary, isChild = false): WebmailItem => {
       const senderObj = m.from?.[0];
@@ -106,6 +104,17 @@ export function useMessageThreading(
         folderEnc: m.folder_enc,
       };
     };
+
+    type TopEntry = {
+      sortTime: number;
+      order: number;
+      rows: WebmailItem[];
+    };
+    const entries: TopEntry[] = [];
+    const indexOfMsg = new Map<MessageSummary, number>();
+    messages.forEach((m, idx) => {
+      if (m) indexOfMsg.set(m, idx);
+    });
 
     // Process threads: take the top message as representative
     for (const [, msgs] of threadGroups.entries()) {
@@ -141,8 +150,7 @@ export function useMessageThreading(
       );
       parentItem.sender = `${uniqueSenders.join(", ")} (${totalCount})`;
 
-      result.push(parentItem);
-
+      const rows: WebmailItem[] = [parentItem];
       if (isExpanded) {
         // Spec: children under the parent, oldest → newest (exclude the
         // representative which is the newest message).
@@ -150,16 +158,34 @@ export function useMessageThreading(
         children.forEach((child, index) => {
           const item = toWebmailItem(child, true);
           if (index === children.length - 1) item.isLastThreadChild = true;
-          result.push(item);
+          rows.push(item);
         });
       }
+      const minOrder = Math.min(
+        ...msgs.map((m) => indexOfMsg.get(m) ?? Number.MAX_SAFE_INTEGER),
+      );
+      entries.push({
+        sortTime: new Date(root?.date || 0).getTime() || 0,
+        order: minOrder,
+        rows,
+      });
     }
 
     // Process standalones
     for (const msg of standalones) {
-      result.push(toWebmailItem(msg));
+      entries.push({
+        sortTime: new Date(msg?.date || 0).getTime() || 0,
+        order: indexOfMsg.get(msg) ?? Number.MAX_SAFE_INTEGER,
+        rows: [toWebmailItem(msg)],
+      });
     }
 
+    entries.sort((a, b) => a.order - b.order);
+
+    const result: WebmailItem[] = [];
+    for (const entry of entries) {
+      result.push(...entry.rows);
+    }
     return result;
   }, [
     messages,

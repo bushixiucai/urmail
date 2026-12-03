@@ -86,6 +86,23 @@ interface ThemeInjectorProps {
   theme?: BrandTheme | null;
 }
 
+function contrastForeground(hex: string): string {
+  const raw = hex.trim().replace(/^#/, "");
+  if (raw.length !== 3 && raw.length !== 6) return "rgb(255, 255, 255)";
+  const full =
+    raw.length === 3
+      ? raw
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : raw;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? "rgb(24, 24, 27)" : "rgb(255, 255, 255)";
+}
+
 export function ThemeInjector({ theme }: ThemeInjectorProps) {
   useEffect(() => {
     if (!theme) return;
@@ -102,11 +119,18 @@ export function ThemeInjector({ theme }: ThemeInjectorProps) {
       document.head.appendChild(styleEl);
     }
 
-    const cssRules = Object.entries(safe)
-      .map(([key, value]) => `--${key}: ${value};`)
-      .join(" ");
+    const entries = Object.entries(safe).map(
+      ([key, value]) => `--${key}: ${value};`,
+    );
+    if (safe.primary) {
+      const fg = contrastForeground(safe.primary);
+      entries.push(`--brand-primary: ${safe.primary};`);
+      entries.push(`--vellum-cta: ${safe.primary};`);
+      entries.push(`--vellum-cta-hover: ${safe.primary};`);
+      entries.push(`--vellum-cta-foreground: ${fg};`);
+    }
 
-    styleEl.textContent = `:root { ${cssRules} }`;
+    styleEl.textContent = `:root { ${entries.join(" ")} }`;
     return () => styleEl?.remove();
   }, [theme]);
 

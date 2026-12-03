@@ -235,7 +235,7 @@ export function AiSettingsSection() {
     return (
       <div
         data-testid="ai-settings-loading"
-        className="animate-pulse space-y-4"
+        className="vellum-skeleton-fade space-y-4"
         aria-busy="true"
       >
         <div className="h-6 w-1/3 rounded bg-[var(--vellum-border)]" />

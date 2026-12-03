@@ -217,3 +217,107 @@
     opacity: 1 !important;
   }
 }
+
+:root.dark,
+.dark {
+  color-scheme: dark;
+  --vellum-ground: #121214;
+  --vellum-surface: #18181b;
+  --vellum-surface-muted: #1f1f23;
+  --vellum-surface-subtle: var(--vellum-surface-muted);
+  --vellum-surface-inset: #27272a;
+  --vellum-border: rgba(255, 255, 255, 0.09);
+  --vellum-border-subtle: rgba(255, 255, 255, 0.05);
+  --vellum-border-strong: rgba(255, 255, 255, 0.18);
+  --vellum-border-inset: rgba(255, 255, 255, 0.12);
+  --vellum-ink: #f4f4f5;
+  --vellum-ink-secondary: #a1a1aa;
+  --vellum-ink-tertiary: #a1a1aa;
+  --vellum-ink-read: var(--vellum-ink-secondary);
+  --vellum-ink-emphasis: #e4e4e7;
+  --vellum-ink-muted: #71717a;
+  --vellum-ink-disabled: #52525b;
+  --vellum-ink-hover: #e4e4e7;
+  --vellum-row-hover: rgba(255, 255, 255, 0.05);
+  --vellum-row-selected: rgba(255, 255, 255, 0.07);
+  --vellum-row-active: rgba(59, 130, 246, 0.14);
+  --vellum-star: #fbbf24;
+  --elev-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --elev-toast: 0 8px 20px rgba(0, 0, 0, 0.5);
+  --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --brand-primary: #60a5fa;
+  --vellum-brand-strong: #93c5fd;
+  --vellum-brand-soft: rgba(59, 130, 246, 0.16);
+  --vellum-brand-border: rgba(59, 130, 246, 0.32);
+  --vellum-cta: var(--vellum-ink);
+  --vellum-cta-hover: var(--vellum-ink-hover);
+  --vellum-cta-foreground: #18181b;
+  --vellum-ai-accent: #f59e0b;
+  --vellum-ai-accent-strong: #fbbf24;
+  --vellum-ai-accent-soft: #231f1a;
+  --vellum-warning-fill: rgba(146, 64, 14, 0.25);
+  --vellum-warning-fill-soft: rgba(146, 64, 14, 0.16);
+  --vellum-warning-border: rgba(245, 158, 11, 0.35);
+  --vellum-warning-text: #fbbf24;
+  --vellum-warning-text-strong: #fcd34d;
+  --vellum-warning-text-deep: #fde68a;
+  --vellum-danger-fill: rgba(153, 27, 27, 0.32);
+  --vellum-danger-fill-soft: rgba(153, 27, 27, 0.2);
+  --vellum-danger-border: rgba(248, 113, 113, 0.32);
+  --vellum-danger-border-strong: rgba(248, 113, 113, 0.45);
+  --vellum-danger-ring: #f87171;
+  --vellum-danger-text: #fca5a5;
+  --vellum-danger-strong: #ef4444;
+  --vellum-danger-strong-hover: #f87171;
+  --vellum-success-fill: rgba(22, 101, 52, 0.24);
+  --vellum-success-border: rgba(74, 222, 128, 0.32);
+  --vellum-success-text: #86efac;
+  --vellum-success-text-strong: #4ade80;
+}
+
+:root.dark .vellum-shell,
+.dark .vellum-shell {
+  --background: #121214;
+  --foreground: #f4f4f5;
+  --card: #18181b;
+  --popover: #18181b;
+  --muted: #1f1f23;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.14);
+  --primary: #f4f4f5;
+  --primary-foreground: #18181b;
+  --secondary: #1f1f23;
+  --ring: #a1a1aa;
+}
+
+.webmail-vellum-root ::selection {
+  background-color: var(--vellum-brand-soft);
+  color: var(--vellum-ink);
+}
+
+.webmail-vellum-root * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--vellum-border-strong) transparent;
+}
+
+@keyframes vellum-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.vellum-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--vellum-surface-muted) 25%,
+    var(--vellum-surface-inset) 50%,
+    var(--vellum-surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: vellum-shimmer 1.6s infinite linear;
+}

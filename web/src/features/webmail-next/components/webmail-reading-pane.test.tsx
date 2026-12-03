@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  cleanup,
+  waitFor,
+} from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { WebmailReadingPane } from "./webmail-reading-pane";
 import type { MessageDetail } from "@/features/webmail/mailbox-api";
@@ -163,13 +169,26 @@ describe("WebmailReadingPane", () => {
     );
   });
 
-  it("renders attachment cards and handles download trigger", () => {
+  it("renders attachment cards and handles download trigger", async () => {
+    const mailboxApi = await import("@/features/webmail/mailbox-api");
+    const dlSpy = vi
+      .spyOn(mailboxApi, "downloadAttachment")
+      .mockResolvedValue(undefined);
     render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
 
     expect(screen.getByTestId("attachment-card-2")).toBeTruthy();
     expect(screen.getByText("Report_Q3.pdf")).toBeTruthy();
-    const downloadLink = screen.getByTestId("download-attachment-2");
-    expect(downloadLink.getAttribute("href")).toContain("/attachments/2");
+    const downloadBtn = screen.getByTestId("download-attachment-2");
+    fireEvent.click(downloadBtn);
+    await waitFor(() => {
+      expect(dlSpy).toHaveBeenCalledWith(
+        "INBOX",
+        101,
+        "2",
+        "Report_Q3.pdf",
+        undefined,
+      );
+    });
   });
 
   it("handles instant add sender to contacts", async () => {

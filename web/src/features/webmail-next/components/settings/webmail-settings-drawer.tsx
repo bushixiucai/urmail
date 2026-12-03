@@ -255,7 +255,7 @@ export function WebmailSettingsDrawer({
                 <div
                   data-testid="settings-tab-skeleton"
                   aria-busy="true"
-                  className="animate-pulse space-y-3"
+                  className="vellum-skeleton-fade space-y-3"
                 >
                   <div className="h-4 w-1/3 rounded bg-[var(--vellum-border)]" />
                   <div className="h-24 w-full rounded bg-[var(--vellum-border)]" />

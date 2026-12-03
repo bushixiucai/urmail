@@ -230,10 +230,11 @@ function PlatformAdminRoute({ children }: { children: React.ReactNode }) {
 }
 
 function MailAliasRoute() {
+  const search = window.location.search || "";
   if (hasMailboxSession()) {
-    return <Navigate to="/webmail/inbox" replace />;
+    return <Navigate to={`/webmail/inbox${search}`} replace />;
   }
-  return <Navigate to="/webmail/login" replace />;
+  return <Navigate to={`/webmail/login${search}`} replace />;
 }
 
 function WebmailRoute() {

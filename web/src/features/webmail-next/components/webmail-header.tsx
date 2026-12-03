@@ -11,8 +11,16 @@ import {
   BookUser,
   Check,
   MoreHorizontal,
+  Sun,
+  Moon,
+  Columns3,
+  Rows3,
 } from "lucide-react";
 import type { DensityMode } from "../types";
+import type {
+  DesktopLayoutMode,
+  VellumThemeMode,
+} from "../use-webmail-preferences";
 import { useIsMobileViewport } from "../hooks/use-is-mobile-viewport";
 import { useDismissable } from "../hooks/use-dismissable";
 import {
@@ -38,6 +46,10 @@ interface WebmailHeaderProps {
   folders?: MailboxFolder[];
   searchParams?: AdvancedSearchParams;
   onApplyAdvancedSearch?: (params: AdvancedSearchParams) => void;
+  themeMode?: VellumThemeMode;
+  onToggleTheme?: () => void;
+  desktopLayout?: DesktopLayoutMode;
+  onToggleDesktopLayout?: () => void;
 }
 
 export function WebmailHeader({
@@ -57,6 +69,10 @@ export function WebmailHeader({
   folders = [],
   searchParams,
   onApplyAdvancedSearch,
+  themeMode = "light",
+  onToggleTheme,
+  desktopLayout = "split",
+  onToggleDesktopLayout,
 }: WebmailHeaderProps) {
   const { t } = useTranslation();
   const brand = usePublicBrand();
@@ -125,7 +141,7 @@ export function WebmailHeader({
               }
             }}
             placeholder={t("webmail.header.search_placeholder")}
-            className="w-full min-w-0 h-8 pl-9 pr-16 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent focus:bg-white focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none transition-all"
+            className="w-full min-w-0 h-8 pl-9 pr-16 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none transition-all"
           />
           {onOpenAdvancedSearch && (
             <button
@@ -194,7 +210,7 @@ export function WebmailHeader({
             <div
               role="menu"
               data-testid="webmail-density-menu"
-              className="absolute right-0 top-8 z-40 min-w-36 bg-white border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
+              className="absolute right-0 top-8 z-40 min-w-36 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
             >
               {(Object.keys(densityLabel) as DensityMode[]).map((mode) => (
                 <button
@@ -216,6 +232,38 @@ export function WebmailHeader({
             </div>
           )}
         </div>
+        {onToggleDesktopLayout && (
+          <button
+            data-testid="webmail-layout-toggle-btn"
+            type="button"
+            onClick={onToggleDesktopLayout}
+            className="max-lg:hidden flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+            aria-label={t("webmail_next.toggle_layout", "Switch Layout")}
+            title={t("webmail_next.toggle_layout", "Switch Layout")}
+          >
+            {desktopLayout === "split" ? (
+              <Rows3 className="w-4 h-4" />
+            ) : (
+              <Columns3 className="w-4 h-4" />
+            )}
+          </button>
+        )}
+        {onToggleTheme && (
+          <button
+            data-testid="webmail-theme-toggle-btn"
+            type="button"
+            onClick={onToggleTheme}
+            className="flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+            aria-label={t("webmail_next.toggle_theme", "Toggle Theme")}
+            title={t("webmail_next.toggle_theme", "Toggle Theme")}
+          >
+            {themeMode === "dark" ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Moon className="w-4 h-4" />
+            )}
+          </button>
+        )}
         {onOpenContacts && (
           <button
             data-testid="webmail-contacts-btn"
@@ -259,8 +307,43 @@ export function WebmailHeader({
               <div
                 role="menu"
                 data-testid="webmail-more-menu"
-                className="absolute right-0 top-11 z-40 min-w-40 bg-white border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
+                className="absolute right-0 top-11 z-40 min-w-40 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
               >
+                {onToggleDesktopLayout && (
+                  <button
+                    data-testid="webmail-layout-toggle-btn"
+                    type="button"
+                    onClick={onToggleDesktopLayout}
+                    className="max-lg:hidden flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+                    aria-label={t(
+                      "webmail_next.toggle_layout",
+                      "Switch Layout",
+                    )}
+                    title={t("webmail_next.toggle_layout", "Switch Layout")}
+                  >
+                    {desktopLayout === "split" ? (
+                      <Rows3 className="w-4 h-4" />
+                    ) : (
+                      <Columns3 className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
+                {onToggleTheme && (
+                  <button
+                    data-testid="webmail-theme-toggle-btn"
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+                    aria-label={t("webmail_next.toggle_theme", "Toggle Theme")}
+                    title={t("webmail_next.toggle_theme", "Toggle Theme")}
+                  >
+                    {themeMode === "dark" ? (
+                      <Sun className="w-4 h-4" />
+                    ) : (
+                      <Moon className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
                 {onOpenContacts && (
                   <button
                     data-testid="webmail-more-contacts"
