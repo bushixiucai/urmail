@@ -39,6 +39,7 @@ func TestReceiveAuthSlotAppendsAfterSigningChain(t *testing.T) {
 		want string
 	}{
 		{"default", func(n *postfix.NodeConfig) {}, "smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:11339\n"},
+		{"compose-no-duplicate", func(n *postfix.NodeConfig) { n.ConfigDir = "/srv/urmail/config/postfix" }, "smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:11339\n"},
 		{"v80-preserve", func(n *postfix.NodeConfig) { n.V80Preserve = true; n.PolicyEnabled = true }, "smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:8893, inet:127.0.0.1:11339\n"},
 		{"v80-preserve-external", func(n *postfix.NodeConfig) {
 			n.V80Preserve = true

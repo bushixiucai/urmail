@@ -23,13 +23,12 @@ func renderDovecotConf(node NodeConfig) string {
 	b.WriteString("# Protocols and Core\n")
 	b.WriteString("protocols = imap pop3 lmtp sieve\n")
 	// Compose topology (IncludePrefix injected): no syslog inside the
-	// container, so Dovecot must log to stdout for docker logs — otherwise
-	// delivery/auth logging disappears entirely (post-cutover QA TC-12).
-	// Host deployments keep the syslog default.
+	// container, so Dovecot writes mail events to the shared log file;
+	// host deployments keep the syslog default.
 	if node.IncludePrefix != "" {
-		b.WriteString("log_path = /dev/stdout\n")
-		b.WriteString("info_log_path = /dev/stdout\n")
-		b.WriteString("debug_log_path = /dev/stdout\n")
+		b.WriteString("log_path = /var/log/urmail/mail.log\n")
+		b.WriteString("info_log_path = /var/log/urmail/mail.log\n")
+		b.WriteString("debug_log_path = /var/log/urmail/mail.log\n")
 	}
 	b.WriteString("mail_plugins = quota acl\n")
 	b.WriteString("listen = *\n")

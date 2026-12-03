@@ -75,3 +75,29 @@ func TestSpamMilterChain(t *testing.T) {
 		})
 	}
 }
+
+// TestComposeSpamMilterChain verifies that the Compose production shape
+// (!V80Preserve && ConfigDir != "") wires the inbound spam verdict milter
+// (127.0.0.1:11339) into smtpd_milters after the DKIM signer, while keeping
+// non_smtpd_milters on the signer only and milter_default_action = accept.
+func TestComposeSpamMilterChain(t *testing.T) {
+	node := composeNode()
+	files, err := postfix.Generate(node, postfix.Snapshot{Domains: []postfix.Domain{{FQDN: "example.com", Status: "active"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := files[postfix.FileMainCF]
+	for _, required := range []string{
+		"milter_default_action = accept\n",
+		"milter_protocol = 6\n",
+		"smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:11339\n",
+		"non_smtpd_milters = inet:127.0.0.1:12301\n",
+	} {
+		if !strings.Contains(main, required) {
+			t.Fatalf("compose main.cf missing %q:\n%s", required, main)
+		}
+	}
+	if strings.Contains(files[postfix.FileMasterCF], "11339") {
+		t.Fatal("compose master.cf must not reference the spam milter")
+	}
+}

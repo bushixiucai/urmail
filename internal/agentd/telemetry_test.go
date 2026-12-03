@@ -137,3 +137,100 @@ func TestMailLogEmptyAndRotatedPartialTailNeverAdvanceHealthy(t *testing.T) {
 		t.Fatal("rotated partial tail silently stuck on a healthy cursor")
 	}
 }
+
+func TestSelectMailLogPaths(t *testing.T) {
+	t.Setenv("URMAIL_RENDERED_CONFIG_DIR", "/srv/urmail/config")
+	cur, rot, isCompose := selectMailLogPaths()
+	if !isCompose || cur != composeMailLogPath || rot != composeMailLogRotatedPath {
+		t.Fatalf("expected compose log paths, got cur=%q rot=%q isCompose=%v", cur, rot, isCompose)
+	}
+
+	t.Setenv("URMAIL_RENDERED_CONFIG_DIR", "")
+	if _, err := os.Lstat(composeMailLogPath); os.IsNotExist(err) {
+		cur, rot, isCompose = selectMailLogPaths()
+		if isCompose || cur != hostMailLogPath || rot != hostMailLogRotatedPath {
+			t.Fatalf("expected host log paths, got cur=%q rot=%q isCompose=%v", cur, rot, isCompose)
+		}
+	}
+}
+
+func TestRotateMailLogIfNeededAndSeamlessDrain(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "mail.log")
+	rotated := filepath.Join(dir, "mail.log.1")
+
+	if err := os.WriteFile(current, []byte("line1\nline2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := readMailLogFiles(current, rotated, MailLogReadParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Data != "line1\nline2\n" {
+		t.Fatalf("unexpected initial read: %+v", first)
+	}
+
+	reopened := 0
+	rotatedNow, err := rotateMailLogIfNeeded(current, rotated, 1024, func() { reopened++ })
+	if err != nil || rotatedNow || reopened != 0 {
+		t.Fatalf("unexpected rotation below threshold: rotated=%v reopened=%d err=%v", rotatedNow, reopened, err)
+	}
+
+	// Append more data so file exceeds small test threshold (20 bytes).
+	f, err := os.OpenFile(current, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("line3-after-first-read\n"); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	rotatedNow, err = rotateMailLogIfNeeded(current, rotated, 20, func() { reopened++ })
+	if err != nil || !rotatedNow || reopened != 1 {
+		t.Fatalf("expected rotation above threshold: rotated=%v reopened=%d err=%v", rotatedNow, reopened, err)
+	}
+
+	info, err := os.Lstat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != 0o666 {
+		t.Fatalf("recreated mail.log has unexpected mode/size: mode=%v size=%d", info.Mode(), info.Size())
+	}
+
+	// Drain remaining line from .1 while new mail.log is still empty.
+	drained, err := readMailLogFiles(current, rotated, MailLogReadParams{Identity: first.Identity, Offset: first.EndOffset})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drained.Identity != first.Identity || drained.Data != "line3-after-first-read\n" || drained.Reset {
+		t.Fatalf("expected seamless drain from .1: %+v", drained)
+	}
+
+	// Write first line to new mail.log and verify clean transition with no gap.
+	if err := os.WriteFile(current, []byte("new-gen-line1\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	next, err := readMailLogFiles(current, rotated, MailLogReadParams{Identity: drained.Identity, Offset: drained.EndOffset})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.Reset || next.GapReason != "" || next.Data != "new-gen-line1\n" {
+		t.Fatalf("expected clean transition to new mail.log: %+v", next)
+	}
+
+	// Symlink must be rejected by rotation.
+	symTarget := filepath.Join(dir, "target")
+	if err := os.WriteFile(symTarget, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(current)
+	if err := os.Symlink(symTarget, current); err != nil {
+		t.Fatal(err)
+	}
+	if rotatedSym, err := rotateMailLogIfNeeded(current, rotated, 1, func() { reopened++ }); err == nil || rotatedSym {
+		t.Fatalf("rotation must reject symlink: rotated=%v err=%v", rotatedSym, err)
+	}
+}
