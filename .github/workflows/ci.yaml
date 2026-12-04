@@ -140,16 +140,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # B1 keeps PostgreSQL and SQLite sqlc outputs in separate configs and
-      # generated package directories. The check regenerates both into private
-      # scratch paths, compares them to their own checked-in outputs, and compiles
-      # both packages; SQLite generation must never write over PostgreSQL output.
       - name: sqlc drift check
         run: |
           bash scripts/ci-go-install.sh github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0
           export PATH="$(go env GOPATH)/bin:$PATH"
           make sqlc-check
-          git diff --exit-code -- internal/store/generated
 
 
       # Phase 1 S0: deprecated DB functions must stay unreferenced in code.

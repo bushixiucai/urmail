@@ -47,8 +47,6 @@ type Querier interface {
 	ArchiveCasesSources(ctx context.Context, arg ArchiveCasesSourcesParams) ([]ArchiveCasesSourcesRow, error)
 	ArchiveCasesWithdrawApproval(ctx context.Context, arg ArchiveCasesWithdrawApprovalParams) (int64, error)
 	ArchiveRetentionCandidateDigest(ctx context.Context, arg ArchiveRetentionCandidateDigestParams) (ArchiveRetentionCandidateDigestRow, error)
-	AuditLegacyCredentialUse(ctx context.Context, arg AuditLegacyCredentialUseParams) error
-	AuthenticateApplicationCredential(ctx context.Context, arg AuthenticateApplicationCredentialParams) (AuthenticateApplicationCredentialRow, error)
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
 	CancelQueuedMarketingRecipients(ctx context.Context, arg CancelQueuedMarketingRecipientsParams) (int64, error)
 	ChangeMarketingCampaignState(ctx context.Context, arg ChangeMarketingCampaignStateParams) (MarketingCampaigns, error)
@@ -106,7 +104,6 @@ type Querier interface {
 	CountMarketingFlowDefinitions(ctx context.Context, tenantID int64) (int64, error)
 	CountMarketingFlowLiveInstances(ctx context.Context, tenantID int64) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) (MailboxAliases, error)
-	CreateApplicationCredential(ctx context.Context, arg CreateApplicationCredentialParams) (CreateApplicationCredentialRow, error)
 	// Append-only audit trail for tenant-visible history.
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLogs, error)
 	CreateChannelAttribution(ctx context.Context, arg CreateChannelAttributionParams) (ChannelAttribution, error)
@@ -178,7 +175,6 @@ type Querier interface {
 	GetDomainProvisioning(ctx context.Context, arg GetDomainProvisioningParams) (GetDomainProvisioningRow, error)
 	GetDomainTransportSecurity(ctx context.Context, arg GetDomainTransportSecurityParams) (DomainTransportSecurity, error)
 	GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error)
-	GetLegacySession(ctx context.Context, id string) (GetLegacySessionRow, error)
 	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
 	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error)
 	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error)
@@ -237,7 +233,6 @@ type Querier interface {
 	InsertArchiveEntry(ctx context.Context, arg InsertArchiveEntryParams) (ArchiveEntries, error)
 	InsertMailboxAIChunk(ctx context.Context, arg InsertMailboxAIChunkParams) (int64, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
-	ListApplicationCredentials(ctx context.Context, userID int64) ([]ListApplicationCredentialsRow, error)
 	ListArchiveEntriesByTenant(ctx context.Context, arg ListArchiveEntriesByTenantParams) ([]ArchiveEntries, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
 	// several audit rows can share the same timestamp (M6 review D11).
@@ -309,8 +304,6 @@ type Querier interface {
 	MailboxSpamRemoveSenderList(ctx context.Context, arg MailboxSpamRemoveSenderListParams) (int64, error)
 	MailboxSpamSetSenderList(ctx context.Context, arg MailboxSpamSetSenderListParams) (int64, error)
 	MailboxSpamTokenStats(ctx context.Context, arg MailboxSpamTokenStatsParams) ([]MailboxSpamTokenStatsRow, error)
-	MarkSessionLegacyOnly(ctx context.Context, id string) error
-	// Platform-only authentication queries; never used as tenant-scoped stores.
 	MarkSessionMFAVerified(ctx context.Context, id string) error
 	MarketingCampaignReportSnapshot(ctx context.Context, arg MarketingCampaignReportSnapshotParams) ([]byte, error)
 	MarketingFlowReportSnapshot(ctx context.Context, arg MarketingFlowReportSnapshotParams) ([]byte, error)
@@ -891,7 +884,6 @@ type Querier interface {
 	RestoreArchiveCopy(ctx context.Context, arg RestoreArchiveCopyParams) (int64, error)
 	RetryMarketingFlowInstance(ctx context.Context, arg RetryMarketingFlowInstanceParams) (bool, error)
 	ReviewDNSPlan(ctx context.Context, arg ReviewDNSPlanParams) error
-	RevokeApplicationCredential(ctx context.Context, arg RevokeApplicationCredentialParams) (int64, error)
 	RevokeComplianceGrant(ctx context.Context, arg RevokeComplianceGrantParams) (ComplianceGrants, error)
 	RevokeDNSCredential(ctx context.Context, arg RevokeDNSCredentialParams) error
 	RotateDomainChallenge(ctx context.Context, arg RotateDomainChallengeParams) (RotateDomainChallengeRow, error)

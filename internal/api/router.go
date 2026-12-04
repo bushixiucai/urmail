@@ -4,7 +4,6 @@ package api
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,7 +30,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -100,12 +98,6 @@ type Options struct {
 
 	// Audit receives one row per successful mutating tenant request.
 	Audit middleware.AuditWriter
-	// SQLiteStore, when non-nil, wires the slice-1 mailbox native surface
-	// (login/session + self settings, V2 contract §5) to the authoritative
-	// SQLite file instead of PostgreSQL. It is a runtime engine selector for
-	// the migration candidate, never a fallback: routes outside the slice
-	// keep their PG wiring and stay unavailable in SQLite mode.
-	SQLiteStore *sql.DB
 	// Secrets encrypts TOTP seeds at rest. Nil keeps legacy plaintext support.
 	Secrets handlers.SecretsBox
 	// DNSProvider writes verification records for delegated domains when set.
@@ -156,19 +148,6 @@ func workloadTenantGroup(v1 *gin.RouterGroup, opts Options, auth middleware.Sess
 
 // New builds the gin engine with all middleware and routes attached.
 func New(opts Options) *gin.Engine {
-	db.SetIsolationHook(isolation.DBTXScopeHook())
-	db.SetQuerierHook(isolation.WrapQuerier)
-	// Single-engine guard (V2 §1.9): the SQLite runtime candidate must never
-	// share a process with PostgreSQL pools — any non-nil pool would let a
-	// feature route bypass the authoritative single store. Fail before any
-	// route, middleware or default pool wiring exists.
-	if opts.SQLiteStore != nil {
-		for _, pool := range []*db.Pool{opts.AppPool, opts.PlatformPool, opts.AIAppPool, opts.AIPlatformPool, opts.MarketingAppPool, opts.MarketingPlatformPool} {
-			if pool != nil {
-				panic("api.New: SQLiteStore and PostgreSQL pools are mutually exclusive (single-engine ruling, contract V2 §1.9)")
-			}
-		}
-	}
 	opts = workloadPoolDefaults(opts)
 	if opts.Logger == nil {
 		opts.Logger = zap.NewNop()
@@ -183,29 +162,7 @@ func New(opts Options) *gin.Engine {
 	if opts.DevMode {
 		devCanonical = ""
 	}
-	// Brand boundary keeps the same lookup-based core in both engines: the
-	// SQLite slice-1 store implements BrandHostLookup directly, so branded
-	// requests are scoped (and stale hosts rejected) even with no PG pool.
-	sqliteMode := opts.SQLiteStore != nil
-	// #178: the public MTA-STS policy read is the only SQLite-mode route that
-	// needs a platform-scoped handle on the authoritative store. Derive one
-	// from SQLiteStore itself; no PostgreSQL pool is introduced and no other
-	// SQLite feature gate or protected route is widened. NewSQLitePool only
-	// fails on a nil handle or an invalid scope, both excluded here, but keep
-	// the nil result fail-closed at the route below.
-	var sqlitePlatformPool *db.Pool
-	if sqliteMode {
-		if pool, err := db.NewSQLitePool(opts.SQLiteStore, isolation.ScopePlatform); err == nil {
-			sqlitePlatformPool = pool
-		}
-	}
-	sqliteStore := handlers.SQLiteMailboxStore{DB: opts.SQLiteStore}
-	var brandHostBoundaryMiddleware gin.HandlerFunc
-	if sqliteMode {
-		brandHostBoundaryMiddleware = middleware.BrandHostBoundaryLookup(sqliteStore, devCanonical)
-	} else {
-		brandHostBoundaryMiddleware = middleware.BrandHostBoundary(opts.PlatformPool, devCanonical)
-	}
+	brandHostBoundaryMiddleware := middleware.BrandHostBoundary(opts.PlatformPool, devCanonical)
 	engine.Use(brandHostBoundaryMiddleware)
 	engine.Use(collaborationProtocolGate(opts))
 	clientConfig := autoconfig.Config{PrimaryMailHost: opts.MyHostname, POP3Enabled: true, CardDAVPath: "/api/v1/carddav/", CalDAVPath: "/caldav/", EASPath: "/Microsoft-Server-ActiveSync"}
@@ -281,12 +238,7 @@ func New(opts Options) *gin.Engine {
 		marketingPlatformQueries = db.Queries(opts.MarketingPlatformPool)
 	}
 
-	var authHandler *handlers.AuthHandler
-	if opts.SQLiteStore != nil {
-		authHandler = handlers.NewAuthHandler(handlers.NewSQLiteAuthStore(opts.SQLiteStore))
-	} else {
-		authHandler = handlers.NewAuthHandler(authStore)
-	}
+	authHandler := handlers.NewAuthHandler(authStore)
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
 	authHandler.Issuer = opts.AppName
@@ -308,35 +260,8 @@ func New(opts Options) *gin.Engine {
 	archiveEvidence := handlers.ArchiveEvidence{Q: platformQueries}
 	archiveContent := &handlers.ArchiveContentHandler{Store: appQueries, Root: opts.ArchiveRoot}
 	transportHandler := handlers.NewTransportSecurityHandler(opts.PlatformPool, opts.AppPool, opts.MyHostname, opts.Reconcile)
-	// Only the public policy read gets the SQLite platform-scoped handle. TLS
-	// intake, tenant writes and every other SQLite gate stay exactly as they
-	// were; the extra handler is never reused by those routes.
-	var sqlitePolicyHandler *handlers.TransportSecurityHandler
-	if sqlitePlatformPool != nil {
-		sqlitePolicyHandler = handlers.NewTransportSecurityHandler(sqlitePlatformPool, nil, opts.MyHostname, opts.Reconcile)
-	}
-	engine.GET("/.well-known/mta-sts.txt", func(c *gin.Context) {
-		if sqliteMode {
-			if sqlitePolicyHandler == nil {
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-					"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-				})
-				return
-			}
-			sqlitePolicyHandler.Policy(c)
-			return
-		}
-		transportHandler.Policy(c)
-	})
-	engine.POST("/api/v1/tls-reports/:fqdn", middleware.RateLimitWindow(30, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP() + "/" + c.Param("fqdn"), true }), func(c *gin.Context) {
-		if sqliteMode {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-				"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-			})
-			return
-		}
-		transportHandler.Intake(c)
-	})
+	engine.GET("/.well-known/mta-sts.txt", transportHandler.Policy)
+	engine.POST("/api/v1/tls-reports/:fqdn", middleware.RateLimitWindow(30, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP() + "/" + c.Param("fqdn"), true }), transportHandler.Intake)
 	supportHandler := &handlers.SupportHandler{Store: appQueries, Platform: platformQueries, PlatformPool: opts.PlatformPool, DiagnosticKey: []byte(opts.QuoteHMACKey)}
 	recallHandler := &handlers.RecallHandler{AppPool: opts.AppPool, Store: appQueries, Platform: platformQueries, Expunger: opts.Recall}
 	auditHandler := handlers.NewAuditHandler(appQueries)
@@ -345,22 +270,9 @@ func New(opts Options) *gin.Engine {
 	brandingHandler.PrimaryHost = opts.MyHostname
 	brandingHandler.AppName = opts.AppName
 	brandingHandler.Reconcile = opts.Reconcile
-	// pm-be-brand174-sqlite-public-read: the slice runtime serves the public
-	// branding reads from SQLite with application-layer tenant binding.
-	if sqliteMode {
-		brandingHandler.PublicReads = &handlers.SQLiteBrandingPublicStore{DB: opts.SQLiteStore}
-	}
 	platformHandler := handlers.NewPlatformHandler(platformQueries)
 	platformHandler.Pool = opts.PlatformPool
 	platformHandler.Reconcile = opts.Reconcile
-	legacyTenantID := int64(1)
-	if platformQueries != nil {
-		platCtx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-		if tenants, err := platformQueries.PlatformListTenants(platCtx); err == nil && len(tenants) > 0 {
-			legacyTenantID = tenants[0].ID
-		}
-	}
-	legacyHandler := handlers.NewLegacyHandler(authStore, platformQueries, legacyTenantID, opts.Version)
 	notificationHandler := &handlers.NotificationHandler{Store: appQueries}
 	platformNotifications := &handlers.NotificationHandler{Store: platformQueries}
 	bridgeKey := []byte(opts.RoundcubeBridgeKey)
@@ -388,26 +300,8 @@ func New(opts Options) *gin.Engine {
 	mailboxAuthStore := handlers.MailboxNativeAuth(nativeStore)
 	mailboxSessionsStore := handlers.MailboxNativeSessions(nativeStore)
 	mailboxSelfSettings := handlers.MailboxSelfSettingsStore(handlers.StoreMailboxSelfSettings{Pool: opts.PlatformPool})
-	// Rules stay PG-only: the managed-Sieve queries are not part of the
-	// slice-1 allow set. In SQLite mode the concrete PG implementation must
-	// not be reachable at all, so the interface stays nil (rulesReady 503s).
 	var mailboxRules handlers.MailboxRulesStore = handlers.StoreMailboxRules{Pool: opts.PlatformPool}
-	// Slice-1.5: folder/message listings are IMAP-backed in SQLite mode too.
-	// The SQLite index tables (mailbox_folders/mailbox_messages) still have
-	// no production writer, and wiring them here answered a silently empty
-	// list while Dovecot held the real messages (post-cutover QA TC-13a).
-	// Leaving ReadOnlyStore nil routes the read-only listing handlers through
-	// the live dialIMAP path, so the webmail serves the authoritative Dovecot
-	// data with its real UIDVALIDITY instead of a placeholder. Fail-loud
-	// IMAP_UNAVAILABLE (502) replaces any wrong-empty answer.
 	var mailboxReadOnly handlers.MailboxReadOnlyStore
-	if sqliteMode {
-		mailboxSessionLookup = sqliteStore
-		mailboxAuthStore = sqliteStore
-		mailboxSessionsStore = sqliteStore
-		mailboxSelfSettings = sqliteStore
-		mailboxRules = nil
-	}
 	smtpAddr := opts.SMTPAddr
 	if smtpAddr == "" {
 		smtpAddr = "127.0.0.1:587"
@@ -423,7 +317,7 @@ func New(opts Options) *gin.Engine {
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:            opts.MyHostname,
 		StorageRoot:         opts.StorageRoot,
-		Enabled:             opts.WebmailNative && (platformQueries != nil || sqliteMode),
+		Enabled:             opts.WebmailNative && platformQueries != nil,
 		Auth:                mailboxAuthStore,
 		Sessions:            mailboxSessionsStore,
 		ReadOnlyStore:       mailboxReadOnly,
@@ -443,10 +337,6 @@ func New(opts Options) *gin.Engine {
 		SelfSettings: mailboxSelfSettings,
 		Rules:        mailboxRules,
 		Sieve:        opts.SieveActivator,
-		// SQLite slice-1: Basic protocol authentication validates
-		// credentials only — no session-row write, no vault, no bearer
-		// (contract V2 §5).
-		ProtocolValidateOnly: sqliteMode,
 	}
 	if opts.WebmailSubmitter != nil {
 		mailboxNative.Submitter = opts.WebmailSubmitter
@@ -460,18 +350,6 @@ func New(opts Options) *gin.Engine {
 		easServer.SenderAllowed = mailboxNative.SelfSettings.SenderIdentityAllowed
 		easServer.EmailFolders = eas.EmailFoldersFrom(mailboxNative.Dialer, webmailVault)
 		easServer.Mail = eas.MailSourceFromDialer(mailboxNative.Dialer, webmailVault)
-		mailboxNative.EAS = easServer
-	}
-	// Compose v2 unlock (contract r3, M2 wiring): when the slice store is
-	// present the EAS transport face is served by the SQLite EAS server; the
-	// per-command whitelist and clean rejections live inside the transport.
-	if sqliteMode && opts.SQLiteStore != nil && protocolEnabled(opts.EASEnabled) {
-		easServer := eas.NewServerSQLite(
-			eas.NewSQLiteSyncStorage(opts.SQLiteStore),
-			eas.MailSourceFromDialer(mailboxNative.Dialer, webmailVault),
-			eas.EmailFoldersFrom(mailboxNative.Dialer, webmailVault),
-			mailboxNative.Submitter, mailboxNative.Dialer, webmailVault,
-			mailboxNative.MaySend, mailboxNative.SelfSettings.SenderIdentityAllowed)
 		mailboxNative.EAS = easServer
 	}
 	// AI methods get their own pool without moving core mailbox operations.
@@ -530,36 +408,11 @@ func New(opts Options) *gin.Engine {
 			engine.Handle(method, "/api/v1/caldav/*path", protocolAuth, serveCalendar)
 		}
 	}
-	// Standard devices authenticate here, before the shared EAS transport.
-	// SQLite slice-1 single default-deny boundary for native entry points
-	// OUTSIDE the mailboxAuthed group that reach real provider/write
-	// surfaces (the EAS alias through protocol auth, the image proxy
-	// fetch). Protocol auth stays a side-effect-free validation (no
-	// session-row write via ProtocolValidateOnly); the gate then denies the
-	// surface before any provider handling — 503 FEATURE_UNAVAILABLE, no
-	// Retry-After, no fallback. PG mode never sees the gate.
-	sqliteNativeGate := func(c *gin.Context) {
-		if !sqliteMode {
-			c.Next()
-			return
-		}
-		// Compose v2 unlock: the EAS transport face passes the gate once the
-		// SQLite EAS server is wired — the per-command whitelist and clean
-		// rejections are enforced inside the transport (contract r3 §0).
-		if opts.SQLiteStore != nil && protocolEnabled(opts.EASEnabled) &&
-			(c.Request.URL.Path == "/api/v1/eas" || c.Request.URL.Path == "/Microsoft-Server-ActiveSync") {
-			c.Next()
-			return
-		}
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-			"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-		})
-	}
 	easProtocolAuth := mailboxNative.EASProtocolAuth()
-	engine.OPTIONS("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
-	engine.OPTIONS("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASOptions)
-	engine.POST("/api/v1/eas", easProtocolAuth, sqliteNativeGate, mailboxNative.EASCommand)
+	engine.OPTIONS("/Microsoft-Server-ActiveSync", easProtocolAuth, mailboxNative.EASOptions)
+	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, mailboxNative.EASCommand)
+	engine.OPTIONS("/api/v1/eas", easProtocolAuth, mailboxNative.EASOptions)
+	engine.POST("/api/v1/eas", easProtocolAuth, mailboxNative.EASCommand)
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/healthz", healthz(opts))
@@ -596,177 +449,6 @@ func New(opts Options) *gin.Engine {
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
 		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault))
-		if sqliteMode {
-			// Slice-1 gate (V2 §5, authoritative allow-list): run AFTER
-			// authentication (unauthenticated callers keep the original 401)
-			// and BEFORE any handler side effect — IMAP dial, SMTP submit,
-			// secret unseal, PG query. Approved per slice:
-			//   slice-1: login/logout, settings, quota, identities;
-			//   slice-3: send (SMTP submitter), drafts (IMAP Drafts), rules
-			//   (mailboxes.sieve_script + agent activator);
-			//   slice-1.5: read-only folder/message listings (live dialIMAP,
-			//   TC-13a fix);
-			//   slice-1.6: the image proxy (sanitizer-signed,
-			//   self-authorizing);
-			//   b5 (this change): search GET, message flags POST, folder
-			//   create/rename/delete, the scheduled-sends and send-receipts
-			//   families, and mailbox password POST. The IMAP-backed doors
-			//   (search/flags/folders writes) route through the live
-			//   dialIMAP path and fail loudly at that boundary (502
-			//   IMAP_UNAVAILABLE); the platform-backed doors
-			//   (scheduled-sends, send-receipts, password) reach their
-			//   handlers, which answer 503 WEBMAIL_DISABLED while the slice
-			//   runtime carries no PG pool — the gate lifts, fail-closed is
-			//   preserved, and the doors become fully functional on the PG
-			//   engine where the gate never applies.
-			// Everything else answers 503 FEATURE_UNAVAILABLE with no
-			// Retry-After and no fallback — message move/copy/trash/delete/
-			// restore/import remain gated (corporate-directory left at b6).
-			mailboxAuthed.Use(func(c *gin.Context) {
-				method := c.Request.Method
-				switch c.FullPath() {
-				case "/api/v1/mailbox/settings":
-					if method == http.MethodGet || method == http.MethodPut {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/quota", "/api/v1/mailbox/identities":
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/session":
-					if method == http.MethodDelete || method == http.MethodHead {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/send":
-					if method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/drafts":
-					// (no DELETE on the collection; deletion is per-uid below)
-					if method == http.MethodPut || method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/drafts/:uid":
-					// S3-1: the uid sub-route carries the family's DELETE —
-					// without this case the delete-approval method in the
-					// parent case was dead (the FullPaths differ).
-					if method == http.MethodDelete {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/rules":
-					if method == http.MethodGet || method == http.MethodPut {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/search":
-					// b5: WEBMAIL-004 cross-folder search — read-only IMAP
-					// fan-out through the live dialIMAP path.
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/folders":
-					// b5: folder create joins the slice-1.5 listing read on
-					// the same path (IMAP-backed write).
-					if method == http.MethodGet || method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/folders/:name":
-					// b5: folder rename/delete (IMAP-backed writes).
-					if method == http.MethodPatch || method == http.MethodDelete {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/messages",
-					"/api/v1/mailbox/folders/:name/messages",
-					"/api/v1/mailbox/folders/:name/messages/:uid",
-					"/api/v1/mailbox/folders/:name/messages/:uid/thread",
-					"/api/v1/mailbox/folders/:name/messages/:uid/attachments/:part_id",
-					"/api/v1/mailbox/folders/:name/messages/:uid/raw":
-					// Slice-1.5: read-only listing/read surfaces. Writes on
-					// these paths keep their existing 405/404 semantics from
-					// the router (no mutating routes are registered on them).
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/folders/:name/messages/flags", "/api/v1/mailbox/selections", "/api/v1/mailbox/selections/:token/apply":
-					// b5: message flag add/remove (IMAP STORE-backed write).
-					if method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/scheduled-sends":
-					// b5: the scheduled-sends family leaves the gate. The
-					// handler is platform-backed: with no PG pool in the
-					// slice runtime it answers 503 WEBMAIL_DISABLED
-					// (fail-closed), never the gate FEATURE_UNAVAILABLE.
-					if method == http.MethodPost || method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/scheduled-sends/:id":
-					if method == http.MethodDelete {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/scheduled-sends/:id/repair-sent-copy",
-					"/api/v1/mailbox/scheduled-sends/:id/acknowledge-uncertain":
-					if method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/send-receipts":
-					// b5: the send-receipts family leaves the gate with the
-					// same platform-backed fail-closed posture as
-					// scheduled-sends above.
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/send-receipts/:id":
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/send-receipts/:id/repair-sent-copy":
-					if method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/password":
-					// b5: mailbox password rotation leaves the gate; the
-					// platform-backed handler keeps the fail-closed
-					// WEBMAIL_DISABLED posture in the slice runtime, and its
-					// old-password proof / audit / session-invalidation
-					// semantics stay covered by the PG integration tests
-					// (mailbox_password_integration_test.go).
-					if method == http.MethodPost {
-						c.Next()
-						return
-					}
-				case "/api/v1/mailbox/corporate-directory", "/api/v1/mailbox/corporate-directory/search":
-					// b6: the corporate directory read surface leaves the
-					// gate — slice-mode data access runs on the SQLite store
-					// with application-layer tenant scoping, and the PG
-					// engine keeps its mailbox-scoped transaction path.
-					if method == http.MethodGet {
-						c.Next()
-						return
-					}
-				}
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-					"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-				})
-			})
-		}
 		{
 			mailboxAuthed.GET("/folders", mailboxNative.ListFolders)
 			mailboxAuthed.POST("/folders", mailboxNative.CreateFolder)
@@ -794,7 +476,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/folders/:name/messages/:uid/thread", mailboxNative.ThreadMembers)
 			mailboxAuthed.GET("/folders/:name/messages/:uid/attachments/:part_id", mailboxNative.GetAttachment)
 			mailboxAuthed.GET("/folders/:name/messages/:uid/raw", mailboxNative.GetRawMessage)
-			handlers.RegisterMailboxSelectionRoutes(mailboxAuthed, mailboxNative, sqliteMode)
+			handlers.RegisterMailboxSelectionRoutes(mailboxAuthed, mailboxNative, false)
 			handlers.RegisterMailboxImportRoutes(mailboxAuthed, mailboxNative)
 			mailboxAuthed.POST("/folders/:name/import", mailboxNative.ImportMessage)
 			mailboxAuthed.POST("/send", mailboxNative.SendMessage)
@@ -839,22 +521,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.POST("/spam/feedback", spamFeedbackHandler.Feedback)
 			handlers.RegisterMailboxSpamSenderRoutes(mailboxAuthed, spamFeedbackHandler)
 			handlers.RegisterMailboxSnippetRoutes(mailboxAuthed, &handlers.MailboxSnippetsHandler{Pool: opts.AppPool})
-			// b6: the mailbox corporate directory is structurally available
-			// in the slice runtime — the read surface binds every query to
-			// the session's tenant at the application layer (ruling ①), no
-			// RLS or PG pool involved. The PG engine keeps its Pool path.
-			// pm-webmail-writepath-1: the slice runtime carries the SQLite
-			// send ledger — the webmail write path (send, server-side
-			// drafts, receipts) is functional and exactly-once without a
-			// PG pool. Fail-closed: an engine without either store keeps
-			// the 503 WEBMAIL_DISABLED posture.
-			if sqliteMode {
-				mailboxNative.SendLedger = &handlers.SQLiteSendLedger{DB: opts.SQLiteStore}
-			}
 			corporateDirectory := &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool}
-			if sqliteMode {
-				corporateDirectory.Store = &handlers.SQLiteCorporateDirectoryStore{DB: opts.SQLiteStore}
-			}
 			handlers.RegisterMailboxCorporateDirectoryRoutes(mailboxAuthed, corporateDirectory)
 			mailboxAuthed.GET("/contacts", contactsHandler.ListContacts)
 			mailboxDataImport := handlers.MailboxDataImport{Pool: opts.PlatformPool}
@@ -921,16 +588,16 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.HEAD("/session", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 			mailboxAuthed.DELETE("/session", mailboxNative.DeleteSession)
 		}
-		v1.POST("/mailbox/sieve/exchange", sqliteNativeGate, sieveBridge.Exchange)
-		v1.GET("/mailbox/sieve/session", sqliteNativeGate, sieveBridge.Session)
-		v1.PUT("/mailbox/sieve/rules", sqliteNativeGate, sieveBridge.Save)
-		v1.POST("/mailbox/sieve/logout", sqliteNativeGate, sieveBridge.Logout)
+		v1.POST("/mailbox/sieve/exchange", sieveBridge.Exchange)
+		v1.GET("/mailbox/sieve/session", sieveBridge.Session)
+		v1.PUT("/mailbox/sieve/rules", sieveBridge.Save)
+		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 
-		v1.POST("/marketing/unsubscribe", sqliteNativeGate, marketingSuppressionHandler.OneClick)
-		v1.GET("/marketing/unsubscribe", sqliteNativeGate, marketingSuppressionHandler.Confirmation)
-		v1.POST("/marketing/channels/:channel_id/feedback", sqliteNativeGate, marketingHandler.Feedback)
+		v1.POST("/marketing/unsubscribe", marketingSuppressionHandler.OneClick)
+		v1.GET("/marketing/unsubscribe", marketingSuppressionHandler.Confirmation)
+		v1.POST("/marketing/channels/:channel_id/feedback", marketingHandler.Feedback)
 
 		// Public Auth
 		authGroup := v1.Group("/auth")
@@ -947,26 +614,6 @@ func New(opts Options) *gin.Engine {
 			// Second MFA login leg: authenticated by the short-lived
 			// one-time mfa_token, not a session.
 			authGroup.POST("/mfa/verify", authHandler.MFAVerify)
-		}
-
-		// Legacy Mail-in-a-Box API. Basic auth; platform administrators only.
-		if authStore != nil && platformQueries != nil {
-			legacy := v1.Group("/admin")
-			{
-				legacy.GET("/system/status", legacyHandler.Status)
-				legacy.GET("/system/version", legacyHandler.VersionInfo)
-				legacy.GET("/mail/users", legacyHandler.MailUsers)
-				legacy.GET("/mail/domains", legacyHandler.MailDomains)
-				legacy.GET("/mail/aliases", legacyHandler.MailAliases)
-				legacy.GET("/dns/zones", legacyHandler.DNSZones)
-				legacy.POST("/mail/users/add", legacyHandler.AddMailUser)
-				legacy.POST("/mail/aliases/add", legacyHandler.AddMailAlias)
-				legacy.POST("/mail/users/remove", legacyHandler.RemoveMailUser)
-				legacy.POST("/mail/users/password", legacyHandler.SetMailUserPassword)
-				legacy.POST("/mail/aliases/remove", legacyHandler.RemoveMailAlias)
-				legacy.GET("/ssl/status", legacyHandler.SSLStatus)
-				legacy.GET("/dns/zonefile/:zone", legacyHandler.ZoneFile)
-			}
 		}
 
 		// Platform administration. These routes deliberately run outside
@@ -1052,53 +699,23 @@ func New(opts Options) *gin.Engine {
 		// current tenant can still switch or sign out instead of getting a
 		// permanent 403 from RequireTenantTx.
 		// b7 注销链修补（pm-fe-b7-recover-existing-implementation-1 定向核实）: slice 模式下
-		// authStore（PG Querier）为 nil，RequireAuth(nil) 会把已登录的 SQLite 用户挡在
-		// /auth/logout 之外（middleware/auth.go:59-66 401）——注销是产品契约常开面
-		// （隔离恢复例外清单含 /auth/logout，router.go:217），故 slice 模式以
-		// SQLiteAuthStore 作为 RequireAuth 的会话存储；PG 模式 authStore 不变零改动。
-		effectiveAuthStore := middleware.SessionStore(authStore)
-		if opts.SQLiteStore != nil {
-			effectiveAuthStore = handlers.NewSQLiteAuthStore(opts.SQLiteStore)
-		}
 		userLevel := v1.Group("")
-		userLevel.Use(middleware.RequireAuth(effectiveAuthStore))
+		userLevel.Use(middleware.RequireAuth(authStore))
 		userLevel.Use(middleware.RequireCSRF())
 		{
 			userLevel.GET("/auth/me", authHandler.Me)
 			userLevel.POST("/auth/logout", authHandler.Logout)
-		}
-
-		// b7: slice 引擎下未迁移认证面一律 503 fail-closed——门置于 RequireAuth 之前，
-		// Valid sessions also receive 503 on the remaining unsupported routes.
-		sliceUnmigratedGate := func(c *gin.Context) {
-			if !sqliteMode {
-				c.Next()
-				return
-			}
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-				"error": gin.H{"code": "FEATURE_UNAVAILABLE", "message": "error.FEATURE_UNAVAILABLE"},
-			})
-		}
-		userLevelGated := v1.Group("")
-		userLevelGated.Use(sliceUnmigratedGate)
-		userLevelGated.Use(middleware.RequireAuth(authStore))
-		userLevelGated.Use(middleware.RequireCSRF())
-		{
 
 			// MFA management (any logged-in user, role-independent)
-			userLevelGated.GET("/auth/mfa/status", authHandler.MFAStatus)
-			userLevelGated.POST("/auth/mfa/setup", authHandler.MFASetup)
-			userLevelGated.POST("/auth/mfa/enable", authHandler.MFAEnable)
-			userLevelGated.POST("/auth/mfa/disable", authHandler.MFADisable)
+			userLevel.GET("/auth/mfa/status", authHandler.MFAStatus)
+			userLevel.POST("/auth/mfa/setup", authHandler.MFASetup)
+			userLevel.POST("/auth/mfa/enable", authHandler.MFAEnable)
+			userLevel.POST("/auth/mfa/disable", authHandler.MFADisable)
 
-			userLevelGated.POST("/auth/switch-tenant", authHandler.SwitchTenant)
-			userLevelGated.POST("/auth/password", authHandler.ChangePassword)
-			userLevelGated.POST("/auth/legacy-session", authHandler.CreateLegacySession)
-			userLevelGated.GET("/auth/application-credentials", authHandler.ListApplicationCredentials)
-			userLevelGated.POST("/auth/application-credentials", authHandler.CreateApplicationCredential)
-			userLevelGated.DELETE("/auth/application-credentials/:id", authHandler.RevokeApplicationCredential)
-			userLevelGated.GET("/auth/sessions", authHandler.ListSessions)
-			userLevelGated.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
+			userLevel.POST("/auth/switch-tenant", authHandler.SwitchTenant)
+			userLevel.POST("/auth/password", authHandler.ChangePassword)
+			userLevel.GET("/auth/sessions", authHandler.ListSessions)
+			userLevel.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
 		}
 
 		// Tenant-scoped routes run inside the RLS transaction.
@@ -1120,51 +737,6 @@ func New(opts Options) *gin.Engine {
 
 		aiProtected := workloadTenantGroup(v1, opts, authStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, opts.MarketingAppPool)
-		// #174: slice 模式专用只读组只在 SQLite 装配时创建；PG 装配沿用下方
-		// protected 原注册点，避免同一 engine 重复注册 /tenants/current。
-		if opts.SQLiteStore != nil {
-			// #174 Console (brand174-l3w1-takeover F1): slice 模式下 protected 组挂
-			// PG authStore/AppPool（slice 均为 nil）→ 合法 SQLite 会话在
-			// /tenants/current 被 RequireAuth(nil) 快拒 401 SESSION_EXPIRED，并吞掉
-			// 无成员会话的 NO_TENANT_CONTEXT 正确拒绝语义。仅此已迁移只读入口沿 b7
-			// 模式接 effectiveAuthStore（真实 SQLite 会话校验，含过期/撤销/来源与
-			// 品牌匹配分支），并复用 tenantHandler 的权威租户读取（会话携带的
-			// current_tenant_id 平台域读本租户，404/500 分支原样）。protected 组内
-			// 其余路由、写面（PATCH 等）与未迁移组一律不动——未迁移面保持安全拒绝；
-			// PG 模式 effectiveAuthStore==authStore，行为零改动。
-			currentTenantRead := v1.Group("")
-			currentTenantRead.Use(middleware.RequireAuth(effectiveAuthStore))
-			currentTenantRead.Use(middleware.RequireCSRF())
-			// Dedicated handler instance: slice 模式下共享 appQueries 为 nil（仅 PG
-			// 池赋值），此处以权威 SQLiteStore 派生本入口专用的 Queries——影响面收敛
-			// 于 /tenants/current 一条只读路由；PG 模式沿用共享 appQueries 零改动。
-			currentTenantQueries := appQueries
-			if currentTenantQueries == nil && opts.SQLiteStore != nil {
-				// 沿 u178 formal 先例：*sql.DB 经 NewSQLitePool 适配 store.DBTX。
-				if pool, poolErr := db.NewSQLitePool(opts.SQLiteStore, isolation.ScopePlatform); poolErr == nil {
-					currentTenantQueries = db.Queries(pool)
-				}
-			}
-			// PG 模式沿用原 handler（原中间件面零改动）；slice 模式专用 handler
-			// 接同一平台作用域 Queries：Store 供权威租户读取，Platform 供品牌主题
-			// （Logo/favicon/primary_color）读取——PlatformGetBrandThemeByTenant
-			// 在 method_scopes.json 已冻结为 platform 作用域，非新增权限。共享
-			// platformQueries 是 typed-nil（空 *store.Queries 装接口 != nil）故不可用。
-			currentTenantHandler := tenantHandler
-			if opts.SQLiteStore != nil {
-				currentTenantHandler = &handlers.TenantHandler{Store: currentTenantQueries, Platform: currentTenantQueries}
-			}
-			{
-				if currentTenantQueries != nil {
-					currentTenantRead.GET("/tenants/current", currentTenantHandler.Current)
-				} else {
-					// fail-closed：派生失败（不应发生）→ 503，绝不退回 401 冒充会话失效。
-					currentTenantRead.GET("/tenants/current", func(c *gin.Context) {
-						c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "TRANSPORT_UNAVAILABLE"}})
-					})
-				}
-			}
-		}
 		protected := v1.Group("")
 		if opts.Audit != nil {
 			protected.Use(middleware.Audit(opts.Audit, opts.Logger))
@@ -1177,12 +749,7 @@ func New(opts Options) *gin.Engine {
 		handlers.RegisterMarketingReportRoutes(marketingProtected, marketingAppQueries)
 		{
 			// Tenants
-			// #174: PG 模式逐字保留原 protected 注册点（Audit/RequireAuth/
-			// RequireTenantTx/RequireCSRF 顺序与语义不变）；slice 模式改由上方
-			// 专用只读组承载，避免同路由重复注册。
-			if opts.SQLiteStore == nil {
-				protected.GET("/tenants/current", tenantHandler.Current)
-			}
+			protected.GET("/tenants/current", tenantHandler.Current)
 			protected.GET("/onboarding/tasks", onboardingHandler.List)
 			protected.GET("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), dnsPlanHandler.Credentials)
 			protected.DELETE("/domains/:id/dns/credentials", middleware.RequireRole("owner", "admin"), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.RevokeCredential)
@@ -1286,45 +853,10 @@ func New(opts Options) *gin.Engine {
 		}
 	}
 
-	// The legacy Mail-in-a-Box UI calls /admin/* directly, outside /api/v1.
-	if authStore != nil && platformQueries != nil {
-		legacyRoot := engine.Group("/admin")
-		{
-			legacyRoot.GET("/system/status", legacyHandler.Status)
-			legacyRoot.GET("/system/version", legacyHandler.VersionInfo)
-			legacyRoot.GET("/mail/users", legacyHandler.MailUsers)
-			legacyRoot.GET("/mail/domains", legacyHandler.MailDomains)
-			legacyRoot.GET("/mail/aliases", legacyHandler.MailAliases)
-			legacyRoot.GET("/dns/zones", legacyHandler.DNSZones)
-			legacyRoot.POST("/mail/users/add", legacyHandler.AddMailUser)
-			legacyRoot.POST("/mail/aliases/add", legacyHandler.AddMailAlias)
-			legacyRoot.POST("/mail/users/remove", legacyHandler.RemoveMailUser)
-			legacyRoot.POST("/mail/users/password", legacyHandler.SetMailUserPassword)
-			legacyRoot.POST("/mail/aliases/remove", legacyHandler.RemoveMailAlias)
-			legacyRoot.GET("/ssl/status", legacyHandler.SSLStatus)
-			legacyRoot.GET("/system/updates", legacyHandler.Updates)
-			legacyRoot.GET("/system/backup/status", legacyHandler.BackupStatus)
-			legacyRoot.GET("/web/domains", legacyHandler.WebDomains)
-			legacyRoot.GET("/mfa/status", legacyHandler.MFAStatus)
-			legacyRoot.GET("/system/latest-upstream-version", legacyHandler.LatestVersion)
-			legacyRoot.GET("/system/privacy", legacyHandler.Privacy)
-			legacyRoot.GET("/dns/custom", legacyHandler.EmptyList)
-			legacyRoot.GET("/mail/users/privileges", legacyHandler.EmptyList)
-			legacyRoot.POST("/system/reboot", legacyHandler.Unsupported)
-			legacyRoot.POST("/system/update-packages", legacyHandler.Unsupported)
-			legacyRoot.POST("/ssl/install", legacyHandler.Unsupported)
-			legacyRoot.POST("/ssl/provision", legacyHandler.Unsupported)
-			legacyRoot.POST("/web/update", legacyHandler.Unsupported)
-			legacyRoot.POST("/dns/update", legacyHandler.Unsupported)
-			legacyRoot.POST("/mail/users/privileges/add", legacyHandler.Unsupported)
-			legacyRoot.GET("/dns/zonefile/:zone", legacyHandler.ZoneFile)
-		}
-	}
-
 	// Single-Page Application Fallback
 	engine.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/dashboard/") ||
-			strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/admin/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/api/") ||
 			(c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) {
 			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 			return
@@ -1349,12 +881,7 @@ func healthz(opts Options) gin.HandlerFunc {
 		if opts.DevMode {
 			status["mode"] = "development"
 		}
-		var dbErr error
-		if opts.SQLiteStore != nil {
-			dbErr = pingSQLite(ctx, opts.SQLiteStore)
-		} else {
-			dbErr = ping(ctx, opts.AppPool)
-		}
+		dbErr := ping(ctx, opts.AppPool)
 		if dbErr != nil {
 			status["status"] = "degraded"
 			status["db"] = "unavailable"
@@ -1372,16 +899,6 @@ func healthz(opts Options) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, status)
 	}
-}
-
-func pingSQLite(ctx context.Context, db *sql.DB) error {
-	if db == nil {
-		return errors.New("sqlite database is not configured")
-	}
-	if err := db.PingContext(ctx); err != nil {
-		return err
-	}
-	return sqlitedb.AssertPragmas(ctx, db)
 }
 
 func ping(ctx context.Context, pool *db.Pool) error {

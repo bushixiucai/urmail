@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package urmail.v2;
+
+option go_package = "github.com/bushixiucai/urmail/internal/gen/proto/urmail/v2;urmailv2";
+
+import "google/protobuf/timestamp.proto";
+
+// Principal represents the short-lived internal identity context signed by the
+// gateway and verified by downstream services.
+message Principal {
+  string tenant_id = 1;
+  string user_id = 2;
+  string mailbox_id = 3;
+  string role = 4;
+  repeated string scopes = 5;
+  string auth_type = 6;
+  int64 credential_version = 7;
+  string jti = 8;
+  google.protobuf.Timestamp issued_at = 9;
+  google.protobuf.Timestamp expires_at = 10;
+}
+
+// PageRequest specifies cursor-based pagination parameters.
+message PageRequest {
+  string cursor = 1;
+  int32 limit = 2;
+}
+
+// PageInfo describes cursor-based pagination state in responses.
+message PageInfo {
+  string next_cursor = 1;
+  bool has_more = 2;
+}
+
+// ErrorDetail carries structured, localizable error metadata across services.
+message ErrorDetail {
+  string code = 1;
+  string i18n_key = 2;
+  map<string, string> i18n_params = 3;
+  string message = 4;
+}

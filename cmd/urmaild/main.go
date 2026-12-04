@@ -44,7 +44,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/notify"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -143,11 +142,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		logger = zap.NewNop()
 	}
 
-	// Ensure S3 application-layer isolation hooks are active in daemon startup
-	// across both SQLite single-engine and PG runtimes.
-	db.SetIsolationHook(isolation.DBTXScopeHook())
-	db.SetQuerierHook(isolation.WrapQuerier)
-
 	// Validate the encryption authority before opening databases or starting any
 	// listener or worker. A missing key must never enable plaintext secret writes.
 	secretBox, err := loadRuntimeSecrets(cfg)
@@ -181,87 +175,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	}
 	smtpAddr := "127.0.0.1:587"
 	tokenVerifier := marketingTokenManager(cfg)
-
-	if cfg.IsSQLite() {
-		if strings.TrimSpace(cfg.SQLitePath) == "" {
-			return nil, nil, errors.New("SQLite mode requires URMAIL_SQLITE_PATH")
-		}
-		if strings.TrimSpace(cfg.DatabaseURL) != "" ||
-			strings.TrimSpace(cfg.DatabaseURLPlatform) != "" ||
-			strings.TrimSpace(cfg.DatabaseURLMigrate) != "" ||
-			strings.TrimSpace(cfg.DatabaseURLDovecot) != "" {
-			return nil, nil, errors.New("single-engine configuration rejects PostgreSQL database URLs in SQLite mode")
-		}
-		sqliteDB, openErr := sqlitedb.OpenExisting(ctx, cfg.SQLitePath, sqlitedb.ExpectedSchemaVersion)
-		if openErr != nil {
-			return nil, nil, fmt.Errorf("open verified sqlite database: %w", openErr)
-		}
-		cleanup := func() { _ = sqliteDB.Close() }
-
-		logger.Info("starting urmaild in SQLite single-engine slice-1 mode; PG pools and unmigrated workers remain fail-closed",
-			zap.String("sqlite_path", cfg.SQLitePath),
-			zap.Int("schema_version", sqlitedb.ExpectedSchemaVersion),
-		)
-
-		webmailVault := webmail.NewMemoryVault()
-		go webmailVault.Run(ctx, handlers.SQLiteMailboxStore{DB: sqliteDB}.Get)
-
-		engine := api.New(api.Options{
-			PrimaryDomain:      cfg.PrimaryDomain,
-			RoundcubeEnabled:   cfg.RoundcubeEnabled,
-			WebmailNative:      cfg.WebmailNative,
-			CardDAVEnabled:     &cfg.CardDAVEnabled,
-			CalDAVEnabled:      &cfg.CalDAVEnabled,
-			EASEnabled:         &cfg.EASEnabled,
-			IMAPAddr:           cfg.IMAPAddr,
-			SMTPAddr:           smtpAddr,
-			WebmailVault:       webmailVault,
-			MetricsToken:       cfg.MetricsToken,
-			AICloudEndpoints:   cfg.AICloudEndpoints,
-			AILocalEndpoints:   cfg.AILocalEndpoints,
-			Quarantined:        cfg.Quarantined,
-			WorkersHeld:        cfg.WorkersHeld,
-			TelemetryStream:    telemetryStream,
-			DevMode:            cfg.DevMode,
-			Logger:             logger,
-			SQLiteStore:        sqliteDB,
-			Messages:           messages,
-			Version:            version,
-			MyHostname:         cfg.MyHostname,
-			Secrets:            secretBox,
-			DNSManagedZones:    cfg.DNSManagedZones,
-			QuoteHMACKey:       cfg.QuoteHMACKey,
-			WebmailRenderKey:   webmailRenderKey,
-			BaseURL:            baseURL,
-			MarketingTokens:    tokenVerifier,
-			MarketingEnabled:   false,
-			RoundcubeBridgeKey: cfg.RoundcubeBridgeKey,
-		})
-
-		// Cutover-blockers Blocker A: the auth snapshot must be wired in the
-		// slice-1 branch too — the early return here used to leave the
-		// manager dead, so dovecot auth kept reading a stale file. The
-		// builder's SELECT set is dialect-neutral and the SQLite store
-		// carries the same columns (dovecotauth.Source contract).
-		startDovecotAuthSnapshot(ctx, cfg, sqliteDovecotAuthSource{db: sqliteDB}, logger)
-		if startReceiveAuthCapture(ctx, cfg.ReceiveAuthMilterListen, secretBox, logger) {
-			logger.Info("receive-auth capture enabled (sqlite single-engine path, bound)", zap.String("addr", cfg.ReceiveAuthMilterListen))
-		}
-
-		server := &http.Server{
-			Addr:              cfg.ListenAddr,
-			Handler:           engine,
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       60 * time.Second,
-			WriteTimeout:      120 * time.Second,
-			IdleTimeout:       120 * time.Second,
-		}
-		return server, cleanup, nil
-	}
-
-	if strings.TrimSpace(cfg.SQLitePath) != "" {
-		return nil, nil, errors.New("single-engine configuration rejects URMAIL_SQLITE_PATH in PostgreSQL mode")
-	}
 
 	var closers []func()
 	closeAll := func() {
@@ -504,7 +417,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	dnsPlans := startDomainOnboarding(ctx, cfg, platformPool, secretBox, reconcilePipeline, logger)
 	startMailTelemetry(ctx, cfg, backgroundPool, logger)
 	startMailObservability(ctx, cfg, backgroundPool, logger)
-	startDovecotAuthSnapshot(ctx, cfg, dovecotAuthSource{pool: platformPool}, logger)
 	tokenManager, _ := tokenVerifier.(*domainMail.SuppressionManager)
 	marketingWorker, workerErr := marketing.NewWorker(marketing.Options{Pool: marketingPool, Secrets: secretBox, Tokens: tokenManager, Enabled: cfg.MarketingEnabled && cfg.BackgroundWorkersAllowed(), DevMode: cfg.DevMode, Quarantined: cfg.Quarantined,
 		Hostname: cfg.MyHostname, UnsubscribeURL: baseURL + "/api/v1/marketing/unsubscribe", Logger: logger})

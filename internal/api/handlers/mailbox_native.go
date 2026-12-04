@@ -30,6 +30,13 @@ import (
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
+var (
+	// ErrMailboxNotFound reports that the session's (tenant_id, mailbox_id) is missing or inactive.
+	ErrMailboxNotFound = errors.New("mailbox not found")
+	// ErrFolderNotFound reports that the requested mailbox folder does not exist.
+	ErrFolderNotFound = errors.New("mailbox folder not found")
+)
+
 func timestamptzTime(v int64) time.Time {
 	return timeutil.FromMicro(v)
 }

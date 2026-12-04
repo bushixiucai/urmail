@@ -18,8 +18,7 @@ func TestComposeDovecotLogsToSharedFile(t *testing.T) {
 		StorageRoot:   "/srv/urmail/data/mail",
 		TLSCertFile:   "/certs/mail.cert",
 		TLSKeyFile:    "/certs/mail.key",
-		AuthEngine:    "sqlite",
-		AuthDBPath:    "/var/lib/urmail/dovecot-auth.db",
+		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot sslmode=disable",
 		IncludePrefix: "/srv/urmail/config/dovecot",
 	}
 	files, err := dovecot.Generate(compose)
