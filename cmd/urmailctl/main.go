@@ -134,6 +134,8 @@ func run(args []string) error {
 		return runRecoverPendingOffline(ctx, args[1:])
 	case "upgrade":
 		return runUpgrade(ctx, args[1:])
+	case "v2-migrate":
+		return runV2Migrate(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
