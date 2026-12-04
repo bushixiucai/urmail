@@ -959,18 +959,12 @@ func preflightFreshBackup(ctx context.Context, window time.Duration) (string, er
 	// has no separate platform DSN and would otherwise never read backup_runs.
 	pool, err := openBackupPlatformPool(ctx, cfg)
 	if err != nil {
-		if cfg.IsSQLite() {
-			return "", fmt.Errorf("fresh-backup pre-flight: cannot open the SQLite backup ledger: %w; fix the database path or pass --skip-preflight to record an explicit operator override", err)
-		}
 		return degraded("open: %v", err)
 	}
 	defer pool.Close()
 	health, err := (&backupauto.StateRecorder{Pool: pool}).LastRunHealth(ctx)
 	switch {
 	case errors.Is(err, backupauto.ErrBackupOffsiteDisabled):
-		if cfg.IsSQLite() {
-			return "", errors.New("fresh-backup pre-flight: the SQLite database has no backup_runs table, so no complete backup can be proven; run a complete backup first, or pass --skip-preflight to record an explicit operator override")
-		}
 		fmt.Println("Fresh-backup pre-flight: offsite backup not provisioned on this installation; proceeding.")
 		return "", nil
 	case errors.Is(err, backupauto.ErrNoRuns):
@@ -986,7 +980,7 @@ func preflightFreshBackup(ctx context.Context, window time.Duration) (string, er
 	// hashes its manifest names, and the spool filesystem must have room for the
 	// next generation. Both checks fail closed.
 	spool := backupSpoolDir()
-	if err := verifyBackupArtifacts(spool, health.ManifestName, cfg.IsSQLite()); err != nil {
+	if err := verifyBackupArtifacts(spool, health.ManifestName, false); err != nil {
 		return "", fmt.Errorf("fresh-backup pre-flight: %w; run a complete backup first, or pass --skip-preflight to record an explicit operator override", err)
 	}
 	if err := verifyFreeSpace(spool); err != nil {

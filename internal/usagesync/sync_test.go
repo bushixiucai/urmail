@@ -96,13 +96,6 @@ func TestSyncBindsPlatformScopeForPlatformUsageMailboxes(t *testing.T) {
 	fake := &fakeUsageQuerier{
 		rows: []store.PlatformUsageMailboxesRow{{ID: 42, TenantID: 7, Address: "alice@example.test"}},
 	}
-	scoped := isolation.WrapQuerier(nil, fake)
-
-	// Without ScopePlatform, the S3 scoped querier rejects PlatformUsageMailboxes.
-	if _, err := scoped.PlatformUsageMailboxes(context.Background()); err == nil {
-		t.Fatal("expected PlatformUsageMailboxes without ScopePlatform to fail S3 scope check")
-	}
-
 	n, err := syncWithQuerier(context.Background(), Options{
 		SkipHoldCheck: true,
 		MeasureMailbox: func(ctx context.Context, _, _ string) (int64, error) {
@@ -112,7 +105,7 @@ func TestSyncBindsPlatformScopeForPlatformUsageMailboxes(t *testing.T) {
 			}
 			return 1024, nil
 		},
-	}, scoped)
+	}, fake)
 	if err != nil {
 		t.Fatalf("syncWithQuerier: %v", err)
 	}

@@ -94,7 +94,7 @@ type storedHeader struct {
 var guidPattern = regexp.MustCompile(`^[[:xdigit:]]{32}$`)
 
 func inMailbox(ctx context.Context, p *db.Pool, o Owner, fn func(*storepg.Queries) error) error {
-	if p == nil || p.IsSQLite() {
+	if p == nil {
 		return errors.New("conversation index requires PostgreSQL")
 	}
 	tx, err := p.MailboxTx(ctx, o.TenantID, o.MailboxID)

@@ -458,3 +458,13 @@ func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPassword
 	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash)
 	return err
 }
+
+const markSessionMFAVerified = `-- name: MarkSessionMFAVerified :exec
+UPDATE sessions SET mfa_verified_at = now() WHERE id = $1
+`
+
+// scope: platform
+func (q *Queries) MarkSessionMFAVerified(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, markSessionMFAVerified, id)
+	return err
+}

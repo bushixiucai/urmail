@@ -19,9 +19,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/backupauto"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/secrets"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
 
 const automaticBackupSpool = "/var/backups/urmail"
@@ -31,26 +29,8 @@ var (
 	backupAutoLoadConfig   = config.Load
 )
 
-// openBackupPlatformPool opens the platform store for backup bookkeeping on
-// the configured engine. SQLite single-engine mode never builds a PostgreSQL
-// connection: the DSN does not exist there, and pingng it would fail every
-// automatic backup before it could record pending_local_only.
+// openBackupPlatformPool opens the PostgreSQL platform store for backup bookkeeping.
 func openBackupPlatformPool(ctx context.Context, cfg *config.Config) (*db.Pool, error) {
-	if cfg.IsSQLite() {
-		if strings.TrimSpace(cfg.SQLitePath) == "" {
-			return nil, errors.New("SQLite backup bookkeeping requires URMAIL_SQLITE_PATH")
-		}
-		raw, err := sqlitedb.OpenExisting(ctx, cfg.SQLitePath, sqlitedb.ExpectedSchemaVersion)
-		if err != nil {
-			return nil, fmt.Errorf("open sqlite backup bookkeeping: %w", err)
-		}
-		pool, err := db.NewSQLitePool(raw, isolation.ScopePlatform)
-		if err != nil {
-			_ = raw.Close()
-			return nil, err
-		}
-		return pool, nil
-	}
 	return db.OpenPlatform(ctx, cfg.DatabaseURLPlatform)
 }
 
@@ -140,11 +120,7 @@ func runBackupAuto(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if composeBackupRuntime(cfg) && cfg.IsSQLite() {
-		fmt.Println("automatic backup delegated to the host Compose backup coordinator")
-		return nil
-	}
-	onlineCompose := composeBackupRuntime(cfg) && !cfg.IsSQLite()
+	onlineCompose := composeBackupRuntime(cfg)
 	if held, heldErr := backupWritersHeldChecked(); heldErr != nil {
 		return heldErr
 	} else if held {

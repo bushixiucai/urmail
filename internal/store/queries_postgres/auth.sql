@@ -105,3 +105,6 @@ ORDER BY created_at DESC;
 -- name: DeleteUserSession :execrows
 DELETE FROM sessions WHERE user_id = $1 AND id = $2;
 
+
+-- name: MarkSessionMFAVerified :exec
+UPDATE sessions SET mfa_verified_at = now() WHERE id = $1;

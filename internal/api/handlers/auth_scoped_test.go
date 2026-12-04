@@ -26,9 +26,12 @@ type scopedAuthStore struct {
 	*fakeAuthStore
 }
 
-func (s *scopedAuthStore) check(ctx context.Context, method string) error {
-	_, err := isolation.CheckMethod(ctx, method, isolation.ScopePlatform)
-	return err
+func (s *scopedAuthStore) check(ctx context.Context, _ string) error {
+	sc, ok := isolation.ScopeFromContext(ctx)
+	if !ok || sc.Scope != isolation.ScopePlatform {
+		return isolation.ErrPlatformScopeRequired
+	}
+	return nil
 }
 
 func (s *scopedAuthStore) GetSessionByID(ctx context.Context, id string) (store.Sessions, error) {

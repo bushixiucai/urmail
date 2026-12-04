@@ -1,0 +1,247 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+var (
+	ErrNilStore          = errors.New("plugin: nil store")
+	ErrNilClientBinder   = errors.New("plugin: nil client binder")
+	ErrInvalidTenantID   = errors.New("plugin: invalid tenant id")
+	ErrInvalidDigest     = errors.New("plugin: invalid image digest")
+	ErrInvalidConfig     = errors.New("plugin: config must be a JSON object")
+	ErrPluginNotFound    = errors.New("plugin: plugin not found")
+	ErrPluginNotApproved = errors.New("plugin: plugin is not approved by operator")
+	ErrPluginNotEnabled  = errors.New("plugin: plugin is not enabled by operator")
+	ErrTenantNotEnabled  = errors.New("plugin: plugin is not enabled for tenant")
+
+	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
+)
+
+// PluginRecord represents a row in integration.plugins.
+type PluginRecord struct {
+	ID                 string
+	Version            string
+	ImageDigest        string
+	Manifest           Manifest
+	ApprovedByOperator bool
+	Enabled            bool
+	InstalledAt        time.Time
+}
+
+// TenantPluginRecord represents a row in integration.tenant_plugins.
+type TenantPluginRecord struct {
+	ID            int64
+	TenantID      int64
+	PluginID      string
+	OAuthClientID string
+	Config        json.RawMessage
+	Enabled       bool
+	CreatedAt     time.Time
+}
+
+// HookRecord represents a row in integration.plugin_hooks.
+type HookRecord struct {
+	ID         int64
+	PluginID   string
+	Stage      string
+	Endpoint   string
+	TimeoutMS  int
+	FailPolicy string
+	Enabled    bool
+}
+
+// UISlotRecord represents a row in integration.plugin_ui_slots.
+type UISlotRecord struct {
+	ID        int64
+	PluginID  string
+	Slot      string
+	LabelKey  string
+	IframeURL string
+}
+
+// ClientBinder mints a dedicated (plugin x tenant) OAuth client_credentials binding.
+type ClientBinder interface {
+	BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (oauthClientID string, err error)
+}
+
+// Store abstracts persistence for plugins, tenant bindings, hooks, and UI slots.
+type Store interface {
+	UpsertPlugin(ctx context.Context, rec PluginRecord) error
+	GetPlugin(ctx context.Context, pluginID string) (PluginRecord, error)
+	ListPlugins(ctx context.Context) ([]PluginRecord, error)
+	ApprovePlugin(ctx context.Context, pluginID string, approved, enabled bool) (PluginRecord, error)
+	DeletePlugin(ctx context.Context, pluginID string) error
+
+	UpsertTenantPlugin(ctx context.Context, rec TenantPluginRecord) (TenantPluginRecord, error)
+	GetTenantPlugin(ctx context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error)
+	ListTenantPlugins(ctx context.Context, tenantID int64) ([]TenantPluginRecord, error)
+	SetTenantPluginEnabled(ctx context.Context, tenantID int64, pluginID string, enabled bool) error
+	UpdateTenantPluginConfig(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error)
+
+	ListEnabledHooksByStage(ctx context.Context, stage string) ([]HookRecord, error)
+}
+
+// Service manages operator plugin lifecycle and tenant enablement/configuration.
+type Service struct {
+	store  Store
+	binder ClientBinder
+}
+
+// NewService constructs a plugin Service.
+func NewService(store Store, binder ClientBinder) (*Service, error) {
+	if store == nil {
+		return nil, ErrNilStore
+	}
+	if binder == nil {
+		return nil, ErrNilClientBinder
+	}
+	return &Service{
+		store:  store,
+		binder: binder,
+	}, nil
+}
+
+// InstallPlugin registers an operator-installed plugin. New installations start
+// unapproved and disabled until the operator explicitly approves the manifest.
+func (s *Service) InstallPlugin(ctx context.Context, manifest Manifest, imageDigest string) (PluginRecord, error) {
+	if !pluginIDPattern.MatchString(manifest.ID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, manifest.ID)
+	}
+	if !digestPattern.MatchString(imageDigest) {
+		return PluginRecord{}, fmt.Errorf("%w: %q", ErrInvalidDigest, imageDigest)
+	}
+	rec := PluginRecord{
+		ID:                 manifest.ID,
+		Version:            manifest.Version,
+		ImageDigest:        imageDigest,
+		Manifest:           manifest,
+		ApprovedByOperator: false,
+		Enabled:            false,
+		InstalledAt:        time.Now().UTC(),
+	}
+	if err := s.store.UpsertPlugin(ctx, rec); err != nil {
+		return PluginRecord{}, err
+	}
+	return s.store.GetPlugin(ctx, manifest.ID)
+}
+
+// ApprovePlugin records operator approval of a plugin's manifest and optionally enables it.
+func (s *Service) ApprovePlugin(ctx context.Context, pluginID string, enable bool) (PluginRecord, error) {
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return s.store.ApprovePlugin(ctx, pluginID, true, enable)
+}
+
+// UninstallPlugin removes a plugin and cascades to its hooks, UI slots, and tenant bindings.
+func (s *Service) UninstallPlugin(ctx context.Context, pluginID string) error {
+	if !pluginIDPattern.MatchString(pluginID) {
+		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return s.store.DeletePlugin(ctx, pluginID)
+}
+
+// GetPlugin returns a single installed plugin.
+func (s *Service) GetPlugin(ctx context.Context, pluginID string) (PluginRecord, error) {
+	return s.store.GetPlugin(ctx, pluginID)
+}
+
+// ListPlugins returns all installed plugins.
+func (s *Service) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
+	return s.store.ListPlugins(ctx)
+}
+
+// EnableForTenant enables an operator-approved plugin for a specific tenant and
+// mints a dedicated (plugin x tenant) OAuth client_credentials binding.
+func (s *Service) EnableForTenant(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
+	if tenantID <= 0 {
+		return TenantPluginRecord{}, ErrInvalidTenantID
+	}
+	p, err := s.store.GetPlugin(ctx, pluginID)
+	if err != nil {
+		return TenantPluginRecord{}, err
+	}
+	if !p.ApprovedByOperator {
+		return TenantPluginRecord{}, ErrPluginNotApproved
+	}
+	if !p.Enabled {
+		return TenantPluginRecord{}, ErrPluginNotEnabled
+	}
+
+	normalizedCfg, err := normalizeConfigObject(config)
+	if err != nil {
+		return TenantPluginRecord{}, err
+	}
+
+	clientID, err := s.binder.BindClient(ctx, tenantID, pluginID, p.Manifest.Scopes)
+	if err != nil {
+		return TenantPluginRecord{}, fmt.Errorf("plugin: bind oauth client: %w", err)
+	}
+	if clientID == "" {
+		return TenantPluginRecord{}, errors.New("plugin: client binder returned empty oauth client id")
+	}
+
+	return s.store.UpsertTenantPlugin(ctx, TenantPluginRecord{
+		TenantID:      tenantID,
+		PluginID:      pluginID,
+		OAuthClientID: clientID,
+		Config:        normalizedCfg,
+		Enabled:       true,
+		CreatedAt:     time.Now().UTC(),
+	})
+}
+
+// ConfigureForTenant updates a tenant's configuration for an already-enabled plugin.
+func (s *Service) ConfigureForTenant(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
+	if tenantID <= 0 {
+		return TenantPluginRecord{}, ErrInvalidTenantID
+	}
+	normalizedCfg, err := normalizeConfigObject(config)
+	if err != nil {
+		return TenantPluginRecord{}, err
+	}
+	return s.store.UpdateTenantPluginConfig(ctx, tenantID, pluginID, normalizedCfg)
+}
+
+// DisableForTenant disables a plugin for a single tenant without affecting other tenants.
+func (s *Service) DisableForTenant(ctx context.Context, tenantID int64, pluginID string) error {
+	if tenantID <= 0 {
+		return ErrInvalidTenantID
+	}
+	return s.store.SetTenantPluginEnabled(ctx, tenantID, pluginID, false)
+}
+
+// GetTenantPlugin returns the tenant-scoped plugin binding.
+func (s *Service) GetTenantPlugin(ctx context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error) {
+	if tenantID <= 0 {
+		return TenantPluginRecord{}, ErrInvalidTenantID
+	}
+	return s.store.GetTenantPlugin(ctx, tenantID, pluginID)
+}
+
+// ListTenantPlugins returns all plugin bindings belonging to tenantID.
+func (s *Service) ListTenantPlugins(ctx context.Context, tenantID int64) ([]TenantPluginRecord, error) {
+	if tenantID <= 0 {
+		return nil, ErrInvalidTenantID
+	}
+	return s.store.ListTenantPlugins(ctx, tenantID)
+}
+
+func normalizeConfigObject(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return nil, ErrInvalidConfig
+	}
+	return trimmed, nil
+}

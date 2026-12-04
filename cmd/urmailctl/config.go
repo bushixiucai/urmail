@@ -22,7 +22,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
 	"github.com/bushixiucai/urmail/internal/reconcile"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
 
 // withHTTPScheme prefixes a bare host:port address with http:// unless it
@@ -45,7 +44,7 @@ func runConfig(ctx context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: config startup-database")
 		}
-		target, err := composeStartupDatabase(ctx, defaultSQLitePath)
+		target, err := composeStartupDatabase(ctx, "")
 		if err == nil {
 			fmt.Println(target)
 		}
@@ -61,9 +60,8 @@ func runConfig(ctx context.Context, args []string) error {
 	}
 }
 
-// composeStartupDatabase returns "postgres" or the verified absolute SQLite
-// path. Connection strings and passwords never cross the shell interface.
-func composeStartupDatabase(ctx context.Context, legacyPath string) (string, error) {
+// composeStartupDatabase verifies PostgreSQL migration readiness and returns "postgres".
+func composeStartupDatabase(_ context.Context, legacyPath string) (string, error) {
 	cfg, err := config.LoadForComposeStartup(legacyPath)
 	if err != nil {
 		return "", err
@@ -71,26 +69,16 @@ func composeStartupDatabase(ctx context.Context, legacyPath string) (string, err
 	if cfg.DNSSecondaryOnly {
 		return "", errors.New("DNS-only secondary cannot start urmaild")
 	}
-	if !cfg.IsSQLite() {
-		switch os.Getenv("URMAIL_AUTO_MIGRATE") {
-		case "", "1":
-			if strings.TrimSpace(cfg.DatabaseURLMigrate) == "" {
-				return "", errors.New("automatic PostgreSQL migration requires URMAIL_DATABASE_URL_MIGRATE")
-			}
-		case "0":
-		default:
-			return "", errors.New("URMAIL_AUTO_MIGRATE must be 0 or 1")
+	switch os.Getenv("URMAIL_AUTO_MIGRATE") {
+	case "", "1":
+		if strings.TrimSpace(cfg.DatabaseURLMigrate) == "" {
+			return "", errors.New("automatic PostgreSQL migration requires URMAIL_DATABASE_URL_MIGRATE")
 		}
-		return "postgres", nil
+	case "0":
+	default:
+		return "", errors.New("URMAIL_AUTO_MIGRATE must be 0 or 1")
 	}
-	path := cfg.SQLitePath
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n") {
-		return "", errors.New("legacy SQLite requires a clean absolute path")
-	}
-	if err := sqlitedb.VerifyExisting(ctx, path, sqlitedb.ExpectedSchemaVersion); err != nil {
-		return "", fmt.Errorf("legacy SQLite startup refused: %w", err)
-	}
-	return path, nil
+	return "postgres", nil
 }
 
 func runConfigRender(ctx context.Context, args []string) error {
@@ -130,11 +118,9 @@ func runConfigRender(ctx context.Context, args []string) error {
 		dovecotDB = cfg.DatabaseURL
 	}
 
-	// Assemble the full context (node config + tenant snapshot) from the
-	// Assemble from the platform store of either engine. SQLite has no
-	// DatabaseURLPlatform, so the old check rendered an empty skeleton there.
+	// Assemble the full context (node config + tenant snapshot) from PostgreSQL.
 	var mailCtx mail.ConfigContext
-	if cfg.IsSQLite() || cfg.DatabaseURLPlatform != "" {
+	if cfg.DatabaseURLPlatform != "" {
 		pool, closePool, err := openPlatformStorePool(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("open platform database: %w", err)
