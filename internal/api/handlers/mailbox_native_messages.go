@@ -20,11 +20,13 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	ci "github.com/bushixiucai/urmail/internal/conversationindex"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mailauth"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -593,6 +595,7 @@ func (h *MailboxNativeHandler) FlagMessages(c *gin.Context) {
 		}
 		defer release()
 	}
+	preSync := h.prepareFlagDeltaSync(c, client, session, folder)
 	if err := client.SetFlags(c.Request.Context(), folder, req.UIDs, add, remove); err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
@@ -600,7 +603,105 @@ func (h *MailboxNativeHandler) FlagMessages(c *gin.Context) {
 	for _, uid := range req.UIDs {
 		h.RenderCache.InvalidateMessage(session.MailboxID, folder, uid, req.UIDValidity)
 	}
+	if preSync != nil {
+		preSync.commit(c.Request.Context(), h.Pool, session, req.UIDs)
+	}
 	c.JSON(http.StatusOK, gin.H{"updated": len(req.UIDs)})
+}
+
+type flagDeltaSyncContext struct {
+	folder string
+	old    conversationpg.Scope
+	before webmail.ConversationStamp
+	source webmail.ConversationSource
+	flags  webmail.ConversationFlagReader
+}
+
+func (h *MailboxNativeHandler) prepareFlagDeltaSync(c *gin.Context, client webmail.Client, session webmail.Session, folder string) *flagDeltaSyncContext {
+	if h.Pool == nil || h.Pool.IsSQLite() || !h.Pool.IsPlatform() {
+		return nil
+	}
+	flagReader, ok := client.(webmail.ConversationFlagReader)
+	if !ok {
+		return nil
+	}
+	v, ok := h.conversationView(c, client, session, folder)
+	if !ok {
+		return nil
+	}
+	states, err := v.states()
+	if err != nil {
+		return nil
+	}
+	old, found := states[folder]
+	if !found || old.Revision <= 0 {
+		return nil
+	}
+	beforeStamp, err := v.source.ConversationStamp(c.Request.Context(), folder)
+	if err != nil || beforeStamp != projectionStamp(old) {
+		return nil
+	}
+	return &flagDeltaSyncContext{
+		folder: folder,
+		old:    old,
+		before: beforeStamp,
+		source: v.source,
+		flags:  flagReader,
+	}
+}
+
+func (s *flagDeltaSyncContext) commit(ctx context.Context, pool *db.Pool, session webmail.Session, uids []uint32) {
+	afterStamp, err := s.source.ConversationStamp(ctx, s.folder)
+	if err != nil ||
+		afterStamp.Validity != s.before.Validity ||
+		afterStamp.Next != s.before.Next ||
+		afterStamp.Count != s.before.Count ||
+		afterStamp.Modseq <= s.before.Modseq {
+		return
+	}
+	uniqueUIDs := make([]uint32, 0, len(uids))
+	seen := make(map[uint32]struct{}, len(uids))
+	for _, uid := range uids {
+		if _, dup := seen[uid]; dup {
+			continue
+		}
+		seen[uid] = struct{}{}
+		uniqueUIDs = append(uniqueUIDs, uid)
+	}
+	if len(uniqueUIDs) == 0 {
+		return
+	}
+	byUID, err := s.flags.ConversationUIDFlags(ctx, s.folder, uniqueUIDs)
+	if err != nil {
+		return
+	}
+	flagRows := make([]ci.FlagRow, 0, len(uniqueUIDs))
+	for _, uid := range uniqueUIDs {
+		flags, ok := byUID[uid]
+		if !ok {
+			return
+		}
+		flagRows = append(flagRows, ci.FlagRow{UID: int64(uid), Flags: flags})
+	}
+	stamp := ci.Stamp{
+		GUID:     s.old.Guid,
+		Validity: afterStamp.Validity,
+		Next:     afterStamp.Next,
+		Count:    afterStamp.Count,
+		Modseq:   afterStamp.Modseq,
+	}
+	_ = ci.Sync(ctx, pool, ci.Snapshot{
+		Owner:   ci.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID},
+		Address: session.Address,
+		Folders: []ci.Folder{{
+			Name:      s.folder,
+			FlagDelta: true,
+			Revision:  s.old.Revision,
+			Before:    &stamp,
+			After:     &stamp,
+			Flags:     flagRows,
+		}},
+	})
 }
 
 type mailboxMoveRequest struct {

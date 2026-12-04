@@ -3,6 +3,7 @@ package webmail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -19,6 +20,11 @@ type ConversationSource interface {
 	SelectionReader
 	ConversationStamp(context.Context, string) (ConversationStamp, error)
 	ConversationSummaries(context.Context, string, uint32, []uint32, bool) ([]MessageSummary, error)
+}
+
+// ConversationFlagReader fetches authoritative per-UID IMAP flags after inline flag updates.
+type ConversationFlagReader interface {
+	ConversationUIDFlags(context.Context, string, []uint32) (map[uint32][]string, error)
 }
 
 // ErrConversationChanged reports an unverified or replaced projection source.
@@ -115,4 +121,51 @@ func (c *imapConn) ConversationSummaries(ctx context.Context, folder string, val
 		err = c.attachPreviews(ctx, rows)
 	}
 	return rows, err
+}
+
+// ConversationUIDFlags fetches the current IMAP FLAGS for each specified UID in folder.
+func (c *imapConn) ConversationUIDFlags(ctx context.Context, folder string, uids []uint32) (_ map[uint32][]string, resultErr error) {
+	if len(uids) == 0 {
+		return map[uint32][]string{}, nil
+	}
+	if _, err := c.selectMailbox(ctx, folder, true); err != nil {
+		return nil, err
+	}
+	defer func() { c.finishIMAPError(ctx, resultErr) }()
+	finish := c.guardIO(ctx)
+	defer finish()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tag := c.nextTag()
+	cmd := fmt.Sprintf("%s UID FETCH %s (UID FLAGS)\r\n", tag, formatUIDSet(uids))
+	if _, err := io.WriteString(c.conn, cmd); err != nil {
+		return nil, err
+	}
+	byUID := make(map[uint32][]string, len(uids))
+	for {
+		line, err := c.readLogicalLine()
+		if err != nil {
+			return nil, err
+		}
+		if attrsPayload, ok := extractFetchPayload(line); ok {
+			attrs := parseFetchAttrs(attrsPayload)
+			uid, uidErr := parseUID(attrs["UID"])
+			if uidErr == nil {
+				flags := parseFlags(attrs["FLAGS"])
+				if flags == nil {
+					flags = []string{}
+				}
+				byUID[uid] = flags
+			}
+			continue
+		}
+		if strings.HasPrefix(line, tag+" OK") {
+			break
+		}
+		if strings.HasPrefix(line, tag+" ") {
+			return nil, imapCommandRejected(line)
+		}
+	}
+	return byUID, nil
 }
