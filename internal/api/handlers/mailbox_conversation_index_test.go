@@ -251,9 +251,12 @@ func TestFlagMessagesInlineConversationSync(t *testing.T) {
 		t.Fatal(e)
 	}
 	client := &indexedHTTPFixture{
-		selectionFixture: &selectionFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}}}},
-		stamps:           map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
-		flags:            map[string]map[uint32][]string{"INBOX": {1: {}, 2: {}}},
+		selectionFixture: &selectionFixture{
+			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}}},
+			matches:              map[string][]uint32{"INBOX": {1, 2}},
+		},
+		stamps: map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
+		flags:  map[string]map[uint32][]string{"INBOX": {1: {}, 2: {}}},
 	}
 	vault := webmail.NewMemoryVault()
 	if e = vault.PutSession(owner, "fixture"); e != nil {
@@ -325,5 +328,111 @@ func TestFlagMessagesInlineConversationSync(t *testing.T) {
 	call(http.MethodGet, fmt.Sprintf("/folders/INBOX/messages/2/thread?conversation_id=%s&uid_validity=9", listed.Rows[0].ConversationID), nil, http.StatusOK, &thread)
 	if thread.Scope != "indexed" || thread.Unread != 1 {
 		t.Fatalf("after inline flag sync thread=%+v want indexed unread=1", thread)
+	}
+}
+
+func TestSelectionApplyInlineConversationSync(t *testing.T) {
+	platform, app := testdb.OpenMigrated(t)
+	ctx := t.Context()
+	_, e := platform.Exec(ctx, `INSERT INTO brands(slug,name) VALUES('sel-sync','sel-sync');INSERT INTO tenants(brand_id,name,slug,status) VALUES(1,'sel-sync','sel-sync','active');INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at) VALUES(1,'example.test','active','x',now());INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash) VALUES(1,1,'alice','alice@example.test','x')`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	owner := webmail.Session{TokenHash: "conversation-sel-sync-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	stamp := ci.Stamp{GUID: strings.Repeat("d", 32), Validity: 9, Next: 4, Count: 2, Modseq: 5}
+	inbox := ci.Folder{
+		Name:   "INBOX",
+		Before: &stamp,
+		After:  &stamp,
+		Flags:  []ci.FlagRow{{UID: 1, Flags: []string{}}, {UID: 2, Flags: []string{}}},
+		Headers: []ci.Header{
+			{UID: 1, MessageID: "<m1@example.test>", Date: "Tue, 1 Dec 2026 09:00:00 +0000"},
+			{UID: 2, References: "<m1@example.test>", Date: "Tue, 1 Dec 2026 10:00:00 +0000"},
+		},
+	}
+	o := ci.Owner{TenantID: 1, MailboxID: 1}
+	if e = ci.Sync(ctx, platform, ci.Snapshot{Owner: o, Address: owner.Address, Folders: []ci.Folder{inbox}}); e != nil {
+		t.Fatal(e)
+	}
+	if e = ci.Enable(ctx, platform, o, "INBOX", true); e != nil {
+		t.Fatal(e)
+	}
+	client := &indexedHTTPFixture{
+		selectionFixture: &selectionFixture{
+			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}}},
+			matches:              map[string][]uint32{"INBOX": {1, 2}},
+		},
+		stamps: map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
+		flags:  map[string]map[uint32][]string{"INBOX": {1: {}, 2: {}}},
+	}
+	vault := webmail.NewMemoryVault()
+	if e = vault.PutSession(owner, "fixture"); e != nil {
+		t.Fatal(e)
+	}
+	native := &MailboxNativeHandler{
+		Enabled:             true,
+		Pool:                platform,
+		ConversationPool:    app,
+		ConversationFilters: &ConversationFilters{},
+		Auth:                fakeMailboxAuth{},
+		Sessions:            &fakeMailboxSessions{},
+		Vault:               vault,
+		Dialer:              &fakeDialer{wantAddress: owner.Address, client: client},
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, owner)
+		c.Set(middleware.ContextMailboxTokenHash, owner.TokenHash)
+	})
+	router.GET("/folders/:name/messages", native.ListMessages)
+	RegisterMailboxSelectionRoutes(router.Group(""), native, false)
+
+	call := func(method, path string, body any, want int, dest any) {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, path, w.Code, want, w.Body.String())
+		}
+		if dest != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var prepared struct{ Token string }
+	call(http.MethodPost, "/selections", map[string]any{
+		"refs": []map[string]any{{"folder_enc": "INBOX", "uid_validity": 9, "uid": 2}},
+	}, http.StatusOK, &prepared)
+	call(http.MethodPost, "/selections/"+prepared.Token+"/apply", map[string]any{"action": "read"}, http.StatusOK, nil)
+
+	var listed struct {
+		Mode string `json:"conversation_mode"`
+		Rows []struct {
+			UID    uint32 `json:"uid"`
+			Unread int    `json:"conversation_unread"`
+		} `json:"messages"`
+	}
+	call(http.MethodGet, "/folders/INBOX/messages?conversations=1&thread=1&sort=date&limit=10", nil, http.StatusOK, &listed)
+	if listed.Mode != "indexed" || len(listed.Rows) != 1 || listed.Rows[0].Unread != 1 {
+		t.Fatalf("after selection read apply list=%+v", listed)
+	}
+
+	prepared.Token = ""
+	call(http.MethodPost, "/selections", map[string]any{
+		"refs": []map[string]any{{"folder_enc": "INBOX", "uid_validity": 9, "uid": 2}},
+	}, http.StatusOK, &prepared)
+	call(http.MethodPost, "/selections/"+prepared.Token+"/apply", map[string]any{"action": "unread"}, http.StatusOK, nil)
+
+	call(http.MethodGet, "/folders/INBOX/messages?conversations=1&thread=1&sort=date&limit=10", nil, http.StatusOK, &listed)
+	if listed.Mode != "indexed" || len(listed.Rows) != 1 || listed.Rows[0].Unread != 2 {
+		t.Fatalf("after selection unread apply list=%+v", listed)
 	}
 }

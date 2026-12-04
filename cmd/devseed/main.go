@@ -394,12 +394,12 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 		{
 			name:   "brand 40 settings",
 			check:  "SELECT count(*) FROM settings WHERE scope='brand' AND scope_id=40 AND key='accent'",
-			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',40,'accent','#0af'),('brand',40,'login_banner','B174')",
+			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',40,'accent','\"#0af\"'),('brand',40,'login_banner','\"B174\"')",
 		},
 		{
 			name:   "brand 41 settings",
 			check:  "SELECT count(*) FROM settings WHERE scope='brand' AND scope_id=41 AND key='accent'",
-			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',41,'accent','#f70')",
+			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',41,'accent','\"#f70\"')",
 		},
 		{
 			name:   "platform admin 200",

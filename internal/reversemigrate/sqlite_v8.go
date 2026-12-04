@@ -58,7 +58,7 @@ func validateSQLiteColumns(ctx context.Context, source *sql.Tx, table string, wa
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var got []string
 	for rows.Next() {
 		var name string
@@ -101,7 +101,7 @@ func validateDatamigrateMeta(ctx context.Context, source *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var state, finished string
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
@@ -226,7 +226,7 @@ func readSQLiteSendLedger(ctx context.Context, source *sql.Tx) ([]sendReceiptRow
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []sendReceiptRow
 	for rows.Next() {
 		var r sendReceiptRow
@@ -365,9 +365,9 @@ func findSQLiteMappedReceipt(ctx context.Context, source *sql.Tx, tm map[string]
 	r.Status = pgReceiptStatus(r.Status)
 	return r, true, nil
 }
-func decodedTime(cm datamigrate.ColumnMap, v sql.NullInt64) (*time.Time, error) {
+func decodedTime(cm datamigrate.ColumnMap, v sql.NullInt64) (*time.Time, error) { //nolint:nilnil // nil *time.Time represents SQL NULL
 	if !v.Valid {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil *time.Time represents SQL NULL
 	}
 	t, err := DecodeSQLiteValue(cm, v.Int64)
 	if err != nil {
@@ -396,7 +396,7 @@ func readSQLiteDraftJournal(ctx context.Context, source *sql.Tx) ([]draftJobRow,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []draftJobRow
 	for rows.Next() {
 		var r draftJobRow
@@ -498,7 +498,7 @@ func findSQLiteMappedDraftJob(ctx context.Context, source *sql.Tx, tenant, mailb
 	return r, true, nil
 }
 
-func applySQLiteV8Plan(ctx context.Context, source *sql.Tx, target pgx.Tx, plan sqliteV8Plan) (int, int, error) {
+func applySQLiteV8Plan(ctx context.Context, _ *sql.Tx, target pgx.Tx, plan sqliteV8Plan) (int, int, error) {
 	var receiptCount, draftCount int
 	for _, r := range plan.Receipts {
 		if r.skip {

@@ -17,11 +17,11 @@ REQUIRED_JOBS = {
     # reports its own check name (scripts/ci-integration-shards.py).
     "Integration (handlers)", "Integration (data)",
     "Integration (platform)", "Integration (core)",
-    "Native webmail (Postfix and Dovecot)", "Embedded frontend", "Package smoke",
+    "Native webmail (Postfix and Dovecot)", "Embedded frontend",
     "Shell", "Development stack and browser", "Security dependencies",
-    # Phase 2 (compose form): the three deb "Linux installation" jobs are
-    # retired from the release gate on this line; the compose distribution is
-    # gated by the compose smoke job instead (ARCH-PLAN §1.7).
+    # Phase 2 (compose form): the deb "Package smoke" and three deb
+    # "Linux installation" jobs are retired from the release gate on this line;
+    # the compose distribution is gated by the compose smoke job instead.
     "Compose smoke",
 }
 MAX_PAGES = 10

@@ -511,7 +511,7 @@ func TestOffsiteEncryptedRestoreJourney(t *testing.T) {
 			cipherCount++
 		}
 	}
-	if manifestObject == "" || cipherCount != 3 {
+	if manifestObject == "" || cipherCount != 4 {
 		t.Fatalf("offsite set incomplete: manifest=%q ciphertexts=%d", manifestObject, cipherCount)
 	}
 

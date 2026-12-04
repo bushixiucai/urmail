@@ -554,7 +554,11 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 			} else {
 				remove = []string{flag}
 			}
+			preSync := h.prepareFlagDeltaSync(c, client, owner, group.folder)
 			err = client.SetFlags(ctx, group.folder, targets, add, remove)
+			if err == nil && preSync != nil {
+				preSync.commit(ctx, h.Pool, owner, targets)
+			}
 		}
 	}
 	for _, uid := range group.uids {

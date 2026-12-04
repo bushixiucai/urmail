@@ -40,9 +40,9 @@ RETIRED_DEB_INSTALL = (
 )
 EXPECTED_REQUIRED = {
     "Go", "Frontend", *SHARD_JOBS,
-    "Native webmail (Postfix and Dovecot)", "Embedded frontend", "Package smoke",
+    "Native webmail (Postfix and Dovecot)", "Embedded frontend",
     "Shell", "Development stack and browser", "Security dependencies",
-    # Phase 2 (compose form): deb install gates retired, compose smoke added.
+    # Phase 2 (compose form): deb package/install gates retired, compose smoke added.
     "Compose smoke",
 }
 
