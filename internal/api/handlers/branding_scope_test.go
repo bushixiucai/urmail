@@ -35,9 +35,12 @@ type scopeAssertFixture struct {
 	failWith error // non-nil: simulate a real database fault (not ErrNoRows)
 }
 
-func assertPlatformScope(ctx context.Context, method string) error {
-	_, err := isolation.CheckMethod(ctx, method, isolation.ScopePlatform)
-	return err
+func assertPlatformScope(ctx context.Context, _ string) error {
+	sc, ok := isolation.ScopeFromContext(ctx)
+	if !ok || sc.Scope != isolation.ScopePlatform {
+		return isolation.ErrPlatformScopeRequired
+	}
+	return nil
 }
 
 func (s scopeAssertFixture) PublicBrandByHost(ctx context.Context, host string) (store.PublicBrandByHostRow, error) {

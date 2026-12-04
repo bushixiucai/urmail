@@ -58,27 +58,13 @@ func TestAutomaticBackupEntrypointsRejectArguments(t *testing.T) {
 	}
 }
 
-func TestComposeBackupAutoDelegatesToHostWithoutTouchingWorkerState(t *testing.T) {
-	oldUID, oldLoad := backupAutoEffectiveUID, backupAutoLoadConfig
-	backupAutoEffectiveUID = func() int { return 0 }
-	backupAutoLoadConfig = func() (*config.Config, error) {
-		return &config.Config{StorageRoot: "/home/user-data", DBEngine: "sqlite"}, nil
-	}
-	t.Cleanup(func() {
-		backupAutoEffectiveUID, backupAutoLoadConfig = oldUID, oldLoad
-	})
-	if err := runBackupAuto(t.Context(), nil); err != nil {
-		t.Fatalf("SQLite Compose backup worker did not delegate: %v", err)
-	}
-}
-
 func TestComposePG16BackupAutoDoesNotShortCircuit(t *testing.T) {
 	t.Setenv("URMAIL_CONFIG_DIR", "/srv/urmail/config")
 	t.Setenv("URMAIL_MAINTENANCE_ROOT", t.TempDir())
 	oldUID, oldLoad := backupAutoEffectiveUID, backupAutoLoadConfig
 	backupAutoEffectiveUID = func() int { return 0 }
 	backupAutoLoadConfig = func() (*config.Config, error) {
-		return &config.Config{StorageRoot: "/srv/urmail/data/mail", DBEngine: "postgres"}, nil
+		return &config.Config{StorageRoot: "/srv/urmail/data/mail"}, nil
 	}
 	t.Cleanup(func() {
 		backupAutoEffectiveUID, backupAutoLoadConfig = oldUID, oldLoad

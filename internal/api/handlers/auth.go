@@ -63,7 +63,6 @@ type AuthStore interface {
 	CreateSession(ctx context.Context, arg store.CreateSessionParams) (store.Sessions, error)
 	DeleteSession(ctx context.Context, id string) error
 	MarkSessionMFAVerified(ctx context.Context, id string) error
-	MarkSessionLegacyOnly(ctx context.Context, id string) error
 	UpdateSessionTenant(ctx context.Context, arg store.UpdateSessionTenantParams) error
 	SetMFASecret(ctx context.Context, arg store.SetMFASecretParams) error
 	EnableUserMFA(ctx context.Context, arg store.EnableUserMFAParams) error
@@ -77,9 +76,8 @@ type AuthStore interface {
 
 // AuthHandler serves panel authentication and session management.
 type AuthHandler struct {
-	Store       AuthStore
-	Secrets     SecretsBox
-	Credentials ApplicationCredentialStore
+	Store   AuthStore
+	Secrets SecretsBox
 	// PanelDomain is the primary domain the panel is served under. When it
 	// is set, a successful login additionally issues the parent-domain
 	// HttpOnly session cookie the Grafana AuthProxy chain consumes
@@ -88,6 +86,11 @@ type AuthHandler struct {
 	PanelDomain string
 	// Issuer overrides the TOTP authenticator issuer name (defaults to "urMail").
 	Issuer string
+}
+
+// authError writes a structured i18n error JSON response.
+func authError(c *gin.Context, status int, code string) {
+	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": "error." + code}})
 }
 
 // authProxyCookie is the parent-domain HttpOnly session cookie issued on
@@ -101,13 +104,9 @@ type SecretsBox interface {
 	DecryptString(value string) (string, error)
 }
 
-// NewAuthHandler wires authentication and optional application credentials.
+// NewAuthHandler wires authentication.
 func NewAuthHandler(s AuthStore) *AuthHandler {
-	h := &AuthHandler{Store: s}
-	if credentials, ok := s.(ApplicationCredentialStore); ok {
-		h.Credentials = credentials
-	}
-	return h
+	return &AuthHandler{Store: s}
 }
 
 func authScopeContext(c *gin.Context) context.Context {

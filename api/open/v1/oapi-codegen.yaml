@@ -1,0 +1,6 @@
+package: openv1
+output: ../../internal/gen/openv1/openapi.gen.go
+generate:
+  gin-server: true
+  models: true
+  embedded-spec: true

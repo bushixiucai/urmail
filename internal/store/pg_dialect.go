@@ -69,7 +69,6 @@ var postgresTimestampArgIndexes = map[string][]int{
 	"ExportAuditLogsByTenant":                {5, 6},
 	"SearchArchiveContent":                   {5, 6, 7},
 	"CountDeliveryEventsByStatus":            {1},
-	"CreateApplicationCredential":            {3},
 	"CreateComplianceGrant":                  {3},
 	"CreateSession":                          {5},
 	"InsertArchiveEntry":                     {7},

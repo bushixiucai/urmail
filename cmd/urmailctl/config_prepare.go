@@ -6,16 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/maintenance"
 	"github.com/bushixiucai/urmail/internal/reconcile"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
 
 // runConfigPrepare is deliberately offline: no daemon or protocol service is started.
@@ -110,29 +107,8 @@ func runConfigPrepare(ctx context.Context, args []string) error {
 	return nil
 }
 
-// openPlatformStorePool resolves the platform store for either engine. The
-// returned closer releases every handle this call opened. Callers that record
-// bookkeeping (backup runs, first-boot render) share it so the SQLite and
-// PostgreSQL paths cannot drift apart.
+// openPlatformStorePool opens the PostgreSQL platform store.
 func openPlatformStorePool(ctx context.Context, cfg *config.Config) (*db.Pool, func(), error) {
-	if cfg.IsSQLite() {
-		if strings.TrimSpace(cfg.SQLitePath) == "" {
-			return nil, nil, errors.New("platform store requires URMAIL_SQLITE_PATH in SQLite mode")
-		}
-		sqliteDB, err := sqlitedb.OpenExisting(ctx, cfg.SQLitePath, sqlitedb.ExpectedSchemaVersion)
-		if err != nil {
-			return nil, nil, fmt.Errorf("open verified sqlite database: %w", err)
-		}
-		pool, err := db.NewSQLitePool(sqliteDB, isolation.ScopePlatform)
-		if err != nil {
-			_ = sqliteDB.Close()
-			return nil, nil, fmt.Errorf("open platform sqlite pool: %w", err)
-		}
-		return pool, func() {
-			pool.Close()
-			_ = sqliteDB.Close()
-		}, nil
-	}
 	if cfg.DatabaseURLPlatform == "" {
 		return nil, nil, errors.New("platform store requires the platform database")
 	}
