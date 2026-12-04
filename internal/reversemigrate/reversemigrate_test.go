@@ -808,11 +808,11 @@ func configureIsolatedMigratePool(ctx context.Context, pool *pgxpool.Pool, dsn, 
 	}
 	if currentUser != "urmail_migrate" && cfg.ConnConfig.Password != "" {
 		quotedPW := "'" + strings.ReplaceAll(cfg.ConnConfig.Password, "'", "''") + "'"
-		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN PASSWORD "+quotedPW); err != nil {
+		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD "+quotedPW); err != nil {
 			return nil, fmt.Errorf("set urmail_migrate test password: %w", err)
 		}
 	} else if currentUser != "urmail_migrate" {
-		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN"); err != nil {
+		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
 			return nil, fmt.Errorf("enable urmail_migrate test login: %w", err)
 		}
 	}
