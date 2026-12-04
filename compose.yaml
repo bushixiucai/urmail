@@ -159,7 +159,9 @@ services:
     environment:
       URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}
       URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
-      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+      URMAIL_DATABASE_URL_PLATFORM: postgres://urmail_platform:${URMAIL_PG_PLATFORM_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-${URMAIL_SESSION_SECRET}}
+      URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-${URMAIL_SESSION_SECRET}}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}/healthz"]
       interval: 10s

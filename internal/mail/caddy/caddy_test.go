@@ -77,6 +77,9 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if strings.Contains(out, "grafana.") {
 		t.Fatalf("deprecated grafana subdomain block rendered:\n%s", out)
 	}
+	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }") {
+		t.Fatalf("missing /api/open/v1/* gateway proxy:\n%s", out)
+	}
 	// The mail site stays a plain proxy.
 	if strings.Contains(strings.SplitN(out, "mail.example.test {", 2)[1], "dashboard") {
 		t.Fatalf("dashboard route leaked into a non-primary site:\n%s", out)

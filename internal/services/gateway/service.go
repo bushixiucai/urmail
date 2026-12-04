@@ -9,31 +9,39 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	openapiv1 "github.com/bushixiucai/urmail/api/open/v1"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 )
 
 const defaultListenAddr = ":8080"
 
 // Options configures a gateway Service instance.
 type Options struct {
-	ListenAddr      string
-	DatabaseURL     string
-	PrincipalSecret string
-	Logger          *zap.Logger
-	OpenAPI         *OpenAPIDeps
+	ListenAddr          string
+	DatabaseURL         string
+	PlatformDatabaseURL string
+	PrincipalSecret     string
+	APIKeyPepper        string
+	Logger              *zap.Logger
+	OpenAPI             *OpenAPIDeps
 }
 
 // Service implements the gateway HTTP entrypoint.
 type Service struct {
-	listenAddr  string
-	databaseURL string
-	signer      principal.Signer
-	logger      *zap.Logger
-	openAPI     *OpenAPIDeps
-	router      *gin.Engine
+	listenAddr   string
+	databaseURL  string
+	signer       principal.Signer
+	logger       *zap.Logger
+	openAPI      *OpenAPIDeps
+	pool         *pgxpool.Pool
+	platformPool *pgxpool.Pool
+	relay        *outbox.Relay
+	router       *gin.Engine
 }
 
 // New constructs a gateway Service with /healthz, /readyz, and /api/open/v1/meta routes.
@@ -57,12 +65,31 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 
+	openAPI := opts.OpenAPI
+	var (
+		pool         *pgxpool.Pool
+		platformPool *pgxpool.Pool
+		relay        *outbox.Relay
+	)
+	if openAPI == nil && strings.TrimSpace(opts.DatabaseURL) != "" {
+		bootCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var err error
+		openAPI, pool, platformPool, relay, err = bootstrapFromDatabase(bootCtx, opts, logger)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	s := &Service{
-		listenAddr:  addr,
-		databaseURL: opts.DatabaseURL,
-		signer:      signer,
-		logger:      logger,
-		openAPI:     opts.OpenAPI,
+		listenAddr:   addr,
+		databaseURL:  opts.DatabaseURL,
+		signer:       signer,
+		logger:       logger,
+		openAPI:      openAPI,
+		pool:         pool,
+		platformPool: platformPool,
+		relay:        relay,
 	}
 	s.router = s.buildRouter()
 	return s, nil
@@ -75,7 +102,13 @@ func (s *Service) Name() string {
 
 // Health checks whether the gateway service is ready to serve traffic.
 func (s *Service) Health(ctx context.Context) error {
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.pool != nil {
+		return s.pool.Ping(ctx)
+	}
+	return nil
 }
 
 // Router returns the underlying gin.Engine for testing or embedding.
@@ -85,6 +118,20 @@ func (s *Service) Router() *gin.Engine {
 
 // Run starts the HTTP server and blocks until ctx is cancelled or the server fails.
 func (s *Service) Run(ctx context.Context) error {
+	if s.pool != nil {
+		defer s.pool.Close()
+	}
+	if s.platformPool != nil && s.platformPool != s.pool {
+		defer s.platformPool.Close()
+	}
+	if s.relay != nil {
+		go func() {
+			if err := s.relay.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				s.logger.Warn("outbox relay stopped", zap.Error(err))
+			}
+		}()
+	}
+
 	srv := &http.Server{
 		Addr:              s.listenAddr,
 		Handler:           s.router,
@@ -144,6 +191,9 @@ func (s *Service) buildRouter() *gin.Engine {
 
 	openV1 := r.Group("/api/open/v1")
 	openV1.GET("/meta", s.handleOpenMeta)
+	openV1.GET("/openapi.yaml", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml; charset=utf-8", openapiv1.OpenAPISpec)
+	})
 	if s.openAPI != nil {
 		s.registerOpenAPI(openV1, s.openAPI)
 	}

@@ -114,6 +114,7 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		fmt.Fprintf(&b, "  handle /internal/* {\n    respond 404\n  }\n")
 		fmt.Fprintf(&b, "  handle /api/v1/internal/* {\n    respond 404\n  }\n")
 		fmt.Fprintf(&b, "  handle /metrics {\n    respond 404\n  }\n")
+		fmt.Fprintf(&b, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n")
 		fmt.Fprintf(&b, "  reverse_proxy 127.0.0.1:8080\n}\n\n")
 	}
 	if len(domains) > 0 {
@@ -150,6 +151,7 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		fmt.Fprintf(&b, "  handle /internal/* {\n    respond 404\n  }\n")
 		fmt.Fprintf(&b, "  handle /api/v1/internal/* {\n    respond 404\n  }\n")
 		fmt.Fprintf(&b, "  handle /metrics {\n    respond 404\n  }\n")
+		fmt.Fprintf(&b, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n")
 		fmt.Fprintf(&b, "  reverse_proxy 127.0.0.1:8080\n}\n\n")
 	}
 	// The deprecated standalone grafana.<domain> site block (GRAFANA-DESIGN
