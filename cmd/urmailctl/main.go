@@ -136,6 +136,8 @@ func run(args []string) error {
 		return runUpgrade(ctx, args[1:])
 	case "v2-migrate":
 		return runV2Migrate(ctx, args[1:])
+	case "plugin":
+		return runPlugin(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

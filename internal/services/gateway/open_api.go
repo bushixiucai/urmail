@@ -21,9 +21,12 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
+	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
 )
 
@@ -38,6 +41,9 @@ type OpenAPIDeps struct {
 	OpenMail    *openmail.Service
 	Grants      *grants.Service
 	Webhooks    *webhook.Dispatcher
+	Plugins     *plugin.Service
+	Marketplace *marketplace.Service
+	Ops         *opsopenapi.Service
 	RateLimiter *ratelimit.DualLimiter
 }
 
@@ -386,6 +392,129 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			c.Data(http.StatusOK, "application/samlmetadata+xml", []byte(meta))
+		})
+	}
+
+	// Plugins & Marketplace.
+	if deps.Plugins != nil {
+		authed.GET("/plugins", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.TenantID > 0 {
+				items, err := deps.Plugins.ListTenantPlugins(c.Request.Context(), p.TenantID)
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				c.JSON(http.StatusOK, gin.H{"plugins": items})
+				return
+			}
+			items, err := deps.Plugins.ListPlugins(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"plugins": items})
+		})
+	}
+	if deps.Marketplace != nil {
+		authed.GET("/marketplace/catalog", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			items, err := deps.Marketplace.ListCatalog(c.Request.Context(), strconv.FormatInt(p.TenantID, 10))
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"items": items})
+		})
+	}
+
+	// Ops & Migration Open API.
+	if deps.Ops != nil {
+		authed.GET("/ops/health", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			res, err := deps.Ops.GetHealthAndQueues(c.Request.Context(), p)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		authed.POST("/ops/backups", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var in opsopenapi.TriggerBackupInput
+			_ = c.ShouldBindJSON(&in)
+			res, err := deps.Ops.TriggerBackup(c.Request.Context(), p, in)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusAccepted, res)
+		})
+		authed.GET("/ops/backups/:backup_id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			id, ok := parseIDParam(c, "backup_id")
+			if !ok {
+				return
+			}
+			res, err := deps.Ops.GetBackupStatus(c.Request.Context(), p, id)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		authed.GET("/ops/alerts", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			limit, _ := strconv.Atoi(c.Query("limit"))
+			res, err := deps.Ops.ListAlerts(c.Request.Context(), p, opsopenapi.ListAlertsFilter{
+				Cursor: c.Query("cursor"),
+				Limit:  limit,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		authed.POST("/migrations", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var in opsopenapi.CreateMigrationJobInput
+			if err := c.ShouldBindJSON(&in); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			res, err := deps.Ops.CreateMigrationJob(c.Request.Context(), p, in)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusAccepted, res)
+		})
+		authed.GET("/migrations/:job_id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			id, ok := parseIDParam(c, "job_id")
+			if !ok {
+				return
+			}
+			res, err := deps.Ops.GetMigrationJob(c.Request.Context(), p, p.TenantID, id)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		authed.POST("/migrations/:job_id/cancel", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			id, ok := parseIDParam(c, "job_id")
+			if !ok {
+				return
+			}
+			res, err := deps.Ops.CancelMigrationJob(c.Request.Context(), p, p.TenantID, id)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
 		})
 	}
 }
