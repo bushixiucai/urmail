@@ -32,11 +32,13 @@ type Service interface {
 
 // Config holds runtime configuration passed to a service constructor.
 type Config struct {
-	ServiceName     string
-	ListenAddr      string
-	DatabaseURL     string
-	PrincipalSecret string
-	Logger          *zap.Logger
+	ServiceName         string
+	ListenAddr          string
+	DatabaseURL         string
+	PlatformDatabaseURL string
+	PrincipalSecret     string
+	APIKeyPepper        string
+	Logger              *zap.Logger
 }
 
 // Constructor builds a Service from Config.
@@ -57,10 +59,12 @@ var orderedNames = []string{
 var registry = map[string]Constructor{
 	"gateway": func(cfg Config) (Service, error) {
 		return gateway.New(gateway.Options{
-			ListenAddr:      cfg.ListenAddr,
-			DatabaseURL:     cfg.DatabaseURL,
-			PrincipalSecret: cfg.PrincipalSecret,
-			Logger:          cfg.Logger,
+			ListenAddr:          cfg.ListenAddr,
+			DatabaseURL:         cfg.DatabaseURL,
+			PlatformDatabaseURL: cfg.PlatformDatabaseURL,
+			PrincipalSecret:     cfg.PrincipalSecret,
+			APIKeyPepper:        cfg.APIKeyPepper,
+			Logger:              cfg.Logger,
 		})
 	},
 	"identity": func(cfg Config) (Service, error) {

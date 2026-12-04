@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   Activity,
   Archive,
+  Blocks,
   LayoutDashboard,
   Building2,
   Globe,
@@ -38,6 +39,9 @@ export function PlatformAdminLayout({ children }: PlatformAdminLayoutProps) {
   const currentTab =
     new URLSearchParams(location.search).get("tab") || "overview";
   const isSupportPage = location.pathname.startsWith("/platform/support");
+  const isOpenPlatformPage =
+    location.pathname.startsWith("/platform/open-api") ||
+    location.pathname.startsWith("/open-platform");
 
   const navigation = [
     {
@@ -45,35 +49,44 @@ export function PlatformAdminLayout({ children }: PlatformAdminLayoutProps) {
       name: t("page.platform.tab_overview", { defaultValue: "平台概览" }),
       href: "/platform?tab=overview",
       icon: LayoutDashboard,
-      active: !isSupportPage && currentTab === "overview",
+      active: !isSupportPage && !isOpenPlatformPage && currentTab === "overview",
     },
     {
       id: "tenants",
       name: t("page.platform.tab_tenants", { defaultValue: "租户管理" }),
       href: "/platform?tab=tenants",
       icon: Building2,
-      active: !isSupportPage && currentTab === "tenants",
+      active: !isSupportPage && !isOpenPlatformPage && currentTab === "tenants",
     },
     {
       id: "brands",
       name: t("page.platform.tab_brands", { defaultValue: "品牌与主机" }),
       href: "/platform?tab=brands",
       icon: Globe,
-      active: !isSupportPage && currentTab === "brands",
+      active: !isSupportPage && !isOpenPlatformPage && currentTab === "brands",
     },
     {
       id: "settings",
       name: t("page.platform.tab_settings", { defaultValue: "AI 与系统配置" }),
       href: "/platform?tab=settings",
       icon: Cpu,
-      active: !isSupportPage && currentTab === "settings",
+      active: !isSupportPage && !isOpenPlatformPage && currentTab === "settings",
     },
     {
       id: "backup",
       name: t("page.platform.tab_backup", { defaultValue: "备份与恢复" }),
       href: "/platform?tab=backup",
       icon: Archive,
-      active: !isSupportPage && currentTab === "backup",
+      active: !isSupportPage && !isOpenPlatformPage && currentTab === "backup",
+    },
+    {
+      id: "open_platform",
+      name: t("page.platform.tab_open_platform", {
+        defaultValue: "开放平台与插件",
+      }),
+      href: "/platform/open-api",
+      icon: Blocks,
+      active: isOpenPlatformPage,
     },
     {
       id: "support",
@@ -221,7 +234,11 @@ export function PlatformAdminLayout({ children }: PlatformAdminLayoutProps) {
             <span className="text-xs text-muted-foreground truncate">
               {isSupportPage
                 ? t("page.platform.tab_support", { defaultValue: "平台工单" })
-                : navigation.find((n) => n.id === currentTab)?.name}
+                : isOpenPlatformPage
+                  ? t("page.platform.tab_open_platform", {
+                      defaultValue: "开放平台与插件",
+                    })
+                  : navigation.find((n) => n.id === currentTab)?.name}
             </span>
           </div>
 
