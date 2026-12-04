@@ -15,6 +15,15 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({
+    mode: "light",
+    resolvedTheme: "light",
+    setMode: vi.fn(),
+  }),
+  ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {

@@ -23,6 +23,8 @@ const (
 	ContextTenantID = "urmail.tenant_id"
 	// ContextSession carries the authenticated panel session.
 	ContextSession = "urmail.session"
+	// contextPlatformAdminChecker carries the platform admin checker from RequireAuth.
+	contextPlatformAdminChecker = "urmail.platform_admin_checker"
 )
 
 // SessionStore provides session lookup by token ID.
@@ -105,6 +107,9 @@ func RequireAuth(store SessionStore) gin.HandlerFunc {
 		c.Set(ContextUserID, session.UserID)
 		if session.TenantID.Valid {
 			c.Set(ContextTenantID, session.TenantID.Int64)
+		}
+		if checker, ok := store.(PlatformAdminChecker); ok {
+			c.Set(contextPlatformAdminChecker, checker)
 		}
 
 		c.Next()

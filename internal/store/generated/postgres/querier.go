@@ -571,6 +571,7 @@ type Querier interface {
 	PlatformGetSieveBridge(ctx context.Context, tokenHash string) (PlatformGetSieveBridgeRow, error)
 	PlatformGetSubscriptionNoticeDays(ctx context.Context) ([]byte, error)
 	PlatformGetSupportTicket(ctx context.Context, arg PlatformGetSupportTicketParams) (Tickets, error)
+	PlatformGetTenantByID(ctx context.Context, id int64) (PlatformGetTenantByIDRow, error)
 	PlatformGetTenantDirectorySettings(ctx context.Context, tenantID int64) (TenantDirectorySettings, error)
 	PlatformGrantInvestigation(ctx context.Context, arg PlatformGrantInvestigationParams) error
 	PlatformGrantTenantOwner(ctx context.Context, arg PlatformGrantTenantOwnerParams) error
@@ -606,6 +607,8 @@ type Querier interface {
 	PlatformListArchivePurgeCandidates(ctx context.Context) ([]PlatformListArchivePurgeCandidatesRow, error)
 	PlatformListArchiveUnindexedOriginals(ctx context.Context, afterID int64) ([]PlatformListArchiveUnindexedOriginalsRow, error)
 	PlatformListAuditLogs(ctx context.Context, limit int32) ([]AuditLogs, error)
+	// Platform backup run history queries (platform role only; backup_runs denies tenant access).
+	PlatformListBackupRuns(ctx context.Context) ([]PlatformListBackupRunsRow, error)
 	PlatformListBrandHosts(ctx context.Context) ([]PlatformListBrandHostsRow, error)
 	PlatformListBrandSettings(ctx context.Context, scopeID int64) ([]PlatformListBrandSettingsRow, error)
 	PlatformListBrandThemes(ctx context.Context) ([]PlatformListBrandThemesRow, error)
@@ -638,10 +641,12 @@ type Querier interface {
 	PlatformListMailboxForwardingTargets(ctx context.Context, arg PlatformListMailboxForwardingTargetsParams) ([]PlatformListMailboxForwardingTargetsRow, error)
 	PlatformListMailboxLabels(ctx context.Context, arg PlatformListMailboxLabelsParams) ([]Labels, error)
 	PlatformListMailboxScheduledSends(ctx context.Context, arg PlatformListMailboxScheduledSendsParams) ([]MailboxScheduledSends, error)
+	PlatformListMailboxScheduledSendsEnriched(ctx context.Context, arg PlatformListMailboxScheduledSendsEnrichedParams) ([]PlatformListMailboxScheduledSendsEnrichedRow, error)
 	PlatformListMailboxSenderIdentities(ctx context.Context, arg PlatformListMailboxSenderIdentitiesParams) ([]PlatformListMailboxSenderIdentitiesRow, error)
 	// WEBMAIL-PARITY-001: SQL queries for snippets, corporate directory, enhanced contacts
 	PlatformListMailboxSnippets(ctx context.Context, arg PlatformListMailboxSnippetsParams) ([]MailboxSnippets, error)
 	PlatformListMailboxSnoozes(ctx context.Context, arg PlatformListMailboxSnoozesParams) ([]Snoozes, error)
+	PlatformListMailboxSnoozesEnriched(ctx context.Context, arg PlatformListMailboxSnoozesEnrichedParams) ([]PlatformListMailboxSnoozesEnrichedRow, error)
 	// Platform query for Postfix configuration generator.
 	// Exempt from tenant_id predicate per AGENTS.md (platform_*.sql).
 	PlatformListMailboxes(ctx context.Context) ([]PlatformListMailboxesRow, error)
@@ -776,6 +781,7 @@ type Querier interface {
 	PlatformRenewOnboardingLease(ctx context.Context, arg PlatformRenewOnboardingLeaseParams) (int64, error)
 	PlatformReplySupportTicket(ctx context.Context, arg PlatformReplySupportTicketParams) (TicketMessages, error)
 	PlatformRequeueMailboxScheduledSend(ctx context.Context, arg PlatformRequeueMailboxScheduledSendParams) (MailboxScheduledSends, error)
+	PlatformRescheduleMailboxScheduledSend(ctx context.Context, arg PlatformRescheduleMailboxScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformReserveAIRequest(ctx context.Context, arg PlatformReserveAIRequestParams) (AiUsageRequests, error)
 	PlatformReserveMailboxAIRequest(ctx context.Context, arg PlatformReserveMailboxAIRequestParams) (AiUsageRequests, error)
 	PlatformResetBrandTheme(ctx context.Context, id int64) (int64, error)

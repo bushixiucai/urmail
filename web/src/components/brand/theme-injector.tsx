@@ -126,7 +126,9 @@ export function ThemeInjector({ theme }: ThemeInjectorProps) {
       const fg = contrastForeground(safe.primary);
       entries.push(`--brand-primary: ${safe.primary};`);
       entries.push(`--vellum-cta: ${safe.primary};`);
-      entries.push(`--vellum-cta-hover: ${safe.primary};`);
+      entries.push(
+        `--vellum-cta-hover: color-mix(in oklch, ${safe.primary} 88%, black);`,
+      );
       entries.push(`--vellum-cta-foreground: ${fg};`);
     }
 

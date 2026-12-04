@@ -27,6 +27,7 @@ const GROUPS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ["r / a / f", "webmail_next.shortcut_reply"],
       ["⌘/Ctrl+Enter", "webmail_next.shortcut_send"],
       ["/", "webmail_next.shortcut_search"],
+      ["⌘/Ctrl+K", "webmail_next.shortcut_command_palette"],
       ["?", "webmail_next.shortcut_help"],
     ],
   },

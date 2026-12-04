@@ -32,6 +32,11 @@ const DomainListPage = lazy(() =>
     default: m.DomainListPage,
   })),
 );
+const DomainDetailPage = lazy(() =>
+  import("@/features/domains/domain-detail-page").then((m) => ({
+    default: m.DomainDetailPage,
+  })),
+);
 const MailboxListPage = lazy(() =>
   import("@/features/mailboxes/mailbox-list-page").then((m) => ({
     default: m.MailboxListPage,
@@ -470,6 +475,16 @@ export function App() {
                   <ProtectedRoute>
                     <LazyPage>
                       <DomainListPage />
+                    </LazyPage>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/domains/:id"
+                element={
+                  <ProtectedRoute>
+                    <LazyPage>
+                      <DomainDetailPage />
                     </LazyPage>
                   </ProtectedRoute>
                 }

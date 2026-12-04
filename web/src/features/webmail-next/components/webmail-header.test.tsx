@@ -58,12 +58,24 @@ describe("WebmailHeader icon buttons", () => {
     expect(
       screen.getByTestId("webmail-refresh-btn").getAttribute("aria-label"),
     ).toBe("webmail_next.refresh");
-    expect(
-      screen.getByTestId("webmail-settings-btn").getAttribute("aria-label"),
-    ).toBe("webmail_next.settings");
-    expect(
-      screen.getByTestId("webmail-contacts-btn").getAttribute("aria-label"),
-    ).toBe("contacts.title");
+  });
+
+  it("renders search clear button when searchQuery is non-empty", () => {
+    const onSearchChange = vi.fn();
+    render(
+      <WebmailHeader
+        onToggleRail={vi.fn()}
+        onRefresh={vi.fn()}
+        searchQuery="invoice"
+        onSearchChange={onSearchChange}
+        density="comfortable"
+        onSetDensity={vi.fn()}
+        onOpenAdvancedSearch={vi.fn()}
+      />,
+    );
+    const clearBtn = screen.getByTestId("webmail-search-clear-btn");
+    fireEvent.click(clearBtn);
+    expect(onSearchChange).toHaveBeenCalledWith("");
   });
 
   it("folds contacts and settings into a mobile more-menu", () => {

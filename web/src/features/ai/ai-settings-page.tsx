@@ -153,7 +153,7 @@ export function AISettingsPage() {
   };
   const endpoints = config.mode === "local" ? local : cloud;
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
+    <div className="space-y-6">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold">{t("page.ai.title")}</h1>
         <p className="text-sm text-muted-foreground">{t("page.ai.identity")}</p>
@@ -397,6 +397,6 @@ export function AISettingsPage() {
           </div>
         )}
       </section>
-    </main>
+    </div>
   );
 }

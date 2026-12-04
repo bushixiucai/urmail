@@ -28,6 +28,14 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import type { OutgoingAttachment } from "./mailbox-api";
 
 export function ensureTableTypes(schema: Schema) {
@@ -405,19 +413,31 @@ export function MailboxEditor({
     }
   }, [disabled, editor]);
 
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("https://");
+
   const handleInsertLink = () => {
     if (!editor) return;
     const previousUrl = editor.getAttributes("link").href;
-    const url = window.prompt(
-      t("page.webmail.compose_link_prompt"),
-      previousUrl || "https://",
-    );
-    if (url === null) return;
-    if (url === "") {
+    setLinkUrl(previousUrl || "https://");
+    setLinkDialogOpen(true);
+  };
+
+  const handleConfirmLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editor) return;
+    const trimmed = linkUrl.trim();
+    if (!trimmed) {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
-      return;
+    } else {
+      editor
+        .chain()
+        .focus()
+        .extendMarkRange("link")
+        .setLink({ href: trimmed })
+        .run();
     }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+    setLinkDialogOpen(false);
   };
 
   const handleInsertTable = (rows = 3, cols = 3) => {
@@ -936,6 +956,32 @@ export function MailboxEditor({
           onCompositionEnd={() => onCompositionChange?.(false)}
         />
       )}
+      <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t("page.webmail.compose_link_prompt")}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleConfirmLink} className="space-y-4">
+            <Input
+              type="url"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="https://"
+              autoFocus
+            />
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setLinkDialogOpen(false)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit">{t("action.confirm")}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

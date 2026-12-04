@@ -1,12 +1,73 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Play, RefreshCw } from "lucide-react";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Classic Vellum & Ink design tokens (03-DESIGN-SYSTEM-AND-STYLES.md §2).
 import "@/features/webmail-next/theme-vellum.css";
+
+interface BackupRun {
+  id: number;
+  run_uid: string;
+  state: string;
+  scope: string;
+  started_at: string;
+  finished_at?: string | null;
+  bytes?: number | null;
+  duration_ms?: number | null;
+  error?: string | null;
+  manifest_name?: string | null;
+  offsite_uri?: string | null;
+  offsite_state?: string | null;
+}
+
+function formatRunBytes(bytes?: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let val = bytes / 1024;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function runStateBadgeVariant(
+  state: string,
+): "success" | "warning" | "destructive" | "secondary" | "outline" {
+  if (state === "succeeded" || state === "completed" || state === "ok") {
+    return "success";
+  }
+  if (state === "running" || state === "queued" || state === "pending") {
+    return "warning";
+  }
+  if (state === "failed" || state === "error") {
+    return "destructive";
+  }
+  return "secondary";
+}
 
 /**
  * FE-03: platform admin form for offsite backup destinations.
@@ -325,6 +386,47 @@ export function BackupOffsiteAdmin() {
   const [draft, setDraft] = useState<CredentialDraft>(EMPTY_DRAFT);
   const [confirmClear, setConfirmClear] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [runs, setRuns] = useState<BackupRun[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [triggering, setTriggering] = useState(false);
+
+  const loadRuns = useCallback((signal?: AbortSignal) => {
+    setRunsLoading(true);
+    request<{ runs?: BackupRun[] }>("/api/v1/platform/backup/runs", { signal })
+      .then((data) => {
+        if (!signal?.aborted) {
+          setRuns(Array.isArray(data?.runs) ? data.runs : []);
+        }
+      })
+      .catch(() => {
+        // Non-fatal in case runs endpoint is unavailable
+      })
+      .finally(() => {
+        if (!signal?.aborted) setRunsLoading(false);
+      });
+  }, []);
+
+  async function handleTriggerBackup() {
+    if (triggering) return;
+    setTriggering(true);
+    try {
+      const res = await request<{ status: string; message?: string }>(
+        "/api/v1/platform/backup/trigger",
+        { method: "POST" },
+      );
+      toast.success(
+        res?.message ||
+          t(`${ERROR_PREFIX}.trigger_queued`, {
+            defaultValue: "本地备份任务已加入队列",
+          }),
+      );
+      loadRuns();
+    } catch (e: unknown) {
+      toast.error(describeError(e));
+    } finally {
+      setTriggering(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -352,6 +454,12 @@ export function BackupOffsiteAdmin() {
       });
     return () => controller.abort();
   }, [revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadRuns(controller.signal);
+    return () => controller.abort();
+  }, [loadRuns, revision]);
 
   const summaryEntries = useMemo(() => {
     if (!status?.configured || !status.has_credentials) return [];
@@ -987,6 +1095,128 @@ export function BackupOffsiteAdmin() {
             </p>
           </>
         )}
+
+        <div className="pt-4 border-t space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">
+              {t(`${ERROR_PREFIX}.runs_title`, {
+                defaultValue: "近期备份记录",
+              })}
+            </h3>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={runsLoading}
+                onClick={() => loadRuns()}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                {t("action.refresh", { defaultValue: "刷新" })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={triggering}
+                onClick={() => void handleTriggerBackup()}
+              >
+                <Play className="h-3.5 w-3.5 mr-1.5" />
+                {t(`${ERROR_PREFIX}.trigger_now`, {
+                  defaultValue: "立即执行本地备份",
+                })}
+              </Button>
+            </div>
+          </div>
+
+          {runs.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {runsLoading
+                ? t("common.loading")
+                : t(`${ERROR_PREFIX}.runs_empty`, {
+                    defaultValue: "暂无备份执行记录。",
+                  })}
+            </p>
+          ) : (
+            <div className="border rounded-md overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_state`, { defaultValue: "状态" })}
+                    </TableHead>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_scope`, { defaultValue: "范围" })}
+                    </TableHead>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_started`, {
+                        defaultValue: "开始时间",
+                      })}
+                    </TableHead>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_finished`, {
+                        defaultValue: "结束时间",
+                      })}
+                    </TableHead>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_bytes`, { defaultValue: "大小" })}
+                    </TableHead>
+                    <TableHead>
+                      {t(`${ERROR_PREFIX}.run_duration`, {
+                        defaultValue: "耗时",
+                      })}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {runs.map((run) => (
+                    <TableRow key={run.id || run.run_uid}>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant={runStateBadgeVariant(run.state)}>
+                            {run.state}
+                          </Badge>
+                          {run.error && (
+                            <TooltipProvider>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="text-xs text-destructive underline cursor-help">
+                                    !
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs break-words">
+                                  {run.error}
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs font-mono">
+                        {run.scope || "—"}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {formatH23DateTime(run.started_at)}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {run.finished_at
+                          ? formatH23DateTime(run.finished_at)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {formatRunBytes(run.bytes)}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {run.duration_ms != null
+                          ? `${Math.round(run.duration_ms / 1000)}s`
+                          : "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

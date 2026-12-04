@@ -16,8 +16,10 @@ import {
   Tag,
   Plus,
   X,
+  Pencil,
   type LucideIcon,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import type {
   MailboxFolder,
   MailboxLabel,
@@ -71,6 +73,10 @@ interface WebmailNavigationRailProps {
   activeLabelKeyword?: string | null;
   onSelectLabel?: (keyword: string) => void;
   onCreateLabel?: (name: string, colorIdx: number) => Promise<void> | void;
+  onUpdateLabel?: (
+    id: number,
+    patch: { name?: string; color_idx?: number },
+  ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
 }
 
@@ -156,12 +162,18 @@ export function WebmailNavigationRail({
   activeLabelKeyword = null,
   onSelectLabel,
   onCreateLabel,
+  onUpdateLabel,
   onDeleteLabel,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
   const [labelFormOpen, setLabelFormOpen] = useState(false);
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(0);
+  const [editingLabelId, setEditingLabelId] = useState<number | null>(null);
+  const [editingLabelName, setEditingLabelName] = useState("");
+  const [editingLabelColor, setEditingLabelColor] = useState(0);
+  const [pendingDeleteLabel, setPendingDeleteLabel] =
+    useState<MailboxLabel | null>(null);
   const resolved = SYSTEM.map((item) => ({
     ...item,
     folder: resolveSpecialFolder(folders, item.flag, item.fallback),
@@ -349,7 +361,7 @@ export function WebmailNavigationRail({
         isCollapsed ? "w-16 items-center" : "w-56"
       }`}
     >
-      <div className="p-3 w-full">
+      <div className="p-3 pb-0 w-full shrink-0">
         <button
           data-testid="webmail-compose-button"
           type="button"
@@ -366,7 +378,9 @@ export function WebmailNavigationRail({
             </span>
           )}
         </button>
+      </div>
 
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
           {resolved.map((item) => {
             const folder = item.folder;
@@ -614,37 +628,117 @@ export function WebmailNavigationRail({
                 </form>
               )}
 
-              {labels.map((label) => (
-                <div
-                  key={label.id}
-                  className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
-                    activeLabelKeyword === label.keyword
-                      ? "bg-[var(--vellum-row-active)] text-[var(--vellum-ink)] font-medium"
-                      : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                  }`}
-                  onClick={() => onSelectLabel?.(label.keyword)}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+              {labels.map((label) =>
+                editingLabelId === label.id && onUpdateLabel ? (
+                  <form
+                    key={label.id}
+                    data-testid={`label-edit-form-${label.id}`}
+                    className="p-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const trimmed = editingLabelName.trim();
+                      if (!trimmed) return;
+                      void onUpdateLabel(label.id, {
+                        name: trimmed,
+                        color_idx: editingLabelColor,
+                      });
+                      setEditingLabelId(null);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={editingLabelName}
+                      onChange={(e) => setEditingLabelName(e.target.value)}
+                      aria-label={t("webmail_next.label_name_ph", "Label name")}
+                      className="w-full h-7 px-2 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
                     />
-                    <span className="truncate">{label.name}</span>
-                  </span>
-                  {onDeleteLabel && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onDeleteLabel(label.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
-                      aria-label={t("webmail_next.delete", "Delete")}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1">
+                        {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setEditingLabelColor(idx)}
+                            className={`w-3.5 h-3.5 rounded-full vellum-label-dot-${idx} ${
+                              editingLabelColor === idx
+                                ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
+                                : ""
+                            }`}
+                            aria-label={`Color ${idx}`}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingLabelId(null)}
+                          className="px-1.5 py-0.5 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                        >
+                          {t("action.cancel")}
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-2 py-0.5 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
+                        >
+                          {t("action.save", "Save")}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <div
+                    key={label.id}
+                    className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
+                      activeLabelKeyword === label.keyword
+                        ? "bg-[var(--vellum-row-active)] text-[var(--vellum-ink)] font-medium"
+                        : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    }`}
+                    onClick={() => onSelectLabel?.(label.keyword)}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+                      />
+                      <span className="truncate">{label.name}</span>
+                    </span>
+                    <span className="flex items-center gap-0.5 shrink-0">
+                      {onUpdateLabel && (
+                        <button
+                          type="button"
+                          data-testid={`label-edit-${label.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingLabelId(label.id);
+                            setEditingLabelName(label.name);
+                            setEditingLabelColor(label.color_idx % 8);
+                          }}
+                          className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-ink)]"
+                          aria-label={t(
+                            "webmail_next.label_edit",
+                            "Edit label",
+                          )}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onDeleteLabel && (
+                        <button
+                          type="button"
+                          data-testid={`label-delete-${label.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingDeleteLabel(label);
+                          }}
+                          className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
+                          aria-label={t("webmail_next.delete", "Delete")}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                ),
+              )}
             </div>
           )}
       </div>
@@ -709,6 +803,24 @@ export function WebmailNavigationRail({
           if (pending) void onDeleteFolder?.(pending.nameEnc);
         },
       })}
+      <ConfirmDialog
+        open={pendingDeleteLabel !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteLabel(null);
+        }}
+        title={t("webmail_next.label_delete_title", "Delete label")}
+        description={t("webmail_next.label_delete_confirm", {
+          defaultValue: 'Delete label "{{name}}"?',
+          name: pendingDeleteLabel?.name ?? "",
+        })}
+        confirmLabel={t("webmail_next.delete", "Delete")}
+        destructive
+        onConfirm={async () => {
+          const target = pendingDeleteLabel;
+          setPendingDeleteLabel(null);
+          if (target) await onDeleteLabel?.(target.id);
+        }}
+      />
     </aside>
   );
 }

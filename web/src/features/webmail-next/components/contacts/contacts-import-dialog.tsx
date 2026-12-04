@@ -1,21 +1,45 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, CheckCircle2, Upload, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Upload } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   commitPeopleImport,
   previewPeopleImport,
   type MetadataImportResult,
+  type PeopleGroup,
 } from "@/features/webmail/mailbox-people-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 
+const MAX_IMPORT_BYTES = 1024 * 1024; // 1 MB
+
 interface ContactsImportDialogProps {
   isOpen: boolean;
+  groups?: PeopleGroup[];
   onClose: () => void;
-  onCommitted: () => Promise<void> | void;
+  onCommitted: (
+    targetGroupId?: number | null,
+    result?: MetadataImportResult,
+  ) => Promise<void> | void;
 }
 
 export function ContactsImportDialog({
   isOpen,
+  groups = [],
   onClose,
   onCommitted,
 }: ContactsImportDialogProps) {
@@ -24,28 +48,69 @@ export function ContactsImportDialog({
   const commitApiError = useApiErrorMessage("settings.import.err_commit");
   const [format, setFormat] = useState<"vcf" | "csv">("vcf");
   const [mode, setMode] = useState<"skip" | "keep_both">("skip");
+  const [targetGroupId, setTargetGroupId] = useState<string>("none");
   const [content, setContent] = useState("");
   const [preview, setPreview] = useState<MetadataImportResult | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<MetadataImportResult | null>(null);
 
-  if (!isOpen) return null;
+  const resetState = () => {
+    setContent("");
+    setPreview(null);
+    setConfirmed(false);
+    setDone(null);
+    setError(null);
+    setTargetGroupId("none");
+  };
+
+  const resetAndClose = () => {
+    resetState();
+    onClose();
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setPreview(null);
+    setConfirmed(false);
     setDone(null);
     setError(null);
+
+    if (file.size > MAX_IMPORT_BYTES) {
+      setContent("");
+      setError(t("webmail_next.contacts_import_too_large"));
+      return;
+    }
+
     try {
-      const text = await file.text();
+      let text: string;
+      if (typeof file.arrayBuffer === "function") {
+        const buf = await file.arrayBuffer();
+        if (buf.byteLength > 0) {
+          text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+        } else {
+          text = await file.text();
+        }
+      } else {
+        text = await file.text();
+      }
+      if (text.includes("\uFFFD")) {
+        setContent("");
+        setError(t("webmail_next.contacts_import_invalid_utf8"));
+        return;
+      }
       setContent(text);
       if (file.name.toLowerCase().endsWith(".csv")) setFormat("csv");
       else setFormat("vcf");
-    } catch {
+    } catch (err: unknown) {
       setContent("");
-      setError(t("settings.import.err_preview"));
+      if (err instanceof TypeError) {
+        setError(t("webmail_next.contacts_import_invalid_utf8"));
+      } else {
+        setError(t("settings.import.err_preview"));
+      }
     }
   };
 
@@ -54,6 +119,7 @@ export function ContactsImportDialog({
     setBusy(true);
     setError(null);
     setDone(null);
+    setConfirmed(false);
     try {
       const res = await previewPeopleImport({
         kind: "contacts",
@@ -70,7 +136,15 @@ export function ContactsImportDialog({
   };
 
   const handleCommit = async () => {
-    if (!preview?.digest || !preview.valid || preview.committed || busy) return;
+    if (
+      !preview?.digest ||
+      !preview.valid ||
+      preview.committed ||
+      !confirmed ||
+      busy
+    ) {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -87,7 +161,12 @@ export function ContactsImportDialog({
       );
       setPreview(res);
       setDone(res);
-      await onCommitted();
+      const parsedGroupId =
+        targetGroupId !== "none" ? Number(targetGroupId) : null;
+      await onCommitted(
+        parsedGroupId && parsedGroupId > 0 ? parsedGroupId : null,
+        res,
+      );
     } catch (err: unknown) {
       setError(commitApiError(err));
     } finally {
@@ -95,45 +174,34 @@ export function ContactsImportDialog({
     }
   };
 
-  const resetAndClose = () => {
-    setContent("");
-    setPreview(null);
-    setDone(null);
-    setError(null);
-    onClose();
-  };
-
   return (
-    <div
-      data-testid="contacts-import-dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("webmail_next.contacts_import_btn")}
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) resetAndClose();
+      }}
     >
-      <div className="w-full max-w-md rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--vellum-ink)]">
+      <DialogContent
+        data-testid="contacts-import-dialog"
+        className="max-w-md border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] p-0 overflow-hidden gap-0"
+      >
+        <DialogHeader className="px-5 py-3.5 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-left">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-[var(--vellum-ink)]">
             <Upload className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
             <span>{t("webmail_next.contacts_import_btn")}</span>
-          </div>
-          <button
-            type="button"
-            onClick={resetAndClose}
-            aria-label={t("action.close")}
-            className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4 text-xs">
-          <p className="text-[var(--vellum-ink-secondary)] leading-relaxed">
+          </DialogTitle>
+          <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed pt-1">
             {t("people.import_help")}
-          </p>
+          </DialogDescription>
+        </DialogHeader>
 
+        <div className="p-5 space-y-4 text-xs max-h-[70vh] overflow-y-auto">
           {error && (
-            <div className="p-2.5 rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] flex items-center gap-2">
+            <div
+              role="alert"
+              data-testid="contacts-import-error"
+              className="p-2.5 rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] flex items-center gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -167,6 +235,7 @@ export function ContactsImportDialog({
                 onChange={(e) => {
                   setFormat(e.target.value as "vcf" | "csv");
                   setPreview(null);
+                  setConfirmed(false);
                   setDone(null);
                 }}
                 className="w-full h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
@@ -186,6 +255,7 @@ export function ContactsImportDialog({
                 onChange={(e) => {
                   setMode(e.target.value as "skip" | "keep_both");
                   setPreview(null);
+                  setConfirmed(false);
                   setDone(null);
                 }}
                 className="w-full h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
@@ -195,6 +265,38 @@ export function ContactsImportDialog({
               </select>
             </div>
           </div>
+
+          {groups.length > 0 && (
+            <div>
+              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+                {t("webmail_next.contacts_import_target_group")}
+              </label>
+              <Select
+                value={targetGroupId}
+                onValueChange={setTargetGroupId}
+                disabled={busy}
+              >
+                <SelectTrigger
+                  data-testid="contacts-import-group-select"
+                  className="h-8 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                >
+                  <SelectValue
+                    placeholder={t("webmail_next.contacts_import_no_group")}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">
+                    {t("webmail_next.contacts_import_no_group")}
+                  </SelectItem>
+                  {groups.map((g) => (
+                    <SelectItem key={g.id} value={String(g.id)}>
+                      {g.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           <div>
             <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
@@ -208,12 +310,15 @@ export function ContactsImportDialog({
               onChange={handleFileChange}
               className="block w-full text-xs text-[var(--vellum-ink-secondary)]"
             />
+            <p className="mt-1 text-[11px] text-[var(--vellum-ink-muted)]">
+              {t("webmail_next.contacts_import_file_hint")}
+            </p>
           </div>
 
           {preview && (
             <div
               data-testid="contacts-import-preview"
-              className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-1 tabular-nums"
+              className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-2 tabular-nums"
             >
               <div className="font-medium text-[var(--vellum-ink)]">
                 {t("people.import_preview", {
@@ -228,17 +333,70 @@ export function ContactsImportDialog({
                   skipped: preview.skipped,
                 })}
               </div>
+
+              {preview.names && preview.names.length > 0 && (
+                <div className="pt-1 border-t border-[var(--vellum-border-subtle)] space-y-1">
+                  <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                    {t("webmail_next.contacts_import_preview_names")}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {preview.names.slice(0, 8).map((name, i) => (
+                      <span
+                        key={i}
+                        className="px-1.5 py-0.5 rounded bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-[11px] text-[var(--vellum-ink)]"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                    {preview.names.length > 8 && (
+                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                        +{preview.names.length - 8}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {preview.errors && preview.errors.length > 0 && (
+                <div
+                  data-testid="contacts-import-row-errors"
+                  className="pt-1 border-t border-[var(--vellum-border-subtle)] space-y-1"
+                >
+                  <div className="text-[11px] font-medium text-[var(--vellum-danger-text)]">
+                    {t("webmail_next.contacts_import_row_errors")}
+                  </div>
+                  <ul className="max-h-24 overflow-y-auto space-y-0.5 text-[11px] text-[var(--vellum-danger-text)]">
+                    {preview.errors.map((rowErr, idx) => (
+                      <li key={idx}>
+                        #{rowErr.index + 1}: {t(rowErr.key)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!preview.committed && preview.valid > 0 && (
+                <label className="pt-2 border-t border-[var(--vellum-border-subtle)] flex items-center gap-2 cursor-pointer text-[var(--vellum-ink)]">
+                  <Checkbox
+                    data-testid="contacts-import-confirm-checkbox"
+                    checked={confirmed}
+                    onCheckedChange={(v) => setConfirmed(v === true)}
+                  />
+                  <span>{t("webmail_next.contacts_import_confirm_check")}</span>
+                </label>
+              )}
             </div>
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-end gap-2">
+        <DialogFooter className="px-5 py-3 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex-row items-center justify-end gap-2">
           <button
             type="button"
+            data-testid="contacts-import-cancel-btn"
             onClick={resetAndClose}
             className="px-3 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
           >
-            {t("action.close")}
+            {t("action.cancel")}
           </button>
           <button
             type="button"
@@ -253,15 +411,19 @@ export function ContactsImportDialog({
             type="button"
             data-testid="contacts-import-commit-btn"
             disabled={
-              busy || !preview?.valid || !preview.digest || preview.committed
+              busy ||
+              !preview?.valid ||
+              !preview.digest ||
+              preview.committed ||
+              !confirmed
             }
             onClick={() => void handleCommit()}
             className="px-3 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
           >
             {t("people.commit_import")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

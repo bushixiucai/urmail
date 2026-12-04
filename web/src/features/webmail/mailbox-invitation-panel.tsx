@@ -86,6 +86,9 @@ function InvitationPanelBody(props: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [completed, setCompleted] = useState("");
+  const [lastAction, setLastAction] = useState<CalendarInvitationAction | null>(
+    null,
+  );
 
   const source = {
     folder_enc: props.folderEnc,
@@ -113,7 +116,7 @@ function InvitationPanelBody(props: Props) {
   const data = invitation.data;
 
   const apply = async (action: CalendarInvitationAction) => {
-    if (!data || pending || completed === sourceKey) return;
+    if (!data || pending) return;
     setPending(true);
     setError("");
     try {
@@ -133,7 +136,11 @@ function InvitationPanelBody(props: Props) {
       });
       if (!result.applied) throw new Error("REQUEST_FAILED");
       setCompleted(sourceKey);
-      await cache.invalidateQueries({ queryKey: ["people-events"] });
+      setLastAction(action);
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["people-events"] }),
+        cache.invalidateQueries({ queryKey: key }),
+      ]);
       props.onCalendarChanged?.();
     } catch (reason) {
       if (
@@ -291,7 +298,7 @@ function InvitationPanelBody(props: Props) {
         </p>
       )}
 
-      {completed === sourceKey ? (
+      {completed === sourceKey && (
         <p
           role="status"
           className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-success-text)]"
@@ -301,22 +308,28 @@ function InvitationPanelBody(props: Props) {
             {t(error ? "invitation.uncertain" : "invitation.applied")}
           </span>
         </p>
-      ) : data.actions.length > 0 ? (
+      )}
+
+      {data.actions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {data.actions.map((action) => {
             const primary = isPrimaryAction(action);
+            const isSelected = completed === sourceKey && lastAction === action;
             return (
               <Button
                 key={action}
                 type="button"
                 size="sm"
-                variant={primary ? "default" : "outline"}
+                variant={primary || isSelected ? "default" : "outline"}
+                aria-pressed={isSelected || undefined}
                 disabled={pending}
                 onClick={() => void apply(action)}
                 className={
-                  primary
-                    ? "h-8 rounded-lg border-transparent bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
-                    : "h-8 rounded-lg border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                  isSelected
+                    ? "h-8 rounded-lg border-transparent bg-[var(--vellum-ai-accent-strong)] px-3 text-xs font-medium text-white hover:opacity-90"
+                    : primary
+                      ? "h-8 rounded-lg border-transparent bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                      : "h-8 rounded-lg border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                 }
               >
                 {t(ACTION_LABEL_KEY[action])}
@@ -325,6 +338,7 @@ function InvitationPanelBody(props: Props) {
           })}
         </div>
       ) : (
+        completed !== sourceKey &&
         data.notification_status !== "uncertain" && (
           <p className="text-xs text-[var(--vellum-ink-secondary)]">
             {t("invitation.no_action")}

@@ -996,6 +996,8 @@ export interface ScheduledSendItem {
   status: string;
   attempts: number;
   last_error?: string;
+  subject?: string;
+  to_addrs?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1039,6 +1041,13 @@ export function cancelScheduledSend(id: number) {
   return mailboxRequest<{ cancelled: boolean; item: ScheduledSendItem }>(
     `/api/v1/mailbox/scheduled-sends/${id}`,
     { method: "DELETE" },
+  );
+}
+
+export function rescheduleScheduledSend(id: number, sendAt: string) {
+  return mailboxRequest<{ item: ScheduledSendItem }>(
+    `/api/v1/mailbox/scheduled-sends/${id}`,
+    { method: "PATCH", body: { send_at: sendAt } },
   );
 }
 
@@ -2051,7 +2060,7 @@ export function createMailboxLabel(body: {
 
 export function updateMailboxLabel(
   id: number,
-  body: { name: string; color_idx: number; sort?: number },
+  body: { name?: string; color_idx?: number; sort?: number },
 ) {
   return mailboxRequest<{ label: MailboxLabel }>(
     `/api/v1/mailbox/labels/${id}`,
@@ -2073,6 +2082,9 @@ export interface MailboxSnooze {
   uid_validity: number;
   snooze_until: string;
   status: string;
+  subject?: string;
+  from_name?: string;
+  from_email?: string;
 }
 
 export function listMailboxSnoozes(signal?: AbortSignal) {

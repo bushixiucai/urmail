@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-export type RecurrenceScope = "single" | "series";
+export type RecurrenceScope = "single" | "following" | "series";
 
 interface CalendarRecurrencePromptProps {
   open: boolean;
@@ -63,6 +63,15 @@ export function CalendarRecurrencePrompt({
             className="justify-start border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)]"
           >
             {t("webmail_next.calendar_recurrence_single")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="btn-recurrence-following"
+            onClick={() => onSelect("following")}
+            className="justify-start border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)]"
+          >
+            {t("webmail_next.calendar_recurrence_following")}
           </Button>
           <Button
             type="button"

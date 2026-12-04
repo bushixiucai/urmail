@@ -1,15 +1,15 @@
 // web/src/features/webmail-next/use-webmail-preferences.ts
 import { useState, useCallback, useEffect } from "react";
+import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
 import type { DensityMode, SplitViewMode } from "./types";
 
-export type VellumThemeMode = "light" | "dark" | "system";
+export type VellumThemeMode = ThemeMode;
 export type DesktopLayoutMode = "split" | "list";
 export type ReadMarkDelay = "5s" | "instant" | "manual";
 export type UndoSendDelay = 0 | 5 | 10 | 30;
 
 const DENSITY_KEY = "urmail.webmail.density";
 const SPLIT_MODE_KEY = "urmail.webmail.split_mode";
-const THEME_KEY = "urmail.webmail.theme";
 const PAPER_LIGHT_KEY = "urmail.webmail.paper_light";
 const DESKTOP_LAYOUT_KEY = "urmail.webmail.desktop_layout";
 const LIST_WIDTH_KEY = "urmail.webmail.list_width";
@@ -44,9 +44,7 @@ export function useWebmailPreferences() {
   const [splitMode, setSplitModeState] = useState<SplitViewMode>(() => {
     return (readStorage(SPLIT_MODE_KEY) as SplitViewMode) || "vertical";
   });
-  const [themeMode, setThemeModeState] = useState<VellumThemeMode>(() => {
-    return (readStorage(THEME_KEY) as VellumThemeMode) || "light";
-  });
+  const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
   const [mailPaperLight, setMailPaperLightState] = useState<boolean>(() => {
     const raw = readStorage(PAPER_LIGHT_KEY);
     return raw == null ? true : raw === "1";
@@ -76,11 +74,6 @@ export function useWebmailPreferences() {
   const setSplitMode = useCallback((mode: SplitViewMode) => {
     setSplitModeState(mode);
     writeStorage(SPLIT_MODE_KEY, mode);
-  }, []);
-
-  const setThemeMode = useCallback((mode: VellumThemeMode) => {
-    setThemeModeState(mode);
-    writeStorage(THEME_KEY, mode);
   }, []);
 
   const setMailPaperLight = useCallback((value: boolean) => {
@@ -132,27 +125,6 @@ export function useWebmailPreferences() {
     );
     document.documentElement.classList.add(`density-${density}`);
   }, [density]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const apply = (dark: boolean) => {
-      document.documentElement.classList.toggle("dark", dark);
-    };
-    if (themeMode === "dark") {
-      apply(true);
-      return;
-    }
-    if (themeMode === "light") {
-      apply(false);
-      return;
-    }
-    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    apply(Boolean(mq?.matches));
-    if (!mq?.addEventListener) return;
-    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [themeMode]);
 
   return {
     density,

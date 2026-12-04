@@ -57,6 +57,21 @@ export function WebmailSearchFilterChips({
     });
   if (params.undated)
     chips.push({ key: "undated", label: t("webmail_next.date_missing") });
+  if (params.isUnread)
+    chips.push({
+      key: "isUnread",
+      label: t("search.is_unread", "Unread only"),
+    });
+  if (params.isFlagged)
+    chips.push({
+      key: "isFlagged",
+      label: t("search.is_flagged", "Starred only"),
+    });
+  if (params.label)
+    chips.push({
+      key: "label",
+      label: `${t("webmail_next.labels_title", "Labels")}: ${params.label}`,
+    });
 
   if (params.hasAttachment || params.filenameExt) {
     chips.push({

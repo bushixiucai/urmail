@@ -332,6 +332,7 @@ export function WebmailSettingsDrawer({
                         onChange={(e) =>
                           onReadMarkDelayChange(e.target.value as ReadMarkDelay)
                         }
+                        className="h-9 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-sm text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
                       >
                         <option value="5s">
                           {t("page.webmail.read_timer_5s")}

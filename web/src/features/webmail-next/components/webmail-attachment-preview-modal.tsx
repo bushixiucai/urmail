@@ -84,6 +84,19 @@ export function WebmailAttachmentPreviewModal({
     };
   }, [open, attachment, folderEnc, uid, uidValidity, t]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open || !attachment) return null;
   const ct = attachment.content_type.toLowerCase();
 

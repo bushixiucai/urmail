@@ -1,3 +1,4 @@
+import "@/features/webmail-next/theme-vellum.css";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -100,7 +101,7 @@ export function MonitoringAccessPage() {
   }, [afterLogin, attempt, interrupted, login, navigate, target]);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 px-6">
+    <main className="vellum-shell mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-background px-6 text-foreground">
       <h1 className="text-xl font-semibold">{t("monitoring.title")}</h1>
       <p role="status" aria-live="polite">
         {t("monitoring." + access)}

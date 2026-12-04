@@ -8,8 +8,12 @@ import {
   Paperclip,
   Calendar,
   Folder,
+  Tag,
 } from "lucide-react";
-import type { MailboxFolder } from "@/features/webmail/mailbox-api";
+import type {
+  MailboxFolder,
+  MailboxLabel,
+} from "@/features/webmail/mailbox-api";
 import { getFolderDisplayName } from "../../lib/folder-names";
 import { useDismissable } from "../../hooks/use-dismissable";
 
@@ -19,6 +23,9 @@ export interface AdvancedSearchParams {
   subject?: string;
   body?: string;
   undated?: boolean;
+  isUnread?: boolean;
+  isFlagged?: boolean;
+  label?: string;
   hasAttachment?: boolean;
   filenameExt?: string;
   folder?: string;
@@ -34,6 +41,7 @@ interface WebmailAdvancedSearchPopoverProps {
   /** Trigger button in the header; receives focus back on Escape. */
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   folders: MailboxFolder[];
+  labels?: MailboxLabel[];
   onApplySearch: (params: AdvancedSearchParams) => void;
   initialParams?: AdvancedSearchParams;
   defaultFolder?: string;
@@ -46,6 +54,7 @@ export function WebmailAdvancedSearchPopover({
   onClose,
   triggerRef,
   folders,
+  labels = [],
   onApplySearch,
   initialParams = EMPTY_PARAMS,
   defaultFolder = "",
@@ -58,6 +67,9 @@ export function WebmailAdvancedSearchPopover({
   const [subject, setSubject] = useState(initialParams.subject || "");
   const [body, setBody] = useState(initialParams.body || "");
   const [undated, setUndated] = useState(Boolean(initialParams.undated));
+  const [isUnread, setIsUnread] = useState(Boolean(initialParams.isUnread));
+  const [isFlagged, setIsFlagged] = useState(Boolean(initialParams.isFlagged));
+  const [label, setLabel] = useState(initialParams.label || "");
   const [hasAttachment, setHasAttachment] = useState(
     initialParams.hasAttachment || false,
   );
@@ -82,6 +94,9 @@ export function WebmailAdvancedSearchPopover({
     ) {
       prevInitialParamsRef.current = initialParams;
       setUndated(Boolean(initialParams.undated));
+      setIsUnread(Boolean(initialParams.isUnread));
+      setIsFlagged(Boolean(initialParams.isFlagged));
+      setLabel(initialParams.label || "");
       setFrom(initialParams.from || "");
       setTo(initialParams.to || "");
       setSubject(initialParams.subject || "");
@@ -102,6 +117,9 @@ export function WebmailAdvancedSearchPopover({
 
   const handleReset = () => {
     setUndated(false);
+    setIsUnread(false);
+    setIsFlagged(false);
+    setLabel("");
     setFrom("");
     setTo("");
     setSubject("");
@@ -123,6 +141,9 @@ export function WebmailAdvancedSearchPopover({
       body: body.trim() || undefined,
       hasAttachment: hasAttachment || undefined,
       undated: undated || undefined,
+      isUnread: isUnread || undefined,
+      isFlagged: isFlagged || undefined,
+      label: label || undefined,
       filenameExt: filenameExt.trim() || undefined,
       folder: folder || undefined,
       allFolders: !folder || undefined,
@@ -335,15 +356,57 @@ export function WebmailAdvancedSearchPopover({
           )}
         </div>
 
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            data-testid="search-undated"
-            checked={undated}
-            onChange={(event) => setUndated(event.target.checked)}
-          />
-          {t("webmail_next.date_missing")}
-        </label>
+        <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-[var(--vellum-row-hover)]">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="search-checkbox-unread"
+              checked={isUnread}
+              onChange={(event) => setIsUnread(event.target.checked)}
+            />
+            {t("search.is_unread", "Unread only")}
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="search-checkbox-flagged"
+              checked={isFlagged}
+              onChange={(event) => setIsFlagged(event.target.checked)}
+            />
+            {t("search.is_flagged", "Starred only")}
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="search-undated"
+              checked={undated}
+              onChange={(event) => setUndated(event.target.checked)}
+            />
+            {t("webmail_next.date_missing")}
+          </label>
+        </div>
+
+        {labels.length > 0 && (
+          <div className="flex items-center gap-2">
+            <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+              <Tag className="w-3 h-3" />
+              <span>{t("webmail_next.labels_title", "Labels")}</span>
+            </label>
+            <select
+              data-testid="search-select-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              className="flex-1 h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-white focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+            >
+              <option value="">{t("search.all_labels", "Any label")}</option>
+              {labels.map((lbl) => (
+                <option key={lbl.id} value={lbl.keyword}>
+                  {lbl.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {/* Buttons */}
         <div className="pt-3 border-t border-[var(--vellum-border)] flex items-center justify-between">
           <button

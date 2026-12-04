@@ -7,6 +7,7 @@ import {
   HelpCircle,
   LogOut,
 } from "lucide-react";
+import { AccountMenu } from "@/components/account-menu";
 
 export type AppSuiteModule = "mail" | "calendar" | "contacts";
 
@@ -109,6 +110,9 @@ export function WebmailAppRail({
           >
             <LogOut className="w-[18px] h-[18px]" />
           </button>
+          <div className="pt-1 border-t border-[var(--vellum-border)]">
+            <AccountMenu compact currentSurface="webmail" />
+          </div>
         </div>
       </aside>
 

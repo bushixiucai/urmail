@@ -1,3 +1,4 @@
+import "@/features/webmail-next/theme-vellum.css";
 import {
   BrandAppearance,
   usePublicBrand,
@@ -14,10 +15,8 @@ import {
   Globe,
   Inbox,
   KeyRound,
-  Languages,
   LayoutDashboard,
   LifeBuoy,
-  LogOut,
   MailCheck,
   Megaphone,
   Menu,
@@ -29,16 +28,15 @@ import {
 } from "lucide-react";
 import { useAssumedTenant } from "@/lib/assumed-tenant";
 import { useAuth } from "@/app/auth-context";
-import { useI18nLocale } from "@/app/providers";
 import { request } from "@/lib/api/client";
 import { BrandTheme, ThemeInjector } from "@/components/brand/theme-injector";
+import { AccountMenu } from "@/components/account-menu";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
-  SheetTrigger,
 } from "@/components/ui/sheet";
 import { useMailboxNative } from "@/features/webmail/use-mailbox-native";
 
@@ -52,9 +50,7 @@ export function TenantLayout({ children }: TenantLayoutProps) {
   const publicStatus = usePublicStatus();
   const publicBrand = usePublicBrand();
   const { t } = useTranslation();
-  const { user, tenants, currentTenant, switchTenant, logout, isAdmin } =
-    useAuth();
-  const { locale, setLocale } = useI18nLocale();
+  const { tenants, currentTenant, switchTenant, isAdmin } = useAuth();
   const { assumedTenant, exitAssumeTenant } = useAssumedTenant();
   const [brand, setBrand] = useState<{
     theme?: BrandTheme;
@@ -216,63 +212,21 @@ export function TenantLayout({ children }: TenantLayoutProps) {
 
       {renderNavLinks(onNavigate)}
 
-      <div className="p-4 border-t space-y-3">
-        <div className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center font-medium text-xs">
-            {user?.email.charAt(0).toUpperCase()}
-          </div>
-          <div className="overflow-hidden flex-1">
-            <p className="text-xs font-medium truncate">
-              {user?.display_name || user?.email}
-            </p>
-            <p className="text-[10px] text-muted-foreground truncate">
-              {user?.email}
-            </p>
-          </div>
-        </div>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start text-xs"
-          onClick={() => setLocale(locale === "zh-CN" ? "en" : "zh-CN")}
-        >
-          <Languages className="h-3.5 w-3.5 mr-2" />
-          {locale === "zh-CN" ? "English" : "中文"}
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full justify-start text-xs text-destructive hover:text-destructive"
-          onClick={() => {
-            onNavigate?.();
-            void logout();
-          }}
-        >
-          <LogOut className="h-3.5 w-3.5 mr-2" />
-          {t("layout.logout")}
-        </Button>
+      <div className="p-3 border-t">
+        <AccountMenu
+          currentSurface="console"
+          className="w-full justify-between"
+        />
       </div>
     </>
   );
 
   return (
-    <div className="flex min-h-screen bg-muted/20">
+    <div className="vellum-shell flex min-h-screen bg-background text-foreground">
       <BrandAppearance brand={publicBrand} applyTheme={false} />
       <ThemeInjector theme={brandTheme} />
       {/* Mobile drawer */}
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t("layout.open_menu")}
-            className="md:hidden fixed top-2.5 left-3 z-40 h-9 w-9"
-          >
-            <Menu className="h-5 w-5" />
-          </Button>
-        </SheetTrigger>
         <SheetContent side="left" className="p-0 flex flex-col w-72">
           <SheetHeader className="sr-only">
             <SheetTitle>{publicBrand?.name ?? "urMail"}</SheetTitle>
@@ -293,10 +247,10 @@ export function TenantLayout({ children }: TenantLayoutProps) {
         {assumedTenant && (
           <div
             role="alert"
-            className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 dark:text-amber-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium sticky top-0 z-30 backdrop-blur-xs"
+            className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium sticky top-0 z-30 backdrop-blur-xs"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
               <span className="truncate">
                 {t("page.platform.assume_banner", {
                   defaultValue: `当前处于代入租户视察模式：${assumedTenant.name} (${assumedTenant.slug})。所有操作将作用于该租户数据。`,
@@ -308,10 +262,12 @@ export function TenantLayout({ children }: TenantLayoutProps) {
             <Button
               size="sm"
               variant="outline"
-              className="border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-950 dark:text-amber-200 h-7 text-xs font-semibold shrink-0"
+              className="border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-950 h-7 text-xs font-semibold shrink-0"
               onClick={() => {
-                exitAssumeTenant();
-                navigate("/platform?tab=tenants");
+                void exitAssumeTenant().then(() => {
+                  navigate("/platform?tab=tenants");
+                  window.location.reload();
+                });
               }}
             >
               {t("page.platform.exit_assume", {
@@ -320,9 +276,18 @@ export function TenantLayout({ children }: TenantLayoutProps) {
             </Button>
           </div>
         )}
-        <header className="min-h-14 border-b bg-card flex flex-wrap gap-2 items-center justify-between pl-14 pr-3 md:px-6 py-2 shrink-0">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Building2 className="h-4 w-4" />
+        <header className="min-h-14 border-b bg-card flex flex-wrap gap-2 items-center justify-between px-3 md:px-6 py-2 shrink-0">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground min-w-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("layout.open_menu")}
+              className="md:hidden h-9 w-9 shrink-0"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+            <Building2 className="h-4 w-4 shrink-0" />
             <span>{t("layout.tenant")}</span>
             {tenants.length > 1 ? (
               <select

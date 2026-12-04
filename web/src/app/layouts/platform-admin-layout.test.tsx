@@ -16,6 +16,14 @@ vi.mock("@/app/providers", () => ({
   useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),
 }));
 
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({
+    mode: "light",
+    setMode: vi.fn(),
+    resolvedTheme: "light",
+  }),
+}));
+
 const mockLogout = vi.fn();
 vi.mock("@/app/auth-context", () => ({
   useAuth: () => ({

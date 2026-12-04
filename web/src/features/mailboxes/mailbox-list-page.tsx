@@ -1,11 +1,38 @@
 import { validNewPassword } from "@/lib/password-policy";
 import { useEffect, useState, useCallback, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Mail, Plus, Trash2, KeyRound, HardDrive, Power } from "lucide-react";
+import {
+  Mail,
+  Plus,
+  Trash2,
+  KeyRound,
+  HardDrive,
+  Power,
+  Search,
+} from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
 import {
   Card,
@@ -20,7 +47,7 @@ interface MailboxItem {
   domain_id: number;
   local_part: string;
   address: string;
-  display_name?: { String: string; Valid: boolean };
+  display_name?: { String: string; Valid: boolean } | string;
   quota_bytes: number;
   status: string;
 }
@@ -30,24 +57,56 @@ interface DomainItem {
   fqdn: string;
 }
 
+const MB_BYTES = 1024 * 1024;
+const GB_BYTES = 1024 * 1024 * 1024;
+const PAGE_SIZE = 10;
+
+function formatQuotaBytes(bytes: number, t: (k: string) => string): string {
+  if (bytes === -1) return t("page.mailboxes.unlimited");
+  if (bytes === 0) return t("page.settings.inherit");
+  if (bytes >= GB_BYTES) {
+    const gb = bytes / GB_BYTES;
+    return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+  }
+  return `${Math.round(bytes / MB_BYTES)} MB`;
+}
+
+function resolveDisplayName(dn: MailboxItem["display_name"]): string {
+  if (!dn) return "";
+  if (typeof dn === "string") return dn;
+  return dn.Valid ? dn.String : "";
+}
+
 export function MailboxListPage() {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
   const [mailboxes, setMailboxes] = useState<MailboxItem[]>([]);
   const [domains, setDomains] = useState<DomainItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Filters & pagination
+  const [search, setSearch] = useState("");
+  const [domainFilter, setDomainFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [page, setPage] = useState(1);
+
+  // Create form state
   const [selectedDomainId, setSelectedDomainId] = useState<number | null>(null);
   const [localPart, setLocalPart] = useState("");
-  const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
   const [isAdding, setIsAdding] = useState(false);
 
-  // Password reset modal state
-  const [resetId, setResetId] = useState<number | null>(null);
+  // Password reset dialog state
+  const [resetTarget, setResetTarget] = useState<MailboxItem | null>(null);
   const [newPassword, setNewPassword] = useState("");
 
-  // Quota edit state: MB, 0 inherits, and -1 requests an unlimited plan allocation.
-  const [quotaId, setQuotaId] = useState<number | null>(null);
-  const [quotaMB, setQuotaMB] = useState("");
+  // Quota edit dialog state
+  const [quotaTarget, setQuotaTarget] = useState<MailboxItem | null>(null);
+  const [quotaUnlimited, setQuotaUnlimited] = useState(false);
+  const [quotaAmount, setQuotaAmount] = useState("");
+  const [quotaUnit, setQuotaUnit] = useState<"MB" | "GB">("GB");
 
   // Delete confirmation state
   const [deleteTarget, setDeleteTarget] = useState<MailboxItem | null>(null);
@@ -58,20 +117,27 @@ export function MailboxListPage() {
   } | null>(null);
 
   const fetchData = useCallback(() => {
-    request<{ mailboxes: MailboxItem[] }>("/api/v1/mailboxes")
-      .then((res) => setMailboxes(res.mailboxes || []))
-      .catch(() => {});
-
-    request<{ domains: DomainItem[] }>("/api/v1/domains")
-      .then((res) => {
-        const dList = res.domains || [];
+    setLoading(true);
+    setLoadError(null);
+    Promise.all([
+      request<{ mailboxes: MailboxItem[] }>("/api/v1/mailboxes"),
+      request<{ domains: DomainItem[] }>("/api/v1/domains"),
+    ])
+      .then(([mRes, dRes]) => {
+        setMailboxes(mRes.mailboxes || []);
+        const dList = dRes.domains || [];
         setDomains(dList);
         setSelectedDomainId((prev) =>
           prev === null && dList.length > 0 ? dList[0].id : prev,
         );
       })
-      .catch(() => {});
-  }, []);
+      .catch((err: unknown) => {
+        setLoadError(errorMessage(err));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [errorMessage]);
 
   useEffect(() => {
     fetchData();
@@ -89,20 +155,50 @@ export function MailboxListPage() {
     }
   };
 
+  const openQuotaDialog = (m: MailboxItem) => {
+    setQuotaTarget(m);
+    if (m.quota_bytes === -1) {
+      setQuotaUnlimited(true);
+      setQuotaAmount("");
+      setQuotaUnit("GB");
+    } else if (m.quota_bytes === 0) {
+      setQuotaUnlimited(false);
+      setQuotaAmount("0");
+      setQuotaUnit("MB");
+    } else if (m.quota_bytes >= GB_BYTES && m.quota_bytes % GB_BYTES === 0) {
+      setQuotaUnlimited(false);
+      setQuotaAmount(String(m.quota_bytes / GB_BYTES));
+      setQuotaUnit("GB");
+    } else {
+      setQuotaUnlimited(false);
+      setQuotaAmount(
+        String(Math.round((m.quota_bytes / MB_BYTES) * 100) / 100),
+      );
+      setQuotaUnit("MB");
+    }
+  };
+
   const handleQuota = async (e: FormEvent) => {
     e.preventDefault();
-    if (!quotaId) return;
-    const value = Number(quotaMB);
-    if (!Number.isFinite(value) || value < -1) return;
+    if (!quotaTarget) return;
+    let bytes = 0;
+    if (quotaUnlimited) {
+      bytes = -1;
+    } else {
+      const value = Number(quotaAmount);
+      if (!Number.isFinite(value) || value < 0) return;
+      bytes =
+        value === 0
+          ? 0
+          : Math.floor(value * (quotaUnit === "GB" ? GB_BYTES : MB_BYTES));
+    }
     try {
-      await request("/api/v1/mailboxes/" + quotaId + "/quota", {
+      await request("/api/v1/mailboxes/" + quotaTarget.id + "/quota", {
         method: "POST",
-        body: {
-          quota_bytes: value === -1 ? -1 : Math.floor(value * 1024 * 1024),
-        },
+        body: { quota_bytes: bytes },
       });
-      setQuotaId(null);
-      setQuotaMB("");
+      setQuotaTarget(null);
+      setQuotaAmount("");
       fetchData();
     } catch (err: unknown) {
       setNotice({ variant: "error", message: errorMessage(err) });
@@ -148,7 +244,7 @@ export function MailboxListPage() {
 
   const handleResetPassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (!resetId || !newPassword) return;
+    if (!resetTarget || !newPassword) return;
     if (!validNewPassword(newPassword)) {
       setNotice({
         variant: "error",
@@ -158,11 +254,11 @@ export function MailboxListPage() {
     }
 
     try {
-      await request(`/api/v1/mailboxes/${resetId}/password`, {
+      await request(`/api/v1/mailboxes/${resetTarget.id}/password`, {
         method: "POST",
         body: { password: newPassword },
       });
-      setResetId(null);
+      setResetTarget(null);
       setNewPassword("");
       setNotice({
         variant: "info",
@@ -188,6 +284,30 @@ export function MailboxListPage() {
       });
     }
   };
+
+  const filtered = mailboxes.filter((m) => {
+    if (domainFilter !== "all" && String(m.domain_id) !== domainFilter) {
+      return false;
+    }
+    if (statusFilter !== "all" && m.status !== statusFilter) {
+      return false;
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const dn = resolveDisplayName(m.display_name).toLowerCase();
+      if (!m.address.toLowerCase().includes(q) && !dn.includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = filtered.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  );
 
   return (
     <div className="space-y-6">
@@ -215,7 +335,7 @@ export function MailboxListPage() {
         <CardContent>
           <form
             onSubmit={handleCreate}
-            className="grid gap-3 sm:grid-cols-4 items-end"
+            className="grid gap-3 sm:grid-cols-5 items-end"
           >
             <div>
               <label className="text-xs font-medium text-muted-foreground">
@@ -250,6 +370,20 @@ export function MailboxListPage() {
 
             <div>
               <label className="text-xs font-medium text-muted-foreground">
+                {t("page.mailboxes.field_display_name", {
+                  defaultValue: "显示名称",
+                })}
+              </label>
+              <Input
+                placeholder="Alice"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                disabled={domains.length === 0}
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-muted-foreground">
                 {t("page.mailboxes.field_password")}
               </label>
               <Input
@@ -274,173 +408,317 @@ export function MailboxListPage() {
         </CardContent>
       </Card>
 
-      {/* Password Reset Modal / Dialog */}
-      {resetId && (
-        <Card className="border-primary/40 bg-muted/10">
-          <CardHeader>
-            <CardTitle className="text-sm flex items-center gap-2">
-              <KeyRound className="h-4 w-4" />
-              {t("page.mailboxes.reset_title", { id: resetId })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={handleResetPassword}
-              className="flex gap-3 max-w-sm"
-            >
-              <Input
-                type="password"
-                minLength={12}
-                maxLength={256}
-                placeholder={t("page.mailboxes.new_password_placeholder")}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-              />
-              <Button type="submit" size="sm">
-                {t("page.mailboxes.confirm_reset")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setResetId(null)}
-              >
-                {t("action.cancel")}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      )}
-
-      {quotaId && (
-        <Card className="border-primary/40 bg-muted/10">
-          <CardHeader>
-            <CardTitle className="text-sm flex items-center gap-2">
-              <HardDrive className="h-4 w-4" />
-              {t("page.mailboxes.quota_title", { id: quotaId })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleQuota} className="flex gap-3 max-w-sm">
-              <Input
-                type="number"
-                min="-1"
-                placeholder={t("page.mailboxes.quota_placeholder")}
-                value={quotaMB}
-                onChange={(e) => setQuotaMB(e.target.value)}
-                required
-              />
-              <Button type="submit" size="sm">
-                {t("page.mailboxes.confirm_quota")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setQuotaId(null)}
-              >
-                {t("action.cancel")}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      )}
-
       {/* Mailbox List Table */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            {t("page.mailboxes.list_title")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="border rounded-md divide-y">
-            {mailboxes.length === 0 ? (
-              <div className="p-8 text-center text-muted-foreground text-sm">
-                {t("page.mailboxes.empty")}
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base">
+              {t("page.mailboxes.list_title")}
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                <Input
+                  placeholder={t("action.search", {
+                    defaultValue: "搜索邮箱...",
+                  })}
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-8 pl-8 w-44 text-xs"
+                />
               </div>
-            ) : (
-              mailboxes.map((m) => (
-                <div
-                  key={m.id}
-                  className="p-4 flex flex-col items-start gap-3 lg:flex-row lg:items-center lg:justify-between"
+              {domains.length > 1 && (
+                <Select
+                  value={domainFilter}
+                  onValueChange={(v) => {
+                    setDomainFilter(v);
+                    setPage(1);
+                  }}
                 >
-                  <div className="flex min-w-0 max-w-full items-center gap-3">
-                    <Mail className="h-5 w-5 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <div className="font-medium break-all">{m.address}</div>
-                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-0.5">
-                        <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-600 rounded">
-                          {t(`status.${m.status}`)}
-                        </span>
-                        <span>
-                          {t("page.mailboxes.quota")}:{" "}
-                          {m.quota_bytes > 0
-                            ? `${(m.quota_bytes / 1024 / 1024).toFixed(0)} MB`
-                            : t(
-                                m.quota_bytes === -1
-                                  ? "page.mailboxes.unlimited"
-                                  : "page.settings.inherit",
-                              )}
-                        </span>
+                  <SelectTrigger className="h-8 w-36 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      {t("filter.all_domains", { defaultValue: "全部域名" })}
+                    </SelectItem>
+                    {domains.map((d) => (
+                      <SelectItem key={d.id} value={String(d.id)}>
+                        @{d.fqdn}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => {
+                  setStatusFilter(v);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 w-28 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("filter.all_status", { defaultValue: "全部状态" })}
+                  </SelectItem>
+                  <SelectItem value="active">{t("status.active")}</SelectItem>
+                  <SelectItem value="disabled">
+                    {t("status.disabled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {loadError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center justify-between gap-2"
+            >
+              <span>{loadError}</span>
+              <Button size="sm" variant="outline" onClick={fetchData}>
+                {t("action.retry")}
+              </Button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : pageItems.length === 0 ? (
+            <EmptyState
+              icon={<Mail className="h-6 w-6" />}
+              title={t("page.mailboxes.empty")}
+            />
+          ) : (
+            <div className="border rounded-md divide-y">
+              {pageItems.map((m) => {
+                const dn = resolveDisplayName(m.display_name);
+                return (
+                  <div
+                    key={m.id}
+                    className="p-4 flex flex-col items-start gap-3 lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="flex min-w-0 max-w-full items-center gap-3">
+                      <Mail className="h-5 w-5 text-muted-foreground shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-medium break-all">
+                          {m.address}
+                          {dn && (
+                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                              ({dn})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-1">
+                          <Badge
+                            variant={
+                              m.status === "active" ? "success" : "secondary"
+                            }
+                          >
+                            {t(`status.${m.status}`)}
+                          </Badge>
+                          <span>
+                            {t("page.mailboxes.quota")}:{" "}
+                            {formatQuotaBytes(m.quota_bytes, t)}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex max-w-full flex-wrap items-center gap-2 lg:shrink-0">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setResetId(m.id);
-                        setNewPassword("");
-                      }}
-                    >
-                      <KeyRound className="h-3.5 w-3.5 mr-1" />
-                      {t("page.mailboxes.change_password")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setQuotaId(m.id);
-                        setQuotaMB(
-                          m.quota_bytes > 0
-                            ? String(Math.round(m.quota_bytes / 1024 / 1024))
-                            : String(m.quota_bytes),
-                        );
-                      }}
-                    >
-                      <HardDrive className="h-3.5 w-3.5 mr-1" />
-                      {t("page.mailboxes.quota")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => toggleStatus(m)}
-                    >
-                      <Power className="h-3.5 w-3.5 mr-1" />
-                      {m.status === "active"
-                        ? t("page.mailboxes.disable")
-                        : t("page.mailboxes.enable")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t("action.delete")}
-                      className="text-destructive hover:bg-destructive/10"
-                      onClick={() => setDeleteTarget(m)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    <div className="flex max-w-full flex-wrap items-center gap-2 lg:shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setResetTarget(m);
+                          setNewPassword("");
+                        }}
+                      >
+                        <KeyRound className="h-3.5 w-3.5 mr-1" />
+                        {t("page.mailboxes.change_password")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openQuotaDialog(m)}
+                      >
+                        <HardDrive className="h-3.5 w-3.5 mr-1" />
+                        {t("page.mailboxes.quota")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void toggleStatus(m)}
+                      >
+                        <Power className="h-3.5 w-3.5 mr-1" />
+                        {m.status === "active"
+                          ? t("page.mailboxes.disable")
+                          : t("page.mailboxes.enable")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("action.delete")}
+                        className="text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteTarget(m)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))
-            )}
-          </div>
+                );
+              })}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+              <span>
+                {safePage} / {totalPages} ({filtered.length})
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {t("pagination.prev", { defaultValue: "上一页" })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  {t("pagination.next", { defaultValue: "下一页" })}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      {/* Password Reset Dialog */}
+      <Dialog
+        open={resetTarget !== null}
+        onOpenChange={(open) => !open && setResetTarget(null)}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4" />
+              {t("page.mailboxes.change_password")}
+            </DialogTitle>
+            <DialogDescription>{resetTarget?.address}</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <Input
+              type="password"
+              minLength={12}
+              maxLength={256}
+              placeholder={t("page.mailboxes.new_password_placeholder")}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+              autoFocus
+            />
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setResetTarget(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit">{t("page.mailboxes.confirm_reset")}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Quota Edit Dialog */}
+      <Dialog
+        open={quotaTarget !== null}
+        onOpenChange={(open) => !open && setQuotaTarget(null)}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4" />
+              {t("page.mailboxes.quota")}
+            </DialogTitle>
+            <DialogDescription>{quotaTarget?.address}</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleQuota} className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="quota-unlimited"
+                checked={quotaUnlimited}
+                onCheckedChange={(checked) =>
+                  setQuotaUnlimited(checked === true)
+                }
+              />
+              <label
+                htmlFor="quota-unlimited"
+                className="text-sm font-medium cursor-pointer"
+              >
+                {t("page.mailboxes.unlimited")}
+              </label>
+            </div>
+            {!quotaUnlimited && (
+              <div className="flex gap-2">
+                <Input
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={quotaAmount}
+                  onChange={(e) => setQuotaAmount(e.target.value)}
+                  required
+                />
+                <Select
+                  value={quotaUnit}
+                  onValueChange={(v: "MB" | "GB") => setQuotaUnit(v)}
+                >
+                  <SelectTrigger className="w-24">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="MB">MB</SelectItem>
+                    <SelectItem value="GB">GB</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {t("page.mailboxes.quota_inherit_hint", {
+                defaultValue: "输入 0 表示继承租户默认配额。",
+              })}
+            </p>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setQuotaTarget(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit">{t("page.mailboxes.confirm_quota")}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={deleteTarget !== null}

@@ -5,16 +5,19 @@ import {
   Building2,
   Check,
   Clock,
+  Copy,
   CopyCheck,
   Download,
   FolderPlus,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   Users,
   X,
 } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import type { PeopleGroup } from "@/features/webmail/mailbox-people-api";
 import type { ContactsViewMode } from "./contact-utils";
 
@@ -22,6 +25,7 @@ interface ContactsSidebarProps {
   view: ContactsViewMode;
   selectedGroupId: number | null;
   allCount: number;
+  allCountHasMore?: boolean;
   recentCount: number;
   duplicateCount: number;
   corpEnabled: boolean;
@@ -33,6 +37,7 @@ interface ContactsSidebarProps {
   onCreateGroup: (name: string) => Promise<void>;
   onRenameGroup: (id: number, name: string) => Promise<void>;
   onDeleteGroup: (id: number) => Promise<void>;
+  onExportGroupVcf?: (group: PeopleGroup) => void;
   onExportVcf: () => void;
   onExportCsv: () => void;
   onOpenImport: () => void;
@@ -44,6 +49,7 @@ export function ContactsSidebar({
   view,
   selectedGroupId,
   allCount,
+  allCountHasMore = false,
   recentCount,
   duplicateCount,
   corpEnabled,
@@ -55,6 +61,7 @@ export function ContactsSidebar({
   onCreateGroup,
   onRenameGroup,
   onDeleteGroup,
+  onExportGroupVcf,
   onExportVcf,
   onExportCsv,
   onOpenImport,
@@ -156,8 +163,12 @@ export function ContactsSidebar({
             <Users className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t("people.all_contacts")}</span>
           </span>
-          <span className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)]">
+          <span
+            data-testid="sidebar-all-count"
+            className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)]"
+          >
             {allCount}
+            {allCountHasMore ? "+" : ""}
           </span>
         </button>
 
@@ -386,6 +397,18 @@ export function ContactsSidebar({
                     {group.count ?? 0}
                   </span>
                 </button>
+                {onExportGroupVcf && (
+                  <button
+                    type="button"
+                    data-testid={`btn-export-group-${group.id}`}
+                    onClick={() => onExportGroupVcf(group)}
+                    title={t("webmail_next.contacts_export_group_vcf")}
+                    aria-label={t("webmail_next.contacts_export_group_vcf")}
+                    className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  >
+                    <Download className="w-3 h-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid={`btn-rename-group-${group.id}`}
@@ -455,6 +478,40 @@ export function ContactsSidebar({
             {t("webmail_next.contacts_export_csv")}
           </span>
         </button>
+
+        {/* CardDAV Sync URL Card */}
+        <div
+          data-testid="contacts-carddav-card"
+          className="mt-2 p-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--vellum-ink)]">
+              <RefreshCw className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
+              <span>{t("webmail_next.contacts_carddav_title")}</span>
+            </span>
+            <button
+              type="button"
+              data-testid="btn-copy-carddav-url"
+              onClick={() => {
+                const origin =
+                  typeof window !== "undefined" ? window.location.origin : "";
+                const url = `${origin}/api/v1/carddav/`;
+                void navigator.clipboard?.writeText(url);
+                toast.success(t("webmail_next.contacts_carddav_copied"));
+              }}
+              aria-label={t("action.copy")}
+              title={t("action.copy")}
+              className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+          </div>
+          <div className="text-[10px] font-mono text-[var(--vellum-ink-secondary)] truncate select-all">
+            {typeof window !== "undefined"
+              ? `${window.location.origin}/api/v1/carddav/`
+              : "/api/v1/carddav/"}
+          </div>
+        </div>
       </div>
     </aside>
   );

@@ -1,41 +1,40 @@
+import "@/features/webmail-next/theme-vellum.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Mail, Settings2 } from "lucide-react";
+import { ArrowRight, Languages, Mail, Settings2 } from "lucide-react";
 import {
   BrandAppearance,
   safeBrandURL,
   usePublicBrand,
 } from "@/components/brand/public-brand";
 import { useAuth } from "@/app/auth-context";
+import { useI18nLocale } from "@/app/providers";
 import { Button } from "@/components/ui/button";
 
 export function HomePage() {
   const { t } = useTranslation();
   const brand = usePublicBrand();
   const { isAuthenticated } = useAuth();
+  const { locale, setLocale } = useI18nLocale();
   const brandName = brand?.name?.trim() || t("home.brand_fallback");
   const logo = safeBrandURL(brand?.logo_url);
   const consoleHref = isAuthenticated ? "/console" : "/login";
 
   return (
-    <div className="home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
+    <div className="vellum-shell home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
       <BrandAppearance brand={brand} />
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&display=swap"
-      />
       <style>{`
         .home-surface {
-          --home-paper: oklch(0.985 0.004 95);
-          --home-ink: oklch(0.18 0.02 255);
-          --home-mute: oklch(0.42 0.02 255);
-          --home-line: oklch(0.88 0.01 95);
+          --home-paper: var(--vellum-ground);
+          --home-ink: var(--vellum-ink);
+          --home-mute: var(--vellum-ink-secondary);
+          --home-line: var(--vellum-border);
           --home-accent: var(--primary);
           --home-accent-fg: var(--primary-foreground);
           color-scheme: light;
         }
         .home-display {
-          font-family: Syne, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+          font-family: "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
         }
         .home-hero-field {
           background:
@@ -86,6 +85,16 @@ export function HomePage() {
           <span>{brandName}</span>
         </Link>
         <nav className="flex flex-wrap items-center gap-2 text-sm">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setLocale(locale === "zh-CN" ? "en" : "zh-CN")}
+            className="text-[var(--home-mute)] hover:text-[var(--home-ink)]"
+          >
+            <Languages className="mr-1.5 h-3.5 w-3.5" />
+            {locale === "zh-CN" ? "English" : "中文"}
+          </Button>
           <Button
             asChild
             size="sm"
@@ -187,7 +196,7 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="border-t border-[var(--home-line)] bg-[oklch(0.97_0.006_95)]">
+      <section className="border-t border-[var(--home-line)] bg-[var(--vellum-surface-muted)]">
         <div className="mx-auto max-w-6xl space-y-10 px-5 py-20 sm:px-10">
           <div className="max-w-2xl space-y-3">
             <h2 className="home-display text-3xl font-semibold tracking-[-0.02em]">
@@ -237,9 +246,6 @@ export function HomePage() {
             </Link>
             <Link to="/guides/clients" className="hover:text-[var(--home-ink)]">
               {t("home.footer_guides")}
-            </Link>
-            <Link to="/support" className="hover:text-[var(--home-ink)]">
-              {t("home.footer_support")}
             </Link>
           </div>
           <p className="text-xs text-[var(--home-mute)]">

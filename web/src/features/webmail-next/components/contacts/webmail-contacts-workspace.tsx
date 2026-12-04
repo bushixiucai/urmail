@@ -9,6 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { AlertCircle, BookUser, CheckCircle2, Menu } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   listCorporateContacts,
   searchCorporateContacts,
@@ -24,11 +25,13 @@ import {
   downloadPeopleFile,
   mergeContacts,
   peopleContacts,
+  peopleGroupMembers,
   peopleGroups,
   recentRecipients,
   renamePeopleGroup,
   savePeopleContact,
   type ContactDraft,
+  type DuplicateContactGroup,
   type PeopleContact,
   type RecentRecipient,
 } from "@/features/webmail/mailbox-people-api";
@@ -36,16 +39,41 @@ import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   blankContactDraft,
   contactToDraft,
+  downloadVcfFile,
   draftFromCorporate,
   draftFromRecent,
   invalidateContactsCaches,
+  isDraftDirty,
   sanitizeDraftForSave,
+  sortContacts,
+  type ContactsSortBy,
   type ContactsViewMode,
 } from "./contact-utils";
 import { ContactsDetailPane } from "./contacts-detail-pane";
 import { ContactsImportDialog } from "./contacts-import-dialog";
 import { ContactsListPane } from "./contacts-list-pane";
 import { ContactsSidebar } from "./contacts-sidebar";
+
+const DISMISSED_DUP_KEY = "urmail:dismissed_duplicates";
+
+function duplicateClusterKey(g: DuplicateContactGroup): string {
+  const ids = g.contacts
+    .map((c) => c.id)
+    .sort((a, b) => a - b)
+    .join(",");
+  return `${g.reason}:${g.key}:${ids}`;
+}
+
+function readDismissedDuplicates(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_DUP_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
 
 export interface WebmailContactsWorkspaceProps {
   onBackToMail: () => void;
@@ -87,6 +115,17 @@ function ContactsWorkspaceInner({
     null,
   );
   const [draft, setDraft] = useState<ContactDraft>(blankContactDraft);
+  const [initialDraft, setInitialDraft] =
+    useState<ContactDraft>(blankContactDraft);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(
+    null,
+  );
+
+  const [sortBy, setSortBy] = useState<ContactsSortBy>("name");
+  const [dismissedDuplicates, setDismissedDuplicates] = useState<Set<string>>(
+    readDismissedDuplicates,
+  );
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -96,6 +135,8 @@ function ContactsWorkspaceInner({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const [allCountSnapshot, setAllCountSnapshot] = useState<number>(0);
+  const [allCountHasMoreSnapshot, setAllCountHasMoreSnapshot] =
+    useState<boolean>(false);
 
   // 250ms debounce for server-side search
   useEffect(() => {
@@ -162,11 +203,34 @@ function ContactsWorkspaceInner({
     [contactsQuery.data],
   );
 
+  const sortedContacts = useMemo(
+    () => sortContacts(contacts, sortBy),
+    [contacts, sortBy],
+  );
+
+  const apiTotal = (
+    contactsQuery.data?.pages[0] as { total?: number } | undefined
+  )?.total;
+
   useEffect(() => {
     if (view === "all" && !debouncedSearch && contactsQuery.isSuccess) {
-      setAllCountSnapshot(contacts.length);
+      setAllCountSnapshot(
+        typeof apiTotal === "number" ? apiTotal : contacts.length,
+      );
+      setAllCountHasMoreSnapshot(
+        typeof apiTotal === "number"
+          ? false
+          : Boolean(contactsQuery.hasNextPage),
+      );
     }
-  }, [view, debouncedSearch, contactsQuery.isSuccess, contacts.length]);
+  }, [
+    view,
+    debouncedSearch,
+    contactsQuery.isSuccess,
+    contacts.length,
+    apiTotal,
+    contactsQuery.hasNextPage,
+  ]);
 
   const groups = groupsQuery.data?.groups ?? [];
   const allRecent = useMemo(
@@ -183,7 +247,13 @@ function ContactsWorkspaceInner({
     );
   }, [allRecent, searchInput]);
 
-  const duplicateGroups = duplicatesQuery.data?.groups ?? [];
+  const duplicateGroups = useMemo(
+    () =>
+      (duplicatesQuery.data?.groups ?? []).filter(
+        (g) => !dismissedDuplicates.has(duplicateClusterKey(g)),
+      ),
+    [duplicatesQuery.data, dismissedDuplicates],
+  );
   const corpContacts = useMemo(() => {
     if (view !== "corporate") return [];
     return corpSearchQuery.data?.contacts ?? corpInitQuery.data?.contacts ?? [];
@@ -213,45 +283,120 @@ function ContactsWorkspaceInner({
     }
   };
 
+  const isDirty = editing && isDraftDirty(draft, initialDraft);
+
+  const guardNavigation = (action: () => void) => {
+    if (isDirty) {
+      setPendingNavAction(() => action);
+      return;
+    }
+    action();
+  };
+
   const handleSelectView = (
     nextView: ContactsViewMode,
     groupId: number | null = null,
   ) => {
-    setView(nextView);
-    setSelectedGroupId(groupId);
-    setEditing(false);
-    setEditingContact(null);
-    setCheckedIds(new Set());
-    setSelectedContactId(null);
-    setSelectedCorp(null);
-    setSelectedRecent(null);
-    setSelectedDuplicateIndex(nextView === "duplicates" ? 0 : null);
-    setMobileShowDetail(nextView === "recent" || nextView === "duplicates");
-    setError(null);
-    setNotice(null);
+    guardNavigation(() => {
+      setView(nextView);
+      setSelectedGroupId(groupId);
+      setEditing(false);
+      setEditingContact(null);
+      setCheckedIds(new Set());
+      setSelectedContactId(null);
+      setSelectedCorp(null);
+      setSelectedRecent(null);
+      setSelectedDuplicateIndex(nextView === "duplicates" ? 0 : null);
+      setMobileShowDetail(nextView === "recent" || nextView === "duplicates");
+      setError(null);
+      setNotice(null);
+    });
   };
 
   const handleNewContact = () => {
+    guardNavigation(() => {
+      setEditing(true);
+      setEditingContact(null);
+      const base = blankContactDraft();
+      if (view === "group" && selectedGroupId) {
+        base.group_ids = [selectedGroupId];
+      }
+      setDraft(base);
+      setInitialDraft(base);
+      setMobileShowDetail(true);
+      setError(null);
+      setNotice(null);
+    });
+  };
+
+  const handleStartEdit = (contact: PeopleContact) => {
+    const nextDraft = contactToDraft(contact);
     setEditing(true);
-    setEditingContact(null);
-    const base = blankContactDraft();
-    if (view === "group" && selectedGroupId) {
-      base.group_ids = [selectedGroupId];
-    }
-    setDraft(base);
+    setEditingContact(contact);
+    setDraft(nextDraft);
+    setInitialDraft(nextDraft);
     setMobileShowDetail(true);
     setError(null);
     setNotice(null);
   };
 
-  const handleStartEdit = (contact: PeopleContact) => {
-    setEditing(true);
-    setEditingContact(contact);
-    setDraft(contactToDraft(contact));
-    setMobileShowDetail(true);
-    setError(null);
-    setNotice(null);
-  };
+  // Keyboard navigation: j / k (next/prev), e (edit), / (focus search)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (importOpen || pendingNavAction) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.key === "/" && view !== "duplicates") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (view !== "all" && view !== "group") return;
+
+      if (e.key === "j" && sortedContacts.length > 0 && !editing) {
+        e.preventDefault();
+        const idx = sortedContacts.findIndex((c) => c.id === selectedContactId);
+        const nextIdx =
+          idx < 0 ? 0 : Math.min(idx + 1, sortedContacts.length - 1);
+        setSelectedContactId(sortedContacts[nextIdx].id);
+        return;
+      }
+
+      if (e.key === "k" && sortedContacts.length > 0 && !editing) {
+        e.preventDefault();
+        const idx = sortedContacts.findIndex((c) => c.id === selectedContactId);
+        const prevIdx = idx <= 0 ? 0 : idx - 1;
+        setSelectedContactId(sortedContacts[prevIdx].id);
+        return;
+      }
+
+      if (e.key === "e" && !editing && selectedContact) {
+        e.preventDefault();
+        handleStartEdit(selectedContact);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    importOpen,
+    pendingNavAction,
+    view,
+    sortedContacts,
+    selectedContactId,
+    selectedContact,
+    editing,
+  ]);
 
   const handleSubmitDraft = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -361,6 +506,69 @@ function ContactsWorkspaceInner({
     }
   };
 
+  const handleBulkExportVcf = () => {
+    const selectedContacts = contacts.filter((c) => checkedIds.has(c.id));
+    if (selectedContacts.length === 0) return;
+    downloadVcfFile(selectedContacts, "selected-contacts.vcf");
+  };
+
+  const handleExportGroupVcf = async (group: { id: number; name: string }) => {
+    setError(null);
+    try {
+      const res = await peopleGroupMembers(group.id);
+      const list = res?.contacts ?? [];
+      const safeName =
+        group.name.trim().replace(/[^a-zA-Z0-9._-]+/g, "_") || "group";
+      downloadVcfFile(list, `${safeName}.vcf`);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const handleDismissDuplicate = (group: DuplicateContactGroup) => {
+    const key = duplicateClusterKey(group);
+    setDismissedDuplicates((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      try {
+        window.localStorage.setItem(
+          DISMISSED_DUP_KEY,
+          JSON.stringify(Array.from(next)),
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+    setSelectedDuplicateIndex(0);
+  };
+
+  const liveAllCount =
+    view === "all" && !debouncedSearch
+      ? typeof apiTotal === "number"
+        ? apiTotal
+        : contacts.length
+      : allCountSnapshot;
+  const liveAllHasMore =
+    view === "all" && !debouncedSearch
+      ? typeof apiTotal === "number"
+        ? false
+        : Boolean(contactsQuery.hasNextPage)
+      : allCountHasMoreSnapshot;
+
+  const currentGroupCount =
+    view === "group" && selectedGroupId
+      ? groups.find((g) => g.id === selectedGroupId)?.count
+      : undefined;
+  const listTotalLabel =
+    view === "all" && !debouncedSearch
+      ? `${liveAllCount}${liveAllHasMore ? "+" : ""}`
+      : view === "group" &&
+          !debouncedSearch &&
+          typeof currentGroupCount === "number"
+        ? String(currentGroupCount)
+        : undefined;
+
   const listLoading =
     view === "all" || view === "group"
       ? contactsQuery.isLoading
@@ -455,17 +663,14 @@ function ContactsWorkspaceInner({
         <ContactsSidebar
           view={view}
           selectedGroupId={selectedGroupId}
-          allCount={
-            view === "all" && !debouncedSearch
-              ? contacts.length
-              : allCountSnapshot
-          }
+          allCount={liveAllCount}
+          allCountHasMore={liveAllHasMore}
           recentCount={allRecent.length}
           duplicateCount={duplicateGroups.length}
           corpEnabled={corpEnabled}
           groups={groups}
           busy={busy}
-          onBackToMail={onBackToMail}
+          onBackToMail={() => guardNavigation(onBackToMail)}
           onNewContact={handleNewContact}
           onSelectView={handleSelectView}
           onCreateGroup={async (name) => {
@@ -486,6 +691,7 @@ function ContactsWorkspaceInner({
               }
             });
           }}
+          onExportGroupVcf={(group) => void handleExportGroupVcf(group)}
           onExportVcf={() =>
             void handleExport("/contacts/export.vcf", "contacts.vcf")
           }
@@ -507,6 +713,10 @@ function ContactsWorkspaceInner({
             selectedGroupId={selectedGroupId}
             searchInput={searchInput}
             onSearchInputChange={setSearchInput}
+            searchInputRef={searchInputRef}
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            totalCountLabel={listTotalLabel}
             loading={listLoading}
             contacts={contacts}
             hasMoreContacts={Boolean(contactsQuery.hasNextPage)}
@@ -520,25 +730,33 @@ function ContactsWorkspaceInner({
             selectedRecentId={selectedRecent?.id ?? null}
             selectedDuplicateIndex={selectedDuplicateIndex}
             onSelectContact={(c) => {
-              setEditing(false);
-              setEditingContact(null);
-              setSelectedContactId(c.id);
-              setMobileShowDetail(true);
+              guardNavigation(() => {
+                setEditing(false);
+                setEditingContact(null);
+                setSelectedContactId(c.id);
+                setMobileShowDetail(true);
+              });
             }}
             onSelectCorp={(c) => {
-              setEditing(false);
-              setSelectedCorp(c);
-              setMobileShowDetail(true);
+              guardNavigation(() => {
+                setEditing(false);
+                setSelectedCorp(c);
+                setMobileShowDetail(true);
+              });
             }}
             onSelectRecent={(r) => {
-              setEditing(false);
-              setSelectedRecent(r);
-              setMobileShowDetail(true);
+              guardNavigation(() => {
+                setEditing(false);
+                setSelectedRecent(r);
+                setMobileShowDetail(true);
+              });
             }}
             onSelectDuplicate={(idx) => {
-              setEditing(false);
-              setSelectedDuplicateIndex(idx);
-              setMobileShowDetail(true);
+              guardNavigation(() => {
+                setEditing(false);
+                setSelectedDuplicateIndex(idx);
+                setMobileShowDetail(true);
+              });
             }}
             checkedIds={checkedIds}
             onToggleChecked={(id) =>
@@ -561,6 +779,7 @@ function ContactsWorkspaceInner({
             }}
             onClearChecked={() => setCheckedIds(new Set())}
             onBulkCompose={handleBulkCompose}
+            onBulkExportVcf={handleBulkExportVcf}
             onBulkAddGroup={handleBulkAddGroup}
             onBulkRemoveGroup={handleBulkRemoveGroup}
             onBulkDelete={handleBulkDelete}
@@ -581,15 +800,17 @@ function ContactsWorkspaceInner({
             onChangeDraft={setDraft}
             onSubmitDraft={handleSubmitDraft}
             onCancelEdit={() => {
-              setEditing(false);
-              setEditingContact(null);
-              if (
-                !selectedContact &&
-                view !== "recent" &&
-                view !== "duplicates"
-              ) {
-                setMobileShowDetail(false);
-              }
+              guardNavigation(() => {
+                setEditing(false);
+                setEditingContact(null);
+                if (
+                  !selectedContact &&
+                  view !== "recent" &&
+                  view !== "duplicates"
+                ) {
+                  setMobileShowDetail(false);
+                }
+              });
             }}
             selectedContact={selectedContact}
             selectedCorp={selectedCorp}
@@ -605,9 +826,11 @@ function ContactsWorkspaceInner({
             onViewCorrespondence={onViewCorrespondence}
             onSelectGroupFilter={(gid) => handleSelectView("group", gid)}
             onAddRecentToContacts={(recent) => {
+              const nextDraft = draftFromRecent(recent);
               setEditing(true);
               setEditingContact(null);
-              setDraft(draftFromRecent(recent));
+              setDraft(nextDraft);
+              setInitialDraft(nextDraft);
               setMobileShowDetail(true);
             }}
             onRemoveRecent={async (id) => {
@@ -629,6 +852,13 @@ function ContactsWorkspaceInner({
                 setSelectedDuplicateIndex(0);
               }, t("webmail_next.contacts_merged"));
             }}
+            onDismissDuplicate={handleDismissDuplicate}
+            onExportSingleVcf={(c) => {
+              const safeName =
+                c.display_name?.trim().replace(/[^a-zA-Z0-9._-]+/g, "_") ||
+                `contact-${c.id}`;
+              downloadVcfFile([c], `${safeName}.vcf`);
+            }}
             onBackMobile={() => setMobileShowDetail(false)}
           />
         </div>
@@ -636,10 +866,51 @@ function ContactsWorkspaceInner({
 
       <ContactsImportDialog
         isOpen={importOpen}
+        groups={groups}
         onClose={() => setImportOpen(false)}
-        onCommitted={async () => {
+        onCommitted={async (targetGroupId, result) => {
+          if (targetGroupId && targetGroupId > 0 && result?.names?.length) {
+            try {
+              const nameSet = new Set(
+                result.names.map((n) => n.trim().toLowerCase()),
+              );
+              const latest = await peopleContacts(0);
+              const matchedIds = (latest?.contacts ?? [])
+                .filter((c) =>
+                  nameSet.has((c.display_name || "").trim().toLowerCase()),
+                )
+                .map((c) => c.id);
+              if (matchedIds.length > 0) {
+                await bulkPeopleContacts({
+                  action: "add_group",
+                  contact_ids: matchedIds,
+                  group_id: targetGroupId,
+                });
+              }
+            } catch {
+              // Best-effort group assignment after import
+            }
+          }
           await invalidateContactsCaches(queryClient);
           setNotice(t("people.import_complete"));
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingNavAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingNavAction(null);
+        }}
+        title={t("webmail_next.contacts_unsaved_title")}
+        description={t("webmail_next.contacts_unsaved_desc")}
+        confirmLabel={t("webmail_next.contacts_unsaved_discard")}
+        destructive
+        onConfirm={() => {
+          const action = pendingNavAction;
+          setPendingNavAction(null);
+          setEditing(false);
+          setEditingContact(null);
+          action?.();
         }}
       />
     </section>

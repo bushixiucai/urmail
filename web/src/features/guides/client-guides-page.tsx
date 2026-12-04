@@ -1,6 +1,8 @@
+import "@/features/webmail-next/theme-vellum.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { usePublicBrand } from "@/components/brand/public-brand";
+import { hasMailboxSession } from "@/features/webmail/mailbox-api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 /**
@@ -88,52 +90,64 @@ export function ClientGuidesPage() {
   const { t } = useTranslation();
   const brand = usePublicBrand();
   const mailHost = resolveMailHost(brand?.mail_host);
+  const mailboxActive = hasMailboxSession();
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("page.guides.title")}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6 text-sm">
-        <p className="text-muted-foreground">{t("page.guides.intro")}</p>
-        <div className="flex flex-wrap gap-x-2 gap-y-1">
-          <span className="font-medium">{t("page.guides.server")}</span>
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-            {mailHost}
-          </code>
-          <span className="text-muted-foreground">
-            {t("page.guides.ports")}
-          </span>
-        </div>
-        {GUIDE_SECTIONS.map((section) => (
-          <section key={section.id} className="space-y-2">
-            <h2 className="text-base font-semibold">{t(section.titleKey)}</h2>
-            <ol className="list-decimal space-y-1 pl-5">
-              {section.stepKeys.map((key) => (
-                <li key={key}>{t(key, { host: mailHost })}</li>
-              ))}
-            </ol>
-            {section.id === "thunderbird" && (
-              <p className="text-xs text-muted-foreground">
-                {t("page.guides.thunderbird.note")}
-              </p>
+    <div className="vellum-shell bg-background text-foreground">
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("page.guides.title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6 text-sm">
+          <p className="text-muted-foreground">{t("page.guides.intro")}</p>
+          <div className="flex flex-wrap gap-x-2 gap-y-1">
+            <span className="font-medium">{t("page.guides.server")}</span>
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+              {mailHost}
+            </code>
+            <span className="text-muted-foreground">
+              {t("page.guides.ports")}
+            </span>
+          </div>
+          {GUIDE_SECTIONS.map((section) => (
+            <section key={section.id} className="space-y-2">
+              <h2 className="text-base font-semibold">{t(section.titleKey)}</h2>
+              <ol className="list-decimal space-y-1 pl-5">
+                {section.stepKeys.map((key) => (
+                  <li key={key}>{t(key, { host: mailHost })}</li>
+                ))}
+              </ol>
+              {section.id === "thunderbird" && (
+                <p className="text-xs text-muted-foreground">
+                  {t("page.guides.thunderbird.note")}
+                </p>
+              )}
+              {section.id === "davx5" && (
+                <p className="text-xs text-muted-foreground">
+                  {t("page.guides.davx5.note")}
+                </p>
+              )}
+            </section>
+          ))}
+          <p className="rounded border border-amber-300 bg-amber-50 p-3 text-xs">
+            {t("page.guides.eas_caveat")}
+          </p>
+          <p className="flex flex-wrap items-center gap-4">
+            {mailboxActive ? (
+              <Link to="/webmail/help" className="text-primary underline">
+                {t("page.guides.help_link")}
+              </Link>
+            ) : (
+              <Link to="/login" className="text-primary underline">
+                {t("page.guides.help_link")}
+              </Link>
             )}
-            {section.id === "davx5" && (
-              <p className="text-xs text-muted-foreground">
-                {t("page.guides.davx5.note")}
-              </p>
-            )}
-          </section>
-        ))}
-        <p className="rounded border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-700 dark:bg-amber-950">
-          {t("page.guides.eas_caveat")}
-        </p>
-        <p>
-          <Link to="/webmail/help" className="text-primary underline">
-            {t("page.guides.help_link")}
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
+            <Link to="/" className="text-muted-foreground underline">
+              {t("action.back_home", { defaultValue: "返回首页" })}
+            </Link>
+          </p>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

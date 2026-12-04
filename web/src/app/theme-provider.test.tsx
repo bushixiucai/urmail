@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   ThemeProvider,
@@ -54,21 +54,23 @@ afterEach(() => {
   document.documentElement.classList.remove("dark");
   document.documentElement.style.colorScheme = "";
 });
-it("defaults to light on a dark OS; only an explicit dark activates dark", () => {
+it("follows OS preference in system mode and respects explicit light/dark overrides", () => {
   const view = mount();
   expect(document.documentElement.classList.contains("dark")).toBe(false);
-  // Decision ①b: v1 is light-only — a dark OS must not flip the app via
-  // "system"; the OS change event is ignored while no explicit choice exists.
+  // Default mode is "system": when OS switches to dark, document updates.
   dark = true;
-  media.dispatchEvent(new Event("change"));
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
-  expect(document.documentElement.style.colorScheme).toBe("light");
-  // Explicitly choosing "system" also stays light under the dark OS.
+  act(() => {
+    media.dispatchEvent(new Event("change"));
+  });
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  expect(document.documentElement.style.colorScheme).toBe("dark");
+  // Explicit "light" overrides dark OS.
   fireEvent.change(view.getByLabelText("Theme mode"), {
-    target: { value: "system" },
+    target: { value: "light" },
   });
   expect(document.documentElement.classList.contains("dark")).toBe(false);
-  // Only an explicit "dark" activates dark, and OS flips then stop mattering.
+  expect(document.documentElement.style.colorScheme).toBe("light");
+  // Explicit "dark" stays dark even when OS switches back to light.
   fireEvent.change(view.getByLabelText("Theme mode"), {
     target: { value: "dark" },
   });
@@ -113,9 +115,9 @@ it("rejects invalid persisted modes and releases the media listener", () => {
   localStorage.setItem(THEME_STORAGE_KEY, "invalid");
   const release = vi.spyOn(media, "removeEventListener");
   const view = mount();
-  // Invalid persisted values clamp to "light" (decision ①b), not "system".
+  // Invalid persisted values fall back to "system".
   expect((view.getByLabelText("Theme mode") as HTMLSelectElement).value).toBe(
-    "light",
+    "system",
   );
   view.unmount();
   expect(release).toHaveBeenCalledWith("change", expect.any(Function));

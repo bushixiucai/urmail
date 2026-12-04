@@ -22,6 +22,7 @@ interface CalendarAgendaViewProps {
   occurrences: CalendarOccurrence[];
   calendarsById: Map<number, MailboxCalendar>;
   onSelectOccurrence: (occ: CalendarOccurrence) => void;
+  onEditOccurrence?: (occ: CalendarOccurrence) => void;
   onDeleteOccurrence: (occ: CalendarOccurrence) => void;
   onExportEvent: (eventId: number, summary: string) => void;
   onCreateNew: () => void;
@@ -31,6 +32,7 @@ export function CalendarAgendaView({
   occurrences,
   calendarsById,
   onSelectOccurrence,
+  onEditOccurrence,
   onDeleteOccurrence,
   onExportEvent,
   onCreateNew,
@@ -157,7 +159,21 @@ export function CalendarAgendaView({
                       data-testid={`agenda-event-${occ.event.id}`}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--vellum-row-hover)] transition-colors"
                     >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onSelectOccurrence(occ)}
+                        onDoubleClick={() =>
+                          (onEditOccurrence ?? onSelectOccurrence)(occ)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectOccurrence(occ);
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left"
+                      >
                         <span
                           aria-hidden="true"
                           className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
@@ -212,7 +228,9 @@ export function CalendarAgendaView({
                           size="sm"
                           variant="ghost"
                           aria-label={t("action.edit")}
-                          onClick={() => onSelectOccurrence(occ)}
+                          onClick={() =>
+                            (onEditOccurrence ?? onSelectOccurrence)(occ)
+                          }
                           className="h-8 px-2 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                         >
                           <Pencil className="h-3.5 w-3.5" />

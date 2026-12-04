@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { PlatformPage } from "./platform-page";
 import { getAssumedTenant } from "@/lib/assumed-tenant";
 
@@ -128,7 +129,11 @@ describe("PlatformPage with Tabs", () => {
   });
 
   it("renders tenant, brand, and AI tabs without commercial tabs", async () => {
-    render(<PlatformPage />);
+    render(
+      <MemoryRouter>
+        <PlatformPage />
+      </MemoryRouter>,
+    );
     await act(async () => {
       for (let i = 0; i < 12; i++) await Promise.resolve();
     });
@@ -154,7 +159,11 @@ describe("PlatformPage with Tabs", () => {
   });
 
   it("filters tenants by search query in Tab 2", async () => {
-    render(<PlatformPage defaultTab="tenants" />);
+    render(
+      <MemoryRouter>
+        <PlatformPage defaultTab="tenants" />
+      </MemoryRouter>,
+    );
     await act(async () => {
       for (let i = 0; i < 12; i++) await Promise.resolve();
     });
@@ -171,7 +180,11 @@ describe("PlatformPage with Tabs", () => {
   });
 
   it("triggers assume tenant when clicking 视察", async () => {
-    render(<PlatformPage defaultTab="tenants" />);
+    render(
+      <MemoryRouter>
+        <PlatformPage defaultTab="tenants" />
+      </MemoryRouter>,
+    );
     await act(async () => {
       for (let i = 0; i < 12; i++) await Promise.resolve();
     });
@@ -179,7 +192,9 @@ describe("PlatformPage with Tabs", () => {
     const assumeBtns = screen.getAllByRole("button", { name: "视察" });
     expect(assumeBtns.length).toBeGreaterThan(0);
 
-    fireEvent.click(assumeBtns[0]);
+    await act(async () => {
+      fireEvent.click(assumeBtns[0]);
+    });
     const assumed = getAssumedTenant();
     expect(assumed).toEqual({
       id: 101,
