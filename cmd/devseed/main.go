@@ -36,7 +36,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -45,15 +44,12 @@ import (
 
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
 
 const (
 	devPGUser       = "urmail"
 	devPGDatabase   = "urmail_development"
-	markerTable     = "devseed_marker"
 	dsnEnvVar       = "URMAIL_DATABASE_URL"
-	sqliteRootsVar  = "URMAIL_DEVSEED_SQLITE_ROOTS"
 	refusedExitCode = 2
 	failedExitCode  = 1
 )
@@ -63,15 +59,11 @@ const (
 var errRefused = errors.New("refused target")
 
 type target struct {
-	kind     string // "pg" | "sqlite"
 	dsn      string // pg: connection URL (contains credentials; never printed)
-	file     string // sqlite: resolved real path
 	endpoint string // sanitized, printable endpoint (no credentials)
 }
 
 func main() {
-	migrationsRoot := flag.String("migrations-root", ".", "repo root holding migrations_sqlite/ (sqlite target only)")
-	migrateOnly := flag.Bool("migrate-only", false, "apply SQLite migrations only (sqlite target), seed nothing")
 	flag.Parse()
 
 	dsn := os.Getenv(dsnEnvVar)
@@ -79,20 +71,15 @@ func main() {
 		fmt.Fprintf(os.Stderr, "devseed: %s is required (target DSN is read from the environment, never argv)\n", dsnEnvVar)
 		os.Exit(refusedExitCode)
 	}
-	ctx := context.Background()
-	tgt, err := validateTarget(ctx, dsn)
+	tgt, err := validateTarget(dsn)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "devseed: %v\n", err)
-		os.Exit(refusedExitCode)
-	}
-	if *migrateOnly && tgt.kind != "sqlite" {
-		fmt.Fprintln(os.Stderr, "devseed: -migrate-only applies to sqlite file targets only")
 		os.Exit(refusedExitCode)
 	}
 
 	// All resources are opened and closed inside runTarget; main never exits
 	// while a defer is pending.
-	if err := runTarget(ctx, tgt, *migrationsRoot, *migrateOnly); err != nil {
+	if err := runTarget(context.Background(), tgt); err != nil {
 		fmt.Fprintf(os.Stderr, "devseed %s: %v\n", tgt.endpoint, err)
 		if errors.Is(err, errRefused) {
 			os.Exit(refusedExitCode)
@@ -101,57 +88,27 @@ func main() {
 	}
 }
 
-// runTarget opens the validated target, closes it on return, applies the
-// sqlite migrations/marker when applicable, and seeds the fixtures.
-func runTarget(ctx context.Context, tgt *target, migrationsRoot string, migrateOnly bool) error {
-	var db *sql.DB
-	var err error
-	if tgt.kind == "pg" {
-		db, err = sql.Open("pgx", tgt.dsn)
-	} else {
-		db, err = sql.Open("sqlite", tgt.file)
-	}
+// runTarget opens the validated PG target, closes it on return, and seeds the fixtures.
+func runTarget(ctx context.Context, tgt *target) error {
+	db, err := sql.Open("pgx", tgt.dsn)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	if tgt.kind == "sqlite" {
-		if err := sqlitedb.Migrate(ctx, db, os.DirFS(migrationsRoot), "migrations_sqlite"); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		if !migrateOnly {
-			if _, err := db.ExecContext(ctx,
-				"CREATE TABLE IF NOT EXISTS "+markerTable+" (created_at_utc TEXT NOT NULL)"); err != nil {
-				return fmt.Errorf("marker: %w", err)
-			}
-		}
-	}
-	if migrateOnly {
-		fmt.Println("DEVSEED-MIGRATED-ONLY", tgt.endpoint)
-		return nil
-	}
-	if err := seedFixtures(ctx, db, tgt.kind == "pg"); err != nil {
+	if err := seedFixtures(ctx, db, true); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
 	fmt.Println("DEVSEED-OK", tgt.endpoint)
 	return nil
 }
 
-// validateTarget runs the full fail-closed gate. Pure with respect to the
-// caller-controlled target: no network, no writes; the only filesystem reads
-// are the sanitized isolation-root resolution and a read-only marker lookup.
-func validateTarget(ctx context.Context, dsn string) (*target, error) {
+// validateTarget runs the full fail-closed gate for PostgreSQL DSNs.
+func validateTarget(dsn string) (*target, error) {
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		return validatePGTarget(dsn)
 	}
-	if strings.HasPrefix(dsn, "file:") {
-		return nil, fmt.Errorf("%w: sqlite DSN must be a plain absolute file path, not a URI", errRefused)
-	}
-	if dsn != strings.TrimSpace(dsn) || strings.ContainsAny(dsn, " \t\n") {
-		return nil, fmt.Errorf("%w: keyword-style DSNs are not accepted (unknown connection method)", errRefused)
-	}
-	return validateSQLiteTarget(ctx, dsn)
+	return nil, fmt.Errorf("%w: only postgres:// or postgresql:// DSNs are supported", errRefused)
 }
 
 // validatePGTarget accepts only the known isolated development entry: URL
@@ -195,139 +152,8 @@ func validatePGTarget(dsn string) (*target, error) {
 		return nil, fmt.Errorf("%w: sslmode %q not accepted", errRefused, q)
 	}
 	return &target{
-		kind:     "pg",
 		dsn:      dsn,
 		endpoint: fmt.Sprintf("pg:%s/%s", u.Host, devPGDatabase),
-	}, nil
-}
-
-// sqliteIsolationRoots returns the sanctioned absolute roots (real paths).
-func sqliteIsolationRoots() ([]string, error) {
-	roots := []string{os.TempDir()}
-	if extra := os.Getenv(sqliteRootsVar); extra != "" {
-		roots = append(roots, filepath.SplitList(extra)...)
-	}
-	resolvedRoots := make([]string, 0, len(roots))
-	for _, r := range roots {
-		if r == "" {
-			continue
-		}
-		abs, err := filepath.Abs(r)
-		if err != nil {
-			return nil, err
-		}
-		resolved, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return nil, err
-		}
-		resolvedRoots = append(resolvedRoots, resolved)
-	}
-	return resolvedRoots, nil
-}
-
-func underRoot(realPath, root string) bool {
-	return realPath == root || strings.HasPrefix(realPath, root+string(filepath.Separator))
-}
-
-// validateSQLiteTarget: absolute path inside a sanctioned isolation root.
-// Every path component is checked component-wise through os.Root (scoped to
-// the resolved root) with Lstat, so a symbolic link ANYWHERE in the path —
-// final component even when it points inside the root, or an intermediate
-// directory link — is refused; ".." components are refused as root-escape
-// attempts. The caller-controlled path itself is never handed to Stat/Lstat
-// and never reopened: the pre-existing database marker check and every later
-// operation run on the confined construction realDir+"/"+cleanRel. A
-// pre-existing database file must carry this tool's marker table — checked
-// via a read-only connection — before any writable open.
-func validateSQLiteTarget(ctx context.Context, path string) (*target, error) {
-	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("%w: sqlite path must be absolute", errRefused)
-	}
-	roots, err := sqliteIsolationRoots()
-	if err != nil {
-		return nil, fmt.Errorf("%w: isolation roots unavailable: %w", errRefused, err)
-	}
-	realDir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("%w: parent directory does not resolve: %s", errRefused, filepath.Dir(path))
-	}
-	inside := false
-	for _, root := range roots {
-		if underRoot(realDir, root) {
-			inside = true
-			break
-		}
-	}
-	if !inside {
-		return nil, fmt.Errorf("%w: sqlite path is outside the sanctioned isolation roots", errRefused)
-	}
-	rel, err := filepath.Rel(realDir, path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: sqlite path is not relative to its resolved root", errRefused)
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	for _, part := range parts {
-		if part == ".." {
-			return nil, fmt.Errorf("%w: sqlite path must not traverse out of the isolation root", errRefused)
-		}
-	}
-	rootFD, err := os.OpenRoot(realDir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: isolation root %s is not operable", errRefused, filepath.Base(realDir))
-	}
-	defer func() { _ = rootFD.Close() }()
-	acc := "."
-	for i, part := range parts {
-		acc = filepath.Join(acc, part)
-		info, lstatErr := rootFD.Lstat(acc)
-		if lstatErr != nil {
-			if i == len(parts)-1 && os.IsNotExist(lstatErr) {
-				// Fresh creation: the final component does not exist yet; the
-				// writable open and migration in runTarget create it inside
-				// the validated root.
-				break
-			}
-			return nil, fmt.Errorf("%w: sqlite path component %q does not resolve", errRefused, part)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: sqlite path component %q is a symbolic link (links are not accepted anywhere in the path)", errRefused, part)
-		}
-		if i < len(parts)-1 && !info.IsDir() {
-			return nil, fmt.Errorf("%w: sqlite path component %q is not a directory", errRefused, part)
-		}
-	}
-	// Confined construction: realDir is the resolved sanctioned root and rel
-	// carries no "..", so this path is provably inside the root — the raw
-	// caller-controlled string is never opened.
-	realFile := filepath.Join(realDir, rel)
-	last := parts[len(parts)-1]
-	exists := true
-	if _, lstatErr := rootFD.Lstat(rel); lstatErr != nil {
-		if os.IsNotExist(lstatErr) {
-			exists = false
-		} else {
-			return nil, fmt.Errorf("%w: sqlite file %q does not resolve", errRefused, last)
-		}
-	}
-	if exists {
-		ro, err := sql.Open("sqlite", "file:"+realFile+"?mode=ro")
-		if err != nil {
-			return nil, fmt.Errorf("%w: existing database is not readable: %s", errRefused, last)
-		}
-		var count int
-		queryErr := ro.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", markerTable).Scan(&count)
-		closeErr := ro.Close()
-		if queryErr != nil || count == 0 {
-			return nil, fmt.Errorf("%w: existing database %s has no %s table (not a devseed-managed database)", errRefused, last, markerTable)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("%w: closing read-only check on %s: %w", errRefused, last, closeErr)
-		}
-	}
-	return &target{
-		kind:     "sqlite",
-		file:     realFile,
-		endpoint: "sqlite:" + realFile,
 	}, nil
 }
 

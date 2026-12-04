@@ -33,7 +33,7 @@ type conversationView struct {
 
 func (h *MailboxNativeHandler) conversationView(c *gin.Context, client webmail.Client, session webmail.Session, folder string) (*conversationView, bool) {
 	source, ok := client.(webmail.ConversationSource)
-	if !ok || h.ConversationPool == nil || h.ConversationPool.IsSQLite() || h.ConversationPool.IsPlatform() {
+	if !ok || h.ConversationPool == nil || h.ConversationPool.IsPlatform() {
 		return nil, false
 	}
 	v := &conversationView{pool: h.ConversationPool, filters: h.ConversationFilters, owner: ci.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID}, source: source, ctx: c.Request.Context()}

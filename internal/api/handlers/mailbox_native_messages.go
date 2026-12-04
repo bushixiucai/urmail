@@ -618,7 +618,7 @@ type flagDeltaSyncContext struct {
 }
 
 func (h *MailboxNativeHandler) prepareFlagDeltaSync(c *gin.Context, client webmail.Client, session webmail.Session, folder string) *flagDeltaSyncContext {
-	if h.Pool == nil || h.Pool.IsSQLite() || !h.Pool.IsPlatform() {
+	if h.Pool == nil || !h.Pool.IsPlatform() {
 		return nil
 	}
 	flagReader, ok := client.(webmail.ConversationFlagReader)

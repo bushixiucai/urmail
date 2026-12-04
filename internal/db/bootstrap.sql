@@ -90,3 +90,31 @@ DO $$ BEGIN
   EXECUTE 'ALTER ROLE urmail_nextcloud SET search_path=nextcloud';
  END IF;
 END $$;
+
+-- v2 per-service NOLOGIN roles. Runtime services pin connections to their
+-- respective role and schema; urmail_migrate receives membership so migrations
+-- can transfer schema and table ownership.
+DO $$
+DECLARE
+    svc_role text;
+BEGIN
+    FOREACH svc_role IN ARRAY ARRAY[
+        'urmail_svc_identity',
+        'urmail_svc_provisioning',
+        'urmail_svc_mailbox',
+        'urmail_svc_messaging',
+        'urmail_svc_ai',
+        'urmail_svc_compliance',
+        'urmail_svc_integration',
+        'urmail_svc_ops'
+    ]
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = svc_role) THEN
+            EXECUTE format('CREATE ROLE %I NOLOGIN', svc_role);
+        END IF;
+        IF NOT pg_has_role('urmail_migrate', svc_role, 'MEMBER') THEN
+            EXECUTE format('GRANT %I TO urmail_migrate', svc_role);
+        END IF;
+    END LOOP;
+END
+$$;

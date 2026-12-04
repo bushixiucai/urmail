@@ -144,6 +144,29 @@ services:
       retries: 24
       start_period: 30s
 
+  urmail-gateway:
+    image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    entrypoint: ["/usr/local/bin/urmail"]
+    command: ["gateway"]
+    restart: unless-stopped
+    network_mode: host
+    extra_hosts:
+      - "pg:127.0.0.1"
+    user: "5000:5000"
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}
+      URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
+      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # DKIM 签名 milter（§1.1）：默认随主栈启动，仅监听宿主回环 127.0.0.1:12301。
   urmail-signer:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
@@ -334,16 +357,6 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-
-  # This optional service belongs to existing SQLite deployments.
-  litestream:
-    image: litestream/litestream:latest
-    profiles: ["sqlite"]
-    command: ["replicate", "-config", "/etc/litestream.yml"]
-    restart: unless-stopped
-    volumes:
-      - ${URMAIL_DATA_ROOT:-./data}/db:/srv/urmail/data/db
-      - ./compose/litestream.yml:/etc/litestream.yml:ro
 
   node-exporter:
     image: prom/node-exporter:v1.8.2

@@ -10,21 +10,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/config"
 )
 
-// backupDatabaseArtifact produces exactly one database artifact for the run:
-// a VACUUM INTO snapshot in SQLite single-engine mode, or the PostgreSQL dump
-// otherwise. The engines are mutually exclusive by construction: the SQLite
-// branch never reaches the pg_dump command builders, and the PostgreSQL branch
-// is unreachable when cfg.IsSQLite() is true.
+// backupDatabaseArtifact produces the PostgreSQL dump artifact for the run.
 func backupDatabaseArtifact(ctx context.Context, cfg *config.Config, outDir, stamp string) (string, error) {
-	if cfg.IsSQLite() {
-		// Under --maintenance the writers are already fenced; the checkpoint
-		// folds any WAL content into the main file before VACUUM INTO reads it.
-		dump := filepath.Join(outDir, "urmail-"+stamp+".sqlite")
-		if err := createSQLiteSnapshot(ctx, cfg.SQLitePath, dump); err != nil {
-			return "", err
-		}
-		return dump, nil
-	}
 	dbURL, err := backupPeerDatabaseURL(cfg.DatabaseURLMigrate)
 	if err != nil {
 		return "", err

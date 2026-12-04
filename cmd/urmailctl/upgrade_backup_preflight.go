@@ -3,13 +3,11 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +16,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/backupauto"
 	"github.com/bushixiucai/urmail/internal/config"
-	"github.com/bushixiucai/urmail/internal/sqlitedb"
+	"github.com/bushixiucai/urmail/internal/db"
 )
 
 type dashboardBackupEvidence struct {
@@ -59,15 +57,15 @@ func verifyDashboardBackup(ctx context.Context, runID int64, since time.Time) (d
 	if err != nil {
 		return evidence, errors.New("backup preflight could not load the configured database")
 	}
-	if !cfg.IsSQLite() {
-		return evidence, errors.New("backup preflight requires the configured SQLite ledger")
+	if cfg.DatabaseURLPlatform == "" {
+		return evidence, errors.New("backup preflight requires URMAIL_DATABASE_URL_PLATFORM")
 	}
-	db, err := openBackupLedgerReadOnly(cfg.SQLitePath)
+	pool, err := db.OpenPlatform(ctx, cfg.DatabaseURLPlatform)
 	if err != nil {
 		return evidence, err
 	}
-	defer func() { _ = db.Close() }()
-	row, err := latestBackupPreflightRow(ctx, db)
+	defer pool.Close()
+	row, err := latestBackupPreflightRow(ctx, pool)
 	if err != nil {
 		return evidence, err
 	}
@@ -104,7 +102,7 @@ func verifyDashboardBackup(ctx context.Context, runID int64, since time.Time) (d
 	}
 	// Hashing large archives can take minutes. Do not report a row that was
 	// superseded or edited while checking its files.
-	latest, err := latestBackupPreflightRow(ctx, db)
+	latest, err := latestBackupPreflightRow(ctx, pool)
 	if err != nil {
 		return evidence, err
 	}
@@ -112,35 +110,6 @@ func verifyDashboardBackup(ctx context.Context, runID int64, since time.Time) (d
 		return evidence, errors.New("the newest backup changed during preflight")
 	}
 	return dashboardBackupEvidence{RunID: row.id, State: row.health.State, OffsiteState: row.health.OffsiteState, FinishedAt: row.finished, ManifestName: name, ManifestSHA256: digest}, nil
-}
-
-func openBackupLedgerReadOnly(path string) (*sql.DB, error) {
-	if !filepath.IsAbs(path) {
-		return nil, errors.New("the configured SQLite path must be absolute")
-	}
-	file, err := openPreflightFile(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-
-	// A read-only SQLite connection may create WAL sidecars on a writable
-	// directory. Require the live index and WAL before opening a WAL ledger.
-	// immutable=1 would silently ignore a live WAL.
-	var header [20]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
-		return nil, err
-	}
-	if header[18] == 2 || header[19] == 2 {
-		for _, suffix := range []string{"-wal", "-shm"} {
-			info, err := os.Lstat(path + suffix)
-			if err != nil || !info.Mode().IsRegular() {
-				return nil, errors.New("live WAL and shared-memory files are required for read-only preflight")
-			}
-		}
-	}
-	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&readonly_shm=1&_pragma=query_only(1)&_pragma=busy_timeout(5000)"}
-	return sql.Open("sqlite", dsn.String())
 }
 
 func openPreflightFile(path string) (*os.File, error) {
@@ -162,23 +131,23 @@ type backupPreflightRow struct {
 	health   backupauto.RunHealth
 }
 
-func latestBackupPreflightRow(ctx context.Context, db *sql.DB) (backupPreflightRow, error) {
-	// Match LastRunHealth's ORDER BY exactly. Read ID, times and migration
-	// state in the same SQLite statement snapshot as the run fields.
+func latestBackupPreflightRow(ctx context.Context, pool *db.Pool) (backupPreflightRow, error) {
 	var row backupPreflightRow
-	var started, finished int64
-	err := db.QueryRowContext(ctx, `SELECT id, run_uid, state, scope, started_at, finished_at,
-		manifest_name, offsite_state, offsite_uri FROM backup_runs
-		WHERE (SELECT user_version FROM pragma_user_version) = ?
-		AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE dirty <> 0)
-		ORDER BY id DESC LIMIT 1`, sqlitedb.ExpectedSchemaVersion).
-		Scan(&row.id, &row.health.RunUID, &row.health.State, &row.health.Scope, &started,
-			&finished, &row.health.ManifestName, &row.health.OffsiteState, &row.health.OffsiteURI)
+	tx, err := pool.PlatformTx(ctx)
 	if err != nil {
-		return row, fmt.Errorf("read newest completed backup from the configured SQLite schema: %w", err)
+		return row, err
 	}
-	row.health.StartedAt = time.UnixMicro(started).UTC()
-	row.finished = time.UnixMicro(finished).UTC()
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `SELECT id, run_uid, state, scope, started_at, finished_at,
+		manifest_name, offsite_state, offsite_uri FROM backup_runs
+		ORDER BY id DESC LIMIT 1`).
+		Scan(&row.id, &row.health.RunUID, &row.health.State, &row.health.Scope, &row.health.StartedAt,
+			&row.finished, &row.health.ManifestName, &row.health.OffsiteState, &row.health.OffsiteURI)
+	if err != nil {
+		return row, fmt.Errorf("read newest completed backup from PostgreSQL: %w", err)
+	}
+	row.health.StartedAt = row.health.StartedAt.UTC()
+	row.finished = row.finished.UTC()
 	return row, nil
 }
 

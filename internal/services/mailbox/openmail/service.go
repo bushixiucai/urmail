@@ -1,0 +1,301 @@
+// Package openmail implements the OpenMail API service for folders, threads,
+// messages, attachments, flags, contacts, and calendar events with strict
+// per-mailbox token isolation and compliance read-grant enforcement.
+package openmail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
+)
+
+var (
+	ErrMissingStore            = errors.New("openmail: store must not be nil")
+	ErrUnauthorized            = errors.New("openmail: unauthorized principal")
+	ErrForbiddenMailboxAccess  = errors.New("openmail: token cannot access another mailbox")
+	ErrComplianceGrantRequired = errors.New("openmail: admin api key denied without active compliance read grant")
+	ErrWriteDeniedForAPIKey    = errors.New("openmail: admin api key cannot mutate mailbox state")
+	ErrInvalidInput            = errors.New("openmail: invalid input")
+	ErrNotFound                = errors.New("openmail: resource not found")
+)
+
+// Folder represents a mailbox folder.
+type Folder struct {
+	ID          int64
+	TenantID    int64
+	MailboxID   int64
+	Name        string
+	SpecialUse  string
+	UnreadCount int
+	TotalCount  int
+}
+
+// Thread represents a conversation thread in a mailbox.
+type Thread struct {
+	ID           int64
+	TenantID     int64
+	MailboxID    int64
+	Subject      string
+	MessageCount int
+	UnreadCount  int
+	LastActiveAt time.Time
+}
+
+// Message represents an email message in a mailbox.
+type Message struct {
+	ID          int64
+	TenantID    int64
+	MailboxID   int64
+	ThreadID    int64
+	FolderID    int64
+	From        string
+	To          []string
+	Subject     string
+	Snippet     string
+	TextBody    string
+	HTMLBody    string
+	Read        bool
+	Starred     bool
+	Archived    bool
+	Spam        bool
+	ReceivedAt  time.Time
+}
+
+// Attachment represents a message attachment.
+type Attachment struct {
+	ID          int64
+	TenantID    int64
+	MailboxID   int64
+	MessageID   int64
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	Content     []byte
+}
+
+// FlagsUpdate updates one or more supported message flags:
+// read, starred, archive, spam.
+type FlagsUpdate struct {
+	Read     *bool
+	Starred  *bool
+	Archive  *bool
+	Spam     *bool
+}
+
+// Contact represents a mailbox address-book contact.
+type Contact struct {
+	ID        int64
+	TenantID  int64
+	MailboxID int64
+	Name      string
+	Email     string
+	Phone     string
+	Notes     string
+}
+
+// CalendarEvent represents a mailbox calendar event.
+type CalendarEvent struct {
+	ID          int64
+	TenantID    int64
+	MailboxID   int64
+	Title       string
+	Description string
+	Location    string
+	StartAt     time.Time
+	EndAt       time.Time
+	AllDay      bool
+}
+
+// ListOptions holds pagination and filtering parameters.
+type ListOptions struct {
+	FolderID int64
+	Limit    int
+	Offset   int
+}
+
+// Store abstracts tenant- and mailbox-scoped persistence for OpenMail.
+type Store interface {
+	ListFolders(ctx context.Context, tenantID, mailboxID int64) ([]Folder, error)
+	ListThreads(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Thread, error)
+	GetThread(ctx context.Context, tenantID, mailboxID, threadID int64) (*Thread, error)
+	ListMessages(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Message, error)
+	GetMessage(ctx context.Context, tenantID, mailboxID, messageID int64) (*Message, error)
+	GetAttachment(ctx context.Context, tenantID, mailboxID, messageID, attachmentID int64) (*Attachment, error)
+	UpdateMessageFlags(ctx context.Context, tenantID, mailboxID, messageID int64, flags FlagsUpdate) (*Message, error)
+	ListContacts(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Contact, error)
+	CreateContact(ctx context.Context, tenantID, mailboxID int64, c Contact) (Contact, error)
+	ListCalendarEvents(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]CalendarEvent, error)
+	CreateCalendarEvent(ctx context.Context, tenantID, mailboxID int64, ev CalendarEvent) (CalendarEvent, error)
+}
+
+// Options configures an OpenMail Service.
+type Options struct {
+	Store      Store
+	Authorizer grants.Authorizer
+}
+
+// Service implements OpenMail API operations with strict access control.
+type Service struct {
+	store      Store
+	authorizer grants.Authorizer
+}
+
+// New constructs an OpenMail Service.
+func New(opts Options) (*Service, error) {
+	if opts.Store == nil {
+		return nil, ErrMissingStore
+	}
+	return &Service{
+		store:      opts.Store,
+		authorizer: opts.Authorizer,
+	}, nil
+}
+
+func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targetMailboxID int64, resource string) error {
+	if p.TenantID <= 0 || targetMailboxID <= 0 {
+		return ErrUnauthorized
+	}
+
+	switch p.AuthType {
+	case principal.AuthTypePAT, principal.AuthTypeOAuth, principal.AuthTypeSession:
+		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
+			return ErrForbiddenMailboxAccess
+		}
+		return nil
+	case principal.AuthTypeAPIKey:
+		if s.authorizer == nil || p.UserID <= 0 {
+			return ErrComplianceGrantRequired
+		}
+		if _, err := s.authorizer.AuthorizeRead(ctx, p.TenantID, targetMailboxID, p.UserID, resource); err != nil {
+			return fmt.Errorf("%w: %v", ErrComplianceGrantRequired, err)
+		}
+		return nil
+	default:
+		return ErrUnauthorized
+	}
+}
+
+func (s *Service) authorizeWrite(p principal.Principal, targetMailboxID int64) error {
+	if p.TenantID <= 0 || targetMailboxID <= 0 {
+		return ErrUnauthorized
+	}
+
+	switch p.AuthType {
+	case principal.AuthTypePAT, principal.AuthTypeOAuth, principal.AuthTypeSession:
+		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
+			return ErrForbiddenMailboxAccess
+		}
+		return nil
+	case principal.AuthTypeAPIKey:
+		return ErrWriteDeniedForAPIKey
+	default:
+		return ErrUnauthorized
+	}
+}
+
+func (s *Service) ListFolders(ctx context.Context, p principal.Principal, mailboxID int64) ([]Folder, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, "folders:list"); err != nil {
+		return nil, err
+	}
+	return s.store.ListFolders(ctx, p.TenantID, mailboxID)
+}
+
+func (s *Service) ListThreads(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Thread, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, "threads:list"); err != nil {
+		return nil, err
+	}
+	return s.store.ListThreads(ctx, p.TenantID, mailboxID, opts)
+}
+
+func (s *Service) GetThread(ctx context.Context, p principal.Principal, mailboxID, threadID int64) (*Thread, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("threads:get:%d", threadID)); err != nil {
+		return nil, err
+	}
+	if threadID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	return s.store.GetThread(ctx, p.TenantID, mailboxID, threadID)
+}
+
+func (s *Service) ListMessages(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Message, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, "messages:list"); err != nil {
+		return nil, err
+	}
+	return s.store.ListMessages(ctx, p.TenantID, mailboxID, opts)
+}
+
+func (s *Service) GetMessage(ctx context.Context, p principal.Principal, mailboxID, messageID int64) (*Message, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("messages:get:%d", messageID)); err != nil {
+		return nil, err
+	}
+	if messageID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	return s.store.GetMessage(ctx, p.TenantID, mailboxID, messageID)
+}
+
+func (s *Service) GetAttachment(ctx context.Context, p principal.Principal, mailboxID, messageID, attachmentID int64) (*Attachment, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("attachments:get:%d:%d", messageID, attachmentID)); err != nil {
+		return nil, err
+	}
+	if messageID <= 0 || attachmentID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	return s.store.GetAttachment(ctx, p.TenantID, mailboxID, messageID, attachmentID)
+}
+
+func (s *Service) UpdateFlags(ctx context.Context, p principal.Principal, mailboxID, messageID int64, flags FlagsUpdate) (*Message, error) {
+	if err := s.authorizeWrite(p, mailboxID); err != nil {
+		return nil, err
+	}
+	if messageID <= 0 || (flags.Read == nil && flags.Starred == nil && flags.Archive == nil && flags.Spam == nil) {
+		return nil, ErrInvalidInput
+	}
+	return s.store.UpdateMessageFlags(ctx, p.TenantID, mailboxID, messageID, flags)
+}
+
+func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Contact, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, "contacts:list"); err != nil {
+		return nil, err
+	}
+	return s.store.ListContacts(ctx, p.TenantID, mailboxID, opts)
+}
+
+func (s *Service) CreateContact(ctx context.Context, p principal.Principal, mailboxID int64, c Contact) (Contact, error) {
+	if err := s.authorizeWrite(p, mailboxID); err != nil {
+		return Contact{}, err
+	}
+	c.Email = strings.TrimSpace(strings.ToLower(c.Email))
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Email == "" && c.Name == "" {
+		return Contact{}, ErrInvalidInput
+	}
+	c.TenantID = p.TenantID
+	c.MailboxID = mailboxID
+	return s.store.CreateContact(ctx, p.TenantID, mailboxID, c)
+}
+
+func (s *Service) ListCalendarEvents(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]CalendarEvent, error) {
+	if err := s.authorizeRead(ctx, p, mailboxID, "calendar:list"); err != nil {
+		return nil, err
+	}
+	return s.store.ListCalendarEvents(ctx, p.TenantID, mailboxID, opts)
+}
+
+func (s *Service) CreateCalendarEvent(ctx context.Context, p principal.Principal, mailboxID int64, ev CalendarEvent) (CalendarEvent, error) {
+	if err := s.authorizeWrite(p, mailboxID); err != nil {
+		return CalendarEvent{}, err
+	}
+	ev.Title = strings.TrimSpace(ev.Title)
+	if ev.Title == "" || ev.StartAt.IsZero() || ev.EndAt.Before(ev.StartAt) {
+		return CalendarEvent{}, ErrInvalidInput
+	}
+	ev.TenantID = p.TenantID
+	ev.MailboxID = mailboxID
+	return s.store.CreateCalendarEvent(ctx, p.TenantID, mailboxID, ev)
+}

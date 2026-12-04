@@ -156,6 +156,8 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 	registry.Register(OpCertificateIssue, manager.IssueCertificate)
 	registry.Register(OpCertificateRenew, manager.RenewCertificates)
 	registry.Register(OpBackupLocalCreate, BackupLocalCreate)
+	registry.Register(OpPluginInstall, PluginInstall)
+	registry.Register(OpPluginRemove, PluginRemove)
 	return registry
 }
 

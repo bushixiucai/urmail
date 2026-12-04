@@ -1,0 +1,1531 @@
+openapi: 3.1.0
+info:
+  title: urMail.cn Open API
+  version: 1.0.0
+  description: Public Open API v1 for urMail.cn multi-tenant mail platform.
+servers:
+  - url: /api/open/v1
+    description: Open API v1 base path
+security:
+  - ApiKeyAuth: []
+  - PatAuth: []
+  - OAuth2: []
+paths:
+  /meta:
+    get:
+      operationId: getOpenApiMeta
+      summary: Open API metadata
+      tags: [Meta]
+      responses:
+        "200":
+          description: Open API metadata response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, version]
+                properties:
+                  service:
+                    type: string
+                    example: urmail-open-api
+                  version:
+                    type: string
+                    example: v1
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /oauth/register:
+    post:
+      operationId: registerOAuthClient
+      summary: Dynamic OAuth 2.1 client registration
+      tags: [OAuth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthClientRegistrationRequest"
+      responses:
+        "201":
+          description: Registered OAuth client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthClientRegistrationResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /oauth/token:
+    post:
+      operationId: issueOAuthToken
+      summary: Exchange authorization code, client credentials, or refresh token
+      tags: [OAuth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthTokenRequest"
+      responses:
+        "200":
+          description: Issued OAuth token pair
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthTokenPair"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /oauth/revoke:
+    post:
+      operationId: revokeOAuthToken
+      summary: Revoke an OAuth access or refresh token
+      tags: [OAuth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        "204":
+          description: Token revoked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /tenants:
+    get:
+      operationId: listTenants
+      summary: List tenants with cursor pagination
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated tenant list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createTenant
+      summary: Create a tenant
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantRequest"
+      responses:
+        "201":
+          description: Tenant created
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /tenants/{id}:
+    get:
+      operationId: getTenant
+      summary: Get tenant by ID
+      tags: [Provisioning]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Tenant details
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /tenants/{id}/quota:
+    patch:
+      operationId: updateTenantQuota
+      summary: Update tenant storage quota
+      tags: [Provisioning]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - $ref: "#/components/parameters/IfMatchHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quota_bytes]
+              properties:
+                quota_bytes:
+                  type: integer
+                  format: int64
+                etag:
+                  type: string
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /domains:
+    get:
+      operationId: listDomains
+      summary: List tenant domains
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated domain list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainPage"
+    post:
+      operationId: createDomain
+      summary: Onboard a domain for a tenant
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDomainRequest"
+      responses:
+        "201":
+          description: Domain created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Domain"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /mailboxes:
+    get:
+      operationId: listMailboxes
+      summary: List tenant mailboxes
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated mailbox list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailboxPage"
+    post:
+      operationId: createMailbox
+      summary: Provision a mailbox
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMailboxRequest"
+      responses:
+        "201":
+          description: Mailbox created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mailbox"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /aliases:
+    get:
+      operationId: listAliases
+      summary: List tenant aliases
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated alias list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AliasPage"
+    post:
+      operationId: createAlias
+      summary: Create an alias, catch-all, or forwarder
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAliasRequest"
+      responses:
+        "201":
+          description: Alias created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alias"
+
+  /directory/sync:
+    post:
+      operationId: syncDirectory
+      summary: Bulk synchronize HR/IdP directory entries
+      tags: [Provisioning]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncDirectoryRequest"
+      responses:
+        "200":
+          description: Directory sync summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncDirectoryResult"
+
+  /sso/saml/metadata:
+    get:
+      operationId: getSamlSpMetadata
+      summary: Retrieve SAML Service Provider metadata XML
+      tags: [Identity]
+      parameters:
+        - name: provider_id
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: SAML SP metadata XML
+          content:
+            application/samlmetadata+xml:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /messages/send:
+    post:
+      operationId: sendMessage
+      summary: Submit an outbound email message
+      tags: [Messaging]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "202":
+          description: Message accepted for delivery
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendMessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /mailboxes/{mailbox_id}/folders:
+    get:
+      operationId: listMailboxFolders
+      summary: List folders in a mailbox
+      tags: [OpenMail]
+      parameters:
+        - name: mailbox_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Mailbox folders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folders]
+                properties:
+                  folders:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Folder"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /mailboxes/{mailbox_id}/messages/{message_id}:
+    get:
+      operationId: getMailboxMessage
+      summary: Retrieve a message from a mailbox
+      tags: [OpenMail]
+      parameters:
+        - name: mailbox_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Message details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /compliance/grants:
+    post:
+      operationId: createComplianceGrant
+      summary: Request and approve an explicit compliance mailbox read grant
+      tags: [Compliance]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateComplianceGrantRequest"
+      responses:
+        "201":
+          description: Compliance grant approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceGrant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /webhooks/deliveries/{delivery_id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      summary: Replay a failed or completed webhook delivery
+      tags: [Integration]
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "202":
+          description: Webhook replay queued
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /plugins:
+    get:
+      operationId: listInstalledPlugins
+      summary: List installed platform or tenant plugins
+      tags: [Plugins]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated installed plugins
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PluginPage"
+    post:
+      operationId: installPlugin
+      summary: Install a signed plugin container via agent allowlist
+      tags: [Plugins]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallPluginRequest"
+      responses:
+        "202":
+          description: Plugin installation queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PluginInstall"
+
+  /marketplace/catalog:
+    get:
+      operationId: listMarketplaceCatalog
+      summary: Browse verified plugins in the marketplace catalog
+      tags: [Plugins]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated marketplace catalog entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketplaceCatalogPage"
+
+  /ops/health:
+    get:
+      operationId: getOpsHealthAndQueues
+      summary: Get platform subsystem health and queue metrics (platform admin only)
+      tags: [Ops]
+      responses:
+        "200":
+          description: Platform health and queue metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthAndQueues"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /ops/backups:
+    post:
+      operationId: triggerOpsBackup
+      summary: Trigger a platform backup job (platform admin only)
+      tags: [Ops]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TriggerBackupRequest"
+      responses:
+        "202":
+          description: Backup job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupJob"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /ops/backups/{backup_id}:
+    get:
+      operationId: getOpsBackupStatus
+      summary: Get platform backup job status (platform admin only)
+      tags: [Ops]
+      parameters:
+        - name: backup_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Backup job status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupJob"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /ops/alerts:
+    get:
+      operationId: listOpsAlerts
+      summary: List platform or tenant-scoped operational alerts
+      tags: [Ops]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - name: severity
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [info, warning, critical]
+      responses:
+        "200":
+          description: Paginated operational alerts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertPage"
+
+  /migrations:
+    post:
+      operationId: createMigrationJob
+      summary: Create a tenant-scoped bulk migration import/export job
+      tags: [Migrations]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMigrationJobRequest"
+      responses:
+        "202":
+          description: Migration job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationJob"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /migrations/{job_id}:
+    get:
+      operationId: getMigrationJob
+      summary: Get a tenant-scoped migration job
+      tags: [Migrations]
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Migration job details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationJob"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /migrations/{job_id}/cancel:
+    post:
+      operationId: cancelMigrationJob
+      summary: Cancel a queued or running migration job
+      tags: [Migrations]
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "200":
+          description: Migration job cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationJob"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+components:
+  responses:
+    BadRequest:
+      description: Bad Request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: Forbidden
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Not Found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: Conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details with urMail i18n and tracing extensions.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://urmail.cn/errors/validation-failed
+        title:
+          type: string
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        i18n_key:
+          type: string
+        i18n_params:
+          type: object
+          additionalProperties:
+            type: string
+        request_id:
+          type: string
+
+    PageInfo:
+      type: object
+      description: Cursor-based pagination metadata.
+      required: [has_more]
+      properties:
+        next_cursor:
+          type: string
+        has_more:
+          type: boolean
+
+    OAuthClientRegistrationRequest:
+      type: object
+      required: [client_name, redirect_uris]
+      properties:
+        client_name:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        scopes:
+          type: array
+          items:
+            type: string
+
+    OAuthClientRegistrationResponse:
+      type: object
+      required: [client_id, client_name, redirect_uris]
+      properties:
+        client_id:
+          type: string
+        client_secret:
+          type: string
+        client_name:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+
+    OAuthTokenRequest:
+      type: object
+      required: [grant_type, client_id]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code, client_credentials, refresh_token]
+        client_id:
+          type: string
+        client_secret:
+          type: string
+        code:
+          type: string
+        redirect_uri:
+          type: string
+        code_verifier:
+          type: string
+        refresh_token:
+          type: string
+        tenant_id:
+          type: integer
+          format: int64
+        scopes:
+          type: array
+          items:
+            type: string
+
+    OAuthTokenPair:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+        scope:
+          type: string
+
+    Tenant:
+      type: object
+      required: [id, name, slug, status, quota_bytes]
+      properties:
+        id:
+          type: integer
+          format: int64
+        brand_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        slug:
+          type: string
+        status:
+          type: string
+          enum: [pending, active, suspended, closed]
+        quota_bytes:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          format: int64
+        etag:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateTenantRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        brand_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        slug:
+          type: string
+        quota_bytes:
+          type: integer
+          format: int64
+
+    TenantPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    Domain:
+      type: object
+      required: [id, tenant_id, fqdn, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        fqdn:
+          type: string
+        mode:
+          type: string
+        status:
+          type: string
+          enum: [pending_dns, active, failed, disabled]
+        dns_provider:
+          type: string
+        verification_token:
+          type: string
+        etag:
+          type: string
+
+    CreateDomainRequest:
+      type: object
+      required: [fqdn]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        fqdn:
+          type: string
+        mode:
+          type: string
+        dns_provider:
+          type: string
+
+    DomainPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Domain"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    Mailbox:
+      type: object
+      required: [id, tenant_id, domain_id, address, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        domain_id:
+          type: integer
+          format: int64
+        local_part:
+          type: string
+        address:
+          type: string
+        display_name:
+          type: string
+        quota_bytes:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [active, disabled, locked, deleted]
+        send_enabled:
+          type: boolean
+
+    CreateMailboxRequest:
+      type: object
+      required: [domain_id, local_part, password]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        domain_id:
+          type: integer
+          format: int64
+        local_part:
+          type: string
+        display_name:
+          type: string
+        password:
+          type: string
+        quota_bytes:
+          type: integer
+          format: int64
+
+    MailboxPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mailbox"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    Alias:
+      type: object
+      required: [id, tenant_id, domain_id, local_part, target, kind, active]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        domain_id:
+          type: integer
+          format: int64
+        local_part:
+          type: string
+        target:
+          type: string
+        kind:
+          type: string
+          enum: [alias, catchall, forward]
+        active:
+          type: boolean
+
+    CreateAliasRequest:
+      type: object
+      required: [domain_id, local_part, target, kind]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        domain_id:
+          type: integer
+          format: int64
+        local_part:
+          type: string
+        target:
+          type: string
+        kind:
+          type: string
+          enum: [alias, catchall, forward]
+
+    AliasPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alias"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    SyncDirectoryRequest:
+      type: object
+      required: [source, entries]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        source:
+          type: string
+        dry_run:
+          type: boolean
+        entries:
+          type: array
+          items:
+            type: object
+            required: [email]
+            properties:
+              email:
+                type: string
+              display_name:
+                type: string
+              active:
+                type: boolean
+
+    SyncDirectoryResult:
+      type: object
+      required: [created, updated, disabled]
+      properties:
+        created:
+          type: integer
+        updated:
+          type: integer
+        disabled:
+          type: integer
+
+    SendMessageRequest:
+      type: object
+      required: [from, to, subject]
+      properties:
+        from:
+          type: string
+        to:
+          type: array
+          items:
+            type: string
+        cc:
+          type: array
+          items:
+            type: string
+        subject:
+          type: string
+        text_body:
+          type: string
+        html_body:
+          type: string
+
+    SendMessageResponse:
+      type: object
+      required: [message_id, status]
+      properties:
+        message_id:
+          type: string
+        status:
+          type: string
+
+    Folder:
+      type: object
+      required: [id, name, unread_count, total_count]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        special_use:
+          type: string
+        unread_count:
+          type: integer
+        total_count:
+          type: integer
+
+    Message:
+      type: object
+      required: [id, mailbox_id, folder_id, from, to, subject]
+      properties:
+        id:
+          type: integer
+          format: int64
+        mailbox_id:
+          type: integer
+          format: int64
+        folder_id:
+          type: integer
+          format: int64
+        from:
+          type: string
+        to:
+          type: array
+          items:
+            type: string
+        subject:
+          type: string
+        text_body:
+          type: string
+        html_body:
+          type: string
+        read:
+          type: boolean
+        starred:
+          type: boolean
+
+    CreateComplianceGrantRequest:
+      type: object
+      required: [target_mailbox_id, granted_to_user_id, approved_by_user_id, reason, expires_at]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        target_mailbox_id:
+          type: integer
+          format: int64
+        granted_to_user_id:
+          type: integer
+          format: int64
+        approved_by_user_id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    ComplianceGrant:
+      type: object
+      required: [id, tenant_id, target_mailbox_id, granted_to_user_id, reason, expires_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        target_mailbox_id:
+          type: integer
+          format: int64
+        granted_to_user_id:
+          type: integer
+          format: int64
+        approved_by_user_id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    PluginInstall:
+      type: object
+      required: [plugin_id, version, digest, status]
+      properties:
+        plugin_id:
+          type: string
+        version:
+          type: string
+        digest:
+          type: string
+        status:
+          type: string
+          enum: [installing, active, disabled, failed]
+
+    InstallPluginRequest:
+      type: object
+      required: [plugin_id, digest]
+      properties:
+        plugin_id:
+          type: string
+        digest:
+          type: string
+
+    PluginPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PluginInstall"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    MarketplaceCatalogEntry:
+      type: object
+      required: [plugin_id, name, version, digest, category]
+      properties:
+        plugin_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        digest:
+          type: string
+        category:
+          type: string
+
+    MarketplaceCatalogPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceCatalogEntry"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    HealthAndQueues:
+      type: object
+      required: [status, checked_at, components, queues]
+      properties:
+        status:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        components:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name:
+                type: string
+              status:
+                type: string
+              latency_ms:
+                type: integer
+                format: int64
+              message:
+                type: string
+        queues:
+          type: array
+          items:
+            type: object
+            required: [name, depth, in_flight, failed]
+            properties:
+              name:
+                type: string
+              depth:
+                type: integer
+                format: int64
+              in_flight:
+                type: integer
+                format: int64
+              failed:
+                type: integer
+                format: int64
+              oldest_age_seconds:
+                type: integer
+                format: int64
+
+    TriggerBackupRequest:
+      type: object
+      properties:
+        target:
+          type: string
+          enum: [full, db, maildir]
+          default: full
+        notes:
+          type: string
+
+    BackupJob:
+      type: object
+      required: [id, target, status, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        target:
+          type: string
+        status:
+          type: string
+          enum: [pending, running, completed, failed]
+        notes:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        location:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+
+    Alert:
+      type: object
+      required: [id, severity, code, message, acknowledged, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        code:
+          type: string
+        message:
+          type: string
+        acknowledged:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    AlertPage:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    CreateMigrationJobRequest:
+      type: object
+      required: [kind, direction]
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        mailbox_id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [mail, contacts, calendar]
+        direction:
+          type: string
+          enum: [import, export]
+        source_uri:
+          type: string
+        target_uri:
+          type: string
+
+    MigrationJob:
+      type: object
+      required: [id, tenant_id, kind, direction, status, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tenant_id:
+          type: integer
+          format: int64
+        mailbox_id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [mail, contacts, calendar]
+        direction:
+          type: string
+          enum: [import, export]
+        source_uri:
+          type: string
+        target_uri:
+          type: string
+        status:
+          type: string
+          enum: [queued, running, completed, failed, cancelled]
+        total_items:
+          type: integer
+          format: int64
+        processed_items:
+          type: integer
+          format: int64
+        failed_items:
+          type: integer
+          format: int64
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+
+  parameters:
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque pagination cursor from a previous PageInfo.next_cursor.
+      schema:
+        type: string
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-generated idempotency key for mutating requests.
+      schema:
+        type: string
+        maxLength: 128
+    IfMatchHeader:
+      name: If-Match
+      in: header
+      required: false
+      description: Optimistic concurrency ETag precondition.
+      schema:
+        type: string
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: urk_
+      description: Tenant or service API key prefixed with `urk_`.
+    PatAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: urp_
+      description: Personal access token prefixed with `urp_`.
+    OAuth2:
+      type: oauth2
+      description: OAuth 2.1 Authorization Code flow with mandatory PKCE (S256).
+      flows:
+        authorizationCode:
+          authorizationUrl: /oauth/authorize
+          tokenUrl: /oauth/token
+          scopes:
+            mail:read: Read mailboxes, folders, and messages
+            mail:write: Send and modify messages
+            domain:read: Read domain configuration
+            domain:write: Manage domains and DNS records
+            admin:read: Read tenant administration resources
+            admin:write: Manage tenant administration resources
+            ops:read: Read platform ops health, backups, and alerts
+            ops:write: Trigger platform operational actions
+            migrations:read: Read bulk migration jobs
+            migrations:write: Create and cancel bulk migration jobs

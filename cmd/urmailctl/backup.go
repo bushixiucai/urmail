@@ -89,7 +89,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if onlineCompose && (!composeBackupRuntime(cfg) || cfg.IsSQLite()) {
+	if onlineCompose && !composeBackupRuntime(cfg) {
 		return errors.New("--online-compose requires a Compose PostgreSQL runtime")
 	}
 	queueRoot, queueArchivePath := "", ""

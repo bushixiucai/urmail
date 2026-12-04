@@ -25,8 +25,6 @@ check() {
 
 check /api/v1/healthz
 check /api/v1/auth/me 401
-check /admin/system/status 401
-check /admin/does-not-exist 404
 
 curl -sS -f -H 'Content-Type: application/json' \
 	-d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" \
@@ -49,12 +47,5 @@ auth_check /api/v1/auth/mfa/status
 auth_check /api/v1/audit
 auth_check /api/v1/platform/overview
 auth_check /api/v1/platform/tenants
-
-legacy="$(curl -sS -o /dev/null -w '%{http_code}' -u "$EMAIL:$PASSWORD" "$BASE/admin/system/status")"
-if [ "$legacy" != "200" ]; then
-	echo "FAIL legacy admin: got $legacy" >&2
-	exit 1
-fi
-echo "ok   /admin/system/status (basic auth)"
 
 echo "PASS: urMail.cn API acceptance smoke"

@@ -405,6 +405,15 @@ func (q *Queries) ListSessionsForUser(ctx context.Context, userID int64) ([]List
 	return items, nil
 }
 
+const markSessionMFAVerified = `-- name: MarkSessionMFAVerified :exec
+UPDATE sessions SET mfa_verified_at = now() WHERE id = $1
+`
+
+func (q *Queries) MarkSessionMFAVerified(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, markSessionMFAVerified, id)
+	return err
+}
+
 const setMFASecret = `-- name: SetMFASecret :exec
 UPDATE users
 SET mfa_secret = $2

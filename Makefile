@@ -81,8 +81,9 @@ test-integration: ## 跑需要 PostgreSQL 的集成测试（需 URMAIL_TEST_DATA
 lint: lint-go lint-web ## 跑全部静态检查
 
 .PHONY: lint-go
-lint-go: ## golangci-lint
+lint-go: ## golangci-lint + sqllint
 	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; else "$$(go env GOPATH)/bin/golangci-lint" run; fi
+	$(GO) run ./cmd/sqllint internal/store/queries_postgres
 
 .PHONY: lint-web
 lint-web: ## eslint + prettier
@@ -113,30 +114,12 @@ migrate-version: ## 打印当前 schema 版本
 	$(GO) run ./cmd/urmailctl migrate version
 
 .PHONY: sqlc
-sqlc: ## B1：独立生成 PostgreSQL 与 SQLite 查询表面（不切换运行时装配）
-	$(SQLC) generate -f sqlc.postgres.yaml
-	python3 scripts/sqlite/gen_pg_query_manifest.py
-	python3 scripts/sqlite/b5_query_set.py --check
-	python3 scripts/sqlite/gen_sqlc_overrides.py
-	python3 scripts/sqlite/wrap_nullable_ts_projections.py
+sqlc: ## 生成 PostgreSQL 查询代码（单一 PG 引擎）
 	$(SQLC) generate -f sqlc.yaml
-	python3 scripts/sqlite/gen_sqlc.py
-	python3 scripts/sqlite/gen_querier.py
-	python3 scripts/sqlite/check_store_boundary.py
-	python3 scripts/sqlite/gen_isolation_decorator.py
-	python3 scripts/sqlite/nullable_timestamp_scan.py --check
 
 .PHONY: sqlc-check
-sqlc-check: ## 校验旧运行时门与隔离 PG/SQLite 生成物
-	python3 scripts/sqlite/b5_query_set.py --check
-	python3 scripts/sqlite/gen_pg_query_manifest.py --check
-	python3 scripts/sqlite/gen_sqlc_overrides.py --check
-	python3 scripts/sqlite/gen_sqlc.py --check
-	python3 scripts/sqlite/gen_querier.py --check
-	python3 scripts/sqlite/check_store_boundary.py --check
-	python3 scripts/sqlite/gen_isolation_decorator.py --check
-	python3 scripts/sqlite/nullable_timestamp_scan.py --check
-	python3 scripts/sqlite/check_dual_sqlc.py
+sqlc-check: ## 校验 PostgreSQL sqlc 生成物无漂移
+	$(SQLC) diff -f sqlc.yaml
 
 .PHONY: i18n-check
 i18n-check: ## 校验所有 locale 的 key 集合一致

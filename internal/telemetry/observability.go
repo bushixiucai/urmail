@@ -21,7 +21,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
-	"github.com/bushixiucai/urmail/internal/dovecotauth"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -385,13 +384,6 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 			observation.CertificateProbedDays = &days
 		}
 		probeCancel()
-	}
-	if mgr := dovecotauth.MetricsManager(); mgr != nil {
-		observation.AuthSnapshot = &AuthSnapshotObservation{
-			Dirty:            mgr.Dirty(),
-			Built:            mgr.Built(),
-			StalenessSeconds: mgr.Staleness().Seconds(),
-		}
 	}
 	if e.SMTPProbeAddr != "" {
 		smtpOK, smtpDur := ProbeSMTP(ctx, e.SMTPProbeAddr)

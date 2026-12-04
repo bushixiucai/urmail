@@ -16,8 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/bushixiucai/urmail/internal/dovecotauth"
 )
 
 // EnvFile is the default location of the on-disk configuration.
@@ -84,17 +82,8 @@ type Config struct {
 	// (urmail_dovecot). Dovecot uses it for passdb/userdb queries across
 	// tenants; it has BYPASSRLS but only SELECT on mailboxes/domains.
 	DatabaseURLDovecot string
-	DovecotAuthDB      string // read-only SQLite auth snapshot dovecot authenticates against
 	RenderedConfigDir  string // injected render root (compose data volume); empty keeps /etc
 	AgentStateRoot     string // private agent state root (URMAIL_AGENT_STATE_ROOT); empty keeps /var/lib/urmail-agent
-
-	// DBEngine selects the single database engine ("postgres" or "sqlite").
-	// Empty defaults to postgres unless SQLitePath is set.
-	DBEngine string
-
-	// SQLitePath is the authoritative SQLite database file path in single-engine
-	// SQLite mode (e.g. /srv/urmail/data/db/urmail.sqlite).
-	SQLitePath string
 
 	// MyHostname is the FQDN Postfix announces itself as (myhostname).
 	MyHostname string
@@ -227,16 +216,15 @@ var ErrMissing = errors.New("required configuration is missing")
 
 // Load resolves configuration from the environment file and the environment.
 func Load() (*Config, error) {
-	return load("")
+	return load()
 }
 
-// LoadForComposeStartup also recognizes the original container's mounted SQLite
-// file when the deployment predates explicit engine and path settings.
-func LoadForComposeStartup(legacyPath string) (*Config, error) {
-	return load(legacyPath)
+// LoadForComposeStartup loads configuration for compose startup.
+func LoadForComposeStartup(_ string) (*Config, error) {
+	return load()
 }
 
-func load(legacyPath string) (*Config, error) {
+func load() (*Config, error) {
 	values, err := loadEnvFile(os.Getenv("URMAIL_ENV_FILE"))
 	if err != nil {
 		return nil, err
@@ -245,29 +233,6 @@ func load(legacyPath string) (*Config, error) {
 		name, value, found := strings.Cut(key, "=")
 		if found {
 			values[name] = value
-		}
-	}
-
-	engine := strings.ToLower(strings.TrimSpace(values["URMAIL_DB_ENGINE"]))
-	if legacy := strings.ToLower(strings.TrimSpace(values["DB_ENGINE"])); legacy != "" {
-		if engine != "" && engine != legacy {
-			return nil, errors.New("conflicting URMAIL_DB_ENGINE and DB_ENGINE settings")
-		}
-		engine = legacy
-	}
-	values["URMAIL_DB_ENGINE"] = engine
-	if legacyPath != "" && values["URMAIL_SQLITE_PATH"] == "" {
-		if _, err := os.Lstat(legacyPath); err == nil {
-			// The legacy mount is ambiguous unless the operator explicitly
-			// selects SQLite. This prevents a fresh PostgreSQL Compose config
-			// from silently taking over an old SQLite data root.
-			if engine != "sqlite" || values["URMAIL_DATABASE_URL"] != "" || values["URMAIL_DATABASE_URL_PLATFORM"] != "" ||
-				values["URMAIL_DATABASE_URL_MIGRATE"] != "" || values["URMAIL_DATABASE_URL_DOVECOT"] != "" {
-				return nil, errors.New("mounted SQLite database requires explicit SQLite configuration and no PostgreSQL URLs")
-			}
-			values["URMAIL_SQLITE_PATH"] = legacyPath
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
 		}
 	}
 
@@ -362,11 +327,8 @@ func load(legacyPath string) (*Config, error) {
 		DatabaseURLPlatform:         values["URMAIL_DATABASE_URL_PLATFORM"],
 		DatabaseURLMigrate:          values["URMAIL_DATABASE_URL_MIGRATE"],
 		DatabaseURLDovecot:          values["URMAIL_DATABASE_URL_DOVECOT"],
-		DovecotAuthDB:               dovecotAuthDB(values["URMAIL_DOVECOT_AUTH_DB"]),
 		RenderedConfigDir:           strings.TrimSpace(values["URMAIL_RENDERED_CONFIG_DIR"]),
 		AgentStateRoot:              strings.TrimSpace(values["URMAIL_AGENT_STATE_ROOT"]),
-		DBEngine:                    strings.ToLower(strings.TrimSpace(values["URMAIL_DB_ENGINE"])),
-		SQLitePath:                  strings.TrimSpace(values["URMAIL_SQLITE_PATH"]),
 		MyHostname:                  values["URMAIL_MYHOSTNAME"],
 		PrimaryDomain:               values["URMAIL_PRIMARY_DOMAIN"],
 		PolicyEnabled:               parseBool(values["URMAIL_POLICY_ENABLED"]),
@@ -540,35 +502,15 @@ func (c *Config) validate() error {
 	} else if !isAllowedListenHost(net.ParseIP(host)) {
 		return errors.New("HTTP requires an explicit loopback, private-network or wildcard IP (public addresses must terminate behind nginx/Caddy)")
 	}
-	switch strings.ToLower(strings.TrimSpace(c.DBEngine)) {
-	case "", "postgres", "sqlite":
-	default:
-		return fmt.Errorf("unsupported URMAIL_DB_ENGINE %q (want postgres or sqlite)", c.DBEngine)
+	var missing []string
+	if c.DatabaseURL == "" {
+		missing = append(missing, "URMAIL_DATABASE_URL")
 	}
-	if strings.EqualFold(strings.TrimSpace(c.DBEngine), "postgres") && strings.TrimSpace(c.SQLitePath) != "" {
-		return errors.New("single-engine configuration rejects URMAIL_SQLITE_PATH when URMAIL_DB_ENGINE=postgres")
+	if c.DatabaseURLPlatform == "" {
+		missing = append(missing, "URMAIL_DATABASE_URL_PLATFORM")
 	}
-	if c.IsSQLite() {
-		if strings.TrimSpace(c.SQLitePath) == "" {
-			return fmt.Errorf("%w: URMAIL_SQLITE_PATH", ErrMissing)
-		}
-		if strings.TrimSpace(c.DatabaseURL) != "" ||
-			strings.TrimSpace(c.DatabaseURLPlatform) != "" ||
-			strings.TrimSpace(c.DatabaseURLMigrate) != "" ||
-			strings.TrimSpace(c.DatabaseURLDovecot) != "" {
-			return errors.New("single-engine configuration rejects PostgreSQL database URLs in SQLite mode")
-		}
-	} else {
-		var missing []string
-		if c.DatabaseURL == "" {
-			missing = append(missing, "URMAIL_DATABASE_URL")
-		}
-		if c.DatabaseURLPlatform == "" {
-			missing = append(missing, "URMAIL_DATABASE_URL_PLATFORM")
-		}
-		if len(missing) > 0 {
-			return fmt.Errorf("%w: %s", ErrMissing, strings.Join(missing, ", "))
-		}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %s", ErrMissing, strings.Join(missing, ", "))
 	}
 	if c.GrafanaHostname != "" {
 		host := strings.TrimSpace(c.GrafanaHostname)
@@ -593,7 +535,7 @@ func (c *Config) validate() error {
 	// (a check against a policy service that will never listen would 451
 	// every submission), and the enforced-eligibility surface answers the
 	// explicit slice gates instead (cutover-blockers Blocker B, option b).
-	if !c.DevMode && !c.PolicyEnabled && !c.IsSQLite() {
+	if !c.DevMode && !c.PolicyEnabled {
 		return errors.New("production requires URMAIL_POLICY_ENABLED=true: without the policy service, send eligibility and daily accounting are not enforced")
 	}
 	return nil
@@ -729,28 +671,9 @@ func (c *Config) BackgroundWorkersAllowed() bool {
 	return c != nil && !c.DevMode && !c.Quarantined && !c.WorkersHeld
 }
 
-// AuthEngineName names the dovecot auth source: the single-engine snapshot or
-// the PostgreSQL DSN contract. It keeps the renderer and validator agreeing.
+// AuthEngineName names the dovecot auth source (empty for PostgreSQL).
 func (c *Config) AuthEngineName() string {
-	if c != nil && c.IsSQLite() {
-		return "sqlite"
-	}
 	return ""
-}
-
-// IsSQLite reports whether the daemon is configured for single-engine SQLite mode.
-func (c *Config) IsSQLite() bool {
-	if c == nil {
-		return false
-	}
-	engine := strings.ToLower(strings.TrimSpace(c.DBEngine))
-	if engine == "sqlite" {
-		return true
-	}
-	if engine == "" && strings.TrimSpace(c.SQLitePath) != "" {
-		return true
-	}
-	return false
 }
 
 // mailIdentity returns a non-empty mail storage identity name.
@@ -759,16 +682,4 @@ func mailIdentity(raw string) string {
 		return name
 	}
 	return "mail"
-}
-
-// dovecotAuthDB returns the read-only auth snapshot path (design §5).
-func dovecotAuthDB(raw string) string {
-	if path := strings.TrimSpace(raw); path != "" {
-		return path
-	}
-	// Follow the dovecotauth package default: the snapshot lives in its own
-	// standalone parent directory since cutover-blockers Blocker 2, and a
-	// second hardcoded copy of that path here is exactly the drift that
-	// QA blockers2 CB-1 flags.
-	return dovecotauth.DefaultPath
 }

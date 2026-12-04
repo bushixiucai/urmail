@@ -193,13 +193,7 @@ func QueriesFromCtx(c *gin.Context) (any, bool) {
 	return v, ok
 }
 
-func isSQLiteHandle(pool *db.Pool, tx any) bool {
-	if pool != nil && pool.IsSQLite() {
-		return true
-	}
-	if marker, ok := tx.(interface{ IsSQLite() bool }); ok && marker.IsSQLite() {
-		return true
-	}
+func isSQLiteHandle(_ *db.Pool, _ any) bool {
 	return false
 }
 

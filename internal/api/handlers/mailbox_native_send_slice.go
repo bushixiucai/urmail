@@ -31,6 +31,19 @@ import (
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
+const (
+	ledgerCreated    = "created"
+	ledgerSubmitting = "submitting"
+	ledgerAccepted   = "accepted"
+	ledgerUncertain  = "uncertain"
+	ledgerRejected   = "rejected"
+)
+
+var (
+	ErrLedgerConflict    = errors.New("send request identity conflict")
+	ErrLedgerDraftLocked = errors.New("draft already submitted")
+)
+
 // SendLedger is the slice-runtime persistence boundary for the webmail send
 // pipeline, server-side drafts and send receipts.
 type SendLedger interface {

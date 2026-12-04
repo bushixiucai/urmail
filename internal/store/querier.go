@@ -74,8 +74,6 @@ type Querier interface {
 	// confirmation evidence and the preview describe the same rows. The previous
 	// port hashed every tenant's ids and ignored the cutoff.
 	ArchiveRetentionCandidateDigest(ctx context.Context, arg ArchiveRetentionCandidateDigestParams) (ArchiveRetentionCandidateDigestRow, error)
-	AuditLegacyCredentialUse(ctx context.Context, arg AuditLegacyCredentialUseParams) error
-	AuthenticateApplicationCredential(ctx context.Context, arg AuthenticateApplicationCredentialParams) (AuthenticateApplicationCredentialRow, error)
 	// CancelDNSPlan cancels a draft or confirmed plan. Mirrors
 	// urmail_cancel_dns_plan.
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
@@ -108,7 +106,6 @@ type Querier interface {
 	CountMarketingFlowDefinitions(ctx context.Context, tenantID int64) (int64, error)
 	CountMarketingFlowLiveInstances(ctx context.Context, tenantID int64) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) (MailboxAliases, error)
-	CreateApplicationCredential(ctx context.Context, arg CreateApplicationCredentialParams) (CreateApplicationCredentialRow, error)
 	// Append-only audit trail for tenant-visible history.
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLogs, error)
 	CreateChannelAttribution(ctx context.Context, arg CreateChannelAttributionParams) (ChannelAttribution, error)
@@ -181,7 +178,6 @@ type Querier interface {
 	GetDomainProvisioning(ctx context.Context, arg GetDomainProvisioningParams) (GetDomainProvisioningRow, error)
 	GetDomainTransportSecurity(ctx context.Context, arg GetDomainTransportSecurityParams) (DomainTransportSecurity, error)
 	GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error)
-	GetLegacySession(ctx context.Context, id string) (GetLegacySessionRow, error)
 	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
 	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (Mailboxes, error)
 	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (Mailboxes, error)
@@ -246,7 +242,6 @@ type Querier interface {
 	InsertArchiveEntry(ctx context.Context, arg InsertArchiveEntryParams) (ArchiveEntries, error)
 	InsertMailboxAIChunk(ctx context.Context, arg InsertMailboxAIChunkParams) (int64, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
-	ListApplicationCredentials(ctx context.Context, userID int64) ([]ListApplicationCredentialsRow, error)
 	ListArchiveEntriesByTenant(ctx context.Context, arg ListArchiveEntriesByTenantParams) ([]ArchiveEntries, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
 	// several audit rows can share the same timestamp (M6 review D11).
@@ -322,7 +317,6 @@ type Querier interface {
 	MailboxSpamRemoveSenderList(ctx context.Context, arg MailboxSpamRemoveSenderListParams) (int64, error)
 	MailboxSpamSetSenderList(ctx context.Context, arg MailboxSpamSetSenderListParams) (int64, error)
 	MailboxSpamTokenStats(ctx context.Context, arg MailboxSpamTokenStatsParams) ([]MailboxSpamTokenStatsRow, error)
-	MarkSessionLegacyOnly(ctx context.Context, id string) error
 	// Platform-only authentication queries; never used as tenant-scoped stores.
 	MarkSessionMFAVerified(ctx context.Context, id string) error
 	// MarketingCampaignReportSnapshot renders one bounded campaign snapshot. The
@@ -1007,7 +1001,6 @@ type Querier interface {
 	// ReviewDNSPlan resolves an uncertain plan as a read-only observation and
 	// leaves every unowned record unowned. Mirrors urmail_review_dns_plan.
 	ReviewDNSPlan(ctx context.Context, arg ReviewDNSPlanParams) error
-	RevokeApplicationCredential(ctx context.Context, arg RevokeApplicationCredentialParams) (int64, error)
 	RevokeComplianceGrant(ctx context.Context, arg RevokeComplianceGrantParams) (ComplianceGrants, error)
 	// RevokeDNSCredential disables the domain credential and invalidates live
 	// plans. Mirrors urmail_revoke_dns_credential.
