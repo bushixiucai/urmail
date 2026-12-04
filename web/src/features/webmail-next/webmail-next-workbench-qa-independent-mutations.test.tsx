@@ -16,6 +16,17 @@ import { WebmailNextWorkbench } from "./webmail-next-workbench";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({
+    mode: "light",
+    resolvedTheme: "light",
+    setMode: vi.fn(),
+  }),
+  ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock("@/components/account-menu", () => ({
+  AccountMenu: () => null,
+}));
 vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => ({
   ...(await importOriginal<typeof mailboxApi>()),
   listFolders: vi.fn(),

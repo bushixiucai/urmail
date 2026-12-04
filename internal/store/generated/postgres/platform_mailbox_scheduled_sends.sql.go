@@ -498,6 +498,109 @@ func (q *Queries) PlatformListMailboxScheduledSends(ctx context.Context, arg Pla
 	return items, nil
 }
 
+const platformListMailboxScheduledSendsEnriched = `-- name: PlatformListMailboxScheduledSendsEnriched :many
+SELECT s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.next_attempt_at, s.claim_token, s.lease_until, s.sent_at, s.sent_copy_state, s.sent_raw, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version,
+       COALESCE(m.subject, '')::text AS subject
+FROM mailbox_scheduled_sends s
+LEFT JOIN mailbox_conversation_messages m
+  ON m.tenant_id = s.tenant_id
+ AND m.mailbox_id = s.mailbox_id
+ AND m.folder = s.draft_folder
+ AND m.uid_validity = s.draft_uidvalidity
+ AND m.uid = s.draft_uid
+WHERE s.tenant_id=$1 AND s.mailbox_id=$2
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT $4 OFFSET $3
+`
+
+type PlatformListMailboxScheduledSendsEnrichedParams struct {
+	TenantID   int64 `json:"tenant_id"`
+	MailboxID  int64 `json:"mailbox_id"`
+	PageOffset int32 `json:"page_offset"`
+	PageLimit  int32 `json:"page_limit"`
+}
+
+type PlatformListMailboxScheduledSendsEnrichedRow struct {
+	ID                  int64              `json:"id"`
+	TenantID            int64              `json:"tenant_id"`
+	MailboxID           int64              `json:"mailbox_id"`
+	DraftFolder         string             `json:"draft_folder"`
+	DraftUid            int64              `json:"draft_uid"`
+	SendAt              pgtype.Timestamptz `json:"send_at"`
+	Status              string             `json:"status"`
+	Attempts            int32              `json:"attempts"`
+	LastError           pgtype.Text        `json:"last_error"`
+	SmtpSecret          string             `json:"smtp_secret"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	DraftUidvalidity    int64              `json:"draft_uidvalidity"`
+	IdempotencyKey      string             `json:"idempotency_key"`
+	RequestHash         string             `json:"request_hash"`
+	NextAttemptAt       pgtype.Timestamptz `json:"next_attempt_at"`
+	ClaimToken          int64              `json:"claim_token"`
+	LeaseUntil          pgtype.Timestamptz `json:"lease_until"`
+	SentAt              pgtype.Timestamptz `json:"sent_at"`
+	SentCopyState       string             `json:"sent_copy_state"`
+	SentRaw             []byte             `json:"sent_raw"`
+	SentRawSecret       string             `json:"sent_raw_secret"`
+	CopyPendingSince    pgtype.Timestamptz `json:"copy_pending_since"`
+	CopyAttempts        int32              `json:"copy_attempts"`
+	SmtpPasswordVersion string             `json:"smtp_password_version"`
+	Subject             string             `json:"subject"`
+}
+
+func (q *Queries) PlatformListMailboxScheduledSendsEnriched(ctx context.Context, arg PlatformListMailboxScheduledSendsEnrichedParams) ([]PlatformListMailboxScheduledSendsEnrichedRow, error) {
+	rows, err := q.db.Query(ctx, platformListMailboxScheduledSendsEnriched,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlatformListMailboxScheduledSendsEnrichedRow{}
+	for rows.Next() {
+		var i PlatformListMailboxScheduledSendsEnrichedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MailboxID,
+			&i.DraftFolder,
+			&i.DraftUid,
+			&i.SendAt,
+			&i.Status,
+			&i.Attempts,
+			&i.LastError,
+			&i.SmtpSecret,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DraftUidvalidity,
+			&i.IdempotencyKey,
+			&i.RequestHash,
+			&i.NextAttemptAt,
+			&i.ClaimToken,
+			&i.LeaseUntil,
+			&i.SentAt,
+			&i.SentCopyState,
+			&i.SentRaw,
+			&i.SentRawSecret,
+			&i.CopyPendingSince,
+			&i.CopyAttempts,
+			&i.SmtpPasswordVersion,
+			&i.Subject,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const platformRecoverStaleMailboxScheduledSends = `-- name: PlatformRecoverStaleMailboxScheduledSends :execrows
 UPDATE mailbox_scheduled_sends
 SET status=CASE WHEN status='preparing' THEN 'pending' ELSE 'uncertain' END,
@@ -539,6 +642,63 @@ func (q *Queries) PlatformRequeueMailboxScheduledSend(ctx context.Context, arg P
 		arg.ID,
 		arg.ClaimToken,
 		arg.ExpectedStatus,
+	)
+	var i MailboxScheduledSends
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.DraftFolder,
+		&i.DraftUid,
+		&i.SendAt,
+		&i.Status,
+		&i.Attempts,
+		&i.LastError,
+		&i.SmtpSecret,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DraftUidvalidity,
+		&i.IdempotencyKey,
+		&i.RequestHash,
+		&i.ClaimToken,
+		&i.LeaseUntil,
+		&i.NextAttemptAt,
+		&i.SentAt,
+		&i.SentRaw,
+		&i.SentCopyState,
+		&i.SentRawSecret,
+		&i.CopyPendingSince,
+		&i.CopyAttempts,
+		&i.SmtpPasswordVersion,
+	)
+	return i, err
+}
+
+const platformRescheduleMailboxScheduledSend = `-- name: PlatformRescheduleMailboxScheduledSend :one
+UPDATE mailbox_scheduled_sends
+SET send_at = $1,
+    next_attempt_at = $1,
+    updated_at = now()
+WHERE tenant_id = $2
+  AND mailbox_id = $3
+  AND id = $4
+  AND status = 'pending'
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+`
+
+type PlatformRescheduleMailboxScheduledSendParams struct {
+	SendAt    pgtype.Timestamptz `json:"send_at"`
+	TenantID  int64              `json:"tenant_id"`
+	MailboxID int64              `json:"mailbox_id"`
+	ID        int64              `json:"id"`
+}
+
+func (q *Queries) PlatformRescheduleMailboxScheduledSend(ctx context.Context, arg PlatformRescheduleMailboxScheduledSendParams) (MailboxScheduledSends, error) {
+	row := q.db.QueryRow(ctx, platformRescheduleMailboxScheduledSend,
+		arg.SendAt,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
 	)
 	var i MailboxScheduledSends
 	err := row.Scan(

@@ -178,6 +178,37 @@ func (q *Queries) PlatformFailOnboardingTask(ctx context.Context, arg PlatformFa
 	return result.RowsAffected(), nil
 }
 
+const platformGetTenantByID = `-- name: PlatformGetTenantByID :one
+SELECT id, brand_id, name, slug, status, owner_user_id, created_at
+FROM tenants
+WHERE id = $1
+`
+
+type PlatformGetTenantByIDRow struct {
+	ID          int64              `json:"id"`
+	BrandID     int64              `json:"brand_id"`
+	Name        string             `json:"name"`
+	Slug        string             `json:"slug"`
+	Status      string             `json:"status"`
+	OwnerUserID pgtype.Int8        `json:"owner_user_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) PlatformGetTenantByID(ctx context.Context, id int64) (PlatformGetTenantByIDRow, error) {
+	row := q.db.QueryRow(ctx, platformGetTenantByID, id)
+	var i PlatformGetTenantByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.BrandID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.OwnerUserID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const platformListAuditLogs = `-- name: PlatformListAuditLogs :many
 SELECT id, tenant_id, actor_user_id, actor_ip, action, target_type, target_id, detail, created_at
 FROM audit_logs

@@ -15,6 +15,8 @@ import {
   Inbox,
   SearchX,
   CheckCircle2,
+  AlarmClock,
+  Tag,
 } from "lucide-react";
 import { WebmailMessageRow } from "./webmail-message-row";
 import {
@@ -146,6 +148,15 @@ interface WebmailMessageListProps {
   onBulkUnread?: (uids: number[]) => void;
   onBulkStar?: (uids: number[]) => void;
   onBulkMove?: (uids: number[], folderName: string) => void;
+  onBulkLabel?: (uids: number[], keyword: string) => void;
+  onBulkSnooze?: (uids: number[], untilIso: string) => void;
+  onSnoozeRow?: (uid: number, untilIso: string, folderEnc?: string) => void;
+  onToggleRowLabel?: (
+    uid: number,
+    keyword: string,
+    active: boolean,
+    folderEnc?: string,
+  ) => void;
   onBindSelection?: (api: SelectionApi | null) => void;
   /** Row context menu (P1-1): folders for the move submenu. */
   contextFolders?: ContextMenuFolder[];
@@ -216,6 +227,10 @@ export function WebmailMessageList({
   onBulkUnread,
   onBulkStar,
   onBulkMove,
+  onBulkLabel,
+  onBulkSnooze,
+  onSnoozeRow,
+  onToggleRowLabel,
   onBindSelection,
   contextFolders = [],
   contextHandlers,
@@ -354,6 +369,36 @@ export function WebmailMessageList({
     bulkMoveRef,
     () => setMoveOpen(false),
     bulkMoveButtonRef,
+  );
+  const [bulkLabelOpen, setBulkLabelOpen] = useState(false);
+  const bulkLabelRef = useRef<HTMLDivElement>(null);
+  const bulkLabelButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    bulkLabelOpen,
+    bulkLabelRef,
+    () => setBulkLabelOpen(false),
+    bulkLabelButtonRef,
+  );
+  const [bulkSnoozeOpen, setBulkSnoozeOpen] = useState(false);
+  const bulkSnoozeRef = useRef<HTMLDivElement>(null);
+  const bulkSnoozeButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    bulkSnoozeOpen,
+    bulkSnoozeRef,
+    () => setBulkSnoozeOpen(false),
+    bulkSnoozeButtonRef,
+  );
+  const [quickRowMenu, setQuickRowMenu] = useState<{
+    type: "snooze" | "label";
+    uid: number;
+    folderEnc?: string;
+    flags: string[];
+    x: number;
+    y: number;
+  } | null>(null);
+  const quickRowMenuRef = useRef<HTMLDivElement>(null);
+  useDismissable(quickRowMenu !== null, quickRowMenuRef, () =>
+    setQuickRowMenu(null),
   );
   // C1 D-D: loaded member count per thread_id, for the pill's
   // "inline-expand vs open-stack" decision.
@@ -924,6 +969,43 @@ export function WebmailMessageList({
           return; // folder-scoped op
         rowActionsRef.current.onToggleRead?.(item.uid);
       }}
+      onSnooze={
+        onSnoozeRow &&
+        !isForeignRow(item, activeFolderEnc) &&
+        !isUnknownProvenance(item, isCrossFolder)
+          ? (e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setQuickRowMenu({
+                type: "snooze",
+                uid: item.uid,
+                folderEnc: item.folderEnc,
+                flags: item.flags ?? [],
+                x: Math.min(rect.left, window.innerWidth - 200),
+                y: rect.bottom + 4,
+              });
+            }
+          : undefined
+      }
+      onLabel={
+        onToggleRowLabel &&
+        labels.length > 0 &&
+        !isForeignRow(item, activeFolderEnc) &&
+        !isUnknownProvenance(item, isCrossFolder)
+          ? (e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setQuickRowMenu({
+                type: "label",
+                uid: item.uid,
+                folderEnc: item.folderEnc,
+                flags: item.flags ?? [],
+                x: Math.min(rect.left, window.innerWidth - 200),
+                y: rect.bottom + 4,
+              });
+            }
+          : undefined
+      }
       onContextMenu={
         isUnknownProvenance(item, isCrossFolder)
           ? undefined
@@ -1162,6 +1244,114 @@ export function WebmailMessageList({
                 </div>
               )}
             </div>
+            {onBulkLabel && labels.length > 0 && (
+              <div className="relative" ref={bulkLabelRef}>
+                <button
+                  ref={bulkLabelButtonRef}
+                  type="button"
+                  data-testid="bulk-label"
+                  className="p-1.5 rounded hover:bg-white/10"
+                  aria-label={t("webmail_next.labels_title", "Labels")}
+                  title={t("webmail_next.labels_title", "Labels")}
+                  onClick={() => setBulkLabelOpen((open) => !open)}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                </button>
+                {bulkLabelOpen && (
+                  <div
+                    data-testid="bulk-label-menu"
+                    className="absolute right-0 top-7 z-20 min-w-40 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                  >
+                    {labels.map((lbl) => (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        className="w-full flex items-center gap-2 text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        onClick={() => {
+                          onBulkLabel(selectedList, lbl.keyword);
+                          clearSelection();
+                          setBulkLabelOpen(false);
+                        }}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                        />
+                        <span className="truncate">{lbl.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {onBulkSnooze && (
+              <div className="relative" ref={bulkSnoozeRef}>
+                <button
+                  ref={bulkSnoozeButtonRef}
+                  type="button"
+                  data-testid="bulk-snooze"
+                  className="p-1.5 rounded hover:bg-white/10"
+                  aria-label={t("webmail_next.snooze", "Snooze")}
+                  title={t("webmail_next.snooze", "Snooze")}
+                  onClick={() => setBulkSnoozeOpen((open) => !open)}
+                >
+                  <AlarmClock className="w-3.5 h-3.5" />
+                </button>
+                {bulkSnoozeOpen && (
+                  <div
+                    data-testid="bulk-snooze-menu"
+                    className="absolute right-0 top-7 z-20 min-w-44 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                  >
+                    {[
+                      {
+                        label: t(
+                          "webmail_next.snooze_later_today",
+                          "Later today (+3h)",
+                        ),
+                        at: () => new Date(Date.now() + 3 * 3600 * 1000),
+                      },
+                      {
+                        label: t(
+                          "webmail_next.snooze_tomorrow",
+                          "Tomorrow 09:00",
+                        ),
+                        at: () => {
+                          const d = new Date();
+                          d.setDate(d.getDate() + 1);
+                          d.setHours(9, 0, 0, 0);
+                          return d;
+                        },
+                      },
+                      {
+                        label: t(
+                          "webmail_next.snooze_next_week",
+                          "Next Monday 09:00",
+                        ),
+                        at: () => {
+                          const d = new Date();
+                          const delta = (8 - d.getDay()) % 7 || 7;
+                          d.setDate(d.getDate() + delta);
+                          d.setHours(9, 0, 0, 0);
+                          return d;
+                        },
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        className="block w-full text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        onClick={() => {
+                          onBulkSnooze(selectedList, opt.at().toISOString());
+                          clearSelection();
+                          setBulkSnoozeOpen(false);
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -1436,6 +1626,90 @@ export function WebmailMessageList({
           }}
           onClose={() => setMenuState(null)}
         />
+      )}
+      {quickRowMenu && (
+        <div
+          ref={quickRowMenuRef}
+          data-testid="row-quick-action-menu"
+          className="fixed z-50 w-48 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs"
+          style={{ left: quickRowMenu.x, top: quickRowMenu.y }}
+        >
+          {quickRowMenu.type === "snooze" &&
+            onSnoozeRow &&
+            [
+              {
+                label: t(
+                  "webmail_next.snooze_later_today",
+                  "Later today (+3h)",
+                ),
+                at: () => new Date(Date.now() + 3 * 3600 * 1000),
+              },
+              {
+                label: t("webmail_next.snooze_tomorrow", "Tomorrow 09:00"),
+                at: () => {
+                  const d = new Date();
+                  d.setDate(d.getDate() + 1);
+                  d.setHours(9, 0, 0, 0);
+                  return d;
+                },
+              },
+              {
+                label: t("webmail_next.snooze_next_week", "Next Monday 09:00"),
+                at: () => {
+                  const d = new Date();
+                  const delta = (8 - d.getDay()) % 7 || 7;
+                  d.setDate(d.getDate() + delta);
+                  d.setHours(9, 0, 0, 0);
+                  return d;
+                },
+              },
+            ].map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  onSnoozeRow(
+                    quickRowMenu.uid,
+                    opt.at().toISOString(),
+                    quickRowMenu.folderEnc,
+                  );
+                  setQuickRowMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+              >
+                {opt.label}
+              </button>
+            ))}
+          {quickRowMenu.type === "label" &&
+            onToggleRowLabel &&
+            labels.map((lbl) => {
+              const active = quickRowMenu.flags.includes(lbl.keyword);
+              return (
+                <button
+                  key={lbl.id}
+                  type="button"
+                  onClick={() => {
+                    onToggleRowLabel(
+                      quickRowMenu.uid,
+                      lbl.keyword,
+                      active,
+                      quickRowMenu.folderEnc,
+                    );
+                    setQuickRowMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                    />
+                    <span className="truncate">{lbl.name}</span>
+                  </span>
+                  {active && <span className="text-[10px]">✓</span>}
+                </button>
+              );
+            })}
+        </div>
       )}
     </div>
   );

@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Globe, Mail, Shield, CheckCircle2, ArrowUpRight } from "lucide-react";
+import {
+  Globe,
+  Mail,
+  Shield,
+  CheckCircle2,
+  Circle,
+  ArrowUpRight,
+  AlertCircle,
+} from "lucide-react";
 import { request } from "@/lib/api/client";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -11,6 +21,19 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+
+function formatBytes(bytes?: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes === 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 || idx === 0 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+}
 
 interface TenantCurrentData {
   tenant: {
@@ -81,10 +104,19 @@ export function DashboardPage() {
                   : "—"}
               </span>
             </div>
-            <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-              {t("page.dashboard.domains_ok")}
-            </p>
+            {(data?.usage?.domains_used ?? 0) > 0 ? (
+              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                {t("page.dashboard.domains_ok")}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                <AlertCircle className="h-3 w-3 text-amber-500" />
+                {t("page.dashboard.domains_empty_hint", {
+                  defaultValue: "尚未绑定域名",
+                })}
+              </p>
+            )}
           </CardContent>
         </Card>
 
@@ -124,39 +156,124 @@ export function DashboardPage() {
             <div className="text-2xl font-bold uppercase">
               {data?.subscription?.plan_code || "—"}
             </div>
-            <p className="text-xs text-emerald-600 font-medium mt-1">
-              {t("page.dashboard.status")}:{" "}
-              {t(`status.${data?.subscription?.status}`, { defaultValue: "—" })}
-            </p>
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-xs text-muted-foreground">
+                {t("page.dashboard.status")}:
+              </span>
+              <Badge
+                variant={
+                  data?.subscription?.status === "active"
+                    ? "success"
+                    : "secondary"
+                }
+              >
+                {t(`status.${data?.subscription?.status}`, {
+                  defaultValue: "—",
+                })}
+              </Badge>
+            </div>
           </CardContent>
         </Card>
       </div>
+
+      {data &&
+        (data.usage.domains_used === 0 || data.usage.mailboxes_used === 0) && (
+          <Card className="border-primary/20 bg-primary/5">
+            <CardHeader>
+              <CardTitle className="text-base">
+                {t("page.dashboard.onboarding_title", {
+                  defaultValue: "快速开始指南",
+                })}
+              </CardTitle>
+              <CardDescription>
+                {t("page.dashboard.onboarding_desc", {
+                  defaultValue: "完成以下步骤即可启用企业邮箱收发服务。",
+                })}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                {
+                  done: data.usage.domains_used > 0,
+                  label: t("page.dashboard.step_add_domain", {
+                    defaultValue: "1. 添加域名",
+                  }),
+                  to: "/domains",
+                },
+                {
+                  done: data.usage.domains_used > 0,
+                  label: t("page.dashboard.step_verify_dns", {
+                    defaultValue: "2. 验证 DNS 记录",
+                  }),
+                  to: "/domains",
+                },
+                {
+                  done: data.usage.mailboxes_used > 0,
+                  label: t("page.dashboard.step_create_mailbox", {
+                    defaultValue: "3. 创建邮箱账号",
+                  }),
+                  to: "/mailboxes",
+                },
+                {
+                  done: false,
+                  label: t("page.dashboard.step_open_webmail", {
+                    defaultValue: "4. 登录网页邮箱",
+                  }),
+                  to: "/webmail/inbox",
+                },
+              ].map((step) => (
+                <Link
+                  key={step.label}
+                  to={step.to}
+                  className="flex items-center justify-between gap-2 rounded-md border bg-card p-3 text-sm font-medium hover:bg-muted/40 transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    {step.done ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
+                    )}
+                    <span className="truncate">{step.label}</span>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                </Link>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
       <Card>
         <CardHeader>
           <CardTitle>{t("page.usage.storage")}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2">
+        <CardContent className="space-y-2 text-sm">
           <p>
             {t("page.usage.used")}:{" "}
-            {data?.usage.storage_bytes_used == null
-              ? t("page.usage.unknown")
-              : data.usage.storage_bytes_used.toLocaleString()}{" "}
-            {t("page.usage.bytes")}
+            <span className="font-medium">
+              {data?.usage.storage_bytes_used == null
+                ? t("page.usage.unknown")
+                : formatBytes(data.usage.storage_bytes_used)}
+            </span>
           </p>
           <p>
             {t("page.usage.allocated")}:{" "}
-            {data?.usage.storage_bytes_allocated?.toLocaleString() ??
-              t("page.usage.unknown")}{" "}
+            <span className="font-medium">
+              {data?.usage.storage_bytes_allocated == null
+                ? t("page.usage.unknown")
+                : formatBytes(data.usage.storage_bytes_allocated)}
+            </span>{" "}
             /{" "}
-            {data?.usage.storage_bytes_limit === -1
-              ? "∞"
-              : (data?.usage.storage_bytes_limit?.toLocaleString() ?? "—")}{" "}
-            {t("page.usage.bytes")}
+            <span className="font-medium">
+              {data?.usage.storage_bytes_limit === -1
+                ? "∞"
+                : formatBytes(data?.usage.storage_bytes_limit)}
+            </span>
           </p>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t("page.usage.measured")}:{" "}
-            {data?.usage.storage_measured_at ?? t("page.usage.unknown")}
+            {data?.usage.storage_measured_at
+              ? formatH23DateTime(data.usage.storage_measured_at)
+              : t("page.usage.unknown")}
           </p>
           {data?.usage.storage_error && (
             <p role="alert">{t("page.usage.unavailable")}</p>

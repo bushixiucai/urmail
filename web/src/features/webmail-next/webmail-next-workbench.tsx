@@ -20,6 +20,7 @@ import {
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { WebmailHeader } from "./components/webmail-header";
 import {
   BrandAppearance,
@@ -112,8 +113,10 @@ import {
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   listScheduledSends,
   cancelScheduledSend,
+  rescheduleScheduledSend,
   listMailboxLabels,
   createMailboxLabel,
+  updateMailboxLabel,
   deleteMailboxLabel,
   listMailboxSnoozes,
   createMailboxSnooze,
@@ -168,6 +171,9 @@ export function buildSearchQuery(
   field("subject", searchParams.subject);
   field("body", searchParams.body);
   if (searchParams.undated) parts.push("is:undated");
+  if (searchParams.isUnread) parts.push("is:unread");
+  if (searchParams.isFlagged) parts.push("is:flagged");
+  field("label", searchParams.label);
   if (searchParams.hasAttachment) {
     parts.push("has:attachment");
   }
@@ -2404,6 +2410,46 @@ export function WebmailNextWorkbench({
 
   const openInlineReplyAll = (msg: ReplySource) => openInlineReply(msg, true);
 
+  const [reschedulingId, setReschedulingId] = useState<number | null>(null);
+  const [rescheduleValue, setRescheduleValue] = useState("");
+
+  const handleBulkLabel = async (uids: number[], keyword: string) => {
+    if (uids.length === 0 || !listValidity) return;
+    try {
+      await flagMessages(activeFolder, {
+        uids,
+        uid_validity: listValidity,
+        add: [keyword],
+        remove: [],
+      });
+      refetchMessages();
+      refetchDetail();
+    } catch {
+      setMoveNotice(t("error.INTERNAL"));
+    }
+  };
+
+  const handleBulkSnooze = async (uids: number[], untilIso: string) => {
+    if (uids.length === 0) return;
+    try {
+      await Promise.all(
+        uids.map((uid) =>
+          createMailboxSnooze({
+            folder_enc: activeFolder,
+            uid,
+            snooze_until: untilIso,
+          }),
+        ),
+      );
+      if (selectedUid !== null && uids.includes(selectedUid)) clearReading();
+      invalidateMailAfterMutation();
+      void snoozesQuery.refetch();
+      showMoved(t("webmail_next.folder_snoozed", "Snoozed"));
+    } catch {
+      setMoveNotice(t("error.INTERNAL"));
+    }
+  };
+
   const handleToggleLabel = async (
     uid: number,
     keyword: string,
@@ -3065,6 +3111,7 @@ export function WebmailNextWorkbench({
           if (listError && searchPhase !== "idle") exitSearch();
         }}
         folders={folders}
+        labels={labels}
         searchParams={searchParams}
         defaultFilterFolder={
           isScheduledView || isSnoozedView
@@ -3126,7 +3173,7 @@ export function WebmailNextWorkbench({
       )}
 
       {/* 2. Main Workbench Area: App Rail + 3-pane responsive layout */}
-      <div className="flex-1 flex overflow-hidden relative max-md:pb-12">
+      <div className="flex-1 flex overflow-hidden relative pb-14 md:pb-0">
         <WebmailAppRail
           activeModule={activeModule}
           onSelectModule={(mod) => setActiveModule(mod)}
@@ -3246,6 +3293,10 @@ export function WebmailNextWorkbench({
                   await createMailboxLabel({ name, color_idx: colorIdx });
                   void labelsQuery.refetch();
                 }}
+                onUpdateLabel={async (id, patch) => {
+                  await updateMailboxLabel(id, patch);
+                  void labelsQuery.refetch();
+                }}
                 onDeleteLabel={async (id) => {
                   await deleteMailboxLabel(id);
                   void labelsQuery.refetch();
@@ -3333,19 +3384,68 @@ export function WebmailNextWorkbench({
                     {(snoozesQuery.data?.snoozes ?? []).map((item) => (
                       <div
                         key={item.id}
-                        className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2"
+                        data-testid={`snoozed-row-${item.id}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          const targetFolder =
+                            item.folder_enc || item.folder || "INBOX";
+                          setActiveFolder(targetFolder);
+                          openMessage(
+                            item.uid,
+                            targetFolder,
+                            false,
+                            false,
+                            true,
+                          );
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            const targetFolder =
+                              item.folder_enc || item.folder || "INBOX";
+                            setActiveFolder(targetFolder);
+                            openMessage(
+                              item.uid,
+                              targetFolder,
+                              false,
+                              false,
+                              true,
+                            );
+                          }
+                        }}
+                        className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] cursor-pointer flex items-center justify-between gap-2 transition-colors"
                       >
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--vellum-ink)] tabular-nums">
-                            {formatFullDate(item.snooze_until, i18n.language)}
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-[var(--vellum-ink)] truncate">
+                              {item.subject ||
+                                t("webmail_next.no_subject", "(No subject)")}
+                            </span>
+                            <Badge
+                              variant="secondary"
+                              className="text-[10px] shrink-0"
+                            >
+                              {t(
+                                `webmail_next.snooze_status_${item.status}`,
+                                item.status,
+                              )}
+                            </Badge>
                           </div>
-                          <div className="text-[var(--vellum-ink-secondary)] truncate">
+                          {(item.from_name || item.from_email) && (
+                            <div className="text-[var(--vellum-ink-secondary)] truncate">
+                              {item.from_name || item.from_email}
+                            </div>
+                          )}
+                          <div className="text-[var(--vellum-ink-secondary)] tabular-nums truncate">
+                            {formatFullDate(item.snooze_until, i18n.language)} ·{" "}
                             {item.folder} #{item.uid}
                           </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             void cancelMailboxSnooze(item.id).then(() => {
                               void snoozesQuery.refetch();
                               invalidateMailAfterMutation();
@@ -3385,29 +3485,117 @@ export function WebmailNextWorkbench({
                     {scheduledQuery.data?.items.map((item) => (
                       <div
                         key={item.id}
-                        className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2"
+                        data-testid={`scheduled-row-${item.id}`}
+                        className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
                       >
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--vellum-ink)] tabular-nums">
-                            {formatFullDate(item.send_at, i18n.language)}
-                            <span className="sr-only">{item.send_at}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-[var(--vellum-ink)] truncate">
+                                {item.subject ||
+                                  t("webmail_next.no_subject", "(No subject)")}
+                              </span>
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] shrink-0"
+                              >
+                                {t(
+                                  `webmail_next.scheduled_status_${item.status}`,
+                                  item.status,
+                                )}
+                              </Badge>
+                            </div>
+                            {item.to_addrs && item.to_addrs.length > 0 && (
+                              <div className="text-[var(--vellum-ink-secondary)] truncate">
+                                {t("webmail_next.to_recipients", {
+                                  recipients: item.to_addrs.join(", "),
+                                })}
+                              </div>
+                            )}
+                            <div className="text-[var(--vellum-ink-secondary)] tabular-nums">
+                              {formatFullDate(item.send_at, i18n.language)}
+                              <span className="sr-only">{item.send_at}</span>
+                            </div>
                           </div>
-                          <div className="text-[var(--vellum-ink-secondary)]">
-                            {item.status}
-                          </div>
+                          {item.status === "pending" && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`scheduled-reschedule-${item.id}`}
+                                onClick={() => {
+                                  if (reschedulingId === item.id) {
+                                    setReschedulingId(null);
+                                  } else {
+                                    setReschedulingId(item.id);
+                                    const dt = new Date(item.send_at);
+                                    if (Number.isNaN(dt.getTime())) {
+                                      setRescheduleValue(
+                                        item.send_at.slice(0, 16),
+                                      );
+                                    } else {
+                                      const pad = (n: number) =>
+                                        String(n).padStart(2, "0");
+                                      setRescheduleValue(
+                                        `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+                                      );
+                                    }
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                              >
+                                {t("webmail_next.reschedule", "Reschedule")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void cancelScheduledSend(item.id).then(() => {
+                                    void scheduledQuery.refetch();
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                              >
+                                {t("common.cancel", "Cancel")}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        {item.status === "pending" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void cancelScheduledSend(item.id).then(() => {
-                                void scheduledQuery.refetch();
-                              });
-                            }}
-                            className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] shrink-0"
-                          >
-                            {t("common.cancel", "Cancel")}
-                          </button>
+                        {reschedulingId === item.id && (
+                          <div className="flex items-center gap-2 pt-2 border-t border-[var(--vellum-border)]">
+                            <input
+                              type="datetime-local"
+                              data-testid={`scheduled-reschedule-input-${item.id}`}
+                              min={(() => {
+                                const minDt = new Date(Date.now() + 60_000);
+                                const pad = (n: number) =>
+                                  String(n).padStart(2, "0");
+                                return `${minDt.getFullYear()}-${pad(minDt.getMonth() + 1)}-${pad(minDt.getDate())}T${pad(minDt.getHours())}:${pad(minDt.getMinutes())}`;
+                              })()}
+                              value={rescheduleValue}
+                              onChange={(e) =>
+                                setRescheduleValue(e.target.value)
+                              }
+                              className="h-7 px-2 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)]"
+                            />
+                            <button
+                              type="button"
+                              data-testid={`scheduled-reschedule-save-${item.id}`}
+                              disabled={!rescheduleValue}
+                              onClick={() => {
+                                const parsed = new Date(rescheduleValue);
+                                if (Number.isNaN(parsed.getTime())) return;
+                                void rescheduleScheduledSend(
+                                  item.id,
+                                  parsed.toISOString(),
+                                ).then(() => {
+                                  setReschedulingId(null);
+                                  void scheduledQuery.refetch();
+                                });
+                              }}
+                              className="px-2.5 h-7 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                            >
+                              {t("action.save", "Save")}
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -3510,6 +3698,14 @@ export function WebmailNextWorkbench({
                     onToggleStar={handleToggleStar}
                     onDeleteMessage={handleDeleteMessage}
                     onToggleRead={handleToggleRead}
+                    onBulkLabel={handleBulkLabel}
+                    onBulkSnooze={handleBulkSnooze}
+                    onSnoozeRow={(uid, untilIso, fEnc) =>
+                      void handleSnoozeMessage(uid, untilIso, fEnc)
+                    }
+                    onToggleRowLabel={(uid, keyword, active, fEnc) =>
+                      void handleToggleLabel(uid, keyword, active, fEnc)
+                    }
                     moveFolders={menuFolders}
                     onBindSelection={(api) => {
                       selectionRef.current = api;
@@ -3651,6 +3847,41 @@ export function WebmailNextWorkbench({
                   onSnooze={(uid, untilIso, fEnc) =>
                     void handleSnoozeMessage(uid, untilIso, fEnc)
                   }
+                  onArchive={(uid) =>
+                    void handleMoveSpecial(
+                      "\\Archive",
+                      "Archive",
+                      "webmail_next.folder_archive",
+                      [uid],
+                    )
+                  }
+                  onMoveToFolder={(uid, targetFolderEnc) => {
+                    const dest = folders.find(
+                      (f) => f.name_enc === targetFolderEnc,
+                    );
+                    if (dest) void handleMoveToFolder(dest, [uid]);
+                  }}
+                  folders={folders}
+                  onMarkUnread={(uid) => {
+                    void flagMessages(readingFolder, {
+                      uids: [uid],
+                      uid_validity:
+                        messageDetail?.uid_validity ?? opened?.validity,
+                      add: [],
+                      remove: ["\\Seen"],
+                    }).then(() => {
+                      invalidateReadState(readingFolder);
+                      clearReading();
+                    });
+                  }}
+                  onReportSpam={(uid) => {
+                    const junk = resolveSpecialFolder(
+                      folders,
+                      "\\Junk",
+                      "Junk",
+                    );
+                    if (junk) void handleMoveToFolder(junk, [uid]);
+                  }}
                   onCreateRuleFromMessage={(msg) => {
                     const sender = msg.from?.[0]?.email || "";
                     setInitialRuleDraft({
@@ -3729,17 +3960,16 @@ export function WebmailNextWorkbench({
         )}
       </div>
 
-      {/* B2-3: mobile compose FAB (hidden when dock open; yields up when bulk bar active) */}
-      {isMobileViewport && !isComposeOpen && (
+      {/* B2-3: mobile compose FAB (hidden when dock open or non-mail module; yields up when bulk bar active) */}
+      {isMobileViewport && !isComposeOpen && activeModule === "mail" && (
         <button
           type="button"
           data-testid="mobile-compose-fab"
           aria-label={t("webmail_next.compose")}
           onClick={() => openCompose([], "")}
-          className="fixed z-40 w-14 h-14 rounded-full flex items-center justify-center text-white hover:opacity-90 transition-opacity md:hidden"
+          className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center text-white hover:opacity-90 transition-opacity md:hidden"
           style={{
-            right: "16px",
-            bottom: `calc(${bulkActive ? 64 : 16}px + env(safe-area-inset-bottom))`,
+            bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
             backgroundColor: "var(--vellum-cta)",
             boxShadow: "var(--elev-toast)",
           }}

@@ -4,6 +4,8 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Link2,
   Pencil,
   Plus,
   Trash2,
@@ -30,7 +32,9 @@ import {
   formatLocalDateKey,
   getLocalTimezone,
   getMonthGridDays,
+  getWeekdayHeaderKeys,
   isSameLocalDay,
+  type WeekStartDay,
 } from "./calendar-utils";
 
 interface CalendarSidebarProps {
@@ -42,18 +46,11 @@ interface CalendarSidebarProps {
   onCreateCalendar: (draft: CalendarDraft) => Promise<void>;
   onUpdateCalendar: (id: number, draft: CalendarDraft) => Promise<void>;
   onDeleteCalendar: (id: number) => Promise<void>;
+  weekStartsOn?: WeekStartDay;
+  onWeekStartsOnChange?: (value: WeekStartDay) => void;
+  eventDateKeys?: Set<string>;
   busy?: boolean;
 }
-
-const WEEKDAY_HEADER_KEYS = [
-  "webmail_next.calendar_week_mon",
-  "webmail_next.calendar_week_tue",
-  "webmail_next.calendar_week_wed",
-  "webmail_next.calendar_week_thu",
-  "webmail_next.calendar_week_fri",
-  "webmail_next.calendar_week_sat",
-  "webmail_next.calendar_week_sun",
-] as const;
 
 export function CalendarSidebar({
   selectedDate,
@@ -64,6 +61,9 @@ export function CalendarSidebar({
   onCreateCalendar,
   onUpdateCalendar,
   onDeleteCalendar,
+  weekStartsOn = "monday",
+  onWeekStartsOnChange,
+  eventDateKeys,
   busy = false,
 }: CalendarSidebarProps) {
   const { t, i18n } = useTranslation();
@@ -81,6 +81,22 @@ export function CalendarSidebar({
   const [deleteTarget, setDeleteTarget] = useState<MailboxCalendar | null>(
     null,
   );
+  const [copiedCaldav, setCopiedCaldav] = useState(false);
+
+  const caldavUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/caldav/`
+      : "/caldav/";
+
+  const handleCopyCaldav = async () => {
+    try {
+      await navigator.clipboard?.writeText(caldavUrl);
+      setCopiedCaldav(true);
+      window.setTimeout(() => setCopiedCaldav(false), 1800);
+    } catch {
+      // Clipboard unavailable in restricted/test contexts
+    }
+  };
 
   useEffect(() => {
     setMiniMonth(
@@ -89,7 +105,8 @@ export function CalendarSidebar({
   }, [selectedDate]);
 
   const today = new Date();
-  const miniDays = getMonthGridDays(miniMonth);
+  const miniDays = getMonthGridDays(miniMonth, weekStartsOn);
+  const weekdayHeaderKeys = getWeekdayHeaderKeys(weekStartsOn);
   const miniTitle = new Intl.DateTimeFormat(i18n.language, {
     year: "numeric",
     month: "long",
@@ -187,7 +204,7 @@ export function CalendarSidebar({
         </div>
 
         <div className="grid grid-cols-7 gap-0.5 text-center">
-          {WEEKDAY_HEADER_KEYS.map((key) => (
+          {weekdayHeaderKeys.map((key) => (
             <div
               key={key}
               className="py-1 text-[10px] font-medium uppercase tracking-wide text-[var(--vellum-ink-secondary)]"
@@ -200,13 +217,14 @@ export function CalendarSidebar({
             const isToday = isSameLocalDay(day, today);
             const isSelected = isSameLocalDay(day, selectedDate);
             const key = formatLocalDateKey(day);
+            const hasEvents = Boolean(eventDateKeys?.has(key));
             return (
               <button
                 key={key}
                 type="button"
                 data-testid={`mini-day-${key}`}
                 onClick={() => onSelectDate(day)}
-                className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs transition-colors ${
+                className={`relative mx-auto flex h-7 w-7 flex-col items-center justify-center rounded-full text-xs transition-colors ${
                   isSelected
                     ? "bg-[var(--vellum-cta)] font-semibold text-[var(--vellum-cta-foreground)]"
                     : isToday
@@ -216,7 +234,18 @@ export function CalendarSidebar({
                         : "text-[var(--vellum-ink-muted)] hover:bg-[var(--vellum-row-hover)]"
                 }`}
               >
-                {day.getDate()}
+                <span className="leading-none">{day.getDate()}</span>
+                {hasEvents && (
+                  <span
+                    aria-hidden="true"
+                    data-testid={`mini-dot-${key}`}
+                    className={`mt-0.5 h-1 w-1 rounded-full ${
+                      isSelected
+                        ? "bg-[var(--vellum-cta-foreground)]"
+                        : "bg-[var(--vellum-ai-accent-strong)]"
+                    }`}
+                  />
+                )}
               </button>
             );
           })}
@@ -310,6 +339,75 @@ export function CalendarSidebar({
           <Plus className="h-3.5 w-3.5 text-[var(--vellum-ai-accent-strong)]" />
           <span>{t("webmail_next.calendar_create")}</span>
         </button>
+      </div>
+
+      {/* Week Start Preference */}
+      {onWeekStartsOnChange && (
+        <div className="space-y-1.5 border-t border-[var(--vellum-border)] pt-4">
+          <span className="block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--vellum-ink-secondary)]">
+            {t("webmail_next.calendar_week_starts_on")}
+          </span>
+          <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-0.5 text-xs">
+            {(["monday", "sunday"] as const).map((opt) => {
+              const active = weekStartsOn === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  data-testid={`btn-week-start-${opt}`}
+                  aria-pressed={active}
+                  onClick={() => onWeekStartsOnChange(opt)}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                    active
+                      ? "bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] shadow-2xs"
+                      : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  }`}
+                >
+                  {t(
+                    opt === "monday"
+                      ? "webmail_next.calendar_week_mon"
+                      : "webmail_next.calendar_week_sun",
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* CalDAV Sync URL Card */}
+      <div
+        data-testid="calendar-caldav-card"
+        className="mt-auto space-y-1.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-2.5 text-xs"
+      >
+        <div className="flex items-center justify-between gap-1">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--vellum-ink)]">
+            <Link2 className="h-3.5 w-3.5 text-[var(--vellum-ai-accent-strong)]" />
+            <span>{t("webmail_next.calendar_caldav_title")}</span>
+          </span>
+          <button
+            type="button"
+            data-testid="btn-copy-caldav-url"
+            aria-label={t("webmail_next.calendar_copy_url")}
+            onClick={() => void handleCopyCaldav()}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
+          >
+            {copiedCaldav ? (
+              <>
+                <Check className="h-3 w-3 text-[var(--vellum-success-text)]" />
+                <span>{t("webmail_next.calendar_copied")}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>{t("webmail_next.calendar_copy_url")}</span>
+              </>
+            )}
+          </button>
+        </div>
+        <p className="truncate font-mono text-[11px] text-[var(--vellum-ink-secondary)]">
+          {caldavUrl}
+        </p>
       </div>
 
       {/* Create / Edit Calendar Modal */}

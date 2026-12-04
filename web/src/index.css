@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -30,6 +31,17 @@
   /* >=3:1 against --background/--muted so focus-visible rings are visible
    * (WEBMAIL-011); was 0.708 at 2.59:1. */
   --ring: oklch(0.556 0 0);
+  --elev-menu: 0 8px 24px rgba(24, 24, 27, 0.12);
+  --elev-toast: 0 8px 20px rgba(24, 24, 27, 0.18);
+  --vellum-success-fill: #f0fdf4;
+  --vellum-success-border: #bbf7d0;
+  --vellum-success-text: #166534;
+  --vellum-warning-fill: #fef3c7;
+  --vellum-warning-border: #fde68a;
+  --vellum-warning-text: #92400e;
+  --vellum-danger-fill: #fee2e2;
+  --vellum-danger-border: #fecaca;
+  --vellum-danger-text: #991b1b;
 }
 
 .dark {
@@ -55,6 +67,17 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+  --elev-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --elev-toast: 0 8px 20px rgba(0, 0, 0, 0.5);
+  --vellum-success-fill: rgba(22, 101, 52, 0.24);
+  --vellum-success-border: rgba(74, 222, 128, 0.32);
+  --vellum-success-text: #86efac;
+  --vellum-warning-fill: rgba(146, 64, 14, 0.25);
+  --vellum-warning-border: rgba(245, 158, 11, 0.35);
+  --vellum-warning-text: #fbbf24;
+  --vellum-danger-fill: rgba(153, 27, 27, 0.32);
+  --vellum-danger-border: rgba(248, 113, 113, 0.32);
+  --vellum-danger-text: #fca5a5;
 }
 
 @theme inline {
@@ -85,6 +108,8 @@
 @layer base {
   * {
     border-color: var(--border);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
 
   body {
@@ -100,6 +125,21 @@
       system-ui,
       sans-serif;
     -webkit-font-smoothing: antialiased;
+  }
+
+  svg.lucide {
+    stroke-width: 1.75;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

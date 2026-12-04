@@ -485,7 +485,7 @@ describe("WebmailReadingPane", () => {
     render(<WebmailReadingPane message={malformedMessage} folderEnc="INBOX" />);
 
     expect(screen.getByTestId("webmail-reading-pane")).toBeTruthy();
-    expect(screen.getByText("(No subject)")).toBeTruthy();
+    expect(screen.getByText("webmail_next.no_subject")).toBeTruthy();
   });
 
   it("shows the manual load bar for server note remote_images_blocked when the image was removed", () => {

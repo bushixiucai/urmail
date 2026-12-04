@@ -24,6 +24,31 @@ WHERE tenant_id=$1 AND mailbox_id=$2
 ORDER BY created_at DESC,id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
+-- name: PlatformListMailboxScheduledSendsEnriched :many
+SELECT s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.next_attempt_at, s.claim_token, s.lease_until, s.sent_at, s.sent_copy_state, s.sent_raw, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version,
+       COALESCE(m.subject, '')::text AS subject
+FROM mailbox_scheduled_sends s
+LEFT JOIN mailbox_conversation_messages m
+  ON m.tenant_id = s.tenant_id
+ AND m.mailbox_id = s.mailbox_id
+ AND m.folder = s.draft_folder
+ AND m.uid_validity = s.draft_uidvalidity
+ AND m.uid = s.draft_uid
+WHERE s.tenant_id=$1 AND s.mailbox_id=$2
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: PlatformRescheduleMailboxScheduledSend :one
+UPDATE mailbox_scheduled_sends
+SET send_at = sqlc.arg(send_at),
+    next_attempt_at = sqlc.arg(send_at),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND mailbox_id = sqlc.arg(mailbox_id)
+  AND id = sqlc.arg(id)
+  AND status = 'pending'
+RETURNING *;
+
 -- name: PlatformCancelMailboxScheduledSend :one
 UPDATE mailbox_scheduled_sends
 SET status='cancelled',smtp_secret='',sent_raw_secret='',sent_raw=NULL,claim_token=claim_token+1,lease_until=NULL,

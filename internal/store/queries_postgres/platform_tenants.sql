@@ -109,3 +109,8 @@ FROM audit_logs
 ORDER BY created_at DESC, id DESC
 LIMIT $1;
 
+-- name: PlatformGetTenantByID :one
+SELECT id, brand_id, name, slug, status, owner_user_id, created_at
+FROM tenants
+WHERE id = $1;
+

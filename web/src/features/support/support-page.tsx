@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { SupportDiagnostics } from "./support-diagnostics";
 import { useAuth } from "@/app/auth-context";
@@ -162,12 +163,12 @@ export function SupportPage({ platform = false }: { platform?: boolean }) {
         </p>
       )}
       {isAdmin && !platform && (
-        <a
+        <Link
           className="text-sm underline underline-offset-4"
-          href="/platform/support"
+          to="/platform/support"
         >
           {t("nav.platform_support")}
-        </a>
+        </Link>
       )}
       {!platform && syncHelp && (
         <section

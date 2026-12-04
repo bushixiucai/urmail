@@ -169,7 +169,7 @@ describe("Dashboard login return", () => {
     ["two-step", target, target],
     ["password", "https://outside.test/", "/dashboard/"],
     ["two-step", "/dashboard/../login", "/dashboard/"],
-    ["password", null, "/console"],
+    ["password", null, "/platform"],
   ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
     const payload = {
       token: "fixture",

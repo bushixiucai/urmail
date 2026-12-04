@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckSquare,
+  Download,
   Mail,
   Search,
   Square,
@@ -9,6 +10,13 @@ import {
   Users,
   X,
 } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { CorporateContact } from "@/features/webmail/mailbox-api";
 import type {
   DuplicateContactGroup,
@@ -21,6 +29,8 @@ import {
   ALPHABET,
   getAlphabetBucket,
   getContactTitle,
+  sortContacts,
+  type ContactsSortBy,
   type ContactsViewMode,
 } from "./contact-utils";
 
@@ -29,6 +39,10 @@ interface ContactsListPaneProps {
   selectedGroupId: number | null;
   searchInput: string;
   onSearchInputChange: (val: string) => void;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
+  sortBy: ContactsSortBy;
+  onSortByChange: (sort: ContactsSortBy) => void;
+  totalCountLabel?: string;
   loading: boolean;
   contacts: PeopleContact[];
   hasMoreContacts: boolean;
@@ -50,6 +64,7 @@ interface ContactsListPaneProps {
   onToggleSelectAll: () => void;
   onClearChecked: () => void;
   onBulkCompose: () => void;
+  onBulkExportVcf?: () => void;
   onBulkAddGroup: (groupId: number) => Promise<void>;
   onBulkRemoveGroup: (groupId: number) => Promise<void>;
   onBulkDelete: () => Promise<void>;
@@ -61,6 +76,10 @@ export function ContactsListPane({
   selectedGroupId,
   searchInput,
   onSearchInputChange,
+  searchInputRef,
+  sortBy,
+  onSortByChange,
+  totalCountLabel,
   loading,
   contacts,
   hasMoreContacts,
@@ -82,6 +101,7 @@ export function ContactsListPane({
   onToggleSelectAll,
   onClearChecked,
   onBulkCompose,
+  onBulkExportVcf,
   onBulkAddGroup,
   onBulkRemoveGroup,
   onBulkDelete,
@@ -94,20 +114,25 @@ export function ContactsListPane({
 
   const isPersonalList = view === "all" || view === "group";
   const showAlphabetRail =
-    view === "all" && !searchInput.trim() && contacts.length > 0;
+    view === "all" &&
+    !searchInput.trim() &&
+    sortBy === "name" &&
+    contacts.length > 0;
+
+  const sortedContacts = useMemo(
+    () => sortContacts(contacts, sortBy),
+    [contacts, sortBy],
+  );
 
   const groupedByLetter = useMemo(() => {
-    const sorted = [...contacts].sort((a, b) =>
-      getContactTitle(a, "").localeCompare(getContactTitle(b, "")),
-    );
     const buckets: Record<string, PeopleContact[]> = {};
-    for (const contact of sorted) {
+    for (const contact of sortedContacts) {
       const letter = getAlphabetBucket(contact);
       if (!buckets[letter]) buckets[letter] = [];
       buckets[letter].push(contact);
     }
     return buckets;
-  }, [contacts]);
+  }, [sortedContacts]);
 
   const orderedLetters = useMemo(() => {
     return ALPHABET.filter((l) => (groupedByLetter[l]?.length ?? 0) > 0);
@@ -195,6 +220,7 @@ export function ContactsListPane({
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--vellum-ink-secondary)] pointer-events-none" />
             <input
+              ref={searchInputRef}
               data-testid="contacts-search-input"
               type="text"
               value={searchInput}
@@ -220,32 +246,65 @@ export function ContactsListPane({
         )}
 
         {isPersonalList && contacts.length > 0 && (
-          <div className="flex items-center justify-between text-xs">
-            <button
-              type="button"
-              data-testid="contacts-select-all"
-              onClick={onToggleSelectAll}
-              className="flex items-center gap-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-            >
-              {allVisibleChecked ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-ai-accent-strong)]" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-              <span>{t("webmail_next.contacts_select_all")}</span>
-            </button>
-            {checkedIds.size > 0 && (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => {
-                  onClearChecked();
-                  setConfirmBulkDelete(false);
-                }}
-                className="text-[11px] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                data-testid="contacts-select-all"
+                onClick={onToggleSelectAll}
+                className="flex items-center gap-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] shrink-0"
               >
-                {t("webmail_next.deselect_all")}
+                {allVisibleChecked ? (
+                  <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-ai-accent-strong)]" />
+                ) : (
+                  <Square className="w-3.5 h-3.5" />
+                )}
+                <span>{t("webmail_next.contacts_select_all")}</span>
               </button>
-            )}
+              {totalCountLabel && (
+                <span
+                  data-testid="contacts-list-total"
+                  className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)]"
+                >
+                  ({totalCountLabel})
+                </span>
+              )}
+              {checkedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearChecked();
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="text-[11px] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                >
+                  {t("webmail_next.deselect_all")}
+                </button>
+              )}
+            </div>
+            <Select
+              value={sortBy}
+              onValueChange={(v) => onSortByChange(v as ContactsSortBy)}
+            >
+              <SelectTrigger
+                data-testid="contacts-sort-select"
+                aria-label={t("webmail_next.contacts_sort_label")}
+                className="h-6 w-auto min-w-[96px] px-2 text-[11px] border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="name">
+                  {t("webmail_next.contacts_sort_name")}
+                </SelectItem>
+                <SelectItem value="company">
+                  {t("webmail_next.contacts_sort_company")}
+                </SelectItem>
+                <SelectItem value="updated">
+                  {t("webmail_next.contacts_sort_updated")}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         )}
 
@@ -271,6 +330,17 @@ export function ContactsListPane({
                   <Mail className="w-3 h-3" />
                   <span>{t("webmail_next.contacts_bulk_compose")}</span>
                 </button>
+                {onBulkExportVcf && (
+                  <button
+                    type="button"
+                    data-testid="btn-bulk-export-vcf"
+                    onClick={onBulkExportVcf}
+                    className="px-2 py-1 rounded border border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1 text-[11px]"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>{t("webmail_next.contacts_export_vcf_short")}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="btn-bulk-delete"
@@ -395,7 +465,7 @@ export function ContactsListPane({
                 ))}
               </div>
             ) : (
-              <div>{contacts.map(renderContactRow)}</div>
+              <div>{sortedContacts.map(renderContactRow)}</div>
             )
           ) : view === "recent" ? (
             recentRecipients.length === 0 ? (

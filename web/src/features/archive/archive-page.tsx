@@ -47,6 +47,19 @@ interface Preview {
   expires_at: string;
 }
 
+function formatHumanBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let val = bytes / 1024;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+}
+
 export function ArchivePage() {
   const { currentTenant } = useAuth();
   return <ArchiveWorkspace key={currentTenant?.id ?? 0} />;
@@ -346,7 +359,7 @@ function ArchiveWorkspace() {
                   </h2>
                   <p className="text-sm text-muted-foreground break-all">
                     {entry.from_addr} · {formatH23DateTime(entry.received_at)} ·{" "}
-                    {entry.size_bytes.toLocaleString()} {t("archive.bytes")}
+                    {formatHumanBytes(entry.size_bytes)}
                   </p>
                   {entry.legal_hold && (
                     <p className="text-sm font-medium">{t("archive.held")}</p>
@@ -526,8 +539,7 @@ function ArchiveWorkspace() {
                 className="flex flex-wrap items-center justify-between gap-3"
               >
                 <span className="text-sm break-all">
-                  {attachment.name} · {attachment.size.toLocaleString()}{" "}
-                  {t("archive.bytes")}
+                  {attachment.name} · {formatHumanBytes(attachment.size)}
                 </span>
                 <Button
                   variant="outline"

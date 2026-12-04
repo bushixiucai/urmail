@@ -5,6 +5,16 @@ import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const MB_BYTES = 1024 * 1024;
+const GB_BYTES = 1024 * 1024 * 1024;
 
 /** Edits only this scope; clearing a field restores its inherited value. */
 export function SettingsEditor({
@@ -18,7 +28,8 @@ export function SettingsEditor({
   const errorMessage = useApiErrorMessage();
   const [locale, setLocale] = useState("");
   const [primary, setPrimary] = useState("");
-  const [quota, setQuota] = useState("");
+  const [quotaValue, setQuotaValue] = useState("");
+  const [quotaUnit, setQuotaUnit] = useState<"MB" | "GB">("GB");
   const [timezone, setTimezone] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -41,11 +52,19 @@ export function SettingsEditor({
         setLocale(typeof settings.locale === "string" ? settings.locale : "");
         const theme = settings.theme as Record<string, unknown> | undefined;
         setPrimary(typeof theme?.primary === "string" ? theme.primary : "");
-        setQuota(
-          typeof settings.mailbox_default_quota_bytes === "number"
-            ? String(settings.mailbox_default_quota_bytes)
-            : "",
-        );
+        if (typeof settings.mailbox_default_quota_bytes === "number") {
+          const bytes = settings.mailbox_default_quota_bytes;
+          if (bytes >= GB_BYTES && bytes % GB_BYTES === 0) {
+            setQuotaUnit("GB");
+            setQuotaValue(String(bytes / GB_BYTES));
+          } else {
+            setQuotaUnit("MB");
+            setQuotaValue(String(Math.round((bytes / MB_BYTES) * 100) / 100));
+          }
+        } else {
+          setQuotaValue("");
+          setQuotaUnit("GB");
+        }
         setTimezone(
           typeof settings.business_timezone === "string"
             ? settings.business_timezone
@@ -72,7 +91,13 @@ export function SettingsEditor({
               locale: locale || null,
               business_timezone: timezone || null,
               theme: primary ? { primary } : null,
-              mailbox_default_quota_bytes: quota === "" ? null : Number(quota),
+              mailbox_default_quota_bytes:
+                quotaValue.trim() === ""
+                  ? null
+                  : Math.round(
+                      Number(quotaValue) *
+                        (quotaUnit === "GB" ? GB_BYTES : MB_BYTES),
+                    ),
             }).filter(([key]) => edited.has(key)),
           ),
         },
@@ -130,19 +155,42 @@ export function SettingsEditor({
               pattern="#[0-9a-fA-F]{6}"
             />
           </label>
-          <label className="grid gap-1">
-            {t("page.settings.default_quota")}
-            <Input
-              type="number"
-              min="0"
-              step="1"
-              value={quota}
-              onChange={(e) => {
-                setQuota(e.target.value);
-                changed("mailbox_default_quota_bytes");
-              }}
-            />
-          </label>
+          <div className="grid gap-1">
+            <label htmlFor="settings-default-quota">
+              {t("page.settings.default_quota")}
+            </label>
+            <div className="flex gap-2">
+              <Input
+                id="settings-default-quota"
+                type="number"
+                min="0"
+                step="any"
+                placeholder={t("page.settings.inherit")}
+                value={quotaValue}
+                onChange={(e) => {
+                  setQuotaValue(e.target.value);
+                  changed("mailbox_default_quota_bytes");
+                }}
+              />
+              <Select
+                value={quotaUnit}
+                onValueChange={(val: "MB" | "GB") => {
+                  setQuotaUnit(val);
+                  if (quotaValue.trim() !== "") {
+                    changed("mailbox_default_quota_bytes");
+                  }
+                }}
+              >
+                <SelectTrigger className="w-24">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MB">MB</SelectItem>
+                  <SelectItem value="GB">GB</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
           <label className="grid gap-1">
             {t("page.settings.business_timezone")}
             <Input

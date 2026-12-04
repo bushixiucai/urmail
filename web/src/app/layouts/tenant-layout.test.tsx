@@ -15,6 +15,14 @@ vi.mock("@/app/providers", () => ({
   useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),
 }));
 
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({
+    mode: "light",
+    setMode: vi.fn(),
+    resolvedTheme: "light",
+  }),
+}));
+
 vi.mock("@/features/webmail/use-mailbox-native", () => ({
   useMailboxNative: () => ({ native: true, loaded: true }),
 }));
