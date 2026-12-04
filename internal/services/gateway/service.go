@@ -23,6 +23,7 @@ type Options struct {
 	DatabaseURL     string
 	PrincipalSecret string
 	Logger          *zap.Logger
+	OpenAPI         *OpenAPIDeps
 }
 
 // Service implements the gateway HTTP entrypoint.
@@ -31,6 +32,7 @@ type Service struct {
 	databaseURL string
 	signer      principal.Signer
 	logger      *zap.Logger
+	openAPI     *OpenAPIDeps
 	router      *gin.Engine
 }
 
@@ -60,6 +62,7 @@ func New(opts Options) (*Service, error) {
 		databaseURL: opts.DatabaseURL,
 		signer:      signer,
 		logger:      logger,
+		openAPI:     opts.OpenAPI,
 	}
 	s.router = s.buildRouter()
 	return s, nil
@@ -141,6 +144,9 @@ func (s *Service) buildRouter() *gin.Engine {
 
 	openV1 := r.Group("/api/open/v1")
 	openV1.GET("/meta", s.handleOpenMeta)
+	if s.openAPI != nil {
+		s.registerOpenAPI(openV1, s.openAPI)
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", "route not found"))
