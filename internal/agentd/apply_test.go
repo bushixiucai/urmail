@@ -606,3 +606,48 @@ func TestDiskDriftDetectionAndSelfHealing(t *testing.T) {
 		t.Fatalf("expected mode 0644 restored, got %v (err=%v)", info.Mode().Perm(), err)
 	}
 }
+
+func TestApplyRollbackRestoresAppliedManifestInAgentStateRoot(t *testing.T) {
+	m := testManager(t)
+	m.cfg.AgentStateRoot = "/var/lib/urmail-agent"
+	if err := os.MkdirAll(m.target(m.cfg.AgentStateRoot), 0o700); err != nil {
+		t.Fatalf("mkdir agent state root: %v", err)
+	}
+
+	if _, _, err := m.Apply(emptyApply()); err != nil {
+		t.Fatalf("initial apply failed: %v", err)
+	}
+
+	backupPath := m.target(m.appliedManifestBackupPath())
+	beforeData, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatalf("read initial applied_manifest.json: %v", err)
+	}
+
+	req := json.RawMessage(`{"postfix":{"Domains":[{"FQDN":"rollback.test","Transport":"virtual"}],"Mailboxes":[],"Aliases":[]},"dns":{"Zones":[]},"dkim":{"Domains":[]}}`)
+	m.run = func(_ context.Context, path string, args ...string) error {
+		if path == "/usr/sbin/postfix" && len(args) > 0 && args[0] == "check" {
+			return errors.New("simulated postfix check failure")
+		}
+		return testCommand(m, path, args...)
+	}
+
+	if _, _, err := m.Apply(req); err == nil {
+		t.Fatal("expected Apply to fail and roll back")
+	} else if strings.Contains(err.Error(), "rollback failed") {
+		t.Fatalf("rollback should succeed when AgentStateRoot is set, got: %v", err)
+	}
+
+	pendingFile := filepath.Join(m.target(m.cfg.AgentStateRoot), "pending.json")
+	if _, err := os.Stat(pendingFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pending.json should be cleared after rollback, stat err=%v", err)
+	}
+
+	afterData, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatalf("read restored applied_manifest.json: %v", err)
+	}
+	if string(afterData) != string(beforeData) {
+		t.Fatalf("applied_manifest.json mismatch after rollback")
+	}
+}
