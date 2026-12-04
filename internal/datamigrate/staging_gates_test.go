@@ -47,9 +47,9 @@ func TestSourceSchemaGate(t *testing.T) {
 	}{
 		{"supported", &schemaFakeSource{version: 159}, ""},
 		{"previous tip", &schemaFakeSource{version: 160}, ""},
-		{"supported tip (0161)", &schemaFakeSource{version: 161}, ""},
+		{"supported tip (latest)", &schemaFakeSource{version: S5SupportedPGSchemaMax}, ""},
 		{"old", &schemaFakeSource{version: 158}, "outside the supported range"},
-		{"unknown new", &schemaFakeSource{version: 162}, "outside the supported range"},
+		{"unknown new", &schemaFakeSource{version: S5SupportedPGSchemaMax + 1}, "outside the supported range"},
 		{"dirty", &schemaFakeSource{version: 159, dirty: true}, "dirty"},
 		{"missing", &schemaFakeSource{noRow: true}, "unknown"},
 	}

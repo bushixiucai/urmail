@@ -355,9 +355,10 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 	}
 
 	type seed struct {
-		name   string
-		check  string
-		insert string
+		name           string
+		check          string
+		insert         string
+		asPlatformRole bool
 	}
 	seeds := []seed{
 		{
@@ -436,9 +437,10 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 			// Explicit UPDATE only: the provisioning trigger forces 'pending'
 			// at INSERT; UPDATE models an already-provisioned domain (the
 			// same slice1 fixture convention the harness uses).
-			name:   "domain 45 ready",
-			check:  "SELECT count(*) FROM domains WHERE id=45 AND provisioning_state='ready'",
-			insert: "UPDATE domains SET provisioning_state='ready' WHERE id=45",
+			name:           "domain 45 ready",
+			check:          "SELECT count(*) FROM domains WHERE id=45 AND provisioning_state='ready'",
+			insert:         "UPDATE domains SET provisioning_state='ready' WHERE id=45",
+			asPlatformRole: true,
 		},
 		{
 			name:   "mailbox 30 alice",
@@ -453,6 +455,24 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 			return fmt.Errorf("check %s: %w", s.name, err)
 		}
 		if existing > 0 {
+			continue
+		}
+		if isPG && s.asPlatformRole {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("begin %s: %w", s.name, err)
+			}
+			if _, err := tx.ExecContext(ctx, "SET LOCAL ROLE urmail_platform"); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("role %s: %w", s.name, err)
+			}
+			if _, err := tx.ExecContext(ctx, s.insert); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("insert %s: %w", s.name, err)
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit %s: %w", s.name, err)
+			}
 			continue
 		}
 		if _, err := db.ExecContext(ctx, s.insert); err != nil {
