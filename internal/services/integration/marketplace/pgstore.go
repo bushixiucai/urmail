@@ -1,0 +1,170 @@
+package marketplace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// PGStore implements StateStore against PostgreSQL integration.plugins,
+// integration.tenant_plugins, and identity.oauth_clients.
+type PGStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGStore returns a PostgreSQL-backed marketplace StateStore.
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+
+var _ StateStore = (*PGStore)(nil)
+
+func (s *PGStore) checkPool() error {
+	if s == nil || s.pool == nil {
+		return errors.New("marketplace: nil postgres pool")
+	}
+	return nil
+}
+
+func parseTenantID(tenantID string) (int64, error) {
+	trimmed := strings.TrimSpace(tenantID)
+	if trimmed == "" {
+		return 0, ErrInvalidTenantID
+	}
+	tid, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || tid <= 0 {
+		return 0, fmt.Errorf("%w: %q", ErrInvalidTenantID, tenantID)
+	}
+	return tid, nil
+}
+
+func (s *PGStore) withTenantTx(ctx context.Context, tenantID int64, fn func(tx pgx.Tx) error) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ListInstalledPlugins returns all operator-installed plugins from integration.plugins.
+func (s *PGStore) ListInstalledPlugins(ctx context.Context) ([]PluginInstallation, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, version, image_digest, installed_at
+		 FROM integration.plugins
+		 ORDER BY id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PluginInstallation
+	for rows.Next() {
+		var inst PluginInstallation
+		if err := rows.Scan(&inst.PluginID, &inst.Version, &inst.Digest, &inst.InstalledAt); err != nil {
+			return nil, err
+		}
+		out = append(out, inst)
+	}
+	return out, rows.Err()
+}
+
+// ListTenantPluginStates returns plugin enablement states for tenantID inside an RLS transaction.
+func (s *PGStore) ListTenantPluginStates(ctx context.Context, tenantID string) ([]TenantPluginState, error) {
+	tid, err := parseTenantID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []TenantPluginState
+	err = s.withTenantTx(ctx, tid, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT tenant_id, plugin_id, enabled, created_at
+			 FROM integration.tenant_plugins
+			 WHERE tenant_id = $1
+			 ORDER BY id ASC`,
+			tid,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var rowTenantID int64
+			var st TenantPluginState
+			if err := rows.Scan(&rowTenantID, &st.PluginID, &st.Enabled, &st.UpdatedAt); err != nil {
+				return err
+			}
+			st.TenantID = strconv.FormatInt(rowTenantID, 10)
+			out = append(out, st)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ListTenantOAuthApps returns tenant-scoped OAuth client authorizations from identity.oauth_clients.
+func (s *PGStore) ListTenantOAuthApps(ctx context.Context, tenantID string) ([]OAuthAppAuthorization, error) {
+	tid, err := parseTenantID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []OAuthAppAuthorization
+	err = s.withTenantTx(ctx, tid, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT client_id, name, allowed_scopes, approved, revoked_at, created_at
+			 FROM identity.oauth_clients
+			 WHERE tenant_id = $1
+			 ORDER BY id ASC`,
+			tid,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var clientID, name string
+			var scopes []string
+			var approved bool
+			var revokedAt *time.Time
+			var createdAt time.Time
+			if err := rows.Scan(&clientID, &name, &scopes, &approved, &revokedAt, &createdAt); err != nil {
+				return err
+			}
+			out = append(out, OAuthAppAuthorization{
+				TenantID:     strconv.FormatInt(tid, 10),
+				AppID:        clientID,
+				ClientID:     clientID,
+				Name:         name,
+				Scopes:       scopes,
+				Authorized:   approved && revokedAt == nil,
+				AuthorizedAt: createdAt,
+			})
+		}
+		return rows.Err()
+	})
+	return out, err
+}

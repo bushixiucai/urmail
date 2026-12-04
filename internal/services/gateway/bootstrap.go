@@ -1,0 +1,395 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
+	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
+	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
+	"github.com/bushixiucai/urmail/internal/services/identity/pat"
+	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
+	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
+	"github.com/bushixiucai/urmail/internal/services/messaging/send"
+	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
+	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
+)
+
+func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {
+	if strings.TrimSpace(opts.DatabaseURL) == "" {
+		return opts.OpenAPI, nil, nil, nil, nil
+	}
+
+	pool, err := pgxpool.New(ctx, opts.DatabaseURL)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("gateway: connect postgres: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, nil, nil, nil, fmt.Errorf("gateway: ping postgres: %w", err)
+	}
+
+	platformPool := pool
+	if platURL := strings.TrimSpace(opts.PlatformDatabaseURL); platURL != "" {
+		pp, err := pgxpool.New(ctx, platURL)
+		if err != nil {
+			pool.Close()
+			return nil, nil, nil, nil, fmt.Errorf("gateway: connect platform postgres: %w", err)
+		}
+		if err := pp.Ping(ctx); err != nil {
+			pp.Close()
+			pool.Close()
+			return nil, nil, nil, nil, fmt.Errorf("gateway: ping platform postgres: %w", err)
+		}
+		platformPool = pp
+	}
+	closePools := func() {
+		if platformPool != nil && platformPool != pool {
+			platformPool.Close()
+		}
+		pool.Close()
+	}
+
+	pepper := strings.TrimSpace(opts.APIKeyPepper)
+	if pepper == "" {
+		pepper = strings.TrimSpace(opts.PrincipalSecret)
+	}
+	if pepper == "" {
+		pepper = "urmail-v2-default-pepper"
+	}
+
+	apiKeySvc, err := apikey.NewService(apikey.NewPGStore(platformPool), pepper)
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	patSvc, err := pat.NewService(pat.NewPGStore(platformPool), pepper)
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	oauthSvc, err := oauth.NewService(oauth.NewPGStore(platformPool), pepper)
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	adminSvc, err := admin.New(admin.NewPGStore(platformPool))
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	cipherKey := sha256.Sum256([]byte(pepper))
+	cipher, err := sso.NewAESGCMCipher(cipherKey[:])
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	ssoSvc, err := sso.NewService(sso.Options{
+		Store:       sso.NewPGStore(pool),
+		Provisioner: &pgSSOProvisioner{pool: platformPool},
+		Cipher:      cipher,
+	})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	outboxStore := outbox.NewPGStore(platformPool)
+	sendStore := send.NewPGStore(pool)
+	sendSvc, err := send.New(send.Options{
+		Directory:           sendStore,
+		MailboxSender:       &pgMailboxSender{pool: pool},
+		TransactionalSender: &pgTransactionalSender{store: sendStore},
+		SuppressionChecker:  &pgSuppressionChecker{pool: pool},
+		RateQuotaLimiter:    newSendQuotaLimiter(),
+		Outbox:              &pgOutboxPublisher{pool: pool, pub: outbox.NewPublisher()},
+	})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	grantsSvc, err := grants.New(grants.NewPGStore(pool), nil)
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	openMailSvc, err := openmail.New(openmail.Options{
+		Store:      openmail.NewPGStore(pool),
+		Authorizer: grantsSvc,
+	})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	webhookDispatcher, err := webhook.NewDispatcher(webhook.NewPGStore(pool), webhook.Config{})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	pluginSvc, err := plugin.NewService(plugin.NewPGStore(pool), &pgPluginClientBinder{oauth: oauthSvc})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	marketplaceSvc, err := marketplace.New(marketplace.Options{
+		Store: marketplace.NewPGStore(pool),
+	})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	opsSvc, err := opsopenapi.New(opsopenapi.NewPGStore(platformPool), nil)
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+
+	relay, err := outbox.NewRelay(
+		outboxStore,
+		func(ctx context.Context, ev outbox.Event) error {
+			return webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload)
+		},
+		outbox.RelayConfig{
+			PollInterval: 5 * time.Second,
+			Wakeup:       outbox.NewPGWakeupSource(platformPool),
+		},
+	)
+	if err != nil {
+		logger.Warn("outbox relay init skipped", zap.Error(err))
+		relay = nil
+	}
+
+	deps := &OpenAPIDeps{
+		APIKeys:     apiKeySvc,
+		PATs:        patSvc,
+		OAuth:       oauthSvc,
+		Admin:       adminSvc,
+		SSO:         ssoSvc,
+		Send:        sendSvc,
+		OpenMail:    openMailSvc,
+		Grants:      grantsSvc,
+		Webhooks:    webhookDispatcher,
+		Plugins:     pluginSvc,
+		Marketplace: marketplaceSvc,
+		Ops:         opsSvc,
+		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
+			CredentialLimit: 600,
+			TenantLimit:     6000,
+			Window:          time.Minute,
+		}),
+	}
+	return deps, pool, platformPool, relay, nil
+}
+
+type pgSSOProvisioner struct {
+	pool *pgxpool.Pool
+}
+
+func (p *pgSSOProvisioner) ResolveOrProvisionUser(ctx context.Context, tenantID int64, email, displayName string) (int64, *int64, bool, error) {
+	norm := strings.ToLower(strings.TrimSpace(email))
+	var userID int64
+	var mailboxID *int64
+	err := p.pool.QueryRow(ctx, `SELECT id FROM public.users WHERE lower(email) = $1`, norm).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := p.pool.QueryRow(ctx,
+			`INSERT INTO public.users (email, password_hash, display_name, status)
+			 VALUES ($1, '!sso', NULLIF($2, ''), 'active')
+			 RETURNING id`,
+			norm, displayName,
+		).Scan(&userID); err != nil {
+			return 0, nil, false, err
+		}
+		var mbID int64
+		if err := p.pool.QueryRow(ctx, `SELECT id FROM public.mailboxes WHERE tenant_id = $1 AND lower(address) = $2`, tenantID, norm).Scan(&mbID); err == nil {
+			mailboxID = &mbID
+		}
+		return userID, mailboxID, true, nil
+	}
+	if err != nil {
+		return 0, nil, false, err
+	}
+	var mbID int64
+	if err := p.pool.QueryRow(ctx, `SELECT id FROM public.mailboxes WHERE tenant_id = $1 AND lower(address) = $2`, tenantID, norm).Scan(&mbID); err == nil {
+		mailboxID = &mbID
+	}
+	return userID, mailboxID, false, nil
+}
+
+func (p *pgSSOProvisioner) DisableUser(ctx context.Context, tenantID, userID int64) error {
+	_, err := p.pool.Exec(ctx, `UPDATE public.users SET status = 'disabled' WHERE id = $1`, userID)
+	return err
+}
+
+func (p *pgSSOProvisioner) SetAppPasswordOnly(ctx context.Context, tenantID, userID int64, enabled bool) error {
+	return nil
+}
+
+type pgMailboxSender struct {
+	pool *pgxpool.Pool
+}
+
+func (s *pgMailboxSender) SendMailbox(ctx context.Context, p principal.Principal, mb send.MailboxRecord, req send.Request) (send.MailboxSendResult, error) {
+	msgID := "<" + uuid.NewString() + "@urmail.local>"
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return send.MailboxSendResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(p.TenantID, 10)); err != nil {
+		return send.MailboxSendResult{}, err
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO mailbox.openmail_messages
+		 (tenant_id, mailbox_id, sender, recipients, subject, snippet, text_body, html_body, is_read, received_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, now())`,
+		p.TenantID, mb.ID, mb.Address, req.To, req.Subject, req.Subject, req.TextBody, req.HTMLBody,
+	)
+	if err != nil {
+		return send.MailboxSendResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return send.MailboxSendResult{}, err
+	}
+	return send.MailboxSendResult{
+		MessageID:       msgID,
+		SentCopyWritten: true,
+		QuotaCounted:    true,
+	}, nil
+}
+
+type pgTransactionalSender struct {
+	store *send.PGStore
+}
+
+func (s *pgTransactionalSender) SendTransactional(ctx context.Context, p principal.Principal, sender send.TransactionalSenderRecord, req send.Request) (send.TransactionalSendResult, error) {
+	msgID := "<" + uuid.NewString() + "@tx.urmail.local>"
+	for _, rcpt := range req.To {
+		if _, err := s.store.RecordTransactionalMessage(ctx, send.TransactionalMessage{
+			TenantID:          p.TenantID,
+			SenderAddress:     sender.Address,
+			Recipient:         rcpt,
+			Subject:           req.Subject,
+			Status:            "queued",
+			ProviderMessageID: msgID,
+		}); err != nil {
+			return send.TransactionalSendResult{}, err
+		}
+	}
+	return send.TransactionalSendResult{
+		MessageID:         msgID,
+		ProviderMessageID: msgID,
+	}, nil
+}
+
+type pgSuppressionChecker struct {
+	pool *pgxpool.Pool
+}
+
+func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64, address string) (bool, error) {
+	var suppressed bool
+	tx, err := c.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return false, err
+	}
+	err = tx.QueryRow(ctx,
+		`SELECT EXISTS(
+		   SELECT 1 FROM public.marketing_suppressions
+		   WHERE tenant_id = $1 AND lower(email) = $2
+		 )`,
+		tenantID, strings.ToLower(strings.TrimSpace(address)),
+	).Scan(&suppressed)
+	if err != nil {
+		return false, nil
+	}
+	_ = tx.Commit(ctx)
+	return suppressed, nil
+}
+
+type sendQuotaLimiter struct {
+	mu      sync.Mutex
+	buckets map[int64]int
+}
+
+func newSendQuotaLimiter() *sendQuotaLimiter {
+	return &sendQuotaLimiter{buckets: make(map[int64]int)}
+}
+
+func (l *sendQuotaLimiter) AllowAndConsume(ctx context.Context, sender send.TransactionalSenderRecord, recipientCount int) error {
+	if sender.DailyQuota <= 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.buckets[sender.ID]+recipientCount > sender.DailyQuota {
+		return send.ErrDailyQuotaExceeded
+	}
+	l.buckets[sender.ID] += recipientCount
+	return nil
+}
+
+type pgOutboxPublisher struct {
+	pool *pgxpool.Pool
+	pub  *outbox.Publisher
+}
+
+func (p *pgOutboxPublisher) Publish(ctx context.Context, tenantID int64, eventType string, payload any) (int64, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return 0, err
+	}
+	id, err := p.pub.PublishTx(ctx, tx, tenantID, eventType, payload)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+type pgPluginClientBinder struct {
+	oauth *oauth.Service
+}
+
+func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (string, error) {
+	resp, err := b.oauth.RegisterDynamicClient(ctx, oauth.DynamicClientRegistrationRequest{
+		TenantID:                &tenantID,
+		ClientName:              "plugin:" + pluginID,
+		GrantTypes:              []string{"client_credentials"},
+		Scopes:                  scopes,
+		TokenEndpointAuthMethod: "client_secret_basic",
+	})
+	if err != nil {
+		return "", err
+	}
+	return resp.Client.ClientID, nil
+}
