@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -41,10 +44,11 @@ type OpenAPIDeps struct {
 	OpenMail    *openmail.Service
 	Grants      *grants.Service
 	Webhooks    *webhook.Dispatcher
-	Plugins     *plugin.Service
-	Marketplace *marketplace.Service
-	Ops         *opsopenapi.Service
-	RateLimiter *ratelimit.DualLimiter
+	Plugins         *plugin.Service
+	Marketplace     *marketplace.Service
+	Ops             *opsopenapi.Service
+	RateLimiter     *ratelimit.DualLimiter
+	SessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
 }
 
 type idempotencyEntry struct {
@@ -245,6 +249,25 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.Header("ETag", t.ETag)
 			c.JSON(http.StatusOK, t)
 		})
+		authed.GET("/domains", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			tenantID := p.TenantID
+			if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
+				if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+					tenantID = parsed
+				}
+			}
+			limit, _ := strconv.Atoi(c.Query("limit"))
+			res, err := deps.Admin.ListDomains(c.Request.Context(), p, tenantID, admin.PageRequest{
+				Cursor: c.Query("cursor"),
+				Limit:  limit,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
 		authed.POST("/domains", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			var in admin.CreateDomainInput
@@ -259,6 +282,25 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			c.JSON(http.StatusCreated, d)
 		})
+		authed.GET("/mailboxes", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			tenantID := p.TenantID
+			if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
+				if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+					tenantID = parsed
+				}
+			}
+			limit, _ := strconv.Atoi(c.Query("limit"))
+			res, err := deps.Admin.ListMailboxes(c.Request.Context(), p, tenantID, admin.PageRequest{
+				Cursor: c.Query("cursor"),
+				Limit:  limit,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
 		authed.POST("/mailboxes", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			var in admin.CreateMailboxInput
@@ -272,6 +314,25 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			c.JSON(http.StatusCreated, m)
+		})
+		authed.GET("/aliases", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			tenantID := p.TenantID
+			if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
+				if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+					tenantID = parsed
+				}
+			}
+			limit, _ := strconv.Atoi(c.Query("limit"))
+			res, err := deps.Admin.ListAliases(c.Request.Context(), p, tenantID, admin.PageRequest{
+				Cursor: c.Query("cursor"),
+				Limit:  limit,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
 		})
 		authed.POST("/directory/sync", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -362,8 +423,224 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 	}
 
-	// Webhook replay.
+	// API Keys & PATs management.
+	if deps.APIKeys != nil {
+		authed.GET("/api-keys", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var tid *int64
+			if p.TenantID > 0 && p.Role != "platform_admin" {
+				t := p.TenantID
+				tid = &t
+			}
+			items, err := deps.APIKeys.List(c.Request.Context(), tid)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"api_keys": mapAPIKeysJSON(items)})
+		})
+		authed.POST("/api-keys", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var req struct {
+				Name        string   `json:"name"`
+				ScopeLevel  string   `json:"scope_level"`
+				TenantID    *int64   `json:"tenant_id"`
+				Scopes      []string `json:"scopes"`
+				IPAllowlist []string `json:"ip_allowlist"`
+				ExpiresAt   string   `json:"expires_at"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			scopeLevel := apikey.ScopeLevel(strings.TrimSpace(req.ScopeLevel))
+			tenantID := req.TenantID
+			if p.Role != "platform_admin" {
+				scopeLevel = apikey.ScopeLevelTenant
+				t := p.TenantID
+				tenantID = &t
+			} else if scopeLevel == "" {
+				if tenantID != nil && *tenantID > 0 {
+					scopeLevel = apikey.ScopeLevelTenant
+				} else {
+					scopeLevel = apikey.ScopeLevelPlatform
+				}
+			}
+			var allowlist []netip.Prefix
+			for _, raw := range req.IPAllowlist {
+				pfx, err := netip.ParsePrefix(strings.TrimSpace(raw))
+				if err != nil {
+					problem.Write(c, problem.BadRequest("INVALID_CIDR", "Bad Request", err.Error()))
+					return
+				}
+				allowlist = append(allowlist, pfx)
+			}
+			var expiresAt *time.Time
+			if strings.TrimSpace(req.ExpiresAt) != "" {
+				t, err := time.Parse(time.RFC3339, strings.TrimSpace(req.ExpiresAt))
+				if err != nil {
+					problem.Write(c, problem.BadRequest("INVALID_EXPIRES_AT", "Bad Request", err.Error()))
+					return
+				}
+				expiresAt = &t
+			}
+			createdBy := p.UserID
+			if createdBy <= 0 {
+				createdBy = 1
+			}
+			res, err := deps.APIKeys.Create(c.Request.Context(), apikey.CreateParams{
+				TenantID:        tenantID,
+				CreatedByUserID: createdBy,
+				Name:            req.Name,
+				ScopeLevel:      scopeLevel,
+				Scopes:          req.Scopes,
+				IPAllowlist:     allowlist,
+				ExpiresAt:       expiresAt,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{
+				"api_key": mapAPIKeyJSON(res.Key),
+				"token":   res.Plaintext,
+			})
+		})
+		authed.DELETE("/api-keys/:id", func(c *gin.Context) {
+			id, ok := parseIDParam(c, "id")
+			if !ok {
+				return
+			}
+			if err := deps.APIKeys.Revoke(c.Request.Context(), id); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.Status(http.StatusNoContent)
+		})
+	}
+
+	if deps.PATs != nil {
+		authed.GET("/pats", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			items, err := deps.PATs.List(c.Request.Context(), p.TenantID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"pats": mapPATsJSON(items)})
+		})
+		authed.POST("/pats", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var req struct {
+				TenantID  int64    `json:"tenant_id"`
+				MailboxID int64    `json:"mailbox_id"`
+				Name      string   `json:"name"`
+				Scopes    []string `json:"scopes"`
+				ExpiresAt string   `json:"expires_at"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			tenantID := p.TenantID
+			if tenantID <= 0 {
+				tenantID = req.TenantID
+			}
+			mailboxID := p.MailboxID
+			if mailboxID <= 0 {
+				mailboxID = req.MailboxID
+			}
+			userID := p.UserID
+			if userID <= 0 {
+				userID = 1
+			}
+			var expiresAt *time.Time
+			if strings.TrimSpace(req.ExpiresAt) != "" {
+				t, err := time.Parse(time.RFC3339, strings.TrimSpace(req.ExpiresAt))
+				if err != nil {
+					problem.Write(c, problem.BadRequest("INVALID_EXPIRES_AT", "Bad Request", err.Error()))
+					return
+				}
+				expiresAt = &t
+			}
+			res, err := deps.PATs.Create(c.Request.Context(), pat.CreateParams{
+				TenantID:  tenantID,
+				MailboxID: mailboxID,
+				UserID:    userID,
+				Name:      req.Name,
+				Scopes:    req.Scopes,
+				ExpiresAt: expiresAt,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{
+				"pat":   mapPATJSON(res.Token),
+				"token": res.Plaintext,
+			})
+		})
+		authed.DELETE("/pats/:id", func(c *gin.Context) {
+			id, ok := parseIDParam(c, "id")
+			if !ok {
+				return
+			}
+			if err := deps.PATs.Revoke(c.Request.Context(), id); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.Status(http.StatusNoContent)
+		})
+	}
+
+	// Webhook endpoints & replay.
 	if deps.Webhooks != nil {
+		authed.GET("/webhooks", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.TenantID <= 0 {
+				c.JSON(http.StatusOK, gin.H{"webhooks": []any{}})
+				return
+			}
+			items, err := deps.Webhooks.ListEndpoints(c.Request.Context(), p.TenantID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"webhooks": mapWebhooksJSON(items)})
+		})
+		authed.POST("/webhooks", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			var req struct {
+				URL        string   `json:"url"`
+				EventTypes []string `json:"event_types"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			secret := randomWebhookSecret()
+			ep, err := deps.Webhooks.CreateEndpoint(c.Request.Context(), p.TenantID, req.URL, req.EventTypes, secret)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{
+				"endpoint": mapWebhookJSON(ep),
+				"secret":   secret,
+			})
+		})
+		authed.DELETE("/webhooks/:id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			id, ok := parseIDParam(c, "id")
+			if !ok {
+				return
+			}
+			if err := deps.Webhooks.DeleteEndpoint(c.Request.Context(), p.TenantID, id); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.Status(http.StatusNoContent)
+		})
 		authed.POST("/webhooks/deliveries/:delivery_id/replay", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			delID, ok := parseIDParam(c, "delivery_id")
@@ -380,6 +657,19 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 	// SSO metadata / LDAP sync.
 	if deps.SSO != nil {
+		authed.GET("/sso/providers", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.TenantID <= 0 {
+				c.JSON(http.StatusOK, gin.H{"providers": []any{}})
+				return
+			}
+			items, err := deps.SSO.ListProviders(c.Request.Context(), p.TenantID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"providers": mapSSOProvidersJSON(items)})
+		})
 		authed.GET("/sso/saml/metadata", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			providerID, ok := parseIDQuery(c, "provider_id")
@@ -523,6 +813,34 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
 		const bearerPrefix = "Bearer "
+		if authHeader == "" && deps.SessionResolver != nil && strings.TrimSpace(c.GetHeader("Cookie")) != "" {
+			sp, err := deps.SessionResolver(c.Request.Context(), c.Request)
+			if err != nil || sp == nil {
+				problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "invalid or expired session"))
+				c.Abort()
+				return
+			}
+			now := time.Now().UTC()
+			p := *sp
+			if p.IssuedAt == 0 {
+				p.IssuedAt = now.Unix()
+			}
+			if p.ExpiresAt == 0 {
+				p.ExpiresAt = now.Add(principal.DefaultTTL).Unix()
+			}
+			if p.JTI == "" {
+				p.JTI = uuid.NewString()
+			}
+			if s.signer != nil {
+				if signed, err := s.signer.Sign(p); err == nil {
+					c.Request.Header.Set("X-UrMail-Principal", signed)
+				}
+			}
+			ctx := principal.WithContext(c.Request.Context(), p)
+			c.Request = c.Request.WithContext(ctx)
+			c.Next()
+			return
+		}
 		if !strings.HasPrefix(authHeader, bearerPrefix) {
 			problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "missing bearer token"))
 			c.Abort()
@@ -714,4 +1032,107 @@ func writeDomainError(c *gin.Context, err error) {
 	default:
 		problem.Write(c, problem.BadRequest("BAD_REQUEST", "Bad Request", err.Error()))
 	}
+}
+
+func randomWebhookSecret() string {
+	var buf [24]byte
+	_, _ = rand.Read(buf[:])
+	return "whsec_" + hex.EncodeToString(buf[:])
+}
+
+func mapAPIKeyJSON(k *apikey.APIKey) gin.H {
+	if k == nil {
+		return gin.H{}
+	}
+	allowlist := make([]string, 0, len(k.IPAllowlist))
+	for _, pfx := range k.IPAllowlist {
+		allowlist = append(allowlist, pfx.String())
+	}
+	return gin.H{
+		"id":                 k.ID,
+		"tenant_id":          k.TenantID,
+		"created_by_user_id": k.CreatedByUserID,
+		"name":               k.Name,
+		"prefix":             k.Prefix,
+		"scope_level":        k.ScopeLevel,
+		"scopes":             k.Scopes,
+		"ip_allowlist":       allowlist,
+		"expires_at":         k.ExpiresAt,
+		"revoked_at":         k.RevokedAt,
+		"last_used_at":       k.LastUsedAt,
+		"created_at":         k.CreatedAt,
+	}
+}
+
+func mapAPIKeysJSON(items []*apikey.APIKey) []gin.H {
+	out := make([]gin.H, 0, len(items))
+	for _, k := range items {
+		out = append(out, mapAPIKeyJSON(k))
+	}
+	return out
+}
+
+func mapPATJSON(p *pat.PAT) gin.H {
+	if p == nil {
+		return gin.H{}
+	}
+	return gin.H{
+		"id":           p.ID,
+		"tenant_id":    p.TenantID,
+		"mailbox_id":   p.MailboxID,
+		"user_id":      p.UserID,
+		"name":         p.Name,
+		"prefix":       p.Prefix,
+		"scopes":       p.Scopes,
+		"expires_at":   p.ExpiresAt,
+		"revoked_at":   p.RevokedAt,
+		"last_used_at": p.LastUsedAt,
+		"created_at":   p.CreatedAt,
+	}
+}
+
+func mapPATsJSON(items []*pat.PAT) []gin.H {
+	out := make([]gin.H, 0, len(items))
+	for _, p := range items {
+		out = append(out, mapPATJSON(p))
+	}
+	return out
+}
+
+func mapWebhookJSON(ep webhook.Endpoint) gin.H {
+	return gin.H{
+		"id":                   ep.ID,
+		"tenant_id":            ep.TenantID,
+		"url":                  ep.URL,
+		"event_types":          ep.EventTypes,
+		"enabled":              ep.Enabled,
+		"consecutive_failures": ep.ConsecutiveFailures,
+		"disabled_reason":      ep.DisabledReason,
+		"created_at":           ep.CreatedAt,
+		"updated_at":           ep.UpdatedAt,
+	}
+}
+
+func mapWebhooksJSON(items []webhook.Endpoint) []gin.H {
+	out := make([]gin.H, 0, len(items))
+	for _, ep := range items {
+		out = append(out, mapWebhookJSON(ep))
+	}
+	return out
+}
+
+func mapSSOProvidersJSON(items []sso.Provider) []gin.H {
+	out := make([]gin.H, 0, len(items))
+	for _, p := range items {
+		out = append(out, gin.H{
+			"id":         p.ID,
+			"tenant_id":  p.TenantID,
+			"name":       p.Name,
+			"protocol":   p.Protocol,
+			"enabled":    p.Enabled,
+			"created_at": p.CreatedAt,
+			"updated_at": p.UpdatedAt,
+		})
+	}
+	return out
 }

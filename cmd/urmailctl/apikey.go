@@ -269,13 +269,13 @@ func resolveAPIKeyDatabaseURL(flagVal string) (string, error) {
 	if v := strings.TrimSpace(flagVal); v != "" {
 		return v, nil
 	}
-	if v := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")); v != "" {
-		return v, nil
-	}
 	if v := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL_PLATFORM")); v != "" {
 		return v, nil
 	}
-	return "", errors.New("apikey requires --database-url, URMAIL_DATABASE_URL, or URMAIL_DATABASE_URL_PLATFORM")
+	if v := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")); v != "" {
+		return v, nil
+	}
+	return "", errors.New("apikey requires --database-url, URMAIL_DATABASE_URL_PLATFORM, or URMAIL_DATABASE_URL")
 }
 
 func resolveAPIKeyPepper() (string, error) {

@@ -25,6 +25,7 @@ type Options struct {
 	ListenAddr          string
 	DatabaseURL         string
 	PlatformDatabaseURL string
+	UrmaildBaseURL      string
 	PrincipalSecret     string
 	APIKeyPepper        string
 	Logger              *zap.Logger

@@ -265,6 +265,27 @@ func (s *Service) Revoke(ctx context.Context, id int64) error {
 	return s.store.Revoke(ctx, id, s.now())
 }
 
+type keyLister interface {
+	List(ctx context.Context, tenantID *int64) ([]*Record, error)
+}
+
+// List returns API keys optionally filtered by tenantID when supported by the backing store.
+func (s *Service) List(ctx context.Context, tenantID *int64) ([]*APIKey, error) {
+	lister, ok := s.store.(keyLister)
+	if !ok {
+		return nil, nil
+	}
+	recs, err := lister.List(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*APIKey, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, toAPIKey(r))
+	}
+	return out, nil
+}
+
 func validateCreateParams(p CreateParams) error {
 	if strings.TrimSpace(p.Name) == "" || p.CreatedByUserID <= 0 {
 		return ErrInvalidInput

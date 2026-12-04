@@ -36,6 +36,7 @@ type Config struct {
 	ListenAddr          string
 	DatabaseURL         string
 	PlatformDatabaseURL string
+	UrmaildBaseURL      string
 	PrincipalSecret     string
 	APIKeyPepper        string
 	Logger              *zap.Logger
@@ -62,6 +63,7 @@ var registry = map[string]Constructor{
 			ListenAddr:          cfg.ListenAddr,
 			DatabaseURL:         cfg.DatabaseURL,
 			PlatformDatabaseURL: cfg.PlatformDatabaseURL,
+			UrmaildBaseURL:      cfg.UrmaildBaseURL,
 			PrincipalSecret:     cfg.PrincipalSecret,
 			APIKeyPepper:        cfg.APIKeyPepper,
 			Logger:              cfg.Logger,
