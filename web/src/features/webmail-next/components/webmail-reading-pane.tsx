@@ -208,6 +208,8 @@ function SanitizedHtmlFrame({
   // Re-measure once the srcdoc has parsed and again after its images
   // load — an <img> without intrinsic size collapses to ~0px, so the
   // first pass can undershoot.
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const handleLoad = useCallback(() => {
     onReady();
     remeasure();
@@ -245,12 +247,42 @@ function SanitizedHtmlFrame({
         observer.observe(body);
       }
     };
-    if (frame.contentDocument?.body) {
+    const signalInteractiveReady = () => {
+      const doc = frame.contentDocument;
+      if (
+        !doc ||
+        doc.readyState === "loading" ||
+        !doc.body ||
+        !(doc.body.childNodes?.length > 0)
+      ) {
+        return false;
+      }
       attach();
-    } else {
-      frame.addEventListener("load", attach, { once: true });
+      onReadyRef.current();
+      return true;
+    };
+    let pollTimer: number | undefined;
+    const stopPoll = () => {
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+    };
+    const handleFrameLoad = () => {
+      stopPoll();
+      attach();
+    };
+    if (!signalInteractiveReady()) {
+      pollTimer = window.setInterval(() => {
+        if (signalInteractiveReady()) {
+          stopPoll();
+        }
+      }, 40);
+      frame.addEventListener("load", handleFrameLoad, { once: true });
     }
     return () => {
+      stopPoll();
+      frame.removeEventListener("load", handleFrameLoad);
       observer?.disconnect();
       if (resizeDebounce.current != null) {
         window.clearTimeout(resizeDebounce.current);

@@ -3295,3 +3295,113 @@ describe("rules probe gating (REVIEW-UIUX-018)", () => {
     expect(mailboxApi.getMailboxRules).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("instant read mark & optimistic unread update", () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    queryClient = createTestQueryClient();
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "Inbox", name_enc: "INBOX", delimiter: "/", unseen: 3 },
+      ],
+    });
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue({
+      messages: [
+        {
+          uid: 501,
+          uid_validity: 7,
+          subject: "Instant Read Mail",
+          from: [{ name: "Sender", email: "sender@example.com" }],
+          date: "2026-12-04T07:00:00Z",
+          flags: [],
+          size: 512,
+          conversation_id: "conv-501",
+          conversation_unread: 1,
+          conversation_count: 1,
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+      uid_validity: 7,
+    });
+    vi.mocked(mailboxApi.getMessage).mockResolvedValue({
+      uid: 501,
+      uid_validity: 7,
+      subject: "Instant Read Mail",
+      from: [{ name: "Sender", email: "sender@example.com" }],
+      to: [{ name: "Me", email: "me@example.com" }],
+      date: "2026-12-04T07:00:00Z",
+      flags: [],
+      size: 512,
+      text: "Quick body",
+      attachments: [],
+    } as never);
+    vi.mocked(mailboxApi.getMailboxQuota).mockRejectedValue(new Error("quota"));
+    vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValue({
+      preferences: {},
+    } as never);
+    vi.mocked(fetchThreadMembers).mockResolvedValue({
+      thread_id: 501,
+      conversation_id: "conv-501",
+      total: 1,
+      unread_count: 1,
+      scope: "indexed",
+      messages: [],
+      has_more_older: false,
+    } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it("defaults to instant read mark and optimistically clears list & folder unread counts before POST /flags settles", async () => {
+    let resolveFlags!: () => void;
+    vi.mocked(mailboxApi.flagMessages).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFlags = () => resolve({ updated: 1 } as never);
+        }),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/webmail/inbox"]}>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Instant Read Mail")).toBeTruthy(),
+    );
+    expect(screen.getByText("3")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Instant Read Mail"));
+
+    await waitFor(() =>
+      expect(mailboxApi.flagMessages).toHaveBeenCalledWith("INBOX", {
+        uids: [501],
+        uid_validity: 7,
+        add: ["\\Seen"],
+        remove: [],
+      }),
+    );
+
+    // Optimistic updates happened synchronously before flagMessages resolves
+    expect(screen.getByText("2")).toBeTruthy();
+    const listCache = queryClient.getQueriesData<{
+      pages: { messages: { uid: number; conversation_unread?: number }[] }[];
+    }>({ queryKey: ["webmail", "messages"] });
+    const cachedRow = listCache[0]?.[1]?.pages[0]?.messages.find(
+      (m) => m.uid === 501,
+    );
+    expect(cachedRow?.conversation_unread).toBe(0);
+
+    resolveFlags();
+  });
+});

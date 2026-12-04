@@ -39,7 +39,10 @@ import { WebmailShortcutHelp } from "./components/webmail-shortcut-help";
 import { WebmailMoveNotice } from "./components/webmail-move-notice";
 import { useMailboxShortcuts } from "./hooks/use-mailbox-shortcuts";
 import { useThreadMembers } from "./hooks/use-thread-members";
-import { threadMemberKey } from "./lib/thread-members-api";
+import {
+  threadMemberKey,
+  type ThreadMembersResponse,
+} from "./lib/thread-members-api";
 import { resolveStackMember } from "./lib/thread-relay";
 import type { ThreadSummaryState } from "./components/webmail-thread-summary-bar";
 import type { SelectionApi } from "./components/webmail-message-list";
@@ -121,6 +124,7 @@ import {
   getMailboxSettings,
   listMailboxIdentities,
   type AttachmentMeta,
+  type MailboxFolder,
   type MailboxSettingsView,
   type MessageDetail,
   type MessageSummary,
@@ -1639,36 +1643,193 @@ export function WebmailNextWorkbench({
     }
   };
 
-  const refreshReadState = (folder: string, uids: number[], seen?: boolean) => {
-    void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
-    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
-    if (seen !== undefined) {
-      const uidSet = new Set(uids);
-      queryClient.setQueriesData<MessageDetailResult | null>(
-        { queryKey: ["webmail", "detail", folder] },
-        (current) => {
-          if (!current?.message || !uidSet.has(current.message.uid)) {
-            return current;
-          }
-          const existingFlags = current.message.flags ?? [];
-          const hasSeen = existingFlags.includes("\\Seen");
-          if (hasSeen === seen) return current;
-          const nextFlags = seen
-            ? [...existingFlags, "\\Seen"]
-            : existingFlags.filter((f) => f !== "\\Seen");
-          return {
-            ...current,
-            message: { ...current.message, flags: nextFlags },
-          };
-        },
-      );
-    } else {
-      for (const uid of uids) {
-        void queryClient.invalidateQueries({
-          queryKey: ["webmail", "detail", folder, uid],
-        });
+  const applyOptimisticSeenState = (
+    folder: string,
+    uids: number[],
+    seen: boolean,
+    conversationId?: string,
+  ) => {
+    const uidSet = new Set(uids);
+    if (uidSet.size === 0) return;
+
+    const withSeenFlag = (existingFlags: string[] | undefined) => {
+      const base = existingFlags || [];
+      const hasSeen = base.includes("\\Seen");
+      if (seen === hasSeen) return null;
+      return seen ? [...base, "\\Seen"] : base.filter((f) => f !== "\\Seen");
+    };
+
+    const knownSeenByUid = new Map<number, boolean>();
+    const recordKnownFlags = (uid: number, flags: string[] | undefined) => {
+      if (!uidSet.has(uid) || knownSeenByUid.has(uid)) return;
+      knownSeenByUid.set(uid, (flags || []).includes("\\Seen"));
+    };
+
+    const detailEntries =
+      queryClient.getQueriesData<MessageDetailResult | null>({
+        queryKey: ["webmail", "detail", folder],
+      });
+    for (const [, current] of detailEntries) {
+      if (current?.message) {
+        recordKnownFlags(current.message.uid, current.message.flags);
       }
     }
+
+    const listEntries = queryClient.getQueriesData<
+      InfiniteData<MailboxListResponse>
+    >({ queryKey: ["webmail", "messages"] });
+    for (const [, data] of listEntries) {
+      for (const page of data?.pages ?? []) {
+        for (const item of page.messages) {
+          if (!sameMailbox(item.folder_enc ?? activeFolder, folder)) continue;
+          recordKnownFlags(item.uid, item.flags);
+        }
+      }
+    }
+
+    const threadEntries = queryClient.getQueriesData<
+      InfiniteData<ThreadMembersResponse>
+    >({ queryKey: ["thread-members"] });
+    for (const [, data] of threadEntries) {
+      for (const page of data?.pages ?? []) {
+        for (const member of page.messages) {
+          if (!sameMailbox(member.folder_enc, folder)) continue;
+          recordKnownFlags(member.uid, member.flags);
+        }
+      }
+    }
+
+    let toggledCount = 0;
+    for (const uid of uidSet) {
+      const prevSeen = knownSeenByUid.get(uid);
+      if (prevSeen !== undefined && prevSeen !== seen) {
+        toggledCount += 1;
+      }
+    }
+
+    queryClient.setQueriesData<MessageDetailResult | null>(
+      { queryKey: ["webmail", "detail", folder] },
+      (current) => {
+        if (!current?.message || !uidSet.has(current.message.uid)) {
+          return current;
+        }
+        const nextFlags = withSeenFlag(current.message.flags);
+        return nextFlags
+          ? { ...current, message: { ...current.message, flags: nextFlags } }
+          : current;
+      },
+    );
+
+    queryClient.setQueriesData<InfiniteData<MailboxListResponse>>(
+      { queryKey: ["webmail", "messages"] },
+      (data) => {
+        if (!data?.pages?.length) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          let pageChanged = false;
+          const messages = page.messages.map((item) => {
+            if (!sameMailbox(item.folder_enc ?? activeFolder, folder)) {
+              return item;
+            }
+            const uidMatch = uidSet.has(item.uid);
+            const convMatch = Boolean(
+              conversationId && item.conversation_id === conversationId,
+            );
+            if (!uidMatch && !convMatch) return item;
+
+            const nextFlags = uidMatch ? withSeenFlag(item.flags) : null;
+            let nextUnread = item.conversation_unread;
+            if (nextUnread != null && toggledCount > 0) {
+              const adjusted = seen
+                ? Math.max(0, nextUnread - toggledCount)
+                : nextUnread + toggledCount;
+              if (adjusted !== nextUnread) {
+                nextUnread = adjusted;
+              }
+            }
+            if (!nextFlags && nextUnread === item.conversation_unread) {
+              return item;
+            }
+            pageChanged = true;
+            return {
+              ...item,
+              ...(nextFlags ? { flags: nextFlags } : {}),
+              ...(nextUnread !== item.conversation_unread
+                ? { conversation_unread: nextUnread }
+                : {}),
+            };
+          });
+          if (!pageChanged) return page;
+          changed = true;
+          return { ...page, messages };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+
+    queryClient.setQueriesData<InfiniteData<ThreadMembersResponse>>(
+      { queryKey: ["thread-members"] },
+      (data) => {
+        if (!data?.pages?.length) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          let pageChanged = false;
+          let pageUnreadDelta = 0;
+          const messages = page.messages.map((member) => {
+            if (!sameMailbox(member.folder_enc, folder)) return member;
+            if (!uidSet.has(member.uid)) return member;
+            const nextFlags = withSeenFlag(member.flags);
+            if (!nextFlags) return member;
+            pageChanged = true;
+            pageUnreadDelta += seen ? -1 : 1;
+            return { ...member, flags: nextFlags };
+          });
+          if (!pageChanged) return page;
+          changed = true;
+          return {
+            ...page,
+            messages,
+            unread_count: Math.max(0, page.unread_count + pageUnreadDelta),
+          };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+
+    if (toggledCount > 0) {
+      queryClient.setQueryData<{ folders: MailboxFolder[] }>(
+        ["webmail", "folders"],
+        (current) => {
+          if (!current?.folders?.length) return current;
+          let changed = false;
+          const foldersNext = current.folders.map((f) => {
+            if (
+              !sameMailbox(f.name_enc, folder) &&
+              !sameMailbox(f.name, folder)
+            ) {
+              return f;
+            }
+            if (f.unseen == null) return f;
+            const nextUnseen = Math.max(
+              0,
+              f.unseen + (seen ? -toggledCount : toggledCount),
+            );
+            if (nextUnseen === f.unseen) return f;
+            changed = true;
+            return { ...f, unseen: nextUnseen };
+          });
+          return changed ? { ...current, folders: foldersNext } : current;
+        },
+      );
+    }
+  };
+
+  const invalidateReadState = (folder: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
+    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["webmail", "detail", folder],
+    });
     void threadApi.refetch();
   };
 
@@ -1679,22 +1840,29 @@ export function WebmailNextWorkbench({
     // cross-box writes).
     uids = uids.filter((uid) => currentFolderUidAllowed(uid, activeFolder));
     if (uids.length === 0) return;
-    await flagMessages(activeFolder, {
-      uids,
-      add,
-      remove,
-      uid_validity: listValidity,
-    });
-    if (add.includes("\\Seen") || remove.includes("\\Seen")) {
-      refreshReadState(activeFolder, uids, add.includes("\\Seen"));
-    } else {
-      refetchMessages();
-      if (
-        sameMailbox(readingFolder, activeFolder) &&
-        selectedUid !== null &&
-        uids.includes(selectedUid)
-      )
-        refetchDetail();
+    const togglingSeen = add.includes("\\Seen") || remove.includes("\\Seen");
+    if (togglingSeen) {
+      applyOptimisticSeenState(activeFolder, uids, add.includes("\\Seen"));
+    }
+    try {
+      await flagMessages(activeFolder, {
+        uids,
+        add,
+        remove,
+        uid_validity: listValidity,
+      });
+    } finally {
+      if (togglingSeen) {
+        invalidateReadState(activeFolder);
+      } else {
+        refetchMessages();
+        if (
+          sameMailbox(readingFolder, activeFolder) &&
+          selectedUid !== null &&
+          uids.includes(selectedUid)
+        )
+          refetchDetail();
+      }
     }
   };
 
@@ -3417,6 +3585,12 @@ export function WebmailNextWorkbench({
                   onVisibleRead={async (msg) => {
                     const validity = msg.uid_validity ?? opened?.validity;
                     if (!validity) return;
+                    applyOptimisticSeenState(
+                      readingFolder,
+                      [msg.uid],
+                      true,
+                      msg.conversation_id,
+                    );
                     try {
                       await flagMessages(readingFolder, {
                         uids: [msg.uid],
@@ -3427,7 +3601,7 @@ export function WebmailNextWorkbench({
                     } catch {
                       setMoveNotice(t("error.INTERNAL"));
                     } finally {
-                      refreshReadState(readingFolder, [msg.uid], true);
+                      invalidateReadState(readingFolder);
                     }
                   }}
                   isLoading={selectedUid !== null && isDetailLoading}

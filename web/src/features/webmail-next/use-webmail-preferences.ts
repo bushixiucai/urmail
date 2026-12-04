@@ -60,7 +60,7 @@ export function useWebmailPreferences() {
   });
   const [readMarkDelay, setReadMarkDelayState] = useState<ReadMarkDelay>(() => {
     const stored = readStorage(READ_MARK_DELAY_KEY);
-    return stored === "instant" || stored === "manual" ? stored : "5s";
+    return stored === "5s" || stored === "manual" ? stored : "instant";
   });
   const [undoSendDelay, setUndoSendDelayState] = useState<UndoSendDelay>(() => {
     const raw = Number(readStorage(UNDO_SEND_DELAY_KEY) ?? "5");
