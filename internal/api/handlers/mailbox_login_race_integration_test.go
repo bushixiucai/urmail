@@ -24,6 +24,16 @@ type pausedNativeSessionStore struct {
 }
 
 func (s *pausedNativeSessionStore) Create(ctx context.Context, token, address, expected string, remember bool) (webmail.Session, error) {
+	s.waitAtBarrier(ctx)
+	return s.StoreMailboxNative.Create(ctx, token, address, expected, remember)
+}
+
+func (s *pausedNativeSessionStore) CreateWithSecret(ctx context.Context, token, address, expected string, remember bool, imapSecret string) (webmail.Session, error) {
+	s.waitAtBarrier(ctx)
+	return s.StoreMailboxNative.CreateWithSecret(ctx, token, address, expected, remember, imapSecret)
+}
+
+func (s *pausedNativeSessionStore) waitAtBarrier(ctx context.Context) {
 	s.once.Do(func() {
 		close(s.entered)
 		select {
@@ -31,7 +41,6 @@ func (s *pausedNativeSessionStore) Create(ctx context.Context, token, address, e
 		case <-ctx.Done():
 		}
 	})
-	return s.StoreMailboxNative.Create(ctx, token, address, expected, remember)
 }
 
 func TestNativeLoginCannotIssueTokenAfterPasswordProofBecomesStale(t *testing.T) {

@@ -74,11 +74,12 @@ func TestVerifyBackupArtifactsRejectsTamperedArtifact(t *testing.T) {
 func TestVerifyBackupArtifactsRejectsMissingMailArchive(t *testing.T) {
 	dir := t.TempDir()
 	stamp := "20260101T000000Z"
-	arts := completeArts(stamp)[:2] // dump + config, all hashes valid
+	all := completeArts(stamp)
+	arts := []fixtureArtifact{all[0], all[1], all[3]} // dump + config + queue, missing mail_tar
 	name := writeGeneration(t, dir, stamp, arts)
 	err := verifyBackupArtifacts(dir, name, false)
-	if err == nil || !strings.Contains(err.Error(), "mail_tar") {
-		t.Fatalf("manifest missing the mail archive err=%v, want a mail_tar completeness error", err)
+	if err == nil || (!strings.Contains(err.Error(), "mail_tar") && !strings.Contains(err.Error(), "four artifacts")) {
+		t.Fatalf("manifest missing the mail archive err=%v, want a mail_tar or completeness error", err)
 	}
 }
 

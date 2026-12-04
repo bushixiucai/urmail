@@ -18,7 +18,7 @@ type peerPolicy struct {
 
 func loadPeerPolicy() *peerPolicy {
 	allowed := map[uint32]struct{}{
-		0:                   {},
+		0:                    {},
 		uint32(os.Geteuid()): {}, // #nosec G115 -- Linux UID values fit uint32.
 	}
 	for _, name := range []string{"mailinabox", "postfix"} {

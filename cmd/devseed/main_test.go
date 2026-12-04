@@ -272,7 +272,7 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+markerTable+" (created_at_utc TEXT NOT NULL)"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
-	if err := seedFixtures(ctx, db); err != nil {
+	if err := seedFixtures(ctx, db, false); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	// Re-open scenario: the non-empty managed database must validate again.
@@ -293,7 +293,7 @@ func TestSeedHappyPathAndIdempotency(t *testing.T) {
 	if mailboxes != 1 {
 		t.Fatalf("expected 1 mailbox, got %d", mailboxes)
 	}
-	if err := seedFixtures(ctx, db); err != nil {
+	if err := seedFixtures(ctx, db, false); err != nil {
 		t.Fatalf("second seed (idempotent): %v", err)
 	}
 	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM brands WHERE id IN (40,41,42)").Scan(&brands); err != nil {
@@ -354,7 +354,7 @@ func TestSeedSurvivesSetupDefaultBrandRow(t *testing.T) {
 	}
 
 	// Positive leg: the seeder survives the setup-owned slug.
-	if err := seedFixtures(ctx, db); err != nil {
+	if err := seedFixtures(ctx, db, false); err != nil {
 		t.Fatalf("seed on setup-initialized database: %v", err)
 	}
 	var setupID int64
@@ -389,7 +389,7 @@ func TestSeedSurvivesSetupDefaultBrandRow(t *testing.T) {
 	if mailboxes != 1 {
 		t.Fatalf("expected 1 mailbox, got %d", mailboxes)
 	}
-	if err := seedFixtures(ctx, db); err != nil {
+	if err := seedFixtures(ctx, db, false); err != nil {
 		t.Fatalf("second seed (idempotent): %v", err)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM brands WHERE slug='default' AND name='Default174 Brand'").Scan(&totalBrands); err != nil {

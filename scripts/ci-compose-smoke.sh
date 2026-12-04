@@ -56,6 +56,7 @@ mkdir -p \
     "$DATA_ROOT/holds" \
     "$DATA_ROOT/mail" \
     "$DATA_ROOT/litestream" \
+    "$DATA_ROOT/grafana" \
     "$DATA_ROOT/prometheus"
 
 cp compose/test-local/postfix/main.cf "$DATA_ROOT/config/postfix/main.cf"
@@ -83,7 +84,7 @@ echo "[smoke] 1/4 Building compose images..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml build
 
 docker run --rm --user 0:0 -v "$DATA_ROOT:/data" "urmail-local:${IMAGE_TAG}" \
-    sh -c 'chown -R 5000:5000 /data && chown -R 70:70 /data/db/pg && chown -R 65534:65534 /data/prometheus && chown -R 0:0 /data/spool && chmod 0755 /data/config/tls /data/spool && chmod 0777 /data/spool/private && chmod 0644 /data/config/tls/cert.pem /data/config/tls/key.pem'
+    sh -c 'chown -R 5000:5000 /data && chown -R 70:70 /data/db/pg && chown -R 472:472 /data/grafana && chown -R 65534:65534 /data/prometheus && chown -R 0:0 /data/spool && chmod 0755 /data/config/tls /data/spool && chmod 0777 /data/spool/private && chmod 0644 /data/config/tls/cert.pem /data/config/tls/key.pem'
 
 echo "[smoke] 2/4 Starting compose stack..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml up -d
