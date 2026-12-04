@@ -189,3 +189,52 @@ func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time)
 	}
 	return nil
 }
+
+// List returns API keys optionally filtered by tenantID (nil returns all platform + tenant keys).
+func (s *PGStore) List(ctx context.Context, tenantID *int64) ([]*Record, error) {
+	if s == nil || s.pool == nil {
+		return nil, errors.New("apikey: nil pgx pool")
+	}
+	var out []*Record
+	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var (
+			rows pgx.Rows
+			err  error
+		)
+		if tenantID != nil {
+			rows, err = tx.Query(ctx,
+				`SELECT id, tenant_id, created_by_user_id, name, prefix, key_hash,
+				        scope_level, scopes, ip_allowlist, expires_at, revoked_at, last_used_at, created_at
+				 FROM identity.api_keys
+				 WHERE tenant_id = $1
+				 ORDER BY id DESC`,
+				*tenantID,
+			)
+		} else {
+			rows, err = tx.Query(ctx,
+				`SELECT id, tenant_id, created_by_user_id, name, prefix, key_hash,
+				        scope_level, scopes, ip_allowlist, expires_at, revoked_at, last_used_at, created_at
+				 FROM identity.api_keys
+				 ORDER BY id DESC`,
+			)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rec Record
+			var scopeLevel string
+			if err := rows.Scan(
+				&rec.ID, &rec.TenantID, &rec.CreatedByUserID, &rec.Name, &rec.Prefix, &rec.KeyHash,
+				&scopeLevel, &rec.Scopes, &rec.IPAllowlist, &rec.ExpiresAt, &rec.RevokedAt, &rec.LastUsedAt, &rec.CreatedAt,
+			); err != nil {
+				return err
+			}
+			rec.ScopeLevel = ScopeLevel(scopeLevel)
+			out = append(out, &rec)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

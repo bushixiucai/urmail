@@ -8,10 +8,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
 	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
@@ -382,5 +384,70 @@ func TestOpenAPIAuthIsolationAndCompliance(t *testing.T) {
 	}
 	if !got429 {
 		t.Fatal("expected 429 Too Many Requests when credential rate limit exhausted")
+	}
+}
+
+func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	pats, err := pat.NewService(newMemPATStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			PATs:    pats,
+			SessionResolver: func(_ context.Context, r *http.Request) (*principal.Principal, error) {
+				if !strings.Contains(r.Header.Get("Cookie"), "urmail_session=valid") {
+					return nil, errors.New("invalid session")
+				}
+				return &principal.Principal{
+					TenantID: 1,
+					UserID:   42,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"api_keys:read", "api_keys:write", "pats:read", "pats:write"},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Invalid session cookie -> 401.
+	reqBad := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqBad.Header.Set("Cookie", "urmail_session=expired")
+	recBad := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid session, got %d: %s", recBad.Code, recBad.Body.String())
+	}
+
+	// 2. Valid session cookie -> 200 on GET /api-keys.
+	reqList := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqList.Header.Set("Cookie", "urmail_session=valid")
+	recList := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid session, got %d: %s", recList.Code, recList.Body.String())
+	}
+
+	// 3. POST /api-keys with session cookie -> 201 + plaintext token.
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["tenants:read"]}`))
+	reqCreate.Header.Set("Cookie", "urmail_session=valid")
+	reqCreate.Header.Set("Content-Type", "application/json")
+	recCreate := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for POST /api-keys, got %d: %s", recCreate.Code, recCreate.Body.String())
+	}
+	if !strings.Contains(recCreate.Body.String(), `"urk_`) {
+		t.Fatalf("expected plaintext urk_ token in response, got %s", recCreate.Body.String())
 	}
 }

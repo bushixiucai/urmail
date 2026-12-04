@@ -43,4 +43,11 @@ func TestRunAPIKeyValidation(t *testing.T) {
 	if err := runAPIKeyWithWriter(context.Background(), []string{"revoke"}, &buf); err == nil || !strings.Contains(err.Error(), "usage:") {
 		t.Fatalf("expected usage error for revoke without id, got %v", err)
 	}
+
+	t.Setenv("URMAIL_DATABASE_URL", "postgres://app@127.0.0.1:5432/urmail")
+	t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "postgres://platform@127.0.0.1:5432/urmail")
+	gotURL, err := resolveAPIKeyDatabaseURL("")
+	if err != nil || gotURL != "postgres://platform@127.0.0.1:5432/urmail" {
+		t.Fatalf("expected platform DB URL precedence, got %q (err=%v)", gotURL, err)
+	}
 }

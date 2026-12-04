@@ -177,3 +177,50 @@ func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time)
 	}
 	return nil
 }
+
+// List returns Personal Access Tokens for tenantID inside a tenant-scoped RLS transaction.
+func (s *PGStore) List(ctx context.Context, tenantID int64) ([]*Record, error) {
+	if s == nil || s.pool == nil {
+		return nil, errors.New("pat: nil pgx pool")
+	}
+	var out []*Record
+	err := s.withTenantTx(ctx, tenantID, 0, func(tx pgx.Tx) error {
+		var (
+			rows pgx.Rows
+			err  error
+		)
+		if tenantID > 0 {
+			rows, err = tx.Query(ctx,
+				`SELECT id, tenant_id, mailbox_id, user_id, name, prefix, token_hash,
+				        scopes, expires_at, revoked_at, last_used_at, created_at
+				 FROM identity.personal_access_tokens
+				 WHERE tenant_id = $1
+				 ORDER BY id DESC`,
+				tenantID,
+			)
+		} else {
+			rows, err = tx.Query(ctx,
+				`SELECT id, tenant_id, mailbox_id, user_id, name, prefix, token_hash,
+				        scopes, expires_at, revoked_at, last_used_at, created_at
+				 FROM identity.personal_access_tokens
+				 ORDER BY id DESC`,
+			)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rec Record
+			if err := rows.Scan(
+				&rec.ID, &rec.TenantID, &rec.MailboxID, &rec.UserID, &rec.Name, &rec.Prefix, &rec.TokenHash,
+				&rec.Scopes, &rec.ExpiresAt, &rec.RevokedAt, &rec.LastUsedAt, &rec.CreatedAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, &rec)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
