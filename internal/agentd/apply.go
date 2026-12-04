@@ -916,8 +916,10 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 	}
 	// This single additive include is a typed capability, never a new general
 	// /etc/nginx/conf.d write root for other agent operations.
-	if path == brandManagedNginxPath {
-		roots = []string{filepath.Dir(m.target(brandManagedNginxPath))}
+	// Likewise, appliedManifestBackupPath() may live under AgentStateRoot in
+	// Compose mode, which must be writable during apply rollback as well as staging.
+	if path == brandManagedNginxPath || path == m.appliedManifestBackupPath() {
+		roots = []string{filepath.Dir(m.target(path))}
 	}
 	path = m.target(path)
 	if m.targetRoot != "" {
