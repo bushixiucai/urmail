@@ -2454,6 +2454,11 @@ SELECT value FROM settings WHERE scope='platform' AND scope_id=0 AND key='subscr
 	"PlatformGetSupportTicket": `-- name: PlatformGetSupportTicket :one
 SELECT id, tenant_id, opened_by, subject, status, priority, created_at, assigned_to, updated_at FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE
 `,
+	"PlatformGetTenantByID": `-- name: PlatformGetTenantByID :one
+SELECT id, brand_id, name, slug, status, owner_user_id, created_at
+FROM tenants
+WHERE id = $1
+`,
 	"PlatformGetTenantDirectorySettings": `-- name: PlatformGetTenantDirectorySettings :one
 SELECT tenant_id, enabled, updated_at FROM tenant_directory_settings
 WHERE tenant_id = $1
@@ -2655,6 +2660,13 @@ FROM audit_logs
 ORDER BY created_at DESC, id DESC
 LIMIT $1
 `,
+	"PlatformListBackupRuns": `-- name: PlatformListBackupRuns :many
+
+SELECT id, run_uid, state, scope, started_at, finished_at, bytes, duration_ms, error, manifest_name, offsite_uri, offsite_state
+FROM backup_runs
+ORDER BY started_at DESC, id DESC
+LIMIT 25
+`,
 	"PlatformListBrandHosts": `-- name: PlatformListBrandHosts :many
 SELECT hostname,brand_id,status,failure_reason,verified_at,cert_issued_at,activated_at,created_at,updated_at FROM brand_hosts ORDER BY hostname
 `,
@@ -2804,6 +2816,20 @@ WHERE tenant_id=$1 AND mailbox_id=$2
 ORDER BY created_at DESC,id DESC
 LIMIT $4 OFFSET $3
 `,
+	"PlatformListMailboxScheduledSendsEnriched": `-- name: PlatformListMailboxScheduledSendsEnriched :many
+SELECT s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.next_attempt_at, s.claim_token, s.lease_until, s.sent_at, s.sent_copy_state, s.sent_raw, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version,
+       COALESCE(m.subject, '')::text AS subject
+FROM mailbox_scheduled_sends s
+LEFT JOIN mailbox_conversation_messages m
+  ON m.tenant_id = s.tenant_id
+ AND m.mailbox_id = s.mailbox_id
+ AND m.folder = s.draft_folder
+ AND m.uid_validity = s.draft_uidvalidity
+ AND m.uid = s.draft_uid
+WHERE s.tenant_id=$1 AND s.mailbox_id=$2
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT $4 OFFSET $3
+`,
 	"PlatformListMailboxSenderIdentities": `-- name: PlatformListMailboxSenderIdentities :many
 SELECT DISTINCT a.local_part,d.fqdn FROM mailbox_aliases a
 JOIN domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
@@ -2823,6 +2849,20 @@ SELECT id, tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, statu
 FROM snoozes
 WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND status = 'pending'
 ORDER BY snooze_until ASC
+`,
+	"PlatformListMailboxSnoozesEnriched": `-- name: PlatformListMailboxSnoozesEnriched :many
+SELECT s.id, s.tenant_id, s.mailbox_id, s.folder, s.uid, s.uid_validity, s.snooze_until, s.status, s.created_at, s.updated_at,
+       COALESCE(m.subject, '')::text AS subject,
+       COALESCE(m.sender, '')::text AS sender
+FROM snoozes s
+LEFT JOIN mailbox_conversation_messages m
+  ON m.tenant_id = s.tenant_id
+ AND m.mailbox_id = s.mailbox_id
+ AND m.folder = s.folder
+ AND m.uid_validity = s.uid_validity
+ AND m.uid = s.uid
+WHERE s.tenant_id = $1::bigint AND s.mailbox_id = $2::bigint AND s.status = 'pending'
+ORDER BY s.snooze_until ASC
 `,
 	"PlatformListMailboxes": `-- name: PlatformListMailboxes :many
 SELECT m.id, m.tenant_id, m.address, m.status
@@ -3360,6 +3400,17 @@ UPDATE mailbox_scheduled_sends
 SET status='pending',next_attempt_at=$1,last_error=$2,
  lease_until=NULL,updated_at=now()
 WHERE id=$3 AND claim_token=$4 AND status=$5
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+`,
+	"PlatformRescheduleMailboxScheduledSend": `-- name: PlatformRescheduleMailboxScheduledSend :one
+UPDATE mailbox_scheduled_sends
+SET send_at = $1,
+    next_attempt_at = $1,
+    updated_at = now()
+WHERE tenant_id = $2
+  AND mailbox_id = $3
+  AND id = $4
+  AND status = 'pending'
 RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
 `,
 	"PlatformReserveAIRequest": `-- name: PlatformReserveAIRequest :one
