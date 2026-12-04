@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-04
+
+urMail **v1.0.0** 正式版（GA），正式定型 **PostgreSQL 16 + Docker Compose** 单栈交付形态、Vellum Webmail v2 全套邮件/联系人/日历协作体验，以及端到端备份与可观测性体系。
+
+### 支持范围说明
+- **正式支持**：Docker Compose 单栈部署 + PostgreSQL 16（`install.sh` 全新安装 / `upgrade.sh` 升级）。
+- **实验/内部工具**：SQLite 单引擎模式与 `urmailctl cutover reverse-migrate` 仅作为内部/实验工具保留，不列入 v1.0.0 生产支持范围。
+
+### 核心特性与重构
+- **Docker Compose 一键安装与升级（`install.sh` / `upgrade.sh`）**：统一交付 `urmaild`、`urmail-agent`、`urmail-signer`、`postfix`、`dovecot`、`caddy`、`postgres` 全栈服务及可选 `observability` 监控栈（Prometheus、Alertmanager、Grafana、node-exporter），支持 Cloudflare 自动写解析与 ACME 证书签发。
+- **多租户隔离与品牌白标**：PostgreSQL 行级安全（RLS）双保险隔离、`SET LOCAL` 事务上下文、自定义品牌域名与独立外观配置。
+- **Vellum Webmail v2 与大邮箱性能优化**：
+  - 全新三栏阅读工作台，支持会话线程栈、跨文件夹成员关联（`INBOX`/`Sent`）、草稿持久化保留 `In-Reply-To`、HTML 双层消毒与无脚本隔离 iframe 渲染。
+  - PostgreSQL 会话投影索引（支持 38,000+ 封大型收件箱高速分页与排序），`POST /messages/flags` 与 `POST /selections/:token/apply` 内联同步 PG `FlagDelta`，配合前端默认即时标记已读、非阻塞 HTML DOM 就绪检测与列表/角标乐观更新，消除切信与标已读 `409` 延迟。
+  - 记住邮箱密码锁定时限内跨重启自动恢复会话凭据（sealed `imap_secret`），减少重复解锁打断。
+- **Vellum 联系人与日历工作区**：重构三栏联系人（个人/租户通讯录、部门分组、最近联系人自动补全、去重/合并）与四视图日历（月/周/日/日程，RFC3339 序列化与邮件邀请 RSVP 联动）。
+- **备份、安全与运维门禁**：age 加密本地/异地 S3 备份（含精确 `Content-Length` 与 4 工件完整清单校验）、升级前新鲜完整备份 `preflight` 检查、Postfix 出站退避上限控制、`urmaild-agent` 自定义 `AgentStateRoot` 下 `applied_manifest.json` 回滚路径修复与发布 CI 门禁。
+
 ## [1.0.0-rc.1] - 2026-12-04
 
 v1.0.0 发布候选版本（Release Candidate 1），正式定型 **PostgreSQL 16 + Docker Compose** 单栈交付形态与 Vellum Webmail v2 全套邮件协作体验。
