@@ -100,6 +100,20 @@ func RequireTenantTx(pool *db.Pool, logger *zap.Logger) gin.HandlerFunc {
 			TenantID: tenantID,
 		})
 		if err != nil {
+			if checkerVal, ok := c.Get(contextPlatformAdminChecker); ok && CanonicalHostAllowed(c) && userID > 0 {
+				if checker, valid := checkerVal.(PlatformAdminChecker); valid {
+					platformCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{
+						Scope:   isolation.ScopePlatform,
+						ActorID: userID,
+					})
+					if admin, adminErr := checker.CheckPlatformAdmin(platformCtx, userID); adminErr == nil && admin {
+						role = "owner"
+						err = nil
+					}
+				}
+			}
+		}
+		if err != nil {
 			// The authenticated user is not a member of the session's
 			// tenant. Deny by default.
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{

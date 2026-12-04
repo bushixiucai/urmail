@@ -19,6 +19,10 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+vi.mock("@/app/providers", () => ({
+  useI18nLocale: () => ({ locale: "en", setLocale: vi.fn() }),
+}));
+
 function hrefs(path: string) {
   return screen
     .getAllByRole("link")

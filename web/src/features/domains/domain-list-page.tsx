@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Globe,
@@ -8,15 +9,24 @@ import {
   Copy,
   Check,
   Power,
+  Search,
+  ChevronRight,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
-import { DomainAuthorityPanel } from "./domain-authority-panel";
-import { DomainTransportPanel } from "./domain-transport-panel";
-import { DomainDNSPanel } from "./domain-dns-panel";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
 import {
   Card,
@@ -25,35 +35,30 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  domainStatusBadgeVariant,
+  saveDomainGuidance,
+  type DNSGuidance,
+  type DomainItem,
+} from "./domain-detail-page";
 
-interface DomainItem {
-  id: number;
-  fqdn: string;
-  mode: string;
-  status: string;
-  created_at: string;
-  provisioning_state?: string;
-}
-
-interface DNSGuidance {
-  mx: string;
-  spf: string;
-  dkim?: string;
-  dmarc: string;
-  verification_name?: string;
-  verification_value?: string;
-}
+const PAGE_SIZE = 10;
 
 export function DomainListPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { currentTenant } = useAuth();
   const canManage =
     currentTenant?.role === "owner" || currentTenant?.role === "admin";
-  const [selectedDNS, setSelectedDNS] = useState<number | null>(null);
   const [mode, setMode] = useState("delegated");
   const errorMessage = useApiErrorMessage();
   const domainFetch = useRef({ version: 0 });
   const [domains, setDomains] = useState<DomainItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [page, setPage] = useState(1);
   const [newFqdn, setNewFqdn] = useState("");
   const [dnsGuidance, setDnsGuidance] = useState<DNSGuidance | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -65,24 +70,37 @@ export function DomainListPage() {
   } | null>(null);
 
   useEffect(() => {
-    setSelectedDNS(null);
     setDnsGuidance(null);
     setDomains([]);
+    setPage(1);
   }, [currentTenant?.id]);
 
   const fetchDomains = useCallback(() => {
     if (!currentTenant?.id) {
       setDomains([]);
+      setLoading(false);
       return;
     }
     const version = ++domainFetch.current.version;
+    setLoading(true);
+    setLoadError(null);
     request<{ domains: DomainItem[] }>("/api/v1/domains")
       .then((res) => {
-        if (version === domainFetch.current.version)
+        if (version === domainFetch.current.version) {
           setDomains(res.domains || []);
+        }
       })
-      .catch(() => {});
-  }, [currentTenant?.id]);
+      .catch((err: unknown) => {
+        if (version === domainFetch.current.version) {
+          setLoadError(errorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (version === domainFetch.current.version) {
+          setLoading(false);
+        }
+      });
+  }, [currentTenant?.id, errorMessage]);
 
   useEffect(() => {
     const counter = domainFetch.current;
@@ -107,6 +125,9 @@ export function DomainListPage() {
       });
       setNewFqdn("");
       setDnsGuidance(res.dns_guidance);
+      if (res.domain?.id && res.dns_guidance) {
+        saveDomainGuidance(currentTenant?.id, res.domain.id, res.dns_guidance);
+      }
       fetchDomains();
     } catch (err: unknown) {
       setNotice({
@@ -162,10 +183,26 @@ export function DomainListPage() {
   };
 
   const copyToClipboard = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   };
+
+  const filtered = domains.filter((d) => {
+    if (statusFilter !== "all" && d.status !== statusFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      if (!d.fqdn.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = filtered.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  );
 
   return (
     <div className="space-y-6">
@@ -198,16 +235,19 @@ export function DomainListPage() {
               value={newFqdn}
               onChange={(e) => setNewFqdn(e.target.value)}
               required
+              className="flex-1 min-w-[200px]"
             />
-            <select
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-              aria-label={t("page.dns.mode")}
-              value={mode}
-              onChange={(e) => setMode(e.target.value)}
-            >
-              <option value="delegated">{t("page.dns.delegated")}</option>
-              <option value="managed">{t("page.dns.managed")}</option>
-            </select>
+            <Select value={mode} onValueChange={setMode}>
+              <SelectTrigger className="w-40" aria-label={t("page.dns.mode")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="delegated">
+                  {t("page.dns.delegated")}
+                </SelectItem>
+                <SelectItem value="managed">{t("page.dns.managed")}</SelectItem>
+              </SelectContent>
+            </Select>
             <Button type="submit" disabled={isAdding}>
               <Plus className="h-4 w-4 mr-1" />
               {isAdding ? t("page.domains.adding") : t("page.domains.add")}
@@ -323,71 +363,132 @@ export function DomainListPage() {
         </Card>
       )}
 
-      {/* Domain List Table */}
+      {/* Domain List */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t("page.domains.bound")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="border rounded-md divide-y">
-            {domains.length === 0 ? (
-              <div className="p-8 text-center text-muted-foreground text-sm">
-                {t("page.domains.empty")}
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base">
+              {t("page.domains.bound")}
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                <Input
+                  placeholder={t("action.search", {
+                    defaultValue: "搜索域名...",
+                  })}
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-8 pl-8 w-48 text-xs"
+                />
               </div>
-            ) : (
-              domains.map((d) => (
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => {
+                  setStatusFilter(v);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 w-32 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("filter.all_status", { defaultValue: "全部状态" })}
+                  </SelectItem>
+                  <SelectItem value="active">{t("status.active")}</SelectItem>
+                  <SelectItem value="pending">{t("status.pending")}</SelectItem>
+                  <SelectItem value="disabled">
+                    {t("status.disabled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {loadError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center justify-between gap-2"
+            >
+              <span>{loadError}</span>
+              <Button size="sm" variant="outline" onClick={fetchDomains}>
+                {t("action.retry")}
+              </Button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : pageItems.length === 0 ? (
+            <EmptyState
+              icon={<Globe className="h-6 w-6" />}
+              title={t("page.domains.empty")}
+            />
+          ) : (
+            <div className="border rounded-md divide-y">
+              {pageItems.map((d) => (
                 <div
                   key={d.id}
                   data-testid={`domain-row-${d.id}`}
-                  className="p-4 flex flex-col items-start gap-3 lg:flex-row lg:items-center lg:justify-between"
+                  className="p-4 flex flex-col items-start gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-muted/30 transition-colors"
                 >
-                  <div className="flex min-w-0 max-w-full items-center gap-3">
-                    <Globe className="h-5 w-5 text-muted-foreground" />
+                  <Link
+                    to={`/domains/${d.id}`}
+                    className="flex min-w-0 max-w-full items-center gap-3 flex-1 group"
+                  >
+                    <Globe className="h-5 w-5 text-muted-foreground shrink-0" />
                     <div className="min-w-0">
-                      <div className="font-medium break-all">{d.fqdn}</div>
+                      <div className="font-medium break-all group-hover:underline">
+                        {d.fqdn}
+                      </div>
                       <p className="text-xs text-muted-foreground">
                         {t(
                           `page.dns.provision.${d.provisioning_state ?? "unknown"}`,
                         )}
                       </p>
-                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-0.5">
-                        <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-600 rounded">
+                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-1">
+                        <Badge variant={domainStatusBadgeVariant(d.status)}>
                           {t(`status.${d.status}`)}
-                        </span>
+                        </Badge>
                         <span>
                           {t("page.domains.mode")}: {t(`status.${d.mode}`)}
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </Link>
 
                   <div className="flex max-w-full flex-wrap items-center gap-2 lg:shrink-0">
                     {d.status !== "active" && (
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => handleVerify(d)}
+                        onClick={() => void handleVerify(d)}
                       >
                         <CheckCircle className="h-3.5 w-3.5 mr-1" />
                         {t("page.domains.verify")}
                       </Button>
                     )}
-                    {canManage && ["active", "disabled"].includes(d.status) && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setSelectedDNS(selectedDNS === d.id ? null : d.id)
-                        }
-                      >
-                        {t("page.dns.open")}
-                      </Button>
-                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/domains/${d.id}`)}
+                    >
+                      {t("page.domains.manage", { defaultValue: "管理" })}
+                      <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                    </Button>
                     {(d.status === "active" || d.status === "disabled") && (
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => handleToggleStatus(d)}
+                        onClick={() => void handleToggleStatus(d)}
                       >
                         <Power className="h-3.5 w-3.5 mr-1" />
                         {d.status === "active"
@@ -395,36 +496,50 @@ export function DomainListPage() {
                           : t("page.domains.enable")}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t("action.delete")}
-                      className="text-destructive hover:bg-destructive/10"
-                      onClick={() => setDeleteTarget(d)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {canManage && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("action.delete")}
+                        className="text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteTarget(d)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+              <span>
+                {safePage} / {totalPages} ({filtered.length})
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {t("pagination.prev", { defaultValue: "上一页" })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  {t("pagination.next", { defaultValue: "下一页" })}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
-
-      {canManage &&
-        domains
-          .filter((d) => d.id === selectedDNS)
-          .map((d) => (
-            <div
-              key={`${currentTenant?.id}:${d.id}:${d.mode}`}
-              className="space-y-4"
-            >
-              <DomainDNSPanel domain={d} />
-              <DomainAuthorityPanel domain={d} />
-              <DomainTransportPanel domain={d} />
-            </div>
-          ))}
 
       <ConfirmDialog
         open={deleteTarget !== null}

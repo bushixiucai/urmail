@@ -20,9 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -238,6 +240,24 @@ func (h *MailboxNativeHandler) returnScheduleReplay(c *gin.Context, row store.Ma
 	c.JSON(http.StatusOK, scheduledSendJSON(row))
 }
 
+func pgTimestamptzMicro(ts pgtype.Timestamptz) int64 {
+	if !ts.Valid {
+		return 0
+	}
+	return timeutil.Micro(ts.Time)
+}
+
+func scheduledSendFromPG(v storepg.MailboxScheduledSends) store.MailboxScheduledSends {
+	return store.MailboxScheduledSends{
+		ID: v.ID, TenantID: v.TenantID, MailboxID: v.MailboxID, DraftFolder: v.DraftFolder, DraftUid: v.DraftUid,
+		SendAt: pgTimestamptzMicro(v.SendAt), Status: v.Status, Attempts: v.Attempts, LastError: v.LastError, SmtpSecret: v.SmtpSecret,
+		CreatedAt: pgTimestamptzMicro(v.CreatedAt), UpdatedAt: pgTimestamptzMicro(v.UpdatedAt), DraftUidvalidity: v.DraftUidvalidity, IdempotencyKey: v.IdempotencyKey,
+		RequestHash: v.RequestHash, NextAttemptAt: pgTimestamptzMicro(v.NextAttemptAt), ClaimToken: v.ClaimToken, LeaseUntil: pgTimestamptzMicro(v.LeaseUntil),
+		SentAt: pgTimestamptzMicro(v.SentAt), SentCopyState: v.SentCopyState, SentRaw: v.SentRaw, SentRawSecret: v.SentRawSecret,
+		CopyPendingSince: pgTimestamptzMicro(v.CopyPendingSince), CopyAttempts: v.CopyAttempts, SmtpPasswordVersion: v.SmtpPasswordVersion,
+	}
+}
+
 // ListScheduledSends includes terminal results so disappearance is never
 // confused with successful delivery. Pagination is scoped to this mailbox.
 func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
@@ -267,16 +287,112 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 	if offset > 100000 {
 		offset = 100000
 	}
-	rows, err := db.Queries(h.Pool.Pool).PlatformListMailboxScheduledSends(platformCtx(c), store.PlatformListMailboxScheduledSendsParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := storepg.New(tx).PlatformListMailboxScheduledSendsEnriched(ctx, storepg.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, scheduledSendJSON(row))
+		item := scheduledSendJSON(scheduledSendFromPG(storepg.MailboxScheduledSends{
+			ID: row.ID, TenantID: row.TenantID, MailboxID: row.MailboxID, DraftFolder: row.DraftFolder, DraftUid: row.DraftUid,
+			SendAt: row.SendAt, Status: row.Status, Attempts: row.Attempts, LastError: row.LastError, SmtpSecret: row.SmtpSecret,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, DraftUidvalidity: row.DraftUidvalidity, IdempotencyKey: row.IdempotencyKey,
+			RequestHash: row.RequestHash, NextAttemptAt: row.NextAttemptAt, ClaimToken: row.ClaimToken, LeaseUntil: row.LeaseUntil,
+			SentAt: row.SentAt, SentCopyState: row.SentCopyState, SentRaw: row.SentRaw, SentRawSecret: row.SentRawSecret,
+			CopyPendingSince: row.CopyPendingSince, CopyAttempts: row.CopyAttempts, SmtpPasswordVersion: row.SmtpPasswordVersion,
+		}))
+		item["subject"] = row.Subject
+		item["to_addrs"] = []string{}
+		out = append(out, item)
 	}
 	c.JSON(http.StatusOK, gin.H{"items": out, "limit": limit, "offset": offset})
+}
+
+type rescheduleSendRequest struct {
+	SendAt string `json:"send_at"`
+}
+
+// RescheduleScheduledSend updates send_at for a pending scheduled send.
+func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
+	if !h.requireEnabled(c) {
+		return
+	}
+	if h.Pool == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	var req rescheduleSendRequest
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.SendAt) == "" {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	sendAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(req.SendAt))
+	if err != nil || sendAt.IsZero() || !sendAt.UTC().After(time.Now().UTC()) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	sendAt = sendAt.UTC()
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := storepg.New(tx)
+	row, err := q.PlatformRescheduleMailboxScheduledSend(ctx, storepg.PlatformRescheduleMailboxScheduledSendParams{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+		ID:        id,
+		SendAt:    pgtype.Timestamptz{Time: sendAt, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, getErr := q.PlatformGetMailboxScheduledSend(ctx, storepg.PlatformGetMailboxScheduledSendParams{TenantID: session.TenantID, MailboxID: session.MailboxID, ID: id})
+		if errors.Is(getErr, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "NOT_FOUND")
+			return
+		}
+		if getErr == nil {
+			authError(c, http.StatusConflict, "SCHEDULE_CANNOT_RESCHEDULE")
+			return
+		}
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID, "send_at": sendAt.Format(time.RFC3339Nano)})
+	if _, err = q.CreateAuditLog(ctx, storepg.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.rescheduled", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
+		middleware.RecordAuditFailure(true)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, scheduledSendJSON(scheduledSendFromPG(row)))
 }
 
 // CancelScheduledSend atomically cancels work before its submission boundary.

@@ -17,7 +17,11 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
-import { WebmailEditorTiptap } from "./webmail-editor-tiptap";
+import {
+  WebmailEditorTiptap,
+  type WebmailEditorApi,
+} from "./webmail-editor-tiptap";
+import { useDismissable } from "../hooks/use-dismissable";
 import { WebmailComposeAICompanion } from "./ai/webmail-compose-ai-companion";
 import {
   useScheduledDraft,
@@ -117,6 +121,24 @@ export function WebmailComposeDock({
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [customScheduleAt, setCustomScheduleAt] = useState("");
+  const [isDragOverFiles, setIsDragOverFiles] = useState(false);
+  const editorApiRef = useRef<WebmailEditorApi | null>(null);
+  const scheduleMenuRef = useRef<HTMLDivElement>(null);
+  const scheduleButtonRef = useRef<HTMLButtonElement>(null);
+  const snippetsMenuRef = useRef<HTMLDivElement>(null);
+  const snippetsButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    scheduleOpen,
+    scheduleMenuRef,
+    () => setScheduleOpen(false),
+    scheduleButtonRef,
+  );
+  useDismissable(
+    snippetsOpen,
+    snippetsMenuRef,
+    () => setSnippetsOpen(false),
+    snippetsButtonRef,
+  );
 
   // Undo Toast State
   type SendPhase =
@@ -322,9 +344,8 @@ export function WebmailComposeDock({
 
   if (!isOpen) return null;
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0 || readingAttachments) return;
+  const addAttachmentFiles = async (files: File[]) => {
+    if (files.length === 0 || readingAttachments || discarding) return;
     if (files.some((file) => file.size > MAX_SEND_ATTACHMENT_BYTES)) {
       setAttachmentError(t("webmail_next.attachment_too_large"));
       return;
@@ -339,7 +360,6 @@ export function WebmailComposeDock({
       setAttachmentError(t("webmail_next.total_attachments_too_large"));
       return;
     }
-    e.target.value = "";
     setAttachmentError(null);
     setReadingAttachments(true);
     try {
@@ -350,7 +370,7 @@ export function WebmailComposeDock({
               const reader = new FileReader();
               reader.onload = () =>
                 resolve({
-                  filename: file.name,
+                  filename: file.name || "attachment",
                   content_type: file.type || "application/octet-stream",
                   content_base64: String(reader.result).split(",")[1] ?? "",
                 });
@@ -369,6 +389,12 @@ export function WebmailComposeDock({
     } finally {
       setReadingAttachments(false);
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    await addAttachmentFiles(files);
   };
 
   const handleRemoveAttachment = (idx: number) => {
@@ -632,7 +658,37 @@ export function WebmailComposeDock({
         }
         aria-busy={discarding || preparing || undefined}
         data-minimized={isMinimized ? "true" : "false"}
-        className={`fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] shadow-2xl flex flex-col ${
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) {
+            e.preventDefault();
+            setIsDragOverFiles(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDragOverFiles(false);
+          }
+        }}
+        onDrop={(e) => {
+          setIsDragOverFiles(false);
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          if (files.length > 0) {
+            e.preventDefault();
+            void addAttachmentFiles(files);
+          }
+        }}
+        onPaste={(e) => {
+          const files = Array.from(e.clipboardData?.files ?? []);
+          if (files.length > 0) {
+            e.preventDefault();
+            void addAttachmentFiles(files);
+          }
+        }}
+        className={`fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border shadow-2xl flex flex-col ${
+          isDragOverFiles
+            ? "border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]"
+            : "border-[var(--vellum-border)]"
+        } ${
           isMaximized
             ? "inset-4 rounded-xl"
             : isMinimized
@@ -864,12 +920,17 @@ export function WebmailComposeDock({
                 onChange={(html, text) => updateDraft({ html, text })}
                 onTogglePlainText={() => setIsPlainText((p) => !p)}
                 onOpenAISettings={onOpenAISettings}
+                snippets={snippets}
+                editorApiRef={editorApiRef}
               />
 
               {/* Dock Bottom Footer Bar */}
               <div className="h-12 px-4 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between shrink-0 select-none">
                 <div className="flex items-center gap-2">
-                  <div className="relative flex items-center">
+                  <div
+                    className="relative flex items-center"
+                    ref={scheduleMenuRef}
+                  >
                     <button
                       data-testid="compose-send-button"
                       type="button"
@@ -885,6 +946,7 @@ export function WebmailComposeDock({
                       <span>{t("webmail_next.send")}</span>
                     </button>
                     <button
+                      ref={scheduleButtonRef}
                       data-testid="compose-schedule-toggle"
                       type="button"
                       disabled={
@@ -940,6 +1002,9 @@ export function WebmailComposeDock({
                         <div className="pt-1 border-t border-[var(--vellum-border)] flex items-center gap-1">
                           <input
                             type="datetime-local"
+                            min={new Date(Date.now() + 60_000)
+                              .toISOString()
+                              .slice(0, 16)}
                             value={customScheduleAt}
                             onChange={(e) =>
                               setCustomScheduleAt(e.target.value)
@@ -962,8 +1027,9 @@ export function WebmailComposeDock({
                   </div>
 
                   {snippets.length > 0 && (
-                    <div className="relative">
+                    <div className="relative" ref={snippetsMenuRef}>
                       <button
+                        ref={snippetsButtonRef}
                         type="button"
                         onClick={() => setSnippetsOpen((o) => !o)}
                         className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded transition-colors"
@@ -980,10 +1046,13 @@ export function WebmailComposeDock({
                               type="button"
                               onClick={() => {
                                 setSnippetsOpen(false);
-                                updateDraft({
-                                  text: `${draft.text || ""}${draft.text ? "\n" : ""}${s.content}`,
-                                  html: `${draft.html || ""}<p>${s.content}</p>`,
-                                });
+                                if (editorApiRef.current) {
+                                  editorApiRef.current.insertContent(s.content);
+                                } else {
+                                  updateDraft({
+                                    text: `${draft.text || ""}${draft.text ? "\n" : ""}${s.content}`,
+                                  });
+                                }
                               }}
                               className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
                             >
@@ -1002,7 +1071,10 @@ export function WebmailComposeDock({
 
                   <label
                     className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded cursor-pointer transition-colors"
-                    title="Attach file (max 5MB single, 10MB total)"
+                    title={t(
+                      "webmail_next.attach_file_limit",
+                      "Attach file (max 5MB single, 10MB total)",
+                    )}
                   >
                     <Paperclip className="w-4 h-4" />
                     <input
@@ -1039,7 +1111,7 @@ export function WebmailComposeDock({
                     </span>
                   ) : isSaving ? (
                     <span data-testid="draft-status-indicator">
-                      Saving draft...
+                      {t("webmail_next.saving_draft", "Saving draft...")}
                     </span>
                   ) : discardError ? (
                     <span role="alert">{t(discardError)}</span>

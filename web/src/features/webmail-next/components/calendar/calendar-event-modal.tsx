@@ -29,8 +29,11 @@ import {
 } from "@/features/webmail/people-time";
 import { WebmailRecipientChips } from "@/features/webmail-next/components/webmail-recipient-chips";
 import {
+  addDaysToDateKey,
   COMMON_TIMEZONES,
+  diffDateKeys,
   formatLocalDateKey,
+  formatLocalDateTimeInput,
   getLocalTimezone,
   REMINDER_PRESETS,
 } from "./calendar-utils";
@@ -114,6 +117,7 @@ export function CalendarEventModal({
   const [clearExceptions, setClearExceptions] = useState(false);
   const [attendees, setAttendees] = useState<string[]>([]);
   const [reminders, setReminders] = useState<number[]>([]);
+  const [customReminderInput, setCustomReminderInput] = useState("");
   const [disambiguation, setDisambiguation] = useState<"earlier" | "later">(
     "earlier",
   );
@@ -168,6 +172,7 @@ export function CalendarEventModal({
       setRruleState(defaultRRuleState());
       setAttendees([]);
       setReminders([]);
+      setCustomReminderInput("");
       return;
     }
 
@@ -183,8 +188,17 @@ export function CalendarEventModal({
     setSummary(item.summary || "");
     setAllDay(item.all_day);
     setTimezone(tz);
-    setStartInput(formatZonedInput(item.starts_at, tz, item.all_day));
-    setEndInput(formatZonedInput(item.ends_at, tz, item.all_day));
+    const startVal = formatZonedInput(item.starts_at, tz, item.all_day);
+    const rawEndVal = formatZonedInput(item.ends_at, tz, item.all_day);
+    if (item.all_day) {
+      const inclusiveEnd =
+        rawEndVal > startVal ? addDaysToDateKey(rawEndVal, -1) : startVal;
+      setStartInput(startVal);
+      setEndInput(inclusiveEnd);
+    } else {
+      setStartInput(startVal);
+      setEndInput(rawEndVal);
+    }
     setLocation(item.location ?? "");
     setDescription(item.description ?? "");
     setStatus(item.status || "confirmed");
@@ -193,6 +207,7 @@ export function CalendarEventModal({
     );
     setAttendees((ev.attendees ?? []).map((a) => a.email));
     setReminders(ev.reminders ?? []);
+    setCustomReminderInput("");
   }, [open, target]);
 
   useEffect(() => {
@@ -219,16 +234,67 @@ export function CalendarEventModal({
     setAllDay(checked);
     const startDatePart =
       startInput.slice(0, 10) || formatLocalDateKey(new Date());
-    const endDatePart = endInput.slice(0, 10) || startDatePart;
+    const rawEndDatePart = endInput.slice(0, 10) || startDatePart;
+    const endDatePart =
+      rawEndDatePart >= startDatePart ? rawEndDatePart : startDatePart;
     if (checked) {
       setStartInput(startDatePart);
-      const nextDay = new Date(`${startDatePart}T00:00:00Z`);
-      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-      setEndInput(nextDay.toISOString().slice(0, 10));
+      setEndInput(endDatePart);
     } else {
       setStartInput(`${startDatePart}T09:00`);
       setEndInput(`${endDatePart}T10:00`);
     }
+  };
+
+  const handleStartInputChange = (nextStart: string) => {
+    setStartInput(nextStart);
+    if (allDay) {
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(nextStart) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(endInput) &&
+        nextStart > endInput
+      ) {
+        const span = Math.max(0, diffDateKeys(startInput, endInput));
+        setEndInput(addDaysToDateKey(nextStart, span));
+      }
+      return;
+    }
+    const parseLocalDT = (val: string): number => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(val);
+      if (!m) return NaN;
+      return new Date(
+        Number(m[1]),
+        Number(m[2]) - 1,
+        Number(m[3]),
+        Number(m[4]),
+        Number(m[5]),
+        0,
+        0,
+      ).getTime();
+    };
+    const nextStartMs = parseLocalDT(nextStart);
+    const prevStartMs = parseLocalDT(startInput);
+    const prevEndMs = parseLocalDT(endInput);
+    if (
+      Number.isFinite(nextStartMs) &&
+      Number.isFinite(prevEndMs) &&
+      nextStartMs >= prevEndMs
+    ) {
+      const durationMs =
+        Number.isFinite(prevStartMs) && prevEndMs > prevStartMs
+          ? prevEndMs - prevStartMs
+          : 3600000;
+      setEndInput(formatLocalDateTimeInput(new Date(nextStartMs + durationMs)));
+    }
+  };
+
+  const addCustomReminder = () => {
+    const parsed = Math.round(Number(customReminderInput));
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 40320) return;
+    setReminders((prev) =>
+      prev.includes(parsed) ? prev : [...prev, parsed].sort((a, b) => a - b),
+    );
+    setCustomReminderInput("");
   };
 
   const toggleWeekday = (wd: (typeof WEEKDAYS)[number]) => {
@@ -255,7 +321,16 @@ export function CalendarEventModal({
     setError("");
     try {
       const startsAt = zonedInputToISO(startInput, timezone, disambiguation);
-      const endsAt = zonedInputToISO(endInput, timezone, disambiguation);
+      const effectiveEndInput = allDay
+        ? addDaysToDateKey(endInput, 1)
+        : endInput;
+      if (allDay && endInput < startInput)
+        throw new Error("INVALID_LOCAL_TIME");
+      const endsAt = zonedInputToISO(
+        effectiveEndInput,
+        timezone,
+        disambiguation,
+      );
       if (endsAt <= startsAt) throw new Error("INVALID_LOCAL_TIME");
 
       const rrule = occurrenceId
@@ -331,7 +406,7 @@ export function CalendarEventModal({
         !occurrenceId && notifyCancel,
       );
       setDeleting(false);
-      await onSaved(t("webmail_next.calendar_rescheduled"));
+      await onSaved(t("webmail_next.calendar_deleted"));
       onClose();
     } catch (err) {
       setError(apiError(err));
@@ -441,12 +516,12 @@ export function CalendarEventModal({
                   type={allDay ? "date" : "datetime-local"}
                   value={startInput}
                   required
-                  onChange={(e) => setStartInput(e.target.value)}
+                  onChange={(e) => handleStartInputChange(e.target.value)}
                   className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
                 />
               </label>
               <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
-                {t(allDay ? "people.end_exclusive" : "people.ends")}
+                {t("people.ends")}
                 <Input
                   type={allDay ? "date" : "datetime-local"}
                   value={endInput}
@@ -755,6 +830,40 @@ export function CalendarEventModal({
                       {t("reminders.minutes", { number: val })}
                     </button>
                   ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={40320}
+                    value={customReminderInput}
+                    onChange={(e) => setCustomReminderInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomReminder();
+                      }
+                    }}
+                    placeholder={t(
+                      "webmail_next.calendar_reminder_custom_minutes",
+                    )}
+                    aria-label={t(
+                      "webmail_next.calendar_reminder_custom_minutes",
+                    )}
+                    data-testid="input-custom-reminder"
+                    className="h-7 w-40 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="btn-add-custom-reminder"
+                    disabled={customReminderInput.trim() === ""}
+                    onClick={addCustomReminder}
+                    className="h-7 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs hover:bg-[var(--vellum-row-hover)]"
+                  >
+                    {t("webmail_next.calendar_reminder_add")}
+                  </Button>
                 </div>
               </div>
             )}

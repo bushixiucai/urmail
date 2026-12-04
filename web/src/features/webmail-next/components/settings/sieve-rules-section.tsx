@@ -30,6 +30,7 @@ import {
   Play,
   ShieldAlert,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 
 interface SieveRulesSectionProps {
   initialRuleDraft?: {
@@ -254,9 +255,16 @@ export function SieveRulesSection({
     }
   };
 
-  const handleApplyExisting = async () => {
-    if (!rulesData || !window.confirm(t("settings.rules.apply_confirm")))
-      return;
+  const [applyConfirmOpen, setApplyConfirmOpen] = useState(false);
+
+  const handleApplyExisting = () => {
+    if (!rulesData) return;
+    setApplyConfirmOpen(true);
+  };
+
+  const executeApplyExisting = async () => {
+    if (!rulesData) return;
+    setApplyConfirmOpen(false);
     try {
       setSuccess(null);
       setApplying(true);
@@ -1055,6 +1063,13 @@ export function SieveRulesSection({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={applyConfirmOpen}
+        onOpenChange={setApplyConfirmOpen}
+        title={t("settings.rules.apply_existing", "Apply to existing mail")}
+        description={t("settings.rules.apply_confirm")}
+        onConfirm={executeApplyExisting}
+      />
     </div>
   );
 }

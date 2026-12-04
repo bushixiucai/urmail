@@ -293,8 +293,10 @@ describe("WebmailCalendarWorkspace", () => {
     const view = mount("month");
     const standupChip = await view.findByTestId("month-event-101");
 
-    // Click recurring event -> prompts single vs series
+    // Click recurring event -> opens preview popover -> click Edit -> prompts single vs following vs series
     fireEvent.click(standupChip);
+    await view.findByTestId("calendar-event-preview");
+    fireEvent.click(view.getByTestId("btn-preview-edit"));
     await view.findByTestId("calendar-recurrence-prompt");
     fireEvent.click(view.getByTestId("btn-recurrence-single"));
     await view.findByTestId("calendar-event-modal");
@@ -512,5 +514,117 @@ describe("WebmailCalendarWorkspace", () => {
 
     fireEvent.click(view.getByTestId("calendar-view-tab-agenda"));
     await view.findByText("Team Lunch");
+  });
+
+  it("opens preview popover with meeting URL on single-click, supports Agenda ConfirmDialog delete with deleted toast", async () => {
+    sampleEvents = [
+      {
+        ...sampleEvents[1],
+        location: "https://meet.example.test/room-42",
+      },
+    ];
+    const view = mount("agenda");
+    await view.findByText("Team Lunch");
+
+    // Click event row -> opens preview popover with clickable meeting URL
+    fireEvent.click(view.getByText("Team Lunch"));
+    const preview = await view.findByTestId("calendar-event-preview");
+    expect(preview.textContent).toContain("https://meet.example.test/room-42");
+    fireEvent.click(view.getByTestId("btn-preview-delete"));
+
+    // ConfirmDialog opens instead of instant delete
+    expect(mocks.deletePeopleEvent).not.toHaveBeenCalled();
+    fireEvent.click(await view.findByText("action.delete"));
+
+    await waitFor(() =>
+      expect(mocks.deletePeopleEvent).toHaveBeenCalledTimes(1),
+    );
+    await view.findByText("webmail_next.calendar_deleted");
+  });
+
+  it("edits all-day events with inclusive end date, preserves end date on toggle, and auto-shifts end time", async () => {
+    sampleEvents = [
+      {
+        ...sampleEvents[1],
+        id: 105,
+        summary: "All Day Conf",
+        starts_at: "2026-12-05T00:00:00.000Z",
+        ends_at: "2026-12-06T00:00:00.000Z",
+        all_day: true,
+        timezone: "UTC",
+      },
+    ];
+    const view = mount("agenda");
+    await view.findByText("All Day Conf");
+
+    // Open edit via preview
+    fireEvent.click(view.getByText("All Day Conf"));
+    await view.findByTestId("calendar-event-preview");
+    fireEvent.click(view.getByTestId("btn-preview-edit"));
+    await view.findByTestId("calendar-event-modal");
+
+    const startInput = view.getByLabelText("people.starts") as HTMLInputElement;
+    const endInput = view.getByLabelText("people.ends") as HTMLInputElement;
+    expect(startInput.value).toBe("2026-12-05");
+    expect(endInput.value).toBe("2026-12-05");
+
+    // Toggle All-Day OFF -> preserves inclusive end date (2026-12-05T10:00, not +1 day)
+    const allDayCheckbox = view.getByLabelText("people.all_day");
+    fireEvent.click(allDayCheckbox);
+    expect(startInput.value).toBe("2026-12-05T09:00");
+    expect(endInput.value).toBe("2026-12-05T10:00");
+
+    // Auto-shift end time when moving start past end
+    fireEvent.change(startInput, { target: { value: "2026-12-05T11:30" } });
+    expect(endInput.value).toBe("2026-12-05T12:30");
+
+    // Toggle back ON and save -> sends exclusive +1 day to API
+    fireEvent.click(allDayCheckbox);
+    expect(endInput.value).toBe("2026-12-05");
+    fireEvent.click(view.getByText("action.save"));
+
+    await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
+    expect(mocks.savePeopleEvent.mock.calls[0][0].starts_at).toBe(
+      "2026-12-05T00:00:00.000Z",
+    );
+    expect(mocks.savePeopleEvent.mock.calls[0][0].ends_at).toBe(
+      "2026-12-06T00:00:00.000Z",
+    );
+  });
+
+  it("supports custom reminders, week-start preference, keyboard shortcuts, and CalDAV card", async () => {
+    window.localStorage.removeItem("urmail.calendar.week_starts_on");
+    const view = mount("month");
+    await view.findByTestId("calendar-caldav-card");
+
+    // Week start toggle persists to localStorage
+    fireEvent.click(view.getByTestId("btn-week-start-sunday"));
+    expect(window.localStorage.getItem("urmail.calendar.week_starts_on")).toBe(
+      "sunday",
+    );
+
+    // Keyboard shortcuts: w -> week, a -> agenda, c -> create modal
+    fireEvent.keyDown(window, { key: "w" });
+    expect(view.getByTestId("calendar-week-view")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "a" });
+    expect(view.getByTestId("calendar-agenda-view")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "c" });
+    await view.findByTestId("calendar-event-modal");
+
+    // Custom reminder input
+    fireEvent.change(
+      view.getByLabelText("webmail_next.calendar_event_summary"),
+      { target: { value: "Custom Reminder Event" } },
+    );
+    fireEvent.change(view.getByTestId("input-custom-reminder"), {
+      target: { value: "45" },
+    });
+    fireEvent.click(view.getByTestId("btn-add-custom-reminder"));
+    fireEvent.click(view.getByText("action.save"));
+
+    await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
+    expect(mocks.savePeopleEvent.mock.calls[0][0].reminders).toEqual([45]);
   });
 });

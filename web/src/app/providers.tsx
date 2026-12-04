@@ -1,5 +1,7 @@
 import { ThemeProvider } from "./theme-provider";
 import { adaptCatalogue } from "./catalogue";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/toast";
 import {
   createContext,
   useContext,
@@ -113,7 +115,16 @@ export function I18nProvider({
 
   return (
     <I18nContext.Provider value={value}>
-      <ThemeProvider>{ready ? children : null}</ThemeProvider>
+      <ThemeProvider>
+        <TooltipProvider delayDuration={250}>
+          {ready ? (
+            <>
+              {children}
+              <Toaster />
+            </>
+          ) : null}
+        </TooltipProvider>
+      </ThemeProvider>
     </I18nContext.Provider>
   );
 }

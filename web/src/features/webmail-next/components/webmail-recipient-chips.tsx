@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { User, Users, X } from "lucide-react";
+import { AlertCircle, User, Users, X } from "lucide-react";
 import { avatarInitial } from "../lib/avatar-initial";
 import {
   searchCorporateContacts,
@@ -24,6 +30,45 @@ export interface WebmailRecipientChipsProps {
   testId?: string;
 }
 
+export interface WebmailRecipientChipsHandle {
+  commitPending: () => string[];
+}
+
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+export function isValidRecipientEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const angleMatch = trimmed.match(/<([^<>]+)>$/);
+  const addr = (angleMatch ? angleMatch[1] : trimmed).trim();
+  return EMAIL_RE.test(addr);
+}
+
+export function splitRecipientList(raw: string): string[] {
+  const results: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (
+      !inQuotes &&
+      (ch === "," || ch === ";" || ch === "\n" || ch === "\r")
+    ) {
+      const trimmed = current.trim();
+      if (trimmed) results.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  const tail = current.trim();
+  if (tail) results.push(tail);
+  return results;
+}
+
 type AutocompleteItem =
   | {
       kind: "email";
@@ -38,13 +83,13 @@ type AutocompleteItem =
       group: PeopleGroup;
     };
 
-export function WebmailRecipientChips({
-  label,
-  recipients,
-  onChange,
-  placeholder,
-  testId = "recipient-input",
-}: WebmailRecipientChipsProps) {
+export const WebmailRecipientChips = forwardRef<
+  WebmailRecipientChipsHandle,
+  WebmailRecipientChipsProps
+>(function WebmailRecipientChips(
+  { label, recipients, onChange, placeholder, testId = "recipient-input" },
+  ref,
+) {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
   const [suggestions, setSuggestions] = useState<AutocompleteItem[]>([]);
@@ -228,7 +273,7 @@ export function WebmailRecipientChips({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const addRecipients = (emails: string[]) => {
+  const addRecipients = (emails: string[]): string[] => {
     const existingLower = new Set(recipients.map((r) => r.toLowerCase()));
     const additions: string[] = [];
     for (const raw of emails) {
@@ -239,14 +284,25 @@ export function WebmailRecipientChips({
         additions.push(clean);
       }
     }
+    const next =
+      additions.length > 0 ? [...recipients, ...additions] : recipients;
     if (additions.length > 0) {
-      onChange([...recipients, ...additions]);
+      onChange(next);
     }
     setInputValue("");
     setSuggestions([]);
     setIsDropdownOpen(false);
     setSelectedIndex(-1);
+    return next;
   };
+
+  useImperativeHandle(ref, () => ({
+    commitPending: () => {
+      const parts = splitRecipientList(inputValue);
+      if (parts.length === 0) return recipients;
+      return addRecipients(parts);
+    },
+  }));
 
   const selectSuggestion = async (item: AutocompleteItem) => {
     if (item.kind === "email") {
@@ -309,12 +365,42 @@ export function WebmailRecipientChips({
       (e.key === "Tab" && inputValue.trim().length > 0)
     ) {
       e.preventDefault();
-      const val = inputValue.trim().replace(/[,;]/g, "");
-      if (val) {
-        addRecipients([val]);
+      const parts = splitRecipientList(inputValue);
+      if (parts.length > 0) {
+        addRecipients(parts);
       }
     } else if (e.key === "Backspace" && !inputValue && recipients.length > 0) {
       onChange(recipients.slice(0, -1));
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (
+      !text ||
+      (!text.includes(",") && !text.includes(";") && !text.includes("\n"))
+    ) {
+      return;
+    }
+    const parts = splitRecipientList(text);
+    if (parts.length > 0) {
+      e.preventDefault();
+      addRecipients(parts);
+    }
+  };
+
+  const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    if (
+      e.relatedTarget &&
+      containerRef.current?.contains(e.relatedTarget as Node)
+    ) {
+      return;
+    }
+    const parts = splitRecipientList(inputValue);
+    if (parts.length > 0) {
+      addRecipients(parts);
+    } else {
+      setIsDropdownOpen(false);
     }
   };
 
@@ -331,22 +417,38 @@ export function WebmailRecipientChips({
         {label}:
       </span>
       <div className="flex-1 flex flex-wrap items-center gap-1 relative">
-        {recipients.map((email) => (
-          <div
-            key={email}
-            data-testid={`recipient-pill-${email}`}
-            className="flex items-center gap-1 pl-2 pr-1 py-0.5 bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] rounded-full text-xs font-medium border border-[var(--vellum-border)]"
-          >
-            <span>{email}</span>
-            <button
-              type="button"
-              onClick={() => handleRemove(email)}
-              className="p-0.5 rounded-full hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
+        {recipients.map((email) => {
+          const valid = isValidRecipientEmail(email);
+          return (
+            <div
+              key={email}
+              data-testid={`recipient-pill-${email}`}
+              data-invalid={!valid ? "true" : undefined}
+              title={
+                !valid ? t("webmail_next.invalid_email_format") : undefined
+              }
+              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs font-medium border ${
+                valid
+                  ? "bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] border-[var(--vellum-border)]"
+                  : "bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] border-[var(--vellum-danger-border)]"
+              }`}
             >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        ))}
+              {!valid && <AlertCircle className="w-3 h-3 shrink-0" />}
+              <span>{email}</span>
+              <button
+                type="button"
+                onClick={() => handleRemove(email)}
+                className={`p-0.5 rounded-full ${
+                  valid
+                    ? "hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
+                    : "hover:bg-[var(--vellum-danger-border)]/20 text-[var(--vellum-danger-text)]"
+                }`}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })}
         <input
           data-testid={testId}
           type="text"
@@ -356,6 +458,8 @@ export function WebmailRecipientChips({
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          onBlur={handleBlur}
           onFocus={() => {
             if (suggestions.length > 0) setIsDropdownOpen(true);
           }}
@@ -381,6 +485,7 @@ export function WebmailRecipientChips({
                   <div
                     key={`group-${item.group.id}`}
                     data-testid={`corporate-suggestion-${idx}`}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void selectSuggestion(item)}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
@@ -419,6 +524,7 @@ export function WebmailRecipientChips({
                 <div
                   key={`${item.source}-${item.email.toLowerCase()}`}
                   data-testid={`corporate-suggestion-${idx}`}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void selectSuggestion(item)}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
@@ -466,4 +572,4 @@ export function WebmailRecipientChips({
       </div>
     </div>
   );
-}
+});

@@ -18,6 +18,15 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({
+    mode: "light",
+    resolvedTheme: "light",
+    setMode: vi.fn(),
+  }),
+  ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {
@@ -148,10 +157,10 @@ describe("WebmailSettingsDrawer", () => {
         </QueryClientProvider>,
       );
       fireEvent.click(await screen.findByTestId("btn-apply-rules-inbox"));
+      fireEvent.click(await screen.findByText("action.confirm"));
       expect(
         await screen.findByText("settings.rules.apply_partial"),
       ).toBeTruthy();
-      expect(confirm).toHaveBeenCalledTimes(1);
       expect(mailboxApi.applyExistingMailboxRules).toHaveBeenCalledWith("v1");
       expect(invalidate).toHaveBeenCalledWith({
         queryKey: ["webmail", "messages"],

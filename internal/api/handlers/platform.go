@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,8 +21,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 )
 
 // PlatformStore is the platform-pool query surface used by the admin API.
@@ -500,4 +505,202 @@ func (h *PlatformHandler) AuditLogs(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"logs": auditResponses(logs)})
+}
+
+type assumeTenantRequest struct {
+	Reason string `json:"reason"`
+}
+
+func clientActorIP(c *gin.Context) *netip.Addr {
+	if addr, err := netip.ParseAddr(c.ClientIP()); err == nil {
+		return &addr
+	}
+	return nil
+}
+
+// AssumeTenant switches the platform admin's active session to inspect a target tenant.
+func (h *PlatformHandler) AssumeTenant(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
+		return
+	}
+	var req assumeTenantRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+	val, exists := c.Get(middleware.ContextSession)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	session, ok := val.(store.Sessions)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+
+	if h.Pool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: session.UserID})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := storepg.New(tx)
+	tenant, err := q.PlatformGetTenantByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "TENANT_NOT_FOUND"}})
+		return
+	}
+	if err != nil {
+		if respondConstraintError(c, err) {
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	if tenant.Status != "active" && tenant.Status != "pending" {
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "TENANT_NOT_ASSUMABLE"}})
+		return
+	}
+	if brand, branded := c.Get(middleware.ContextBrandID); branded && tenant.BrandID != brand.(int64) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN"}})
+		return
+	}
+
+	var prevTenantID *int64
+	if session.TenantID.Valid {
+		prev := session.TenantID.Int64
+		prevTenantID = &prev
+	}
+	detail, _ := json.Marshal(map[string]any{
+		"actor_user_id":      session.UserID,
+		"target_tenant_id":   tenant.ID,
+		"previous_tenant_id": prevTenantID,
+		"reason":             strings.TrimSpace(req.Reason),
+	})
+	if _, err := q.CreateAuditLog(ctx, storepg.CreateAuditLogParams{
+		TenantID:    pgtype.Int8{Int64: tenant.ID, Valid: true},
+		ActorUserID: pgtype.Int8{Int64: session.UserID, Valid: true},
+		ActorIp:     clientActorIP(c),
+		Action:      "platform.tenant.assume",
+		TargetType:  pgtype.Text{String: "tenant", Valid: true},
+		TargetID:    pgtype.Text{String: strconv.FormatInt(tenant.ID, 10), Valid: true},
+		Detail:      detail,
+	}); err != nil {
+		middleware.RecordAuditFailure(true)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AUDIT_UNAVAILABLE"}})
+		return
+	}
+	if err := q.UpdateSessionTenant(ctx, storepg.UpdateSessionTenantParams{
+		ID:       session.ID,
+		TenantID: pgtype.Int8{Int64: tenant.ID, Valid: true},
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"status":      "ok",
+		"tenant_id":   tenant.ID,
+		"tenant_name": tenant.Name,
+		"tenant_slug": tenant.Slug,
+	})
+}
+
+// ExitAssumeTenant exits tenant inspection and restores the admin's home tenant (or NULL if tenantless).
+func (h *PlatformHandler) ExitAssumeTenant(c *gin.Context) {
+	val, exists := c.Get(middleware.ContextSession)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	session, ok := val.(store.Sessions)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	if h.Pool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: session.UserID})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := storepg.New(tx)
+	tenants, err := q.GetUserTenants(ctx, session.UserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+
+	var homeTenantID pgtype.Int8
+	var restoredTenantID *int64
+	brandID, branded := c.Get(middleware.ContextBrandID)
+	for _, t := range tenants {
+		if branded && t.BrandID != brandID.(int64) {
+			continue
+		}
+		homeTenantID = pgtype.Int8{Int64: t.ID, Valid: true}
+		id := t.ID
+		restoredTenantID = &id
+		break
+	}
+
+	var exitedTenantID *int64
+	var targetID pgtype.Text
+	if session.TenantID.Valid {
+		exited := session.TenantID.Int64
+		exitedTenantID = &exited
+		targetID = pgtype.Text{String: strconv.FormatInt(exited, 10), Valid: true}
+	}
+	detail, _ := json.Marshal(map[string]any{
+		"actor_user_id":      session.UserID,
+		"exited_tenant_id":   exitedTenantID,
+		"restored_tenant_id": restoredTenantID,
+	})
+	if _, err := q.CreateAuditLog(ctx, storepg.CreateAuditLogParams{
+		TenantID:    session.TenantID,
+		ActorUserID: pgtype.Int8{Int64: session.UserID, Valid: true},
+		ActorIp:     clientActorIP(c),
+		Action:      "platform.tenant.assume_exit",
+		TargetType:  pgtype.Text{String: "tenant", Valid: true},
+		TargetID:    targetID,
+		Detail:      detail,
+	}); err != nil {
+		middleware.RecordAuditFailure(true)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "AUDIT_UNAVAILABLE"}})
+		return
+	}
+	if err := q.UpdateSessionTenant(ctx, storepg.UpdateSessionTenantParams{
+		ID:       session.ID,
+		TenantID: homeTenantID,
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"status":    "ok",
+		"tenant_id": restoredTenantID,
+	})
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { request } from "@/lib/api/client";
 
 export interface AssumedTenant {
   id: number;
@@ -69,14 +70,39 @@ export function useAssumedTenant() {
     };
   }, []);
 
-  const assumeTenant = useCallback((tenant: AssumedTenant) => {
-    setAssumedTenant(tenant);
-    setAssumed(tenant);
-  }, []);
+  const assumeTenant = useCallback(
+    async (tenant: AssumedTenant, reason?: string) => {
+      const res = await request<{
+        status: string;
+        tenant_id: number;
+        tenant_name?: string;
+        tenant_slug?: string;
+      }>(`/api/v1/platform/tenants/${tenant.id}/assume`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      });
+      const resolved: AssumedTenant = {
+        id: res.tenant_id ?? tenant.id,
+        name: res.tenant_name ?? tenant.name,
+        slug: res.tenant_slug ?? tenant.slug,
+      };
+      setAssumedTenant(resolved);
+      setAssumed(resolved);
+      return resolved;
+    },
+    [],
+  );
 
-  const exitAssumeTenant = useCallback(() => {
+  const exitAssumeTenant = useCallback(async () => {
     clearAssumedTenant();
     setAssumed(null);
+    try {
+      await request("/api/v1/platform/tenants/assume/exit", {
+        method: "POST",
+      });
+    } catch {
+      // Best-effort server exit; local state already cleared
+    }
   }, []);
 
   return {

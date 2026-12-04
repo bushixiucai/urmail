@@ -11,20 +11,29 @@ import {
   Trash2,
   FileText,
   ChevronDown,
+  Paperclip,
+  X,
 } from "lucide-react";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
-import { WebmailEditorTiptap } from "./webmail-editor-tiptap";
+import {
+  WebmailEditorTiptap,
+  type WebmailEditorApi,
+} from "./webmail-editor-tiptap";
+import { useDismissable } from "../hooks/use-dismissable";
 import {
   hasMailboxSession,
   listMailboxIdentities,
   listMailboxSnippets,
   getMailboxSettings,
+  MAX_SEND_ATTACHMENT_BYTES,
+  MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   type MessageRef,
   saveDraft,
   cancelScheduledSend,
   type MailboxIdentity,
   type MailboxSettingsView,
   type MailboxSnippet,
+  type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
 
 export interface InlineReplyDraftTransfer {
@@ -35,6 +44,7 @@ export interface InlineReplyDraftTransfer {
   subject: string;
   html: string;
   text: string;
+  attachments?: OutgoingAttachment[];
   inReplyTo?: string;
   draftSource?: MessageRef;
 }
@@ -85,7 +95,19 @@ export function WebmailInlineReply({
   const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
   const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
+  const [readingAttachments, setReadingAttachments] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [sending, setSending] = useState(false);
+  const editorApiRef = useRef<WebmailEditorApi | null>(null);
+  const snippetsMenuRef = useRef<HTMLDivElement>(null);
+  const snippetsButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    snippetsOpen,
+    snippetsMenuRef,
+    () => setSnippetsOpen(false),
+    snippetsButtonRef,
+  );
   const [pendingScheduleId, setPendingScheduleId] = useState<number | null>(
     null,
   );
@@ -153,8 +175,56 @@ export function WebmailInlineReply({
 
   const insertSnippet = (snip: MailboxSnippet) => {
     setSnippetsOpen(false);
-    setText((prev) => `${prev}${prev ? "\n" : ""}${snip.content}`);
-    setHtml((prev) => `${prev}<p>${snip.content}</p>`);
+    if (editorApiRef.current) {
+      editorApiRef.current.insertContent(snip.content);
+    } else {
+      setText((prev) => `${prev}${prev ? "\n" : ""}${snip.content}`);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || readingAttachments) return;
+    if (files.some((file) => file.size > MAX_SEND_ATTACHMENT_BYTES)) {
+      setError(t("webmail_next.attachment_too_large"));
+      return;
+    }
+    const total =
+      attachments.reduce(
+        (bytes, part) => bytes + (part.content_base64.length * 3) / 4,
+        0,
+      ) + files.reduce((bytes, file) => bytes + file.size, 0);
+    if (total > MAX_SEND_TOTAL_ATTACHMENT_BYTES) {
+      setError(t("webmail_next.total_attachments_too_large"));
+      return;
+    }
+    setError(null);
+    setReadingAttachments(true);
+    try {
+      const parts = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<OutgoingAttachment>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () =>
+                resolve({
+                  filename: file.name || "attachment",
+                  content_type: file.type || "application/octet-stream",
+                  content_base64: String(reader.result).split(",")[1] ?? "",
+                });
+              reader.onerror = reject;
+              reader.onabort = reject;
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
+      setAttachments((prev) => [...prev, ...parts]);
+    } catch {
+      setError(t("page.webmail.compose_attachment_read_failed"));
+    } finally {
+      setReadingAttachments(false);
+    }
   };
 
   const submissionLocked = Boolean(
@@ -171,8 +241,64 @@ export function WebmailInlineReply({
     subject,
     text,
     html: html || undefined,
+    attachments: attachments.length > 0 ? attachments : undefined,
     in_reply_to: inReplyTo,
   };
+
+  const hasDirtyBody =
+    text !== initialText || html !== initialHtml || attachments.length > 0;
+  useEffect(() => {
+    if (!hasMailboxSession() || submissionLocked || !hasDirtyBody) return;
+    const timer = window.setTimeout(() => {
+      setIsSavingDraft(true);
+      void saveDraft({
+        from: from || undefined,
+        to,
+        cc,
+        bcc,
+        subject,
+        text,
+        html: html || undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        in_reply_to: inReplyTo,
+        uid: savedDraft.current?.uid,
+        uid_validity: savedDraft.current?.uid_validity,
+      })
+        .then((saved) => {
+          if (
+            saved.saved &&
+            saved.uid &&
+            saved.uid_validity &&
+            saved.name_enc
+          ) {
+            savedDraft.current = {
+              uid: saved.uid,
+              uid_validity: saved.uid_validity,
+              folder_enc: saved.name_enc,
+            };
+          }
+        })
+        .catch(() => {
+          // silent autosave failure; explicit send/save still surfaces errors
+        })
+        .finally(() => {
+          if (mounted.current) setIsSavingDraft(false);
+        });
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [
+    from,
+    to,
+    cc,
+    bcc,
+    subject,
+    text,
+    html,
+    attachments,
+    inReplyTo,
+    submissionLocked,
+    hasDirtyBody,
+  ]);
   const persistDraft = async (): Promise<MessageRef> => {
     const saved = await saveDraft({
       ...outgoing,
@@ -271,6 +397,12 @@ export function WebmailInlineReply({
   return (
     <div
       data-testid="webmail-inline-reply"
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          void handleSend();
+        }
+      }}
       className="mt-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] shadow-sm overflow-hidden"
     >
       <div
@@ -312,6 +444,7 @@ export function WebmailInlineReply({
                 subject,
                 html,
                 text,
+                attachments: attachments.length > 0 ? attachments : undefined,
                 inReplyTo,
                 draftSource: savedDraft.current ?? undefined,
               })
@@ -397,8 +530,36 @@ export function WebmailInlineReply({
           }}
           onTogglePlainText={() => setIsPlainText((p) => !p)}
           onOpenAISettings={onOpenAISettings}
+          snippets={snippets}
+          editorApiRef={editorApiRef}
         />
       </div>
+
+      {attachments.length > 0 && (
+        <div className="px-4 py-2 border-t border-[var(--vellum-border)] flex flex-wrap gap-1.5 bg-[var(--vellum-surface-muted)]">
+          {attachments.map((att, idx) => (
+            <span
+              key={`${att.filename}-${idx}`}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink)]"
+            >
+              <span className="truncate max-w-[160px]">{att.filename}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                }
+                className="hover:text-[var(--vellum-danger-strong)]"
+                aria-label={t(
+                  "webmail_next.remove_attachment",
+                  "Remove attachment",
+                )}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {error && (
         <div className="px-4 py-1.5 text-xs text-[var(--vellum-danger-text)] bg-[var(--vellum-danger-fill-soft)] border-t border-[var(--vellum-danger-border)]">
@@ -435,8 +596,9 @@ export function WebmailInlineReply({
           )}
 
           {snippets.length > 0 && (
-            <div className="relative">
+            <div className="relative" ref={snippetsMenuRef}>
               <button
+                ref={snippetsButtonRef}
                 type="button"
                 disabled={submissionLocked}
                 onClick={() => setSnippetsOpen((o) => !o)}
@@ -465,6 +627,30 @@ export function WebmailInlineReply({
                 </div>
               )}
             </div>
+          )}
+
+          <label
+            className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] rounded cursor-pointer transition-colors"
+            title={t(
+              "webmail_next.attach_file_limit",
+              "Attach file (max 5MB single, 10MB total)",
+            )}
+          >
+            <Paperclip className="w-3.5 h-3.5" />
+            <input
+              data-testid="inline-reply-file-input"
+              type="file"
+              multiple
+              disabled={submissionLocked || readingAttachments}
+              onChange={(e) => void handleFileUpload(e)}
+              className="hidden"
+            />
+          </label>
+
+          {isSavingDraft && (
+            <span className="text-xs text-[var(--vellum-ink-secondary)]">
+              {t("webmail_next.saving_draft", "Saving draft...")}
+            </span>
           )}
         </div>
 

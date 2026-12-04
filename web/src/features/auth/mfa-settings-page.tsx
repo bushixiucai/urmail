@@ -4,10 +4,21 @@ import { useAuth } from "@/app/auth-context";
 import { SettingsEditor } from "./settings-editor";
 import { useEffect, useState, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, CheckCircle2, ShieldCheck, KeyRound } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Download,
+  ShieldCheck,
+  KeyRound,
+  Settings2,
+} from "lucide-react";
 import { ApiRequestError, getApiErrorKey, request } from "@/lib/api/client";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import {
   Card,
   CardContent,
@@ -41,6 +52,7 @@ interface MFADisableResponse {
 export function MfaSettingsPage() {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
+  const [activeTab, setActiveTab] = useState<"security" | "tenant">("security");
   const [secret, setSecret] = useState<string | null>(null);
   const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -51,7 +63,11 @@ export function MfaSettingsPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordStatus, setPasswordStatus] = useState<{
+    type: "error" | "success";
+    text: string;
+  } | null>(null);
   const [sessions, setSessions] = useState<
     { id: string; user_agent: string; current: boolean }[]
   >([]);
@@ -80,9 +96,21 @@ export function MfaSettingsPage() {
 
   const handlePassword = async (e: FormEvent) => {
     e.preventDefault();
-    setPasswordNotice(null);
+    setPasswordStatus(null);
+    if (newPassword !== confirmPassword) {
+      setPasswordStatus({
+        type: "error",
+        text: t("page.settings.password.mismatch", {
+          defaultValue: "两次输入的新密码不一致。",
+        }),
+      });
+      return;
+    }
     if (!validNewPassword(newPassword)) {
-      setPasswordNotice(t("error.PASSWORD_POLICY_INVALID"));
+      setPasswordStatus({
+        type: "error",
+        text: t("error.PASSWORD_POLICY_INVALID"),
+      });
       return;
     }
     try {
@@ -92,10 +120,17 @@ export function MfaSettingsPage() {
       });
       setCurrentPassword("");
       setNewPassword("");
-      setPasswordNotice(t("page.settings.password.changed"));
+      setConfirmPassword("");
+      setPasswordStatus({
+        type: "success",
+        text: t("page.settings.password.changed"),
+      });
       loadSessions();
     } catch (err: unknown) {
-      setPasswordNotice(errorText(err, "common.invalid_params"));
+      setPasswordStatus({
+        type: "error",
+        text: errorText(err, "common.invalid_params"),
+      });
     }
   };
 
@@ -104,8 +139,34 @@ export function MfaSettingsPage() {
       await request("/api/v1/auth/sessions/" + id, { method: "DELETE" });
       loadSessions();
     } catch (err: unknown) {
-      setPasswordNotice(errorText(err, "common.invalid_params"));
+      setPasswordStatus({
+        type: "error",
+        text: errorText(err, "common.invalid_params"),
+      });
     }
+  };
+
+  const copyText = async (value: string, successLabel: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(successLabel);
+    } catch {
+      toast.error(t("common.copy_failed", { defaultValue: "复制失败" }));
+    }
+  };
+
+  const downloadRecoveryCodes = (codes: string[]) => {
+    const blob = new Blob([codes.join("\n") + "\n"], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "urmail-recovery-codes.txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleSetup = async () => {
@@ -180,185 +241,290 @@ export function MfaSettingsPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto p-4 space-y-4">
-      <SettingsEditor />
-      <ApplicationCredentials canCreate={isAdmin && enabled} />
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-xl">
-            <ShieldCheck className="h-5 w-5" />
-            {t("page.settings.mfa.title")}
-          </CardTitle>
-          <CardDescription>{t("page.settings.mfa.desc")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-sm">
-            {t("page.settings.mfa.status_label")}:{" "}
-            <span
-              className={
-                enabled
-                  ? "font-medium text-green-600"
-                  : "font-medium text-muted-foreground"
-              }
-            >
-              {enabled
-                ? t("page.settings.mfa.status_enabled")
-                : t("page.settings.mfa.status_disabled")}
-            </span>
-          </p>
+    <div className="max-w-3xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+        <Button
+          type="button"
+          size="sm"
+          variant={activeTab === "security" ? "default" : "ghost"}
+          onClick={() => setActiveTab("security")}
+        >
+          <ShieldCheck className="h-4 w-4 mr-1.5" />
+          {t("page.settings.tab_security", { defaultValue: "账号安全" })}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={activeTab === "tenant" ? "default" : "ghost"}
+          onClick={() => setActiveTab("tenant")}
+        >
+          <Settings2 className="h-4 w-4 mr-1.5" />
+          {t("page.settings.tab_tenant", { defaultValue: "租户设置" })}
+        </Button>
+      </div>
 
-          {error && (
-            <div className="p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-          {notice && (
-            <div className="p-3 text-sm bg-green-500/10 text-green-700 rounded-md flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>{notice}</span>
-            </div>
-          )}
-
-          {recoveryCodes && (
-            <div className="p-3 text-sm bg-muted rounded-md space-y-1">
-              <p className="font-medium">
-                {t("page.settings.mfa.recovery_title")}
-              </p>
-              <ul className="font-mono text-xs grid grid-cols-2 gap-y-1">
-                {recoveryCodes.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {!enabled && !secret && (
-            <Button onClick={handleSetup} disabled={isLoading}>
-              {t("page.settings.mfa.start_setup")}
-            </Button>
-          )}
-
-          {!enabled && secret && (
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">
-                  {t("page.settings.mfa.secret_label")}
-                </p>
-                <code className="block p-2 bg-muted rounded font-mono text-sm break-all">
-                  {secret}
-                </code>
+      {activeTab === "tenant" ? (
+        <SettingsEditor />
+      ) : (
+        <div className="space-y-4">
+          {isAdmin && <ApplicationCredentials canCreate={enabled} />}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-xl">
+                <ShieldCheck className="h-5 w-5" />
+                {t("page.settings.mfa.title")}
+              </CardTitle>
+              <CardDescription>{t("page.settings.mfa.desc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center gap-2 text-sm">
+                <span>{t("page.settings.mfa.status_label")}:</span>
+                <Badge variant={enabled ? "success" : "secondary"}>
+                  {enabled
+                    ? t("page.settings.mfa.status_enabled")
+                    : t("page.settings.mfa.status_disabled")}
+                </Badge>
               </div>
-              {otpauthUrl && (
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">
-                    {t("page.settings.mfa.otpauth_label")}
-                  </p>
-                  <code className="block p-2 bg-muted rounded font-mono text-xs break-all">
-                    {otpauthUrl}
-                  </code>
+
+              {error && (
+                <div className="p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
                 </div>
               )}
-              <form onSubmit={handleEnable} className="space-y-2">
+              {notice && (
+                <div className="p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              {recoveryCodes && (
+                <div className="p-4 text-sm bg-muted rounded-md space-y-3 border">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium">
+                      {t("page.settings.mfa.recovery_title")}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void copyText(
+                            recoveryCodes.join("\n"),
+                            t("page.settings.mfa.recovery_copied", {
+                              defaultValue: "恢复码已复制",
+                            }),
+                          )
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5 mr-1.5" />
+                        {t("action.copy", { defaultValue: "复制" })}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => downloadRecoveryCodes(recoveryCodes)}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1.5" />
+                        {t("action.download_txt", {
+                          defaultValue: "下载 .txt",
+                        })}
+                      </Button>
+                    </div>
+                  </div>
+                  <ul className="font-mono text-xs grid grid-cols-2 gap-y-1">
+                    {recoveryCodes.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!enabled && !secret && (
+                <Button onClick={handleSetup} disabled={isLoading}>
+                  {t("page.settings.mfa.start_setup")}
+                </Button>
+              )}
+
+              {!enabled && secret && (
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row gap-4 items-start">
+                    {otpauthUrl && (
+                      <div className="p-3 bg-card border rounded-lg shrink-0">
+                        <QRCodeSVG value={otpauthUrl} size={148} />
+                      </div>
+                    )}
+                    <div className="space-y-2 flex-1 min-w-0">
+                      <p className="text-sm font-medium">
+                        {t("page.settings.mfa.secret_label")}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <code className="block flex-1 p-2 bg-muted rounded font-mono text-sm break-all">
+                          {secret}
+                        </code>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void copyText(
+                              secret,
+                              t("page.settings.mfa.secret_copied", {
+                                defaultValue: "密钥已复制",
+                              }),
+                            )
+                          }
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                  <form onSubmit={handleEnable} className="space-y-2 max-w-xs">
+                    <Input
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder={t("page.settings.mfa.code_placeholder")}
+                      autoComplete="one-time-code"
+                      required
+                    />
+                    <Button type="submit" disabled={isLoading}>
+                      {t("page.settings.mfa.enable")}
+                    </Button>
+                  </form>
+                </div>
+              )}
+
+              {enabled && (
+                <form onSubmit={handleDisable} className="space-y-2 max-w-xs">
+                  <Input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder={t("page.settings.mfa.code_placeholder")}
+                    autoComplete="one-time-code"
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="destructive"
+                    disabled={isLoading}
+                  >
+                    {t("page.settings.mfa.disable")}
+                  </Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <KeyRound className="h-4 w-4" />
+                {t("page.settings.password.title")}
+              </CardTitle>
+              <CardDescription>
+                {t("page.settings.password.subtitle")}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                onSubmit={handlePassword}
+                className="grid gap-2 sm:grid-cols-4"
+              >
                 <Input
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  placeholder={t("page.settings.mfa.code_placeholder")}
-                  autoComplete="one-time-code"
+                  type="password"
+                  placeholder={t("page.settings.password.current")}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
                   required
                 />
-                <Button type="submit" disabled={isLoading}>
-                  {t("page.settings.mfa.enable")}
+                <Input
+                  type="password"
+                  placeholder={t("page.settings.password.new")}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  minLength={12}
+                  maxLength={256}
+                  required
+                />
+                <Input
+                  type="password"
+                  placeholder={t("page.settings.password.confirm", {
+                    defaultValue: "确认新密码",
+                  })}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  minLength={12}
+                  maxLength={256}
+                  required
+                />
+                <Button type="submit">
+                  {t("page.settings.password.submit")}
                 </Button>
               </form>
-            </div>
-          )}
-
-          {enabled && (
-            <form onSubmit={handleDisable} className="space-y-2">
-              <Input
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder={t("page.settings.mfa.code_placeholder")}
-                autoComplete="one-time-code"
-                required
-              />
-              <Button type="submit" variant="destructive" disabled={isLoading}>
-                {t("page.settings.mfa.disable")}
-              </Button>
-            </form>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <KeyRound className="h-4 w-4" />
-            {t("page.settings.password.title")}
-          </CardTitle>
-          <CardDescription>
-            {t("page.settings.password.subtitle")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <form onSubmit={handlePassword} className="grid gap-2 sm:grid-cols-3">
-            <Input
-              type="password"
-              placeholder={t("page.settings.password.current")}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
-            />
-            <Input
-              type="password"
-              placeholder={t("page.settings.password.new")}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              minLength={12}
-              maxLength={256}
-              required
-            />
-            <Button type="submit">{t("page.settings.password.submit")}</Button>
-          </form>
-          {passwordNotice && (
-            <p className="text-sm text-muted-foreground">{passwordNotice}</p>
-          )}
-          <div className="space-y-2">
-            <p className="text-sm font-medium">
-              {t("page.settings.password.sessions")}
-            </p>
-            {sessions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {t("page.settings.password.no_sessions")}
-              </p>
-            ) : (
-              sessions.map((session) => (
+              {passwordStatus && (
                 <div
-                  key={session.id}
-                  className="flex items-center justify-between gap-3 border rounded-md p-2 text-sm"
+                  role={passwordStatus.type === "error" ? "alert" : "status"}
+                  className={
+                    passwordStatus.type === "error"
+                      ? "p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2"
+                      : "p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2"
+                  }
                 >
-                  <span className="truncate">
-                    {session.user_agent || session.id.slice(0, 12)}
-                    {session.current
-                      ? " · " + t("page.settings.password.current_session")
-                      : ""}
-                  </span>
-                  {!session.current && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => revokeSession(session.id)}
-                    >
-                      {t("page.settings.password.revoke")}
-                    </Button>
+                  {passwordStatus.type === "error" ? (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
                   )}
+                  <span>{passwordStatus.text}</span>
                 </div>
-              ))
-            )}
-          </div>
-        </CardContent>
-      </Card>
+              )}
+              <div className="space-y-2">
+                <p className="text-sm font-medium">
+                  {t("page.settings.password.sessions")}
+                </p>
+                {sessions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t("page.settings.password.no_sessions")}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {sessions.map((session) => (
+                      <div
+                        key={session.id}
+                        className="flex items-center justify-between gap-3 border rounded-md p-2.5 text-sm bg-card"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="truncate font-mono text-xs">
+                            {session.user_agent || session.id.slice(0, 12)}
+                          </span>
+                          {session.current && (
+                            <Badge variant="secondary">
+                              {t("page.settings.password.current_session")}
+                            </Badge>
+                          )}
+                        </div>
+                        {!session.current && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => revokeSession(session.id)}
+                          >
+                            {t("page.settings.password.revoke")}
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

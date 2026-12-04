@@ -12,8 +12,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/backupauto"
+	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 )
 
 // probeTimeout bounds one test-connection roundtrip.
@@ -28,7 +32,9 @@ const testBodyLimit = 1 << 16
 // ciphertext; they are never returned, logged or audited.
 type BackupOffsiteAdminHandler struct {
 	Store   *store.Queries
+	Pool    *db.Pool
 	Secrets SecretsBox
+	Agent   DNSAuthorityAgent
 }
 
 // offsiteDestinationInput is the request shape for PUT and test-connection.
@@ -280,4 +286,89 @@ func (h *BackupOffsiteAdminHandler) TestConnection(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+type backupRunView struct {
+	ID           int64      `json:"id"`
+	RunUID       string     `json:"run_uid"`
+	State        string     `json:"state"`
+	Scope        string     `json:"scope"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
+	Bytes        int64      `json:"bytes"`
+	DurationMs   int64      `json:"duration_ms"`
+	Error        string     `json:"error"`
+	ManifestName string     `json:"manifest_name"`
+	OffsiteURI   string     `json:"offsite_uri"`
+	OffsiteState string     `json:"offsite_state"`
+}
+
+// ListRuns returns the latest 25 backup runs from PostgreSQL.
+func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
+	if h.Pool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	tx, err := h.Pool.PlatformTx(ctx)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := storepg.New(tx).PlatformListBackupRuns(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	runs := make([]backupRunView, 0, len(rows))
+	for _, r := range rows {
+		var finishedAt *time.Time
+		if r.FinishedAt.Valid {
+			t := r.FinishedAt.Time.UTC()
+			finishedAt = &t
+		}
+		runs = append(runs, backupRunView{
+			ID:           r.ID,
+			RunUID:       r.RunUid,
+			State:        r.State,
+			Scope:        r.Scope,
+			StartedAt:    r.StartedAt.Time.UTC(),
+			FinishedAt:   finishedAt,
+			Bytes:        r.Bytes,
+			DurationMs:   r.DurationMs,
+			Error:        r.Error,
+			ManifestName: r.ManifestName,
+			OffsiteURI:   r.OffsiteUri,
+			OffsiteState: r.OffsiteState,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"runs": runs})
+}
+
+// TriggerBackup queues an independent complete backup via urmaild-agent's
+// allowlisted backup.local.create operation.
+func (h *BackupOffsiteAdminHandler) TriggerBackup(c *gin.Context) {
+	if h.Agent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "AGENT_UNAVAILABLE"}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), probeTimeout)
+	defer cancel()
+	resp, err := h.Agent.Do(ctx, agentd.OpBackupLocalCreate, struct{}{})
+	if err != nil || resp == nil || !resp.OK {
+		msg := "backup trigger failed"
+		if err != nil {
+			msg = err.Error()
+		} else if resp != nil && resp.Error != nil && resp.Error.Message != "" {
+			msg = resp.Error.Message
+		}
+		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"code": "BACKUP_TRIGGER_FAILED", "message": msg}})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{
+		"status":  "queued",
+		"message": resp.Stdout,
+	})
 }

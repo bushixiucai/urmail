@@ -11,6 +11,8 @@ import {
   Mail,
   CheckSquare,
   Square,
+  AlarmClock,
+  Tag,
 } from "lucide-react";
 import type { MailboxLabel } from "@/features/webmail/mailbox-api";
 import type { WebmailItem, DensityMode } from "../types";
@@ -33,6 +35,8 @@ interface WebmailMessageRowProps {
   onToggleThread?: (e: React.MouseEvent) => void;
   onDelete?: (e: React.MouseEvent) => void;
   onToggleRead?: (e: React.MouseEvent) => void;
+  onSnooze?: (e: React.MouseEvent) => void;
+  onLabel?: (e: React.MouseEvent) => void;
   /** P1-1: open the row context menu at viewport coordinates. */
   onContextMenu?: (x: number, y: number) => void;
   /** P1-2: begin a drag carrying the dragged (or selected) UIDs. */
@@ -76,6 +80,8 @@ function WebmailMessageRowView({
   onToggleThread,
   onDelete,
   onToggleRead,
+  onSnooze,
+  onLabel,
   onContextMenu,
   onEndDrag,
   onDragStartUids,
@@ -385,6 +391,30 @@ function WebmailMessageRowView({
               </button>
             )}
             <span className="hidden group-hover:inline-flex items-center gap-1">
+              {onLabel && (
+                <button
+                  type="button"
+                  data-testid={`row-label-${item.uid}`}
+                  onClick={onLabel}
+                  className="p-0.5 hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-border)]"
+                  aria-label={t("webmail_next.labels_title", "Labels")}
+                  title={t("webmail_next.labels_title", "Labels")}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onSnooze && (
+                <button
+                  type="button"
+                  data-testid={`row-snooze-${item.uid}`}
+                  onClick={onSnooze}
+                  className="p-0.5 hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-border)]"
+                  aria-label={t("webmail_next.snooze", "Snooze")}
+                  title={t("webmail_next.snooze", "Snooze")}
+                >
+                  <AlarmClock className="w-3.5 h-3.5" />
+                </button>
+              )}
               {onToggleRead && (
                 <button
                   type="button"

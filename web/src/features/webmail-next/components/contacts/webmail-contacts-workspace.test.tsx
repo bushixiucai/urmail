@@ -8,6 +8,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebmailContactsWorkspace } from "./webmail-contacts-workspace";
+import { WebmailRecipientChips } from "../webmail-recipient-chips";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as peopleApi from "@/features/webmail/mailbox-people-api";
 
@@ -470,6 +471,7 @@ describe("WebmailContactsWorkspace", () => {
     await waitFor(() => {
       expect(screen.getByTestId("contacts-import-preview")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("contacts-import-confirm-checkbox"));
     fireEvent.click(screen.getByTestId("contacts-import-commit-btn"));
     await waitFor(() => {
       expect(peopleApi.commitPeopleImport).toHaveBeenCalled();
@@ -483,5 +485,179 @@ describe("WebmailContactsWorkspace", () => {
         queryKey: ["contact-duplicates"],
       });
     });
+  });
+
+  it("buckets CJK names by pinyin initial, translates labels, guards unsaved edits, and supports keyboard nav + CardDAV", async () => {
+    vi.mocked(peopleApi.peopleContacts).mockResolvedValue({
+      contacts: [
+        ...baseContacts,
+        {
+          id: 3,
+          addressbook_id: 10,
+          version: 1,
+          display_name: "张伟",
+          given_name: "伟",
+          family_name: "张",
+          emails: [{ address: "zhangwei@acme.test", label: "work" }],
+          phones: [{ number: "+8613800138000", label: "mobile" }],
+          note: "",
+        },
+      ],
+      next_cursor: 0,
+    });
+
+    renderWorkspace();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-letter-Z")).toBeTruthy();
+      expect(screen.getByTestId("contacts-carddav-card")).toBeTruthy();
+    });
+
+    // Keyboard '/' focuses search
+    fireEvent.keyDown(window, { key: "/" });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("contacts-search-input"),
+    );
+    (document.activeElement as HTMLElement)?.blur();
+
+    // Keyboard 'j' selects first contact, 'e' opens edit form
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => {
+      expect(screen.getByTestId("btn-detail-edit")).toBeTruthy();
+      expect(
+        screen.getAllByText("webmail_next.contacts_label_work").length,
+      ).toBeGreaterThan(0);
+    });
+
+    fireEvent.keyDown(window, { key: "e" });
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-edit-form")).toBeTruthy();
+      expect(screen.getByText("webmail_next.contacts_emails")).toBeTruthy();
+      expect(screen.getByText("webmail_next.contacts_phones")).toBeTruthy();
+    });
+
+    // Dirty edit triggers ConfirmDialog when switching contacts
+    fireEvent.change(screen.getByTestId("input-contact-display-name"), {
+      target: { value: "Alice Modified" },
+    });
+    fireEvent.click(screen.getByTestId("contact-row-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByText("webmail_next.contacts_unsaved_title"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("webmail_next.contacts_unsaved_discard"));
+    await waitFor(() => {
+      expect(screen.getByTestId("contacts-detail-pane").textContent).toContain(
+        "bob@acme.test",
+      );
+    });
+  });
+
+  it("supports duplicate merge field overrides, preview, dismiss, and import 1MB validation", async () => {
+    vi.mocked(peopleApi.contactDuplicates).mockResolvedValue({
+      groups: [
+        {
+          reason: "email",
+          key: "alice@acme.test",
+          contacts: [
+            baseContacts[0],
+            {
+              ...baseContacts[0],
+              id: 9,
+              version: 1,
+              display_name: "Alice Z. Alt",
+              organization: "Beta Inc",
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(peopleApi.mergeContacts).mockResolvedValue({
+      contact: baseContacts[0],
+      merged_count: 1,
+    });
+
+    renderWorkspace();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("duplicates-count-badge")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("sidebar-view-duplicates"));
+    await waitFor(() => {
+      expect(screen.getByTestId("duplicate-merge-preview")).toBeTruthy();
+    });
+
+    // Pick field override from secondary contact 9
+    fireEvent.click(screen.getByTestId("merge-field-organization-9"));
+    fireEvent.click(screen.getByTestId("btn-merge-duplicates"));
+    await waitFor(() => {
+      expect(peopleApi.mergeContacts).toHaveBeenCalledWith({
+        primary_id: 1,
+        secondary_ids: [9],
+        field_overrides: { organization: "Beta Inc" },
+      });
+    });
+
+    // Dismiss duplicate cluster
+    fireEvent.click(screen.getByTestId("btn-dismiss-duplicate"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("duplicate-merge-preview")).toBeNull();
+    });
+
+    // Import 1MB limit check
+    fireEvent.click(screen.getByTestId("btn-contacts-import"));
+    const bigFile = new File(["x"], "huge.vcf");
+    Object.defineProperty(bigFile, "size", { value: 1024 * 1024 + 10 });
+    fireEvent.change(screen.getByTestId("contacts-import-file"), {
+      target: { files: [bigFile] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("contacts-import-error")).toBeTruthy();
+    });
+  });
+});
+
+describe("WebmailRecipientChips enhancements", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("commits uncommitted text on blur, flags invalid emails, and splits pasted lists", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <WebmailRecipientChips label="To" recipients={[]} onChange={onChange} />,
+    );
+
+    const input = screen.getByTestId("recipient-input");
+    fireEvent.change(input, { target: { value: "not-an-email" } });
+    fireEvent.blur(input);
+    expect(onChange).toHaveBeenCalledWith(["not-an-email"]);
+
+    rerender(
+      <WebmailRecipientChips
+        label="To"
+        recipients={["not-an-email"]}
+        onChange={onChange}
+      />,
+    );
+    expect(
+      screen
+        .getByTestId("recipient-pill-not-an-email")
+        .getAttribute("data-invalid"),
+    ).toBe("true");
+
+    fireEvent.paste(input, {
+      clipboardData: {
+        getData: () => 'a@x.com, "Bob" <b@y.com>; c@z.com',
+      },
+    });
+    expect(onChange).toHaveBeenLastCalledWith([
+      "not-an-email",
+      "a@x.com",
+      '"Bob" <b@y.com>',
+      "c@z.com",
+    ]);
   });
 });

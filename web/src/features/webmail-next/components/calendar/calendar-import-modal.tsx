@@ -10,10 +10,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   commitPeopleImport,
   previewPeopleImport,
+  type MailboxCalendar,
   type MetadataImportInput,
   type MetadataImportResult,
 } from "@/features/webmail/mailbox-people-api";
@@ -22,16 +30,23 @@ interface CalendarImportModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImported: () => Promise<void> | void;
+  calendars?: MailboxCalendar[];
+  defaultCalendarId?: number;
 }
 
 export function CalendarImportModal({
   open,
   onOpenChange,
   onImported,
+  calendars = [],
+  defaultCalendarId,
 }: CalendarImportModalProps) {
   const { t } = useTranslation();
   const apiError = useApiErrorMessage();
   const [mode, setMode] = useState<"skip" | "keep_both">("skip");
+  const [targetCalendarId, setTargetCalendarId] = useState<string>(() =>
+    String(defaultCalendarId || calendars[0]?.id || ""),
+  );
   const [file, setFile] = useState<File>();
   const [input, setInput] = useState<MetadataImportInput>();
   const [preview, setPreview] = useState<MetadataImportResult>();
@@ -55,8 +70,9 @@ export function CalendarImportModal({
   useEffect(() => {
     setFile(undefined);
     setIdempotencyKey("");
+    setTargetCalendarId(String(defaultCalendarId || calendars[0]?.id || ""));
     resetPreview();
-  }, [open, resetPreview]);
+  }, [open, resetPreview, defaultCalendarId, calendars]);
 
   const inspect = async () => {
     if (!file || busy) return;
@@ -77,11 +93,13 @@ export function CalendarImportModal({
       if (extension !== "ics" && extension !== "csv") {
         throw new Error("IMPORT_FORMAT");
       }
-      const source: MetadataImportInput = {
+      const calId = Number(targetCalendarId);
+      const source: MetadataImportInput & { calendar_id?: number } = {
         kind: "calendar",
         format: extension,
         mode,
         content,
+        ...(calId > 0 ? { calendar_id: calId } : {}),
       };
       const inspected = await previewPeopleImport(
         source,
@@ -158,6 +176,35 @@ export function CalendarImportModal({
           </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
+            {calendars.length > 0 && (
+              <div className="grid gap-1 text-xs font-medium sm:col-span-2">
+                <span>{t("webmail_next.calendar_belong")}</span>
+                <Select
+                  value={targetCalendarId}
+                  disabled={busy}
+                  onValueChange={(val) => {
+                    setTargetCalendarId(val);
+                    resetPreview();
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={t("webmail_next.calendar_belong")}
+                    data-testid="import-calendar-select"
+                    className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]">
+                    {calendars.map((cal) => (
+                      <SelectItem key={cal.id} value={String(cal.id)}>
+                        {cal.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <label className="grid gap-1 text-xs font-medium">
               {t("people.duplicates")}
               <select

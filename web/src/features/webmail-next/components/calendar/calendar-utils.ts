@@ -5,6 +5,26 @@ import type {
 } from "@/features/webmail/mailbox-people-api";
 
 export type CalendarViewMode = "month" | "week" | "day" | "agenda";
+export type WeekStartDay = "monday" | "sunday";
+
+export const WEEK_START_STORAGE_KEY = "urmail.calendar.week_starts_on";
+
+export function loadWeekStartPreference(): WeekStartDay {
+  try {
+    const raw = window.localStorage.getItem(WEEK_START_STORAGE_KEY);
+    return raw === "sunday" ? "sunday" : "monday";
+  } catch {
+    return "monday";
+  }
+}
+
+export function saveWeekStartPreference(value: WeekStartDay): void {
+  try {
+    window.localStorage.setItem(WEEK_START_STORAGE_KEY, value);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
 
 export interface CalendarOccurrence {
   key: string;
@@ -123,17 +143,53 @@ export function addMonthsLocal(date: Date, months: number): Date {
 }
 
 export function startOfWeekMonday(date: Date): Date {
+  return startOfWeek(date, "monday");
+}
+
+export function startOfWeek(
+  date: Date,
+  weekStartsOn: WeekStartDay = "monday",
+): Date {
   const d = startOfDayLocal(date);
   const day = d.getDay(); // 0=Sun, 1=Mon, ...
-  const diff = day === 0 ? -6 : 1 - day;
+  const diff = weekStartsOn === "sunday" ? -day : day === 0 ? -6 : 1 - day;
   return addDaysLocal(d, diff);
 }
 
-export function getMonthGridDays(anchor: Date): Date[] {
+const MONDAY_FIRST_KEYS = [
+  "webmail_next.calendar_week_mon",
+  "webmail_next.calendar_week_tue",
+  "webmail_next.calendar_week_wed",
+  "webmail_next.calendar_week_thu",
+  "webmail_next.calendar_week_fri",
+  "webmail_next.calendar_week_sat",
+  "webmail_next.calendar_week_sun",
+] as const;
+
+const SUNDAY_FIRST_KEYS = [
+  "webmail_next.calendar_week_sun",
+  "webmail_next.calendar_week_mon",
+  "webmail_next.calendar_week_tue",
+  "webmail_next.calendar_week_wed",
+  "webmail_next.calendar_week_thu",
+  "webmail_next.calendar_week_fri",
+  "webmail_next.calendar_week_sat",
+] as const;
+
+export function getWeekdayHeaderKeys(
+  weekStartsOn: WeekStartDay = "monday",
+): readonly string[] {
+  return weekStartsOn === "sunday" ? SUNDAY_FIRST_KEYS : MONDAY_FIRST_KEYS;
+}
+
+export function getMonthGridDays(
+  anchor: Date,
+  weekStartsOn: WeekStartDay = "monday",
+): Date[] {
   const firstOfMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const lastOfMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
-  const gridStart = startOfWeekMonday(firstOfMonth);
-  const gridEndWeekStart = startOfWeekMonday(lastOfMonth);
+  const gridStart = startOfWeek(firstOfMonth, weekStartsOn);
+  const gridEndWeekStart = startOfWeek(lastOfMonth, weekStartsOn);
   const gridEnd = addDaysLocal(gridEndWeekStart, 6);
   const days: Date[] = [];
   let cursor = gridStart;
@@ -168,9 +224,10 @@ export function formatLocalDateTimeInput(date: Date): string {
 export function computeFetchRange(
   view: CalendarViewMode,
   anchor: Date,
+  weekStartsOn: WeekStartDay = "monday",
 ): { start: Date; end: Date; startISO: string; endISO: string } {
   if (view === "month") {
-    const days = getMonthGridDays(anchor);
+    const days = getMonthGridDays(anchor, weekStartsOn);
     const start = days[0];
     const end = addDaysLocal(days[days.length - 1], 1);
     return {
@@ -181,7 +238,7 @@ export function computeFetchRange(
     };
   }
   if (view === "week") {
-    const start = startOfWeekMonday(anchor);
+    const start = startOfWeek(anchor, weekStartsOn);
     const end = addDaysLocal(start, 7);
     return {
       start,
@@ -447,4 +504,103 @@ export function snapMinutes(minutes: number, step = 15): number {
 
 export function formatHourLabel(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
+}
+
+export function addDaysToDateKey(dateKey: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) return dateKey;
+  const d = new Date(
+    Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days),
+  );
+  return d.toISOString().slice(0, 10);
+}
+
+export function diffDateKeys(startKey: string, endKey: string): number {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startKey);
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endKey);
+  if (!m1 || !m2) return 0;
+  const t1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const t2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.round((t2 - t1) / 86400000);
+}
+
+export function buildLocalDateFromDayAndMinutes(
+  day: Date,
+  minutes: number,
+): Date {
+  return new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    0,
+    minutes,
+    0,
+    0,
+  );
+}
+
+export function shiftDateByLocalDays(date: Date, dayDelta: number): Date {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() + dayDelta,
+    date.getHours(),
+    date.getMinutes(),
+    date.getSeconds(),
+    date.getMilliseconds(),
+  );
+}
+
+export function diffCalendarDays(fromDay: Date, toDay: Date): number {
+  const fromUtc = Date.UTC(
+    fromDay.getFullYear(),
+    fromDay.getMonth(),
+    fromDay.getDate(),
+  );
+  const toUtc = Date.UTC(
+    toDay.getFullYear(),
+    toDay.getMonth(),
+    toDay.getDate(),
+  );
+  return Math.round((toUtc - fromUtc) / 86400000);
+}
+
+export function extractMeetingUrl(
+  ...texts: (string | undefined | null)[]
+): string | null {
+  for (const text of texts) {
+    if (!text) continue;
+    const match = /https?:\/\/[^\s<>"{}|\\^`[\]]+/i.exec(text);
+    if (match) return match[0];
+  }
+  return null;
+}
+
+export function formatInclusiveAllDayRange(
+  startsAt: string,
+  endsAt: string,
+  locale: string,
+  _timezone = "UTC",
+): string {
+  const startKey = startsAt.slice(0, 10);
+  const rawEndKey = endsAt.slice(0, 10);
+  const inclusiveEndKey =
+    rawEndKey > startKey ? addDaysToDateKey(rawEndKey, -1) : startKey;
+
+  const fmt = (key: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+    if (!m) return key;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      }).format(d);
+    } catch {
+      return key;
+    }
+  };
+
+  if (inclusiveEndKey <= startKey) return fmt(startKey);
+  return `${fmt(startKey)} – ${fmt(inclusiveEndKey)}`;
 }

@@ -72,9 +72,9 @@ describe("bare locale time-call guard", () => {
         exempted.push(`${rel}: ${m[1]}`);
       }
     }
-    // QA pr165 inventory: archive x2, dashboard x3, delivery x3 — number
-    // grouping only. A count drift means a new call site needs review.
-    expect(exempted.length).toBe(8);
+    // Remaining non-Date number-formatting sites (delivery x3); archive/dashboard
+    // bytes now use formatted units.
+    expect(exempted.length).toBe(3);
   });
 
   it("is armed: parameterized Date-receiver calls are flagged (negative case)", () => {

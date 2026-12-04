@@ -17,7 +17,16 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   createPeopleCalendar,
@@ -34,12 +43,18 @@ import {
 } from "@/features/webmail/mailbox-people-api";
 import {
   addDaysLocal,
+  addDaysToDateKey,
   addMonthsLocal,
   type CalendarOccurrence,
   type CalendarViewMode,
   computeFetchRange,
   expandEventsToOccurrences,
-  startOfWeekMonday,
+  formatLocalDateKey,
+  loadWeekStartPreference,
+  saveWeekStartPreference,
+  startOfDayLocal,
+  startOfWeek,
+  type WeekStartDay,
 } from "./calendar-utils";
 import { CalendarSidebar } from "./calendar-sidebar";
 import { CalendarMonthView } from "./calendar-month-view";
@@ -49,11 +64,13 @@ import {
   CalendarEventModal,
   type EventModalInitialTarget,
 } from "./calendar-event-modal";
+import { CalendarEventPreview } from "./calendar-event-preview";
 import { CalendarImportModal } from "./calendar-import-modal";
 import {
   CalendarRecurrencePrompt,
   type RecurrenceScope,
 } from "./calendar-recurrence-prompt";
+import { parseRRule, serializeRRule } from "./rrule";
 
 interface WebmailCalendarWorkspaceProps {
   onBackToMail: () => void;
@@ -90,7 +107,12 @@ export function WebmailCalendarWorkspace({
 
   const [view, setView] = useState<CalendarViewMode>(initialView);
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [weekStartsOn, setWeekStartsOn] = useState<WeekStartDay>(
+    loadWeekStartPreference,
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+  );
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [visibleCalendarIds, setVisibleCalendarIds] = useState<Set<number>>(
@@ -98,11 +120,16 @@ export function WebmailCalendarWorkspace({
   );
   const knownCalendarIdsRef = useRef<Set<number>>(new Set());
 
+  const [previewOccurrence, setPreviewOccurrence] =
+    useState<CalendarOccurrence | null>(null);
   const [modalTarget, setModalTarget] =
     useState<EventModalInitialTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [pendingRecurrence, setPendingRecurrence] =
     useState<PendingRecurrenceAction | null>(null);
+  const [deleteConfirmTarget, setDeleteConfirmTarget] =
+    useState<CalendarOccurrence | null>(null);
+  const [notifyCancelOnDelete, setNotifyCancelOnDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -154,10 +181,27 @@ export function WebmailCalendarWorkspace({
     [calendars],
   );
 
-  const range = useMemo(
-    () => computeFetchRange(view, anchorDate),
-    [view, anchorDate],
-  );
+  const effectiveView: CalendarViewMode = debouncedSearch ? "agenda" : view;
+
+  const range = useMemo(() => {
+    if (debouncedSearch) {
+      const base = startOfDayLocal(anchorDate);
+      const start = addDaysLocal(base, -180);
+      const end = addDaysLocal(base, 180);
+      return {
+        start,
+        end,
+        startISO: start.toISOString(),
+        endISO: end.toISOString(),
+      };
+    }
+    return computeFetchRange(view, anchorDate, weekStartsOn);
+  }, [view, anchorDate, weekStartsOn, debouncedSearch]);
+
+  const handleWeekStartsOnChange = useCallback((next: WeekStartDay) => {
+    setWeekStartsOn(next);
+    saveWeekStartPreference(next);
+  }, []);
 
   const eventsQuery = useInfiniteQuery({
     queryKey: ["people-events", range.startISO, range.endISO, debouncedSearch],
@@ -211,18 +255,37 @@ export function WebmailCalendarWorkspace({
     ],
   );
 
+  const eventDateKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const occ of occurrences) {
+      let cursor = startOfDayLocal(new Date(occ.startMs));
+      const endLimit = Math.min(occ.endMs, cursor.getTime() + 60 * 86400000);
+      while (cursor.getTime() < endLimit) {
+        keys.add(formatLocalDateKey(cursor));
+        cursor = addDaysLocal(cursor, 1);
+      }
+      if (occ.endMs <= occ.startMs) {
+        keys.add(formatLocalDateKey(cursor));
+      }
+    }
+    return keys;
+  }, [occurrences]);
+
   const refreshEvents = useCallback(async () => {
     await cache.invalidateQueries({ queryKey: ["people-events"] });
   }, [cache]);
 
-  const navigateStep = (direction: -1 | 1) => {
-    setAnchorDate((prev) => {
-      if (view === "month") return addMonthsLocal(prev, direction);
-      if (view === "week") return addDaysLocal(prev, direction * 7);
-      if (view === "day") return addDaysLocal(prev, direction);
-      return addDaysLocal(prev, direction * 30);
-    });
-  };
+  const navigateStep = useCallback(
+    (direction: -1 | 1) => {
+      setAnchorDate((prev) => {
+        if (view === "month") return addMonthsLocal(prev, direction);
+        if (view === "week") return addDaysLocal(prev, direction * 7);
+        if (view === "day") return addDaysLocal(prev, direction);
+        return addDaysLocal(prev, direction * 30);
+      });
+    },
+    [view],
+  );
 
   const formattedHeading = useMemo(() => {
     if (view === "month") {
@@ -232,7 +295,7 @@ export function WebmailCalendarWorkspace({
       }).format(anchorDate);
     }
     if (view === "week") {
-      const start = startOfWeekMonday(anchorDate);
+      const start = startOfWeek(anchorDate, weekStartsOn);
       const end = addDaysLocal(start, 6);
       const fmtStart = new Intl.DateTimeFormat(i18n.language, {
         month: "short",
@@ -262,7 +325,7 @@ export function WebmailCalendarWorkspace({
       day: "numeric",
       year: "numeric",
     }).format(end)}`;
-  }, [view, anchorDate, i18n.language]);
+  }, [view, anchorDate, weekStartsOn, i18n.language]);
 
   const handleToggleCalendar = (id: number) => {
     setVisibleCalendarIds((prev) => {
@@ -311,6 +374,58 @@ export function WebmailCalendarWorkspace({
       try {
         const ev = occ.event;
         const attendeeEmails = (ev.attendees ?? []).map((a) => a.email);
+        if (scope === "following" && occ.isRecurring) {
+          const evStartMs = Date.parse(ev.starts_at);
+          if (occ.startMs > evStartMs) {
+            const parsedRule = parseRRule(ev.rrule ?? "");
+            if (parsedRule.freq && parsedRule.freq !== "CUSTOM") {
+              const prevDayKey = addDaysToDateKey(
+                formatLocalDateKey(new Date(occ.startMs)),
+                -1,
+              );
+              const truncatedRule = serializeRRule({
+                ...parsedRule,
+                endMode: "until",
+                untilDate: prevDayKey,
+              });
+              await savePeopleEvent(
+                {
+                  ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+                  summary: ev.summary,
+                  description: ev.description ?? "",
+                  location: ev.location ?? "",
+                  starts_at: ev.starts_at,
+                  ends_at: ev.ends_at,
+                  all_day: ev.all_day,
+                  timezone: ev.timezone || "UTC",
+                  status: ev.status || "confirmed",
+                  rrule: truncatedRule,
+                  attendees: attendeeEmails,
+                  ...(ev.reminders ? { reminders: ev.reminders } : {}),
+                },
+                ev,
+              );
+              await savePeopleEvent({
+                ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+                summary: occ.summary,
+                description: occ.description,
+                location: occ.location,
+                starts_at: new Date(newStartMs).toISOString(),
+                ends_at: new Date(newEndMs).toISOString(),
+                all_day: occ.allDay,
+                timezone: ev.timezone || "UTC",
+                status: occ.status || ev.status || "confirmed",
+                rrule: ev.rrule ?? "",
+                attendees: attendeeEmails,
+                ...(ev.reminders ? { reminders: ev.reminders } : {}),
+              });
+              await refreshEvents();
+              setNotice(t("webmail_next.calendar_rescheduled"));
+              return;
+            }
+          }
+        }
+
         if (scope === "single" && occ.isRecurring) {
           await savePeopleEvent(
             {
@@ -367,6 +482,10 @@ export function WebmailCalendarWorkspace({
   );
 
   const handleSelectOccurrence = useCallback((occ: CalendarOccurrence) => {
+    setPreviewOccurrence(occ);
+  }, []);
+
+  const handleEditOccurrence = useCallback((occ: CalendarOccurrence) => {
     if (occ.isRecurring) {
       setPendingRecurrence({ kind: "edit", occ });
       return;
@@ -377,18 +496,73 @@ export function WebmailCalendarWorkspace({
     });
   }, []);
 
-  const handleDeleteOccurrence = useCallback(
-    async (occ: CalendarOccurrence) => {
-      if (occ.isRecurring) {
-        setPendingRecurrence({ kind: "delete", occ });
-        return;
-      }
+  const handleDeleteOccurrence = useCallback((occ: CalendarOccurrence) => {
+    if (occ.isRecurring) {
+      setPendingRecurrence({ kind: "delete", occ });
+      return;
+    }
+    setNotifyCancelOnDelete(false);
+    setDeleteConfirmTarget(occ);
+  }, []);
+
+  const handleConfirmNonRecurringDelete = useCallback(async () => {
+    if (!deleteConfirmTarget || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deletePeopleEvent(
+        deleteConfirmTarget.event,
+        undefined,
+        notifyCancelOnDelete,
+      );
+      setDeleteConfirmTarget(null);
+      await refreshEvents();
+      setNotice(t("webmail_next.calendar_deleted"));
+    } catch (err) {
+      setError(apiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [
+    apiError,
+    busy,
+    deleteConfirmTarget,
+    notifyCancelOnDelete,
+    refreshEvents,
+    t,
+  ]);
+
+  const handleQuickRsvp = useCallback(
+    async (
+      occ: CalendarOccurrence,
+      nextStatus: "confirmed" | "tentative" | "cancelled",
+    ) => {
       if (busy) return;
       setBusy(true);
       setError("");
       try {
-        await deletePeopleEvent(occ.event);
+        const ev = occ.event;
+        await savePeopleEvent(
+          {
+            ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+            summary: ev.summary,
+            description: ev.description ?? "",
+            location: ev.location ?? "",
+            starts_at: ev.starts_at,
+            ends_at: ev.ends_at,
+            all_day: ev.all_day,
+            timezone: ev.timezone || "UTC",
+            status: nextStatus,
+            rrule: ev.rrule ?? "",
+            attendees: (ev.attendees ?? []).map((a) => a.email),
+            ...(ev.reminders ? { reminders: ev.reminders } : {}),
+          },
+          ev,
+        );
         await refreshEvents();
+        setPreviewOccurrence((prev) =>
+          prev && prev.key === occ.key ? { ...prev, status: nextStatus } : prev,
+        );
         setNotice(t("webmail_next.calendar_rescheduled"));
       } catch (err) {
         setError(apiError(err));
@@ -451,6 +625,44 @@ export function WebmailCalendarWorkspace({
       setBusy(true);
       setError("");
       try {
+        if (
+          scope === "following" &&
+          action.occ.startMs > Date.parse(action.occ.event.starts_at)
+        ) {
+          const ev = action.occ.event;
+          const parsedRule = parseRRule(ev.rrule ?? "");
+          if (parsedRule.freq && parsedRule.freq !== "CUSTOM") {
+            const prevDayKey = addDaysToDateKey(
+              formatLocalDateKey(new Date(action.occ.startMs)),
+              -1,
+            );
+            const truncatedRule = serializeRRule({
+              ...parsedRule,
+              endMode: "until",
+              untilDate: prevDayKey,
+            });
+            await savePeopleEvent(
+              {
+                ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+                summary: ev.summary,
+                description: ev.description ?? "",
+                location: ev.location ?? "",
+                starts_at: ev.starts_at,
+                ends_at: ev.ends_at,
+                all_day: ev.all_day,
+                timezone: ev.timezone || "UTC",
+                status: ev.status || "confirmed",
+                rrule: truncatedRule,
+                attendees: (ev.attendees ?? []).map((a) => a.email),
+                ...(ev.reminders ? { reminders: ev.reminders } : {}),
+              },
+              ev,
+            );
+            await refreshEvents();
+            setNotice(t("webmail_next.calendar_deleted"));
+            return;
+          }
+        }
         await deletePeopleEvent(
           action.occ.event,
           scope === "single"
@@ -458,7 +670,7 @@ export function WebmailCalendarWorkspace({
             : undefined,
         );
         await refreshEvents();
-        setNotice(t("webmail_next.calendar_rescheduled"));
+        setNotice(t("webmail_next.calendar_deleted"));
       } catch (err) {
         setError(apiError(err));
       } finally {
@@ -519,21 +731,112 @@ export function WebmailCalendarWorkspace({
     [defaultCalendarId],
   );
 
+  const handleCreateAllDay = useCallback(
+    (date: Date) => {
+      setModalTarget({
+        mode: "create",
+        initialStart: date,
+        initialEnd: date,
+        initialAllDay: true,
+        defaultCalendarId,
+      });
+    },
+    [defaultCalendarId],
+  );
+
+  // Keyboard shortcuts when no modal/input is focused
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        modalTarget ||
+        importOpen ||
+        pendingRecurrence ||
+        deleteConfirmTarget ||
+        previewOccurrence
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      switch (e.key) {
+        case "t":
+          e.preventDefault();
+          setAnchorDate(new Date());
+          break;
+        case "m":
+          e.preventDefault();
+          setView("month");
+          break;
+        case "w":
+          e.preventDefault();
+          setView("week");
+          break;
+        case "d":
+          e.preventDefault();
+          setView("day");
+          break;
+        case "a":
+          e.preventDefault();
+          setView("agenda");
+          break;
+        case "ArrowLeft":
+          e.preventDefault();
+          navigateStep(-1);
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          navigateStep(1);
+          break;
+        case "c":
+          e.preventDefault();
+          handleCreateAtDate(anchorDate);
+          break;
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    anchorDate,
+    deleteConfirmTarget,
+    handleCreateAtDate,
+    importOpen,
+    modalTarget,
+    navigateStep,
+    pendingRecurrence,
+    previewOccurrence,
+  ]);
+
   const handleExportICS = async () => {
     setError("");
     try {
-      const params = new URLSearchParams({
-        from: range.startISO,
-        to: range.endISO,
-      });
-      if (visibleCalendarIds.size === 1) {
-        const [onlyId] = [...visibleCalendarIds];
-        if (onlyId > 0) params.set("calendar_id", String(onlyId));
+      const visibleList = [...visibleCalendarIds].filter((id) => id > 0);
+      if (
+        visibleList.length > 0 &&
+        calendars.length > 0 &&
+        visibleList.length < calendars.length
+      ) {
+        for (const calId of visibleList) {
+          const calName =
+            calendarsById.get(calId)?.name?.replace(/[^a-zA-Z0-9_-]+/g, "-") ||
+            `calendar-${calId}`;
+          const params = new URLSearchParams({ calendar_id: String(calId) });
+          await downloadPeopleFile(
+            `/calendars/export.ics?${params.toString()}`,
+            `${calName}.ics`,
+          );
+        }
+        return;
       }
-      await downloadPeopleFile(
-        `/calendars/export.ics?${params.toString()}`,
-        "calendar.ics",
-      );
+      await downloadPeopleFile("/calendars/export.ics", "calendar.ics");
     } catch (err) {
       setError(apiError(err));
     }
@@ -556,9 +859,9 @@ export function WebmailCalendarWorkspace({
   };
 
   const weekDays = useMemo(() => {
-    const monday = startOfWeekMonday(anchorDate);
-    return Array.from({ length: 7 }, (_, idx) => addDaysLocal(monday, idx));
-  }, [anchorDate]);
+    const start = startOfWeek(anchorDate, weekStartsOn);
+    return Array.from({ length: 7 }, (_, idx) => addDaysLocal(start, idx));
+  }, [anchorDate, weekStartsOn]);
 
   const singleDay = useMemo(() => [anchorDate], [anchorDate]);
 
@@ -767,47 +1070,57 @@ export function WebmailCalendarWorkspace({
             onCreateCalendar={handleCreateCalendar}
             onUpdateCalendar={handleUpdateCalendar}
             onDeleteCalendar={handleDeleteCalendar}
+            weekStartsOn={weekStartsOn}
+            onWeekStartsOnChange={handleWeekStartsOnChange}
+            eventDateKeys={eventDateKeys}
             busy={busy}
           />
         )}
 
         <main className="flex flex-1 flex-col overflow-hidden">
-          {view === "month" && (
+          {effectiveView === "month" && (
             <CalendarMonthView
               anchorDate={anchorDate}
               occurrences={occurrences}
+              weekStartsOn={weekStartsOn}
               onCreateAtDate={handleCreateAtDate}
               onSelectOccurrence={handleSelectOccurrence}
+              onDoubleClickOccurrence={handleEditOccurrence}
               onRescheduleOccurrence={handleRescheduleOccurrence}
             />
           )}
 
-          {view === "week" && (
+          {effectiveView === "week" && (
             <CalendarTimeGrid
               days={weekDays}
               occurrences={occurrences}
               onCreateSlot={handleCreateSlot}
+              onCreateAllDay={handleCreateAllDay}
               onSelectOccurrence={handleSelectOccurrence}
+              onDoubleClickOccurrence={handleEditOccurrence}
               onRescheduleOccurrence={handleRescheduleOccurrence}
             />
           )}
 
-          {view === "day" && (
+          {effectiveView === "day" && (
             <CalendarTimeGrid
               days={singleDay}
               occurrences={occurrences}
               onCreateSlot={handleCreateSlot}
+              onCreateAllDay={handleCreateAllDay}
               onSelectOccurrence={handleSelectOccurrence}
+              onDoubleClickOccurrence={handleEditOccurrence}
               onRescheduleOccurrence={handleRescheduleOccurrence}
             />
           )}
 
-          {view === "agenda" && (
+          {effectiveView === "agenda" && (
             <CalendarAgendaView
               occurrences={occurrences}
               calendarsById={calendarsById}
               onSelectOccurrence={handleSelectOccurrence}
-              onDeleteOccurrence={(occ) => void handleDeleteOccurrence(occ)}
+              onEditOccurrence={handleEditOccurrence}
+              onDeleteOccurrence={handleDeleteOccurrence}
               onExportEvent={(id, summary) =>
                 void handleExportSingleEvent(id, summary)
               }
@@ -816,6 +1129,17 @@ export function WebmailCalendarWorkspace({
           )}
         </main>
       </div>
+
+      {/* Single-click Event Preview Popover */}
+      <CalendarEventPreview
+        occurrence={previewOccurrence}
+        calendarsById={calendarsById}
+        busy={busy}
+        onClose={() => setPreviewOccurrence(null)}
+        onEdit={handleEditOccurrence}
+        onDelete={handleDeleteOccurrence}
+        onQuickRsvp={handleQuickRsvp}
+      />
 
       {/* Create / Edit Event Modal */}
       <CalendarEventModal
@@ -834,7 +1158,72 @@ export function WebmailCalendarWorkspace({
         open={importOpen}
         onOpenChange={setImportOpen}
         onImported={refreshEvents}
+        calendars={calendars}
+        defaultCalendarId={defaultCalendarId}
       />
+
+      {/* Delete Confirmation for Non-Recurring Events */}
+      {deleteConfirmTarget && !deleteConfirmTarget.event.attendees?.length && (
+        <ConfirmDialog
+          open={Boolean(deleteConfirmTarget)}
+          onOpenChange={(next) => {
+            if (!next && !busy) setDeleteConfirmTarget(null);
+          }}
+          title={t("people.delete_event")}
+          description={t("people.delete_event_help")}
+          confirmLabel={t("action.delete")}
+          destructive
+          onConfirm={handleConfirmNonRecurringDelete}
+        />
+      )}
+
+      {deleteConfirmTarget &&
+        Boolean(deleteConfirmTarget.event.attendees?.length) && (
+          <Dialog
+            open={Boolean(deleteConfirmTarget)}
+            onOpenChange={(next) => {
+              if (!next && !busy) setDeleteConfirmTarget(null);
+            }}
+          >
+            <DialogContent
+              data-testid="calendar-delete-confirm-dialog"
+              className="sm:max-w-md border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+            >
+              <DialogHeader>
+                <DialogTitle>{t("people.delete_event")}</DialogTitle>
+                <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)]">
+                  {t("people.delete_event_help")}
+                </DialogDescription>
+              </DialogHeader>
+              <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink)]">
+                <input
+                  type="checkbox"
+                  checked={notifyCancelOnDelete}
+                  onChange={(e) => setNotifyCancelOnDelete(e.target.checked)}
+                />
+                <span>{t("people.notify_cancel")}</span>
+              </label>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setDeleteConfirmTarget(null)}
+                >
+                  {t("action.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => void handleConfirmNonRecurringDelete()}
+                >
+                  {t("action.delete")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
 
       {/* Recurring Instance Scope Prompt */}
       <CalendarRecurrencePrompt

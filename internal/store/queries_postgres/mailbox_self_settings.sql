@@ -71,6 +71,20 @@ FROM snoozes
 WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND status = 'pending'
 ORDER BY snooze_until ASC;
 
+-- name: PlatformListMailboxSnoozesEnriched :many
+SELECT s.id, s.tenant_id, s.mailbox_id, s.folder, s.uid, s.uid_validity, s.snooze_until, s.status, s.created_at, s.updated_at,
+       COALESCE(m.subject, '')::text AS subject,
+       COALESCE(m.sender, '')::text AS sender
+FROM snoozes s
+LEFT JOIN mailbox_conversation_messages m
+  ON m.tenant_id = s.tenant_id
+ AND m.mailbox_id = s.mailbox_id
+ AND m.folder = s.folder
+ AND m.uid_validity = s.uid_validity
+ AND m.uid = s.uid
+WHERE s.tenant_id = sqlc.arg(tenant_id)::bigint AND s.mailbox_id = sqlc.arg(mailbox_id)::bigint AND s.status = 'pending'
+ORDER BY s.snooze_until ASC;
+
 -- name: PlatformUpsertMailboxSnooze :one
 INSERT INTO snoozes(tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status)
 VALUES(sqlc.arg(tenant_id)::bigint, sqlc.arg(mailbox_id)::bigint, sqlc.arg(folder)::text, sqlc.arg(uid)::bigint, sqlc.arg(uid_validity)::bigint, sqlc.arg(snooze_until)::timestamptz, 'pending')

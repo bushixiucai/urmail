@@ -5,7 +5,10 @@ import {
   Building2,
   Cake,
   Clock,
+  Copy,
+  Download,
   Edit3,
+  EyeOff,
   History,
   ImagePlus,
   Mail,
@@ -18,6 +21,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import type { CorporateContact } from "@/features/webmail/mailbox-api";
 import type {
   ContactDraft,
@@ -63,6 +67,8 @@ interface ContactsDetailPaneProps {
     secondary_ids: number[];
     field_overrides?: Partial<ContactDraft>;
   }) => Promise<void>;
+  onDismissDuplicate?: (group: DuplicateContactGroup) => void;
+  onExportSingleVcf?: (contact: PeopleContact) => void;
   onBackMobile?: () => void;
 }
 
@@ -91,6 +97,8 @@ export function ContactsDetailPane({
   onRemoveRecent,
   onSaveCopyFromCorporate,
   onMergeDuplicates,
+  onDismissDuplicate,
+  onExportSingleVcf,
   onBackMobile,
 }: ContactsDetailPaneProps) {
   const { t } = useTranslation();
@@ -100,6 +108,35 @@ export function ContactsDetailPane({
   const [secondaryMergeIds, setSecondaryMergeIds] = useState<Set<number>>(
     new Set(),
   );
+  const [fieldSourceOverrides, setFieldSourceOverrides] = useState<
+    Partial<
+      Record<
+        | "display_name"
+        | "given_name"
+        | "family_name"
+        | "organization"
+        | "department"
+        | "job_title"
+        | "birthday"
+        | "note",
+        number
+      >
+    >
+  >({});
+
+  const formatFieldLabel = (label?: string): string => {
+    const normalized = label?.trim().toLowerCase();
+    if (normalized === "work") return t("webmail_next.contacts_label_work");
+    if (normalized === "home") return t("webmail_next.contacts_label_home");
+    if (normalized === "mobile") return t("webmail_next.contacts_label_mobile");
+    if (normalized === "other") return t("webmail_next.contacts_label_other");
+    return label || "";
+  };
+
+  const copyText = (value: string) => {
+    void navigator.clipboard?.writeText(value);
+    toast.success(t("webmail_next.contacts_copied"));
+  };
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -122,6 +159,7 @@ export function ContactsDetailPane({
     ) {
       setPrimaryMergeId(null);
       setSecondaryMergeIds(new Set());
+      setFieldSourceOverrides({});
       return;
     }
     const firstId = activeDuplicateCluster.contacts[0].id;
@@ -129,6 +167,7 @@ export function ContactsDetailPane({
     setSecondaryMergeIds(
       new Set(activeDuplicateCluster.contacts.slice(1).map((c) => c.id)),
     );
+    setFieldSourceOverrides({});
   }, [activeDuplicateCluster]);
 
   const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -375,7 +414,7 @@ export function ContactsDetailPane({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[var(--vellum-ink)]">
-                {t("contacts.email_placeholder")}
+                {t("webmail_next.contacts_emails")}
               </span>
               <button
                 type="button"
@@ -452,7 +491,7 @@ export function ContactsDetailPane({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[var(--vellum-ink)]">
-                {t("webmail_next.contacts_add_phone")}
+                {t("webmail_next.contacts_phones")}
               </span>
               <button
                 type="button"
@@ -767,6 +806,80 @@ export function ContactsDetailPane({
       (id) => id !== primaryMergeId,
     );
 
+    const includedContacts = activeDuplicateCluster.contacts.filter(
+      (c) => c.id === primaryMergeId || secondaryMergeIds.has(c.id),
+    );
+    const primaryContact =
+      activeDuplicateCluster.contacts.find((c) => c.id === primaryMergeId) ??
+      activeDuplicateCluster.contacts[0];
+
+    const mergeFields: {
+      key: keyof typeof fieldSourceOverrides;
+      label: string;
+    }[] = [
+      { key: "display_name", label: t("webmail_next.contacts_display_name") },
+      { key: "organization", label: t("webmail_next.contacts_org") },
+      { key: "department", label: t("webmail_next.contacts_dept") },
+      { key: "job_title", label: t("webmail_next.contacts_job_title") },
+      { key: "birthday", label: t("webmail_next.contacts_birthday") },
+      { key: "note", label: t("people.note") },
+    ];
+
+    const getFieldVal = (
+      c: PeopleContact,
+      key: keyof typeof fieldSourceOverrides,
+    ): string => (c[key] || "").trim();
+
+    const resolveMergedField = (
+      key: keyof typeof fieldSourceOverrides,
+    ): string => {
+      const overrideId = fieldSourceOverrides[key];
+      if (overrideId != null) {
+        const chosen = includedContacts.find((c) => c.id === overrideId);
+        if (chosen) return getFieldVal(chosen, key);
+      }
+      if (primaryContact) {
+        const primaryVal = getFieldVal(primaryContact, key);
+        if (primaryVal) return primaryVal;
+      }
+      for (const c of includedContacts) {
+        const v = getFieldVal(c, key);
+        if (v) return v;
+      }
+      return "";
+    };
+
+    const mergedEmails = Array.from(
+      new Map(
+        includedContacts
+          .flatMap((c) => c.emails || [])
+          .filter((e) => e.address?.trim())
+          .map((e) => [e.address.trim().toLowerCase(), e]),
+      ).values(),
+    );
+
+    const mergedPhones = Array.from(
+      new Map(
+        includedContacts
+          .flatMap((c) => c.phones || [])
+          .filter((p) => p.number?.trim())
+          .map((p) => [p.number.trim(), p]),
+      ).values(),
+    );
+
+    const buildFieldOverrides = (): Partial<ContactDraft> | undefined => {
+      const overrides: Partial<ContactDraft> = {};
+      for (const [k, sourceId] of Object.entries(fieldSourceOverrides)) {
+        const fieldKey = k as keyof typeof fieldSourceOverrides;
+        if (sourceId == null || sourceId === primaryMergeId) continue;
+        const chosen = includedContacts.find((c) => c.id === sourceId);
+        if (chosen) {
+          overrides[fieldKey] = getFieldVal(chosen, fieldKey);
+        }
+      }
+      return Object.keys(overrides).length > 0 ? overrides : undefined;
+    };
+
     return (
       <section
         data-testid="contacts-duplicates-pane"
@@ -786,24 +899,42 @@ export function ContactsDetailPane({
                 })}
               </p>
             </div>
-            <button
-              type="button"
-              data-testid="btn-merge-duplicates"
-              disabled={
-                busy || !primaryMergeId || secondaryIdsList.length === 0
-              }
-              onClick={() => {
-                if (!primaryMergeId || secondaryIdsList.length === 0) return;
-                void onMergeDuplicates({
-                  primary_id: primaryMergeId,
-                  secondary_ids: secondaryIdsList,
-                });
-              }}
-              className="px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <Merge className="w-3.5 h-3.5" />
-              <span>{t("webmail_next.contacts_merge")}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {onDismissDuplicate && (
+                <button
+                  type="button"
+                  data-testid="btn-dismiss-duplicate"
+                  disabled={busy}
+                  onClick={() => onDismissDuplicate(activeDuplicateCluster)}
+                  className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] inline-flex items-center gap-1.5"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.contacts_duplicate_dismiss")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="btn-merge-duplicates"
+                disabled={
+                  busy || !primaryMergeId || secondaryIdsList.length === 0
+                }
+                onClick={() => {
+                  if (!primaryMergeId || secondaryIdsList.length === 0) return;
+                  const fieldOverrides = buildFieldOverrides();
+                  void onMergeDuplicates({
+                    primary_id: primaryMergeId,
+                    secondary_ids: secondaryIdsList,
+                    ...(fieldOverrides
+                      ? { field_overrides: fieldOverrides }
+                      : {}),
+                  });
+                }}
+                className="px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Merge className="w-3.5 h-3.5" />
+                <span>{t("webmail_next.contacts_merge")}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -899,6 +1030,112 @@ export function ContactsDetailPane({
               );
             })}
           </div>
+
+          {/* Per-field Conflict Resolution & Merged Preview */}
+          {includedContacts.length >= 2 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+              <div
+                data-testid="duplicate-field-picker"
+                className="p-4 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-3"
+              >
+                <div className="font-semibold text-[var(--vellum-ink)]">
+                  {t("webmail_next.contacts_merge_fields")}
+                </div>
+                {mergeFields.map(({ key, label }) => {
+                  const options = includedContacts
+                    .map((c) => ({
+                      id: c.id,
+                      value: getFieldVal(c, key),
+                    }))
+                    .filter((o) => o.value.length > 0);
+                  const uniqueValues = new Set(options.map((o) => o.value));
+                  if (uniqueValues.size <= 1) return null;
+                  const activeSourceId =
+                    fieldSourceOverrides[key] ??
+                    (primaryContact && getFieldVal(primaryContact, key)
+                      ? primaryContact.id
+                      : options[0]?.id);
+                  return (
+                    <div key={key} className="space-y-1">
+                      <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                        {label}
+                      </div>
+                      <div className="space-y-1">
+                        {options.map((opt) => (
+                          <label
+                            key={opt.id}
+                            className="flex items-center gap-2 cursor-pointer text-[11px] text-[var(--vellum-ink)]"
+                          >
+                            <input
+                              type="radio"
+                              name={`merge-field-${key}`}
+                              data-testid={`merge-field-${key}-${opt.id}`}
+                              checked={activeSourceId === opt.id}
+                              onChange={() =>
+                                setFieldSourceOverrides((prev) => ({
+                                  ...prev,
+                                  [key]: opt.id,
+                                }))
+                              }
+                            />
+                            <span className="truncate">{opt.value}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                data-testid="duplicate-merge-preview"
+                className="p-4 rounded-xl border border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-surface)] space-y-2.5"
+              >
+                <div className="font-semibold text-[var(--vellum-ink)]">
+                  {t("webmail_next.contacts_merge_preview")}
+                </div>
+                <div className="text-sm font-semibold text-[var(--vellum-ink)]">
+                  {resolveMergedField("display_name") || t("contacts.unnamed")}
+                </div>
+                {(resolveMergedField("organization") ||
+                  resolveMergedField("department") ||
+                  resolveMergedField("job_title")) && (
+                  <div className="text-[11px] text-[var(--vellum-ink-secondary)]">
+                    {[
+                      resolveMergedField("organization"),
+                      resolveMergedField("department"),
+                      resolveMergedField("job_title"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                )}
+                {mergedEmails.length > 0 && (
+                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--vellum-ink-secondary)]">
+                    {mergedEmails.map((em, i) => (
+                      <div key={i} className="truncate">
+                        {em.address}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {mergedPhones.length > 0 && (
+                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--vellum-ink-secondary)]">
+                    {mergedPhones.map((ph, i) => (
+                      <div key={i} className="truncate">
+                        {ph.number}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {resolveMergedField("note") && (
+                  <div className="text-[11px] text-[var(--vellum-ink-muted)] line-clamp-2">
+                    {resolveMergedField("note")}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </section>
     );
@@ -1081,11 +1318,22 @@ export function ContactsDetailPane({
                     {em.address}
                   </button>
                 </div>
-                {em.type && (
-                  <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
-                    {em.type}
-                  </span>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {em.type && (
+                    <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                      {formatFieldLabel(em.type)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => copyText(em.address)}
+                    aria-label={t("action.copy")}
+                    title={t("action.copy")}
+                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
             {(selectedCorp.phones || []).map((ph, idx) => (
@@ -1102,11 +1350,22 @@ export function ContactsDetailPane({
                     {ph.number}
                   </a>
                 </div>
-                {ph.type && (
-                  <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
-                    {ph.type}
-                  </span>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {ph.type && (
+                    <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                      {formatFieldLabel(ph.type)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => copyText(ph.number)}
+                    aria-label={t("action.copy")}
+                    title={t("action.copy")}
+                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -1201,6 +1460,17 @@ export function ContactsDetailPane({
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
                 </button>
               )}
+              {onExportSingleVcf && (
+                <button
+                  type="button"
+                  data-testid="btn-detail-export-vcf"
+                  onClick={() => onExportSingleVcf(selectedContact)}
+                  className="px-2.5 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.contacts_export_vcf_short")}</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="btn-detail-edit"
@@ -1278,11 +1548,23 @@ export function ContactsDetailPane({
                       {em.address}
                     </a>
                   </div>
-                  {em.label && (
-                    <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
-                      {em.label}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {em.label && (
+                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                        {formatFieldLabel(em.label)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`btn-copy-email-${idx}`}
+                      onClick={() => copyText(em.address)}
+                      aria-label={t("action.copy")}
+                      title={t("action.copy")}
+                      className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1305,11 +1587,23 @@ export function ContactsDetailPane({
                       {ph.number}
                     </a>
                   </div>
-                  {ph.label && (
-                    <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
-                      {ph.label}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {ph.label && (
+                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                        {formatFieldLabel(ph.label)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`btn-copy-phone-${idx}`}
+                      onClick={() => copyText(ph.number)}
+                      aria-label={t("action.copy")}
+                      title={t("action.copy")}
+                      className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1342,7 +1636,7 @@ export function ContactsDetailPane({
                     </div>
                     {addr.label && (
                       <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
-                        {addr.label}
+                        {formatFieldLabel(addr.label)}
                       </span>
                     )}
                   </div>

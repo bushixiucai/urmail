@@ -52,6 +52,7 @@ export function WebmailCommandPalette({
   const { t } = useTranslation();
   const [mode, setMode] = useState<"search" | "ai">("search");
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
   const [aiCitations, setAiCitations] = useState<
     Array<{ id: string; subject: string; folder_enc: string; uid: number }>
@@ -66,6 +67,7 @@ export function WebmailCommandPalette({
   useLayoutEffect(() => {
     if (!open) return;
     setAiError(null);
+    setActiveIndex(-1);
     inputRef.current?.focus();
   }, [open]);
 
@@ -225,6 +227,12 @@ export function WebmailCommandPalette({
     onClose();
   };
 
+  const trimmedQuery = query.trim();
+  const paletteItems = [
+    ...(trimmedQuery ? [{ id: "search-query", run: handleSubmit }] : []),
+    ...quickActions,
+  ];
+
   return (
     <div
       data-testid="webmail-command-palette"
@@ -247,14 +255,42 @@ export function WebmailCommandPalette({
             data-testid="command-palette-input"
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(-1);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Tab") {
                 e.preventDefault();
                 setMode((m) => (m === "search" ? "ai" : "search"));
+                setActiveIndex(-1);
+              } else if (e.key === "ArrowDown" && mode === "search") {
+                e.preventDefault();
+                setActiveIndex((idx) =>
+                  paletteItems.length === 0
+                    ? -1
+                    : (idx + 1) % paletteItems.length,
+                );
+              } else if (e.key === "ArrowUp" && mode === "search") {
+                e.preventDefault();
+                setActiveIndex((idx) =>
+                  paletteItems.length === 0
+                    ? -1
+                    : idx <= 0
+                      ? paletteItems.length - 1
+                      : idx - 1,
+                );
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                handleSubmit();
+                if (
+                  mode === "search" &&
+                  activeIndex >= 0 &&
+                  activeIndex < paletteItems.length
+                ) {
+                  paletteItems[activeIndex].run();
+                } else {
+                  handleSubmit();
+                }
               }
             }}
             placeholder={
@@ -291,15 +327,20 @@ export function WebmailCommandPalette({
 
         {mode === "search" ? (
           <div className="p-3 space-y-3 max-h-96 overflow-y-auto">
-            {query.trim() && (
+            {trimmedQuery && (
               <button
                 type="button"
+                data-active={activeIndex === 0 ? "true" : undefined}
                 onClick={handleSubmit}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--vellum-surface-muted)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
+                  activeIndex === 0
+                    ? "bg-[var(--vellum-row-hover)] ring-1 ring-[var(--vellum-border-strong)]"
+                    : "bg-[var(--vellum-surface-muted)]"
+                }`}
               >
                 <span>
                   {t("webmail_next.cmd_search_for", "Search messages for")}:{" "}
-                  <strong>{query.trim()}</strong>
+                  <strong>{trimmedQuery}</strong>
                 </span>
                 <CornerDownLeft className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
               </button>
@@ -336,14 +377,21 @@ export function WebmailCommandPalette({
             </div>
 
             <div className="space-y-1">
-              {quickActions.map((act) => {
+              {quickActions.map((act, idx) => {
                 const Icon = act.icon;
+                const itemIdx = trimmedQuery ? idx + 1 : idx;
+                const isActive = activeIndex === itemIdx;
                 return (
                   <button
                     key={act.id}
                     type="button"
+                    data-active={isActive ? "true" : undefined}
                     onClick={act.run}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
+                      isActive
+                        ? "bg-[var(--vellum-row-hover)] ring-1 ring-[var(--vellum-border-strong)]"
+                        : ""
+                    }`}
                   >
                     <Icon className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
                     <span>{act.label}</span>

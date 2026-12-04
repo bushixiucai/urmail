@@ -150,6 +150,12 @@ func (h *MailboxNativeHandler) CreateMailboxLabel(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"label": toMailboxLabelView(row)})
 }
 
+type mailboxLabelPatchReq struct {
+	Name     *string `json:"name"`
+	ColorIdx *int32  `json:"color_idx"`
+	Sort     *int32  `json:"sort"`
+}
+
 // UpdateMailboxLabel renames or recolors an existing label.
 func (h *MailboxNativeHandler) UpdateMailboxLabel(c *gin.Context) {
 	if !h.requireEnabled(c) {
@@ -169,8 +175,8 @@ func (h *MailboxNativeHandler) UpdateMailboxLabel(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	var req mailboxLabelReq
-	if c.ShouldBindJSON(&req) != nil || !validateLabelInput(&req) {
+	var req mailboxLabelPatchReq
+	if c.ShouldBindJSON(&req) != nil || (req.Name == nil && req.ColorIdx == nil && req.Sort == nil) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
@@ -182,16 +188,55 @@ func (h *MailboxNativeHandler) UpdateMailboxLabel(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	row, err := storepg.New(tx).PlatformUpdateMailboxLabel(ctx, storepg.PlatformUpdateMailboxLabelParams{
+	q := storepg.New(tx)
+	existing, err := q.PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+	})
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	var current *storepg.Labels
+	for i := range existing {
+		if existing[i].ID == id {
+			current = &existing[i]
+			break
+		}
+	}
+	if current == nil {
+		authError(c, http.StatusNotFound, "NOT_FOUND")
+		return
+	}
+	merged := mailboxLabelReq{
+		Name:     current.Name,
+		ColorIdx: current.ColorIdx,
+		Sort:     current.Sort,
+	}
+	if req.Name != nil {
+		merged.Name = *req.Name
+	}
+	if req.ColorIdx != nil {
+		merged.ColorIdx = *req.ColorIdx
+	}
+	if req.Sort != nil {
+		merged.Sort = *req.Sort
+	}
+	if !validateLabelInput(&merged) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	row, err := q.PlatformUpdateMailboxLabel(ctx, storepg.PlatformUpdateMailboxLabelParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
-		Name:      req.Name,
-		ColorIdx:  req.ColorIdx,
-		Sort:      req.Sort,
+		Name:      merged.Name,
+		ColorIdx:  merged.ColorIdx,
+		Sort:      merged.Sort,
 	})
 	if err != nil {
-		authError(c, http.StatusNotFound, "NOT_FOUND")
+		authError(c, http.StatusConflict, "CONFLICT")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {

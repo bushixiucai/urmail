@@ -4,7 +4,9 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"net/mail"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -26,6 +28,20 @@ type mailboxSnoozeView struct {
 	UIDValidity int64     `json:"uid_validity"`
 	SnoozeUntil time.Time `json:"snooze_until"`
 	Status      string    `json:"status"`
+	Subject     string    `json:"subject"`
+	FromName    string    `json:"from_name"`
+	FromEmail   string    `json:"from_email"`
+}
+
+func parseSenderAddress(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	if addr, err := mail.ParseAddress(trimmed); err == nil && addr != nil {
+		return strings.TrimSpace(addr.Name), strings.TrimSpace(addr.Address)
+	}
+	return "", trimmed
 }
 
 func toMailboxSnoozeView(r storepg.Snoozes) mailboxSnoozeView {
@@ -37,6 +53,22 @@ func toMailboxSnoozeView(r storepg.Snoozes) mailboxSnoozeView {
 		UIDValidity: r.UidValidity,
 		SnoozeUntil: r.SnoozeUntil.Time.UTC(),
 		Status:      r.Status,
+	}
+}
+
+func toEnrichedMailboxSnoozeView(r storepg.PlatformListMailboxSnoozesEnrichedRow) mailboxSnoozeView {
+	fromName, fromEmail := parseSenderAddress(r.Sender)
+	return mailboxSnoozeView{
+		ID:          r.ID,
+		Folder:      r.Folder,
+		FolderEnc:   webmail.EncodeFolderName(r.Folder),
+		UID:         r.Uid,
+		UIDValidity: r.UidValidity,
+		SnoozeUntil: r.SnoozeUntil.Time.UTC(),
+		Status:      r.Status,
+		Subject:     r.Subject,
+		FromName:    fromName,
+		FromEmail:   fromEmail,
 	}
 }
 
@@ -62,7 +94,7 @@ func (h *MailboxNativeHandler) ListMailboxSnoozes(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListMailboxSnoozes(ctx, storepg.PlatformListMailboxSnoozesParams{
+	rows, err := storepg.New(tx).PlatformListMailboxSnoozesEnriched(ctx, storepg.PlatformListMailboxSnoozesEnrichedParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 	})
@@ -72,7 +104,7 @@ func (h *MailboxNativeHandler) ListMailboxSnoozes(c *gin.Context) {
 	}
 	out := make([]mailboxSnoozeView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toMailboxSnoozeView(r))
+		out = append(out, toEnrichedMailboxSnoozeView(r))
 	}
 	c.JSON(http.StatusOK, gin.H{"snoozes": out})
 }

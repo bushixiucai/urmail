@@ -33,7 +33,12 @@ import {
   BellOff,
   Filter,
   X,
+  Archive,
+  FolderInput,
+  OctagonAlert,
+  Printer,
 } from "lucide-react";
+import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
 import { ReadingSkeleton, SkeletonBlock } from "./webmail-skeleton";
@@ -63,6 +68,7 @@ import {
   type MailboxAIAssistResponse,
   type MailboxAIIndicator,
   type MailboxLabel,
+  type MailboxFolder,
   type MessageDetail,
   type MessageSummary,
 } from "@/features/webmail/mailbox-api";
@@ -142,6 +148,15 @@ interface WebmailReadingPaneProps {
     folderEnc?: string,
   ) => void;
   onSnooze?: (uid: number, untilIso: string, folderEnc?: string) => void;
+  onArchive?: (uid: number, folderEnc?: string) => void;
+  onMoveToFolder?: (
+    uid: number,
+    targetFolderEnc: string,
+    folderEnc?: string,
+  ) => void;
+  folders?: MailboxFolder[];
+  onMarkUnread?: (uid: number, folderEnc?: string) => void;
+  onReportSpam?: (uid: number, folderEnc?: string) => void;
   onCreateRuleFromMessage?: (msg: MessageDetail) => void;
   onOpenContacts?: (email?: string) => void;
   inlineReplySlot?: React.ReactNode;
@@ -408,6 +423,11 @@ export function WebmailReadingPane({
   labels = [],
   onToggleLabel,
   onSnooze,
+  onArchive,
+  onMoveToFolder,
+  folders = [],
+  onMarkUnread,
+  onReportSpam,
   onCreateRuleFromMessage,
   onOpenContacts,
   inlineReplySlot,
@@ -460,6 +480,32 @@ export function WebmailReadingPane({
   }, [seen, bodyReady, readMarkDelay, isError]);
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [customSnoozeAt, setCustomSnoozeAt] = useState("");
+  const labelMenuRef = useRef<HTMLDivElement>(null);
+  const labelButtonRef = useRef<HTMLButtonElement>(null);
+  const snoozeMenuRef = useRef<HTMLDivElement>(null);
+  const snoozeButtonRef = useRef<HTMLButtonElement>(null);
+  const moveMenuRef = useRef<HTMLDivElement>(null);
+  const moveButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    labelMenuOpen,
+    labelMenuRef,
+    () => setLabelMenuOpen(false),
+    labelButtonRef,
+  );
+  useDismissable(
+    snoozeMenuOpen,
+    snoozeMenuRef,
+    () => setSnoozeMenuOpen(false),
+    snoozeButtonRef,
+  );
+  useDismissable(
+    moveMenuOpen,
+    moveMenuRef,
+    () => setMoveMenuOpen(false),
+    moveButtonRef,
+  );
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [unsubscribedDone, setUnsubscribedDone] = useState(false);
   // B2-2 防闪：详情请求 in-flight >300ms 才渲染阅读区骨架。
@@ -1522,15 +1568,104 @@ export function WebmailReadingPane({
           )}
         </div>
 
-        <div className="flex items-center gap-2 relative">
-          {labels.length > 0 && onToggleLabel && (
-            <div className="relative">
+        <div className="flex items-center gap-1.5 relative">
+          {onArchive && (
+            <button
+              type="button"
+              data-testid="reading-archive-button"
+              onClick={() => onArchive(message.uid, folderEnc)}
+              className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={t("webmail_next.archive", "Archive")}
+              title={t("webmail_next.archive", "Archive")}
+            >
+              <Archive className="w-4 h-4" />
+            </button>
+          )}
+          {onMoveToFolder && folders.length > 0 && (
+            <div className="relative" ref={moveMenuRef}>
               <button
+                ref={moveButtonRef}
+                type="button"
+                data-testid="reading-move-button"
+                onClick={() => {
+                  setMoveMenuOpen((o) => !o);
+                  setLabelMenuOpen(false);
+                  setSnoozeMenuOpen(false);
+                }}
+                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+                aria-label={t("webmail_next.move_to", "Move to")}
+                title={t("webmail_next.move_to", "Move to")}
+              >
+                <FolderInput className="w-4 h-4" />
+              </button>
+              {moveMenuOpen && (
+                <div
+                  data-testid="reading-move-menu"
+                  className="absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1"
+                >
+                  {folders
+                    .filter((f) => f.name_enc !== folderEnc)
+                    .map((f) => (
+                      <button
+                        key={f.name_enc}
+                        type="button"
+                        onClick={() => {
+                          setMoveMenuOpen(false);
+                          onMoveToFolder(message.uid, f.name_enc, folderEnc);
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] truncate"
+                      >
+                        {f.name}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+          {onMarkUnread && (
+            <button
+              type="button"
+              data-testid="reading-mark-unread-button"
+              onClick={() => onMarkUnread(message.uid, folderEnc)}
+              className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={t("webmail_next.mark_unread", "Mark as unread")}
+              title={t("webmail_next.mark_unread", "Mark as unread")}
+            >
+              <Mail className="w-4 h-4" />
+            </button>
+          )}
+          {onReportSpam && (
+            <button
+              type="button"
+              data-testid="reading-spam-button"
+              onClick={() => onReportSpam(message.uid, folderEnc)}
+              className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={t("webmail_next.report_spam", "Report spam")}
+              title={t("webmail_next.report_spam", "Report spam")}
+            >
+              <OctagonAlert className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="reading-print-button"
+            onClick={() => window.print()}
+            className="hidden sm:inline-flex p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("webmail_next.print", "Print")}
+            title={t("webmail_next.print", "Print")}
+          >
+            <Printer className="w-4 h-4" />
+          </button>
+          {labels.length > 0 && onToggleLabel && (
+            <div className="relative" ref={labelMenuRef}>
+              <button
+                ref={labelButtonRef}
                 type="button"
                 data-testid="reading-labels-button"
                 onClick={() => {
                   setLabelMenuOpen((o) => !o);
                   setSnoozeMenuOpen(false);
+                  setMoveMenuOpen(false);
                 }}
                 className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
                 aria-label={t("webmail_next.labels_title", "Labels")}
@@ -1539,7 +1674,10 @@ export function WebmailReadingPane({
                 <Tag className="w-4 h-4" />
               </button>
               {labelMenuOpen && (
-                <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1">
+                <div
+                  data-testid="reading-labels-menu"
+                  className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1"
+                >
                   {labels.map((lbl) => {
                     const active = (message.flags || []).includes(lbl.keyword);
                     return (
@@ -1572,13 +1710,15 @@ export function WebmailReadingPane({
             </div>
           )}
           {onSnooze && (
-            <div className="relative">
+            <div className="relative" ref={snoozeMenuRef}>
               <button
+                ref={snoozeButtonRef}
                 type="button"
                 data-testid="reading-snooze-button"
                 onClick={() => {
                   setSnoozeMenuOpen((o) => !o);
                   setLabelMenuOpen(false);
+                  setMoveMenuOpen(false);
                 }}
                 className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
                 aria-label={t("webmail_next.snooze", "Snooze")}
@@ -1587,7 +1727,10 @@ export function WebmailReadingPane({
                 <AlarmClock className="w-4 h-4" />
               </button>
               {snoozeMenuOpen && (
-                <div className="absolute right-0 top-9 z-30 w-48 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs">
+                <div
+                  data-testid="reading-snooze-menu"
+                  className="absolute right-0 top-9 z-30 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs"
+                >
                   {[
                     {
                       label: t(
@@ -1638,6 +1781,40 @@ export function WebmailReadingPane({
                       {opt.label}
                     </button>
                   ))}
+                  <div className="mt-1 pt-1.5 px-2.5 pb-1.5 border-t border-[var(--vellum-border)] space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                      {t(
+                        "webmail_next.snooze_pick_datetime",
+                        "Pick date & time",
+                      )}
+                    </div>
+                    <input
+                      type="datetime-local"
+                      data-testid="reading-snooze-custom-input"
+                      min={new Date(Date.now() + 60_000)
+                        .toISOString()
+                        .slice(0, 16)}
+                      value={customSnoozeAt}
+                      onChange={(e) => setCustomSnoozeAt(e.target.value)}
+                      className="w-full px-2 py-1 text-xs rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    />
+                    <button
+                      type="button"
+                      data-testid="reading-snooze-custom-apply"
+                      disabled={!customSnoozeAt}
+                      onClick={() => {
+                        if (!customSnoozeAt) return;
+                        const parsed = new Date(customSnoozeAt);
+                        if (Number.isNaN(parsed.getTime())) return;
+                        setSnoozeMenuOpen(false);
+                        setCustomSnoozeAt("");
+                        onSnooze(message.uid, parsed.toISOString(), folderEnc);
+                      }}
+                      className="w-full px-2 py-1 rounded bg-[var(--vellum-cta)] text-white text-xs font-medium disabled:opacity-50"
+                    >
+                      {t("webmail_next.snooze_confirm", "Snooze")}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1718,7 +1895,7 @@ export function WebmailReadingPane({
         {/* Subject & Security */}
         <div>
           <h1 className="text-[20px] leading-7 font-[650] text-[var(--vellum-ink)] tracking-tight">
-            {message.subject || "(No subject)"}
+            {message.subject || t("webmail_next.no_subject", "(No subject)")}
           </h1>
           {labels.some((lbl) =>
             (message.flags || []).includes(lbl.keyword),
@@ -1757,26 +1934,36 @@ export function WebmailReadingPane({
                         )}
                   </span>
                 </span>
-                {!unsubscribedDone && message.list_unsubscribe.url && (
-                  <button
-                    type="button"
-                    disabled={unsubscribing}
-                    onClick={() => {
-                      const targetUrl = message.list_unsubscribe?.url;
-                      if (!targetUrl) return;
-                      setUnsubscribing(true);
-                      void unsubscribeMessage(targetUrl)
-                        .then(() => setUnsubscribedDone(true))
-                        .catch(() => {
-                          window.open(targetUrl, "_blank", "noopener");
-                        })
-                        .finally(() => setUnsubscribing(false));
-                    }}
-                    className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
-                  >
-                    {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
-                  </button>
-                )}
+                {!unsubscribedDone &&
+                  (message.list_unsubscribe.url ||
+                    message.list_unsubscribe.mailto) && (
+                    <button
+                      type="button"
+                      disabled={unsubscribing}
+                      onClick={() => {
+                        const targetUrl = message.list_unsubscribe?.url;
+                        const targetMailto = message.list_unsubscribe?.mailto;
+                        if (targetUrl) {
+                          setUnsubscribing(true);
+                          void unsubscribeMessage(targetUrl)
+                            .then(() => setUnsubscribedDone(true))
+                            .catch(() => {
+                              window.open(targetUrl, "_blank", "noopener");
+                            })
+                            .finally(() => setUnsubscribing(false));
+                        } else if (targetMailto) {
+                          const href = targetMailto.startsWith("mailto:")
+                            ? targetMailto
+                            : `mailto:${targetMailto}`;
+                          window.open(href, "_blank", "noopener");
+                          setUnsubscribedDone(true);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                    >
+                      {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
+                    </button>
+                  )}
               </div>
             )}
           <div className="flex items-start justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
@@ -1797,11 +1984,24 @@ export function WebmailReadingPane({
                   {message.to && message.to.length > 0
                     ? t("webmail_next.to_recipients", {
                         recipients: message.to
-                          .map((t) => t.name || t.email)
+                          .map((recipient) => recipient.name || recipient.email)
                           .join(", "),
                       })
                     : t("webmail_next.to_me")}
                 </div>
+                {message.cc && message.cc.length > 0 && (
+                  <div
+                    data-testid="reading-cc-recipients"
+                    className="text-xs text-[var(--vellum-ink-secondary)]"
+                  >
+                    {t("webmail_next.cc_recipients", {
+                      defaultValue: "Cc: {{recipients}}",
+                      recipients: message.cc
+                        .map((recipient) => recipient.name || recipient.email)
+                        .join(", "),
+                    })}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {securityDetails}
                   {/* On-demand phishing/safety check entry: the button is

@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +21,14 @@ export function NotificationAdmin() {
     errorMessage = useApiErrorMessage();
   const [alerts, setAlerts] = useState<Alert[]>([]),
     [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [savedSummary, setSavedSummary] = useState<{
+      enabled: boolean;
+      host: string;
+      port: number;
+      from: string;
+      implicit_tls: boolean;
+    } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void request<{ alerts: Alert[] }>("/api/v1/platform/alerts", {
@@ -47,10 +56,22 @@ export function NotificationAdmin() {
           {alerts.map((a) => (
             <li key={a.alert_key} className="break-words py-2 text-sm">
               {t(`notify.alert.${a.kind}`)} · {a.alert_key} ·{" "}
-              {t(`notify.alert_state.${a.state}`)} · {a.last_seen_at}
+              {t(`notify.alert_state.${a.state}`)} ·{" "}
+              {formatH23DateTime(a.last_seen_at)}
             </li>
           ))}
         </ul>
+        {savedSummary && (
+          <div className="rounded-md border bg-muted/30 p-3 text-xs flex flex-wrap items-center gap-2">
+            <Badge variant={savedSummary.enabled ? "success" : "secondary"}>
+              {savedSummary.enabled ? t("status.active") : t("status.disabled")}
+            </Badge>
+            <span className="font-mono">
+              {savedSummary.host}:{savedSummary.port}
+            </span>
+            <span className="text-muted-foreground">({savedSummary.from})</span>
+          </div>
+        )}
         <form
           className="grid gap-3 sm:grid-cols-2"
           onSubmit={(e) => {
@@ -74,7 +95,17 @@ export function NotificationAdmin() {
             })
               .then(() => {
                 setNotice(t("notify.admin.saved"));
-                form.reset();
+                setSavedSummary({
+                  enabled: body.enabled,
+                  host: body.host,
+                  port: body.port,
+                  from: body.from,
+                  implicit_tls: body.implicit_tls,
+                });
+                const pwdInput = form.elements.namedItem("password");
+                if (pwdInput instanceof HTMLInputElement) {
+                  pwdInput.value = "";
+                }
               })
               .catch((err: unknown) => setNotice(errorMessage(err)))
               .finally(() => setBusy(false));

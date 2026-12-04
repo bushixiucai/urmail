@@ -1,20 +1,26 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Repeat, X } from "lucide-react";
 import {
   addDaysLocal,
   type CalendarOccurrence,
+  diffCalendarDays,
   formatLocalDateKey,
   getMonthGridDays,
+  getWeekdayHeaderKeys,
   isSameLocalDay,
+  shiftDateByLocalDays,
   startOfDayLocal,
+  type WeekStartDay,
 } from "./calendar-utils";
 
 interface CalendarMonthViewProps {
   anchorDate: Date;
   occurrences: CalendarOccurrence[];
+  weekStartsOn?: WeekStartDay;
   onCreateAtDate: (date: Date) => void;
   onSelectOccurrence: (occ: CalendarOccurrence) => void;
+  onDoubleClickOccurrence?: (occ: CalendarOccurrence) => void;
   onRescheduleOccurrence: (
     occ: CalendarOccurrence,
     newStartMs: number,
@@ -22,23 +28,31 @@ interface CalendarMonthViewProps {
   ) => void;
 }
 
-const WEEKDAY_HEADER_KEYS = [
-  "webmail_next.calendar_week_mon",
-  "webmail_next.calendar_week_tue",
-  "webmail_next.calendar_week_wed",
-  "webmail_next.calendar_week_thu",
-  "webmail_next.calendar_week_fri",
-  "webmail_next.calendar_week_sat",
-  "webmail_next.calendar_week_sun",
-] as const;
-
 const MAX_VISIBLE_PER_DAY = 3;
+
+interface SpanBar {
+  occ: CalendarOccurrence;
+  startCol: number;
+  endCol: number;
+  continuesLeft: boolean;
+  continuesRight: boolean;
+  lane: number;
+}
+
+function isMultiDayOrAllDay(occ: CalendarOccurrence): boolean {
+  if (occ.allDay) return true;
+  const start = new Date(occ.startMs);
+  const endInclusive = new Date(Math.max(occ.startMs, occ.endMs - 1));
+  return !isSameLocalDay(start, endInclusive);
+}
 
 export function CalendarMonthView({
   anchorDate,
   occurrences,
+  weekStartsOn = "monday",
   onCreateAtDate,
   onSelectOccurrence,
+  onDoubleClickOccurrence,
   onRescheduleOccurrence,
 }: CalendarMonthViewProps) {
   const { t, i18n } = useTranslation();
@@ -48,9 +62,16 @@ export function CalendarMonthView({
     null,
   );
 
-  const days = getMonthGridDays(anchorDate);
+  const days = getMonthGridDays(anchorDate, weekStartsOn);
+  const weekdayHeaderKeys = getWeekdayHeaderKeys(weekStartsOn);
   const today = new Date();
-  const weeks = Math.ceil(days.length / 7);
+  const weekRows = useMemo(() => {
+    const rows: Date[][] = [];
+    for (let i = 0; i < days.length; i += 7) {
+      rows.push(days.slice(i, i + 7));
+    }
+    return rows;
+  }, [days]);
 
   const formatTimeShort = (ms: number) =>
     new Intl.DateTimeFormat(i18n.language, {
@@ -67,18 +88,97 @@ export function CalendarMonthView({
     );
   };
 
+  const singleDayTimedForDay = (day: Date) => {
+    const dayStart = startOfDayLocal(day).getTime();
+    const dayEnd = addDaysLocal(startOfDayLocal(day), 1).getTime();
+    return occurrences.filter(
+      (occ) =>
+        !isMultiDayOrAllDay(occ) &&
+        occ.startMs < dayEnd &&
+        occ.endMs > dayStart,
+    );
+  };
+
+  const computeWeekSpans = (weekDays: Date[]): SpanBar[] => {
+    const weekStartMs = startOfDayLocal(weekDays[0]).getTime();
+    const weekEndMs = addDaysLocal(startOfDayLocal(weekDays[6]), 1).getTime();
+    const matching = occurrences.filter(
+      (occ) =>
+        isMultiDayOrAllDay(occ) &&
+        occ.startMs < weekEndMs &&
+        occ.endMs > weekStartMs,
+    );
+
+    const laneEnds: number[] = [];
+    const bars: SpanBar[] = [];
+
+    for (const occ of matching) {
+      let startCol = 0;
+      for (let c = 0; c < 7; c++) {
+        const cEnd = addDaysLocal(startOfDayLocal(weekDays[c]), 1).getTime();
+        if (occ.startMs < cEnd) {
+          startCol = c;
+          break;
+        }
+      }
+      let endCol = 6;
+      for (let c = 6; c >= 0; c--) {
+        const cStart = startOfDayLocal(weekDays[c]).getTime();
+        if (occ.endMs > cStart) {
+          endCol = c;
+          break;
+        }
+      }
+      if (endCol < startCol) continue;
+
+      let lane = laneEnds.findIndex((end) => end < startCol);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(endCol);
+      } else {
+        laneEnds[lane] = endCol;
+      }
+
+      bars.push({
+        occ,
+        startCol,
+        endCol,
+        continuesLeft: occ.startMs < weekStartMs,
+        continuesRight: occ.endMs > weekEndMs,
+        lane,
+      });
+    }
+    return bars;
+  };
+
   const handleDropOnDay = (targetDay: Date) => {
     setDragOverKey(null);
     if (!draggedOcc) return;
     const origStartDate = startOfDayLocal(new Date(draggedOcc.startMs));
     const targetStartDate = startOfDayLocal(targetDay);
-    const dayDeltaMs = targetStartDate.getTime() - origStartDate.getTime();
+    const dayDeltaDays = diffCalendarDays(origStartDate, targetStartDate);
     setDraggedOcc(null);
-    if (dayDeltaMs === 0) return;
-    const duration = Math.max(60000, draggedOcc.endMs - draggedOcc.startMs);
-    const newStartMs = draggedOcc.startMs + dayDeltaMs;
-    const newEndMs = newStartMs + duration;
-    onRescheduleOccurrence(draggedOcc, newStartMs, newEndMs);
+    if (dayDeltaDays === 0) return;
+
+    if (draggedOcc.allDay) {
+      const deltaMs = dayDeltaDays * 86400000;
+      onRescheduleOccurrence(
+        draggedOcc,
+        draggedOcc.startMs + deltaMs,
+        draggedOcc.endMs + deltaMs,
+      );
+      return;
+    }
+
+    const newStart = shiftDateByLocalDays(
+      new Date(draggedOcc.startMs),
+      dayDeltaDays,
+    );
+    const newEnd = shiftDateByLocalDays(
+      new Date(draggedOcc.endMs),
+      dayDeltaDays,
+    );
+    onRescheduleOccurrence(draggedOcc, newStart.getTime(), newEnd.getTime());
   };
 
   return (
@@ -88,7 +188,7 @@ export function CalendarMonthView({
     >
       {/* Weekday headers */}
       <div className="grid grid-cols-7 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)]">
-        {WEEKDAY_HEADER_KEYS.map((key) => (
+        {weekdayHeaderKeys.map((key) => (
           <div
             key={key}
             className="border-r border-[var(--vellum-border)] last:border-r-0 px-2 py-2 text-center text-xs font-semibold uppercase tracking-wide text-[var(--vellum-ink-secondary)]"
@@ -99,176 +199,265 @@ export function CalendarMonthView({
       </div>
 
       {/* Month grid */}
-      <div
-        className="grid flex-1 grid-cols-7 overflow-y-auto"
-        style={{ gridTemplateRows: `repeat(${weeks}, minmax(112px, 1fr))` }}
-      >
-        {days.map((day) => {
-          const key = formatLocalDateKey(day);
-          const inMonth = day.getMonth() === anchorDate.getMonth();
-          const isToday = isSameLocalDay(day, today);
-          const dayEvents = eventsForDay(day);
-          const visible = dayEvents.slice(0, MAX_VISIBLE_PER_DAY);
-          const hiddenCount = dayEvents.length - visible.length;
-          const isDragOver = dragOverKey === key;
+      <div className="flex flex-1 flex-col overflow-y-auto">
+        {weekRows.map((weekDays, weekIdx) => {
+          const spanBars = computeWeekSpans(weekDays);
+          const visibleSpans = spanBars.filter((b) => b.lane < 2);
+          const maxSpanLanes =
+            visibleSpans.length > 0
+              ? Math.max(...visibleSpans.map((b) => b.lane)) + 1
+              : 0;
 
           return (
             <div
-              key={key}
-              data-testid={`month-day-${key}`}
-              onClick={() => {
-                setMorePopoverDayKey(null);
-                onCreateAtDate(day);
-              }}
-              onDragOver={(e) => {
-                if (!draggedOcc) return;
-                e.preventDefault();
-                if (dragOverKey !== key) setDragOverKey(key);
-              }}
-              onDragLeave={() => {
-                if (dragOverKey === key) setDragOverKey(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                handleDropOnDay(day);
-              }}
-              className={`relative flex flex-col border-b border-r border-[var(--vellum-border)] p-1.5 transition-colors cursor-pointer ${
-                isDragOver
-                  ? "bg-[var(--vellum-ai-accent-soft)]"
-                  : inMonth
-                    ? "bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)]"
-                    : "bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
-              }`}
+              key={formatLocalDateKey(weekDays[0]) || weekIdx}
+              className="relative grid flex-1 grid-cols-7 min-h-[112px]"
             >
-              <div className="mb-1 flex items-center justify-between">
-                <span
-                  className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
-                    isToday
-                      ? "bg-[var(--vellum-ai-accent-strong)] font-semibold text-white"
-                      : inMonth
-                        ? "text-[var(--vellum-ink)]"
-                        : "text-[var(--vellum-ink-muted)]"
-                  }`}
-                >
-                  {day.getDate()}
-                </span>
-              </div>
-
-              <div className="flex flex-1 flex-col gap-1 overflow-hidden">
-                {visible.map((occ) => (
-                  <button
-                    key={occ.key}
-                    type="button"
-                    draggable
-                    data-testid={`month-event-${occ.event.id}`}
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      setDraggedOcc(occ);
-                      e.dataTransfer?.setData("text/plain", occ.key);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedOcc(null);
-                      setDragOverKey(null);
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectOccurrence(occ);
-                    }}
-                    className={`group flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[11px] leading-tight transition-opacity hover:opacity-90 ${
-                      occ.allDay
-                        ? "text-white font-medium"
-                        : "bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-[var(--vellum-ink)]"
-                    }`}
-                    style={
-                      occ.allDay
-                        ? { backgroundColor: occ.color }
-                        : { borderLeftWidth: "3px", borderLeftColor: occ.color }
-                    }
-                  >
-                    {!occ.allDay && (
-                      <span className="shrink-0 font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
-                        {formatTimeShort(occ.startMs)}
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {occ.summary}
-                    </span>
-                    {occ.isRecurring && (
-                      <Repeat className="h-2.5 w-2.5 shrink-0 opacity-75" />
-                    )}
-                  </button>
-                ))}
-
-                {hiddenCount > 0 && (
-                  <button
-                    type="button"
-                    data-testid={`month-more-${key}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMorePopoverDayKey((prev) =>
-                        prev === key ? null : key,
-                      );
-                    }}
-                    className="w-full rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
-                  >
-                    {t("webmail_next.calendar_more_events", {
-                      count: hiddenCount,
-                    })}
-                  </button>
-                )}
-              </div>
-
-              {/* +N more popover */}
-              {morePopoverDayKey === key && (
+              {/* Multi-day & all-day spanning bars overlay */}
+              {maxSpanLanes > 0 && (
                 <div
-                  data-testid={`month-more-popover-${key}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute left-1 right-1 top-8 z-30 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-2 shadow-lg"
+                  className="pointer-events-none absolute left-0 right-0 top-8 z-10 grid grid-cols-7 gap-y-0.5 px-0.5"
+                  style={{ gridAutoRows: "20px" }}
                 >
-                  <div className="mb-1.5 flex items-center justify-between border-b border-[var(--vellum-border)] pb-1">
-                    <span className="text-xs font-semibold text-[var(--vellum-ink)]">
-                      {new Intl.DateTimeFormat(i18n.language, {
-                        month: "short",
-                        day: "numeric",
-                      }).format(day)}
-                    </span>
+                  {visibleSpans.map((bar) => (
                     <button
+                      key={`${bar.occ.key}-w${weekIdx}`}
                       type="button"
-                      aria-label={t("action.close")}
-                      onClick={() => setMorePopoverDayKey(null)}
-                      className="rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                      draggable
+                      data-testid={`month-event-${bar.occ.event.id}`}
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        setDraggedOcc(bar.occ);
+                        e.dataTransfer?.setData("text/plain", bar.occ.key);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedOcc(null);
+                        setDragOverKey(null);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectOccurrence(bar.occ);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        onDoubleClickOccurrence?.(bar.occ);
+                      }}
+                      className={`pointer-events-auto mx-0.5 flex h-5 items-center gap-1 px-1.5 text-left text-[11px] font-medium text-white truncate transition-opacity hover:opacity-90 ${
+                        bar.continuesLeft ? "rounded-l-none" : "rounded-l"
+                      } ${bar.continuesRight ? "rounded-r-none" : "rounded-r"}`}
+                      style={{
+                        gridColumn: `${bar.startCol + 1} / span ${bar.endCol - bar.startCol + 1}`,
+                        gridRow: bar.lane + 1,
+                        backgroundColor: bar.occ.color,
+                      }}
                     >
-                      <X className="h-3 w-3" />
+                      {!bar.occ.allDay && !bar.continuesLeft && (
+                        <span className="shrink-0 font-mono text-[10px] opacity-90">
+                          {formatTimeShort(bar.occ.startMs)}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        {bar.occ.summary}
+                      </span>
+                      {bar.occ.isRecurring && (
+                        <Repeat className="h-2.5 w-2.5 shrink-0 opacity-80" />
+                      )}
                     </button>
-                  </div>
-                  <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-                    {dayEvents.map((occ) => (
-                      <button
-                        key={occ.key}
-                        type="button"
-                        onClick={() => {
-                          setMorePopoverDayKey(null);
-                          onSelectOccurrence(occ);
-                        }}
-                        className="flex w-full items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-1 text-left text-[11px] text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-                        style={{
-                          borderLeftWidth: "3px",
-                          borderLeftColor: occ.color,
-                        }}
+                  ))}
+                </div>
+              )}
+
+              {weekDays.map((day, colIdx) => {
+                const key = formatLocalDateKey(day);
+                const inMonth = day.getMonth() === anchorDate.getMonth();
+                const isToday = isSameLocalDay(day, today);
+                const allDayEvents = eventsForDay(day);
+                const timedSingleEvents = singleDayTimedForDay(day);
+                const spansInCol = visibleSpans.filter(
+                  (b) => colIdx >= b.startCol && colIdx <= b.endCol,
+                ).length;
+                const maxTimedVisible = Math.max(
+                  0,
+                  MAX_VISIBLE_PER_DAY - spansInCol,
+                );
+                const visible = timedSingleEvents.slice(0, maxTimedVisible);
+                const hiddenSpans = spanBars.filter(
+                  (b) =>
+                    b.lane >= 2 && colIdx >= b.startCol && colIdx <= b.endCol,
+                ).length;
+                const hiddenCount =
+                  timedSingleEvents.length - visible.length + hiddenSpans;
+                const isDragOver = dragOverKey === key;
+
+                return (
+                  <div
+                    key={key}
+                    data-testid={`month-day-${key}`}
+                    onClick={() => {
+                      setMorePopoverDayKey(null);
+                      onCreateAtDate(day);
+                    }}
+                    onDragOver={(e) => {
+                      if (!draggedOcc) return;
+                      e.preventDefault();
+                      if (dragOverKey !== key) setDragOverKey(key);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverKey === key) setDragOverKey(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropOnDay(day);
+                    }}
+                    className={`relative flex flex-col border-b border-r border-[var(--vellum-border)] p-1.5 transition-colors cursor-pointer ${
+                      isDragOver
+                        ? "bg-[var(--vellum-ai-accent-soft)]"
+                        : inMonth
+                          ? "bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)]"
+                          : "bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between">
+                      <span
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
+                          isToday
+                            ? "bg-[var(--vellum-ai-accent-strong)] font-semibold text-white"
+                            : inMonth
+                              ? "text-[var(--vellum-ink)]"
+                              : "text-[var(--vellum-ink-muted)]"
+                        }`}
                       >
-                        {!occ.allDay && (
+                        {day.getDate()}
+                      </span>
+                    </div>
+
+                    {maxSpanLanes > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{ height: `${maxSpanLanes * 22}px` }}
+                        className="shrink-0"
+                      />
+                    )}
+
+                    <div className="flex flex-1 flex-col gap-1 overflow-hidden">
+                      {visible.map((occ) => (
+                        <button
+                          key={occ.key}
+                          type="button"
+                          draggable
+                          data-testid={`month-event-${occ.event.id}`}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            setDraggedOcc(occ);
+                            e.dataTransfer?.setData("text/plain", occ.key);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedOcc(null);
+                            setDragOverKey(null);
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectOccurrence(occ);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onDoubleClickOccurrence?.(occ);
+                          }}
+                          className="group flex w-full items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left text-[11px] leading-tight text-[var(--vellum-ink)] transition-opacity hover:opacity-90"
+                          style={{
+                            borderLeftWidth: "3px",
+                            borderLeftColor: occ.color,
+                          }}
+                        >
                           <span className="shrink-0 font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
                             {formatTimeShort(occ.startMs)}
                           </span>
-                        )}
-                        <span className="min-w-0 flex-1 truncate font-medium">
-                          {occ.summary}
-                        </span>
-                      </button>
-                    ))}
+                          <span className="min-w-0 flex-1 truncate font-medium">
+                            {occ.summary}
+                          </span>
+                          {occ.isRecurring && (
+                            <Repeat className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                          )}
+                        </button>
+                      ))}
+
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          data-testid={`month-more-${key}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMorePopoverDayKey((prev) =>
+                              prev === key ? null : key,
+                            );
+                          }}
+                          className="w-full rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
+                        >
+                          {t("webmail_next.calendar_more_events", {
+                            count: hiddenCount,
+                          })}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* +N more popover */}
+                    {morePopoverDayKey === key && (
+                      <div
+                        data-testid={`month-more-popover-${key}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute left-1 right-1 top-8 z-30 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-2 shadow-lg"
+                      >
+                        <div className="mb-1.5 flex items-center justify-between border-b border-[var(--vellum-border)] pb-1">
+                          <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                            {new Intl.DateTimeFormat(i18n.language, {
+                              month: "short",
+                              day: "numeric",
+                            }).format(day)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={t("action.close")}
+                            onClick={() => setMorePopoverDayKey(null)}
+                            className="rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                          {allDayEvents.map((occ) => (
+                            <button
+                              key={occ.key}
+                              type="button"
+                              onClick={() => {
+                                setMorePopoverDayKey(null);
+                                onSelectOccurrence(occ);
+                              }}
+                              onDoubleClick={() => {
+                                setMorePopoverDayKey(null);
+                                onDoubleClickOccurrence?.(occ);
+                              }}
+                              className="flex w-full items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-1 text-left text-[11px] text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                              style={{
+                                borderLeftWidth: "3px",
+                                borderLeftColor: occ.color,
+                              }}
+                            >
+                              {!occ.allDay && (
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
+                                  {formatTimeShort(occ.startMs)}
+                                </span>
+                              )}
+                              <span className="min-w-0 flex-1 truncate font-medium">
+                                {occ.summary}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })}
             </div>
           );
         })}

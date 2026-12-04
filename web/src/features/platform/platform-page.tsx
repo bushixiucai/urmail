@@ -5,6 +5,7 @@ import { BackupOffsiteAdmin } from "./backup-offsite-admin";
 import { NotificationAdmin } from "./notification-admin";
 import { SettingsEditor } from "@/features/auth/settings-editor";
 import { useCallback, useEffect, useState, useMemo, FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Building2,
@@ -27,7 +28,7 @@ import {
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { useAssumedTenant } from "@/lib/assumed-tenant";
-import { useAuth } from "@/app/auth-context";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +39,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NoticeDialog } from "@/components/ui/notice-dialog";
+import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -75,65 +83,31 @@ interface Tenant {
   mailbox_count: number;
 }
 
+const VALID_TABS = ["overview", "tenants", "brands", "settings", "backup"];
+
 export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
   const { assumeTenant } = useAssumedTenant();
-  const auth = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const getInitialTab = (): string => {
-    if (defaultTab) return defaultTab;
-    if (typeof window !== "undefined" && window.location) {
-      try {
-        const tab = new URLSearchParams(window.location.search).get("tab");
-        if (
-          tab &&
-          ["overview", "tenants", "brands", "settings", "backup"].includes(tab)
-        ) {
-          return tab;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "overview";
-  };
-
-  const [activeTab, setActiveTab] = useState<string>(getInitialTab);
-
-  useEffect(() => {
-    const onPopState = () => {
-      if (typeof window !== "undefined" && window.location) {
-        try {
-          const tab = new URLSearchParams(window.location.search).get("tab");
-          if (
-            tab &&
-            ["overview", "tenants", "brands", "settings", "backup"].includes(
-              tab,
-            )
-          ) {
-            setActiveTab(tab);
-          }
-        } catch {
-          // ignore
-        }
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  const paramTab = searchParams.get("tab");
+  const activeTab =
+    paramTab && VALID_TABS.includes(paramTab)
+      ? paramTab
+      : defaultTab && VALID_TABS.includes(defaultTab)
+        ? defaultTab
+        : "overview";
 
   const handleTabChange = (tabId: string) => {
-    setActiveTab(tabId);
-    if (typeof window !== "undefined" && window.history && window.location) {
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("tab", tabId);
-        window.history.pushState(null, "", url.toString());
-      } catch {
-        // ignore in mock environments
-      }
-    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("tab", tabId);
+        return next;
+      },
+      { replace: false },
+    );
   };
 
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -174,6 +148,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
 
   // Brand and channel state
   const [brandSlug, setBrandSlug] = useState("default");
+  const [hostBrandSlug, setHostBrandSlug] = useState("default");
   const [brandName, setBrandName] = useState("");
   const [logoURL, setLogoURL] = useState("");
   const [faviconURL, setFaviconURL] = useState("");
@@ -184,6 +159,8 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
   const [primaryColor, setPrimaryColor] = useState("#2563eb");
   const [channelCode, setChannelCode] = useState("");
   const [channelName, setChannelName] = useState("");
+  const [suspendTarget, setSuspendTarget] = useState<Tenant | null>(null);
+  const [unbindHostTarget, setUnbindHostTarget] = useState<string | null>(null);
 
   const load = useCallback(() => {
     void Promise.all([
@@ -303,15 +280,19 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
     }
   };
 
-  // Assume Tenant handler
+  // Assume Tenant handler (audited server-side impersonation)
   const handleAssume = async (tenant: Tenant) => {
-    assumeTenant({ id: tenant.id, name: tenant.name, slug: tenant.slug });
-    const userTenants = auth?.tenants ?? [];
-    const match = userTenants.find((t) => t.id === tenant.id);
-    if (match && auth?.switchTenant) {
-      await auth.switchTenant(match);
-    } else if (typeof window !== "undefined") {
-      window.location.href = "/console";
+    try {
+      await assumeTenant({
+        id: tenant.id,
+        name: tenant.name,
+        slug: tenant.slug,
+      });
+      if (typeof window !== "undefined") {
+        window.location.href = "/console";
+      }
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
     }
   };
 
@@ -349,25 +330,29 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
       label: t("page.platform.users"),
       value: overview?.users ?? 0,
       icon: Users,
-      desc: "全平台注册用户",
+      desc: t("page.platform.users_desc", { defaultValue: "全平台注册用户" }),
     },
     {
       label: t("page.platform.domains"),
       value: overview?.domains ?? 0,
       icon: Globe,
-      desc: "托管企业域名",
+      desc: t("page.platform.domains_desc", { defaultValue: "托管企业域名" }),
     },
     {
       label: t("page.platform.mailboxes"),
       value: overview?.mailboxes ?? 0,
       icon: Mail,
-      desc: "已分配工作邮箱",
+      desc: t("page.platform.mailboxes_desc", {
+        defaultValue: "已分配工作邮箱",
+      }),
     },
     {
       label: t("page.platform.brands"),
       value: brandItems.length,
       icon: Sparkles,
-      desc: "已配置多品牌矩阵",
+      desc: t("page.platform.brands_desc", {
+        defaultValue: "已配置多品牌矩阵",
+      }),
     },
   ];
 
@@ -687,7 +672,11 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                   defaultValue: "最新审计动态",
                 })}
               </CardTitle>
-              <CardDescription>平台级特权与租户状态流转日志</CardDescription>
+              <CardDescription>
+                {t("page.platform.recent_audit_desc", {
+                  defaultValue: "平台级特权与租户状态流转日志",
+                })}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               {auditLogs.length === 0 ? (
@@ -705,8 +694,12 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                         {log.action}
                       </span>
                       <span className="text-muted-foreground shrink-0">
-                        {log.tenant_id ? `T#${log.tenant_id}` : "平台"} ·{" "}
-                        {log.created_at}
+                        {log.tenant_id
+                          ? `T#${log.tenant_id}`
+                          : t("page.platform.scope_platform", {
+                              defaultValue: "平台",
+                            })}{" "}
+                        · {formatH23DateTime(log.created_at)}
                       </span>
                     </div>
                   ))}
@@ -988,14 +981,13 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                                   : "default"
                               }
                               className="h-8 text-xs"
-                              onClick={() =>
-                                setStatus(
-                                  tenant,
-                                  tenant.status === "active"
-                                    ? "suspend"
-                                    : "activate",
-                                )
-                              }
+                              onClick={() => {
+                                if (tenant.status === "active") {
+                                  setSuspendTarget(tenant);
+                                } else {
+                                  void setStatus(tenant, "activate");
+                                }
+                              }}
                             >
                               {tenant.status === "active"
                                 ? t("page.platform.suspend")
@@ -1286,7 +1278,9 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
           <CardHeader>
             <CardTitle>{t("page.platform.brand_hosts")}</CardTitle>
             <CardDescription>
-              配置与各品牌绑定的专用邮件访问域名
+              {t("page.platform.brand_hosts_desc", {
+                defaultValue: "配置与各品牌绑定的专用邮件访问域名",
+              })}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1294,14 +1288,18 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
               className="flex flex-wrap gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
+                const selectedBrand =
+                  brandItems.find((b) => b.slug === hostBrandSlug) ??
+                  brandItems[0];
                 void request("/api/v1/platform/brand-hosts", {
                   method: "POST",
                   body: {
-                    brand_id: brandItems.find((b) => b.slug === brandSlug)?.id,
+                    brand_id: selectedBrand?.id,
                     hostname: brandHosts,
                   },
                 })
                   .then(() => {
+                    setBrandHosts("");
                     setNotice({
                       variant: "success",
                       message: t("page.settings.saved"),
@@ -1316,13 +1314,28 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                   );
               }}
             >
-              <Input
-                aria-label={t("page.platform.brand_slug")}
-                value={brandSlug}
-                onChange={(e) => setBrandSlug(e.target.value)}
-                required
-                className="w-40"
-              />
+              <Select
+                value={
+                  brandItems.some((b) => b.slug === hostBrandSlug)
+                    ? hostBrandSlug
+                    : (brandItems[0]?.slug ?? "default")
+                }
+                onValueChange={setHostBrandSlug}
+              >
+                <SelectTrigger
+                  className="w-44"
+                  aria-label={t("page.platform.brand_slug")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {brandItems.map((b) => (
+                    <SelectItem key={b.id} value={b.slug}>
+                      {b.name} ({b.slug})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Input
                 aria-label={t("page.platform.hostname")}
                 value={brandHosts}
@@ -1348,19 +1361,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => {
-                        void request(
-                          `/api/v1/platform/brand-hosts/${encodeURIComponent(host.hostname)}`,
-                          { method: "DELETE" },
-                        )
-                          .then(load)
-                          .catch((err: unknown) =>
-                            setNotice({
-                              variant: "error",
-                              message: errorMessage(err),
-                            }),
-                          );
-                      }}
+                      onClick={() => setUnbindHostTarget(host.hostname)}
                     >
                       {t("page.platform.unbind")}
                     </Button>
@@ -1387,6 +1388,65 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
             404 on page load would surface as a console error. */}
         {activeTab === "backup" && <BackupOffsiteAdmin />}
       </div>
+
+      {/* Confirm Suspend Tenant */}
+      <ConfirmDialog
+        open={suspendTarget !== null}
+        onOpenChange={(open) => !open && setSuspendTarget(null)}
+        title={t("page.platform.suspend_confirm_title", {
+          defaultValue: "确认冻结租户",
+        })}
+        description={
+          suspendTarget
+            ? t("page.platform.suspend_confirm", {
+                defaultValue: `确定要冻结租户 ${suspendTarget.name} (${suspendTarget.slug}) 吗？`,
+                name: suspendTarget.name,
+                slug: suspendTarget.slug,
+              })
+            : ""
+        }
+        confirmLabel={t("page.platform.suspend")}
+        destructive
+        onConfirm={async () => {
+          if (!suspendTarget) return;
+          const target = suspendTarget;
+          setSuspendTarget(null);
+          await setStatus(target, "suspend");
+        }}
+      />
+
+      {/* Confirm Unbind Brand Host */}
+      <ConfirmDialog
+        open={unbindHostTarget !== null}
+        onOpenChange={(open) => !open && setUnbindHostTarget(null)}
+        title={t("page.platform.unbind_confirm_title", {
+          defaultValue: "确认解绑品牌域名",
+        })}
+        description={
+          unbindHostTarget
+            ? t("page.platform.unbind_confirm", {
+                defaultValue: `确定要解绑域名 ${unbindHostTarget} 吗？`,
+                hostname: unbindHostTarget,
+              })
+            : ""
+        }
+        confirmLabel={t("page.platform.unbind")}
+        destructive
+        onConfirm={async () => {
+          if (!unbindHostTarget) return;
+          const host = unbindHostTarget;
+          setUnbindHostTarget(null);
+          try {
+            await request(
+              `/api/v1/platform/brand-hosts/${encodeURIComponent(host)}`,
+              { method: "DELETE" },
+            );
+            load();
+          } catch (err: unknown) {
+            setNotice({ variant: "error", message: errorMessage(err) });
+          }
+        }}
+      />
 
       {/* Global Notice Alert Dialog */}
       <NoticeDialog

@@ -11,7 +11,26 @@ import type {
 export type ContactsViewMode =
   "all" | "recent" | "duplicates" | "corporate" | "group";
 
+export type ContactsSortBy = "name" | "company" | "updated";
+
 export const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("");
+
+const PINYIN_LETTERS = "ABCDEFGHJKLMNOPQRSTWXYZ".split("");
+const PINYIN_BOUNDARY = [
+  0x963f, 0x82ad, 0x64e6, 0x642d, 0x86fe, 0x53d1, 0x5676, 0x54c8, 0x51fb,
+  0x5580, 0x62c9, 0x5988, 0x62ff, 0x54e6, 0x556a, 0x671f, 0x7136, 0x6492,
+  0x584c, 0x6316, 0x6614, 0x538b, 0x531d,
+].map((code) => String.fromCharCode(code));
+
+function getPinyinInitial(ch: string): string | null {
+  if (!/[\u4e00-\u9fff]/.test(ch)) return null;
+  for (let i = PINYIN_BOUNDARY.length - 1; i >= 0; i--) {
+    if (ch.localeCompare(PINYIN_BOUNDARY[i], "zh-CN-u-co-pinyin") >= 0) {
+      return PINYIN_LETTERS[i];
+    }
+  }
+  return "A";
+}
 
 export const MAX_AVATAR_BYTES = 48 * 1024;
 export const MAX_AVATAR_DIM = 192;
@@ -46,8 +65,140 @@ export function getContactTitle(
 
 export function getAlphabetBucket(c: PeopleContact): string {
   const label = c.display_name?.trim() || c.emails?.[0]?.address?.trim() || "#";
-  const first = (label.charAt(0) || "#").toUpperCase();
-  return /[A-Z]/.test(first) ? first : "#";
+  const rawFirst = label.charAt(0) || "#";
+  const upper = rawFirst.toUpperCase();
+  if (/[A-Z]/.test(upper)) return upper;
+  return getPinyinInitial(rawFirst) ?? "#";
+}
+
+export function sortContacts(
+  contacts: PeopleContact[],
+  sortBy: ContactsSortBy,
+): PeopleContact[] {
+  const copy = [...contacts];
+  if (sortBy === "company") {
+    return copy.sort((a, b) => {
+      const orgA = (a.organization || "").trim();
+      const orgB = (b.organization || "").trim();
+      if (orgA && !orgB) return -1;
+      if (!orgA && orgB) return 1;
+      const orgCmp = orgA.localeCompare(orgB, "zh-CN-u-co-pinyin", {
+        sensitivity: "base",
+      });
+      if (orgCmp !== 0) return orgCmp;
+      return getContactTitle(a, "").localeCompare(
+        getContactTitle(b, ""),
+        "zh-CN-u-co-pinyin",
+        { sensitivity: "base" },
+      );
+    });
+  }
+  if (sortBy === "updated") {
+    return copy.sort((a, b) => {
+      const timeA = Date.parse(a.updated_at || a.created_at || "") || 0;
+      const timeB = Date.parse(b.updated_at || b.created_at || "") || 0;
+      if (timeB !== timeA) return timeB - timeA;
+      return b.id - a.id;
+    });
+  }
+  return copy.sort((a, b) =>
+    getContactTitle(a, "").localeCompare(
+      getContactTitle(b, ""),
+      "zh-CN-u-co-pinyin",
+      { sensitivity: "base" },
+    ),
+  );
+}
+
+function escapeVCardValue(val: string): string {
+  return val
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+}
+
+function vCardTypeParam(label?: string): string {
+  const normalized = (label || "").trim().toLowerCase();
+  if (normalized === "home") return "HOME";
+  if (normalized === "mobile" || normalized === "cell") return "CELL";
+  if (normalized === "work") return "WORK";
+  return "OTHER";
+}
+
+export function contactsToVcf(contacts: PeopleContact[]): string {
+  const lines: string[] = [];
+  for (const c of contacts) {
+    const fn =
+      c.display_name?.trim() ||
+      [c.given_name, c.family_name].filter(Boolean).join(" ").trim() ||
+      c.emails?.[0]?.address?.trim() ||
+      "Contact";
+    lines.push("BEGIN:VCARD", "VERSION:3.0");
+    lines.push(`UID:urmail-contact-${c.id}`);
+    lines.push(`FN:${escapeVCardValue(fn)}`);
+    lines.push(
+      `N:${escapeVCardValue(c.family_name || "")};${escapeVCardValue(c.given_name || "")};;;`,
+    );
+    if (c.organization || c.department) {
+      lines.push(
+        `ORG:${escapeVCardValue(c.organization || "")}${c.department ? `;${escapeVCardValue(c.department)}` : ""}`,
+      );
+    }
+    if (c.job_title) {
+      lines.push(`TITLE:${escapeVCardValue(c.job_title)}`);
+    }
+    for (const em of c.emails || []) {
+      const addr = em.address?.trim();
+      if (!addr) continue;
+      lines.push(`EMAIL;TYPE=${vCardTypeParam(em.label)}:${addr}`);
+    }
+    for (const ph of c.phones || []) {
+      const num = ph.number?.trim();
+      if (!num) continue;
+      lines.push(`TEL;TYPE=${vCardTypeParam(ph.label)}:${num}`);
+    }
+    for (const addr of c.addresses || []) {
+      const hasAny =
+        addr.street ||
+        addr.city ||
+        addr.region ||
+        addr.postal_code ||
+        addr.country;
+      if (!hasAny) continue;
+      lines.push(
+        `ADR;TYPE=${vCardTypeParam(addr.label)}:;;${escapeVCardValue(addr.street || "")};${escapeVCardValue(addr.city || "")};${escapeVCardValue(addr.region || "")};${escapeVCardValue(addr.postal_code || "")};${escapeVCardValue(addr.country || "")}`,
+      );
+    }
+    if (c.birthday) {
+      lines.push(`BDAY:${c.birthday}`);
+    }
+    if (c.note) {
+      lines.push(`NOTE:${escapeVCardValue(c.note)}`);
+    }
+    lines.push("END:VCARD");
+  }
+  return lines.join("\r\n") + (lines.length > 0 ? "\r\n" : "");
+}
+
+export function downloadVcfFile(
+  contacts: PeopleContact[],
+  filename: string,
+): void {
+  const vcf = contactsToVcf(contacts);
+  const blob = new Blob([vcf], { type: "text/vcard;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+export function isDraftDirty(a: ContactDraft, b: ContactDraft): boolean {
+  return JSON.stringify(a) !== JSON.stringify(b);
 }
 
 export function blankContactDraft(): ContactDraft {

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -45,50 +47,78 @@ export function NotificationsPage() {
     return () => controller.abort();
   }, [before, errorMessage]);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("notify.title")}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {error && <p role="alert">{error}</p>}
-        {busy ? (
-          <p role="status">{t("common.loading")}</p>
-        ) : (
-          <ul className="divide-y">
-            {rows.map((n) => (
-              <li key={n.id} className="space-y-1 py-3">
-                <p>{t(n.message_key, n.params)}</p>
-                <p className="text-xs text-muted-foreground">
-                  {t(`notify.channel.${n.channel}`)} ·{" "}
-                  {t(`notify.state.${n.state}`)} ·{" "}
-                  <time dateTime={n.created_at}>{n.created_at}</time>
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-        {!busy && !rows.length && <p>{t("notify.empty")}</p>}
-        <div className="flex gap-2">
-          {before > 0 && (
-            <Button
-              variant="outline"
-              onClick={() => setBefore(0)}
-              disabled={busy}
-            >
-              {t("notify.latest")}
-            </Button>
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight">
+          {t("notify.title")}
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {t("notify.subtitle", {
+            defaultValue: "系统告警与租户通知记录。",
+          })}
+        </p>
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">{t("notify.title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
           )}
-          {more && (
-            <Button
-              variant="outline"
-              onClick={() => setBefore(rows[rows.length - 1].id)}
-              disabled={busy}
-            >
-              {t("notify.older")}
-            </Button>
+          {busy ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("common.loading")}
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {rows.map((n) => (
+                <li key={n.id} className="space-y-1 py-3">
+                  <p className="text-sm">{t(n.message_key, n.params)}</p>
+                  <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">
+                      {t(`notify.channel.${n.channel}`)}
+                    </Badge>
+                    <Badge
+                      variant={n.state === "sent" ? "success" : "secondary"}
+                    >
+                      {t(`notify.state.${n.state}`)}
+                    </Badge>
+                    <time dateTime={n.created_at}>
+                      {formatH23DateTime(n.created_at)}
+                    </time>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-      </CardContent>
-    </Card>
+          {!busy && !rows.length && (
+            <p className="text-sm text-muted-foreground">{t("notify.empty")}</p>
+          )}
+          <div className="flex gap-2">
+            {before > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => setBefore(0)}
+                disabled={busy}
+              >
+                {t("notify.latest")}
+              </Button>
+            )}
+            {more && (
+              <Button
+                variant="outline"
+                onClick={() => setBefore(rows[rows.length - 1].id)}
+                disabled={busy}
+              >
+                {t("notify.older")}
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

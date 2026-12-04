@@ -71,6 +71,8 @@ export function LoginPage() {
         replace: true,
         state: { dashboardLogin: true },
       });
+    } else if (data.is_admin && data.tenants.length === 0) {
+      navigate("/platform");
     } else {
       navigate("/console");
     }
@@ -163,7 +165,10 @@ export function LoginPage() {
         </CardHeader>
         <CardContent>
           {publicStatus.quarantined && (
-            <p role="alert" className="mb-3 text-sm">
+            <p
+              role="alert"
+              className="mb-3 border border-destructive/30 rounded-md p-3 bg-destructive/10 text-destructive text-sm"
+            >
               {t("restore.quarantine_banner")}
             </p>
           )}
@@ -216,9 +221,24 @@ export function LoginPage() {
                   {t("login.mfa_code_hint")}
                 </p>
               </div>
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? t("state.loading") : t("login.mfa_verify")}
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setMfaToken(null);
+                    setMfaCode("");
+                    setError(null);
+                  }}
+                >
+                  {t("action.back", { defaultValue: "返回" })}
+                </Button>
+                <Button type="submit" className="flex-1" disabled={isLoading}>
+                  {isLoading ? t("state.loading") : t("login.mfa_verify")}
+                </Button>
+              </div>
             </form>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -293,6 +313,11 @@ export function LoginPage() {
                 {isLoading ? t("login.signing_in") : t("login.submit")}
                 {!isLoading && <ArrowRight className="h-4 w-4 ml-2" />}
               </Button>
+              <p className="text-xs text-muted-foreground text-center">
+                {t("login.password_reset_admin_hint", {
+                  defaultValue: "忘记密码？请联系租户或平台管理员协助重置。",
+                })}
+              </p>
             </form>
           )}
 
