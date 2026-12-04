@@ -92,6 +92,11 @@ const PlatformSupportPage = lazy(() =>
     default: m.PlatformSupportPage,
   })),
 );
+const OpenPlatformPage = lazy(() =>
+  import("@/features/openplatform/open-platform-page").then((m) => ({
+    default: m.OpenPlatformPage,
+  })),
+);
 const AISettingsPage = lazy(() =>
   import("@/features/ai/ai-settings-page").then((m) => ({
     default: m.AISettingsPage,
@@ -468,6 +473,20 @@ export function App() {
                     </LazyPage>
                   </PlatformAdminRoute>
                 }
+              />
+              <Route
+                path="/platform/open-api"
+                element={
+                  <PlatformAdminRoute>
+                    <LazyPage>
+                      <OpenPlatformPage />
+                    </LazyPage>
+                  </PlatformAdminRoute>
+                }
+              />
+              <Route
+                path="/open-platform"
+                element={<Navigate to="/platform/open-api" replace />}
               />
               <Route
                 path="/domains"

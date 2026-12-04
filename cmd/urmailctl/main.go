@@ -52,6 +52,7 @@ Usage:
   urmailctl restore --dump FILE --force [--config FILE --mail FILE --queue FILE --manifest FILE] [--database-url URL]
   urmailctl recover-pending        recover a private pending agent journal while fenced (no service restart)
   urmailctl upgrade fence|hold|release|status|resume|rollback|run-installer|check-installer-lease [OPTIONS]
+  urmailctl apikey create|list|revoke [OPTIONS]
 `
 
 func main() {
@@ -138,6 +139,8 @@ func run(args []string) error {
 		return runV2Migrate(ctx, args[1:])
 	case "plugin":
 		return runPlugin(ctx, args[1:])
+	case "apikey":
+		return runAPIKey(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
