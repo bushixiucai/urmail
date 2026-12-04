@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+
 	"github.com/bushixiucai/urmail/internal/backupauto"
 	"github.com/bushixiucai/urmail/internal/sqlitedb"
 )
@@ -255,7 +256,7 @@ func TestUpgradeBackupPreflightRefusesToCreateSQLiteFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE sample (value)"); err != nil {
+	if _, err := db.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE sample (value)"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

@@ -199,10 +199,6 @@ func backupAutoArgsForTrigger(trigger string) []string {
 	return []string{"backup-auto"}
 }
 
-func defaultRunBackupAuto(ctx context.Context) error {
-	return defaultRunBackupAutoForTrigger(ctx, "timer")
-}
-
 func defaultRunBackupAutoForTrigger(ctx context.Context, trigger string) error {
 	bin := "/usr/bin/urmailctl"
 	if info, err := os.Stat("/usr/local/bin/urmailctl"); err == nil && info.Mode().IsRegular() {

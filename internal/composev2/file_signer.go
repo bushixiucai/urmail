@@ -34,7 +34,7 @@ func OpenFileSigner(path string) (*FileSigner, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(root)
+	defer func() { _ = unix.Close(root) }()
 	return openFileSignerAt(root, strings.TrimPrefix(path, "/"), 0)
 }
 
@@ -66,7 +66,7 @@ func openFileSignerAt(parent int, relative string, owner uint32) (*FileSigner, e
 		return nil, err
 	}
 	file := os.NewFile(uintptr(fd), "compose-signing-key")
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return nil, err
@@ -100,8 +100,10 @@ func openFileSignerAt(parent int, relative string, owner uint32) (*FileSigner, e
 	return &FileSigner{key: key}, nil
 }
 
-// String and GoString keep the private key out of ordinary diagnostics.
-func (FileSigner) String() string   { return "Compose file signer" }
+// String keeps the private key out of ordinary diagnostics.
+func (FileSigner) String() string { return "Compose file signer" }
+
+// GoString keeps the private key out of %#v diagnostics.
 func (FileSigner) GoString() string { return "Compose file signer" }
 
 // PublicKey returns a copy suitable for VerifyReceipt and VerifyReleaseSignature.

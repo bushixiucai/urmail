@@ -207,7 +207,7 @@ func TestDashboardAccessSessionAndRole(t *testing.T) {
 		{"ordinary panel session", member, "", 403, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/dashboard", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/dashboard", nil)
 			if tc.cookie != "" {
 				req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: tc.cookie})
 			}
@@ -239,14 +239,14 @@ func TestDashboardAccessSessionAndRole(t *testing.T) {
 			r.Use(func(c *gin.Context) { tc.prepare(c); c.Next() })
 			r.GET("/status", h.DashboardAccess)
 			r.GET("/proxy", h.CheckAuthProxy)
-			req := httptest.NewRequest(http.MethodGet, "/status", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/status", nil)
 			req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: admin})
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			if w.Code != tc.status || w.Body.Len() != 0 {
 				t.Fatalf("unexpected status %d", w.Code)
 			}
-			req = httptest.NewRequest(http.MethodGet, "/proxy", nil)
+			req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/proxy", nil)
 			req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: admin})
 			w = httptest.NewRecorder()
 			r.ServeHTTP(w, req)

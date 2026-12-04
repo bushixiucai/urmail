@@ -216,7 +216,7 @@ func validatePostfixQueueManifestSlot(manifest *backupauto.Manifest, cfg *config
 	if cfg != nil {
 		_, expected, err := postfixQueueLayout(cfg)
 		if err != nil {
-			return fmt.Errorf("Postfix queue restore target is unsupported: %w", err)
+			return fmt.Errorf("postfix queue restore target is unsupported: %w", err)
 		}
 		allowed = map[string]bool{expected: true}
 	}
@@ -229,7 +229,7 @@ func validatePostfixQueueManifestSlot(manifest *backupauto.Manifest, cfg *config
 func ensurePostfixQueueRestoreTargetHasNoFiles(cfg *config.Config, rootOverride string) error {
 	target, kind := targetDirectoryForSlot(backupauto.SlotMailPostfixQueue, cfg, rootOverride)
 	if target == "" || kind != "dir" {
-		return fmt.Errorf("Postfix queue restore target is unsupported")
+		return fmt.Errorf("postfix queue restore target is unsupported")
 	}
 	info, err := os.Lstat(target)
 	if errors.Is(err, os.ErrNotExist) {
@@ -239,7 +239,7 @@ func ensurePostfixQueueRestoreTargetHasNoFiles(cfg *config.Config, rootOverride 
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("Postfix queue restore target must be a real directory")
+		return fmt.Errorf("postfix queue restore target must be a real directory")
 	}
 	return filepath.WalkDir(target, func(name string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -248,7 +248,7 @@ func ensurePostfixQueueRestoreTargetHasNoFiles(cfg *config.Config, rootOverride 
 		if name == target || entry.IsDir() {
 			return nil
 		}
-		return fmt.Errorf("Postfix queue restore target contains existing non-directory entry; clear or stage it before restore")
+		return fmt.Errorf("postfix queue restore target contains existing non-directory entry; clear or stage it before restore")
 	})
 }
 

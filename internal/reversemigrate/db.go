@@ -212,7 +212,7 @@ func validCanonicalUUID(value string) bool {
 			}
 			continue
 		}
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return false
 		}
 	}
@@ -870,7 +870,7 @@ func readSQLitePKColumns(ctx context.Context, db *sql.Tx, table string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var cols []string
 	for rows.Next() {
 		var col string
@@ -903,7 +903,7 @@ func readSQLitePKSet(ctx context.Context, db *sql.Tx, tbl string, pkCols []strin
 	for i, pkCol := range pkCols {
 		cols[i] = pgx.Identifier{pkCol}.Sanitize()
 	}
-	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + pgx.Identifier{tbl}.Sanitize()
+	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + pgx.Identifier{tbl}.Sanitize() // #nosec G202 -- sanitized identifiers
 	if len(pkCols) == 1 {
 		col := cols[0]
 		key := "CAST(" + col + " AS TEXT)"
@@ -993,6 +993,7 @@ func eachSourceRow(ctx context.Context, sqliteDB *sql.Tx, tbl string, mappedCols
 	for i, col := range mappedCols {
 		quoted[i] = pgx.Identifier{col}.Sanitize()
 	}
+	// #nosec G202 -- sanitized identifiers from PG schema
 	rows, err := sqliteDB.QueryContext(ctx, "SELECT "+strings.Join(quoted, ",")+" FROM "+pgx.Identifier{tbl}.Sanitize())
 	if err != nil {
 		return 0, err
@@ -1166,13 +1167,14 @@ func restoreAndVerifyPGTriggers(ctx context.Context, tx pgx.Tx, saved []pgTrigge
 		var probeID int64
 		var colType string
 		err := queryPGTriggerProbeRow(ctx, tx, `SELECT id, pg_typeof(sender_logins)::text FROM mailbox_aliases LIMIT 1`, &probeID, &colType)
-		if errors.Is(err, pgx.ErrNoRows) {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
 			if probeErr := probeEmptyAliasGuard(ctx, tx); probeErr != nil {
 				probeErrors = append(probeErrors, probeErr)
 			}
-		} else if err != nil {
+		case err != nil:
 			probeErrors = append(probeErrors, fmt.Errorf("load alias_sender_logins_guard probe row: %w", err))
-		} else {
+		default:
 			probeSQL := `UPDATE mailbox_aliases SET sender_logins = ARRAY['__e7_probe_invalid__']::text[] WHERE id = $1`
 			if colType == "jsonb" {
 				probeSQL = `UPDATE mailbox_aliases SET sender_logins = '["__e7_probe_invalid__"]'::jsonb WHERE id = $1`
@@ -1279,13 +1281,14 @@ func probeEmptyAliasGuard(ctx context.Context, tx pgx.Tx) error {
 			return fmt.Errorf("find domain fixture for empty alias probe: %w", err)
 		}
 		var insertSQL string
-		if senderLoginsType == "jsonb" {
+		switch senderLoginsType {
+		case "jsonb":
 			insertSQL = `INSERT INTO mailbox_aliases(id,tenant_id,domain_id,local_part,target,kind,sender_logins)
 				OVERRIDING SYSTEM VALUE VALUES(0,$1,$2,'__e7_guard_probe__','__e7_guard_probe__@invalid.example','alias','["__e7_probe_invalid__"]'::jsonb)`
-		} else if senderLoginsType == "text[]" {
+		case "text[]":
 			insertSQL = `INSERT INTO mailbox_aliases(id,tenant_id,domain_id,local_part,target,kind,sender_logins)
 				OVERRIDING SYSTEM VALUE VALUES(0,$1,$2,'__e7_guard_probe__','__e7_guard_probe__@invalid.example','alias',ARRAY['__e7_probe_invalid__']::text[])`
-		} else {
+		default:
 			return fmt.Errorf("unsupported sender_logins type %q for empty alias guard probe", senderLoginsType)
 		}
 		_, err := tx.Exec(ctx, insertSQL, tenantID, domainID)

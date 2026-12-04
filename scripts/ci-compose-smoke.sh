@@ -51,6 +51,7 @@ mkdir -p \
     "$DATA_ROOT/archive" \
     "$DATA_ROOT/agent-run" \
     "$DATA_ROOT/agent-state" \
+    "$DATA_ROOT/spool/private" \
     "$DATA_ROOT/spool" \
     "$DATA_ROOT/holds" \
     "$DATA_ROOT/mail" \
@@ -70,6 +71,7 @@ export URMAIL_DATA_ROOT="$DATA_ROOT"
 export URMAIL_IMAGE_VERSION="$IMAGE_TAG"
 export URMAIL_PRIMARY_DOMAIN="local.test"
 export URMAIL_MYHOSTNAME="mail.local.test"
+export COMPOSE_PROFILES="observability"
 
 # Ensure bind-mounted repo configs are readable by non-root container UIDs (e.g. postgres/nobody).
 find compose internal/db/bootstrap.sql -type d -exec chmod a+rx {} +
@@ -81,7 +83,7 @@ echo "[smoke] 1/4 Building compose images..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml build
 
 docker run --rm --user 0:0 -v "$DATA_ROOT:/data" "urmail-local:${IMAGE_TAG}" \
-    sh -c 'chown -R 5000:5000 /data && chown -R 70:70 /data/db/pg && chown -R 65534:65534 /data/prometheus && chown -R 0:0 /data/spool && chmod 0755 /data/config/tls /data/spool && chmod 0644 /data/config/tls/cert.pem /data/config/tls/key.pem'
+    sh -c 'chown -R 5000:5000 /data && chown -R 70:70 /data/db/pg && chown -R 65534:65534 /data/prometheus && chown -R 0:0 /data/spool && chmod 0755 /data/config/tls /data/spool && chmod 0777 /data/spool/private && chmod 0644 /data/config/tls/cert.pem /data/config/tls/key.pem'
 
 echo "[smoke] 2/4 Starting compose stack..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml up -d

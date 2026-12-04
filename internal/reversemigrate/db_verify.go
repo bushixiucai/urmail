@@ -31,7 +31,7 @@ func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tableP
 	for rows.Next() {
 		var name, kind string
 		if err := rows.Scan(&name, &kind); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if excludedMetadataTables[name] || name == "datamigrate_meta" || name == "sqlite_schema" || name == "sqlite_stat1" || name == "sqlite_stat4" {
@@ -69,7 +69,7 @@ func inspectSourceTables(ctx context.Context, source *sql.Tx) (map[string]tableP
 		if err != nil {
 			return nil, err
 		}
-		defer seq.Close()
+		defer func() { _ = seq.Close() }()
 		for seq.Next() {
 			var name string
 			var high int64
@@ -131,7 +131,7 @@ func validateColumnCoverage(ctx context.Context, source *sql.Tx, table string, t
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var sourceCols []string
 	var pendingDefaultChecks []struct {
 		col   string

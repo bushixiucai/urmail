@@ -209,7 +209,7 @@ func TestGetMessageRenderCacheIgnoresViewportWidth(t *testing.T) {
 	folder := webmail.EncodeFolderName("INBOX")
 	path := "/api/v1/mailbox/folders/" + folder + "/messages/7"
 
-	reqWide := httptest.NewRequest(http.MethodGet, path, nil)
+	reqWide := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	reqWide.Header.Set("Authorization", "Bearer "+token)
 	reqWide.Header.Set("X-Viewport-Width", "1440")
 	reqWide.Header.Set("X-UA-Class", "desktop")
@@ -219,7 +219,7 @@ func TestGetMessageRenderCacheIgnoresViewportWidth(t *testing.T) {
 		t.Fatalf("wide open: code=%d cache=%q", wWide.Code, wWide.Header().Get("X-Render-Cache"))
 	}
 
-	reqNarrow := httptest.NewRequest(http.MethodGet, path, nil)
+	reqNarrow := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	reqNarrow.Header.Set("Authorization", "Bearer "+token)
 	reqNarrow.Header.Set("X-Viewport-Width", "375")
 	reqNarrow.Header.Set("X-UA-Class", "mobile")

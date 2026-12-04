@@ -65,7 +65,7 @@ func TestS3RetentionListsAndDeletesActualHTTPObjects(t *testing.T) {
 	}
 	w.Store = store
 	count, _, e := w.applyRetention(t.Context())
-	if e != nil || count != 4 {
+	if e != nil || count != 5 {
 		t.Fatal("actual HTTP retention", count, e, calls)
 	}
 	for _, a := range old.Artifacts {

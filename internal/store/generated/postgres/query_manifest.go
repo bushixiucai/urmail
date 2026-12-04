@@ -543,7 +543,7 @@ INSERT INTO mailboxes (
     tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
-) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `,
 	"CreateMailboxImportItem": `-- name: CreateMailboxImportItem :exec
 INSERT INTO mailbox_import_items(tenant_id,mailbox_id,job_id,item_index,subject,message_id,raw_sha256,raw_bytes,raw_secret,status,error_code,duplicate_of,baseline_uids)
@@ -791,12 +791,12 @@ FROM mailbox_ai_chunks
 WHERE id = $3 AND tenant_id = $1 AND mailbox_id = $2
 `,
 	"GetMailboxByAddress": `-- name: GetMailboxByAddress :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND address = $2 AND status <> 'deleted'
 `,
 	"GetMailboxByID": `-- name: GetMailboxByID :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'
 `,
@@ -1068,13 +1068,13 @@ SELECT tenant_id, mailbox_id, job_id, item_index, subject, message_id, raw_sha25
 SELECT id, tenant_id, mailbox_id, request_key, format, filename, folder, uid_validity, source_digest, preview_digest, duplicate_policy, source_bytes, status, version, preview_expires_at, payload_expires_at, confirmed_at, cancel_requested, lease_token, lease_until, created_at, updated_at FROM mailbox_import_jobs WHERE tenant_id=$1 AND mailbox_id=$2 ORDER BY id DESC LIMIT 20
 `,
 	"ListMailboxesByDomain": `-- name: ListMailboxesByDomain :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND domain_id = $2 AND status <> 'deleted'
 ORDER BY address ASC
 `,
 	"ListMailboxesByTenant": `-- name: ListMailboxesByTenant :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND status <> 'deleted'
 ORDER BY address ASC
@@ -4220,13 +4220,13 @@ RETURNING id, tenant_id, fqdn, mode, status, dns_provider, provider_ref, verific
 UPDATE mailboxes
 SET password_hash = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `,
 	"UpdateMailboxQuota": `-- name: UpdateMailboxQuota :one
 UPDATE mailboxes
 SET quota_bytes = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `,
 	"UpdateMailboxSettings": `-- name: UpdateMailboxSettings :one
 UPDATE mailboxes
@@ -4238,7 +4238,7 @@ RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_
 UPDATE mailboxes
 SET status = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `,
 	"UpdateMarketingFlowDefinition": `-- name: UpdateMarketingFlowDefinition :one
 UPDATE marketing_flow_definitions SET name=$3,draft=$4,draft_revision=draft_revision+1,updated_at=now()
