@@ -67,6 +67,7 @@ func run(cmd string) error {
 		ListenAddr:          os.Getenv("URMAIL_LISTEN_ADDR"),
 		DatabaseURL:         os.Getenv("URMAIL_DATABASE_URL"),
 		PlatformDatabaseURL: os.Getenv("URMAIL_DATABASE_URL_PLATFORM"),
+		UrmaildBaseURL:      os.Getenv("URMAIL_URMAILD_URL"),
 		PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
 		APIKeyPepper:        os.Getenv("URMAIL_API_KEY_PEPPER"),
 		Logger:              logger.Named(serviceName),

@@ -336,3 +336,11 @@ func randomBase64URL(numBytes int) (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
+
+// ListProviders returns all SSO/LDAP providers configured for tenantID.
+func (s *Service) ListProviders(ctx context.Context, tenantID int64) ([]Provider, error) {
+	if tenantID <= 0 {
+		return nil, fmt.Errorf("%w: tenant_id must be positive", ErrInvalidInput)
+	}
+	return s.store.ListProviders(ctx, tenantID)
+}

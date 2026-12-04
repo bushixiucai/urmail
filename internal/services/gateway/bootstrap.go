@@ -3,8 +3,10 @@ package gateway
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,6 +195,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		Plugins:     pluginSvc,
 		Marketplace: marketplaceSvc,
 		Ops:         opsSvc,
+		SessionResolver: newUrmaildSessionResolver(opts.UrmaildBaseURL),
 		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
 			CredentialLimit: 600,
 			TenantLimit:     6000,
@@ -392,4 +395,93 @@ func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, p
 		return "", err
 	}
 	return resp.Client.ClientID, nil
+}
+
+func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http.Request) (*principal.Principal, error) {
+	targetBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if targetBase == "" {
+		targetBase = "http://127.0.0.1:8080"
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	return func(ctx context.Context, r *http.Request) (*principal.Principal, error) {
+		cookie := strings.TrimSpace(r.Header.Get("Cookie"))
+		if cookie == "" {
+			return nil, errors.New("missing session cookie")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetBase+"/api/v1/auth/me", nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Cookie", cookie)
+		if r.Host != "" {
+			req.Header.Set("X-Forwarded-Host", r.Host)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("session check returned status %d", resp.StatusCode)
+		}
+		var body struct {
+			User struct {
+				ID int64 `json:"id"`
+			} `json:"user"`
+			IsAdmin         bool   `json:"is_admin"`
+			CurrentTenantID *int64 `json:"current_tenant_id"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		if body.User.ID <= 0 {
+			return nil, errors.New("invalid session user")
+		}
+		var tenantID int64
+		if body.CurrentTenantID != nil && *body.CurrentTenantID > 0 {
+			tenantID = *body.CurrentTenantID
+		}
+		if body.IsAdmin {
+			return &principal.Principal{
+				TenantID: tenantID,
+				UserID:   body.User.ID,
+				Role:     "platform_admin",
+				AuthType: principal.AuthTypeSession,
+				Scopes: []string{
+					"tenants:read", "tenants:write",
+					"domains:read", "domains:write",
+					"mailboxes:read", "mailboxes:write",
+					"aliases:read", "aliases:write",
+					"directory:sync",
+					"api_keys:read", "api_keys:write",
+					"pats:read", "pats:write",
+					"webhooks:read", "webhooks:write",
+					"plugins:read", "plugins:write",
+					"sso:read", "sso:write",
+					"ops:read", "ops:write",
+				},
+			}, nil
+		}
+		if tenantID <= 0 {
+			return nil, errors.New("session has no active tenant")
+		}
+		return &principal.Principal{
+			TenantID: tenantID,
+			UserID:   body.User.ID,
+			Role:     "admin",
+			AuthType: principal.AuthTypeSession,
+			Scopes: []string{
+				"domains:read", "domains:write",
+				"mailboxes:read", "mailboxes:write",
+				"aliases:read", "aliases:write",
+				"directory:sync",
+				"api_keys:read", "api_keys:write",
+				"pats:read", "pats:write",
+				"webhooks:read", "webhooks:write",
+				"plugins:read", "plugins:write",
+				"sso:read", "sso:write",
+				"ops:read",
+			},
+		}, nil
+	}
 }
