@@ -97,6 +97,30 @@ describe("WebmailReadingPane", () => {
     expect(onLoadRemoteImages).toHaveBeenCalledWith(101);
   });
 
+  it("marks instant read as soon as iframe DOM is interactive without waiting for image load", async () => {
+    vi.useFakeTimers();
+    const onVisibleRead = vi.fn();
+    render(
+      <WebmailReadingPane
+        message={{ ...mockMessage, uid: 102, flags: [] }}
+        folderEnc="INBOX"
+        readMarkDelay="instant"
+        onVisibleRead={onVisibleRead}
+      />,
+    );
+    const frame = screen.getByTestId("mail-html-frame") as HTMLIFrameElement;
+    const child = document.createElement("p");
+    child.textContent = "body ready while images still loading";
+    frame.contentDocument?.body.appendChild(child);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onVisibleRead).toHaveBeenCalledTimes(1);
+    expect(onVisibleRead).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 102 }),
+    );
+    vi.useRealTimers();
+  });
+
   it("renders a trusted receive-time DKIM result and its details", () => {
     render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
 
