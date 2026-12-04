@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
@@ -38,22 +37,8 @@ func (f *fakeBackupAgent) Do(_ context.Context, op string, _ any) (*agentd.Respo
 
 func openWave2TestPools(t *testing.T) (*db.Pool, *db.Pool) {
 	t.Helper()
-	dsn := os.Getenv("URMAIL_TEST_DATABASE_URL")
-	if dsn == "" {
-		return testdb.OpenMigrated(t)
-	}
-	ctx := context.Background()
-	appPool, err := db.OpenApp(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(appPool.Close)
-	platformPool, err := db.OpenPlatform(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(platformPool.Close)
-	return appPool, platformPool
+	platform, app := testdb.OpenMigrated(t)
+	return app, platform
 }
 
 func createWave2Session(t *testing.T, platform *db.Pool, userID int64, tenantID pgtype.Int8, token, csrf string) {
