@@ -86,7 +86,7 @@ func TestPlatformImpersonationAndBackupPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	targetDomain := "target-" + sfx + ".example"
-	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, status) VALUES($1, $2, 'active') RETURNING id`, targetTenantID, targetDomain).Scan(&domainID); err != nil {
+	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, verification_token, status) VALUES($1, $2, $3, 'active') RETURNING id`, targetTenantID, targetDomain, "tok-"+sfx).Scan(&domainID); err != nil {
 		t.Fatal(err)
 	}
 	runUID := "run-w2-" + sfx
@@ -225,10 +225,10 @@ func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
 	if err := platformPool.QueryRow(ctx, `INSERT INTO tenants(brand_id, name, slug, status) VALUES($1, 'MB Co', $2, 'active') RETURNING id`, brandID, "mbco-"+sfx).Scan(&tenantID); err != nil {
 		t.Fatal(err)
 	}
-	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, status) VALUES($1, $2, 'active') RETURNING id`, tenantID, "mb-"+sfx+".example").Scan(&domainID); err != nil {
+	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, verification_token, status) VALUES($1, $2, $3, 'active') RETURNING id`, tenantID, "mb-"+sfx+".example", "tok-mb-"+sfx).Scan(&domainID); err != nil {
 		t.Fatal(err)
 	}
-	if err := platformPool.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id, domain_id, local_part, address, password_hash, status) VALUES($1, $2, 'alice', $3, 'hash', 'active') RETURNING id`, tenantID, domainID, "alice@mb-"+sfx+".example").Scan(&mailboxID); err != nil {
+	if err := platformPool.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id, domain_id, local_part, address, password_hash, quota_bytes, status) VALUES($1, $2, 'alice', $3, 'hash', 1048576, 'active') RETURNING id`, tenantID, domainID, "alice@mb-"+sfx+".example").Scan(&mailboxID); err != nil {
 		t.Fatal(err)
 	}
 
