@@ -29,7 +29,7 @@ INSERT INTO mailboxes (
     tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
-) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+) RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `
 
 type CreateMailboxParams struct {
@@ -44,7 +44,28 @@ type CreateMailboxParams struct {
 	SendEnabled  bool        `json:"send_enabled"`
 }
 
-func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (Mailboxes, error) {
+type CreateMailboxRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (CreateMailboxRow, error) {
 	row := q.db.QueryRow(ctx, createMailbox,
 		arg.TenantID,
 		arg.DomainID,
@@ -56,7 +77,7 @@ func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (M
 		arg.Status,
 		arg.SendEnabled,
 	)
-	var i Mailboxes
+	var i CreateMailboxRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -76,10 +97,6 @@ func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) (M
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }
@@ -100,7 +117,7 @@ func (q *Queries) DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) er
 }
 
 const getMailboxByAddress = `-- name: GetMailboxByAddress :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND address = $2 AND status <> 'deleted'
 `
@@ -110,9 +127,30 @@ type GetMailboxByAddressParams struct {
 	Address  string `json:"address"`
 }
 
-func (q *Queries) GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (Mailboxes, error) {
+type GetMailboxByAddressRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error) {
 	row := q.db.QueryRow(ctx, getMailboxByAddress, arg.TenantID, arg.Address)
-	var i Mailboxes
+	var i GetMailboxByAddressRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -132,16 +170,12 @@ func (q *Queries) GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddre
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }
 
 const getMailboxByID = `-- name: GetMailboxByID :one
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'
 `
@@ -151,9 +185,30 @@ type GetMailboxByIDParams struct {
 	ID       int64 `json:"id"`
 }
 
-func (q *Queries) GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (Mailboxes, error) {
+type GetMailboxByIDRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error) {
 	row := q.db.QueryRow(ctx, getMailboxByID, arg.TenantID, arg.ID)
-	var i Mailboxes
+	var i GetMailboxByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -173,16 +228,12 @@ func (q *Queries) GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) 
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }
 
 const listMailboxesByDomain = `-- name: ListMailboxesByDomain :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND domain_id = $2 AND status <> 'deleted'
 ORDER BY address ASC
@@ -193,15 +244,36 @@ type ListMailboxesByDomainParams struct {
 	DomainID int64 `json:"domain_id"`
 }
 
-func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]Mailboxes, error) {
+type ListMailboxesByDomainRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error) {
 	rows, err := q.db.Query(ctx, listMailboxesByDomain, arg.TenantID, arg.DomainID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Mailboxes{}
+	items := []ListMailboxesByDomainRow{}
 	for rows.Next() {
-		var i Mailboxes
+		var i ListMailboxesByDomainRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -221,10 +293,6 @@ func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesBy
 			&i.PasswordVersion,
 			&i.PasswordRevokePending,
 			&i.SieveMode,
-			&i.MfaEnabled,
-			&i.MfaSecret,
-			&i.MfaRecoveryCodes,
-			&i.CredentialVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -237,21 +305,42 @@ func (q *Queries) ListMailboxesByDomain(ctx context.Context, arg ListMailboxesBy
 }
 
 const listMailboxesByTenant = `-- name: ListMailboxesByTenant :many
-SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+SELECT id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 FROM mailboxes
 WHERE tenant_id = $1 AND status <> 'deleted'
 ORDER BY address ASC
 `
 
-func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]Mailboxes, error) {
+type ListMailboxesByTenantRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]ListMailboxesByTenantRow, error) {
 	rows, err := q.db.Query(ctx, listMailboxesByTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Mailboxes{}
+	items := []ListMailboxesByTenantRow{}
 	for rows.Next() {
-		var i Mailboxes
+		var i ListMailboxesByTenantRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -271,10 +360,6 @@ func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]
 			&i.PasswordVersion,
 			&i.PasswordRevokePending,
 			&i.SieveMode,
-			&i.MfaEnabled,
-			&i.MfaSecret,
-			&i.MfaRecoveryCodes,
-			&i.CredentialVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -290,7 +375,7 @@ const updateMailboxPassword = `-- name: UpdateMailboxPassword :one
 UPDATE mailboxes
 SET password_hash = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `
 
 type UpdateMailboxPasswordParams struct {
@@ -299,9 +384,30 @@ type UpdateMailboxPasswordParams struct {
 	PasswordHash string `json:"password_hash"`
 }
 
-func (q *Queries) UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (Mailboxes, error) {
+type UpdateMailboxPasswordRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (UpdateMailboxPasswordRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxPassword, arg.TenantID, arg.ID, arg.PasswordHash)
-	var i Mailboxes
+	var i UpdateMailboxPasswordRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -321,10 +427,6 @@ func (q *Queries) UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPa
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }
@@ -333,7 +435,7 @@ const updateMailboxQuota = `-- name: UpdateMailboxQuota :one
 UPDATE mailboxes
 SET quota_bytes = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `
 
 type UpdateMailboxQuotaParams struct {
@@ -342,9 +444,30 @@ type UpdateMailboxQuotaParams struct {
 	QuotaBytes int64 `json:"quota_bytes"`
 }
 
-func (q *Queries) UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (Mailboxes, error) {
+type UpdateMailboxQuotaRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (UpdateMailboxQuotaRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxQuota, arg.TenantID, arg.ID, arg.QuotaBytes)
-	var i Mailboxes
+	var i UpdateMailboxQuotaRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -364,10 +487,6 @@ func (q *Queries) UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuota
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }
@@ -430,7 +549,7 @@ const updateMailboxStatus = `-- name: UpdateMailboxStatus :one
 UPDATE mailboxes
 SET status = $3
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
+RETURNING id, tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, send_enabled, sieve_script, created_at, bytes_used, usage_measured_at, usage_error, password_version, password_revoke_pending, sieve_mode
 `
 
 type UpdateMailboxStatusParams struct {
@@ -439,9 +558,30 @@ type UpdateMailboxStatusParams struct {
 	Status   string `json:"status"`
 }
 
-func (q *Queries) UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (Mailboxes, error) {
+type UpdateMailboxStatusRow struct {
+	ID                    int64              `json:"id"`
+	TenantID              int64              `json:"tenant_id"`
+	DomainID              int64              `json:"domain_id"`
+	LocalPart             string             `json:"local_part"`
+	Address               string             `json:"address"`
+	DisplayName           pgtype.Text        `json:"display_name"`
+	PasswordHash          string             `json:"password_hash"`
+	QuotaBytes            int64              `json:"quota_bytes"`
+	Status                string             `json:"status"`
+	SendEnabled           bool               `json:"send_enabled"`
+	SieveScript           pgtype.Text        `json:"sieve_script"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	BytesUsed             int64              `json:"bytes_used"`
+	UsageMeasuredAt       pgtype.Timestamptz `json:"usage_measured_at"`
+	UsageError            pgtype.Text        `json:"usage_error"`
+	PasswordVersion       int64              `json:"password_version"`
+	PasswordRevokePending bool               `json:"password_revoke_pending"`
+	SieveMode             string             `json:"sieve_mode"`
+}
+
+func (q *Queries) UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error) {
 	row := q.db.QueryRow(ctx, updateMailboxStatus, arg.TenantID, arg.ID, arg.Status)
-	var i Mailboxes
+	var i UpdateMailboxStatusRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -461,10 +601,6 @@ func (q *Queries) UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStat
 		&i.PasswordVersion,
 		&i.PasswordRevokePending,
 		&i.SieveMode,
-		&i.MfaEnabled,
-		&i.MfaSecret,
-		&i.MfaRecoveryCodes,
-		&i.CredentialVersion,
 	)
 	return i, err
 }

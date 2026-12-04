@@ -37,7 +37,7 @@ func (s *s3Store) HeadSize(ctx context.Context, name string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK || resp.ContentLength < 0 {
 		return 0, errors.New("S3 object length unavailable")
 	}

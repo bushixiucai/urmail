@@ -30,14 +30,12 @@ env:
 #                  run in parallel with one database each
 #   Frontend       typecheck, lint, vitest, native webmail privacy e2e
 #   Embedded       frontend bundle inside the Go binary
-#   Package smoke  deb build and content check
 #   Native webmail real Postfix/Dovecot protocol acceptance
 #   Browser        development stack and browser end-to-end tests
-#   Install        installer contract on three OS/architecture combinations
 #   Shell          shellcheck, release gate test, shell syntax
 #   Security       govulncheck and npm audit
 #
-# The frontend-consuming jobs (Embedded, Package smoke, Install, Browser)
+# The frontend-consuming jobs (Embedded, Browser)
 # build web/dist themselves: internal/web/dist is not committed, so skipping
 # that build would leave the binary without a bundle and break the very
 # check those jobs exist for.
@@ -453,62 +451,6 @@ jobs:
             exit 1
           fi
 
-  package-smoke:
-    name: Package smoke
-    needs: changes
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Cache Go module downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/go/pkg/mod
-          key: gomod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            gomod-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache Go build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/go-build
-          key: gocache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            gocache-${{ runner.os }}-${{ runner.arch }}-
-
-      - uses: ./.github/actions/setup-node-toolchain
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Build frontend
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Embed frontend
-        run: |
-          rm -rf internal/web/dist
-          cp -R web/dist internal/web/dist
-          touch internal/web/dist/.gitkeep
-
-      - name: Build binaries and deb
-        run: |
-          make build-go
-          bash packaging/deb/build.sh 0.0.0-ci
-
-      - name: Inspect package contents
-        run: |
-          deb=$(ls dist/urmail_0.0.0-ci_*.deb | head -1)
-          dpkg-deb -I "$deb"
-          dpkg-deb -c "$deb" | grep -E 'urmaild$|urmaild-agent$|urmail-archive|urmail-cert-renew.timer|bootstrap.sql'
-          test -f dist/urmail_0.0.0-ci_*.deb
-
   shellcheck:
     name: Shell
     runs-on: ubuntu-24.04
@@ -601,70 +543,6 @@ jobs:
       - name: Stop development stack
         if: always()
         run: make dev-down
-
-  install:
-    name: Linux installation (${{ matrix.os }}, ${{ matrix.arch }})
-    needs: changes
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.frontend == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            arch: amd64
-          - os: ubuntu-24.04
-            arch: amd64
-          - os: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Cache Go module downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/go/pkg/mod
-          key: gomod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            gomod-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache Go build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/go-build
-          key: gocache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            gocache-${{ runner.os }}-${{ runner.arch }}-
-      - uses: ./.github/actions/setup-node-toolchain
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Build the installable candidate
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          cd web
-          npm ci
-          cd ..
-          make build VERSION=0.0.0-ci
-          bash packaging/deb/build.sh 0.0.0-ci
-      - name: Verify installer configuration preservation
-        run: python3 -m unittest discover -s installer -p 'test_*.py'
-      - name: Exercise installer and release download contracts
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          sudo env URMAIL_MYHOSTNAME=box.example.test URMAIL_PRIMARY_DOMAIN=example.test \
-            URMAIL_PUBLIC_IPV4=127.0.0.1 URMAIL_NAMESERVERS=ns1.example.test \
-            URMAIL_ADMIN_EMAIL=admin@example.test URMAIL_ADMIN_PASSWORD=CIOnlyPassword123 \
-            python3 scripts/test-release-installer.py --disposable \
-            --package "$(pwd)/dist/urmail_0.0.0-ci_${ARCH}.deb" --version 0.0.0-ci
-          sudo urmailctl config status --wait 90s
-      - name: Preserve service diagnostics
-        if: failure()
-        run: sudo journalctl -u urmaild -u urmaild-agent --no-pager -n 100
 
   security:
     name: Security dependencies

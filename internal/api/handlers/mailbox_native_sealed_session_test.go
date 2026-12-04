@@ -98,7 +98,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 
 	doLogin := func(remember bool) string {
 		body, _ := json.Marshal(map[string]any{"email": "alice@example.test", "password": "secret-pass-123", "remember": remember})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/mailbox/session", strings.NewReader(string(body)))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/session", strings.NewReader(string(body)))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -151,7 +151,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 		{"remembered", rememberedToken, rememberedHash},
 		{"non-remembered", nonRememberedToken, nonRememberedHash},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/folders", nil)
 		req.Header.Set("Authorization", "Bearer "+tc.token)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -168,7 +168,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	tampered := sessions.byHash[rememberedHash]
 	tampered.PasswordVersion = "different-version"
 	sessions.byHash[rememberedHash] = tampered
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/mailbox/folders", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/folders", nil)
 	req.Header.Set("Authorization", "Bearer "+rememberedToken)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)

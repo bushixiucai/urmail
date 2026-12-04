@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/datamigrate"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/datamigrate"
 )
 
 func seedReversePair(t *testing.T, source *sql.DB, target *pgxpool.Pool, sq, pg string) {
@@ -33,10 +34,11 @@ func seedReversePair(t *testing.T, source *sql.DB, target *pgxpool.Pool, sq, pg 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE urmail_platform"); err == nil {
-				_, err = tx.Exec(t.Context(), pg)
+			var execErr error
+			if _, execErr = tx.Exec(t.Context(), "SET LOCAL ROLE urmail_platform"); execErr == nil {
+				_, execErr = tx.Exec(t.Context(), pg)
 			}
-			if err != nil {
+			if execErr != nil {
 				_ = tx.Rollback(t.Context())
 				t.Fatal(err)
 			}
@@ -601,7 +603,7 @@ func TestPG16ReverseMigrationSequenceProgression(t *testing.T) {
 
 func TestPG16ReverseMigrationDryRunCannotCertifyIncompleteDB(t *testing.T) {
 	source, target := isolatedReversePair(t)
-	seedReversePair(t, source, target, "PRAGMA user_version=8; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, dirty INTEGER); INSERT INTO schema_migrations VALUES(8,0)", "")
+	seedReversePair(t, source, target, "PRAGMA user_version=11; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, dirty INTEGER); INSERT INTO schema_migrations VALUES(11,0)", "")
 	var seq int
 	var name, path string
 	if err := source.QueryRowContext(t.Context(), "PRAGMA database_list").Scan(&seq, &name, &path); err != nil {
@@ -620,6 +622,11 @@ func TestPG16ReverseMigrationDryRunCannotCertifyIncompleteDB(t *testing.T) {
 		u, err := url.Parse(dsn)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if pw, ok := u.User.Password(); ok {
+			u.User = url.UserPassword("urmail_migrate", pw)
+		} else {
+			u.User = url.User("urmail_migrate")
 		}
 		q := u.Query()
 		q.Set("search_path", schema)
@@ -649,7 +656,7 @@ func TestValidateColumnCoverageScheduledSendsSQLiteOnlyDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = raw.Close() })
-		if _, err := raw.Exec(`CREATE TABLE mailbox_scheduled_sends (
+		if _, err := raw.ExecContext(t.Context(), `CREATE TABLE mailbox_scheduled_sends (
 			id INTEGER PRIMARY KEY,
 			status TEXT NOT NULL,
 			scheduled_at INTEGER,
@@ -659,7 +666,7 @@ func TestValidateColumnCoverageScheduledSendsSQLiteOnlyDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		if insertSQL != "" {
-			if _, err := raw.Exec(insertSQL); err != nil {
+			if _, err := raw.ExecContext(t.Context(), insertSQL); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -711,7 +718,7 @@ func TestValidateColumnCoverageScheduledSendsSQLiteOnlyDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = raw.Close() })
-		if _, err := raw.Exec(`CREATE TABLE mailbox_scheduled_sends (
+		if _, err := raw.ExecContext(t.Context(), `CREATE TABLE mailbox_scheduled_sends (
 			id INTEGER PRIMARY KEY,
 			status TEXT NOT NULL,
 			scheduled_at INTEGER,

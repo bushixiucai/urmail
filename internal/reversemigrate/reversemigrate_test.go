@@ -486,11 +486,10 @@ func TestPG16RealTriggerAliasOrderAndNoSchemaMigrationsDelete(t *testing.T) {
 	}
 
 	// Open a pool pinned to the isolated schema via search_path.
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := configureIsolatedMigratePool(ctx, pool, dsn, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	scopedPool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -498,7 +497,7 @@ func TestPG16RealTriggerAliasOrderAndNoSchemaMigrationsDelete(t *testing.T) {
 	defer scopedPool.Close()
 
 	// 1. Reproduce the failure when mailbox_aliases is inserted before mailboxes (SQLSTATE 23514).
-	if _, err := scopedPool.Exec(ctx, `INSERT INTO mailbox_aliases(id, tenant_id, address, sender_logins) VALUES(14, 1, 'alias@example.test', '["user-a@example.test"]'::jsonb)`); err == nil || !strings.Contains(err.Error(), "23514") {
+	if _, err := pool.Exec(ctx, "SET search_path TO "+schema+`; INSERT INTO mailbox_aliases(id, tenant_id, address, sender_logins) VALUES(14, 1, 'alias@example.test', '["user-a@example.test"]'::jsonb)`); err == nil || !strings.Contains(err.Error(), "23514") {
 		t.Fatalf("expected SQLSTATE 23514 when inserting mailbox_aliases before mailboxes, got %v", err)
 	}
 
@@ -618,11 +617,10 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 		t.Fatalf("seed pg schema: %v", err)
 	}
 
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := configureIsolatedMigratePool(ctx, pool, dsn, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	scopedPool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -669,6 +667,12 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	}
 	defer func() { _ = sqDB.Close() }()
 	if _, err := sqDB.ExecContext(ctx, `
+		CREATE TABLE domains (
+			id INTEGER PRIMARY KEY,
+			tenant_id INTEGER NOT NULL
+		);
+		INSERT INTO domains(id, tenant_id) VALUES(1, 1);
+
 		CREATE TABLE mailboxes (
 			id INTEGER PRIMARY KEY,
 			tenant_id INTEGER NOT NULL,
@@ -702,6 +706,10 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	}
 
 	tm := datamigrate.TypeMap{
+		"domains": {
+			"id":        {Table: "domains", Column: "id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
+			"tenant_id": {Table: "domains", Column: "tenant_id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
+		},
 		"mailboxes": {
 			"id":                      {Table: "mailboxes", Column: "id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
 			"tenant_id":               {Table: "mailboxes", Column: "tenant_id", PGType: "bigint", SQLiteType: "INTEGER", Encoding: datamigrate.EncodingPassthrough},
@@ -730,7 +738,7 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateDBSQLiteToPG failed: %v", err)
 	}
-	if !rep.ZeroDiff || rep.RowsUpserted != 4 || rep.SequencesReset != 3 {
+	if !rep.ZeroDiff || rep.RowsUpserted != 5 || rep.SequencesReset != 3 {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
 
@@ -763,6 +771,61 @@ func TestPG16GeneratedAlwaysIdentityAndTriggerRestore(t *testing.T) {
 	}
 }
 
+func configureIsolatedMigratePool(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (*pgxpool.Config, error) {
+	var currentUser string
+	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&currentUser); err != nil {
+		return nil, err
+	}
+	if currentUser != "urmail_migrate" {
+		if _, err := pool.Exec(ctx, `DO $$ BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_platform') THEN
+				CREATE ROLE urmail_platform NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+			END IF;
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_migrate') THEN
+				CREATE ROLE urmail_migrate LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+			END IF;
+			GRANT urmail_platform TO urmail_migrate;
+		END $$`); err != nil {
+			return nil, fmt.Errorf("prepare urmail_migrate role: %w", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "ALTER SCHEMA "+pgx.Identifier{schema}.Sanitize()+" OWNER TO urmail_platform"); err != nil {
+		return nil, fmt.Errorf("migration role could not prepare platform-owned schema: %w", err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`DO $$ DECLARE r record; BEGIN
+		FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = '%s' LOOP
+			EXECUTE format('ALTER TABLE %%I.%%I OWNER TO urmail_platform', '%s', r.tablename);
+		END LOOP;
+	END $$`, schema, schema)); err != nil {
+		return nil, fmt.Errorf("transfer schema table ownership to urmail_platform: %w", err)
+	}
+	if _, err := pool.Exec(ctx, "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA "+pgx.Identifier{schema}.Sanitize()+" TO urmail_platform"); err != nil {
+		return nil, fmt.Errorf("grant schema sequences to urmail_platform: %w", err)
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if currentUser != "urmail_migrate" && cfg.ConnConfig.Password != "" {
+		quotedPW := "'" + strings.ReplaceAll(cfg.ConnConfig.Password, "'", "''") + "'"
+		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN PASSWORD "+quotedPW); err != nil {
+			return nil, fmt.Errorf("set urmail_migrate test password: %w", err)
+		}
+	} else if currentUser != "urmail_migrate" {
+		if _, err := pool.Exec(ctx, "ALTER ROLE urmail_migrate LOGIN"); err != nil {
+			return nil, fmt.Errorf("enable urmail_migrate test login: %w", err)
+		}
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	if currentUser != "urmail_migrate" {
+		cfg.AfterConnect = func(connCtx context.Context, conn *pgx.Conn) error {
+			_, execErr := conn.Exec(connCtx, "SET SESSION AUTHORIZATION urmail_migrate")
+			return execErr
+		}
+	}
+	return cfg, nil
+}
+
 func isolatedReversePair(t *testing.T) (*sql.DB, *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("URMAIL_TEST_DATABASE_URL")
@@ -779,21 +842,11 @@ func isolatedReversePair(t *testing.T) (*sql.DB, *pgxpool.Pool) {
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	var currentUser string
-	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&currentUser); err != nil {
-		t.Fatal(err)
-	}
-	if currentUser == "urmail_migrate" {
-		if _, err := pool.Exec(ctx, "ALTER SCHEMA "+pgx.Identifier{schema}.Sanitize()+" OWNER TO urmail_platform"); err != nil {
-			t.Fatalf("migration role could not prepare platform-owned schema: %v", err)
-		}
-	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := configureIsolatedMigratePool(ctx, pool, dsn, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	target, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)

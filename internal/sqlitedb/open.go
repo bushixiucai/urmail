@@ -359,7 +359,7 @@ func VerifyExisting(ctx context.Context, path string, expectedVersion int) error
 		return err
 	}
 
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	cctx, cancel := context.WithTimeout(ctx, pragmaTimeout)
 	defer cancel()
 

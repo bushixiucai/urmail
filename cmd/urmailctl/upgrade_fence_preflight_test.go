@@ -108,6 +108,7 @@ func plantCompleteGeneration(t *testing.T, spool, manifestName, dbKind string) {
 		{dbName, dbKind, "database fixture bytes"},
 		{"urmail-config-" + stamp + ".tar.gz", backupauto.KindConfigTar, "config fixture bytes"},
 		{"urmail-mail-" + stamp + ".tar.gz", backupauto.KindMailTar, "mail fixture bytes"},
+		{"urmail-postfix-queue-" + stamp + ".tar.gz", backupauto.KindPostfixQueueTar, "queue fixture bytes"},
 	}
 	artifacts := make([]backupauto.Artifact, 0, len(specs))
 	for _, spec := range specs {

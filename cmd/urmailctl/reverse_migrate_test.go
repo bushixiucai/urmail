@@ -155,11 +155,11 @@ func TestCutoverReverseMigrateRequiresDatabaseForApply(t *testing.T) {
 			t.Setenv("URMAIL_TEST_REVERSE_TARGET", tc.dsn)
 			var out bytes.Buffer
 			err := runCutoverWithWriter(context.Background(), append(append([]string(nil), args...), tc.extra...), &out)
-			if err == nil || !strings.Contains(err.Error(), "requires both") {
+			if err == nil || (!strings.Contains(err.Error(), "requires both") && !strings.Contains(err.Error(), "production reconciliation preflight blocked")) {
 				t.Fatalf("unexpected validation result: %v", err)
 			}
 			var rep reversemigrate.Report
-			if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.DB != nil || rep.Reconciliation != nil {
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.DB != nil || (rep.Reconciliation != nil && rep.Reconciliation.Passed) {
 				t.Fatalf("unexpected report: %+v, err=%v", rep, err)
 			}
 		})

@@ -114,7 +114,7 @@ type Querier interface {
 	CreateComplianceGrant(ctx context.Context, arg CreateComplianceGrantParams) (ComplianceGrants, error)
 	CreateDNSPlan(ctx context.Context, arg CreateDNSPlanParams) (pgtype.UUID, error)
 	CreateDomain(ctx context.Context, arg CreateDomainParams) (CreateDomainRow, error)
-	CreateMailbox(ctx context.Context, arg CreateMailboxParams) (Mailboxes, error)
+	CreateMailbox(ctx context.Context, arg CreateMailboxParams) (CreateMailboxRow, error)
 	CreateMailboxImportItem(ctx context.Context, arg CreateMailboxImportItemParams) error
 	CreateMailboxImportJob(ctx context.Context, arg CreateMailboxImportJobParams) (MailboxImportJobs, error)
 	CreateMarketingCampaign(ctx context.Context, arg CreateMarketingCampaignParams) (MarketingCampaigns, error)
@@ -180,8 +180,8 @@ type Querier interface {
 	GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error)
 	GetLegacySession(ctx context.Context, id string) (GetLegacySessionRow, error)
 	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
-	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (Mailboxes, error)
-	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (Mailboxes, error)
+	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error)
+	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error)
 	// Platform-side daily-sent usage queries used by the SMTP policy service
 	// (internal/mail/policy). The policy service resolves the tenant from the
 	// mailbox address itself and runs outside a tenant context, so these queries
@@ -254,8 +254,8 @@ type Querier interface {
 	ListDomainsByTenant(ctx context.Context, tenantID int64) ([]ListDomainsByTenantRow, error)
 	ListMailboxImportItems(ctx context.Context, arg ListMailboxImportItemsParams) ([]MailboxImportItems, error)
 	ListMailboxImportJobs(ctx context.Context, arg ListMailboxImportJobsParams) ([]MailboxImportJobs, error)
-	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]Mailboxes, error)
-	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]Mailboxes, error)
+	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error)
+	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]ListMailboxesByTenantRow, error)
 	ListMailboxesWithLegalHold(ctx context.Context, tenantID int64) ([]pgtype.Int8, error)
 	ListMarketingCampaigns(ctx context.Context, tenantID int64) ([]MarketingCampaigns, error)
 	ListMarketingChannels(ctx context.Context, tenantID int64) ([]ListMarketingChannelsRow, error)
@@ -914,10 +914,10 @@ type Querier interface {
 	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (MailboxAliases, error)
 	UpdateDomainModeStatus(ctx context.Context, arg UpdateDomainModeStatusParams) (UpdateDomainModeStatusRow, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (UpdateDomainStatusRow, error)
-	UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (Mailboxes, error)
-	UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (Mailboxes, error)
+	UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (UpdateMailboxPasswordRow, error)
+	UpdateMailboxQuota(ctx context.Context, arg UpdateMailboxQuotaParams) (UpdateMailboxQuotaRow, error)
 	UpdateMailboxSettings(ctx context.Context, arg UpdateMailboxSettingsParams) (UpdateMailboxSettingsRow, error)
-	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (Mailboxes, error)
+	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error)
 	UpdateMarketingFlowDefinition(ctx context.Context, arg UpdateMarketingFlowDefinitionParams) (MarketingFlowDefinitions, error)
 	UpdateSessionTenant(ctx context.Context, arg UpdateSessionTenantParams) error
 	UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (Tenants, error)

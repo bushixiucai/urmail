@@ -69,9 +69,6 @@ func retentionRead(ctx context.Context, store OffsiteStore, object RemoteObject,
 	}
 	return buf.Bytes(), nil
 }
-func retentionManifest(raw []byte, stamp string, now time.Time) (*Manifest, error) {
-	return retentionManifestWithMode(raw, stamp, now, false)
-}
 
 func retentionManifestWithMode(raw []byte, stamp string, now time.Time, allowOnlineSnapshot bool) (*Manifest, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))

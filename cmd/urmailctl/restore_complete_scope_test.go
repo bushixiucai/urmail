@@ -98,7 +98,7 @@ func TestEncryptedCompleteScopeDatabaseMailConfigAndKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Artifacts) != 3 {
+	if len(manifest.Artifacts) != 4 {
 		t.Fatalf("complete manifest omits artifacts: %d", len(manifest.Artifacts))
 	}
 	output := t.TempDir()

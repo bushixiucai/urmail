@@ -256,7 +256,7 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	}
 	if includeMail && composeBackupRuntime(cfg) && maintenance {
 		if err = verifyComposeBackupWritersReceipt(currentMaintenanceRoot(), stamp, time.Now()); err != nil {
-			return fmt.Errorf("Compose writers-stopped receipt was not held through queue snapshot: %w", err)
+			return fmt.Errorf("compose writers-stopped receipt was not held through queue snapshot: %w", err)
 		}
 	}
 	manifest := filepath.Join(outDir, "urmail-"+stamp+".manifest.json")
@@ -456,7 +456,7 @@ func postfixQueueBackupPath(cfg *config.Config) (string, string, error) {
 
 func postfixQueueLayout(cfg *config.Config) (string, string, error) {
 	if cfg == nil {
-		return "", "", errors.New("Postfix queue backup requires loaded configuration")
+		return "", "", errors.New("postfix queue backup requires loaded configuration")
 	}
 	switch filepath.Clean(cfg.StorageRoot) {
 	case "/var/mail":
@@ -467,18 +467,18 @@ func postfixQueueLayout(cfg *config.Config) (string, string, error) {
 		return "/home/user-data/config/spool", "home/user-data/config/spool", nil
 	case "/srv/urmail/data", "/srv/urmail/data/mail":
 		if filepath.Clean(os.Getenv("URMAIL_CONFIG_DIR")) != "/srv/urmail/config" {
-			return "", "", errors.New("Compose Postfix queue path is not bound to the expected config root")
+			return "", "", errors.New("compose postfix queue path is not bound to the expected config root")
 		}
 		return "/srv/urmail/config/spool", "srv/urmail/config/spool", nil
 	default:
-		return "", "", errors.New("Postfix queue backup does not support this storage/install layout")
+		return "", "", errors.New("postfix queue backup does not support this storage/install layout")
 	}
 }
 
 func validatePostfixQueuePath(queueRoot string) error {
 	clean := filepath.Clean(queueRoot)
 	if clean != "/var/spool/postfix" && clean != "/srv/urmail/config/spool" && clean != "/home/user-data/config/spool" {
-		return errors.New("Postfix queue path is outside the supported installation layouts")
+		return errors.New("postfix queue path is outside the supported installation layouts")
 	}
 	current := string(filepath.Separator)
 	for _, component := range strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator)) {
@@ -488,7 +488,7 @@ func validatePostfixQueuePath(queueRoot string) error {
 			return fmt.Errorf("required Postfix queue input %s: %w", current, err)
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("Postfix queue path components must be real directories")
+			return errors.New("postfix queue path components must be real directories")
 		}
 	}
 	return nil

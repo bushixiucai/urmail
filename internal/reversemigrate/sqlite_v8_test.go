@@ -46,11 +46,11 @@ func migrateSQLiteV8Source(t *testing.T, source *sql.DB) {
 
 func addSQLiteV8Meta(t *testing.T, source *sql.DB, ddl, state string) {
 	t.Helper()
-	if _, err := source.Exec(ddl); err != nil {
+	if _, err := source.ExecContext(t.Context(), ddl); err != nil {
 		t.Fatal(err)
 	}
 	if state != "" {
-		if _, err := source.Exec("INSERT INTO datamigrate_meta(state) VALUES(?)", state); err != nil {
+		if _, err := source.ExecContext(t.Context(), "INSERT INTO datamigrate_meta(state) VALUES(?)", state); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -103,7 +103,7 @@ func TestSQLiteV8MetaMarkerValidation(t *testing.T) {
 
 func TestSQLiteV8AuxiliaryGeneratedColumnRejected(t *testing.T) {
 	source := sqliteV8Source(t)
-	if _, err := source.Exec(`ALTER TABLE mailbox_send_ledger ADD COLUMN unexpected TEXT GENERATED ALWAYS AS (request_key) VIRTUAL`); err != nil {
+	if _, err := source.ExecContext(t.Context(), `ALTER TABLE mailbox_send_ledger ADD COLUMN unexpected TEXT GENERATED ALWAYS AS (request_key) VIRTUAL`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := source.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -127,7 +127,7 @@ CREATE TABLE mailbox_jobs (
 
 func seedSQLiteV8Ledger(t *testing.T, source *sql.DB, status string) {
 	t.Helper()
-	_, err := source.Exec(`INSERT INTO mailbox_send_ledger(id,tenant_id,mailbox_id,request_key,request_hash,message_id,raw_secret,smtp_secret,smtp_password_version,status,claim_token,lease_until,sent_copy_state,copy_attempts,copy_pending_since,accepted_at,last_error,draft_folder,draft_uid,draft_uidvalidity,draft_released,next_attempt_at,created_at,updated_at) VALUES(1,9,4,'send-key-000000000001',?, '<send.1@example.invalid>','ciphertext-raw','ciphertext-smtp','v7',?,3,0,'pending',2,0,0,'','Drafts',15,7,0,0,1795000000000001,1795000000000002)`, strings.Repeat("a", 64), status)
+	_, err := source.ExecContext(t.Context(), `INSERT INTO mailbox_send_ledger(id,tenant_id,mailbox_id,request_key,request_hash,message_id,raw_secret,smtp_secret,smtp_password_version,status,claim_token,lease_until,sent_copy_state,copy_attempts,copy_pending_since,accepted_at,last_error,draft_folder,draft_uid,draft_uidvalidity,draft_released,next_attempt_at,created_at,updated_at) VALUES(1,9,4,'send-key-000000000001',?, '<send.1@example.invalid>','ciphertext-raw','ciphertext-smtp','v7',?,3,0,'pending',2,0,0,'','Drafts',15,7,0,0,1795000000000001,1795000000000002)`, strings.Repeat("a", 64), status)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func seedSQLiteV8Draft(t *testing.T, source *sql.DB, status string) {
 	if status != "done" {
 		payload = ""
 	}
-	_, err := source.Exec(`INSERT INTO mailbox_draft_journal(id,tenant_id,mailbox_id,request_key,digest,message_id,status,result_json,folder,uid,uidvalidity,created_at) VALUES(1,9,4,'draft-key-000000000001',?, '<draft.1@urmail.invalid>', ?, ?, 'Drafts', 21, 9, 1795000000000003)`, strings.Repeat("b", 64), status, payload)
+	_, err := source.ExecContext(t.Context(), `INSERT INTO mailbox_draft_journal(id,tenant_id,mailbox_id,request_key,digest,message_id,status,result_json,folder,uid,uidvalidity,created_at) VALUES(1,9,4,'draft-key-000000000001',?, '<draft.1@urmail.invalid>', ?, ?, 'Drafts', 21, 9, 1795000000000003)`, strings.Repeat("b", 64), status, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestSQLiteV8SendLedgerInvalidRequestHashRejected(t *testing.T) {
 	migrateSQLiteV8Source(t, source)
 	createSQLiteV8PGTables(t, target)
 	seedSQLiteV8Ledger(t, source, "created")
-	if _, err := source.Exec(`UPDATE mailbox_send_ledger SET request_hash=? WHERE id=1`, strings.Repeat("g", 64)); err != nil {
+	if _, err := source.ExecContext(t.Context(), `UPDATE mailbox_send_ledger SET request_hash=? WHERE id=1`, strings.Repeat("g", 64)); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := MigrateDBSQLiteToPG(t.Context(), source, target, sqliteV8TypeMap(t), nil, true)
@@ -242,7 +242,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			name: "digest_not_sha256_hex",
 			want: "invalid SHA-256 digest",
 			mutate: func(t *testing.T, source *sql.DB) {
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET digest='not-a-sha256' WHERE id=1`)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET digest='not-a-sha256' WHERE id=1`)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -253,7 +253,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			want: "invalid SHA-256 digest",
 			mutate: func(t *testing.T, source *sql.DB) {
 				payload := strings.Replace(validSQLiteV8DraftPayload(), `"raw_digest":"`+strings.Repeat("c", 64)+`"`, `"raw_digest":"bad"`, 1)
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET result_json=? WHERE id=1`, payload)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET result_json=? WHERE id=1`, payload)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -264,7 +264,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			want: "invalid UID or UIDVALIDITY",
 			mutate: func(t *testing.T, source *sql.DB) {
 				payload := strings.Replace(validSQLiteV8DraftPayload(), `"uid":21`, `"uid":0`, 1)
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET uid=0,result_json=? WHERE id=1`, payload)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET uid=0,result_json=? WHERE id=1`, payload)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -275,7 +275,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			want: "incomplete or inconsistent result_json",
 			mutate: func(t *testing.T, source *sql.DB) {
 				payload := strings.Replace(validSQLiteV8DraftPayload(), `"uid":21`, `"uid":4294967296`, 1)
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET uid=4294967296,result_json=? WHERE id=1`, payload)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET uid=4294967296,result_json=? WHERE id=1`, payload)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -286,7 +286,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			want: "invalid UID or UIDVALIDITY",
 			mutate: func(t *testing.T, source *sql.DB) {
 				payload := strings.Replace(validSQLiteV8DraftPayload(), `"uid_validity":9`, `"uid_validity":0`, 1)
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET uidvalidity=0,result_json=? WHERE id=1`, payload)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET uidvalidity=0,result_json=? WHERE id=1`, payload)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -297,7 +297,7 @@ func TestSQLiteV8DraftJournalInvalidResultRejected(t *testing.T) {
 			want: "incomplete or inconsistent result_json",
 			mutate: func(t *testing.T, source *sql.DB) {
 				payload := strings.Replace(validSQLiteV8DraftPayload(), `"uid_validity":9`, `"uid_validity":4294967296`, 1)
-				_, err := source.Exec(`UPDATE mailbox_draft_journal SET uidvalidity=4294967296,result_json=? WHERE id=1`, payload)
+				_, err := source.ExecContext(t.Context(), `UPDATE mailbox_draft_journal SET uidvalidity=4294967296,result_json=? WHERE id=1`, payload)
 				if err != nil {
 					t.Fatal(err)
 				}

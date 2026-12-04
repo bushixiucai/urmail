@@ -14,10 +14,10 @@ const ScopeComplete = "local-mail-and-metadata"
 // Artifact kinds recorded in the manifest and used by restore tooling to
 // locate the database dump without parsing file names.
 const (
-	KindPgDump         = "pg_dump"
-	KindSqliteSnapshot = "sqlite-snapshot"
-	KindConfigTar      = "config_tar"
-	KindMailTar        = "mail_tar"
+	KindPgDump          = "pg_dump"
+	KindSqliteSnapshot  = "sqlite-snapshot"
+	KindConfigTar       = "config_tar"
+	KindMailTar         = "mail_tar"
 	KindPostfixQueueTar = "postfix_queue_tar"
 )
 
@@ -50,7 +50,7 @@ type PlanEntry struct {
 //     aliases, quotas, contacts, calendars and every collaboration table
 //     that lives in PG since migrations 0108-0111),
 //   - the configuration/certificate tar,
-	//   - the Maildir + archive spool and Postfix queue tars when IncludeMail is set,
+//   - the Maildir + archive spool and Postfix queue tars when IncludeMail is set,
 //   - the manifest and checksum files themselves.
 //
 // Collaboration data is intentionally NOT archived separately: it lives in

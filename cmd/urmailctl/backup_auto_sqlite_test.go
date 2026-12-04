@@ -122,6 +122,7 @@ func (r sqliteRunner) RunBackup(_ context.Context, stamp string) ([]backupauto.L
 		{"urmail-" + stamp + ".sqlite", backupauto.KindSqliteSnapshot},
 		{"urmail-config-" + stamp + ".tar.gz", backupauto.KindConfigTar},
 		{"urmail-mail-" + stamp + ".tar.gz", backupauto.KindMailTar},
+		{"urmail-postfix-queue-" + stamp + ".tar.gz", backupauto.KindPostfixQueueTar},
 	}
 	var out []backupauto.LocalArtifact
 	for _, n := range names {

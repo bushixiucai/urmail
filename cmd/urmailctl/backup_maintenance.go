@@ -155,7 +155,8 @@ func validateComposeReceiptDirectory(directory string) error {
 		return err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+	euid := os.Geteuid()
+	if !ok || euid < 0 || stat.Uid != uint32(euid) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 { // #nosec G115 -- euid is non-negative
 		return errors.New("test Compose receipt directory must be private and owned by the test user")
 	}
 	return nil
@@ -304,52 +305,52 @@ func verifyComposeBackupWritersReceipt(directory, generation string, now time.Ti
 
 func verifyComposeBackupWritersReceiptWithProcess(directory, generation string, now time.Time, processPID, parentPID int, processStartTicks func(int) (uint64, error)) error {
 	if _, err := time.Parse("20060102T150405Z", generation); err != nil {
-		return errors.New("Compose backup generation is invalid")
+		return errors.New("compose backup generation is invalid")
 	}
 	if err := validateComposeReceiptDirectory(directory); err != nil {
-		return errors.New("Compose backup maintenance directory is not private")
+		return errors.New("compose backup maintenance directory is not private")
 	}
 	fd, err := syscall.Open(filepath.Join(directory, "compose-writers-stopped.json"), syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return errors.New("Compose backup requires a generation-bound writers-stopped receipt")
+		return errors.New("compose backup requires a generation-bound writers-stopped receipt")
 	}
 	file := os.NewFile(uintptr(fd), "compose-writers-stopped.json")
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return errors.New("Compose backup writers-stopped receipt cannot be inspected")
+		return errors.New("compose backup writers-stopped receipt cannot be inspected")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || (stat.Uid != 0 && os.Getenv("URMAIL_ALLOW_TEST_USER") == "") || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 16384 {
-		return errors.New("Compose backup writers-stopped receipt has unsafe ownership, mode or size")
+		return errors.New("compose backup writers-stopped receipt has unsafe ownership, mode or size")
 	}
 	var receipt composeBackupWritersReceipt
 	decoder := json.NewDecoder(io.LimitReader(file, 16385))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&receipt); err != nil || decoder.Decode(new(any)) != io.EOF {
-		return errors.New("Compose backup writers-stopped receipt is invalid")
+		return errors.New("compose backup writers-stopped receipt is invalid")
 	}
 	if receipt.Version != 1 || receipt.Generation != generation || receipt.CreatedAt.IsZero() ||
 		receipt.CreatedAt.After(now.Add(30*time.Second)) ||
 		!composeProjectName.MatchString(receipt.Project) || receipt.CoordinatorPID < 2 || receipt.CoordinatorStartTicks == 0 {
-		return errors.New("Compose backup writers-stopped receipt is invalid or belongs to another generation")
+		return errors.New("compose backup writers-stopped receipt is invalid or belongs to another generation")
 	}
 	if receipt.CoordinatorPID != parentPID || processPID == receipt.CoordinatorPID {
-		return errors.New("Compose backup coordinator is not the current parent process")
+		return errors.New("compose backup coordinator is not the current parent process")
 	}
 	startTicks, err := processStartTicks(receipt.CoordinatorPID)
 	if err != nil || startTicks != receipt.CoordinatorStartTicks {
-		return errors.New("Compose backup coordinator process identity is stale or unavailable")
+		return errors.New("compose backup coordinator process identity is stale or unavailable")
 	}
 	need := map[string]bool{"urmaild": true, "postfix": true, "dovecot": true, "urmail-signer": true}
 	for _, service := range receipt.StoppedServices {
 		if !need[service] {
-			return errors.New("Compose backup writers-stopped receipt has an unexpected service")
+			return errors.New("compose backup writers-stopped receipt has an unexpected service")
 		}
 		delete(need, service)
 	}
 	if len(need) != 0 {
-		return errors.New("Compose backup writers-stopped receipt does not cover every data writer")
+		return errors.New("compose backup writers-stopped receipt does not cover every data writer")
 	}
 	return nil
 }
