@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -130,7 +131,7 @@ func runTarget(ctx context.Context, tgt *target, migrationsRoot string, migrateO
 		fmt.Println("DEVSEED-MIGRATED-ONLY", tgt.endpoint)
 		return nil
 	}
-	if err := seedFixtures(ctx, db); err != nil {
+	if err := seedFixtures(ctx, db, tgt.kind == "pg"); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
 	fmt.Println("DEVSEED-OK", tgt.endpoint)
@@ -332,7 +333,7 @@ func validateSQLiteTarget(ctx context.Context, path string) (*target, error) {
 
 // seedFixtures mirrors the internal/api harness recipe exactly, check-then-
 // insert by primary key so repeated runs are safe.
-func seedFixtures(ctx context.Context, db *sql.DB) error {
+func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 	panelHash, err := panelpassword.Hash("b174-synthetic-password")
 	if err != nil {
 		return fmt.Errorf("panel hash: %w", err)
@@ -342,6 +343,16 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("mailbox hash: %w", err)
 	}
 	nowUs := time.Now().UnixMicro()
+	nowExpr := strconv.FormatInt(nowUs, 10)
+	boolFalse, boolTrue := "0", "1"
+	brand40Settings := `('brand',40,'accent','#0af'),('brand',40,'login_banner','B174')`
+	brand41Settings := `('brand',41,'accent','#f70')`
+	if isPG {
+		nowExpr = "now()"
+		boolFalse, boolTrue = "false", "true"
+		brand40Settings = `('brand',40,'accent','"#0af"'),('brand',40,'login_banner','"B174"')`
+		brand41Settings = `('brand',41,'accent','"#f70"')`
+	}
 
 	type seed struct {
 		name   string
@@ -394,17 +405,17 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 		{
 			name:   "brand 40 settings",
 			check:  "SELECT count(*) FROM settings WHERE scope='brand' AND scope_id=40 AND key='accent'",
-			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',40,'accent','\"#0af\"'),('brand',40,'login_banner','\"B174\"')",
+			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES" + brand40Settings,
 		},
 		{
 			name:   "brand 41 settings",
 			check:  "SELECT count(*) FROM settings WHERE scope='brand' AND scope_id=41 AND key='accent'",
-			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES('brand',41,'accent','\"#f70\"')",
+			insert: "INSERT INTO settings(scope,scope_id,key,value) VALUES" + brand41Settings,
 		},
 		{
 			name:   "platform admin 200",
 			check:  "SELECT count(*) FROM users WHERE id=200",
-			insert: fmt.Sprintf(`INSERT INTO users(id,email,password_hash,display_name,locale,timezone,status,mfa_enabled,credential_version,created_at) VALUES(200,'admin@brand174.test','%s','Admin174','en','UTC','active',0,1,%d)`, panelHash, nowUs),
+			insert: fmt.Sprintf(`INSERT INTO users(id,email,password_hash,display_name,locale,timezone,status,mfa_enabled,credential_version,created_at) VALUES(200,'admin@brand174.test','%s','Admin174','en','UTC','active',%s,1,%s)`, panelHash, boolFalse, nowExpr),
 		},
 		{
 			name:   "platform admin membership 200",
@@ -419,7 +430,7 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 		{
 			name:   "domain 45",
 			check:  "SELECT count(*) FROM domains WHERE id=45",
-			insert: fmt.Sprintf(`INSERT INTO domains(id,tenant_id,fqdn,status,verification_token,verified_at,provisioning_state) VALUES(45,50,'brand174.test','active','tok',%d,'pending')`, nowUs),
+			insert: fmt.Sprintf(`INSERT INTO domains(id,tenant_id,fqdn,status,verification_token,verified_at,provisioning_state) VALUES(45,50,'brand174.test','active','tok',%s,'pending')`, nowExpr),
 		},
 		{
 			// Explicit UPDATE only: the provisioning trigger forces 'pending'
@@ -432,7 +443,7 @@ func seedFixtures(ctx context.Context, db *sql.DB) error {
 		{
 			name:   "mailbox 30 alice",
 			check:  "SELECT count(*) FROM mailboxes WHERE id=30",
-			insert: fmt.Sprintf(`INSERT INTO mailboxes(id,tenant_id,domain_id,local_part,address,password_hash,quota_bytes,bytes_used,status,send_enabled) VALUES(30,50,45,'alice','alice@brand174.test','%s',8192,0,'active',1)`, mailboxHash),
+			insert: fmt.Sprintf(`INSERT INTO mailboxes(id,tenant_id,domain_id,local_part,address,password_hash,quota_bytes,bytes_used,status,send_enabled) VALUES(30,50,45,'alice','alice@brand174.test','%s',8192,0,'active',%s)`, mailboxHash, boolTrue),
 		},
 	}
 

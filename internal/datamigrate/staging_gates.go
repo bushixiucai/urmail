@@ -14,7 +14,7 @@ import (
 // unknown version is refused before any file is created.
 const (
 	S5SupportedPGSchemaMin = 159
-	S5SupportedPGSchemaMax = 161
+	S5SupportedPGSchemaMax = 164
 )
 
 // verifySourceSchema refuses dirty, older or unknown source schemas before
