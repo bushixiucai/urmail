@@ -254,6 +254,27 @@ func (s *Service) Revoke(ctx context.Context, id int64) error {
 	return s.store.Revoke(ctx, id, s.now())
 }
 
+type patLister interface {
+	List(ctx context.Context, tenantID int64) ([]*Record, error)
+}
+
+// List returns Personal Access Tokens for tenantID when supported by the backing store.
+func (s *Service) List(ctx context.Context, tenantID int64) ([]*PAT, error) {
+	lister, ok := s.store.(patLister)
+	if !ok {
+		return nil, nil
+	}
+	recs, err := lister.List(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*PAT, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, toPAT(r))
+	}
+	return out, nil
+}
+
 func validateCreateParams(p CreateParams, now time.Time) error {
 	if p.TenantID <= 0 || p.MailboxID <= 0 || p.UserID <= 0 || strings.TrimSpace(p.Name) == "" {
 		return ErrInvalidInput

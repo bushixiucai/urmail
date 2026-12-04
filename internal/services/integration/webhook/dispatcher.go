@@ -487,3 +487,108 @@ func (s *PGStore) MarkDeliveryFailed(ctx context.Context, tenantID, deliveryID, 
 		return err
 	})
 }
+
+type endpointManager interface {
+	ListEndpoints(ctx context.Context, tenantID int64) ([]Endpoint, error)
+	CreateEndpoint(ctx context.Context, tenantID int64, targetURL string, eventTypes []string, secret string) (Endpoint, error)
+	DeleteEndpoint(ctx context.Context, tenantID, endpointID int64) error
+}
+
+// ListEndpoints returns all webhook endpoints configured for tenantID.
+func (d *Dispatcher) ListEndpoints(ctx context.Context, tenantID int64) ([]Endpoint, error) {
+	mgr, ok := d.store.(endpointManager)
+	if !ok {
+		return nil, nil
+	}
+	return mgr.ListEndpoints(ctx, tenantID)
+}
+
+// CreateEndpoint creates a tenant webhook endpoint after validating its URL against SSRF rules.
+func (d *Dispatcher) CreateEndpoint(ctx context.Context, tenantID int64, targetURL string, eventTypes []string, secret string) (Endpoint, error) {
+	mgr, ok := d.store.(endpointManager)
+	if !ok {
+		return Endpoint{}, errors.New("webhook: endpoint creation unsupported by store")
+	}
+	if err := d.guard.ValidateURL(ctx, targetURL); err != nil {
+		return Endpoint{}, err
+	}
+	return mgr.CreateEndpoint(ctx, tenantID, targetURL, eventTypes, secret)
+}
+
+// DeleteEndpoint deletes a tenant webhook endpoint by ID.
+func (d *Dispatcher) DeleteEndpoint(ctx context.Context, tenantID, endpointID int64) error {
+	mgr, ok := d.store.(endpointManager)
+	if !ok {
+		return errors.New("webhook: endpoint deletion unsupported by store")
+	}
+	return mgr.DeleteEndpoint(ctx, tenantID, endpointID)
+}
+
+// ListEndpoints lists all webhook endpoints for tenantID.
+func (s *PGStore) ListEndpoints(ctx context.Context, tenantID int64) ([]Endpoint, error) {
+	var out []Endpoint
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT id, tenant_id, url, event_types, enabled,
+			        consecutive_failures, COALESCE(disabled_reason, ''), created_at, updated_at
+			 FROM integration.webhook_endpoints
+			 WHERE tenant_id = $1
+			 ORDER BY id DESC`,
+			tenantID,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ep Endpoint
+			if err := rows.Scan(
+				&ep.ID, &ep.TenantID, &ep.URL, &ep.EventTypes, &ep.Enabled,
+				&ep.ConsecutiveFailures, &ep.DisabledReason, &ep.CreatedAt, &ep.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, ep)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// CreateEndpoint inserts a webhook endpoint for tenantID.
+func (s *PGStore) CreateEndpoint(ctx context.Context, tenantID int64, targetURL string, eventTypes []string, secret string) (Endpoint, error) {
+	if eventTypes == nil {
+		eventTypes = []string{}
+	}
+	var ep Endpoint
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`INSERT INTO integration.webhook_endpoints (tenant_id, url, secret_encrypted, event_types, enabled)
+			 VALUES ($1, $2, $3, $4, true)
+			 RETURNING id, tenant_id, url, event_types, enabled, consecutive_failures,
+			           COALESCE(disabled_reason, ''), created_at, updated_at`,
+			tenantID, targetURL, secret, eventTypes,
+		).Scan(
+			&ep.ID, &ep.TenantID, &ep.URL, &ep.EventTypes, &ep.Enabled,
+			&ep.ConsecutiveFailures, &ep.DisabledReason, &ep.CreatedAt, &ep.UpdatedAt,
+		)
+	})
+	return ep, err
+}
+
+// DeleteEndpoint deletes a webhook endpoint for tenantID.
+func (s *PGStore) DeleteEndpoint(ctx context.Context, tenantID, endpointID int64) error {
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM integration.webhook_endpoints WHERE tenant_id = $1 AND id = $2`,
+			tenantID, endpointID,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errors.New("webhook: endpoint not found")
+		}
+		return nil
+	})
+}
