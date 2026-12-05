@@ -338,7 +338,7 @@ func checkDKIMRecord(ctx context.Context, resolver Resolver, r dnsprovider.Recor
 		if strings.HasPrefix(strings.ToLower(trimmed), "v=dkim1") {
 			dkimCount++
 		}
-		if trimmed == strings.TrimSpace(r.Value) {
+		if trimmed == strings.TrimSpace(r.Value) || dkimEquivalent(trimmed, r.Value) {
 			matched = true
 		}
 	}

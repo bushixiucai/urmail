@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,5 +278,44 @@ func TestVerifyDNSSkipsOptionalRecords(t *testing.T) {
 	}
 	if err := w.verifyDNS(context.Background(), row); err != nil {
 		t.Fatalf("verifyDNS should not block on optional DMARC/autoconfig/autodiscover: %v", err)
+	}
+}
+
+func TestCheckDomainDNSDKIMSemanticMatch(t *testing.T) {
+	privPEM, dkimTXT := testDKIMKeyPEM(t)
+	pubPart := strings.TrimPrefix(dkimTXT, "v=DKIM1; k=rsa; ")
+	taggedDKIM := "v=DKIM1; h=sha256; k=rsa; s=email; " + pubPart
+
+	res := &stubFullResolver{
+		mx: map[string][]*net.MX{"example.test": {{Host: "mail.example.test.", Pref: 10}}},
+		txt: map[string][]string{
+			"example.test":                 {"v=spf1 mx -all"},
+			"mail._domainkey.example.test": {taggedDKIM},
+			"_dmarc.example.test":          {"v=DMARC1; p=quarantine"},
+		},
+		cname: map[string]string{
+			"autoconfig.example.test":   "mail.example.test.",
+			"autodiscover.example.test": "mail.example.test.",
+		},
+	}
+	wf := store.PlatformDNSDomainWorkflow{
+		ID:             1,
+		TenantID:       1,
+		Fqdn:           "example.test",
+		Mode:           "delegated",
+		Status:         "active",
+		VerifiedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		DkimSelector:   "mail",
+		DkimPrivateKey: pgtype.Text{String: privPEM, Valid: true},
+	}
+	out, err := CheckDomainDNS(context.Background(), res, wf, "mail.example.test", nil)
+	if err != nil {
+		t.Fatalf("CheckDomainDNS error: %v", err)
+	}
+	if out.HealthStatus != "healthy" {
+		t.Fatalf("expected healthy with RFC 6376 tags, got %s (%+v)", out.HealthStatus, out.Records)
+	}
+	if dkimEquivalent("v=DKIM1; h=sha256; k=rsa; s=email; p=WRONGKEY", dkimTXT) {
+		t.Fatal("expected mismatched public key to fail dkimEquivalent")
 	}
 }

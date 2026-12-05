@@ -1563,7 +1563,7 @@
   "page.dns.kind": "操作方式",
   "page.dns.kind.managed": "导入现有记录并由本平台托管 NS",
   "page.dns.kind.manual": "仅手工配置指引",
-  "page.dns.kind.provider": "服务商 API（需租户凭据）",
+  "page.dns.kind.provider": "服务商 API 自动同步",
   "page.dns.legacy_token": "DNSPod 传统 DToken（ID,Token；非腾讯云 SecretId）",
   "page.dns.managed": "托管 NS",
   "page.dns.managed_notice": "托管 NS 模式必须先导入并核对现有网站、子域与第三方记录，再确认完整记录集，最后由您切换 NS。不会合成网站根地址。",
