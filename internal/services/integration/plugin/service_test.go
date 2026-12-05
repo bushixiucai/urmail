@@ -640,3 +640,38 @@ func TestPlatformConfigStorage(t *testing.T) {
 		t.Fatalf("GetPlatformConfig = %q, want enc-payload", got)
 	}
 }
+
+func TestConfigureForTenantAutoEnablesApprovedPlugin(t *testing.T) {
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	m, ok := BuiltInManifest("telegram-bot")
+	if !ok {
+		t.Fatal("expected built-in telegram-bot manifest")
+	}
+	if _, err := svc.InstallPlugin(context.Background(), m, OfficialTelegramBotDigest); err != nil {
+		t.Fatalf("InstallPlugin: %v", err)
+	}
+
+	// Unapproved plugin cannot be configured.
+	if _, err := svc.ConfigureForTenant(context.Background(), 1, "telegram-bot", json.RawMessage(`{"admin_chat_ids":[5131924767]}`)); !errors.Is(err, ErrPluginNotApproved) {
+		t.Fatalf("expected ErrPluginNotApproved, got %v", err)
+	}
+
+	// Approve & enable plugin globally, then configure without prior EnableForTenant.
+	if _, err := svc.ApprovePlugin(context.Background(), "telegram-bot", true); err != nil {
+		t.Fatalf("ApprovePlugin: %v", err)
+	}
+	rec, err := svc.ConfigureForTenant(context.Background(), 1, "telegram-bot", json.RawMessage(`{"admin_chat_ids":[5131924767],"content_policy":"summary"}`))
+	if err != nil {
+		t.Fatalf("ConfigureForTenant auto-enable: %v", err)
+	}
+	if !rec.Enabled || rec.OAuthClientID == "" {
+		t.Fatalf("expected enabled binding with oauth client id, got %+v", rec)
+	}
+	if string(rec.Config) != `{"admin_chat_ids":[5131924767],"content_policy":"summary"}` {
+		t.Fatalf("unexpected config: %s", rec.Config)
+	}
+}

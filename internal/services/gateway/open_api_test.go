@@ -823,7 +823,7 @@ func (m *memPluginStore) UpdateTenantPluginConfig(_ context.Context, tenantID in
 	k := strconv.FormatInt(tenantID, 10) + ":" + pluginID
 	r, ok := m.tenants[k]
 	if !ok {
-		return plugin.TenantPluginRecord{}, plugin.ErrPluginNotFound
+		return plugin.TenantPluginRecord{}, plugin.ErrTenantNotEnabled
 	}
 	r.Config = config
 	m.tenants[k] = r
@@ -992,6 +992,16 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	svc.Router().ServeHTTP(wApprove, reqApprove)
 	if wApprove.Code != http.StatusOK || !strings.Contains(wApprove.Body.String(), `"approved_by_operator":true`) {
 		t.Fatalf("PATCH /plugins/spam-filter: code=%d body=%s", wApprove.Code, wApprove.Body.String())
+	}
+
+	// Saving config directly on an approved+enabled plugin without prior tenant binding must auto-enable & succeed (200, not 500).
+	reqCfg := httptest.NewRequest(http.MethodPatch, "/api/open/v1/plugins/spam-filter", strings.NewReader(`{"config":{"admin_chat_ids":[5131924767]}}`))
+	reqCfg.Header.Set("Authorization", "Bearer admin-tok")
+	reqCfg.Header.Set("Content-Type", "application/json")
+	wCfg := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wCfg, reqCfg)
+	if wCfg.Code != http.StatusOK || !strings.Contains(wCfg.Body.String(), `5131924767`) {
+		t.Fatalf("PATCH /plugins/spam-filter config: code=%d body=%s", wCfg.Code, wCfg.Body.String())
 	}
 
 	// 3. GET /marketplace/catalog with TenantID=0

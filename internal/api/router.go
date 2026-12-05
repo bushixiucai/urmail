@@ -782,6 +782,7 @@ func New(opts Options) *gin.Engine {
 			internalTelegram.Use(telegrambridge.RequireInternalAuth(opts.PluginInternalSecret, opts.DevMode))
 			telegrambridge.RegisterInternalRoutes(internalTelegram, &telegrambridge.Handler{
 				Store: telegramStore,
+				Queue: opts.Queue,
 				MailOps: &telegrambridge.MailOps{
 					Store:            telegramStore,
 					Dialer:           mailboxNative.Dialer,

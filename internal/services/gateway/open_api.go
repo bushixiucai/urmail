@@ -1233,6 +1233,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			out := make([]gin.H, 0, len(allPlugins))
 			for _, pl := range allPlugins {
+				if bm, ok := plugin.BuiltInManifest(pl.ID); ok {
+					pl.Manifest = bm
+				}
 				item := gin.H{
 					"id":                   pl.ID,
 					"plugin_id":            pl.ID,
@@ -2256,7 +2259,8 @@ func writeDomainError(c *gin.Context, err error) {
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))
 	case errors.Is(err, admin.ErrETagMismatch),
 		errors.Is(err, admin.ErrConflict),
-		errors.Is(err, opsopenapi.ErrConflict):
+		errors.Is(err, opsopenapi.ErrConflict),
+		errors.Is(err, plugin.ErrTenantNotEnabled):
 		problem.Write(c, problem.Conflict("CONFLICT", "Conflict", err.Error()))
 	case errors.Is(err, admin.ErrInvalidInput),
 		errors.Is(err, opsopenapi.ErrInvalidInput),
