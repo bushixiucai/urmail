@@ -109,9 +109,18 @@ export interface TgMessageDetail {
   text: string;
   html?: string;
   has_remote_images?: boolean;
+  remote_images_loaded?: boolean;
   unread?: boolean;
   flagged?: boolean;
   attachments?: TgAttachmentMeta[];
+}
+
+export interface TgMailboxPreferences {
+  allow_all_remote_images: boolean;
+  trusted_image_senders: string[];
+  signature_text: string;
+  quota_used_bytes: number;
+  quota_limit_bytes: number;
 }
 
 export interface TgSummarizeResponse {
@@ -285,11 +294,19 @@ export function listTgFolders(mailboxId: number): Promise<{ folders: TgFolder[] 
 
 export function listTgMessages(
   mailboxId: number,
-  params: { folder?: string; unread_only?: boolean; q?: string; limit?: number; offset?: number } = {},
+  params: {
+    folder?: string;
+    unread_only?: boolean;
+    starred_only?: boolean;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
 ): Promise<TgMessageListResponse> {
   const sp = new URLSearchParams();
   if (params.folder) sp.set("folder", params.folder);
   if (params.unread_only) sp.set("unread_only", "true");
+  if (params.starred_only) sp.set("starred_only", "true");
   if (params.q) sp.set("q", params.q);
   if (params.limit) sp.set("limit", String(params.limit));
   if (params.offset) sp.set("offset", String(params.offset));
@@ -297,10 +314,11 @@ export function listTgMessages(
 }
 
 export function listTgUnifiedMessages(
-  params: { unread_only?: boolean; q?: string; limit?: number } = {},
+  params: { unread_only?: boolean; starred_only?: boolean; q?: string; limit?: number } = {},
 ): Promise<TgUnifiedMessageListResponse> {
   const sp = new URLSearchParams();
   if (params.unread_only) sp.set("unread_only", "true");
+  if (params.starred_only) sp.set("starred_only", "true");
   if (params.q) sp.set("q", params.q);
   if (params.limit) sp.set("limit", String(params.limit));
   return tgFetch(`/api/v1/tg-app/messages/unified?${sp.toString()}`);
@@ -310,13 +328,45 @@ export function readTgMessage(
   mailboxId: number,
   uid: number,
   folder = "INBOX",
-  opts: { loadImages?: boolean; theme?: "light" | "dark" } = {},
+  opts: { loadImages?: boolean; markSeen?: boolean; theme?: "light" | "dark" } = {},
 ): Promise<TgMessageDetail> {
   const sp = new URLSearchParams();
   sp.set("folder", folder);
-  if (opts.loadImages) sp.set("load_images", "1");
+  if (opts.loadImages === true) sp.set("load_images", "1");
+  else if (opts.loadImages === false) sp.set("load_images", "0");
+  if (opts.markSeen === false) sp.set("mark_seen", "0");
   if (opts.theme) sp.set("theme", opts.theme);
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}?${sp.toString()}`);
+}
+
+export function getTgMailboxPreferences(mailboxId: number): Promise<TgMailboxPreferences> {
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/preferences`);
+}
+
+export function updateTgMailboxPreferences(
+  mailboxId: number,
+  patch: {
+    allow_all_remote_images?: boolean;
+    add_trusted_sender?: string;
+    remove_trusted_sender?: string;
+  },
+): Promise<TgMailboxPreferences> {
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/preferences`, {
+    method: "PATCH",
+    body: patch,
+  });
+}
+
+export function moveTgMessage(
+  mailboxId: number,
+  uid: number,
+  folder: string,
+  targetFolder: string,
+): Promise<{ status: string }> {
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/move`, {
+    method: "POST",
+    body: { folder, target_folder: targetFolder },
+  });
 }
 
 export function summarizeTgMessage(
@@ -382,6 +432,7 @@ export function sendTgMail(
   payload: {
     to: string[];
     cc?: string[];
+    bcc?: string[];
     subject: string;
     body: string;
     in_reply_to?: string;

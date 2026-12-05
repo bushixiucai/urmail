@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FolderInput,
   Forward,
   Image as ImageIcon,
   Mail,
   MailOpen,
+  PenSquare,
   Reply,
   ReplyAll,
   ShieldAlert,
@@ -27,6 +29,7 @@ import {
 } from "./telegram-sdk";
 import {
   createTgAttachmentLink,
+  TgFolder,
   TgMailAction,
   TgMessageDetail,
 } from "./tg-app-api";
@@ -34,17 +37,25 @@ import {
   buildSandboxedEmailSrcDoc,
   formatFileSize,
   formatMailDetailDate,
+  localizeFolderName,
   parseSenderVisual,
+  sortFoldersForMobile,
 } from "./tg-app-utils";
 
 export interface TgMessageDetailViewProps {
   detail: TgMessageDetail | null;
   loading: boolean;
   dark: boolean;
+  lightPaperInDark?: boolean;
   imagesLoaded: boolean;
   canArchive?: boolean;
   canSpam?: boolean;
+  isDraft?: boolean;
+  folders?: TgFolder[];
   onLoadRemoteImages: () => void;
+  onTrustSender?: (email: string) => Promise<void>;
+  onMoveToFolder?: (targetFolder: string) => Promise<void>;
+  onContinueDraft?: () => void;
   summaryText: string | null;
   summaryLoading: boolean;
   actionBusy: boolean;
@@ -59,10 +70,16 @@ export function TgMessageDetailView({
   detail,
   loading,
   dark,
+  lightPaperInDark = true,
   imagesLoaded,
   canArchive = true,
   canSpam = true,
+  isDraft = false,
+  folders = [],
   onLoadRemoteImages,
+  onTrustSender,
+  onMoveToFolder,
+  onContinueDraft,
   summaryText,
   summaryLoading,
   actionBusy,
@@ -74,12 +91,15 @@ export function TgMessageDetailView({
 }: TgMessageDetailViewProps) {
   const { t } = useTranslation();
   const [headerExpanded, setHeaderExpanded] = useState(false);
+  const [movePickerOpen, setMovePickerOpen] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
   const [downloadingPart, setDownloadingPart] = useState<string | null>(null);
   const [iframeHeight, setIframeHeight] = useState(260);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     setHeaderExpanded(false);
+    setMovePickerOpen(false);
     setIframeHeight(260);
   }, [detail?.uid, detail?.mailbox_id]);
 
@@ -93,14 +113,23 @@ export function TgMessageDetailView({
   const srcDoc = useMemo(() => {
     if (!detail?.html) return "";
     const wa = getTelegramWebApp();
+    const useLightPaper = dark && lightPaperInDark;
     return buildSandboxedEmailSrcDoc(detail.html, {
-      dark,
+      dark: useLightPaper ? false : dark,
       allowRemoteImages: imagesLoaded,
-      bgColor: wa?.themeParams?.bg_color,
-      textColor: wa?.themeParams?.text_color,
-      linkColor: wa?.themeParams?.link_color,
+      bgColor: useLightPaper ? "#ffffff" : wa?.themeParams?.bg_color,
+      textColor: useLightPaper ? "#18181b" : wa?.themeParams?.text_color,
+      linkColor: useLightPaper ? "#2563eb" : wa?.themeParams?.link_color,
     });
-  }, [detail?.html, dark, imagesLoaded]);
+  }, [detail?.html, dark, lightPaperInDark, imagesLoaded]);
+
+  const moveTargets = useMemo(() => {
+    if (!detail) return [];
+    const cur = detail.folder.toLowerCase().trim();
+    return sortFoldersForMobile(folders).filter(
+      (f) => f.name.toLowerCase().trim() !== cur,
+    );
+  }, [folders, detail]);
 
   const measureIframe = useCallback(() => {
     const iframe = iframeRef.current;
@@ -366,7 +395,42 @@ export function TgMessageDetailView({
                   {t("tg_app.spam", { defaultValue: "垃圾" })}
                 </Button>
               )}
+              {onMoveToFolder && moveTargets.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={movePickerOpen ? "default" : "outline"}
+                  disabled={actionBusy}
+                  className="h-8 rounded-full px-3 text-xs"
+                  onClick={() => {
+                    hapticSelection();
+                    setMovePickerOpen((v) => !v);
+                  }}
+                >
+                  <FolderInput className="mr-1 h-3.5 w-3.5" />
+                  {t("tg_app.move_to", { defaultValue: "移动" })}
+                </Button>
+              )}
             </div>
+
+            {movePickerOpen && onMoveToFolder && moveTargets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 rounded-xl bg-[var(--tg-theme-secondary-bg-color,hsl(var(--muted)/0.6))] p-2.5">
+                {moveTargets.map((f) => (
+                  <button
+                    key={f.name}
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      setMovePickerOpen(false);
+                      void onMoveToFolder(f.name);
+                    }}
+                    className="rounded-full border border-border/60 bg-[var(--tg-theme-bg-color,hsl(var(--background)))] px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                  >
+                    {localizeFolderName(f, t)}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {summaryText && (
               <div className="rounded-2xl border border-primary/25 bg-primary/5 p-3.5 text-xs leading-relaxed">
@@ -379,22 +443,39 @@ export function TgMessageDetailView({
             )}
 
             {detail.has_remote_images && !imagesLoaded && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
                 <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
                   <ImageIcon className="h-3.5 w-3.5 shrink-0" />
                   {t("tg_app.remote_images_blocked", {
                     defaultValue: "已为隐私保护拦截远程图片",
                   })}
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 shrink-0 rounded-lg px-2.5 text-xs"
-                  onClick={onLoadRemoteImages}
-                >
-                  {t("tg_app.load_images", { defaultValue: "加载图片" })}
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {onTrustSender && sender.email && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={trustBusy}
+                      className="h-7 shrink-0 rounded-lg px-2 text-xs"
+                      onClick={() => {
+                        setTrustBusy(true);
+                        void onTrustSender(sender.email).finally(() => setTrustBusy(false));
+                      }}
+                    >
+                      {t("tg_app.trust_sender", { defaultValue: "信任发件人" })}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 rounded-lg px-2.5 text-xs"
+                    onClick={onLoadRemoteImages}
+                  >
+                    {t("tg_app.load_images", { defaultValue: "加载图片" })}
+                  </Button>
+                </div>
               </div>
             )}
           </div>
@@ -458,50 +539,71 @@ export function TgMessageDetailView({
       {/* Sticky reply/forward footer */}
       {detail && !loading && (
         <div className="fixed bottom-14 left-0 right-0 z-20 mx-auto flex max-w-xl gap-2 border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2 backdrop-blur">
-          <Button
-            type="button"
-            size="sm"
-            className="h-9 flex-1 rounded-xl text-xs font-medium"
-            style={{
-              backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-              color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
-            }}
-            onClick={() => {
-              hapticSelection();
-              onReply("reply");
-            }}
-          >
-            <Reply className="mr-1.5 h-3.5 w-3.5" />
-            {t("tg_app.reply", { defaultValue: "回复" })}
-          </Button>
-          {canReplyAll && (
+          {isDraft && onContinueDraft ? (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="h-9 flex-1 rounded-xl text-xs"
+              className="h-9 flex-1 rounded-xl text-xs font-medium"
+              style={{
+                backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
+                color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+              }}
               onClick={() => {
                 hapticSelection();
-                onReply("reply_all");
+                onContinueDraft();
               }}
             >
-              <ReplyAll className="mr-1.5 h-3.5 w-3.5" />
-              {t("tg_app.reply_all", { defaultValue: "回复全部" })}
+              <PenSquare className="mr-1.5 h-3.5 w-3.5" />
+              {t("tg_app.continue_draft", { defaultValue: "继续编辑草稿" })}
             </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                className="h-9 flex-1 rounded-xl text-xs font-medium"
+                style={{
+                  backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
+                  color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+                }}
+                onClick={() => {
+                  hapticSelection();
+                  onReply("reply");
+                }}
+              >
+                <Reply className="mr-1.5 h-3.5 w-3.5" />
+                {t("tg_app.reply", { defaultValue: "回复" })}
+              </Button>
+              {canReplyAll && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-9 flex-1 rounded-xl text-xs"
+                  onClick={() => {
+                    hapticSelection();
+                    onReply("reply_all");
+                  }}
+                >
+                  <ReplyAll className="mr-1.5 h-3.5 w-3.5" />
+                  {t("tg_app.reply_all", { defaultValue: "回复全部" })}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-9 flex-1 rounded-xl text-xs"
+                onClick={() => {
+                  hapticSelection();
+                  onReply("forward");
+                }}
+              >
+                <Forward className="mr-1.5 h-3.5 w-3.5" />
+                {t("tg_app.forward", { defaultValue: "转发" })}
+              </Button>
+            </>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-9 flex-1 rounded-xl text-xs"
-            onClick={() => {
-              hapticSelection();
-              onReply("forward");
-            }}
-          >
-            <Forward className="mr-1.5 h-3.5 w-3.5" />
-            {t("tg_app.forward", { defaultValue: "转发" })}
-          </Button>
         </div>
       )}
     </div>

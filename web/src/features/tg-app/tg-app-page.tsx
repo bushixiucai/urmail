@@ -15,30 +15,37 @@ import {
   authenticateMiniApp,
   batchTgMailAction,
   deleteTgBinding,
+  getTgMailboxPreferences,
   listTgFolders,
   listTgMessages,
   listTgUnifiedMessages,
+  moveTgMessage,
   performTgMailAction,
   readTgMessage,
+  sendTgMail,
   setTgToken,
   summarizeTgMessage,
   TgFolder,
   TgMailAction,
   TgMailboxBinding,
+  TgMailboxPreferences,
   TgMessageDetail,
   TgMessageItem,
   updateTgBinding,
+  updateTgMailboxPreferences,
 } from "./tg-app-api";
 import { TgBindView } from "./tg-bind-view";
-import { ComposeSeed, TgComposeView } from "./tg-compose-view";
+import { ComposeSeed, PendingTgSend, TgComposeView } from "./tg-compose-view";
 import { TgInboxView, UNIFIED_MAILBOX_ID } from "./tg-inbox-view";
 import { TgMessageDetailView } from "./tg-message-detail";
 import { TgOpsView } from "./tg-ops-view";
+import { loadTgAppPrefs, useTgAppPrefs } from "./tg-app-prefs";
 import { TgSettingsView } from "./tg-settings-view";
 import {
   formatMailDetailDate,
   getFolderUnread,
   isArchiveFolder,
+  isDraftsFolder,
   isSpamFolder,
 } from "./tg-app-utils";
 
@@ -71,6 +78,7 @@ export function TgAppPage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const unreadOnlyRef = useRef(unreadOnly);
   unreadOnlyRef.current = unreadOnly;
+  const [starredOnly, setStarredOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [messages, setMessages] = useState<TgMessageItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -92,8 +100,14 @@ export function TgAppPage() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
-  // Compose seed
+  // Compose seed & preferences
   const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
+  const [appPrefs, updateAppPrefs] = useTgAppPrefs();
+  const appPrefsRef = useRef(appPrefs);
+  appPrefsRef.current = appPrefs;
+  const [mailboxPrefsById, setMailboxPrefsById] = useState<Record<number, TgMailboxPreferences>>({});
+  const [pendingSend, setPendingSend] = useState<PendingTgSend | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
 
   // Monotonic request IDs to prevent stale async responses from overwriting newer selections.
   const inboxReqRef = useRef(0);
@@ -146,11 +160,23 @@ export function TgAppPage() {
     return bindings.find((b) => b.is_default) ?? bindings[0] ?? null;
   }, [bindings, activeMailboxId]);
 
+  const loadMailboxPreferences = useCallback((mailboxIds: number[]) => {
+    for (const mbId of mailboxIds) {
+      if (!mbId || mbId <= 0) continue;
+      void getTgMailboxPreferences(mbId)
+        .then((prefs) => {
+          setMailboxPrefsById((prev) => ({ ...prev, [mbId]: prefs }));
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   const loadInbox = useCallback(
     async (
       mbId: number,
       targetFolder: string,
       unread: boolean,
+      starred: boolean,
       q: string,
       opts: { append?: boolean; offset?: number } = {},
     ) => {
@@ -162,7 +188,12 @@ export function TgAppPage() {
       try {
         if (mbId === UNIFIED_MAILBOX_ID) {
           const limit = opts.append ? Math.min(50, (opts.offset ?? PAGE_SIZE) + PAGE_SIZE) : PAGE_SIZE;
-          const res = await listTgUnifiedMessages({ unread_only: unread, q, limit });
+          const res = await listTgUnifiedMessages({
+            unread_only: unread,
+            starred_only: starred,
+            q,
+            limit,
+          });
           if (reqId !== inboxReqRef.current) return;
           setMessages(res.messages ?? []);
           setTotal(res.total ?? 0);
@@ -172,6 +203,7 @@ export function TgAppPage() {
         const res = await listTgMessages(mbId, {
           folder: targetFolder,
           unread_only: unread,
+          starred_only: starred,
           q,
           limit: PAGE_SIZE,
           offset: opts.offset ?? 0,
@@ -207,10 +239,10 @@ export function TgAppPage() {
   );
 
   const openMessage = useCallback(
-    async (mbId: number, targetFolder: string, uid: number, loadImages = false) => {
+    async (mbId: number, targetFolder: string, uid: number, forceLoadImages = false) => {
       const reqId = ++detailReqRef.current;
       setSelectedRef({ mailboxId: mbId, folder: targetFolder, uid });
-      if (!loadImages) {
+      if (!forceLoadImages) {
         setDetail(null);
         setSummaryText(null);
         setImagesLoaded(false);
@@ -218,11 +250,17 @@ export function TgAppPage() {
       setDetailLoading(true);
       try {
         const wa = getTelegramWebApp();
-        const theme: "light" | "dark" = wa?.colorScheme === "dark" ? "dark" : "light";
-        const res = await readTgMessage(mbId, uid, targetFolder, { loadImages, theme });
+        const isDark = wa?.colorScheme === "dark";
+        const theme: "light" | "dark" =
+          isDark && !appPrefsRef.current.lightEmailPaperInDark ? "dark" : "light";
+        const res = await readTgMessage(mbId, uid, targetFolder, {
+          loadImages: forceLoadImages ? true : undefined,
+          markSeen: appPrefsRef.current.autoMarkRead,
+          theme,
+        });
         if (reqId !== detailReqRef.current) return;
         setDetail(res);
-        if (loadImages) setImagesLoaded(true);
+        setImagesLoaded(Boolean(res.remote_images_loaded || forceLoadImages));
 
         if (res.unread !== true) {
           let wasUnread = false;
@@ -251,7 +289,7 @@ export function TgAppPage() {
         }
       } catch (err: unknown) {
         if (reqId !== detailReqRef.current) return;
-        if (!loadImages) {
+        if (!forceLoadImages) {
           setSelectedRef(null);
           setDetail(null);
           setSummaryText(null);
@@ -313,16 +351,31 @@ export function TgAppPage() {
         const mbParam = Number(sp.get("mb") ?? "0");
         const folderParam = sp.get("folder") ?? "INBOX";
         const uidParam = Number(sp.get("uid") ?? "0");
-        const targetMb = mbParam > 0 ? mbParam : def?.mailbox_id ?? 0;
-        if (targetMb > 0) setActiveMailboxId(targetMb);
+        const initialPrefs = loadTgAppPrefs();
+        const useUnifiedStart =
+          mbParam <= 0 &&
+          uidParam <= 0 &&
+          list.length > 1 &&
+          initialPrefs.defaultStartupView === "unified";
+        const targetMb = useUnifiedStart
+          ? UNIFIED_MAILBOX_ID
+          : mbParam > 0
+            ? mbParam
+            : def?.mailbox_id ?? 0;
+        if (targetMb !== 0) setActiveMailboxId(targetMb);
         if (folderParam) setFolder(folderParam);
 
         setBootState("ready");
 
-        if (targetMb > 0) {
-          loadFoldersForMailbox(targetMb);
-          void loadInbox(targetMb, folderParam, false, "");
-          if (uidParam > 0) {
+        if (list.length > 0) {
+          loadMailboxPreferences(list.map((b) => b.mailbox_id));
+        }
+        if (targetMb !== 0) {
+          if (targetMb > 0) {
+            loadFoldersForMailbox(targetMb);
+          }
+          void loadInbox(targetMb, folderParam, false, false, "");
+          if (uidParam > 0 && targetMb > 0) {
             void openMessage(targetMb, folderParam, uidParam);
           }
         }
@@ -339,7 +392,7 @@ export function TgAppPage() {
       cancelled = true;
       unsubscribe();
     };
-  }, [loadFoldersForMailbox, loadInbox, openMessage]);
+  }, [loadFoldersForMailbox, loadInbox, loadMailboxPreferences, openMessage]);
 
   // Sync native Telegram BackButton for detail view or add-mailbox bind form
   useEffect(() => {
@@ -381,7 +434,8 @@ export function TgAppPage() {
       setFolder("INBOX");
       setActiveTab("inbox");
       loadFoldersForMailbox(binding.mailbox_id);
-      void loadInbox(binding.mailbox_id, "INBOX", false, "");
+      loadMailboxPreferences([binding.mailbox_id]);
+      void loadInbox(binding.mailbox_id, "INBOX", false, false, "");
     }
     showToast(t("tg_app.bind_success_toast", { defaultValue: "账号绑定成功" }));
   };
@@ -393,7 +447,7 @@ export function TgAppPage() {
     setSelectedRef(null);
     setDetail(null);
     loadFoldersForMailbox(nextMbId);
-    void loadInbox(nextMbId, "INBOX", unreadOnly, searchQuery);
+    void loadInbox(nextMbId, "INBOX", unreadOnly, starredOnly, searchQuery);
   };
 
   const handleQuickAction = async (item: TgMessageItem, action: TgMailAction) => {
@@ -705,13 +759,142 @@ export function TgAppPage() {
       } else if (activeMailboxId === mailboxId || activeMailboxId === UNIFIED_MAILBOX_ID) {
         const nextMb = remaining[0].mailbox_id;
         setActiveMailboxId(nextMb);
-        void loadInbox(nextMb, "INBOX", false, "");
+        void loadInbox(nextMb, "INBOX", false, false, "");
       }
     } catch (err: unknown) {
       hapticError();
       setListError(errorMessage(err));
     }
   };
+
+  const handleUpdateMailboxPrefs = async (
+    mailboxId: number,
+    patch: {
+      allow_all_remote_images?: boolean;
+      add_trusted_sender?: string;
+      remove_trusted_sender?: string;
+    },
+  ) => {
+    try {
+      const updated = await updateTgMailboxPreferences(mailboxId, patch);
+      setMailboxPrefsById((prev) => ({ ...prev, [mailboxId]: updated }));
+      hapticSuccess();
+      showToast(t("tg_app.toast_saved", { defaultValue: "设置已保存" }));
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    }
+  };
+
+  const handleTrustSender = async (email: string) => {
+    if (!detail || !email) return;
+    try {
+      const updated = await updateTgMailboxPreferences(detail.mailbox_id, {
+        add_trusted_sender: email,
+      });
+      setMailboxPrefsById((prev) => ({ ...prev, [detail.mailbox_id]: updated }));
+      hapticSuccess();
+      showToast(t("tg_app.toast_sender_trusted", { defaultValue: "已信任此发件人" }));
+      await openMessage(detail.mailbox_id, detail.folder, detail.uid, true);
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    }
+  };
+
+  const handleMoveMessage = async (targetFolder: string) => {
+    if (!detail) return;
+    setActionBusy(true);
+    try {
+      await moveTgMessage(detail.mailbox_id, detail.uid, detail.folder, targetFolder);
+      hapticSuccess();
+      setMessages((prev) =>
+        prev.filter(
+          (m) =>
+            !(
+              m.uid === detail.uid &&
+              (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+            ),
+        ),
+      );
+      setTotal((n) => Math.max(0, n - 1));
+      if (detail.unread && activeMailboxId === detail.mailbox_id) {
+        adjustFolderUnread(detail.folder, -1);
+        adjustFolderUnread(targetFolder, 1);
+      }
+      detailReqRef.current += 1;
+      setSelectedRef(null);
+      setDetail(null);
+      setSummaryText(null);
+      showToast(t("tg_app.toast_moved", { defaultValue: "已移动邮件" }));
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleContinueDraft = () => {
+    if (!detail) return;
+    setComposeSeed({
+      mailboxId: detail.mailbox_id,
+      to: (detail.to ?? []).map((a) => a.email).join(", "),
+      cc: (detail.cc ?? []).map((a) => a.email).join(", "),
+      subject: detail.subject || "",
+      body: detail.text || "",
+      skipSignature: true,
+      nonce: Date.now(),
+    });
+    detailReqRef.current += 1;
+    setSelectedRef(null);
+    setDetail(null);
+    setActiveTab("compose");
+  };
+
+  const handleQueueSend = (pending: PendingTgSend) => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setPendingSend(pending);
+    setComposeSeed(null);
+    setActiveTab("inbox");
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setPendingSend(null);
+      void sendTgMail(pending.mailboxId, pending.payload)
+        .then(() => {
+          hapticSuccess();
+          showToast(t("tg_app.sent_success", { defaultValue: "邮件已发送" }));
+        })
+        .catch((err: unknown) => {
+          hapticError();
+          setListError(errorMessageRef.current(err));
+        });
+    }, 5000);
+  };
+
+  const handleUndoSend = () => {
+    if (!pendingSend) return;
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const restore = pendingSend.restoreSeed;
+    setPendingSend(null);
+    setComposeSeed({ ...restore, nonce: Date.now() });
+    setActiveTab("compose");
+    hapticSelection();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
 
   // Loading state
   if (bootState === "loading") {
@@ -811,8 +994,22 @@ export function TgAppPage() {
         paddingBottom: "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
       }}
     >
+      {/* Undo send banner */}
+      {pendingSend && (
+        <div className="fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-foreground/95 px-4 py-1.5 text-xs font-medium text-background shadow-md">
+          <span>{t("tg_app.undo_send_countdown", { defaultValue: "邮件将在 5 秒后发送" })}</span>
+          <button
+            type="button"
+            onClick={handleUndoSend}
+            className="rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground"
+          >
+            {t("tg_app.undo_send_btn", { defaultValue: "撤销" })}
+          </button>
+        </div>
+      )}
+
       {/* Floating toast */}
-      {toast && (
+      {toast && !pendingSend && (
         <div className="pointer-events-none fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-full bg-foreground/90 px-4 py-1.5 text-xs font-medium text-background shadow-md">
           {toast}
         </div>
@@ -825,14 +1022,20 @@ export function TgAppPage() {
             detail={detail}
             loading={detailLoading}
             dark={dark}
+            lightPaperInDark={appPrefs.lightEmailPaperInDark}
             imagesLoaded={imagesLoaded}
             canArchive={!isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)}
             canSpam={!isSpamFolder(detail?.folder ?? selectedRef.folder, folders)}
+            isDraft={isDraftsFolder(detail?.folder ?? selectedRef.folder, folders)}
+            folders={folders}
             onLoadRemoteImages={() => {
               if (selectedRef) {
                 void openMessage(selectedRef.mailboxId, selectedRef.folder, selectedRef.uid, true);
               }
             }}
+            onTrustSender={handleTrustSender}
+            onMoveToFolder={handleMoveMessage}
+            onContinueDraft={handleContinueDraft}
             summaryText={summaryText}
             summaryLoading={summaryLoading}
             actionBusy={actionBusy}
@@ -856,18 +1059,31 @@ export function TgAppPage() {
             folder={folder}
             onSelectFolder={(nextFolder) => {
               setFolder(nextFolder);
-              void loadInbox(activeMailboxId, nextFolder, unreadOnly, searchQuery);
+              void loadInbox(activeMailboxId, nextFolder, unreadOnly, starredOnly, searchQuery);
             }}
             unreadOnly={unreadOnly}
             onToggleUnreadOnly={() => {
               const next = !unreadOnly;
               setUnreadOnly(next);
-              void loadInbox(activeMailboxId, folder, next, searchQuery);
+              void loadInbox(activeMailboxId, folder, next, starredOnly, searchQuery);
             }}
+            starredOnly={starredOnly}
+            onToggleStarredOnly={() => {
+              const next = !starredOnly;
+              setStarredOnly(next);
+              void loadInbox(activeMailboxId, folder, unreadOnly, next, searchQuery);
+            }}
+            leftSwipeAction={appPrefs.leftSwipeAction}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
             onSearchSubmit={(overrideQuery) =>
-              void loadInbox(activeMailboxId, folder, unreadOnly, overrideQuery ?? searchQuery)
+              void loadInbox(
+                activeMailboxId,
+                folder,
+                unreadOnly,
+                starredOnly,
+                overrideQuery ?? searchQuery,
+              )
             }
             messages={messages}
             total={total}
@@ -879,10 +1095,10 @@ export function TgAppPage() {
               if (activeMailboxId > 0) {
                 loadFoldersForMailbox(activeMailboxId);
               }
-              void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery);
+              void loadInbox(activeMailboxId, folder, unreadOnly, starredOnly, searchQuery);
             }}
             onLoadMore={() =>
-              void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery, {
+              void loadInbox(activeMailboxId, folder, unreadOnly, starredOnly, searchQuery, {
                 append: true,
                 offset: messages.length,
               })
@@ -904,7 +1120,11 @@ export function TgAppPage() {
         <TgComposeView
           bindings={bindings}
           defaultMailboxId={activeBinding?.mailbox_id ?? 0}
+          signatureByMailbox={Object.fromEntries(
+            Object.entries(mailboxPrefsById).map(([id, p]) => [Number(id), p.signature_text || ""]),
+          )}
           seed={composeSeed}
+          onQueueSend={handleQueueSend}
           onSent={() => {
             showToast(t("tg_app.sent_success", { defaultValue: "邮件已发送" }));
             setComposeSeed(null);
@@ -924,6 +1144,10 @@ export function TgAppPage() {
         <TgSettingsView
           bindings={bindings}
           activeBinding={activeBinding}
+          mailboxPrefsById={mailboxPrefsById}
+          appPrefs={appPrefs}
+          onUpdateAppPrefs={updateAppPrefs}
+          onUpdateMailboxPrefs={handleUpdateMailboxPrefs}
           onUpdateBinding={handleUpdateBinding}
           onUnbind={handleUnbind}
           onAddMailbox={() => setShowBindForm(true)}

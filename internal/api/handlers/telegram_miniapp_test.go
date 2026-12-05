@@ -169,3 +169,23 @@ func TestTelegramMiniAppOpsAndBatchAuthGuards(t *testing.T) {
 		t.Fatalf("nil-store batch-action: got %d, want 503", w.Code)
 	}
 }
+
+func TestTelegramMiniAppImagePrefsHelpers(t *testing.T) {
+	allowAll, trusted := extractImagePrefsFromJSON(json.RawMessage(`{"allow_all_remote_images":true,"trusted_image_senders":"Alice@Example.com, bob@example.com, alice@example.com","density":"cozy"}`))
+	if !allowAll {
+		t.Fatal("expected allow_all_remote_images=true")
+	}
+	if len(trusted) != 2 || trusted[0] != "alice@example.com" || trusted[1] != "bob@example.com" {
+		t.Fatalf("unexpected trusted senders: %+v", trusted)
+	}
+	if got := formatTrustedSendersScalar(trusted); got != "alice@example.com,bob@example.com" {
+		t.Fatalf("formatTrustedSendersScalar = %q, want alice@example.com,bob@example.com", got)
+	}
+	addr, ok := normalizeSingleEmail("Alice <ALICE@Example.COM>")
+	if !ok || addr != "alice@example.com" {
+		t.Fatalf("normalizeSingleEmail = (%q, %v), want (alice@example.com, true)", addr, ok)
+	}
+	if _, ok := normalizeSingleEmail("not-an-email"); ok {
+		t.Fatal("expected invalid email to fail normalization")
+	}
+}

@@ -800,6 +800,8 @@ func New(opts Options) *gin.Engine {
 				Secrets:       opts.Secrets,
 				Store:         telegramStore,
 				Queue:         opts.Queue,
+				SelfSettings:  mailboxNative.SelfSettings,
+				RenderKey:     opts.WebmailRenderKey,
 				MiniAppSecret: telegrambridge.DeriveMiniAppSecret(opts.PlatformConfigPepper),
 				MailOps: &telegrambridge.MailOps{
 					Store:            telegramStore,
@@ -809,6 +811,7 @@ func New(opts Options) *gin.Engine {
 					Secrets:          opts.Secrets,
 					AICloudEndpoints: opts.AICloudEndpoints,
 					AILocalEndpoints: opts.AILocalEndpoints,
+					RenderKey:        opts.WebmailRenderKey,
 				},
 			}
 			tgApp := v1.Group("/tg-app")
@@ -824,6 +827,8 @@ func New(opts Options) *gin.Engine {
 				tgAppAuthed.POST("/bind/confirm", miniAppHandler.ConfirmBind)
 				tgAppAuthed.PATCH("/bindings/:mailbox_id", miniAppHandler.UpdateBinding)
 				tgAppAuthed.DELETE("/bindings/:mailbox_id", miniAppHandler.DeleteBinding)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/preferences", miniAppHandler.GetMailboxPreferences)
+				tgAppAuthed.PATCH("/mailboxes/:mailbox_id/preferences", miniAppHandler.UpdateMailboxPreferences)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/folders", miniAppHandler.ListFolders)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages", miniAppHandler.ListMessages)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/batch-action", miniAppHandler.BatchMailAction)
@@ -832,6 +837,7 @@ func New(opts Options) *gin.Engine {
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id/link", miniAppHandler.CreateAttachmentLink)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/summarize", miniAppHandler.SummarizeMessage)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/action", miniAppHandler.MailAction)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/move", miniAppHandler.MoveMessage)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/contacts", miniAppHandler.ListRecentContacts)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/send", miniAppHandler.SendMail)
 			}

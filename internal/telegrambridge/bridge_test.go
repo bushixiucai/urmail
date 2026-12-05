@@ -499,3 +499,45 @@ func TestBuildInlineCIDRewriter(t *testing.T) {
 		t.Fatalf("expected NoteCIDUnresolved for rejected SVG part, got %+v", notes)
 	}
 }
+
+func TestBuildListQueryStarredAndUnread(t *testing.T) {
+	if got := buildListQuery("", false, true); got != "is:starred" {
+		t.Fatalf("got %q, want is:starred", got)
+	}
+	if got := buildListQuery("invoice", true, true); got != "is:unread is:starred invoice" {
+		t.Fatalf("got %q, want is:unread is:starred invoice", got)
+	}
+	if got := buildListQuery("is:flagged invoice", true, true); got != "is:unread is:flagged invoice" {
+		t.Fatalf("got %q, want is:unread is:flagged invoice", got)
+	}
+}
+
+func TestSenderMatchesTrusted(t *testing.T) {
+	from := []webmail.Address{{Name: "GitHub", Email: "Notifications@GitHub.com"}}
+	if !senderMatchesTrusted(from, []string{"notifications@github.com"}) {
+		t.Fatal("expected case-insensitive match for trusted sender")
+	}
+	if senderMatchesTrusted(from, []string{"other@github.com"}) {
+		t.Fatal("did not expect non-matching sender to match")
+	}
+}
+
+func TestMailOpsImageProxyRewriter(t *testing.T) {
+	opsNoKey := &MailOps{}
+	if rw := opsNoKey.imageProxyRewriter(1, 10); rw != nil {
+		t.Fatal("expected nil rewriter when RenderKey is empty")
+	}
+
+	ops := &MailOps{RenderKey: []byte("test-render-signing-key-123")}
+	rw := ops.imageProxyRewriter(7, 99)
+	if rw == nil {
+		t.Fatal("expected non-nil rewriter when RenderKey is set")
+	}
+	proxied, ok := rw("https://tracker.example.com/pixel.png")
+	if !ok {
+		t.Fatal("expected proxy rewrite to succeed")
+	}
+	if !strings.HasPrefix(proxied, "/api/v1/mailbox/images/proxy?u=") || !strings.Contains(proxied, "&sig=") {
+		t.Fatalf("unexpected proxy URL format: %q", proxied)
+	}
+}
