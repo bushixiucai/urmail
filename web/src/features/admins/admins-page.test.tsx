@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminsPage } from "./admins-page";
 
@@ -63,7 +63,12 @@ describe("AdminsPage", () => {
         },
       ],
       presets: [],
-      permissions: [],
+      permissions: [
+        "domains:read",
+        "domains:write",
+        "admins:read",
+        "admins:manage",
+      ],
       domains: [{ id: 10, fqdn: "example.test", status: "active" }],
     });
   });
@@ -89,5 +94,9 @@ describe("AdminsPage", () => {
     // Super admin (self + last super admin) has delete disabled; ops admin is enabled
     expect((deleteButtons[0] as HTMLButtonElement).disabled).toBe(true);
     expect((deleteButtons[1] as HTMLButtonElement).disabled).toBe(false);
+
+    // Opening the editor modal renders string-formatted permissions without crashing
+    fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
+    expect(screen.getByText("admins:manage")).toBeTruthy();
   });
 });

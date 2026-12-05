@@ -20,6 +20,7 @@ import {
   Palette,
   FileText,
   Upload,
+  Send,
   Settings as SettingsIcon,
 } from "lucide-react";
 import type { ReadMarkDelay } from "../../use-webmail-preferences";
@@ -74,9 +75,15 @@ const ImportMigrationSection = lazy(() =>
     default: module.ImportMigrationSection,
   })),
 );
+const MailboxTelegramSection = lazy(() =>
+  import("@/features/webmail/mailbox-telegram-section").then((module) => ({
+    default: module.MailboxTelegramSection,
+  })),
+);
 
 export type SettingsTab =
   | "account"
+  | "telegram"
   | "quota"
   | "signatures"
   | "snippets"
@@ -161,6 +168,11 @@ export function WebmailSettingsDrawer({
         key: "account",
         label: t("settings.nav.account", "Security"),
         icon: KeyRound,
+      },
+      {
+        key: "telegram",
+        label: t("settings.nav.telegram", "Telegram Bot"),
+        icon: Send,
       },
       {
         key: "privacy",
@@ -292,6 +304,22 @@ export function WebmailSettingsDrawer({
               }
             >
               {activeTab === "account" && <AccountSecuritySection />}
+              {activeTab === "telegram" && (
+                <section
+                  data-testid="settings-telegram-section"
+                  className="space-y-4"
+                >
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--vellum-ink)]">
+                      {t("page.webmail.telegram.title")}
+                    </h2>
+                    <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+                      {t("page.webmail.telegram.unbound_desc")}
+                    </p>
+                  </div>
+                  <MailboxTelegramSection />
+                </section>
+              )}
               {activeTab === "privacy" && (
                 <RemoteImagesSection
                   onPreferenceChanged={onRemoteImagesPreferenceChanged}

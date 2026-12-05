@@ -48,7 +48,8 @@ interface MFADisableResponse {
 }
 
 interface AuthTelegramBinding {
-  plugin_enabled: boolean;
+  plugin_enabled?: boolean;
+  enabled?: boolean;
   bot_username?: string;
   bound: boolean;
   telegram_username?: string;
@@ -105,7 +106,10 @@ export function MfaSettingsPage() {
       cache: "no-store",
     })
       .then((data) => {
-        setTgBinding(data);
+        setTgBinding({
+          ...data,
+          plugin_enabled: Boolean(data.plugin_enabled ?? data.enabled),
+        });
         if (data.bound) setTgBindToken(null);
       })
       .catch(() => {
