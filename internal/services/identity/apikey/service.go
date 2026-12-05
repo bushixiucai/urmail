@@ -265,6 +265,47 @@ func (s *Service) Revoke(ctx context.Context, id int64) error {
 	return s.store.Revoke(ctx, id, s.now())
 }
 
+type keyTenantRevoker interface {
+	RevokeForTenant(ctx context.Context, tenantID, id int64, revokedAt time.Time) error
+}
+
+type keyGetter interface {
+	GetByID(ctx context.Context, id int64) (*Record, error)
+}
+
+// RevokeForTenant revokes an API key only if it belongs to tenantID.
+func (s *Service) RevokeForTenant(ctx context.Context, tenantID, id int64) error {
+	if tenantID <= 0 || id <= 0 {
+		return ErrInvalidInput
+	}
+	if tr, ok := s.store.(keyTenantRevoker); ok {
+		return tr.RevokeForTenant(ctx, tenantID, id, s.now())
+	}
+	if getter, ok := s.store.(keyGetter); ok {
+		rec, err := getter.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if rec == nil || rec.TenantID == nil || *rec.TenantID != tenantID {
+			return ErrNotFound
+		}
+		return s.store.Revoke(ctx, id, s.now())
+	}
+	if lister, ok := s.store.(keyLister); ok {
+		recs, err := lister.List(ctx, &tenantID)
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			if r != nil && r.ID == id && r.TenantID != nil && *r.TenantID == tenantID {
+				return s.store.Revoke(ctx, id, s.now())
+			}
+		}
+		return ErrNotFound
+	}
+	return ErrNotFound
+}
+
 type keyLister interface {
 	List(ctx context.Context, tenantID *int64) ([]*Record, error)
 }

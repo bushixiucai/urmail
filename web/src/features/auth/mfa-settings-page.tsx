@@ -1,6 +1,4 @@
 import { validNewPassword } from "@/lib/password-policy";
-import { ApplicationCredentials } from "./application-credentials";
-import { useAuth } from "@/app/auth-context";
 import { SettingsEditor } from "./settings-editor";
 import { useEffect, useState, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,7 +49,6 @@ interface MFADisableResponse {
  */
 export function MfaSettingsPage() {
   const { t } = useTranslation();
-  const { isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<"security" | "tenant">("security");
   const [secret, setSecret] = useState<string | null>(null);
   const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
@@ -267,7 +264,6 @@ export function MfaSettingsPage() {
         <SettingsEditor />
       ) : (
         <div className="space-y-4">
-          {isAdmin && <ApplicationCredentials canCreate={enabled} />}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-xl">

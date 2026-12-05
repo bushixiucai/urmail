@@ -26,44 +26,44 @@ var (
 
 // PluginRecord represents a row in integration.plugins.
 type PluginRecord struct {
-	ID                 string
-	Version            string
-	ImageDigest        string
-	Manifest           Manifest
-	ApprovedByOperator bool
-	Enabled            bool
-	InstalledAt        time.Time
+	ID                 string    `json:"id"`
+	Version            string    `json:"version"`
+	ImageDigest        string    `json:"image_digest"`
+	Manifest           Manifest  `json:"manifest"`
+	ApprovedByOperator bool      `json:"approved_by_operator"`
+	Enabled            bool      `json:"enabled"`
+	InstalledAt        time.Time `json:"installed_at"`
 }
 
 // TenantPluginRecord represents a row in integration.tenant_plugins.
 type TenantPluginRecord struct {
-	ID            int64
-	TenantID      int64
-	PluginID      string
-	OAuthClientID string
-	Config        json.RawMessage
-	Enabled       bool
-	CreatedAt     time.Time
+	ID            int64           `json:"id"`
+	TenantID      int64           `json:"tenant_id"`
+	PluginID      string          `json:"plugin_id"`
+	OAuthClientID string          `json:"oauth_client_id"`
+	Config        json.RawMessage `json:"config"`
+	Enabled       bool            `json:"enabled"`
+	CreatedAt     time.Time       `json:"created_at"`
 }
 
 // HookRecord represents a row in integration.plugin_hooks.
 type HookRecord struct {
-	ID         int64
-	PluginID   string
-	Stage      string
-	Endpoint   string
-	TimeoutMS  int
-	FailPolicy string
-	Enabled    bool
+	ID         int64  `json:"id"`
+	PluginID   string `json:"plugin_id"`
+	Stage      string `json:"stage"`
+	Endpoint   string `json:"endpoint"`
+	TimeoutMS  int    `json:"timeout_ms"`
+	FailPolicy string `json:"fail_policy"`
+	Enabled    bool   `json:"enabled"`
 }
 
 // UISlotRecord represents a row in integration.plugin_ui_slots.
 type UISlotRecord struct {
-	ID        int64
-	PluginID  string
-	Slot      string
-	LabelKey  string
-	IframeURL string
+	ID        int64  `json:"id"`
+	PluginID  string `json:"plugin_id"`
+	Slot      string `json:"slot"`
+	LabelKey  string `json:"label_key"`
+	IframeURL string `json:"iframe_url"`
 }
 
 // ClientBinder mints a dedicated (plugin x tenant) OAuth client_credentials binding.

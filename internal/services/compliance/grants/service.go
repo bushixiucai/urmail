@@ -22,38 +22,38 @@ var (
 
 // Grant represents a row in compliance.mailbox_read_grants.
 type Grant struct {
-	ID              int64
-	TenantID        int64
-	TargetMailboxID int64
-	GrantedToUserID int64
-	ApprovedByUserID int64
-	Reason          string
-	ExpiresAt       time.Time
-	RevokedAt       *time.Time
-	CreatedAt       time.Time
+	ID               int64      `json:"id"`
+	TenantID         int64      `json:"tenant_id"`
+	TargetMailboxID  int64      `json:"target_mailbox_id"`
+	GrantedToUserID  int64      `json:"granted_to_user_id"`
+	ApprovedByUserID int64      `json:"approved_by_user_id"`
+	Reason           string     `json:"reason"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }
 
 // AuditEntry represents an append-only compliance audit record.
 type AuditEntry struct {
-	TenantID        int64
-	GrantID         int64
-	TargetMailboxID int64
-	ActorUserID     int64
-	Action          string
-	Resource        string
-	Allowed         bool
-	Reason          string
-	CreatedAt       time.Time
+	TenantID        int64     `json:"tenant_id"`
+	GrantID         int64     `json:"grant_id"`
+	TargetMailboxID int64     `json:"target_mailbox_id"`
+	ActorUserID     int64     `json:"actor_user_id"`
+	Action          string    `json:"action"`
+	Resource        string    `json:"resource"`
+	Allowed         bool      `json:"allowed"`
+	Reason          string    `json:"reason"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // RequestAndApproveParams holds parameters for creating an approved grant.
 type RequestAndApproveParams struct {
-	TenantID         int64
-	TargetMailboxID  int64
-	GrantedToUserID  int64
-	ApprovedByUserID int64
-	Reason           string
-	ExpiresAt        time.Time
+	TenantID         int64     `json:"tenant_id"`
+	TargetMailboxID  int64     `json:"target_mailbox_id"`
+	GrantedToUserID  int64     `json:"granted_to_user_id"`
+	ApprovedByUserID int64     `json:"approved_by_user_id"`
+	Reason           string    `json:"reason"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
 
 // Authorizer verifies whether an actor holds an active compliance read grant

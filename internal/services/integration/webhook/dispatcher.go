@@ -494,6 +494,10 @@ type endpointManager interface {
 	DeleteEndpoint(ctx context.Context, tenantID, endpointID int64) error
 }
 
+type endpointUpdater interface {
+	UpdateEndpointEnabled(ctx context.Context, tenantID, endpointID int64, enabled bool) (Endpoint, error)
+}
+
 // ListEndpoints returns all webhook endpoints configured for tenantID.
 func (d *Dispatcher) ListEndpoints(ctx context.Context, tenantID int64) ([]Endpoint, error) {
 	mgr, ok := d.store.(endpointManager)
@@ -522,6 +526,15 @@ func (d *Dispatcher) DeleteEndpoint(ctx context.Context, tenantID, endpointID in
 		return errors.New("webhook: endpoint deletion unsupported by store")
 	}
 	return mgr.DeleteEndpoint(ctx, tenantID, endpointID)
+}
+
+// UpdateEndpointEnabled updates the enabled state of a tenant webhook endpoint.
+func (d *Dispatcher) UpdateEndpointEnabled(ctx context.Context, tenantID, endpointID int64, enabled bool) (Endpoint, error) {
+	upd, ok := d.store.(endpointUpdater)
+	if !ok {
+		return Endpoint{}, errors.New("webhook: endpoint update unsupported by store")
+	}
+	return upd.UpdateEndpointEnabled(ctx, tenantID, endpointID, enabled)
 }
 
 // ListEndpoints lists all webhook endpoints for tenantID.
@@ -587,8 +600,34 @@ func (s *PGStore) DeleteEndpoint(ctx context.Context, tenantID, endpointID int64
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errors.New("webhook: endpoint not found")
+			return ErrEndpointNotFound
 		}
 		return nil
 	})
+}
+
+// UpdateEndpointEnabled updates the enabled status of a webhook endpoint for tenantID.
+func (s *PGStore) UpdateEndpointEnabled(ctx context.Context, tenantID, endpointID int64, enabled bool) (Endpoint, error) {
+	var ep Endpoint
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`UPDATE integration.webhook_endpoints
+			 SET enabled = $3,
+			     disabled_reason = CASE WHEN $3 THEN '' ELSE disabled_reason END,
+			     consecutive_failures = CASE WHEN $3 THEN 0 ELSE consecutive_failures END,
+			     updated_at = now()
+			 WHERE tenant_id = $1 AND id = $2
+			 RETURNING id, tenant_id, url, event_types, enabled, consecutive_failures,
+			           COALESCE(disabled_reason, ''), created_at, updated_at`,
+			tenantID, endpointID, enabled,
+		).Scan(
+			&ep.ID, &ep.TenantID, &ep.URL, &ep.EventTypes, &ep.Enabled,
+			&ep.ConsecutiveFailures, &ep.DisabledReason, &ep.CreatedAt, &ep.UpdatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrEndpointNotFound
+		}
+		return err
+	})
+	return ep, err
 }

@@ -68,7 +68,7 @@ func (h *TransportSecurityHandler) owned(c *gin.Context) (store.GetDomainByIDRow
 func transportDTO(row store.DomainTransportSecurity, domain, host string) gin.H {
 	p := mailtransport.Publication(row)
 	body, _ := maildnsreport.RenderWellKnown(p.Policy)
-	return gin.H{"enabled": row.Enabled, "version": row.Version, "mode": row.MtastsMode, "policy_id": row.MtastsPolicyID, "mx": row.PolicyMx, "max_age": row.MaxAge, "policy_url": "https://mta-sts." + domain + maildnsreport.WellKnownPath, "policy_body": body, "report_uri": row.TlsRptRua, "dns_records": p.DNSRecords(host), "testing_since": row.TestingSince, "cache_safe_after": timeutil.FromMicro(row.CacheSafeAfter), "observed_at": row.ObservedAt, "observation_status": row.ObservationStatus, "observation_detail": json.RawMessage(row.ObservationDetail), "dane_enabled": false}
+	return gin.H{"enabled": row.Enabled, "version": row.Version, "mode": row.MtastsMode, "policy_id": row.MtastsPolicyID, "mx": row.PolicyMx, "max_age": row.MaxAge, "policy_url": "https://mta-sts." + domain + maildnsreport.WellKnownPath, "policy_body": body, "report_uri": row.TlsRptRua, "dns_records": p.DNSRecords(host), "testing_since": microTimePtr(row.TestingSince), "cache_safe_after": microTimePtr(row.CacheSafeAfter), "observed_at": microTimePtr(row.ObservedAt), "observation_status": row.ObservationStatus, "observation_detail": json.RawMessage(row.ObservationDetail), "dane_enabled": false}
 }
 
 // Get reads the authenticated tenant domain publication.
@@ -241,7 +241,7 @@ func (h *TransportSecurityHandler) Reports(c *gin.Context) {
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gin.H{"id": row.ID, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "successful": row.Successful, "failed": row.Failed, "failures": json.RawMessage(row.Failures), "received_at": row.ReceivedAt, "source_verified": false})
+		out = append(out, gin.H{"id": row.ID, "period_start": microTime(row.PeriodStart), "period_end": microTime(row.PeriodEnd), "successful": row.Successful, "failed": row.Failed, "failures": json.RawMessage(row.Failures), "received_at": microTime(row.ReceivedAt), "source_verified": false})
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, gin.H{"reports": out, "limit": 100})

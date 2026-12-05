@@ -16,29 +16,60 @@ export interface ApiError {
  */
 export function parseApiErrorPayload(body: unknown): ApiError | null {
   if (typeof body !== "object" || body === null) return null;
-  const err = (body as { error?: unknown }).error;
-  if (typeof err !== "object" || err === null) return null;
-  const { code, message, params, details } = err as {
-    code?: unknown;
-    message?: unknown;
-    params?: unknown;
-    details?: unknown;
-  };
-  if (typeof code !== "string") return null;
-  if (message !== undefined && typeof message !== "string") return null;
-  if (params !== undefined && (typeof params !== "object" || params === null)) {
-    return null;
+  const record = body as Record<string, unknown>;
+  const err = record.error;
+  if (typeof err === "object" && err !== null) {
+    const { code, message, params, details } = err as {
+      code?: unknown;
+      message?: unknown;
+      params?: unknown;
+      details?: unknown;
+    };
+    if (typeof code !== "string") return null;
+    if (message !== undefined && typeof message !== "string") return null;
+    if (params !== undefined && (typeof params !== "object" || params === null)) {
+      return null;
+    }
+    return {
+      error: {
+        code,
+        ...(message !== undefined ? { message } : {}),
+        ...(params !== undefined
+          ? { params: params as Record<string, unknown> }
+          : {}),
+        ...(details !== undefined ? { details } : {}),
+      },
+    };
   }
-  return {
-    error: {
-      code,
-      ...(message !== undefined ? { message } : {}),
-      ...(params !== undefined
-        ? { params: params as Record<string, unknown> }
-        : {}),
-      ...(details !== undefined ? { details } : {}),
-    },
-  };
+
+  // RFC 9457 Problem JSON: { type, title, status, detail, instance, code }
+  const { code, detail, title, status } = record;
+  if (
+    typeof code === "string" ||
+    (typeof status === "number" &&
+      (typeof detail === "string" || typeof title === "string"))
+  ) {
+    const resolvedCode =
+      typeof code === "string" && code.length > 0
+        ? code
+        : typeof status === "number" && status >= 400 && status < 500
+          ? "REQUEST_FAILED"
+          : "INTERNAL_ERROR";
+    const resolvedMessage =
+      typeof detail === "string" && detail.length > 0
+        ? detail
+        : typeof title === "string" && title.length > 0
+          ? title
+          : undefined;
+    return {
+      error: {
+        code: resolvedCode,
+        ...(resolvedMessage !== undefined ? { message: resolvedMessage } : {}),
+      },
+    };
+  }
+
+  return null;
 }
 
 /** A message that looks like an i18n catalogue key, e.g. "error.CONFLICT". */

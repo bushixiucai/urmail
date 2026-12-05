@@ -26,96 +26,96 @@ var (
 
 // Folder represents a mailbox folder.
 type Folder struct {
-	ID          int64
-	TenantID    int64
-	MailboxID   int64
-	Name        string
-	SpecialUse  string
-	UnreadCount int
-	TotalCount  int
+	ID          int64  `json:"id"`
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	Name        string `json:"name"`
+	SpecialUse  string `json:"special_use,omitempty"`
+	UnreadCount int    `json:"unread_count"`
+	TotalCount  int    `json:"total_count"`
 }
 
 // Thread represents a conversation thread in a mailbox.
 type Thread struct {
-	ID           int64
-	TenantID     int64
-	MailboxID    int64
-	Subject      string
-	MessageCount int
-	UnreadCount  int
-	LastActiveAt time.Time
+	ID           int64     `json:"id"`
+	TenantID     int64     `json:"tenant_id"`
+	MailboxID    int64     `json:"mailbox_id"`
+	Subject      string    `json:"subject"`
+	MessageCount int       `json:"message_count"`
+	UnreadCount  int       `json:"unread_count"`
+	LastActiveAt time.Time `json:"last_active_at"`
 }
 
 // Message represents an email message in a mailbox.
 type Message struct {
-	ID          int64
-	TenantID    int64
-	MailboxID   int64
-	ThreadID    int64
-	FolderID    int64
-	From        string
-	To          []string
-	Subject     string
-	Snippet     string
-	TextBody    string
-	HTMLBody    string
-	Read        bool
-	Starred     bool
-	Archived    bool
-	Spam        bool
-	ReceivedAt  time.Time
+	ID         int64     `json:"id"`
+	TenantID   int64     `json:"tenant_id"`
+	MailboxID  int64     `json:"mailbox_id"`
+	ThreadID   int64     `json:"thread_id"`
+	FolderID   int64     `json:"folder_id"`
+	From       string    `json:"from"`
+	To         []string  `json:"to"`
+	Subject    string    `json:"subject"`
+	Snippet    string    `json:"snippet,omitempty"`
+	TextBody   string    `json:"text_body,omitempty"`
+	HTMLBody   string    `json:"html_body,omitempty"`
+	Read       bool      `json:"read"`
+	Starred    bool      `json:"starred"`
+	Archived   bool      `json:"archived"`
+	Spam       bool      `json:"spam"`
+	ReceivedAt time.Time `json:"received_at"`
 }
 
 // Attachment represents a message attachment.
 type Attachment struct {
-	ID          int64
-	TenantID    int64
-	MailboxID   int64
-	MessageID   int64
-	Filename    string
-	ContentType string
-	SizeBytes   int64
-	Content     []byte
+	ID          int64  `json:"id"`
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	MessageID   int64  `json:"message_id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Content     []byte `json:"content,omitempty"`
 }
 
 // FlagsUpdate updates one or more supported message flags:
 // read, starred, archive, spam.
 type FlagsUpdate struct {
-	Read     *bool
-	Starred  *bool
-	Archive  *bool
-	Spam     *bool
+	Read    *bool `json:"read,omitempty"`
+	Starred *bool `json:"starred,omitempty"`
+	Archive *bool `json:"archive,omitempty"`
+	Spam    *bool `json:"spam,omitempty"`
 }
 
 // Contact represents a mailbox address-book contact.
 type Contact struct {
-	ID        int64
-	TenantID  int64
-	MailboxID int64
-	Name      string
-	Email     string
-	Phone     string
-	Notes     string
+	ID        int64  `json:"id"`
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Phone     string `json:"phone,omitempty"`
+	Notes     string `json:"notes,omitempty"`
 }
 
 // CalendarEvent represents a mailbox calendar event.
 type CalendarEvent struct {
-	ID          int64
-	TenantID    int64
-	MailboxID   int64
-	Title       string
-	Description string
-	Location    string
-	StartAt     time.Time
-	EndAt       time.Time
-	AllDay      bool
+	ID          int64     `json:"id"`
+	TenantID    int64     `json:"tenant_id"`
+	MailboxID   int64     `json:"mailbox_id"`
+	Title       string    `json:"title"`
+	Description string    `json:"description,omitempty"`
+	Location    string    `json:"location,omitempty"`
+	StartAt     time.Time `json:"start_at"`
+	EndAt       time.Time `json:"end_at"`
+	AllDay      bool      `json:"all_day"`
 }
 
 // ListOptions holds pagination and filtering parameters.
 type ListOptions struct {
-	FolderID int64
-	Limit    int
-	Offset   int
+	FolderID int64 `json:"folder_id,omitempty"`
+	Limit    int   `json:"limit,omitempty"`
+	Offset   int   `json:"offset,omitempty"`
 }
 
 // Store abstracts tenant- and mailbox-scoped persistence for OpenMail.

@@ -178,5 +178,9 @@ func (h *DeliveryHandler) CollectorHealth(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"collectors": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"stream": r.Stream, "source_identity": r.SourceIdentity, "generation": r.Generation, "byte_offset": r.ByteOffset, "gap_reason": r.GapReason, "observed_at": microTimePtr(r.ObservedAt), "updated_at": microTime(r.UpdatedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"collectors": out})
 }

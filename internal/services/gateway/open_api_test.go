@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +18,13 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
 	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
+	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
+	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
 )
 
 type memAPIKeyStore struct {
@@ -74,6 +80,20 @@ func (s *memAPIKeyStore) TouchLastUsed(_ context.Context, id int64, usedAt time.
 	return nil
 }
 
+func (s *memAPIKeyStore) List(_ context.Context, tenantID *int64) ([]*apikey.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*apikey.Record
+	for _, k := range s.keys {
+		if tenantID != nil && (k.TenantID == nil || *k.TenantID != *tenantID) {
+			continue
+		}
+		cp := *k
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
 type memPATStore struct {
 	mu   sync.Mutex
 	next int64
@@ -125,6 +145,20 @@ func (s *memPATStore) TouchLastUsed(_ context.Context, id int64, usedAt time.Tim
 		p.LastUsedAt = &usedAt
 	}
 	return nil
+}
+
+func (s *memPATStore) List(_ context.Context, tenantID int64) ([]*pat.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*pat.Record
+	for _, p := range s.pats {
+		if tenantID > 0 && p.TenantID != tenantID {
+			continue
+		}
+		cp := *p
+		out = append(out, &cp)
+	}
+	return out, nil
 }
 
 type memGrantStore struct {
@@ -450,4 +484,561 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 	if !strings.Contains(recCreate.Body.String(), `"urk_`) {
 		t.Fatalf("expected plaintext urk_ token in response, got %s", recCreate.Body.String())
 	}
+}
+
+func TestOpenAPISessionBearerAndRoleIsolation(t *testing.T) {
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	pats, err := pat.NewService(newMemPATStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+	grantSvc, err := grants.New(newMemGrantStore(), time.Now)
+	if err != nil {
+		t.Fatalf("grants.New: %v", err)
+	}
+
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			PATs:    pats,
+			Grants:  grantSvc,
+			SessionResolver: func(_ context.Context, r *http.Request) (*principal.Principal, error) {
+				auth := r.Header.Get("Authorization")
+				switch auth {
+				case "Bearer session-member":
+					return &principal.Principal{
+						TenantID: 10,
+						UserID:   77,
+						Role:     "member",
+						AuthType: principal.AuthTypeSession,
+						Scopes:   []string{"domains:read", "mailboxes:read", "aliases:read"},
+					}, nil
+				case "Bearer session-admin":
+					return &principal.Principal{
+						TenantID: 10,
+						UserID:   88,
+						Role:     "admin",
+						AuthType: principal.AuthTypeSession,
+						Scopes:   []string{"api_keys:read", "api_keys:write", "compliance:write"},
+					}, nil
+				default:
+					return nil, errors.New("invalid session")
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// Member session via Authorization: Bearer cannot access admin endpoints -> 403.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/open/v1/api-keys", ""},
+		{http.MethodPost, "/api/open/v1/api-keys", `{"name":"x","scopes":["domains:read"]}`},
+		{http.MethodDelete, "/api/open/v1/api-keys/1", ""},
+		{http.MethodPost, "/api/open/v1/compliance/grants", `{"target_mailbox_id":1,"reason":"test","expires_at":"2099-01-01T00:00:00Z"}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer session-member")
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s %s with member bearer: got %d, want 403 (body=%s)", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// Admin session via Authorization: Bearer succeeds on GET /api-keys -> 200.
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqAdmin.Header.Set("Authorization", "Bearer session-admin")
+	wAdmin := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wAdmin, reqAdmin)
+	if wAdmin.Code != http.StatusOK {
+		t.Fatalf("GET /api-keys with admin bearer: got %d, want 200 (body=%s)", wAdmin.Code, wAdmin.Body.String())
+	}
+
+	// POST /compliance/grants forces ApprovedByUserID and GrantedToUserID to p.UserID (88).
+	reqGrant := httptest.NewRequest(http.MethodPost, "/api/open/v1/compliance/grants", strings.NewReader(`{
+		"tenant_id": 999,
+		"target_mailbox_id": 100,
+		"granted_to_user_id": 1,
+		"approved_by_user_id": 2,
+		"reason": "audit",
+		"expires_at": "2099-01-01T00:00:00Z"
+	}`))
+	reqGrant.Header.Set("Authorization", "Bearer session-admin")
+	reqGrant.Header.Set("Content-Type", "application/json")
+	wGrant := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wGrant, reqGrant)
+	if wGrant.Code != http.StatusCreated {
+		t.Fatalf("POST /compliance/grants: got %d, want 201 (body=%s)", wGrant.Code, wGrant.Body.String())
+	}
+	var createdGrant grants.Grant
+	if err := json.Unmarshal(wGrant.Body.Bytes(), &createdGrant); err != nil {
+		t.Fatalf("unmarshal grant: %v", err)
+	}
+	if createdGrant.TenantID != 10 || createdGrant.ApprovedByUserID != 88 || createdGrant.GrantedToUserID != 88 {
+		t.Fatalf("unexpected grant IDs (IDOR/spoof): %+v", createdGrant)
+	}
+}
+
+func TestOpenAPICrossTenantIDORRejection(t *testing.T) {
+	ctx := context.Background()
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	pats, err := pat.NewService(newMemPATStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+
+	t10 := int64(10)
+	t20 := int64(20)
+	key10, err := apiKeys.Create(ctx, apikey.CreateParams{
+		TenantID:        &t10,
+		CreatedByUserID: 1,
+		Name:            "t10-key",
+		ScopeLevel:      apikey.ScopeLevelTenant,
+		Scopes:          []string{"api_keys:read", "api_keys:write"},
+	})
+	if err != nil {
+		t.Fatalf("create key10: %v", err)
+	}
+	key20, err := apiKeys.Create(ctx, apikey.CreateParams{
+		TenantID:        &t20,
+		CreatedByUserID: 2,
+		Name:            "t20-key",
+		ScopeLevel:      apikey.ScopeLevelTenant,
+		Scopes:          []string{"api_keys:read"},
+	})
+	if err != nil {
+		t.Fatalf("create key20: %v", err)
+	}
+
+	pat100, err := pats.Create(ctx, pat.CreateParams{
+		TenantID:  10,
+		MailboxID: 100,
+		UserID:    50,
+		Name:      "mb100",
+		Scopes:    []string{"pats:read", "pats:write"},
+	})
+	if err != nil {
+		t.Fatalf("create pat100: %v", err)
+	}
+	pat101, err := pats.Create(ctx, pat.CreateParams{
+		TenantID:  10,
+		MailboxID: 101,
+		UserID:    51,
+		Name:      "mb101",
+		Scopes:    []string{"pats:read"},
+	})
+	if err != nil {
+		t.Fatalf("create pat101: %v", err)
+	}
+
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			PATs:    pats,
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// Tenant 10 admin cannot delete Tenant 20 API key -> 404.
+	reqDelKey := httptest.NewRequest(http.MethodDelete, "/api/open/v1/api-keys/"+strconv.FormatInt(key20.Key.ID, 10), nil)
+	reqDelKey.Header.Set("Authorization", "Bearer "+key10.Plaintext)
+	wDelKey := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wDelKey, reqDelKey)
+	if wDelKey.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant DELETE /api-keys: got %d, want 404 (body=%s)", wDelKey.Code, wDelKey.Body.String())
+	}
+
+	// Mailbox 100 PAT cannot delete Mailbox 101 PAT -> 404.
+	reqDelPAT := httptest.NewRequest(http.MethodDelete, "/api/open/v1/pats/"+strconv.FormatInt(pat101.Token.ID, 10), nil)
+	reqDelPAT.Header.Set("Authorization", "Bearer "+pat100.Plaintext)
+	wDelPAT := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wDelPAT, reqDelPAT)
+	if wDelPAT.Code != http.StatusNotFound {
+		t.Fatalf("cross-mailbox DELETE /pats: got %d, want 404 (body=%s)", wDelPAT.Code, wDelPAT.Body.String())
+	}
+
+	// Mailbox 100 PAT GET /pats only sees mailbox 100's PAT.
+	reqListPAT := httptest.NewRequest(http.MethodGet, "/api/open/v1/pats", nil)
+	reqListPAT.Header.Set("Authorization", "Bearer "+pat100.Plaintext)
+	wListPAT := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wListPAT, reqListPAT)
+	if wListPAT.Code != http.StatusOK {
+		t.Fatalf("GET /pats: got %d, want 200", wListPAT.Code)
+	}
+	if strings.Contains(wListPAT.Body.String(), `"mb101"`) {
+		t.Fatalf("mailbox 100 PAT leaked mailbox 101 PAT: %s", wListPAT.Body.String())
+	}
+}
+
+type memWebhookStore struct {
+	mu        sync.Mutex
+	endpoints map[int64]webhook.Endpoint
+}
+
+func (m *memWebhookStore) ListEnabledEndpoints(_ context.Context, _ int64, _ string) ([]webhook.Endpoint, error) {
+	return nil, nil
+}
+func (m *memWebhookStore) GetEndpoint(_ context.Context, tenantID, endpointID int64) (webhook.Endpoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ep, ok := m.endpoints[endpointID]
+	if !ok || ep.TenantID != tenantID {
+		return webhook.Endpoint{}, webhook.ErrEndpointNotFound
+	}
+	return ep, nil
+}
+func (m *memWebhookStore) CreateDelivery(_ context.Context, _ webhook.Delivery) (int64, error) {
+	return 1, nil
+}
+func (m *memWebhookStore) GetDelivery(_ context.Context, _, _ int64) (webhook.Delivery, []byte, error) {
+	return webhook.Delivery{}, nil, webhook.ErrDeliveryNotFound
+}
+func (m *memWebhookStore) MarkDeliverySucceeded(_ context.Context, _, _, _ int64, _ int, _ time.Time) error {
+	return nil
+}
+func (m *memWebhookStore) MarkDeliveryFailed(_ context.Context, _, _, _ int64, _ int, _ *int, _ string, _ *time.Time, _ time.Time, _ bool, _ string) error {
+	return nil
+}
+func (m *memWebhookStore) UpdateEndpointEnabled(_ context.Context, tenantID, endpointID int64, enabled bool) (webhook.Endpoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ep, ok := m.endpoints[endpointID]
+	if !ok || ep.TenantID != tenantID {
+		return webhook.Endpoint{}, webhook.ErrEndpointNotFound
+	}
+	ep.Enabled = enabled
+	m.endpoints[endpointID] = ep
+	return ep, nil
+}
+
+type memPluginStore struct {
+	mu      sync.Mutex
+	plugins map[string]plugin.PluginRecord
+	tenants map[string]plugin.TenantPluginRecord
+}
+
+func (m *memPluginStore) UpsertPlugin(_ context.Context, rec plugin.PluginRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.plugins[rec.ID] = rec
+	return nil
+}
+func (m *memPluginStore) GetPlugin(_ context.Context, pluginID string) (plugin.PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	return p, nil
+}
+func (m *memPluginStore) ListPlugins(_ context.Context) ([]plugin.PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []plugin.PluginRecord
+	for _, p := range m.plugins {
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (m *memPluginStore) ApprovePlugin(_ context.Context, pluginID string, approved, enabled bool) (plugin.PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.ApprovedByOperator = approved
+	p.Enabled = enabled
+	m.plugins[pluginID] = p
+	return p, nil
+}
+func (m *memPluginStore) DeletePlugin(_ context.Context, pluginID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.plugins, pluginID)
+	return nil
+}
+func (m *memPluginStore) UpsertTenantPlugin(_ context.Context, rec plugin.TenantPluginRecord) (plugin.TenantPluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec.ID = 1
+	m.tenants[strconv.FormatInt(rec.TenantID, 10)+":"+rec.PluginID] = rec
+	return rec, nil
+}
+func (m *memPluginStore) GetTenantPlugin(_ context.Context, tenantID int64, pluginID string) (plugin.TenantPluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.tenants[strconv.FormatInt(tenantID, 10)+":"+pluginID]
+	if !ok {
+		return plugin.TenantPluginRecord{}, plugin.ErrPluginNotFound
+	}
+	return r, nil
+}
+func (m *memPluginStore) ListTenantPlugins(_ context.Context, tenantID int64) ([]plugin.TenantPluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []plugin.TenantPluginRecord
+	for _, r := range m.tenants {
+		if r.TenantID == tenantID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+func (m *memPluginStore) SetTenantPluginEnabled(_ context.Context, tenantID int64, pluginID string, enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := strconv.FormatInt(tenantID, 10) + ":" + pluginID
+	r, ok := m.tenants[k]
+	if !ok {
+		return plugin.ErrPluginNotFound
+	}
+	r.Enabled = enabled
+	m.tenants[k] = r
+	return nil
+}
+func (m *memPluginStore) UpdateTenantPluginConfig(_ context.Context, tenantID int64, pluginID string, config json.RawMessage) (plugin.TenantPluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := strconv.FormatInt(tenantID, 10) + ":" + pluginID
+	r, ok := m.tenants[k]
+	if !ok {
+		return plugin.TenantPluginRecord{}, plugin.ErrPluginNotFound
+	}
+	r.Config = config
+	m.tenants[k] = r
+	return r, nil
+}
+func (m *memPluginStore) ListEnabledHooksByStage(_ context.Context, _ string) ([]plugin.HookRecord, error) {
+	return nil, nil
+}
+
+type memPluginBinder struct{}
+
+func (memPluginBinder) BindClient(_ context.Context, _ int64, pluginID string, _ []string) (string, error) {
+	return "urc_" + pluginID, nil
+}
+
+type memAdminStore struct {
+	nextAlias int64
+}
+
+func (m *memAdminStore) CreateTenant(_ context.Context, t admin.Tenant) (admin.Tenant, error) {
+	return t, nil
+}
+func (m *memAdminStore) GetTenant(_ context.Context, _ int64) (admin.Tenant, error) {
+	return admin.Tenant{}, admin.ErrNotFound
+}
+func (m *memAdminStore) ListTenants(_ context.Context, _ int64, _ int) ([]admin.Tenant, error) {
+	return nil, nil
+}
+func (m *memAdminStore) UpdateTenant(_ context.Context, t admin.Tenant, _ string) (admin.Tenant, error) {
+	return t, nil
+}
+func (m *memAdminStore) CreateDomain(_ context.Context, d admin.Domain) (admin.Domain, error) {
+	return d, nil
+}
+func (m *memAdminStore) GetDomain(_ context.Context, tenantID, domainID int64) (admin.Domain, error) {
+	return admin.Domain{ID: domainID, TenantID: tenantID, FQDN: "example.com", Status: admin.DomainStatusActive}, nil
+}
+func (m *memAdminStore) ListDomains(_ context.Context, _, _ int64, _ int) ([]admin.Domain, error) {
+	return nil, nil
+}
+func (m *memAdminStore) UpdateDomain(_ context.Context, d admin.Domain, _ string) (admin.Domain, error) {
+	return d, nil
+}
+func (m *memAdminStore) CreateMailbox(_ context.Context, mb admin.Mailbox) (admin.Mailbox, error) {
+	return mb, nil
+}
+func (m *memAdminStore) GetMailbox(_ context.Context, _, _ int64) (admin.Mailbox, error) {
+	return admin.Mailbox{}, admin.ErrNotFound
+}
+func (m *memAdminStore) ListMailboxes(_ context.Context, _, _ int64, _ int) ([]admin.Mailbox, error) {
+	return nil, nil
+}
+func (m *memAdminStore) UpdateMailbox(_ context.Context, mb admin.Mailbox, _ string) (admin.Mailbox, error) {
+	return mb, nil
+}
+func (m *memAdminStore) DeleteMailbox(_ context.Context, _, _ int64) error { return nil }
+func (m *memAdminStore) CreateAlias(_ context.Context, a admin.Alias) (admin.Alias, error) {
+	m.nextAlias++
+	a.ID = m.nextAlias
+	return a, nil
+}
+func (m *memAdminStore) ListAliases(_ context.Context, _, _ int64, _ int) ([]admin.Alias, error) {
+	return nil, nil
+}
+func (m *memAdminStore) DeleteAlias(_ context.Context, _, _ int64) error { return nil }
+
+func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
+	whStore := &memWebhookStore{
+		endpoints: map[int64]webhook.Endpoint{
+			1: {ID: 1, TenantID: 10, URL: "https://example.com/hook", Enabled: true},
+		},
+	}
+	whDispatcher, err := webhook.NewDispatcher(whStore, webhook.Config{})
+	if err != nil {
+		t.Fatalf("webhook.NewDispatcher: %v", err)
+	}
+	plugSvc, err := plugin.NewService(&memPluginStore{
+		plugins: make(map[string]plugin.PluginRecord),
+		tenants: make(map[string]plugin.TenantPluginRecord),
+	}, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	mktSvc, err := marketplace.New(marketplace.Options{
+		LocalCatalog: []marketplace.IndexEntry{
+			{ID: "spam-filter", Kind: marketplace.KindPlugin, Name: "Spam Filter"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marketplace.New: %v", err)
+	}
+	adminSvc, err := admin.New(&memAdminStore{})
+	if err != nil {
+		t.Fatalf("admin.New: %v", err)
+	}
+
+	// Verify RegisterInternalClient works even when DynamicRegistrationEnabled is false.
+	oauthSvc, err := oauth.NewService(&noopOAuthStore{}, "test-pepper")
+	if err != nil {
+		t.Fatalf("oauth.NewService: %v", err)
+	}
+	if _, err := oauthSvc.RegisterDynamicClient(context.Background(), oauth.DynamicClientRegistrationRequest{ClientName: "x"}); !errors.Is(err, oauth.ErrDynamicRegistrationDisabled) {
+		t.Fatalf("expected ErrDynamicRegistrationDisabled, got %v", err)
+	}
+	tid := int64(10)
+	if resp, err := oauthSvc.RegisterInternalClient(context.Background(), oauth.DynamicClientRegistrationRequest{
+		TenantID:                &tid,
+		ClientName:              "plugin:test",
+		GrantTypes:              []string{oauth.GrantClientCredentials},
+		TokenEndpointAuthMethod: oauth.TokenAuthMethodClientSecretBasic,
+	}); err != nil || resp.Client == nil || !resp.Client.Approved {
+		t.Fatalf("RegisterInternalClient failed: resp=%+v err=%v", resp, err)
+	}
+
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			Admin:       adminSvc,
+			Webhooks:    whDispatcher,
+			Plugins:     plugSvc,
+			Marketplace: mktSvc,
+			SessionResolver: func(_ context.Context, r *http.Request) (*principal.Principal, error) {
+				tid := int64(0)
+				if r.Header.Get("Authorization") == "Bearer tenant-admin-tok" {
+					tid = 10
+				}
+				return &principal.Principal{
+					TenantID: tid,
+					UserID:   1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"webhooks:write", "plugins:read", "plugins:write", "aliases:write"},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. PATCH /webhooks/:id
+	reqPatchWH := httptest.NewRequest(http.MethodPatch, "/api/open/v1/webhooks/1?tenant_id=10", strings.NewReader(`{"enabled":false}`))
+	reqPatchWH.Header.Set("Authorization", "Bearer admin-tok")
+	reqPatchWH.Header.Set("Content-Type", "application/json")
+	wPatchWH := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wPatchWH, reqPatchWH)
+	if wPatchWH.Code != http.StatusOK || !strings.Contains(wPatchWH.Body.String(), `"enabled":false`) {
+		t.Fatalf("PATCH /webhooks/1: code=%d body=%s", wPatchWH.Code, wPatchWH.Body.String())
+	}
+
+	// 2. POST /plugins & PATCH /plugins/:id
+	digest := "sha256:" + strings.Repeat("a", 64)
+	reqInstall := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"spam-filter","version":"1.0.0","scopes":["mail:read"],"events":[]},"image_digest":"`+digest+`"}`))
+	reqInstall.Header.Set("Authorization", "Bearer admin-tok")
+	reqInstall.Header.Set("Content-Type", "application/json")
+	wInstall := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wInstall, reqInstall)
+	if wInstall.Code != http.StatusCreated {
+		t.Fatalf("POST /plugins: code=%d body=%s", wInstall.Code, wInstall.Body.String())
+	}
+
+	reqApprove := httptest.NewRequest(http.MethodPatch, "/api/open/v1/plugins/spam-filter", strings.NewReader(`{"approved":true,"enabled":true}`))
+	reqApprove.Header.Set("Authorization", "Bearer admin-tok")
+	reqApprove.Header.Set("Content-Type", "application/json")
+	wApprove := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wApprove, reqApprove)
+	if wApprove.Code != http.StatusOK || !strings.Contains(wApprove.Body.String(), `"approved_by_operator":true`) {
+		t.Fatalf("PATCH /plugins/spam-filter: code=%d body=%s", wApprove.Code, wApprove.Body.String())
+	}
+
+	// 3. GET /marketplace/catalog with TenantID=0
+	reqMkt := httptest.NewRequest(http.MethodGet, "/api/open/v1/marketplace/catalog", nil)
+	reqMkt.Header.Set("Authorization", "Bearer admin-tok")
+	wMkt := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wMkt, reqMkt)
+	if wMkt.Code != http.StatusOK || !strings.Contains(wMkt.Body.String(), `"spam-filter"`) {
+		t.Fatalf("GET /marketplace/catalog: code=%d body=%s", wMkt.Code, wMkt.Body.String())
+	}
+
+	// 4. POST /aliases
+	reqAlias := httptest.NewRequest(http.MethodPost, "/api/open/v1/aliases", strings.NewReader(`{"tenant_id":10,"domain_id":1,"local_part":"sales","target":"team@example.com","kind":"alias","active":true}`))
+	reqAlias.Header.Set("Authorization", "Bearer tenant-admin-tok")
+	reqAlias.Header.Set("Content-Type", "application/json")
+	wAlias := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wAlias, reqAlias)
+	if wAlias.Code != http.StatusCreated || !strings.Contains(wAlias.Body.String(), `"local_part":"sales"`) {
+		t.Fatalf("POST /aliases: code=%d body=%s", wAlias.Code, wAlias.Body.String())
+	}
+}
+
+type noopOAuthStore struct{}
+
+func (noopOAuthStore) CreateClient(_ context.Context, rec *oauth.ClientRecord) (*oauth.ClientRecord, error) {
+	return rec, nil
+}
+func (noopOAuthStore) GetClientByID(_ context.Context, _ string) (*oauth.ClientRecord, error) {
+	return nil, oauth.ErrNotFound
+}
+func (noopOAuthStore) CreateAuthCode(_ context.Context, _ *oauth.AuthCodeRecord) error { return nil }
+func (noopOAuthStore) ConsumeAuthCode(_ context.Context, _ string, _ time.Time) (*oauth.AuthCodeRecord, error) {
+	return nil, oauth.ErrInvalidGrant
+}
+func (noopOAuthStore) CreateToken(_ context.Context, rec *oauth.TokenRecord) (*oauth.TokenRecord, error) {
+	return rec, nil
+}
+func (noopOAuthStore) GetTokenByAccessHash(_ context.Context, _ string) (*oauth.TokenRecord, error) {
+	return nil, oauth.ErrNotFound
+}
+func (noopOAuthStore) GetTokenByRefreshHash(_ context.Context, _ string) (*oauth.TokenRecord, error) {
+	return nil, oauth.ErrNotFound
+}
+func (noopOAuthStore) MarkTokenRotated(_ context.Context, _ int64, _ time.Time) error { return nil }
+func (noopOAuthStore) RevokeTokenByHash(_ context.Context, _ string, _ time.Time) error {
+	return nil
+}
+func (noopOAuthStore) RevokeTokenFamily(_ context.Context, _ string, _ time.Time) error {
+	return nil
 }

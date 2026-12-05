@@ -159,6 +159,62 @@ func (s *PGStore) Revoke(ctx context.Context, id int64, revokedAt time.Time) err
 	return nil
 }
 
+// RevokeForTenant revokes a PAT only when it belongs to tenantID.
+func (s *PGStore) RevokeForTenant(ctx context.Context, tenantID, id int64, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("pat: nil pgx pool")
+	}
+	var affected int64
+	err := s.withTenantTx(ctx, tenantID, 0, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE identity.personal_access_tokens
+			 SET revoked_at = $3
+			 WHERE id = $1 AND tenant_id = $2`,
+			id, tenantID, revokedAt,
+		)
+		if err != nil {
+			return err
+		}
+		affected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeForMailbox revokes a PAT only when it belongs to tenantID and mailboxID.
+func (s *PGStore) RevokeForMailbox(ctx context.Context, tenantID, mailboxID, id int64, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("pat: nil pgx pool")
+	}
+	var affected int64
+	err := s.withTenantTx(ctx, tenantID, mailboxID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE identity.personal_access_tokens
+			 SET revoked_at = $4
+			 WHERE id = $1 AND tenant_id = $2 AND mailbox_id = $3`,
+			id, tenantID, mailboxID, revokedAt,
+		)
+		if err != nil {
+			return err
+		}
+		affected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("pat: nil pgx pool")

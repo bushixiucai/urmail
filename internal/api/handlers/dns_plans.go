@@ -53,7 +53,11 @@ func (h *DNSPlanHandler) Credentials(c *gin.Context) {
 		dnsError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"credentials": rows})
+	items := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, gin.H{"id": r.ID, "tenant_id": r.TenantID, "domain_id": r.DomainID, "provider": r.Provider, "zone_name": r.ZoneName, "zone_id": r.ZoneID, "version": r.Version, "enabled": r.Enabled, "verified_at": microTimePtr(r.VerifiedAt), "revoked_at": microTimePtr(r.RevokedAt), "updated_at": microTime(r.UpdatedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"credentials": items})
 }
 
 // SaveCredential probes the exact zone read-only before encrypted persistence.
@@ -135,7 +139,7 @@ func (h *DNSPlanHandler) Plans(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(rows))
 	for _, p := range rows {
-		items = append(items, gin.H{"id": p.ID, "domain_id": p.DomainID, "kind": p.Kind, "status": p.Status, "source_digest": p.SourceDigest, "before_records": json.RawMessage(p.BeforeRecords), "desired_records": json.RawMessage(p.DesiredRecords), "changes": json.RawMessage(p.Changes), "last_error_code": p.LastErrorCode, "expires_at": p.ExpiresAt, "created_at": p.CreatedAt, "updated_at": p.UpdatedAt})
+		items = append(items, gin.H{"id": p.ID, "domain_id": p.DomainID, "kind": p.Kind, "status": p.Status, "source_digest": p.SourceDigest, "before_records": json.RawMessage(p.BeforeRecords), "desired_records": json.RawMessage(p.DesiredRecords), "changes": json.RawMessage(p.Changes), "last_error_code": p.LastErrorCode, "expires_at": microTime(p.ExpiresAt), "created_at": microTime(p.CreatedAt), "updated_at": microTime(p.UpdatedAt)})
 	}
 	c.JSON(http.StatusOK, gin.H{"plans": items})
 }

@@ -11,6 +11,8 @@ import (
 	"math/big"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // selfSignedPEM generates a short-lived certificate for pure-function probes.
@@ -176,5 +178,26 @@ func TestProbeCertificateDaysRemainingTLSEndpoint(t *testing.T) {
 	}
 	if _, err = ProbeCertificateDaysRemaining(context.Background(), "127.0.0.1:1", now); err == nil {
 		t.Fatal("closed endpoint must error")
+	}
+}
+
+func TestPublishAlertSeverityDeletesStaleLabels(t *testing.T) {
+	const kind = "telemetry_certificate_expiring"
+	PublishAlertSeverity(kind, true, SeverityInfo)
+	if v := testutil.ToFloat64(alertActive.WithLabelValues(kind, SeverityInfo)); v != 1 {
+		t.Fatalf("expected info=1, got %v", v)
+	}
+	// Escalate to critical; info must be removed so only critical=1 remains.
+	PublishAlertSeverity(kind, true, SeverityCritical)
+	if v := testutil.ToFloat64(alertActive.WithLabelValues(kind, SeverityCritical)); v != 1 {
+		t.Fatalf("expected critical=1, got %v", v)
+	}
+	if v := testutil.ToFloat64(alertActive.WithLabelValues(kind, SeverityInfo)); v != 0 {
+		t.Fatalf("expected stale info=0, got %v", v)
+	}
+	// Resolve with default severity; critical must be removed too.
+	PublishAlertSeverity(kind, false, "")
+	if v := testutil.ToFloat64(alertActive.WithLabelValues(kind, SeverityCritical)); v != 0 {
+		t.Fatalf("expected resolved critical=0, got %v", v)
 	}
 }

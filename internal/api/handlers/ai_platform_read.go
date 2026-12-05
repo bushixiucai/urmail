@@ -86,9 +86,9 @@ func (h *AIConfigurationHandler) PlatformUsage(c *gin.Context) {
 		item["status"] = row.Status
 		item["reserved_cost_micros"] = row.ReservedCostMicros
 		item["actual_cost_micros"] = row.ActualCostMicros
-		item["period_start"] = row.PeriodStart
-		item["period_end"] = row.PeriodEnd
-		item["updated_at"] = row.UpdatedAt
+		item["period_start"] = microTime(row.PeriodStart)
+		item["period_end"] = microTime(row.PeriodEnd)
+		item["updated_at"] = microTime(row.UpdatedAt)
 		metadata = append(metadata, item)
 	}
 	c.JSON(200, gin.H{"requests": metadata})

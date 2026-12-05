@@ -62,16 +62,29 @@ func (m *ApplyManager) ObserveHost(raw json.RawMessage) (string, string, error) 
 	observation.ObservedAt = time.Now().UTC()
 	observation.Filesystems = map[string]FilesystemObservation{}
 	observation.Daemons = map[string]bool{}
-	for _, path := range []string{"/var/mail", "/var/lib/urmail"} {
+	for _, entry := range []struct {
+		key   string
+		paths []string
+	}{
+		{key: "/var/mail", paths: []string{"/srv/urmail/data/mail", "/var/mail"}},
+		{key: "/var/lib/urmail", paths: []string{"/var/lib/urmail"}},
+	} {
 		var stat syscall.Statfs_t
-		if err = syscall.Statfs(path, &stat); err != nil {
+		var statErr error
+		for _, candidate := range entry.paths {
+			statErr = syscall.Statfs(candidate, &stat)
+			if statErr == nil {
+				break
+			}
+		}
+		if statErr != nil {
 			return "", "", fmt.Errorf("host fixed storage unavailable")
 		}
 		if stat.Bsize <= 0 {
 			return "", "", errors.New("host fixed storage block size unavailable")
 		}
 		blockSize := uint64(stat.Bsize)
-		observation.Filesystems[path] = FilesystemObservation{Total: stat.Blocks * blockSize, Available: stat.Bavail * blockSize, Inodes: stat.Files, AvailableInodes: stat.Ffree}
+		observation.Filesystems[entry.key] = FilesystemObservation{Total: stat.Blocks * blockSize, Available: stat.Bavail * blockSize, Inodes: stat.Files, AvailableInodes: stat.Ffree}
 	}
 	if m != nil && m.isComposeRendered() {
 		observation.ComposeMode = true

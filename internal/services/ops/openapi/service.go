@@ -115,10 +115,10 @@ type Alert struct {
 
 // ListAlertsFilter configures alert listing and pagination.
 type ListAlertsFilter struct {
-	TenantID *int64
-	Severity AlertSeverity
-	Cursor   string
-	Limit    int
+	TenantID *int64        `json:"tenant_id,omitempty"`
+	Severity AlertSeverity `json:"severity,omitempty"`
+	Cursor   string        `json:"cursor,omitempty"`
+	Limit    int           `json:"limit,omitempty"`
 }
 
 // AlertPage is a cursor-paginated page of operational alerts.
