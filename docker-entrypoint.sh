@@ -89,13 +89,6 @@ if [ "$cmd" = "urmaild" ] || [ "$cmd" = "serve" ]; then
     target=$(urmailctl config startup-database)
     case "$target" in
         postgres) export URMAIL_DB_ENGINE=postgres ;;
-        /*)
-            export URMAIL_DB_ENGINE=sqlite URMAIL_SQLITE_PATH="$target"
-            if [ "$(sqlite3 -readonly "$target" 'PRAGMA integrity_check;')" != "ok" ]; then
-                echo "[entrypoint] SQLite integrity check failed" >&2
-                exit 1
-            fi
-            ;;
         *) echo "[entrypoint] unrecognized startup database" >&2; exit 1 ;;
     esac
     mkdir -p "$CONFIG_DIR"

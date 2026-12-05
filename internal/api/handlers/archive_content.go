@@ -249,7 +249,11 @@ func (h *ArchiveContentHandler) Search(c *gin.Context) {
 	if !archiveAccessAudit(c, q, tenant, user, "archive.content_search", "") {
 		return
 	}
-	c.JSON(200, gin.H{"entries": rows, "next_cursor": next})
+	entries := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		entries = append(entries, gin.H{"id": r.ID, "mailbox_id": r.MailboxID, "message_id": r.MessageID, "subject": r.Subject, "from_addr": r.FromAddr, "to_addr": r.ToAddr, "received_at": microTime(r.ReceivedAt), "size_bytes": r.SizeBytes, "legal_hold": r.LegalHold, "deleted_at": microTimePtr(r.DeletedAt)})
+	}
+	c.JSON(200, gin.H{"entries": entries, "next_cursor": next})
 }
 
 // RetentionPreview returns an expiring immutable candidate count and digest.

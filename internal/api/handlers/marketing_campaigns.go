@@ -174,7 +174,11 @@ func (h *MarketingHandler) Templates(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"templates": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, marketingTemplateDTO(r))
+	}
+	c.JSON(http.StatusOK, gin.H{"templates": out})
 }
 
 // CreateTemplate validates subject/header boundaries and preserves plain text.
@@ -197,7 +201,7 @@ func (h *MarketingHandler) CreateTemplate(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"template": row})
+	c.JSON(http.StatusCreated, gin.H{"template": marketingTemplateDTO(row)})
 }
 
 // Lists returns bounded contact-list metadata.
@@ -211,7 +215,11 @@ func (h *MarketingHandler) Lists(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"lists": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, marketingListDTO(r))
+	}
+	c.JSON(http.StatusOK, gin.H{"lists": out})
 }
 
 // CreateList creates an empty list, without import or egress side effects.
@@ -232,7 +240,7 @@ func (h *MarketingHandler) CreateList(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"list": row})
+	c.JSON(http.StatusCreated, gin.H{"list": marketingListDTO(row)})
 }
 
 // Contacts returns up to 1000 list entries in the tenant transaction.
@@ -250,7 +258,11 @@ func (h *MarketingHandler) Contacts(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"contacts": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"tenant_id": r.TenantID, "list_id": r.ListID, "email": r.Email, "consent_source": r.ConsentSource, "opted_in": r.OptedIn, "consent_at": microTimePtr(r.ConsentAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"contacts": out})
 }
 
 // ImportContacts requires explicit provenance and consent. Import never sends.
@@ -330,7 +342,11 @@ func (h *MarketingHandler) Campaigns(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"campaigns": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, marketingCampaignDTO(r))
+	}
+	c.JSON(http.StatusOK, gin.H{"campaigns": out})
 }
 
 // CreateCampaign creates a draft referencing tenant-qualified existing resources.
@@ -357,7 +373,7 @@ func (h *MarketingHandler) CreateCampaign(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"campaign": row})
+	c.JSON(http.StatusCreated, gin.H{"campaign": marketingCampaignDTO(row)})
 }
 
 // ConfirmCampaign is the explicit transition from draft to scheduled egress.
@@ -421,7 +437,7 @@ func (h *MarketingHandler) ChangeCampaign(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"campaign": row})
+	c.JSON(http.StatusOK, gin.H{"campaign": marketingCampaignDTO(row)})
 }
 
 // Recipients exposes bounded per-recipient results, including uncertain outcomes.
@@ -439,7 +455,11 @@ func (h *MarketingHandler) Recipients(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"recipients": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"id": r.ID, "tenant_id": r.TenantID, "campaign_id": r.CampaignID, "email": r.Email, "status": r.Status, "lease_owner": r.LeaseOwner, "lease_until": microTimePtr(r.LeaseUntil), "fence": r.Fence, "attempts": r.Attempts, "window_id": r.WindowID, "reserved": r.Reserved, "result_code": r.ResultCode, "next_attempt_at": microTimePtr(r.NextAttemptAt), "created_at": microTime(r.CreatedAt), "completed_at": microTimePtr(r.CompletedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"recipients": out})
 }
 
 // CampaignReport returns the tenant-visible outcome report for one campaign.
@@ -469,4 +489,16 @@ func (h *MarketingHandler) CampaignReport(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, row)
+}
+
+func marketingTemplateDTO(row store.MarketingTemplates) gin.H {
+	return gin.H{"id": row.ID, "tenant_id": row.TenantID, "name": row.Name, "subject": row.Subject, "text_body": row.TextBody, "created_at": microTime(row.CreatedAt)}
+}
+
+func marketingListDTO(row store.MarketingLists) gin.H {
+	return gin.H{"id": row.ID, "tenant_id": row.TenantID, "name": row.Name, "created_at": microTime(row.CreatedAt)}
+}
+
+func marketingCampaignDTO(row store.MarketingCampaigns) gin.H {
+	return gin.H{"id": row.ID, "tenant_id": row.TenantID, "name": row.Name, "channel_id": row.ChannelID, "template_id": row.TemplateID, "list_id": row.ListID, "status": row.Status, "subject_snapshot": row.SubjectSnapshot, "body_snapshot": row.BodySnapshot, "scheduled_at": microTimePtr(row.ScheduledAt), "created_at": microTime(row.CreatedAt)}
 }

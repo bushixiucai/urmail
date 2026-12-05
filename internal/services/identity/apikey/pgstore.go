@@ -171,6 +171,34 @@ func (s *PGStore) Revoke(ctx context.Context, id int64, revokedAt time.Time) err
 	return nil
 }
 
+// RevokeForTenant revokes an API key only when it belongs to tenantID.
+func (s *PGStore) RevokeForTenant(ctx context.Context, tenantID, id int64, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("apikey: nil pgx pool")
+	}
+	var affected int64
+	err := s.withTx(ctx, &tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE identity.api_keys
+			 SET revoked_at = $3
+			 WHERE id = $1 AND tenant_id = $2`,
+			id, tenantID, revokedAt,
+		)
+		if err != nil {
+			return err
+		}
+		affected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("apikey: nil pgx pool")

@@ -42,7 +42,7 @@ func (h *NotificationHandler) List(c *gin.Context) {
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gin.H{"id": row.ID, "kind": row.Kind, "message_key": row.MessageKey, "params": json.RawMessage(row.Params), "channel": row.Channel, "state": row.State, "created_at": row.CreatedAt, "read_at": row.ReadAt})
+		out = append(out, gin.H{"id": row.ID, "kind": row.Kind, "message_key": row.MessageKey, "params": json.RawMessage(row.Params), "channel": row.Channel, "state": row.State, "created_at": microTime(row.CreatedAt), "read_at": microTimePtr(row.ReadAt)})
 	}
 	c.JSON(200, gin.H{"notifications": out})
 }
@@ -59,5 +59,9 @@ func (h *NotificationHandler) Alerts(c *gin.Context) {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
-	c.JSON(200, gin.H{"alerts": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gin.H{"alert_key": row.AlertKey, "tenant_id": row.TenantID, "kind": row.Kind, "state": row.State, "first_seen_at": microTime(row.FirstSeenAt), "last_seen_at": microTime(row.LastSeenAt), "resolved_at": microTimePtr(row.ResolvedAt)})
+	}
+	c.JSON(200, gin.H{"alerts": out})
 }

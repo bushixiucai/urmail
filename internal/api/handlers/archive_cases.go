@@ -127,11 +127,12 @@ func (h *archiveCases) list(c *gin.Context) {
 		archiveCaseError(c, err)
 		return
 	}
-	if rows == nil {
-		rows = []store.ArchiveInvestigations{}
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, archiveInvestigationDTO(r))
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"cases": rows})
+	c.JSON(200, gin.H{"cases": out})
 }
 func (h *archiveCases) create(c *gin.Context) {
 	q, t, u, ok := h.principal(c, "full_content")
@@ -221,8 +222,9 @@ func (h *archiveCases) detail(c *gin.Context) {
 	for _, s := range sources {
 		safeSources = append(safeSources, gin.H{"id": s.ID, "mailbox_id": s.MailboxID, "subject": s.Subject, "size_bytes": s.SizeBytes, "raw_sha256": s.RawSha256, "legal_hold": s.LegalHold, "deleted": s.DeletedAt != 0})
 	}
-	if members == nil {
-		members = []store.ArchiveCasesMembersRow{}
+	safeMembers := make([]gin.H, 0, len(members))
+	for _, m := range members {
+		safeMembers = append(safeMembers, gin.H{"user_id": m.UserID, "email": m.Email, "removed_at": microTimePtr(m.RemovedAt)})
 	}
 	canExport, err := q.ArchiveCasesGrantEligible(c.Request.Context(), store.ArchiveCasesGrantEligibleParams{TenantID: t, UserID: u, Scope: "export"})
 	if err != nil {
@@ -233,7 +235,7 @@ func (h *archiveCases) detail(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"case": row, "members": members, "sources": safeSources, "approvals": approvals, "source_digest": digest, "actor_id": u, "can_manage": row.CreatedBy == u && row.Status == "open", "can_export": canExport})
+	c.JSON(200, gin.H{"case": archiveInvestigationDTO(row), "members": safeMembers, "sources": safeSources, "approvals": approvals, "source_digest": digest, "actor_id": u, "can_manage": row.CreatedBy == u && row.Status == "open", "can_export": canExport})
 }
 func (h *archiveCases) addMember(c *gin.Context)    { h.member(c, false) }
 func (h *archiveCases) removeMember(c *gin.Context) { h.member(c, true) }
@@ -488,4 +490,8 @@ func (h *archiveCases) withdraw(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
+}
+
+func archiveInvestigationDTO(r store.ArchiveInvestigations) gin.H {
+	return gin.H{"id": r.ID, "tenant_id": r.TenantID, "title": r.Title, "purpose": r.Purpose, "status": r.Status, "created_by": r.CreatedBy, "expires_at": microTime(r.ExpiresAt), "created_at": microTime(r.CreatedAt), "request_key": r.RequestKey, "version": r.Version, "updated_at": microTime(r.UpdatedAt)}
 }

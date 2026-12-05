@@ -59,7 +59,7 @@ func decodeMarketingFlow(c *gin.Context, target any) bool {
 	return true
 }
 func flowDefinitionResponse(row store.MarketingFlowDefinitions) gin.H {
-	return gin.H{"id": row.ID, "name": row.Name, "draft": json.RawMessage(row.Draft), "draft_revision": row.DraftRevision, "status": row.Status, "published_version": row.PublishedVersion, "created_at": row.CreatedAt, "updated_at": row.UpdatedAt, "reentry_policy": "once_per_recipient_per_version", "deactivation_policy": "pause_all_existing_versions"}
+	return gin.H{"id": row.ID, "name": row.Name, "draft": json.RawMessage(row.Draft), "draft_revision": row.DraftRevision, "status": row.Status, "published_version": row.PublishedVersion, "created_at": microTime(row.CreatedAt), "updated_at": microTime(row.UpdatedAt), "reentry_policy": "once_per_recipient_per_version", "deactivation_policy": "pause_all_existing_versions"}
 }
 func flowFailure(c *gin.Context, err error) bool {
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -97,7 +97,11 @@ func (h *marketingFlowHandler) list(c *gin.Context) {
 	if flowFailure(c, err) {
 		return
 	}
-	c.JSON(200, gin.H{"flows": rows, "worker_enabled": h.workerEnabled})
+	flows := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		flows = append(flows, gin.H{"id": r.ID, "name": r.Name, "draft_revision": r.DraftRevision, "status": r.Status, "published_version": r.PublishedVersion, "created_at": microTime(r.CreatedAt), "updated_at": microTime(r.UpdatedAt)})
+	}
+	c.JSON(200, gin.H{"flows": flows, "worker_enabled": h.workerEnabled})
 }
 
 type flowDraftInput struct {
@@ -395,7 +399,11 @@ func (h *marketingFlowHandler) versions(c *gin.Context) {
 		rows = rows[:50]
 		next = rows[49].ID
 	}
-	c.JSON(200, gin.H{"versions": rows, "next_cursor": next})
+	versions := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		versions = append(versions, gin.H{"id": r.ID, "version": r.Version, "draft_revision": r.DraftRevision, "runtime_flow_id": r.RuntimeFlowID, "published_by": r.PublishedBy, "created_at": microTime(r.CreatedAt)})
+	}
+	c.JSON(200, gin.H{"versions": versions, "next_cursor": next})
 }
 
 var flowEventKey = regexp.MustCompile(`^[A-Za-z0-9_.:-]{8,128}$`)
@@ -528,7 +536,7 @@ func (h *marketingFlowHandler) instances(c *gin.Context) {
 		case p.WaitUntil != 0 && timeutil.FromMicro(p.WaitUntil).After(time.Now()):
 			state = "waiting"
 		}
-		instances = append(instances, gin.H{"id": p.ID, "email": p.Email, "node": p.StepKey, "version": p.Version, "state": state, "error_code": p.LastError, "wait_until": p.WaitUntil, "next_attempt_at": p.NextAttemptAt, "attempt_count": p.AttemptCount, "delivery_uncertain": p.DeliveryUncertain, "updated_at": p.UpdatedAt})
+		instances = append(instances, gin.H{"id": p.ID, "email": p.Email, "node": p.StepKey, "version": p.Version, "state": state, "error_code": p.LastError, "wait_until": microTimePtr(p.WaitUntil), "next_attempt_at": microTimePtr(p.NextAttemptAt), "attempt_count": p.AttemptCount, "delivery_uncertain": p.DeliveryUncertain, "updated_at": microTime(p.UpdatedAt)})
 	}
 	c.JSON(200, gin.H{"instances": instances, "next_cursor": next})
 }
@@ -548,7 +556,11 @@ func (h *marketingFlowHandler) executions(c *gin.Context) {
 	if flowFailure(c, err) {
 		return
 	}
-	c.JSON(200, gin.H{"executions": rows})
+	executions := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		executions = append(executions, gin.H{"node_key": r.NodeKey, "lease_fence": r.LeaseFence, "status": r.Status, "error_code": r.ErrorCode, "created_at": microTime(r.CreatedAt)})
+	}
+	c.JSON(200, gin.H{"executions": executions})
 }
 func (h *marketingFlowHandler) retry(c *gin.Context) {
 	q, row, ok := h.definition(c)

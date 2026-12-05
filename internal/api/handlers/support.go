@@ -80,7 +80,7 @@ func (h *SupportHandler) List(c *gin.Context) {
 	if more {
 		rows = rows[:50]
 	}
-	c.JSON(200, gin.H{"tickets": rows, "has_more": more})
+	c.JSON(200, gin.H{"tickets": ticketDTOs(rows), "has_more": more})
 }
 
 // Create never accepts an arbitrary author, staff flag or assignment.
@@ -128,7 +128,7 @@ func (h *SupportHandler) Create(c *gin.Context) {
 			return
 		}
 	}
-	c.JSON(201, gin.H{"ticket": row})
+	c.JSON(201, gin.H{"ticket": ticketDTO(row)})
 }
 
 // Get returns escaped-by-renderer plain text, never executable rich content.
@@ -162,7 +162,7 @@ func (h *SupportHandler) Get(c *gin.Context) {
 	if more {
 		msgs = msgs[:100]
 	}
-	c.JSON(200, gin.H{"ticket": ticket, "messages": msgs, "attachments": attachments, "has_more": more})
+	c.JSON(200, gin.H{"ticket": ticketDTO(ticket), "messages": ticketMessageDTOs(msgs), "attachments": ticketAttachmentDTOs(attachments), "has_more": more})
 }
 
 type supportAttachment struct {
@@ -228,7 +228,7 @@ func (h *SupportHandler) Reply(c *gin.Context) {
 	if supportError(c, addSupportAttachments(c, q, t, row.ID, in.Attachments)) {
 		return
 	}
-	c.JSON(201, gin.H{"message": row})
+	c.JSON(201, gin.H{"message": ticketMessageDTO(row)})
 }
 
 // Status lets the ticket author close or reopen their own conversation.
@@ -250,7 +250,7 @@ func (h *SupportHandler) Status(c *gin.Context) {
 	if supportError(c, err) {
 		return
 	}
-	c.JSON(200, gin.H{"ticket": row})
+	c.JSON(200, gin.H{"ticket": ticketDTO(row)})
 }
 
 // Attachment always downloads with nosniff, including permitted image/PDF data.
@@ -315,7 +315,7 @@ func (h *SupportHandler) PlatformList(c *gin.Context) {
 	if more {
 		rows = rows[:50]
 	}
-	c.JSON(200, gin.H{"tickets": rows, "has_more": more})
+	c.JSON(200, gin.H{"tickets": ticketDTOs(rows), "has_more": more})
 }
 
 // PlatformGet reads ticket content, never archived mail or mailbox credentials.
@@ -348,7 +348,7 @@ func (h *SupportHandler) PlatformGet(c *gin.Context) {
 	if more {
 		msgs = msgs[:100]
 	}
-	c.JSON(200, gin.H{"ticket": row, "messages": msgs, "attachments": attachments, "has_more": more})
+	c.JSON(200, gin.H{"ticket": ticketDTO(row), "messages": ticketMessageDTOs(msgs), "attachments": ticketAttachmentDTOs(attachments), "has_more": more})
 }
 
 // PlatformReply binds staff identity to the session and commits its notification atomically.
@@ -399,7 +399,7 @@ func (h *SupportHandler) PlatformReply(c *gin.Context) {
 	if supportError(c, finish()) {
 		return
 	}
-	c.JSON(201, gin.H{"message": row})
+	c.JSON(201, gin.H{"message": ticketMessageDTO(row)})
 }
 
 // PlatformUpdate validates both the workflow state and the assigned support operator.
@@ -428,7 +428,7 @@ func (h *SupportHandler) PlatformUpdate(c *gin.Context) {
 	if supportError(c, err) {
 		return
 	}
-	c.JSON(200, gin.H{"ticket": row})
+	c.JSON(200, gin.H{"ticket": ticketDTO(row)})
 }
 
 // PlatformAnnouncements includes draft and withdrawn content for trusted editors.
@@ -522,5 +522,37 @@ func (h *SupportHandler) PlatformAttachment(c *gin.Context) {
 }
 
 func announcementDTO(row store.Announcements) gin.H {
-	return gin.H{"id": row.ID, "brand_id": row.BrandID, "title": json.RawMessage(row.Title), "body": json.RawMessage(row.Body), "state": row.State, "published_at": row.PublishedAt, "ends_at": row.EndsAt, "created_at": row.CreatedAt}
+	return gin.H{"id": row.ID, "brand_id": row.BrandID, "title": json.RawMessage(row.Title), "body": json.RawMessage(row.Body), "state": row.State, "published_at": microTimePtr(row.PublishedAt), "ends_at": microTimePtr(row.EndsAt), "created_at": microTime(row.CreatedAt)}
+}
+
+func ticketDTO(r store.Tickets) gin.H {
+	return gin.H{"id": r.ID, "tenant_id": r.TenantID, "opened_by": r.OpenedBy, "subject": r.Subject, "status": r.Status, "priority": r.Priority, "created_at": microTime(r.CreatedAt), "assigned_to": r.AssignedTo, "updated_at": microTime(r.UpdatedAt)}
+}
+
+func ticketDTOs(rows []store.Tickets) []gin.H {
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ticketDTO(r))
+	}
+	return out
+}
+
+func ticketMessageDTO(r store.TicketMessages) gin.H {
+	return gin.H{"id": r.ID, "ticket_id": r.TicketID, "author_id": r.AuthorID, "body": r.Body, "is_staff": r.IsStaff, "created_at": microTime(r.CreatedAt), "tenant_id": r.TenantID}
+}
+
+func ticketMessageDTOs(rows []store.TicketMessages) []gin.H {
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ticketMessageDTO(r))
+	}
+	return out
+}
+
+func ticketAttachmentDTOs(rows []store.ListSupportAttachmentsRow) []gin.H {
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"id": r.ID, "message_id": r.MessageID, "filename": r.Filename, "content_type": r.ContentType, "created_at": microTime(r.CreatedAt)})
+	}
+	return out
 }

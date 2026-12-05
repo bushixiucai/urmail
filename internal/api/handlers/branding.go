@@ -326,7 +326,11 @@ func (h *BrandingHandler) Hosts(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"hosts": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"hostname": r.Hostname, "brand_id": r.BrandID, "status": r.Status, "failure_reason": r.FailureReason, "verified_at": microTimePtr(r.VerifiedAt), "cert_issued_at": microTimePtr(r.CertIssuedAt), "activated_at": microTimePtr(r.ActivatedAt), "created_at": microTime(r.CreatedAt), "updated_at": microTime(r.UpdatedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"hosts": out})
 }
 
 // BindHost authorizes a hostname for one active brand.
@@ -370,7 +374,7 @@ func (h *BrandingHandler) BindHost(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"host": host})
+	c.JSON(http.StatusOK, gin.H{"host": gin.H{"hostname": host.Hostname, "brand_id": host.BrandID, "created_at": microTime(host.CreatedAt), "status": host.Status, "failure_reason": host.FailureReason, "verified_at": microTimePtr(host.VerifiedAt), "cert_issued_at": microTimePtr(host.CertIssuedAt), "activated_at": microTimePtr(host.ActivatedAt), "updated_at": microTime(host.UpdatedAt)}})
 }
 
 // UnbindHost removes an existing hostname authorization.

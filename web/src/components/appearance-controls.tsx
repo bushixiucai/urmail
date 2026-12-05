@@ -11,9 +11,9 @@ export function AppearanceControls({ className }: { className?: string }) {
   const { mode, setMode } = useThemeMode();
   const id = useId();
   const selectClass =
-    "h-10 min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+    "h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   return (
-    <div className={cn("flex flex-wrap items-end gap-3", className)}>
+    <div className={cn("grid gap-4", className)}>
       <label
         htmlFor={`${id}-language`}
         className="grid min-w-0 gap-1 text-xs text-muted-foreground"

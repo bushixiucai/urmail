@@ -80,194 +80,194 @@ const (
 
 // PageRequest configures cursor-based pagination.
 type PageRequest struct {
-	Cursor string
-	Limit  int
+	Cursor string `json:"cursor,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
 // PageInfo describes pagination state for a list response.
 type PageInfo struct {
-	NextCursor string
-	HasMore    bool
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
 }
 
 // Tenant represents an administrative view of a tenant.
 type Tenant struct {
-	ID         int64
-	BrandID    int64
-	Name       string
-	Slug       string
-	Status     TenantStatus
-	QuotaBytes int64
-	Version    int64
-	ETag       string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID         int64        `json:"id"`
+	BrandID    int64        `json:"brand_id"`
+	Name       string       `json:"name"`
+	Slug       string       `json:"slug"`
+	Status     TenantStatus `json:"status"`
+	QuotaBytes int64        `json:"quota_bytes"`
+	Version    int64        `json:"version"`
+	ETag       string       `json:"etag"`
+	CreatedAt  time.Time    `json:"created_at"`
+	UpdatedAt  time.Time    `json:"updated_at"`
 }
 
 // Domain represents a tenant domain and its DNS verification state.
 type Domain struct {
-	ID                int64
-	TenantID          int64
-	FQDN              string
-	Mode              string
-	Status            DomainStatus
-	DNSProvider       string
-	VerificationToken string
-	VerifiedAt        *time.Time
-	Version           int64
-	ETag              string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	ID                int64        `json:"id"`
+	TenantID          int64        `json:"tenant_id"`
+	FQDN              string       `json:"fqdn"`
+	Mode              string       `json:"mode"`
+	Status            DomainStatus `json:"status"`
+	DNSProvider       string       `json:"dns_provider,omitempty"`
+	VerificationToken string       `json:"verification_token,omitempty"`
+	VerifiedAt        *time.Time   `json:"verified_at,omitempty"`
+	Version           int64        `json:"version"`
+	ETag              string       `json:"etag"`
+	CreatedAt         time.Time    `json:"created_at"`
+	UpdatedAt         time.Time    `json:"updated_at"`
 }
 
 // Mailbox represents a provisioned mailbox.
 type Mailbox struct {
-	ID          int64
-	TenantID    int64
-	DomainID    int64
-	LocalPart   string
-	Address     string
-	DisplayName string
-	QuotaBytes  int64
-	Status      MailboxStatus
-	SendEnabled bool
-	Version     int64
-	ETag        string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID          int64         `json:"id"`
+	TenantID    int64         `json:"tenant_id"`
+	DomainID    int64         `json:"domain_id"`
+	LocalPart   string        `json:"local_part"`
+	Address     string        `json:"address"`
+	DisplayName string        `json:"display_name,omitempty"`
+	QuotaBytes  int64         `json:"quota_bytes"`
+	Status      MailboxStatus `json:"status"`
+	SendEnabled bool          `json:"send_enabled"`
+	Version     int64         `json:"version"`
+	ETag        string        `json:"etag"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
 }
 
 // Alias represents a mailbox alias, catch-all, or forwarder.
 type Alias struct {
-	ID           int64
-	TenantID     int64
-	DomainID     int64
-	LocalPart    string
-	Target       string
-	Kind         AliasKind
-	Active       bool
-	SenderLogins []string
-	Version      int64
-	ETag         string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID           int64     `json:"id"`
+	TenantID     int64     `json:"tenant_id"`
+	DomainID     int64     `json:"domain_id"`
+	LocalPart    string    `json:"local_part"`
+	Target       string    `json:"target"`
+	Kind         AliasKind `json:"kind"`
+	Active       bool      `json:"active"`
+	SenderLogins []string  `json:"sender_logins,omitempty"`
+	Version      int64     `json:"version"`
+	ETag         string    `json:"etag"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // CreateTenantInput holds parameters for creating a tenant.
 type CreateTenantInput struct {
-	BrandID    int64
-	Name       string
-	Slug       string
-	QuotaBytes int64
+	BrandID    int64  `json:"brand_id"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	QuotaBytes int64  `json:"quota_bytes"`
 }
 
 // ListTenantsResult holds a page of tenants.
 type ListTenantsResult struct {
-	Items []Tenant
-	Page  PageInfo
+	Items []Tenant `json:"items"`
+	Page  PageInfo `json:"page"`
 }
 
 // UpdateTenantQuotaInput holds parameters for updating a tenant's quota.
 type UpdateTenantQuotaInput struct {
-	TenantID   int64
-	QuotaBytes int64
-	ETag       string
+	TenantID   int64  `json:"tenant_id"`
+	QuotaBytes int64  `json:"quota_bytes"`
+	ETag       string `json:"etag,omitempty"`
 }
 
 // TenantStateChangeInput holds parameters for suspending or resuming a tenant.
 type TenantStateChangeInput struct {
-	TenantID int64
-	ETag     string
+	TenantID int64  `json:"tenant_id"`
+	ETag     string `json:"etag,omitempty"`
 }
 
 // CreateDomainInput holds parameters for onboarding a domain.
 type CreateDomainInput struct {
-	TenantID          int64
-	FQDN              string
-	Mode              string
-	DNSProvider       string
-	VerificationToken string
+	TenantID          int64  `json:"tenant_id"`
+	FQDN              string `json:"fqdn"`
+	Mode              string `json:"mode"`
+	DNSProvider       string `json:"dns_provider,omitempty"`
+	VerificationToken string `json:"verification_token,omitempty"`
 }
 
 // ListDomainsResult holds a page of domains.
 type ListDomainsResult struct {
-	Items []Domain
-	Page  PageInfo
+	Items []Domain `json:"items"`
+	Page  PageInfo `json:"page"`
 }
 
 // VerifyDomainInput holds parameters for verifying domain DNS status.
 type VerifyDomainInput struct {
-	TenantID int64
-	DomainID int64
-	ETag     string
+	TenantID int64  `json:"tenant_id"`
+	DomainID int64  `json:"domain_id"`
+	ETag     string `json:"etag,omitempty"`
 }
 
 // CreateMailboxInput holds parameters for creating a mailbox.
 type CreateMailboxInput struct {
-	TenantID    int64
-	DomainID    int64
-	LocalPart   string
-	DisplayName string
-	QuotaBytes  int64
-	SendEnabled bool
+	TenantID    int64  `json:"tenant_id"`
+	DomainID    int64  `json:"domain_id"`
+	LocalPart   string `json:"local_part"`
+	DisplayName string `json:"display_name,omitempty"`
+	QuotaBytes  int64  `json:"quota_bytes"`
+	SendEnabled bool   `json:"send_enabled"`
 }
 
 // ListMailboxesResult holds a page of mailboxes.
 type ListMailboxesResult struct {
-	Items []Mailbox
-	Page  PageInfo
+	Items []Mailbox `json:"items"`
+	Page  PageInfo  `json:"page"`
 }
 
 // UpdateMailboxInput holds parameters for updating a mailbox with optimistic concurrency.
 type UpdateMailboxInput struct {
-	TenantID    int64
-	MailboxID   int64
-	DisplayName *string
-	QuotaBytes  *int64
-	Status      *MailboxStatus
-	SendEnabled *bool
-	ETag        string
+	TenantID    int64          `json:"tenant_id"`
+	MailboxID   int64          `json:"mailbox_id"`
+	DisplayName *string        `json:"display_name,omitempty"`
+	QuotaBytes  *int64         `json:"quota_bytes,omitempty"`
+	Status      *MailboxStatus `json:"status,omitempty"`
+	SendEnabled *bool          `json:"send_enabled,omitempty"`
+	ETag        string         `json:"etag,omitempty"`
 }
 
 // CreateAliasInput holds parameters for creating an alias.
 type CreateAliasInput struct {
-	TenantID     int64
-	DomainID     int64
-	LocalPart    string
-	Target       string
-	Kind         AliasKind
-	Active       bool
-	SenderLogins []string
+	TenantID     int64     `json:"tenant_id"`
+	DomainID     int64     `json:"domain_id"`
+	LocalPart    string    `json:"local_part"`
+	Target       string    `json:"target"`
+	Kind         AliasKind `json:"kind"`
+	Active       bool      `json:"active"`
+	SenderLogins []string  `json:"sender_logins,omitempty"`
 }
 
 // ListAliasesResult holds a page of aliases.
 type ListAliasesResult struct {
-	Items []Alias
-	Page  PageInfo
+	Items []Alias  `json:"items"`
+	Page  PageInfo `json:"page"`
 }
 
 // DirectoryEntry describes one user record from an HR/IdP directory sync.
 type DirectoryEntry struct {
-	LocalPart   string
-	DisplayName string
-	QuotaBytes  int64
-	Active      bool
+	LocalPart   string `json:"local_part"`
+	DisplayName string `json:"display_name,omitempty"`
+	QuotaBytes  int64  `json:"quota_bytes"`
+	Active      bool   `json:"active"`
 }
 
 // SyncDirectoryInput holds parameters for bulk HR/IdP directory synchronization.
 type SyncDirectoryInput struct {
-	TenantID       int64
-	DomainID       int64
-	Entries        []DirectoryEntry
-	DisableMissing bool
+	TenantID       int64            `json:"tenant_id"`
+	DomainID       int64            `json:"domain_id"`
+	Entries        []DirectoryEntry `json:"entries"`
+	DisableMissing bool             `json:"disable_missing"`
 }
 
 // SyncDirectoryResult summarizes changes applied by SyncDirectory.
 type SyncDirectoryResult struct {
-	Created   int
-	Updated   int
-	Disabled  int
-	Unchanged int
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Disabled  int `json:"disabled"`
+	Unchanged int `json:"unchanged"`
 }
 
 // DNSVerifier checks whether a domain's verification token is published in DNS.

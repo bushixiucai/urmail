@@ -52,13 +52,14 @@ func (h *ComplianceGrantHandler) List(c *gin.Context) {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
-	if grants == nil {
-		grants = []store.ComplianceGrants{}
+	out := make([]gin.H, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, complianceGrantDTO(g))
 	}
 	if recipients == nil {
 		recipients = []store.ListComplianceGrantRecipientsRow{}
 	}
-	c.JSON(200, gin.H{"grants": grants, "recipients": recipients})
+	c.JSON(200, gin.H{"grants": out, "recipients": recipients})
 }
 
 // Create requires a reason and finite future expiry; the database rechecks owner authority.
@@ -85,7 +86,7 @@ func (h *ComplianceGrantHandler) Create(c *gin.Context) {
 		}
 		return
 	}
-	c.JSON(201, gin.H{"grant": row})
+	c.JSON(201, gin.H{"grant": complianceGrantDTO(row)})
 }
 
 // Revoke preserves the original grant and issuer; already revoked grants are idempotent.
@@ -105,5 +106,9 @@ func (h *ComplianceGrantHandler) Revoke(c *gin.Context) {
 		authError(c, 404, "NOT_FOUND")
 		return
 	}
-	c.JSON(200, gin.H{"grant": row})
+	c.JSON(200, gin.H{"grant": complianceGrantDTO(row)})
+}
+
+func complianceGrantDTO(g store.ComplianceGrants) gin.H {
+	return gin.H{"id": g.ID, "tenant_id": g.TenantID, "user_id": g.UserID, "scope": g.Scope, "expires_at": microTime(g.ExpiresAt), "revoked": g.Revoked, "reason": g.Reason, "granted_by": g.GrantedBy, "revoked_by": g.RevokedBy, "revoked_at": microTimePtr(g.RevokedAt), "created_at": microTime(g.CreatedAt), "updated_at": microTime(g.UpdatedAt), "owner_confirmed_at": microTimePtr(g.OwnerConfirmedAt)}
 }

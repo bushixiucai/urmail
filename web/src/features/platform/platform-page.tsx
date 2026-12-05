@@ -477,7 +477,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
               </span>
             </CardTitle>
             <CardDescription>
-              平台高频运维操作与系统级配置快捷通道
+              {t("page.platform.quick_actions_desc")}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -498,7 +498,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                       })}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      租户管理与代入视察
+                      {t("page.platform.quick_tenants_desc")}
                     </div>
                   </div>
                 </div>
@@ -521,7 +521,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                       })}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      品牌矩阵与域名生命周期
+                      {t("page.platform.quick_brands_desc")}
                     </div>
                   </div>
                 </div>
@@ -544,7 +544,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                       })}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      智能额度与系统全局配置
+                      {t("page.platform.quick_ai_desc")}
                     </div>
                   </div>
                 </div>
@@ -566,7 +566,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                       })}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      跨租户技术支持与诊断
+                      {t("page.platform.quick_support_desc")}
                     </div>
                   </div>
                 </div>
@@ -588,7 +588,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                   })}
                 </CardTitle>
                 <CardDescription>
-                  最新入驻平台的租户与其实时规模
+                  {t("page.platform.recent_tenants_desc")}
                 </CardDescription>
               </div>
               <Button
@@ -752,7 +752,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
               <DialogHeader>
                 <DialogTitle>{t("page.platform.create_tenant")}</DialogTitle>
                 <DialogDescription>
-                  为新企业客户开通独立隔离的多租户组织空间与初始管理员账号。
+                  {t("page.platform.create_tenant_desc")}
                 </DialogDescription>
               </DialogHeader>
 
@@ -1021,7 +1021,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                   onClick={() => setTenantPage((p) => Math.max(1, p - 1))}
                 >
                   <ChevronLeft className="h-3.5 w-3.5 mr-1" />
-                  <span>上一页</span>
+                  <span>{t("pagination.prev")}</span>
                 </Button>
                 <Button
                   size="sm"
@@ -1032,7 +1032,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                     setTenantPage((p) => Math.min(totalPages, p + 1))
                   }
                 >
-                  <span>下一页</span>
+                  <span>{t("pagination.next")}</span>
                   <ChevronRight className="h-3.5 w-3.5 ml-1" />
                 </Button>
               </div>
@@ -1049,7 +1049,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
           <CardHeader>
             <CardTitle>{t("page.platform.manage_brands")}</CardTitle>
             <CardDescription>
-              平台多品牌白标矩阵、定制外观样式与域名映射
+              {t("page.platform.manage_brands_desc")}
             </CardDescription>
           </CardHeader>
           <CardContent className="divide-y">
@@ -1197,7 +1197,7 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
                   required
                 />
                 <Input
-                  placeholder={t("page.platform.name")}
+                  placeholder={t("page.platform.brand_name")}
                   value={brandName}
                   onChange={(e) => setBrandName(e.target.value)}
                 />
@@ -1242,13 +1242,13 @@ export function PlatformPage({ defaultTab }: { defaultTab?: string } = {}) {
             <CardContent>
               <form onSubmit={saveChannel} className="grid gap-2.5">
                 <Input
-                  placeholder="code"
+                  placeholder={t("page.platform.channel_code")}
                   value={channelCode}
                   onChange={(e) => setChannelCode(e.target.value)}
                   required
                 />
                 <Input
-                  placeholder={t("page.platform.name")}
+                  placeholder={t("page.platform.channel_name")}
                   value={channelName}
                   onChange={(e) => setChannelName(e.target.value)}
                 />

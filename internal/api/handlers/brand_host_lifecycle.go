@@ -194,5 +194,5 @@ func (h *BrandHostLifecycleHandler) Status(c *gin.Context) {
 		}
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"host": row, "certificate": certificate})
+	c.JSON(200, gin.H{"host": gin.H{"hostname": row.Hostname, "brand_id": row.BrandID, "status": row.Status, "failure_reason": row.FailureReason, "verified_at": microTimePtr(row.VerifiedAt), "cert_issued_at": microTimePtr(row.CertIssuedAt), "activated_at": microTimePtr(row.ActivatedAt), "created_at": microTime(row.CreatedAt), "updated_at": microTime(row.UpdatedAt)}, "certificate": certificate})
 }

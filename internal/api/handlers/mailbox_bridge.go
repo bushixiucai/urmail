@@ -137,7 +137,7 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 			return
 		}
 		tid, mid = session.TenantID, session.MailboxID
-		response = gin.H{"session": token, "expires_at": session.ExpiresAt}
+		response = gin.H{"session": token, "expires_at": microTime(session.ExpiresAt)}
 	case "change_password":
 		changed, passwordErr := changeMailboxPassword(c.Request.Context(), q, input)
 		tid, mid = changed.TenantID, changed.MailboxID
@@ -226,7 +226,7 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 			return
 		}
 		tid, mid = ticket.TenantID, ticket.MailboxID
-		response = gin.H{"ticket": token, "scope": ticket.Scope, "expires_at": ticket.ExpiresAt}
+		response = gin.H{"ticket": token, "scope": ticket.Scope, "expires_at": microTime(ticket.ExpiresAt)}
 	case "consume", "ai", "get_sieve", "set_sieve":
 		if (input.Action == "ai" && input.Scope != "ai_context") || ((input.Action == "get_sieve" || input.Action == "set_sieve") && input.Scope != "sieve") {
 			authError(c, 403, "MAILBOX_AUTHORIZATION_DENIED")
