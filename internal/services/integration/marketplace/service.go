@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -331,6 +333,20 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 
 	items := make(map[string]CatalogItem)
 
+	if ris, ok := s.store.(remoteIndexStore); ok {
+		subs, err := ris.ListRemoteIndexes(ctx)
+		if err == nil {
+			for _, sub := range subs {
+				if !sub.Enabled {
+					continue
+				}
+				for _, entry := range sub.CachedEntries {
+					items[entry.ID] = catalogItemFromEntry(entry, "remote:"+sub.Name)
+				}
+			}
+		}
+	}
+
 	s.mu.RLock()
 	if s.remoteIndex != nil && s.remoteIndex.ExpiresAt.After(s.now()) {
 		for _, entry := range s.remoteIndex.Entries {
@@ -491,4 +507,155 @@ func cloneStrings(in []string) []string {
 	out := make([]string, len(in))
 	copy(out, in)
 	return out
+}
+
+// RemoteIndexSubscription represents a persisted Ed25519-verified remote marketplace index.
+type RemoteIndexSubscription struct {
+	ID            int64        `json:"id"`
+	Name          string       `json:"name"`
+	IndexURL      string       `json:"index_url"`
+	PublicKeyB64  string       `json:"public_key_b64"`
+	Enabled       bool         `json:"enabled"`
+	LastSyncedAt  *time.Time   `json:"last_synced_at,omitempty"`
+	LastError     string       `json:"last_error,omitempty"`
+	CachedEntries []IndexEntry `json:"cached_entries,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
+	UpdatedAt     time.Time    `json:"updated_at"`
+}
+
+type remoteIndexStore interface {
+	ListRemoteIndexes(ctx context.Context) ([]RemoteIndexSubscription, error)
+	AddRemoteIndex(ctx context.Context, name, indexURL, publicKeyB64 string, entries []IndexEntry) (RemoteIndexSubscription, error)
+	GetRemoteIndex(ctx context.Context, id int64) (RemoteIndexSubscription, error)
+	UpdateRemoteIndexSync(ctx context.Context, id int64, entries []IndexEntry, syncErr string, syncedAt time.Time) (RemoteIndexSubscription, error)
+	DeleteRemoteIndex(ctx context.Context, id int64) error
+}
+
+// ListRemoteIndexes returns all subscribed remote marketplace indexes.
+func (s *Service) ListRemoteIndexes(ctx context.Context) ([]RemoteIndexSubscription, error) {
+	ris, ok := s.store.(remoteIndexStore)
+	if !ok {
+		return nil, nil
+	}
+	return ris.ListRemoteIndexes(ctx)
+}
+
+// AddRemoteIndex validates the Ed25519 public key and persists a remote marketplace index subscription.
+func (s *Service) AddRemoteIndex(ctx context.Context, name, indexURL, publicKeyB64 string) (RemoteIndexSubscription, error) {
+	ris, ok := s.store.(remoteIndexStore)
+	if !ok {
+		return RemoteIndexSubscription{}, errors.New("marketplace: remote index storage unsupported")
+	}
+	name = strings.TrimSpace(name)
+	indexURL = strings.TrimSpace(indexURL)
+	publicKeyB64 = strings.TrimSpace(publicKeyB64)
+	if name == "" || indexURL == "" {
+		return RemoteIndexSubscription{}, fmt.Errorf("%w: name and index_url are required", ErrInvalidIndex)
+	}
+	pubRaw, err := base64.StdEncoding.DecodeString(publicKeyB64)
+	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+		return RemoteIndexSubscription{}, ErrInvalidPublicKey
+	}
+	return ris.AddRemoteIndex(ctx, name, indexURL, publicKeyB64, nil)
+}
+
+// DeleteRemoteIndex removes a remote marketplace index subscription.
+func (s *Service) DeleteRemoteIndex(ctx context.Context, id int64) error {
+	ris, ok := s.store.(remoteIndexStore)
+	if !ok {
+		return errors.New("marketplace: remote index storage unsupported")
+	}
+	return ris.DeleteRemoteIndex(ctx, id)
+}
+
+// RefreshRemoteIndex fetches <index_url> and <index_url>.sig, verifies Ed25519 signature, and caches entries.
+func (s *Service) RefreshRemoteIndex(ctx context.Context, id int64) (RemoteIndexSubscription, error) {
+	ris, ok := s.store.(remoteIndexStore)
+	if !ok {
+		return RemoteIndexSubscription{}, errors.New("marketplace: remote index storage unsupported")
+	}
+	sub, err := ris.GetRemoteIndex(ctx, id)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	pubRaw, err := base64.StdEncoding.DecodeString(sub.PublicKeyB64)
+	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, ErrInvalidPublicKey.Error(), s.now())
+		return RemoteIndexSubscription{}, ErrInvalidPublicKey
+	}
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	payloadReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.IndexURL, nil)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	payloadResp, err := client.Do(payloadReq)
+	if err != nil {
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, err.Error(), s.now())
+		return RemoteIndexSubscription{}, err
+	}
+	defer payloadResp.Body.Close()
+	if payloadResp.StatusCode != http.StatusOK {
+		syncErr := fmt.Sprintf("index fetch status %d", payloadResp.StatusCode)
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, syncErr, s.now())
+		return RemoteIndexSubscription{}, errors.New(syncErr)
+	}
+	payloadBytes, err := io.ReadAll(io.LimitReader(payloadResp.Body, 4<<20))
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+
+	sigURL := strings.TrimSuffix(sub.IndexURL, "/") + ".sig"
+	sigReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sigURL, nil)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	sigResp, err := client.Do(sigReq)
+	if err != nil {
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, err.Error(), s.now())
+		return RemoteIndexSubscription{}, err
+	}
+	defer sigResp.Body.Close()
+	if sigResp.StatusCode != http.StatusOK {
+		syncErr := fmt.Sprintf("signature fetch status %d", sigResp.StatusCode)
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, syncErr, s.now())
+		return RemoteIndexSubscription{}, errors.New(syncErr)
+	}
+	sigBytes, err := io.ReadAll(io.LimitReader(sigResp.Body, 4096))
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	sigB64 := strings.TrimSpace(string(sigBytes))
+
+	idx, err := s.VerifyAndLoadIndex(payloadBytes, sigB64, ed25519.PublicKey(pubRaw))
+	if err != nil {
+		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, err.Error(), s.now())
+		return RemoteIndexSubscription{}, err
+	}
+	return ris.UpdateRemoteIndexSync(ctx, id, idx.Entries, "", s.now())
+}
+
+// FindVerifiedEntry searches local and verified remote entries for pluginID.
+func (s *Service) FindVerifiedEntry(ctx context.Context, pluginID string) (IndexEntry, bool) {
+	items, err := s.ListCatalog(ctx, "0")
+	if err != nil {
+		return IndexEntry{}, false
+	}
+	for _, it := range items {
+		if it.ID == pluginID {
+			return IndexEntry{
+				ID:          it.ID,
+				Kind:        it.Kind,
+				Name:        it.Name,
+				Description: it.Description,
+				Version:     it.Version,
+				Image:       it.Image,
+				Digest:      it.Digest,
+				Scopes:      it.Scopes,
+				ClientID:    it.ClientID,
+				Source:      it.Source,
+			}, true
+		}
+	}
+	return IndexEntry{}, false
 }

@@ -82,6 +82,7 @@ type Config struct {
 	HTTPClient             *http.Client
 	RequestTimeout         time.Duration
 	MaxConsecutiveFailures int
+	SecretEncryptor        func(ctx context.Context, plaintext string) (string, error)
 	SecretDecryptor        func(ctx context.Context, encrypted string) ([]byte, error)
 	Now                    func() time.Time
 }
@@ -92,6 +93,7 @@ type Dispatcher struct {
 	guard                  *ssrf.Guard
 	client                 *http.Client
 	maxConsecutiveFailures int
+	encryptSecret          func(ctx context.Context, plaintext string) (string, error)
 	decryptSecret          func(ctx context.Context, encrypted string) ([]byte, error)
 	now                    func() time.Time
 }
@@ -117,6 +119,12 @@ func NewDispatcher(store Store, cfg Config) (*Dispatcher, error) {
 	if maxFailures <= 0 {
 		maxFailures = defaultMaxConsecutiveFailures
 	}
+	encrypt := cfg.SecretEncryptor
+	if encrypt == nil {
+		encrypt = func(_ context.Context, plaintext string) (string, error) {
+			return plaintext, nil
+		}
+	}
 	decrypt := cfg.SecretDecryptor
 	if decrypt == nil {
 		decrypt = func(_ context.Context, encrypted string) ([]byte, error) {
@@ -133,6 +141,7 @@ func NewDispatcher(store Store, cfg Config) (*Dispatcher, error) {
 		guard:                  guard,
 		client:                 client,
 		maxConsecutiveFailures: maxFailures,
+		encryptSecret:          encrypt,
 		decryptSecret:          decrypt,
 		now:                    nowFn,
 	}, nil
@@ -498,6 +507,10 @@ type endpointUpdater interface {
 	UpdateEndpointEnabled(ctx context.Context, tenantID, endpointID int64, enabled bool) (Endpoint, error)
 }
 
+type deliveryLister interface {
+	ListDeliveries(ctx context.Context, tenantID, endpointID int64, cursor string, limit int) ([]Delivery, string, bool, error)
+}
+
 // ListEndpoints returns all webhook endpoints configured for tenantID.
 func (d *Dispatcher) ListEndpoints(ctx context.Context, tenantID int64) ([]Endpoint, error) {
 	mgr, ok := d.store.(endpointManager)
@@ -516,7 +529,20 @@ func (d *Dispatcher) CreateEndpoint(ctx context.Context, tenantID int64, targetU
 	if err := d.guard.ValidateURL(ctx, targetURL); err != nil {
 		return Endpoint{}, err
 	}
-	return mgr.CreateEndpoint(ctx, tenantID, targetURL, eventTypes, secret)
+	storedSecret, err := d.encryptSecret(ctx, secret)
+	if err != nil {
+		return Endpoint{}, fmt.Errorf("webhook: encrypt secret: %w", err)
+	}
+	return mgr.CreateEndpoint(ctx, tenantID, targetURL, eventTypes, storedSecret)
+}
+
+// ListDeliveries returns cursor-paginated delivery attempts for an endpoint.
+func (d *Dispatcher) ListDeliveries(ctx context.Context, tenantID, endpointID int64, cursor string, limit int) ([]Delivery, string, bool, error) {
+	lister, ok := d.store.(deliveryLister)
+	if !ok {
+		return nil, "", false, nil
+	}
+	return lister.ListDeliveries(ctx, tenantID, endpointID, cursor, limit)
 }
 
 // DeleteEndpoint deletes a tenant webhook endpoint by ID.
@@ -630,4 +656,69 @@ func (s *PGStore) UpdateEndpointEnabled(ctx context.Context, tenantID, endpointI
 		return err
 	})
 	return ep, err
+}
+
+// ListDeliveries lists cursor-paginated delivery attempts for an endpoint belonging to tenantID.
+func (s *PGStore) ListDeliveries(ctx context.Context, tenantID, endpointID int64, cursor string, limit int) ([]Delivery, string, bool, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	var cursorID int64
+	if cursor != "" {
+		parsed, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || parsed <= 0 {
+			return nil, "", false, errors.New("webhook: invalid cursor")
+		}
+		cursorID = parsed
+	}
+	var items []Delivery
+	var nextCursor string
+	var hasMore bool
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM integration.webhook_endpoints WHERE tenant_id = $1 AND id = $2)`,
+			tenantID, endpointID,
+		).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrEndpointNotFound
+		}
+		rows, err := tx.Query(ctx,
+			`SELECT id, tenant_id, endpoint_id, event_id, event_type, attempt, status,
+			        http_status, error, next_retry_at, first_failed_at, created_at, delivered_at
+			 FROM integration.webhook_deliveries
+			 WHERE tenant_id = $1
+			   AND endpoint_id = $2
+			   AND ($3::bigint = 0 OR id < $3)
+			 ORDER BY id DESC
+			 LIMIT $4`,
+			tenantID, endpointID, cursorID, limit+1,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d Delivery
+			if err := rows.Scan(
+				&d.ID, &d.TenantID, &d.EndpointID, &d.EventID, &d.EventType, &d.Attempt, &d.Status,
+				&d.HTTPStatus, &d.Error, &d.NextRetryAt, &d.FirstFailedAt, &d.CreatedAt, &d.DeliveredAt,
+			); err != nil {
+				return err
+			}
+			items = append(items, d)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(items) > limit {
+			hasMore = true
+			items = items[:limit]
+			nextCursor = strconv.FormatInt(items[len(items)-1].ID, 10)
+		}
+		return nil
+	})
+	return items, nextCursor, hasMore, err
 }

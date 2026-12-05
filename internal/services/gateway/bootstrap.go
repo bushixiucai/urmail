@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -122,7 +122,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		MailboxSender:       &pgMailboxSender{pool: pool},
 		TransactionalSender: &pgTransactionalSender{store: sendStore},
 		SuppressionChecker:  &pgSuppressionChecker{pool: pool},
-		RateQuotaLimiter:    newSendQuotaLimiter(),
+		RateQuotaLimiter:    &pgSendQuotaLimiter{pool: pool},
 		Outbox:              &pgOutboxPublisher{pool: pool, pub: outbox.NewPublisher()},
 	})
 	if err != nil {
@@ -144,7 +144,17 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		return nil, nil, nil, nil, err
 	}
 
-	webhookDispatcher, err := webhook.NewDispatcher(webhook.NewPGStore(pool), webhook.Config{})
+	webhookDispatcher, err := webhook.NewDispatcher(webhook.NewPGStore(pool), webhook.Config{
+		SecretEncryptor: func(_ context.Context, plaintext string) (string, error) {
+			return cipher.Encrypt([]byte(plaintext))
+		},
+		SecretDecryptor: func(_ context.Context, encrypted string) ([]byte, error) {
+			if strings.HasPrefix(encrypted, "whsec_") {
+				return []byte(encrypted), nil
+			}
+			return cipher.Decrypt(encrypted)
+		},
+	})
 	if err != nil {
 		closePools()
 		return nil, nil, nil, nil, err
@@ -184,19 +194,24 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 	}
 
 	deps := &OpenAPIDeps{
-		APIKeys:     apiKeySvc,
-		PATs:        patSvc,
-		OAuth:       oauthSvc,
-		Admin:       adminSvc,
-		SSO:         ssoSvc,
-		Send:        sendSvc,
-		OpenMail:    openMailSvc,
-		Grants:      grantsSvc,
-		Webhooks:    webhookDispatcher,
-		Plugins:     pluginSvc,
-		Marketplace: marketplaceSvc,
-		Ops:         opsSvc,
-		SessionResolver: newUrmaildSessionResolver(opts.UrmaildBaseURL),
+		APIKeys:          apiKeySvc,
+		PATs:             patSvc,
+		OAuth:            oauthSvc,
+		Admin:            adminSvc,
+		SSO:              ssoSvc,
+		Send:             sendSvc,
+		OpenMail:         openMailSvc,
+		Grants:           grantsSvc,
+		Webhooks:         webhookDispatcher,
+		Plugins:          pluginSvc,
+		Marketplace:      marketplaceSvc,
+		Ops:              opsSvc,
+		SessionResolver:  newUrmaildSessionResolver(opts.UrmaildBaseURL),
+		StepUpVerifier:   newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
+		PluginAuditor:    &pgPluginAuditor{pool: platformPool},
+		CosignVerifier:   &plugin.ExecCosignVerifier{PublicKey: opts.CosignPublicKey, Strict: opts.CosignStrict},
+		AgentExecutor:    &plugin.SocketAgentExecutor{SocketPath: opts.AgentSocket},
+		IdempotencyStore: &pgIdempotencyStore{pool: platformPool},
 		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
 			CredentialLimit: 600,
 			TenantLimit:     6000,
@@ -351,26 +366,140 @@ func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64,
 	return suppressed, nil
 }
 
-type sendQuotaLimiter struct {
-	mu      sync.Mutex
-	buckets map[int64]int
+type pgSendQuotaLimiter struct {
+	pool *pgxpool.Pool
 }
 
-func newSendQuotaLimiter() *sendQuotaLimiter {
-	return &sendQuotaLimiter{buckets: make(map[int64]int)}
-}
-
-func (l *sendQuotaLimiter) AllowAndConsume(ctx context.Context, sender send.TransactionalSenderRecord, recipientCount int) error {
-	if sender.DailyQuota <= 0 {
+func (l *pgSendQuotaLimiter) AllowAndConsume(ctx context.Context, sender send.TransactionalSenderRecord, recipientCount int) error {
+	if sender.DailyQuota <= 0 || recipientCount <= 0 {
 		return nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.buckets[sender.ID]+recipientCount > sender.DailyQuota {
+	tx, err := l.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(sender.TenantID, 10)); err != nil {
+		return err
+	}
+	var newCount int
+	err = tx.QueryRow(ctx,
+		`INSERT INTO messaging.transactional_daily_quotas (tenant_id, sender_id, quota_date, sent_count, updated_at)
+		 VALUES ($1, $2, CURRENT_DATE, $3, now())
+		 ON CONFLICT (tenant_id, sender_id, quota_date)
+		 DO UPDATE SET
+		   sent_count = messaging.transactional_daily_quotas.sent_count + EXCLUDED.sent_count,
+		   updated_at = now()
+		 WHERE messaging.transactional_daily_quotas.sent_count + EXCLUDED.sent_count <= $4
+		 RETURNING sent_count`,
+		sender.TenantID, sender.ID, recipientCount, sender.DailyQuota,
+	).Scan(&newCount)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return send.ErrDailyQuotaExceeded
 	}
-	l.buckets[sender.ID] += recipientCount
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	_ = newCount
 	return nil
+}
+
+type pgIdempotencyStore struct {
+	pool *pgxpool.Pool
+}
+
+func (s *pgIdempotencyStore) Get(ctx context.Context, key string) (int, []byte, bool) {
+	if s == nil || s.pool == nil {
+		return 0, nil, false
+	}
+	var status int
+	var body []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT status, response_body
+		 FROM ops.idempotency_keys
+		 WHERE cache_key = $1 AND expires_at > now()`,
+		key,
+	).Scan(&status, &body)
+	if err != nil {
+		return 0, nil, false
+	}
+	return status, body, true
+}
+
+func (s *pgIdempotencyStore) Put(ctx context.Context, key string, tenantID int64, status int, body []byte) {
+	if s == nil || s.pool == nil {
+		return
+	}
+	_, _ = s.pool.Exec(ctx,
+		`INSERT INTO ops.idempotency_keys (cache_key, tenant_id, status, response_body, created_at, expires_at)
+		 VALUES ($1, $2, $3, $4, now(), now() + interval '24 hours')
+		 ON CONFLICT (cache_key) DO UPDATE SET
+		   status = EXCLUDED.status,
+		   response_body = EXCLUDED.response_body,
+		   created_at = EXCLUDED.created_at,
+		   expires_at = EXCLUDED.expires_at`,
+		key, tenantID, status, body,
+	)
+}
+
+type pgPluginAuditor struct {
+	pool *pgxpool.Pool
+}
+
+func (a *pgPluginAuditor) LogPluginAction(ctx context.Context, actorUserID, tenantID int64, action, pluginID, digest, authMethod, detail string) {
+	if a == nil || a.pool == nil {
+		return
+	}
+	_, _ = a.pool.Exec(ctx,
+		`INSERT INTO compliance.plugin_audit_logs (actor_user_id, tenant_id, action, plugin_id, digest, auth_method, detail)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		actorUserID, tenantID, action, pluginID, digest, authMethod, detail,
+	)
+}
+
+func newUrmaildStepUpVerifier(baseURL string) func(ctx context.Context, r *http.Request, stepUpToken string) (string, error) {
+	targetBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if targetBase == "" {
+		targetBase = "http://127.0.0.1:8080"
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	return func(ctx context.Context, r *http.Request, stepUpToken string) (string, error) {
+		payload, _ := json.Marshal(map[string]string{"step_up_token": stepUpToken})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetBase+"/api/v1/auth/step-up/verify", bytes.NewReader(payload))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cookie := strings.TrimSpace(r.Header.Get("Cookie")); cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		if r.Host != "" {
+			req.Host = r.Host
+			req.Header.Set("X-Forwarded-Host", r.Host)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("step-up verification failed with status %d", resp.StatusCode)
+		}
+		var out struct {
+			Valid      bool   `json:"valid"`
+			AuthMethod string `json:"auth_method"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || !out.Valid {
+			return "", errors.New("invalid step-up token")
+		}
+		return out.AuthMethod, nil
+	}
 }
 
 type pgOutboxPublisher struct {
@@ -447,6 +576,37 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			if authHeader != "" {
+				mbReq, mbErr := http.NewRequestWithContext(ctx, http.MethodGet, targetBase+"/api/v1/mailbox/me", nil)
+				if mbErr == nil {
+					mbReq.Header.Set("Authorization", authHeader)
+					if r.Host != "" {
+						mbReq.Host = r.Host
+						mbReq.Header.Set("X-Forwarded-Host", r.Host)
+					}
+					if mbResp, doErr := client.Do(mbReq); doErr == nil {
+						defer mbResp.Body.Close()
+						if mbResp.StatusCode == http.StatusOK {
+							var mb struct {
+								TenantID  int64 `json:"tenant_id"`
+								MailboxID int64 `json:"mailbox_id"`
+							}
+							if decErr := json.NewDecoder(mbResp.Body).Decode(&mb); decErr == nil && mb.TenantID > 0 && mb.MailboxID > 0 {
+								return &principal.Principal{
+									TenantID:  mb.TenantID,
+									MailboxID: mb.MailboxID,
+									Role:      "mailbox_user",
+									AuthType:  principal.AuthTypeSession,
+									Scopes: []string{
+										"pats:read", "pats:write",
+										"oauth:read", "oauth:write",
+									},
+								}, nil
+							}
+						}
+					}
+				}
+			}
 			return nil, fmt.Errorf("session check returned status %d", resp.StatusCode)
 		}
 		var body struct {

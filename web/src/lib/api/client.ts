@@ -201,6 +201,7 @@ export interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   idempotencyKey?: string;
+  headers?: Record<string, string>;
   /**
    * Wall-clock cap for this request in milliseconds. `0` disables the cap.
    * Defaults to {@link DEFAULT_REQUEST_TIMEOUT_MS}; the caller's `signal`
@@ -330,7 +331,10 @@ export async function request<T>(
   const timeout = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const composed = composeAbortSignal(timeout, signal);
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(options.headers ?? {}),
+  };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 

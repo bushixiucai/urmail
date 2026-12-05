@@ -450,6 +450,7 @@ func New(opts Options) *gin.Engine {
 		mailboxAuthed := v1.Group("/mailbox")
 		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault))
 		{
+			mailboxAuthed.GET("/me", mailboxNative.Me)
 			mailboxAuthed.GET("/folders", mailboxNative.ListFolders)
 			mailboxAuthed.POST("/folders", mailboxNative.CreateFolder)
 			mailboxAuthed.PATCH("/folders/:name", mailboxNative.RenameFolder)
@@ -711,6 +712,8 @@ func New(opts Options) *gin.Engine {
 			userLevel.POST("/auth/mfa/setup", authHandler.MFASetup)
 			userLevel.POST("/auth/mfa/enable", authHandler.MFAEnable)
 			userLevel.POST("/auth/mfa/disable", authHandler.MFADisable)
+			userLevel.POST("/auth/step-up", authHandler.StepUp)
+			userLevel.POST("/auth/step-up/verify", authHandler.VerifyStepUp)
 
 			userLevel.POST("/auth/switch-tenant", authHandler.SwitchTenant)
 			userLevel.POST("/auth/password", authHandler.ChangePassword)

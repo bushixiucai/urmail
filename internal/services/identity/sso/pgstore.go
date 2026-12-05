@@ -218,6 +218,22 @@ func (s *PGStore) UpdateProvider(ctx context.Context, tenantID int64, p Provider
 	return &out, nil
 }
 
+func (s *PGStore) DeleteProvider(ctx context.Context, tenantID, providerID int64) error {
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM identity.sso_providers WHERE tenant_id = $1 AND id = $2`,
+			tenantID, providerID,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 func (s *PGStore) BindIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string, userID int64, mailboxID *int64) (*Identity, error) {
 	var out Identity
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -321,4 +337,38 @@ func (s *PGStore) RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDA
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (s *PGStore) ListLDAPSyncRuns(ctx context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	var out []LDAPSyncRun
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT id, tenant_id, provider_id, status, users_created, users_updated, users_disabled,
+			        COALESCE(error, ''), started_at, finished_at
+			 FROM identity.ldap_sync_runs
+			 WHERE tenant_id = $1 AND provider_id = $2
+			 ORDER BY started_at DESC, id DESC
+			 LIMIT $3`,
+			tenantID, providerID, limit,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r LDAPSyncRun
+			if err := rows.Scan(
+				&r.ID, &r.TenantID, &r.ProviderID, &r.Status, &r.UsersCreated,
+				&r.UsersUpdated, &r.UsersDisabled, &r.Error, &r.StartedAt, &r.FinishedAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

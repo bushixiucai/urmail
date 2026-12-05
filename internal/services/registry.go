@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -66,6 +68,9 @@ var registry = map[string]Constructor{
 			UrmaildBaseURL:      cfg.UrmaildBaseURL,
 			PrincipalSecret:     cfg.PrincipalSecret,
 			APIKeyPepper:        cfg.APIKeyPepper,
+			AgentSocket:         os.Getenv("URMAIL_AGENT_SOCKET"),
+			CosignPublicKey:     os.Getenv("URMAIL_COSIGN_PUBLIC_KEY"),
+			CosignStrict:        strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_COSIGN_STRICT")), "true"),
 			Logger:              cfg.Logger,
 		})
 	},

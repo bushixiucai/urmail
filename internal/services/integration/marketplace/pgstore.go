@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -167,4 +168,137 @@ func (s *PGStore) ListTenantOAuthApps(ctx context.Context, tenantID string) ([]O
 		return rows.Err()
 	})
 	return out, err
+}
+
+func (s *PGStore) ListRemoteIndexes(ctx context.Context) ([]RemoteIndexSubscription, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, name, index_url, public_key_b64, enabled, last_synced_at,
+		        COALESCE(last_error, ''), cached_entries, created_at, updated_at
+		 FROM integration.marketplace_indexes
+		 ORDER BY id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RemoteIndexSubscription
+	for rows.Next() {
+		var sub RemoteIndexSubscription
+		var rawEntries []byte
+		if err := rows.Scan(
+			&sub.ID, &sub.Name, &sub.IndexURL, &sub.PublicKeyB64, &sub.Enabled,
+			&sub.LastSyncedAt, &sub.LastError, &rawEntries, &sub.CreatedAt, &sub.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if len(rawEntries) > 0 {
+			_ = json.Unmarshal(rawEntries, &sub.CachedEntries)
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) AddRemoteIndex(ctx context.Context, name, indexURL, publicKeyB64 string, entries []IndexEntry) (RemoteIndexSubscription, error) {
+	if err := s.checkPool(); err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	if entries == nil {
+		entries = []IndexEntry{}
+	}
+	rawEntries, err := json.Marshal(entries)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	var sub RemoteIndexSubscription
+	var scannedEntries []byte
+	err = s.pool.QueryRow(ctx,
+		`INSERT INTO integration.marketplace_indexes (name, index_url, public_key_b64, cached_entries)
+		 VALUES ($1, $2, $3, $4)
+		 RETURNING id, name, index_url, public_key_b64, enabled, last_synced_at,
+		           COALESCE(last_error, ''), cached_entries, created_at, updated_at`,
+		name, indexURL, publicKeyB64, rawEntries,
+	).Scan(
+		&sub.ID, &sub.Name, &sub.IndexURL, &sub.PublicKeyB64, &sub.Enabled,
+		&sub.LastSyncedAt, &sub.LastError, &scannedEntries, &sub.CreatedAt, &sub.UpdatedAt,
+	)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	if len(scannedEntries) > 0 {
+		_ = json.Unmarshal(scannedEntries, &sub.CachedEntries)
+	}
+	return sub, nil
+}
+
+func (s *PGStore) GetRemoteIndex(ctx context.Context, id int64) (RemoteIndexSubscription, error) {
+	if err := s.checkPool(); err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	var sub RemoteIndexSubscription
+	var scannedEntries []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, name, index_url, public_key_b64, enabled, last_synced_at,
+		        COALESCE(last_error, ''), cached_entries, created_at, updated_at
+		 FROM integration.marketplace_indexes
+		 WHERE id = $1`,
+		id,
+	).Scan(
+		&sub.ID, &sub.Name, &sub.IndexURL, &sub.PublicKeyB64, &sub.Enabled,
+		&sub.LastSyncedAt, &sub.LastError, &scannedEntries, &sub.CreatedAt, &sub.UpdatedAt,
+	)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	if len(scannedEntries) > 0 {
+		_ = json.Unmarshal(scannedEntries, &sub.CachedEntries)
+	}
+	return sub, nil
+}
+
+func (s *PGStore) UpdateRemoteIndexSync(ctx context.Context, id int64, entries []IndexEntry, syncErr string, syncedAt time.Time) (RemoteIndexSubscription, error) {
+	if err := s.checkPool(); err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	if entries == nil {
+		entries = []IndexEntry{}
+	}
+	rawEntries, err := json.Marshal(entries)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	var sub RemoteIndexSubscription
+	var scannedEntries []byte
+	err = s.pool.QueryRow(ctx,
+		`UPDATE integration.marketplace_indexes
+		 SET cached_entries = $2,
+		     last_error = $3,
+		     last_synced_at = $4,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING id, name, index_url, public_key_b64, enabled, last_synced_at,
+		           COALESCE(last_error, ''), cached_entries, created_at, updated_at`,
+		id, rawEntries, syncErr, syncedAt,
+	).Scan(
+		&sub.ID, &sub.Name, &sub.IndexURL, &sub.PublicKeyB64, &sub.Enabled,
+		&sub.LastSyncedAt, &sub.LastError, &scannedEntries, &sub.CreatedAt, &sub.UpdatedAt,
+	)
+	if err != nil {
+		return RemoteIndexSubscription{}, err
+	}
+	if len(scannedEntries) > 0 {
+		_ = json.Unmarshal(scannedEntries, &sub.CachedEntries)
+	}
+	return sub, nil
+}
+
+func (s *PGStore) DeleteRemoteIndex(ctx context.Context, id int64) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM integration.marketplace_indexes WHERE id = $1`, id)
+	return err
 }

@@ -28,6 +28,9 @@ type Options struct {
 	UrmaildBaseURL      string
 	PrincipalSecret     string
 	APIKeyPepper        string
+	AgentSocket         string
+	CosignPublicKey     string
+	CosignStrict        bool
 	Logger              *zap.Logger
 	OpenAPI             *OpenAPIDeps
 }
@@ -234,6 +237,14 @@ func (s *Service) handleOpenMeta(c *gin.Context) {
 		resp["tenant_id"] = p.TenantID
 		resp["user_id"] = p.UserID
 		resp["auth_type"] = p.AuthType
+		resp["role"] = p.Role
+	} else if s.openAPI != nil {
+		if p, ok := s.tryResolvePrincipal(c); ok {
+			resp["tenant_id"] = p.TenantID
+			resp["user_id"] = p.UserID
+			resp["auth_type"] = p.AuthType
+			resp["role"] = p.Role
+		}
 	}
 
 	c.JSON(http.StatusOK, resp)

@@ -7,16 +7,24 @@ import { CredentialsSection } from "./credentials-section";
 import { IntegrationsSection } from "./integrations-section";
 import { SsoSection } from "./sso-section";
 
-const VALID_TABS = ["overview", "credentials", "integrations", "sso"] as const;
-type OpenPlatformTab = (typeof VALID_TABS)[number];
+interface OpenPlatformPageProps {
+  mode?: "platform" | "tenant";
+}
 
-export function OpenPlatformPage() {
+export function OpenPlatformPage({ mode = "platform" }: OpenPlatformPageProps) {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const validTabs =
+    mode === "platform"
+      ? (["overview", "credentials", "integrations"] as const)
+      : (["overview", "credentials", "integrations", "sso"] as const);
+
+  type OpenPlatformTab = "overview" | "credentials" | "integrations" | "sso";
+
   const paramTab = searchParams.get("tab");
   const activeTab: OpenPlatformTab =
-    paramTab && (VALID_TABS as readonly string[]).includes(paramTab)
+    paramTab && (validTabs as readonly string[]).includes(paramTab)
       ? (paramTab as OpenPlatformTab)
       : "overview";
 
@@ -51,21 +59,29 @@ export function OpenPlatformPage() {
       label: t("page.open_platform.tab_integrations"),
       icon: Blocks,
     },
-    {
-      id: "sso",
-      label: t("page.open_platform.tab_sso"),
-      icon: Shield,
-    },
+    ...(mode === "tenant"
+      ? [
+          {
+            id: "sso" as const,
+            label: t("page.open_platform.tab_sso"),
+            icon: Shield,
+          },
+        ]
+      : []),
   ];
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">
-          {t("page.open_platform.title")}
+          {mode === "platform"
+            ? t("page.open_platform.title")
+            : t("page.open_platform.tenant_title")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {t("page.open_platform.subtitle")}
+          {mode === "platform"
+            ? t("page.open_platform.subtitle")
+            : t("page.open_platform.tenant_subtitle")}
         </p>
       </div>
 
@@ -98,9 +114,9 @@ export function OpenPlatformPage() {
       </div>
 
       {activeTab === "overview" && <OverviewSection />}
-      {activeTab === "credentials" && <CredentialsSection />}
-      {activeTab === "integrations" && <IntegrationsSection />}
-      {activeTab === "sso" && <SsoSection />}
+      {activeTab === "credentials" && <CredentialsSection mode={mode} />}
+      {activeTab === "integrations" && <IntegrationsSection mode={mode} />}
+      {activeTab === "sso" && mode === "tenant" && <SsoSection />}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   Archive,
   AtSign,
   Bell,
+  Blocks,
   Building2,
   Globe,
   Inbox,
@@ -131,7 +132,14 @@ export function TenantLayout({ children }: TenantLayoutProps) {
       title: t("nav.group_capabilities", { defaultValue: "增值能力" }),
       items: [
         ...(currentTenant?.role === "owner" || currentTenant?.role === "admin"
-          ? [{ name: t("nav.ai"), href: "/ai", icon: Sparkles }]
+          ? [
+              { name: t("nav.ai"), href: "/ai", icon: Sparkles },
+              {
+                name: t("nav.open_platform", { defaultValue: "开放平台" }),
+                href: "/open-api",
+                icon: Blocks,
+              },
+            ]
           : []),
         { name: t("nav.notifications"), href: "/notifications", icon: Bell },
         { name: t("nav.support"), href: "/support", icon: LifeBuoy },

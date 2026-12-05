@@ -14,8 +14,9 @@ paths:
   /meta:
     get:
       operationId: getOpenApiMeta
-      summary: Open API metadata
+      summary: Open API metadata and optional caller identity
       tags: [Meta]
+      security: []
       responses:
         "200":
           description: Open API metadata response
@@ -23,14 +24,27 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [service, version]
+                required: [api, service, status]
                 properties:
+                  api:
+                    type: string
+                    example: open/v1
                   service:
                     type: string
-                    example: urmail-open-api
-                  version:
+                    example: gateway
+                  status:
                     type: string
-                    example: v1
+                    example: ok
+                  tenant_id:
+                    type: integer
+                    format: int64
+                  user_id:
+                    type: integer
+                    format: int64
+                  auth_type:
+                    type: string
+                  role:
+                    type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -697,6 +711,495 @@ paths:
                 $ref: "#/components/schemas/MigrationJob"
         "409":
           $ref: "#/components/responses/Conflict"
+
+  /api-keys:
+    get:
+      operationId: listApiKeys
+      summary: List platform or tenant API keys
+      tags: [Credentials]
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: API key list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_keys:
+                    type: array
+                    items:
+                      type: object
+    post:
+      operationId: createApiKey
+      summary: Create an API key (urk_)
+      tags: [Credentials]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                scope_level:
+                  type: string
+                  enum: [tenant, platform]
+                tenant_id:
+                  type: integer
+                  format: int64
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                ip_allowlist:
+                  type: array
+                  items:
+                    type: string
+                expires_at:
+                  type: string
+                  format: date-time
+                expires_in_days:
+                  type: integer
+      responses:
+        "201":
+          description: API key created with one-time plaintext token
+
+  /api-keys/{id}:
+    delete:
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      tags: [Credentials]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: API key revoked
+
+  /pats:
+    get:
+      operationId: listPats
+      summary: List personal access tokens (urp_)
+      tags: [Credentials]
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: PAT list
+    post:
+      operationId: createPat
+      summary: Create a personal access token (urp_)
+      tags: [Credentials]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                mailbox_id:
+                  type: integer
+                  format: int64
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                expires_at:
+                  type: string
+                  format: date-time
+                expires_in_days:
+                  type: integer
+      responses:
+        "201":
+          description: PAT created with one-time plaintext token
+
+  /pats/{id}:
+    delete:
+      operationId: revokePat
+      summary: Revoke a personal access token
+      tags: [Credentials]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: PAT revoked
+
+  /oauth/settings:
+    get:
+      operationId: getOAuthSettings
+      summary: Get platform OAuth 2.1 policy settings
+      tags: [OAuth]
+      responses:
+        "200":
+          description: OAuth policy settings
+    patch:
+      operationId: updateOAuthSettings
+      summary: Update platform OAuth 2.1 policy settings
+      tags: [OAuth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dynamic_registration_enabled:
+                  type: boolean
+                require_operator_approval:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated OAuth policy settings
+
+  /oauth/clients:
+    get:
+      operationId: listOAuthClients
+      summary: List registered OAuth 2.1 clients
+      tags: [OAuth]
+      responses:
+        "200":
+          description: OAuth client list
+
+  /oauth/clients/{client_id}:
+    patch:
+      operationId: approveOAuthClient
+      summary: Approve or unapprove an OAuth 2.1 client
+      tags: [OAuth]
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated OAuth client
+    delete:
+      operationId: revokeOAuthClient
+      summary: Revoke an OAuth 2.1 client
+      tags: [OAuth]
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: OAuth client revoked
+
+  /oauth/authorize:
+    post:
+      operationId: authorizeOAuthClient
+      summary: Issue an OAuth 2.1 authorization code with PKCE
+      tags: [OAuth]
+      responses:
+        "200":
+          description: Authorization code issued
+
+  /oauth/authorizations:
+    get:
+      operationId: listUserOAuthAuthorizations
+      summary: List authorized OAuth 2.1 applications for the current user
+      tags: [OAuth]
+      responses:
+        "200":
+          description: Active user authorizations
+
+  /oauth/authorizations/{client_id}:
+    delete:
+      operationId: revokeUserOAuthAuthorization
+      summary: Revoke user authorization for an OAuth 2.1 client
+      tags: [OAuth]
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Authorization revoked
+
+  /webhooks:
+    get:
+      operationId: listWebhookEndpoints
+      summary: List tenant webhook endpoints
+      tags: [Integration]
+      responses:
+        "200":
+          description: Webhook endpoint list
+    post:
+      operationId: createWebhookEndpoint
+      summary: Create a tenant webhook endpoint
+      tags: [Integration]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, event_types]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                event_types:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "201":
+          description: Webhook endpoint created with one-time secret
+
+  /webhooks/{id}:
+    patch:
+      operationId: updateWebhookEndpoint
+      summary: Enable or disable a webhook endpoint
+      tags: [Integration]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Updated webhook endpoint
+    delete:
+      operationId: deleteWebhookEndpoint
+      summary: Delete a webhook endpoint
+      tags: [Integration]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: Webhook endpoint deleted
+
+  /webhooks/{id}/deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      summary: List cursor-paginated delivery logs for a webhook endpoint
+      tags: [Integration]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated webhook delivery logs
+
+  /sso/providers:
+    get:
+      operationId: listSsoProviders
+      summary: List tenant SSO/LDAP providers
+      tags: [Identity]
+      responses:
+        "200":
+          description: SSO/LDAP provider list
+    post:
+      operationId: createSsoProvider
+      summary: Create a tenant SSO/LDAP provider
+      tags: [Identity]
+      responses:
+        "201":
+          description: SSO/LDAP provider created
+
+  /sso/providers/{id}:
+    patch:
+      operationId: updateSsoProvider
+      summary: Update a tenant SSO/LDAP provider
+      tags: [Identity]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: SSO/LDAP provider updated
+    delete:
+      operationId: deleteSsoProvider
+      summary: Delete a tenant SSO/LDAP provider
+      tags: [Identity]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: SSO/LDAP provider deleted
+
+  /sso/providers/{id}/sync:
+    post:
+      operationId: syncSsoDirectory
+      summary: Trigger an LDAP directory synchronization run
+      tags: [Identity]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: LDAP sync run result
+
+  /sso/providers/{id}/sync-runs:
+    get:
+      operationId: listSsoDirectorySyncRuns
+      summary: List recent LDAP directory synchronization runs
+      tags: [Identity]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: LDAP sync run history
+
+  /plugins/{id}:
+    patch:
+      operationId: updatePluginState
+      summary: Approve, enable/disable, or configure a plugin
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated plugin state
+    delete:
+      operationId: uninstallPlugin
+      summary: Uninstall a plugin container via agent allowlist (requires step-up)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Plugin uninstalled
+
+  /plugins/{id}/approve:
+    post:
+      operationId: approvePlugin
+      summary: Explicitly approve an installed plugin manifest (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin approved
+
+  /marketplace/indexes:
+    get:
+      operationId: listMarketplaceIndexes
+      summary: List subscribed Ed25519-verified remote marketplace indexes
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Marketplace index list
+    post:
+      operationId: addMarketplaceIndex
+      summary: Subscribe to a remote marketplace index
+      tags: [Plugins]
+      responses:
+        "201":
+          description: Marketplace index subscribed
+
+  /marketplace/indexes/{id}:
+    delete:
+      operationId: deleteMarketplaceIndex
+      summary: Delete a remote marketplace index subscription
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: Marketplace index deleted
+
+  /marketplace/indexes/{id}/refresh:
+    post:
+      operationId: refreshMarketplaceIndex
+      summary: Fetch and Ed25519-verify a remote marketplace index
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Marketplace index refreshed
 
 components:
   responses:

@@ -96,9 +96,11 @@ type Store interface {
 	GetProvider(ctx context.Context, tenantID, providerID int64) (*Provider, error)
 	ListProviders(ctx context.Context, tenantID int64) ([]Provider, error)
 	UpdateProvider(ctx context.Context, tenantID int64, p Provider) (*Provider, error)
+	DeleteProvider(ctx context.Context, tenantID, providerID int64) error
 	BindIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string, userID int64, mailboxID *int64) (*Identity, error)
 	GetIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string) (*Identity, error)
 	RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDAPSyncRun) (*LDAPSyncRun, error)
+	ListLDAPSyncRuns(ctx context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error)
 }
 
 // UserProvisioner resolves, provisions, or disables tenant-scoped users.
@@ -343,4 +345,53 @@ func (s *Service) ListProviders(ctx context.Context, tenantID int64) ([]Provider
 		return nil, fmt.Errorf("%w: tenant_id must be positive", ErrInvalidInput)
 	}
 	return s.store.ListProviders(ctx, tenantID)
+}
+
+// UpdateProviderConfig updates a provider's name, enabled flag, and optional configuration payload.
+func (s *Service) UpdateProviderConfig(ctx context.Context, tenantID, providerID int64, name string, enabled *bool, cfg any) (*Provider, error) {
+	if tenantID <= 0 || providerID <= 0 {
+		return nil, fmt.Errorf("%w: tenant_id and provider_id must be positive", ErrInvalidInput)
+	}
+	cur, err := s.store.GetProvider(ctx, tenantID, providerID)
+	if err != nil {
+		return nil, err
+	}
+	if cur == nil {
+		return nil, ErrNotFound
+	}
+	if name != "" {
+		cur.Name = name
+	}
+	if enabled != nil {
+		cur.Enabled = *enabled
+	}
+	if cfg != nil {
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%w: marshal config: %v", ErrInvalidInput, err)
+		}
+		enc, err := s.cipher.Encrypt(raw)
+		if err != nil {
+			return nil, err
+		}
+		cur.ConfigEncrypted = enc
+	}
+	cur.UpdatedAt = s.now().UTC()
+	return s.store.UpdateProvider(ctx, tenantID, *cur)
+}
+
+// DeleteProvider deletes a tenant-scoped SSO/LDAP provider.
+func (s *Service) DeleteProvider(ctx context.Context, tenantID, providerID int64) error {
+	if tenantID <= 0 || providerID <= 0 {
+		return fmt.Errorf("%w: tenant_id and provider_id must be positive", ErrInvalidInput)
+	}
+	return s.store.DeleteProvider(ctx, tenantID, providerID)
+}
+
+// ListLDAPSyncRuns returns recent LDAP sync runs for a tenant's provider.
+func (s *Service) ListLDAPSyncRuns(ctx context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error) {
+	if tenantID <= 0 || providerID <= 0 {
+		return nil, fmt.Errorf("%w: tenant_id and provider_id must be positive", ErrInvalidInput)
+	}
+	return s.store.ListLDAPSyncRuns(ctx, tenantID, providerID, limit)
 }
