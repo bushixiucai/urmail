@@ -74,7 +74,8 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		pepper = strings.TrimSpace(opts.PrincipalSecret)
 	}
 	if pepper == "" {
-		pepper = "urmail-v2-default-pepper"
+		closePools()
+		return nil, nil, nil, nil, errors.New("gateway: APIKeyPepper or PrincipalSecret must be configured when DatabaseURL is set")
 	}
 
 	apiKeySvc, err := apikey.NewService(apikey.NewPGStore(platformPool), pepper)
@@ -240,8 +241,23 @@ func (p *pgSSOProvisioner) ResolveOrProvisionUser(ctx context.Context, tenantID 
 }
 
 func (p *pgSSOProvisioner) DisableUser(ctx context.Context, tenantID, userID int64) error {
-	_, err := p.pool.Exec(ctx, `UPDATE public.users SET status = 'disabled' WHERE id = $1`, userID)
-	return err
+	tag, err := p.pool.Exec(ctx,
+		`UPDATE public.users u
+		 SET status = 'disabled'
+		 WHERE u.id = $2
+		   AND EXISTS (
+		       SELECT 1 FROM public.user_tenant_roles utr
+		       WHERE utr.tenant_id = $1 AND utr.user_id = u.id
+		   )`,
+		tenantID, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("sso: user does not belong to tenant")
+	}
+	return nil
 }
 
 func (p *pgSSOProvisioner) SetAppPasswordOnly(ctx context.Context, tenantID, userID int64, enabled bool) error {
@@ -313,11 +329,11 @@ func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64,
 	var suppressed bool
 	tx, err := c.pool.Begin(ctx)
 	if err != nil {
-		return false, err
+		return true, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
-		return false, err
+		return true, err
 	}
 	err = tx.QueryRow(ctx,
 		`SELECT EXISTS(
@@ -327,9 +343,11 @@ func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64,
 		tenantID, strings.ToLower(strings.TrimSpace(address)),
 	).Scan(&suppressed)
 	if err != nil {
-		return false, nil
+		return true, err
 	}
-	_ = tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return true, err
+	}
 	return suppressed, nil
 }
 
@@ -384,7 +402,7 @@ type pgPluginClientBinder struct {
 }
 
 func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (string, error) {
-	resp, err := b.oauth.RegisterDynamicClient(ctx, oauth.DynamicClientRegistrationRequest{
+	resp, err := b.oauth.RegisterInternalClient(ctx, oauth.DynamicClientRegistrationRequest{
 		TenantID:                &tenantID,
 		ClientName:              "plugin:" + pluginID,
 		GrantTypes:              []string{"client_credentials"},
@@ -405,14 +423,20 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 	client := &http.Client{Timeout: 5 * time.Second}
 	return func(ctx context.Context, r *http.Request) (*principal.Principal, error) {
 		cookie := strings.TrimSpace(r.Header.Get("Cookie"))
-		if cookie == "" {
-			return nil, errors.New("missing session cookie")
+		authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+		if cookie == "" && authHeader == "" {
+			return nil, errors.New("missing session credentials")
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetBase+"/api/v1/auth/me", nil)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Cookie", cookie)
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
 		if r.Host != "" {
 			req.Header.Set("X-Forwarded-Host", r.Host)
 		}
@@ -428,6 +452,11 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 			User struct {
 				ID int64 `json:"id"`
 			} `json:"user"`
+			Tenants []struct {
+				ID       int64  `json:"id"`
+				TenantID int64  `json:"tenant_id"`
+				Role     string `json:"role"`
+			} `json:"tenants"`
 			IsAdmin         bool   `json:"is_admin"`
 			CurrentTenantID *int64 `json:"current_tenant_id"`
 		}
@@ -458,6 +487,7 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 					"webhooks:read", "webhooks:write",
 					"plugins:read", "plugins:write",
 					"sso:read", "sso:write",
+					"compliance:read", "compliance:write",
 					"ops:read", "ops:write",
 				},
 			}, nil
@@ -465,23 +495,52 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 		if tenantID <= 0 {
 			return nil, errors.New("session has no active tenant")
 		}
-		return &principal.Principal{
-			TenantID: tenantID,
-			UserID:   body.User.ID,
-			Role:     "admin",
-			AuthType: principal.AuthTypeSession,
-			Scopes: []string{
-				"domains:read", "domains:write",
-				"mailboxes:read", "mailboxes:write",
-				"aliases:read", "aliases:write",
-				"directory:sync",
-				"api_keys:read", "api_keys:write",
-				"pats:read", "pats:write",
-				"webhooks:read", "webhooks:write",
-				"plugins:read", "plugins:write",
-				"sso:read", "sso:write",
-				"ops:read",
-			},
-		}, nil
+		var tenantRole string
+		for _, t := range body.Tenants {
+			tid := t.ID
+			if tid == 0 {
+				tid = t.TenantID
+			}
+			if tid == tenantID {
+				tenantRole = strings.ToLower(strings.TrimSpace(t.Role))
+				break
+			}
+		}
+		switch tenantRole {
+		case "owner", "admin":
+			return &principal.Principal{
+				TenantID: tenantID,
+				UserID:   body.User.ID,
+				Role:     "admin",
+				AuthType: principal.AuthTypeSession,
+				Scopes: []string{
+					"domains:read", "domains:write",
+					"mailboxes:read", "mailboxes:write",
+					"aliases:read", "aliases:write",
+					"directory:sync",
+					"api_keys:read", "api_keys:write",
+					"pats:read", "pats:write",
+					"webhooks:read", "webhooks:write",
+					"plugins:read", "plugins:write",
+					"sso:read", "sso:write",
+					"compliance:read", "compliance:write",
+					"ops:read",
+				},
+			}, nil
+		case "member":
+			return &principal.Principal{
+				TenantID: tenantID,
+				UserID:   body.User.ID,
+				Role:     "member",
+				AuthType: principal.AuthTypeSession,
+				Scopes: []string{
+					"domains:read",
+					"mailboxes:read",
+					"aliases:read",
+				},
+			}, nil
+		default:
+			return nil, errors.New("session user is not authorized for active tenant")
+		}
 	}
 }

@@ -254,6 +254,60 @@ func (s *Service) Revoke(ctx context.Context, id int64) error {
 	return s.store.Revoke(ctx, id, s.now())
 }
 
+type patTenantRevoker interface {
+	RevokeForTenant(ctx context.Context, tenantID, id int64, revokedAt time.Time) error
+}
+
+type patMailboxRevoker interface {
+	RevokeForMailbox(ctx context.Context, tenantID, mailboxID, id int64, revokedAt time.Time) error
+}
+
+// RevokeForTenant revokes a PAT only if it belongs to tenantID.
+func (s *Service) RevokeForTenant(ctx context.Context, tenantID, id int64) error {
+	if tenantID <= 0 || id <= 0 {
+		return ErrInvalidInput
+	}
+	if tr, ok := s.store.(patTenantRevoker); ok {
+		return tr.RevokeForTenant(ctx, tenantID, id, s.now())
+	}
+	if lister, ok := s.store.(patLister); ok {
+		recs, err := lister.List(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			if r != nil && r.ID == id && r.TenantID == tenantID {
+				return s.store.Revoke(ctx, id, s.now())
+			}
+		}
+		return ErrNotFound
+	}
+	return ErrNotFound
+}
+
+// RevokeForMailbox revokes a PAT only if it belongs to tenantID and mailboxID.
+func (s *Service) RevokeForMailbox(ctx context.Context, tenantID, mailboxID, id int64) error {
+	if tenantID <= 0 || mailboxID <= 0 || id <= 0 {
+		return ErrInvalidInput
+	}
+	if mr, ok := s.store.(patMailboxRevoker); ok {
+		return mr.RevokeForMailbox(ctx, tenantID, mailboxID, id, s.now())
+	}
+	if lister, ok := s.store.(patLister); ok {
+		recs, err := lister.List(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			if r != nil && r.ID == id && r.TenantID == tenantID && r.MailboxID == mailboxID {
+				return s.store.Revoke(ctx, id, s.now())
+			}
+		}
+		return ErrNotFound
+	}
+	return ErrNotFound
+}
+
 type patLister interface {
 	List(ctx context.Context, tenantID int64) ([]*Record, error)
 }

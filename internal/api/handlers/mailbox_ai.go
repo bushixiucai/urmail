@@ -558,8 +558,8 @@ func (h *AIConfigurationHandler) Usage(c *gin.Context) {
 		item["id"] = row.ID
 		item["mailbox_id"] = row.MailboxID
 		item["request_key"] = row.RequestKey
-		item["period_start"] = row.PeriodStart
-		item["period_end"] = row.PeriodEnd
+		item["period_start"] = microTime(row.PeriodStart)
+		item["period_end"] = microTime(row.PeriodEnd)
 		item["mode"] = row.Mode
 		item["provider"] = row.Provider
 		item["model"] = row.Model
@@ -567,7 +567,7 @@ func (h *AIConfigurationHandler) Usage(c *gin.Context) {
 		item["status"] = row.Status
 		item["reserved_cost_micros"] = row.ReservedCostMicros
 		item["actual_cost_micros"] = row.ActualCostMicros
-		item["created_at"] = row.CreatedAt
+		item["created_at"] = microTime(row.CreatedAt)
 		metadata = append(metadata, item)
 	}
 	c.JSON(200, gin.H{"requests": metadata})

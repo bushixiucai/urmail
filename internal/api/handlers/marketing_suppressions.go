@@ -114,7 +114,11 @@ func (h *MarketingSuppressionHandler) List(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"suppressions": items})
+	out := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		out = append(out, gin.H{"id": item.ID, "tenant_id": item.TenantID, "email": item.Email, "reason": item.Reason, "created_at": microTime(item.CreatedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"suppressions": out})
 }
 
 // Add creates or refreshes a manual suppression for the active tenant.
@@ -139,7 +143,7 @@ func (h *MarketingSuppressionHandler) Add(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"suppression": item})
+	c.JSON(http.StatusCreated, gin.H{"suppression": gin.H{"id": item.ID, "tenant_id": item.TenantID, "email": item.Email, "reason": item.Reason, "created_at": microTime(item.CreatedAt)}})
 }
 
 // Remove deletes a manual suppression from the active tenant.

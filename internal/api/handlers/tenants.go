@@ -192,7 +192,7 @@ func (h *TenantHandler) Current(c *gin.Context) {
 		row, err := usageStore.GetTenantStorageUsage(c.Request.Context(), tenantID)
 		if err == nil {
 			usage.StorageBytesAllocated = row.BytesAllocated
-			usage.StorageMeasuredAt = row.MeasuredAt
+			usage.StorageMeasuredAt = microTimePtr(row.MeasuredAt)
 			if row.UnknownCount == 0 {
 				usage.StorageBytesUsed = &row.BytesUsed
 				usage.StorageStatus = "measured"

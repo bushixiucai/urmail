@@ -42,25 +42,25 @@ var (
 
 // Request describes an outbound email send request.
 type Request struct {
-	From     string
-	To       []string
-	CC       []string
-	BCC      []string
-	Subject  string
-	TextBody string
-	HTMLBody string
-	ReplyTo  string
-	Headers  map[string]string
+	From     string            `json:"from"`
+	To       []string          `json:"to"`
+	CC       []string          `json:"cc,omitempty"`
+	BCC      []string          `json:"bcc,omitempty"`
+	Subject  string            `json:"subject"`
+	TextBody string            `json:"text_body,omitempty"`
+	HTMLBody string            `json:"html_body,omitempty"`
+	ReplyTo  string            `json:"reply_to,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
 }
 
 // Result describes the outcome of a unified Send call.
 type Result struct {
-	Mode              Mode
-	MessageID         string
-	ProviderMessageID string
-	SentCopyWritten   bool
-	QuotaCounted      bool
-	OutboxEventID     int64
+	Mode              Mode   `json:"mode"`
+	MessageID         string `json:"message_id"`
+	ProviderMessageID string `json:"provider_message_id,omitempty"`
+	SentCopyWritten   bool   `json:"sent_copy_written"`
+	QuotaCounted      bool   `json:"quota_counted"`
+	OutboxEventID     int64  `json:"outbox_event_id,omitempty"`
 }
 
 // MailboxRecord represents a tenant's active real mailbox.

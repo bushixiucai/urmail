@@ -174,7 +174,7 @@ func (h *SieveBridgeHandler) rules(c *gin.Context, write bool) {
 		}
 		// Raw scripts have one writer: the mailbox-authenticated ManageSieve service.
 		// No structured decode or version proposal may claim ownership of them.
-		c.JSON(200, gin.H{"mailbox": principal.Address, "rules": sieve.Rules{}, "csrf": h.csrf(token), "state": "legacy_managesieve", "expires_at": principal.ExpiresAt, "version": "", "manage_url": "/mail/?_task=settings&_action=plugin.managesieve"})
+		c.JSON(200, gin.H{"mailbox": principal.Address, "rules": sieve.Rules{}, "csrf": h.csrf(token), "state": "legacy_managesieve", "expires_at": microTime(principal.ExpiresAt), "version": "", "manage_url": "/mail/?_task=settings&_action=plugin.managesieve"})
 		return
 	}
 	if mailbox.SieveMode != "managed" {
@@ -248,7 +248,7 @@ func (h *SieveBridgeHandler) rules(c *gin.Context, write bool) {
 		}
 		state = "active"
 	}
-	c.JSON(200, gin.H{"mailbox": principal.Address, "rules": rules, "csrf": h.csrf(token), "state": state, "expires_at": principal.ExpiresAt, "version": sieve.Digest(script)})
+	c.JSON(200, gin.H{"mailbox": principal.Address, "rules": rules, "csrf": h.csrf(token), "state": state, "expires_at": microTime(principal.ExpiresAt), "version": sieve.Digest(script)})
 }
 
 // Logout revokes the scoped rule editor credential.

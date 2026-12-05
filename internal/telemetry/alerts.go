@@ -42,8 +42,8 @@ func AlertSeverity(kind string) string {
 	switch kind {
 	case "telemetry_host_unavailable", "telemetry_queue_unavailable", "telemetry_config_unready",
 		"telemetry_collection_gap", "telemetry_daemon_postfix_down", "telemetry_daemon_dovecot_down",
-		"telemetry_daemon_nginx_down", "telemetry_daemon_opendkim_down", "telemetry_daemon_nsd_down",
-		"telemetry_backup_failed":
+		"telemetry_daemon_caddy_down", "telemetry_daemon_nginx_down", "telemetry_daemon_opendkim_down",
+		"telemetry_daemon_nsd_down", "telemetry_backup_failed":
 		return SeverityCritical
 	case "telemetry_queue_pressure", "telemetry_resource_pressure", "telemetry_collector_stale",
 		"telemetry_backup_stale", "archive_reconciliation", "archive_orphan_original",
@@ -69,6 +69,11 @@ func PublishAlertSeverity(kind string, firing bool, severity string) {
 	PublishCondition(kind, firing)
 	if severity == "" {
 		severity = AlertSeverity(kind)
+	}
+	for _, s := range []string{SeverityCritical, SeverityWarning, SeverityInfo} {
+		if s != severity {
+			alertActive.DeleteLabelValues(kind, s)
+		}
 	}
 	if firing {
 		alertActive.WithLabelValues(kind, severity).Set(1)

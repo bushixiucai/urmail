@@ -65,30 +65,30 @@ type RemoteIndex struct {
 
 // PluginInstallation represents a plugin installed at the platform/operator level.
 type PluginInstallation struct {
-	PluginID    string
-	Version     string
-	Digest      string
-	InstalledAt time.Time
+	PluginID    string    `json:"plugin_id"`
+	Version     string    `json:"version"`
+	Digest      string    `json:"digest"`
+	InstalledAt time.Time `json:"installed_at"`
 }
 
 // TenantPluginState represents a tenant's enablement state for an installed plugin.
 type TenantPluginState struct {
-	TenantID  string
-	PluginID  string
-	Enabled   bool
-	UpdatedAt time.Time
+	TenantID  string    `json:"tenant_id"`
+	PluginID  string    `json:"plugin_id"`
+	Enabled   bool      `json:"enabled"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // OAuthAppAuthorization represents an external OAuth application authorized for a tenant.
 type OAuthAppAuthorization struct {
-	TenantID     string
-	AppID        string
-	ClientID     string
-	Name         string
-	Description  string
-	Scopes       []string
-	Authorized   bool
-	AuthorizedAt time.Time
+	TenantID     string    `json:"tenant_id"`
+	AppID        string    `json:"app_id"`
+	ClientID     string    `json:"client_id"`
+	Name         string    `json:"name"`
+	Description  string    `json:"description,omitempty"`
+	Scopes       []string  `json:"scopes,omitempty"`
+	Authorized   bool      `json:"authorized"`
+	AuthorizedAt time.Time `json:"authorized_at"`
 }
 
 // CatalogItem is the unified per-tenant view of a marketplace entry.
@@ -375,54 +375,56 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 		}
 	}
 
-	tenantStates, err := s.store.ListTenantPluginStates(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	for _, st := range tenantStates {
-		id := strings.TrimSpace(st.PluginID)
-		item, ok := items[id]
-		if !ok || item.Kind != KindPlugin || !item.Installed {
-			continue
+	if tenantID != "0" {
+		tenantStates, err := s.store.ListTenantPluginStates(ctx, tenantID)
+		if err != nil {
+			return nil, err
 		}
-		item.Enabled = st.Enabled
-		items[id] = item
-	}
-
-	oauthApps, err := s.store.ListTenantOAuthApps(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	for _, app := range oauthApps {
-		id := strings.TrimSpace(app.AppID)
-		if id == "" {
-			continue
-		}
-		if item, ok := items[id]; ok {
-			if item.Kind == KindOAuthApp {
-				item.Installed = true
-				item.Enabled = app.Authorized
-				if item.ClientID == "" {
-					item.ClientID = app.ClientID
-				}
-				items[id] = item
+		for _, st := range tenantStates {
+			id := strings.TrimSpace(st.PluginID)
+			item, ok := items[id]
+			if !ok || item.Kind != KindPlugin || !item.Installed {
+				continue
 			}
-			continue
+			item.Enabled = st.Enabled
+			items[id] = item
 		}
-		name := strings.TrimSpace(app.Name)
-		if name == "" {
-			name = id
+
+		oauthApps, err := s.store.ListTenantOAuthApps(ctx, tenantID)
+		if err != nil {
+			return nil, err
 		}
-		items[id] = CatalogItem{
-			ID:          id,
-			Kind:        KindOAuthApp,
-			Name:        name,
-			Description: app.Description,
-			Source:      "tenant_oauth",
-			Scopes:      cloneStrings(app.Scopes),
-			Installed:   true,
-			Enabled:     app.Authorized,
-			ClientID:    app.ClientID,
+		for _, app := range oauthApps {
+			id := strings.TrimSpace(app.AppID)
+			if id == "" {
+				continue
+			}
+			if item, ok := items[id]; ok {
+				if item.Kind == KindOAuthApp {
+					item.Installed = true
+					item.Enabled = app.Authorized
+					if item.ClientID == "" {
+						item.ClientID = app.ClientID
+					}
+					items[id] = item
+				}
+				continue
+			}
+			name := strings.TrimSpace(app.Name)
+			if name == "" {
+				name = id
+			}
+			items[id] = CatalogItem{
+				ID:          id,
+				Kind:        KindOAuthApp,
+				Name:        name,
+				Description: app.Description,
+				Source:      "tenant_oauth",
+				Scopes:      cloneStrings(app.Scopes),
+				Installed:   true,
+				Enabled:     app.Authorized,
+				ClientID:    app.ClientID,
+			}
 		}
 	}
 

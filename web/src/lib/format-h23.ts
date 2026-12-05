@@ -13,7 +13,27 @@
 export type H23Input = string | number | Date;
 
 function toParsed(value: H23Input): Date | null {
-  const parsed = value instanceof Date ? value : new Date(value);
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  let normalized: string | number = value;
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())
+        ? Number(value.trim())
+        : null;
+  if (numeric !== null && Number.isFinite(numeric)) {
+    const abs = Math.abs(numeric);
+    if (abs >= 1e14 && abs < 1e17) {
+      normalized = numeric / 1000;
+    } else if (abs >= 1e9 && abs < 1e11) {
+      normalized = numeric * 1000;
+    } else {
+      normalized = numeric;
+    }
+  }
+  const parsed = new Date(normalized);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 

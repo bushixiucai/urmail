@@ -84,7 +84,7 @@ func (q *Queries) PlatformCountNewNotifications(ctx context.Context, afterID int
 
 const platformEnqueueAIAlerts = `-- name: PlatformEnqueueAIAlerts :exec
 INSERT INTO notification_outbox(tenant_id,kind,message_key,params,dedupe_key,channel,state)
-SELECT a.tenant_id,a.kind,'notification.'||a.kind,'{}'::jsonb,a.alert_key||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD-HH24'),'in_app','delivered'
+SELECT a.tenant_id,a.kind,'notification.'||a.kind,'{}'::jsonb,a.alert_key||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD'),'in_app','delivered'
 FROM operational_alerts a WHERE a.kind IN('ai_requires_review','ai_budget_exhausted') AND a.state='firing'
 ON CONFLICT(dedupe_key) DO NOTHING
 `

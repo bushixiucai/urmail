@@ -82,7 +82,11 @@ export function NotificationsPage() {
                       {t(`notify.channel.${n.channel}`)}
                     </Badge>
                     <Badge
-                      variant={n.state === "sent" ? "success" : "secondary"}
+                      variant={
+                        n.state === "delivered" || n.state === "sent"
+                          ? "success"
+                          : "secondary"
+                      }
                     >
                       {t(`notify.state.${n.state}`)}
                     </Badge>
