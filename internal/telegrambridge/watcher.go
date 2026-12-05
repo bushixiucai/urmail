@@ -123,7 +123,7 @@ func (w *Watcher) pollMailbox(ctx context.Context, b MailboxBinding, logger *zap
 }
 
 func (w *Watcher) pollFolder(ctx context.Context, client webmail.Client, b MailboxBinding, folder string, logger *zap.Logger) {
-	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{Limit: 50, SortBy: "arrival", SortDesc: true})
+	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{Limit: 50, SortBy: "", SortDesc: true})
 	if err != nil {
 		return
 	}
