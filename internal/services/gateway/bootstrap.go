@@ -438,6 +438,7 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 			req.Header.Set("Authorization", authHeader)
 		}
 		if r.Host != "" {
+			req.Host = r.Host
 			req.Header.Set("X-Forwarded-Host", r.Host)
 		}
 		resp, err := client.Do(req)
