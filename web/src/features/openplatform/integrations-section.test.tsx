@@ -215,6 +215,7 @@ describe("IntegrationsSection", () => {
             mode: "webhook",
             webhook_url: "https://mail.example.com/tg/webhook",
             api_base_url: "https://api.telegram.org",
+            mini_app_url: "",
             ops_chat_ids: [1001, -2002, 3003],
           },
         },

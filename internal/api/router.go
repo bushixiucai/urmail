@@ -793,6 +793,41 @@ func New(opts Options) *gin.Engine {
 					AILocalEndpoints: opts.AILocalEndpoints,
 				},
 			})
+
+			miniAppHandler := &handlers.TelegramMiniAppHandler{
+				Pool:          opts.PlatformPool,
+				MailboxAuth:   mailboxNative.Auth,
+				Secrets:       opts.Secrets,
+				Store:         telegramStore,
+				MiniAppSecret: telegrambridge.DeriveMiniAppSecret(opts.PlatformConfigPepper),
+				MailOps: &telegrambridge.MailOps{
+					Store:            telegramStore,
+					Dialer:           mailboxNative.Dialer,
+					Submitter:        mailboxNative.Submitter,
+					MaySend:          mailboxNative.MaySend,
+					Secrets:          opts.Secrets,
+					AICloudEndpoints: opts.AICloudEndpoints,
+					AILocalEndpoints: opts.AILocalEndpoints,
+				},
+			}
+			tgApp := v1.Group("/tg-app")
+			tgApp.POST("/auth", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.Auth)
+			tgAppAuthed := tgApp.Group("")
+			tgAppAuthed.Use(miniAppHandler.RequireAuth())
+			{
+				tgAppAuthed.GET("/me", miniAppHandler.Me)
+				tgAppAuthed.POST("/bind/preview", middleware.RateLimitWindow(10, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.PreviewBind)
+				tgAppAuthed.POST("/bind/confirm", miniAppHandler.ConfirmBind)
+				tgAppAuthed.PATCH("/bindings/:mailbox_id", miniAppHandler.UpdateBinding)
+				tgAppAuthed.DELETE("/bindings/:mailbox_id", miniAppHandler.DeleteBinding)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/folders", miniAppHandler.ListFolders)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages", miniAppHandler.ListMessages)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid", miniAppHandler.ReadMessage)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id", miniAppHandler.DownloadAttachment)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/summarize", miniAppHandler.SummarizeMessage)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/action", miniAppHandler.MailAction)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/send", miniAppHandler.SendMail)
+			}
 		}
 
 		// Tenant-scoped routes run inside the RLS transaction.

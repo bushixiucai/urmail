@@ -122,6 +122,7 @@ export interface TelegramPlatformConfig {
   mode: "webhook" | "polling";
   webhook_url?: string;
   api_base_url?: string;
+  mini_app_url?: string;
   ops_chat_ids?: number[];
 }
 

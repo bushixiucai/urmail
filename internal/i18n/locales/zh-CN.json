@@ -1771,6 +1771,7 @@
   "page.open_platform.plugins.platform_config_desc": "配置该插件的平台级凭据与运行参数。",
   "page.open_platform.plugins.platform_config_title": "平台配置：{{name}}",
   "page.open_platform.plugins.telegram.api_base_url": "API Base URL",
+  "page.open_platform.plugins.telegram.mini_app_url": "Mini App 地址（可选）",
   "page.open_platform.plugins.telegram.bot_token": "Bot Token",
   "page.open_platform.plugins.telegram.bot_token_keep_placeholder": "留空以保持当前 Token",
   "page.open_platform.plugins.telegram.bot_username": "Bot 用户名",

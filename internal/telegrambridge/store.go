@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,7 +96,21 @@ type RuntimeConfig struct {
 	Mode        string  `json:"mode"`
 	WebhookURL  string  `json:"webhook_url"`
 	APIBaseURL  string  `json:"api_base_url"`
+	MiniAppURL  string  `json:"mini_app_url,omitempty"`
 	OpsChatIDs  []int64 `json:"ops_chat_ids"`
+}
+
+// BindTokenPreview describes an unconsumed bind token for user confirmation.
+type BindTokenPreview struct {
+	Kind           string    `json:"kind"`
+	TenantID       int64     `json:"tenant_id"`
+	UserID         int64     `json:"user_id,omitempty"`
+	Email          string    `json:"email,omitempty"`
+	DisplayName    string    `json:"display_name,omitempty"`
+	MailboxID      int64     `json:"mailbox_id,omitempty"`
+	MailboxAddress string    `json:"mailbox_address,omitempty"`
+	Locale         string    `json:"locale"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // PanelBinding links one panel user to one Telegram chat for Push MFA & alerts.
@@ -256,6 +272,11 @@ func (s *Store) GetRuntimeConfig(ctx context.Context) (RuntimeConfig, error) {
 	}
 	if v, ok := cfg["api_base_url"].(string); ok && strings.TrimSpace(v) != "" {
 		out.APIBaseURL = strings.TrimRight(strings.TrimSpace(v), "/")
+	}
+	if v, ok := cfg["mini_app_url"].(string); ok && strings.TrimSpace(v) != "" {
+		out.MiniAppURL = strings.TrimSpace(v)
+	} else if host := strings.TrimSpace(os.Getenv("URMAIL_MYHOSTNAME")); host != "" {
+		out.MiniAppURL = "https://" + strings.TrimRight(host, "/") + "/tg-app"
 	}
 	out.OpsChatIDs = parseInt64Slice(cfg["ops_chat_ids"])
 	return out, nil
@@ -449,6 +470,127 @@ func (s *Store) ConsumeBindToken(ctx context.Context, rawToken string, chatID, t
 	}
 	mb.ContentPolicy = s.getTenantContentPolicy(ctx, tenantID)
 	return "mailbox", nil, &mb, nil
+}
+
+// PreviewBindToken inspects a bind token without consuming it so the Bot or Mini App
+// can present an explicit confirmation card to the user.
+func (s *Store) PreviewBindToken(ctx context.Context, rawToken string) (*BindTokenPreview, error) {
+	if strings.TrimSpace(rawToken) == "" {
+		return nil, ErrBindTokenInvalid
+	}
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var prev BindTokenPreview
+	err = tx.QueryRow(ctx,
+		`SELECT t.kind, t.tenant_id, t.user_id, t.mailbox_id, COALESCE(t.mailbox_address, ''), COALESCE(t.locale, 'zh-CN'), t.expires_at,
+		        COALESCE(u.email, ''), COALESCE(u.display_name, '')
+		 FROM integration.telegram_bind_tokens t
+		 LEFT JOIN public.users u ON u.id = t.user_id
+		 WHERE t.token_hash = $1`,
+		hashToken(rawToken),
+	).Scan(&prev.Kind, &prev.TenantID, &prev.UserID, &prev.MailboxID, &prev.MailboxAddress, &prev.Locale, &prev.ExpiresAt, &prev.Email, &prev.DisplayName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrBindTokenInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.now().Before(prev.ExpiresAt) {
+		_, _ = tx.Exec(ctx, `DELETE FROM integration.telegram_bind_tokens WHERE token_hash = $1`, hashToken(rawToken))
+		_ = tx.Commit(ctx)
+		return nil, ErrBindTokenInvalid
+	}
+	return &prev, nil
+}
+
+// CancelBindToken revokes an unconsumed bind token when the user declines confirmation.
+func (s *Store) CancelBindToken(ctx context.Context, rawToken string) error {
+	if strings.TrimSpace(rawToken) == "" {
+		return nil
+	}
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `DELETE FROM integration.telegram_bind_tokens WHERE token_hash = $1`, hashToken(rawToken))
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// CreateDirectMailboxBinding creates or updates a mailbox binding directly after
+// Mini App password/TOTP verification and explicit user confirmation.
+func (s *Store) CreateDirectMailboxBinding(ctx context.Context, tenantID, mailboxID int64, address string, chatID, tgUserID int64, tgUsername, locale string, appPasswordID *int64, sealedSecret string) (*MailboxBinding, error) {
+	if tenantID <= 0 || mailboxID <= 0 || chatID == 0 {
+		return nil, ErrBindingNotFound
+	}
+	if strings.TrimSpace(locale) == "" {
+		locale = "zh-CN"
+	}
+	tgUsername = strings.TrimPrefix(strings.TrimSpace(tgUsername), "@")
+
+	ptx, err := s.platformTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = ptx.Rollback(ctx) }()
+	var hasDefault bool
+	_ = ptx.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM integration.telegram_mailbox_bindings WHERE telegram_chat_id = $1 AND is_default = true)`,
+		chatID,
+	).Scan(&hasDefault)
+	if err := ptx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	ttx, err := s.tenantTx(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = ttx.Rollback(ctx) }()
+
+	var appPW pgtype.Int8
+	if appPasswordID != nil && *appPasswordID > 0 {
+		appPW = pgtype.Int8{Int64: *appPasswordID, Valid: true}
+	}
+	var mb MailboxBinding
+	var filtersRaw []byte
+	var mbAppPW pgtype.Int8
+	err = ttx.QueryRow(ctx,
+		`INSERT INTO integration.telegram_mailbox_bindings
+		 (tenant_id, mailbox_id, mailbox_address, telegram_chat_id, telegram_user_id, telegram_username, locale, is_default, app_password_id, sealed_mail_secret, notify_enabled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
+		 ON CONFLICT (tenant_id, mailbox_id, telegram_chat_id) DO UPDATE SET
+		   mailbox_address = EXCLUDED.mailbox_address,
+		   telegram_user_id = EXCLUDED.telegram_user_id,
+		   telegram_username = EXCLUDED.telegram_username,
+		   locale = EXCLUDED.locale,
+		   app_password_id = EXCLUDED.app_password_id,
+		   sealed_mail_secret = EXCLUDED.sealed_mail_secret,
+		   notify_enabled = true,
+		   updated_at = now()
+		 RETURNING id, tenant_id, mailbox_id, mailbox_address, telegram_chat_id, telegram_user_id, telegram_username, locale, is_default, app_password_id, notify_enabled, filters, auto_summary_on_match, created_at, updated_at`,
+		tenantID, mailboxID, address, chatID, tgUserID, tgUsername, locale, !hasDefault, appPW, sealedSecret,
+	).Scan(&mb.ID, &mb.TenantID, &mb.MailboxID, &mb.MailboxAddress, &mb.TelegramChatID, &mb.TelegramUserID, &mb.TelegramUsername, &mb.Locale, &mb.IsDefault, &mbAppPW, &mb.NotifyEnabled, &filtersRaw, &mb.AutoSummaryOnMatch, &mb.CreatedAt, &mb.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if mbAppPW.Valid {
+		v := mbAppPW.Int64
+		mb.AppPasswordID = &v
+	}
+	_ = json.Unmarshal(filtersRaw, &mb.Filters)
+	if err := ttx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	mb.ContentPolicy = s.getTenantContentPolicy(ctx, tenantID)
+	return &mb, nil
 }
 
 // GetPanelBindingByUser returns the panel binding for userID, or nil if unbound.
@@ -676,6 +818,7 @@ func (s *Store) ListMailboxBindingsByChat(ctx context.Context, chatID int64) ([]
 		`SELECT tb.id, tb.tenant_id, tb.mailbox_id, tb.mailbox_address, tb.telegram_chat_id, tb.telegram_user_id, tb.telegram_username, tb.locale, tb.is_default, tb.app_password_id, tb.notify_enabled, tb.filters, tb.auto_summary_on_match, tb.created_at, tb.updated_at,
 		        COALESCE(tp.config->>'content_policy', 'notify_only') AS content_policy
 		 FROM integration.telegram_mailbox_bindings tb
+		 JOIN public.mailboxes m ON m.tenant_id = tb.tenant_id AND m.id = tb.mailbox_id AND m.status = 'active'
 		 LEFT JOIN integration.tenant_plugins tp ON tp.tenant_id = tb.tenant_id AND tp.plugin_id = $2 AND tp.enabled = true
 		 WHERE tb.telegram_chat_id = $1
 		 ORDER BY tb.is_default DESC, tb.id ASC`,
@@ -730,9 +873,10 @@ func (s *Store) GetMailboxBindingForChat(ctx context.Context, chatID, tenantID, 
 	var appPW pgtype.Int8
 	var filtersRaw []byte
 	err = tx.QueryRow(ctx,
-		`SELECT id, tenant_id, mailbox_id, mailbox_address, telegram_chat_id, telegram_user_id, telegram_username, locale, is_default, app_password_id, sealed_mail_secret, notify_enabled, filters, auto_summary_on_match, created_at, updated_at
-		 FROM integration.telegram_mailbox_bindings
-		 WHERE tenant_id = $1 AND mailbox_id = $2 AND telegram_chat_id = $3`,
+		`SELECT tb.id, tb.tenant_id, tb.mailbox_id, tb.mailbox_address, tb.telegram_chat_id, tb.telegram_user_id, tb.telegram_username, tb.locale, tb.is_default, tb.app_password_id, tb.sealed_mail_secret, tb.notify_enabled, tb.filters, tb.auto_summary_on_match, tb.created_at, tb.updated_at
+		 FROM integration.telegram_mailbox_bindings tb
+		 JOIN public.mailboxes m ON m.tenant_id = tb.tenant_id AND m.id = tb.mailbox_id AND m.status = 'active'
+		 WHERE tb.tenant_id = $1 AND tb.mailbox_id = $2 AND tb.telegram_chat_id = $3`,
 		tenantID, mailboxID, chatID,
 	).Scan(&mb.ID, &mb.TenantID, &mb.MailboxID, &mb.MailboxAddress, &mb.TelegramChatID, &mb.TelegramUserID, &mb.TelegramUsername, &mb.Locale, &mb.IsDefault, &appPW, &mb.SealedMailSecret, &mb.NotifyEnabled, &filtersRaw, &mb.AutoSummaryOnMatch, &mb.CreatedAt, &mb.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -809,6 +953,151 @@ func (s *Store) UnbindMailboxByChat(ctx context.Context, chatID, tenantID, mailb
 		}
 	}
 	return nil
+}
+
+// IsOpsAuthorized reports whether chatID is either in platform ops_chat_ids or
+// bound to an active administrator with ops/monitoring/system/backup permissions.
+func (s *Store) IsOpsAuthorized(ctx context.Context, chatID int64) (bool, error) {
+	if chatID == 0 {
+		return false, nil
+	}
+	rt, err := s.GetRuntimeConfig(ctx)
+	if err != nil || !rt.Enabled {
+		return false, nil
+	}
+	for _, id := range rt.OpsChatIDs {
+		if id == chatID {
+			return true, nil
+		}
+	}
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var allowed bool
+	err = tx.QueryRow(ctx,
+		`SELECT EXISTS(
+		   SELECT 1
+		   FROM integration.telegram_panel_bindings pb
+		   JOIN public.users u ON u.id = pb.user_id
+		   LEFT JOIN identity.admin_profiles ap ON ap.user_id = pb.user_id
+		   LEFT JOIN public.platform_admins pa ON pa.user_id = pb.user_id
+		   WHERE pb.telegram_chat_id = $1
+		     AND u.status = 'active'
+		     AND (
+		       ap.is_super_admin = true
+		       OR 'system:read' = ANY(ap.permissions)
+		       OR 'system:manage' = ANY(ap.permissions)
+		       OR 'monitoring:read' = ANY(ap.permissions)
+		       OR 'backup:read' = ANY(ap.permissions)
+		       OR 'backup:manage' = ANY(ap.permissions)
+		       OR (ap.user_id IS NULL AND pa.user_id IS NOT NULL)
+		     )
+		 )`,
+		chatID,
+	).Scan(&allowed)
+	return allowed, err
+}
+
+// HasAnyBinding reports whether chatID has at least one mailbox or panel binding.
+func (s *Store) HasAnyBinding(ctx context.Context, chatID int64) (hasMailbox bool, hasPanel bool, err error) {
+	if chatID == 0 {
+		return false, false, nil
+	}
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM integration.telegram_mailbox_bindings tb JOIN public.mailboxes m ON m.tenant_id = tb.tenant_id AND m.id = tb.mailbox_id AND m.status = 'active' WHERE tb.telegram_chat_id = $1)`, chatID).Scan(&hasMailbox)
+	_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM integration.telegram_panel_bindings pb JOIN public.users u ON u.id = pb.user_id AND u.status = 'active' WHERE pb.telegram_chat_id = $1)`, chatID).Scan(&hasPanel)
+	return hasMailbox, hasPanel, nil
+}
+
+// SetDefaultMailboxByEmailOrID marks the matching mailbox binding as default for chatID.
+func (s *Store) SetDefaultMailboxByEmailOrID(ctx context.Context, chatID int64, email string, mailboxID int64) (*MailboxBinding, error) {
+	list, err := s.ListMailboxBindingsByChat(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	var target *MailboxBinding
+	normEmail := strings.ToLower(strings.TrimSpace(email))
+	for i := range list {
+		if (mailboxID > 0 && list[i].MailboxID == mailboxID) || (normEmail != "" && strings.ToLower(list[i].MailboxAddress) == normEmail) {
+			target = &list[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, ErrBindingNotFound
+	}
+	if err := s.SetDefaultMailboxBinding(ctx, chatID, target.TenantID, target.MailboxID); err != nil {
+		return nil, err
+	}
+	target.IsDefault = true
+	return target, nil
+}
+
+// ToggleMailboxNotifyByChat updates notify_enabled for a specific bound mailbox on chatID.
+func (s *Store) ToggleMailboxNotifyByChat(ctx context.Context, chatID, mailboxID int64, notifyEnabled bool) (*MailboxBinding, error) {
+	list, err := s.ListMailboxBindingsByChat(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	var target *MailboxBinding
+	for i := range list {
+		if list[i].MailboxID == mailboxID {
+			target = &list[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, ErrBindingNotFound
+	}
+	return s.UpdateMailboxBinding(ctx, target.TenantID, target.MailboxID, &notifyEnabled, nil, nil, nil)
+}
+
+// UnbindByTarget removes bindings for chatID matching target ("", "all", "panel", mailbox email, or mailbox ID).
+func (s *Store) UnbindByTarget(ctx context.Context, chatID int64, target string) (int, string, error) {
+	t := strings.TrimSpace(strings.ToLower(target))
+	locale := "zh-CN"
+	removed := 0
+
+	list, _ := s.ListMailboxBindingsByChat(ctx, chatID)
+	if len(list) > 0 && strings.TrimSpace(list[0].Locale) != "" {
+		locale = list[0].Locale
+	}
+
+	if t == "panel" || t == "" || t == "all" {
+		tx, err := s.platformTx(ctx)
+		if err != nil {
+			return 0, locale, err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM integration.telegram_panel_bindings WHERE telegram_chat_id = $1`, chatID)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return 0, locale, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, locale, err
+		}
+		removed += int(tag.RowsAffected())
+		if t == "panel" {
+			return removed, locale, nil
+		}
+	}
+
+	targetID, _ := strconv.ParseInt(t, 10, 64)
+	for _, mb := range list {
+		if t == "" || t == "all" || strings.ToLower(mb.MailboxAddress) == t || (targetID > 0 && mb.MailboxID == targetID) {
+			if err := s.UnbindMailboxByChat(ctx, chatID, mb.TenantID, mb.MailboxID); err == nil {
+				removed++
+			}
+		}
+	}
+	return removed, locale, nil
 }
 
 // GetChatSession returns the active conversational reply/compose session for chatID, or nil.
@@ -1033,6 +1322,147 @@ func (s *Store) GetDispatchContext(ctx context.Context) (DispatchContext, error)
 		taRows.Close()
 	}
 	return dc, nil
+}
+
+// EventDispatchTenantConfig mirrors plugins/telegram-bot/bot.TenantConfig.
+type EventDispatchTenantConfig struct {
+	TenantID              string         `json:"tenant_id"`
+	Enabled               bool           `json:"enabled"`
+	ContentPolicy         string         `json:"content_policy"`
+	AdminChatIDs          []int64        `json:"admin_chat_ids,omitempty"`
+	DefaultFilters        MailboxFilters `json:"default_filters,omitempty"`
+	NotifyAnomalousLogins bool           `json:"notify_anomalous_logins"`
+	NotifyTenantAlerts    bool           `json:"notify_tenant_alerts"`
+}
+
+// EventDispatchMailboxBinding mirrors plugins/telegram-bot/bot.MailboxBinding.
+type EventDispatchMailboxBinding struct {
+	ID                 int64          `json:"id,omitempty"`
+	TenantID           string         `json:"tenant_id"`
+	MailboxID          int64          `json:"mailbox_id"`
+	MailboxAddress     string         `json:"mailbox_address"`
+	TelegramChatID     int64          `json:"telegram_chat_id"`
+	TelegramUserID     int64          `json:"telegram_user_id"`
+	TelegramUsername   string         `json:"telegram_username,omitempty"`
+	Locale             string         `json:"locale,omitempty"`
+	IsDefault          bool           `json:"is_default"`
+	NotifyEnabled      bool           `json:"notify_enabled"`
+	Filters            MailboxFilters `json:"filters,omitempty"`
+	AutoSummaryOnMatch bool           `json:"auto_summary_on_match"`
+	ContentPolicy      string         `json:"content_policy,omitempty"`
+}
+
+// EventDispatchPanelBinding mirrors plugins/telegram-bot/bot.PanelBinding.
+type EventDispatchPanelBinding struct {
+	UserID              string `json:"user_id"`
+	TelegramChatID      int64  `json:"telegram_chat_id"`
+	TelegramUserID      int64  `json:"telegram_user_id"`
+	TelegramUsername    string `json:"telegram_username,omitempty"`
+	Locale              string `json:"locale,omitempty"`
+	ReceiveOpsAlerts    bool   `json:"receive_ops_alerts"`
+	ReceiveTenantAlerts bool   `json:"receive_tenant_alerts"`
+}
+
+// EventDispatchContext matches the exact JSON contract consumed by plugins/telegram-bot.
+type EventDispatchContext struct {
+	Tenant          EventDispatchTenantConfig     `json:"tenant"`
+	MailboxBindings []EventDispatchMailboxBinding `json:"mailbox_bindings,omitempty"`
+	PanelBindings   []EventDispatchPanelBinding   `json:"panel_bindings,omitempty"`
+	OpsChatIDs      []int64                       `json:"ops_chat_ids,omitempty"`
+	MiniAppURL      string                        `json:"mini_app_url,omitempty"`
+}
+
+// GetEventDispatchContext resolves target bindings and policy for an outbox event.
+func (s *Store) GetEventDispatchContext(ctx context.Context, tenantID, userID, mailboxID int64) (EventDispatchContext, error) {
+	if tenantID <= 0 {
+		tenantID = 1
+	}
+	rt, _ := s.GetRuntimeConfig(ctx)
+	dc, err := s.GetDispatchContext(ctx)
+	if err != nil {
+		return EventDispatchContext{}, err
+	}
+
+	pol, hasPolicy := dc.TenantPolicies[tenantID]
+	if !hasPolicy {
+		pol = TenantPolicy{
+			ContentPolicy:         ContentPolicyNotifyOnly,
+			AdminChatIDs:          []int64{},
+			NotifyAnomalousLogins: true,
+			NotifyTenantAlerts:    true,
+		}
+	}
+	out := EventDispatchContext{
+		Tenant: EventDispatchTenantConfig{
+			TenantID:              strconv.FormatInt(tenantID, 10),
+			Enabled:               rt.Enabled,
+			ContentPolicy:         pol.ContentPolicy,
+			AdminChatIDs:          pol.AdminChatIDs,
+			DefaultFilters:        pol.DefaultFilters,
+			NotifyAnomalousLogins: pol.NotifyAnomalousLogins,
+			NotifyTenantAlerts:    pol.NotifyTenantAlerts,
+		},
+		OpsChatIDs: dc.OpsChatIDs,
+		MiniAppURL: rt.MiniAppURL,
+	}
+
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Query matching mailbox bindings.
+	mbQuery := `
+		SELECT id, tenant_id, mailbox_id, mailbox_address, telegram_chat_id, telegram_user_id, telegram_username, locale, is_default, notify_enabled, filters, auto_summary_on_match
+		FROM integration.telegram_mailbox_bindings
+		WHERE tenant_id = $1`
+	mbArgs := []any{tenantID}
+	if mailboxID > 0 {
+		mbQuery += ` AND mailbox_id = $2`
+		mbArgs = append(mbArgs, mailboxID)
+	}
+	mbRows, err := tx.Query(ctx, mbQuery, mbArgs...)
+	if err == nil {
+		for mbRows.Next() {
+			var b EventDispatchMailboxBinding
+			var tid int64
+			var filtersRaw []byte
+			if scanErr := mbRows.Scan(&b.ID, &tid, &b.MailboxID, &b.MailboxAddress, &b.TelegramChatID, &b.TelegramUserID, &b.TelegramUsername, &b.Locale, &b.IsDefault, &b.NotifyEnabled, &filtersRaw, &b.AutoSummaryOnMatch); scanErr == nil {
+				b.TenantID = strconv.FormatInt(tid, 10)
+				b.ContentPolicy = pol.ContentPolicy
+				_ = json.Unmarshal(filtersRaw, &b.Filters)
+				out.MailboxBindings = append(out.MailboxBindings, b)
+			}
+		}
+		mbRows.Close()
+	}
+
+	// Query matching panel bindings (for a specific user if userID > 0, else all active bound panel admins).
+	pbQuery := `
+		SELECT pb.user_id, pb.telegram_chat_id, pb.telegram_user_id, pb.telegram_username, pb.locale, pb.receive_ops_alerts, pb.receive_tenant_alerts
+		FROM integration.telegram_panel_bindings pb
+		JOIN public.users u ON u.id = pb.user_id
+		WHERE u.status = 'active'`
+	var pbArgs []any
+	if userID > 0 {
+		pbQuery += ` AND pb.user_id = $1`
+		pbArgs = append(pbArgs, userID)
+	}
+	pbRows, err := tx.Query(ctx, pbQuery, pbArgs...)
+	if err == nil {
+		for pbRows.Next() {
+			var p EventDispatchPanelBinding
+			var uid int64
+			if scanErr := pbRows.Scan(&uid, &p.TelegramChatID, &p.TelegramUserID, &p.TelegramUsername, &p.Locale, &p.ReceiveOpsAlerts, &p.ReceiveTenantAlerts); scanErr == nil {
+				p.UserID = strconv.FormatInt(uid, 10)
+				out.PanelBindings = append(out.PanelBindings, p)
+			}
+		}
+		pbRows.Close()
+	}
+
+	return out, nil
 }
 
 func appendUniqueInt64(slice []int64, val int64) []int64 {

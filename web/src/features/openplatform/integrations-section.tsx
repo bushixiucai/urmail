@@ -179,6 +179,7 @@ export function IntegrationsSection() {
   const [botMode, setBotMode] = useState<"webhook" | "polling">("webhook");
   const [webhookUrlInput, setWebhookUrlInput] = useState("");
   const [apiBaseUrlInput, setApiBaseUrlInput] = useState("");
+  const [miniAppUrlInput, setMiniAppUrlInput] = useState("");
   const [opsChatIdsInput, setOpsChatIdsInput] = useState("");
 
   // Step-up dialog state for privileged plugin install/uninstall
@@ -455,6 +456,7 @@ export function IntegrationsSection() {
       setBotMode(res.mode === "polling" ? "polling" : "webhook");
       setWebhookUrlInput(res.webhook_url ?? "");
       setApiBaseUrlInput(res.api_base_url ?? "");
+      setMiniAppUrlInput(res.mini_app_url ?? "");
       setOpsChatIdsInput(
         Array.isArray(res.ops_chat_ids) ? res.ops_chat_ids.join(", ") : "",
       );
@@ -484,6 +486,7 @@ export function IntegrationsSection() {
         mode: botMode,
         webhook_url: webhookUrlInput.trim(),
         api_base_url: apiBaseUrlInput.trim(),
+        mini_app_url: miniAppUrlInput.trim(),
         ops_chat_ids: parsedChatIds,
       };
       if (clearBotToken) {
@@ -1586,6 +1589,22 @@ export function IntegrationsSection() {
                   value={apiBaseUrlInput}
                   onChange={(e) => setApiBaseUrlInput(e.target.value)}
                   placeholder="https://api.telegram.org"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="platform-mini-app-url"
+                  className="text-xs font-medium"
+                >
+                  {t("page.open_platform.plugins.telegram.mini_app_url")}
+                </label>
+                <Input
+                  id="platform-mini-app-url"
+                  type="url"
+                  value={miniAppUrlInput}
+                  onChange={(e) => setMiniAppUrlInput(e.target.value)}
+                  placeholder="https://box.urmail.cn/tg-app"
                 />
               </div>
 

@@ -101,6 +101,11 @@ const AISettingsPage = lazy(() =>
     default: m.AISettingsPage,
   })),
 );
+const TgAppPage = lazy(() =>
+  import("@/features/tg-app/tg-app-page").then((m) => ({
+    default: m.TgAppPage,
+  })),
+);
 
 const MailboxStandaloneRead = lazy(() =>
   import("@/features/webmail/mailbox-standalone-read").then((m) => ({
@@ -254,7 +259,9 @@ function PeopleRedirect() {
 // The monitoring entry verifies the browser and mailbox sessions itself.
 // Avoid mounting the console bootstrap and its credential cleanup on this route.
 function RouteSession({ children }: { children: React.ReactNode }) {
-  return useMatch("/dashboard/*") ? (
+  const isDashboard = Boolean(useMatch("/dashboard/*"));
+  const isTgApp = Boolean(useMatch("/tg-app/*"));
+  return isDashboard || isTgApp ? (
     children
   ) : (
     <AuthProvider>{children}</AuthProvider>
@@ -273,6 +280,14 @@ export function App() {
                 element={
                   <LazyPage>
                     <MonitoringAccessPage />
+                  </LazyPage>
+                }
+              />
+              <Route
+                path="/tg-app"
+                element={
+                  <LazyPage>
+                    <TgAppPage />
                   </LazyPage>
                 }
               />

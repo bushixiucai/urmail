@@ -273,3 +273,17 @@ func TestEnrichOpsStatusWithQueue(t *testing.T) {
 		t.Fatalf("unexpected decoded OpsStatus: %+v", decoded)
 	}
 }
+
+func TestOpsStatusRejectsMissingChatID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h := &Handler{Store: &Store{}}
+	r.GET("/ops/status", h.OpsStatus)
+
+	req := httptest.NewRequest(http.MethodGet, "/ops/status", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when telegram_chat_id is missing, got %d body=%s", w.Code, w.Body.String())
+	}
+}

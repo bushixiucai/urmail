@@ -92,6 +92,7 @@ type RuntimeConfig struct {
 	WebhookURL    string  `json:"webhook_url,omitempty"`
 	WebhookSecret string  `json:"webhook_secret,omitempty"`
 	APIBaseURL    string  `json:"api_base_url,omitempty"`
+	MiniAppURL    string  `json:"mini_app_url,omitempty"`
 	OpsChatIDs    []int64 `json:"ops_chat_ids,omitempty"`
 }
 
@@ -202,6 +203,47 @@ type DispatchContext struct {
 	MailboxBindings []MailboxBinding `json:"mailbox_bindings,omitempty"`
 	PanelBindings   []PanelBinding   `json:"panel_bindings,omitempty"`
 	OpsChatIDs      []int64          `json:"ops_chat_ids,omitempty"`
+	MiniAppURL      string           `json:"mini_app_url,omitempty"`
+}
+
+// BindPreviewResult describes an unconsumed bind token before user confirmation.
+type BindPreviewResult struct {
+	Kind           string    `json:"kind"`
+	TenantID       int64     `json:"tenant_id,omitempty"`
+	MailboxID      int64     `json:"mailbox_id,omitempty"`
+	MailboxAddress string    `json:"mailbox_address,omitempty"`
+	Email          string    `json:"email,omitempty"`
+	DisplayName    string    `json:"display_name,omitempty"`
+	Locale         string    `json:"locale,omitempty"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+// ChatStatus summarizes a chat's mailbox bindings, panel binding, and ops access.
+type ChatStatus struct {
+	Mailboxes     []MailboxBinding `json:"mailboxes"`
+	HasPanel      bool             `json:"has_panel"`
+	OpsAuthorized bool             `json:"ops_authorized"`
+}
+
+// InboxMessageSummary is a compact message entry returned by /mail/inbox.
+type InboxMessageSummary struct {
+	UID            uint32     `json:"uid"`
+	UIDValidity    uint32     `json:"uid_validity,omitempty"`
+	Subject        string     `json:"subject"`
+	From           string     `json:"from"`
+	Unread         bool       `json:"unread"`
+	HasAttachments bool       `json:"has_attachments"`
+	Date           *time.Time `json:"date,omitempty"`
+}
+
+// InboxPageResult is returned by POST /mail/inbox.
+type InboxPageResult struct {
+	MailboxID      int64                 `json:"mailbox_id"`
+	MailboxAddress string                `json:"mailbox_address"`
+	Folder         string                `json:"folder"`
+	Total          int                   `json:"total"`
+	HasMore        bool                  `json:"has_more"`
+	Messages       []InboxMessageSummary `json:"messages"`
 }
 
 // BindConsumeRequest consumes a one-time Deep Link or manual bind token.
@@ -237,7 +279,8 @@ type UnbindResult struct {
 // UseMailboxRequest switches the active/default mailbox for a Telegram chat.
 type UseMailboxRequest struct {
 	TelegramChatID int64  `json:"telegram_chat_id"`
-	Email          string `json:"email"`
+	Email          string `json:"email,omitempty"`
+	MailboxID      int64  `json:"mailbox_id,omitempty"`
 }
 
 // ChatSession represents an active conversational reply/compose session.
@@ -325,10 +368,16 @@ type OpsStatus struct {
 	ServiceHealth    map[string]string `json:"service_health"`
 }
 
+// WebAppInfo configures an inline button that opens a Telegram Mini App.
+type WebAppInfo struct {
+	URL string `json:"url"`
+}
+
 // InlineButton represents a Telegram inline keyboard button.
 type InlineButton struct {
-	Text         string `json:"text"`
-	CallbackData string `json:"callback_data"`
+	Text         string      `json:"text"`
+	CallbackData string      `json:"callback_data,omitempty"`
+	WebApp       *WebAppInfo `json:"web_app,omitempty"`
 }
 
 // SendMessageRequest describes an outbound Telegram message.
@@ -339,24 +388,48 @@ type SendMessageRequest struct {
 	DisableLink bool             `json:"disable_web_page_preview,omitempty"`
 }
 
+// EditMessageRequest edits an existing Telegram message in-place.
+type EditMessageRequest struct {
+	ChatID      int64            `json:"chat_id"`
+	MessageID   int64            `json:"message_id"`
+	Text        string           `json:"text"`
+	Buttons     [][]InlineButton `json:"buttons,omitempty"`
+	DisableLink bool             `json:"disable_web_page_preview,omitempty"`
+}
+
+// BotCommand registers a command in Telegram's "/" menu.
+type BotCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
 // TelegramClient delivers messages, callback responses, and polls updates from Telegram Bot API.
 type TelegramClient interface {
 	SendMessage(ctx context.Context, botToken string, req SendMessageRequest) error
+	EditMessageText(ctx context.Context, botToken string, req EditMessageRequest) error
+	DeleteMessage(ctx context.Context, botToken string, chatID, messageID int64) error
 	AnswerCallbackQuery(ctx context.Context, botToken string, callbackID string, text string) error
 	GetUpdates(ctx context.Context, botToken string, offset int64, timeoutSec int) ([]TelegramUpdate, error)
+	SetMyCommands(ctx context.Context, botToken string, languageCode string, commands []BotCommand) error
+	SetChatMenuButton(ctx context.Context, botToken string, text, webAppURL string) error
 }
 
 // BackendClient communicates with urmaild's internal Telegram plugin APIs.
 type BackendClient interface {
 	GetRuntimeConfig(ctx context.Context) (RuntimeConfig, error)
 	GetDispatchContext(ctx context.Context, eventType, tenantID, userID string, mailboxID int64) (DispatchContext, error)
+	PreviewBindToken(ctx context.Context, token string) (BindPreviewResult, error)
+	CancelBindToken(ctx context.Context, token string) error
 	ConsumeBindToken(ctx context.Context, req BindConsumeRequest) (BindConsumeResult, error)
+	GetChatStatus(ctx context.Context, chatID int64) (ChatStatus, error)
 	ListMailboxes(ctx context.Context, chatID int64) ([]MailboxBinding, error)
 	UseMailbox(ctx context.Context, req UseMailboxRequest) (MailboxBinding, error)
+	ToggleMailboxNotify(ctx context.Context, chatID, mailboxID int64, notifyEnabled bool) (MailboxBinding, error)
 	Unbind(ctx context.Context, req UnbindRequest) (UnbindResult, error)
 	GetSession(ctx context.Context, chatID int64) (*ChatSession, error)
 	PutSession(ctx context.Context, sess ChatSession) error
 	DeleteSession(ctx context.Context, chatID int64) error
+	ListInbox(ctx context.Context, chatID, mailboxID int64, limit, offset int) (InboxPageResult, error)
 	ReadMail(ctx context.Context, ref MailRef) (MailMessage, error)
 	SummarizeMail(ctx context.Context, ref MailRef) (SummarizeResult, error)
 	SendMail(ctx context.Context, req SendMailRequest) (SendMailResult, error)

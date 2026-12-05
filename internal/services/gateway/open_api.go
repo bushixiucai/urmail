@@ -1506,6 +1506,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				Mode          string  `json:"mode"`
 				WebhookURL    string  `json:"webhook_url"`
 				APIBaseURL    string  `json:"api_base_url"`
+				MiniAppURL    string  `json:"mini_app_url"`
 				OpsChatIDs    []int64 `json:"ops_chat_ids"`
 				WebhookSecret string  `json:"webhook_secret"`
 			}
@@ -1552,6 +1553,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 			}
 
+			miniAppURL := strings.TrimSpace(req.MiniAppURL)
+			if miniAppURL != "" {
+				if parsed, err := url.Parse(miniAppURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "mini_app_url must be a valid https URL"))
+					return
+				}
+			}
+
 			botToken := existing.BotToken
 			if req.ClearBotToken {
 				botToken = ""
@@ -1587,6 +1596,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				WebhookURL:    webhookURL,
 				WebhookSecret: webhookSecret,
 				APIBaseURL:    apiBaseURL,
+				MiniAppURL:    miniAppURL,
 				OpsChatIDs:    opsChatIDs,
 			}
 			if err := savePlatformBotConfig(c.Request.Context(), deps, pluginID, updated); err != nil {
@@ -1701,12 +1711,45 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
+			commandsSynced := false
+			if callTelegramAPI(c.Request.Context(), deps.TelegramHTTPClient, http.MethodPost, fmt.Sprintf("%s/bot%s/setMyCommands", apiBase, cfg.BotToken), map[string]any{
+				"commands": []map[string]string{
+					{"command": "start", "description": "主菜单与工作台"},
+					{"command": "inbox", "description": "查看收件箱最近邮件"},
+					{"command": "mailboxes", "description": "管理已绑定邮箱"},
+					{"command": "bind", "description": "绑定邮箱或管理员账号"},
+					{"command": "unbind", "description": "解除邮箱或面板绑定"},
+					{"command": "help", "description": "显示帮助说明"},
+				},
+			}, nil) == nil {
+				commandsSynced = true
+			}
+			menuButtonSynced := false
+			effectiveMiniApp := strings.TrimSpace(cfg.MiniAppURL)
+			if effectiveMiniApp == "" && c.Request.Host != "" {
+				effectiveMiniApp = "https://" + c.Request.Host + "/tg-app"
+			}
+			if strings.HasPrefix(effectiveMiniApp, "https://") {
+				if callTelegramAPI(c.Request.Context(), deps.TelegramHTTPClient, http.MethodPost, fmt.Sprintf("%s/bot%s/setChatMenuButton", apiBase, cfg.BotToken), map[string]any{
+					"menu_button": map[string]any{
+						"type": "web_app",
+						"text": "urMail",
+						"web_app": map[string]string{
+							"url": effectiveMiniApp,
+						},
+					},
+				}, nil) == nil {
+					menuButtonSynced = true
+				}
+			}
 			reloadPluginContainer(c.Request.Context(), deps)
 			c.JSON(http.StatusOK, gin.H{
-				"ok":             true,
-				"bot_username":   cfg.BotUsername,
-				"mode":           mode,
-				"webhook_synced": webhookSynced,
+				"ok":                 true,
+				"bot_username":       cfg.BotUsername,
+				"mode":               mode,
+				"webhook_synced":     webhookSynced,
+				"commands_synced":    commandsSynced,
+				"menu_button_synced": menuButtonSynced,
 			})
 		})
 	}
@@ -2438,6 +2481,7 @@ type PlatformBotConfig struct {
 	WebhookURL    string  `json:"webhook_url,omitempty"`
 	WebhookSecret string  `json:"webhook_secret,omitempty"`
 	APIBaseURL    string  `json:"api_base_url,omitempty"`
+	MiniAppURL    string  `json:"mini_app_url,omitempty"`
 	OpsChatIDs    []int64 `json:"ops_chat_ids,omitempty"`
 }
 
@@ -2511,6 +2555,7 @@ func maskedPlatformBotConfig(cfg PlatformBotConfig) gin.H {
 		"mode":                 mode,
 		"webhook_url":          cfg.WebhookURL,
 		"api_base_url":         apiBase,
+		"mini_app_url":         cfg.MiniAppURL,
 		"ops_chat_ids":         opsChatIDs,
 	}
 }

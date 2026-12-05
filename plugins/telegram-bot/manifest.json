@@ -63,6 +63,11 @@
         "description": "Optional custom Telegram Bot API base URL or proxy.",
         "default": "https://api.telegram.org"
       },
+      "mini_app_url": {
+        "type": "string",
+        "title": "Mini App URL",
+        "description": "Public HTTPS URL for the Telegram Mini App (defaults to https://<host>/tg-app)."
+      },
       "ops_chat_ids": {
         "type": "array",
         "title": "Platform Ops Group Chat IDs",

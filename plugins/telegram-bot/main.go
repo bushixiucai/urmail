@@ -37,6 +37,12 @@ func main() {
 	initialMode := envOrDefault("TELEGRAM_MODE", bot.ModeWebhook)
 	telegramWebhookSecret := strings.TrimSpace(os.Getenv("TELEGRAM_WEBHOOK_SECRET"))
 	telegramAPIBase := strings.TrimSpace(os.Getenv("TELEGRAM_API_BASE_URL"))
+	defaultMiniAppURL := strings.TrimSpace(os.Getenv("TELEGRAM_MINI_APP_URL"))
+	if defaultMiniAppURL == "" {
+		if host := strings.TrimSpace(os.Getenv("URMAIL_MYHOSTNAME")); host != "" {
+			defaultMiniAppURL = "https://" + strings.TrimRight(host, "/") + "/tg-app"
+		}
+	}
 
 	opsChats, err := bot.ParseChatIDList(os.Getenv("OPS_CHAT_IDS"))
 	if err != nil {
@@ -55,6 +61,7 @@ func main() {
 		BotToken:           defaultToken,
 		Mode:               initialMode,
 		WebhookSecret:      telegramWebhookSecret,
+		MiniAppURL:         defaultMiniAppURL,
 		PlatformOpsChatIDs: opsChats,
 		Telegram:           tgClient,
 		Backend:            backend,
@@ -204,9 +211,26 @@ func (c *urmailInternalClient) GetDispatchContext(ctx context.Context, eventType
 	return out, err
 }
 
+func (c *urmailInternalClient) PreviewBindToken(ctx context.Context, token string) (bot.BindPreviewResult, error) {
+	var out bot.BindPreviewResult
+	_, err := c.doJSON(ctx, http.MethodPost, "/bind/preview", map[string]string{"token": token}, &out)
+	return out, err
+}
+
+func (c *urmailInternalClient) CancelBindToken(ctx context.Context, token string) error {
+	_, err := c.doJSON(ctx, http.MethodPost, "/bind/cancel", map[string]string{"token": token}, nil)
+	return err
+}
+
 func (c *urmailInternalClient) ConsumeBindToken(ctx context.Context, req bot.BindConsumeRequest) (bot.BindConsumeResult, error) {
 	var out bot.BindConsumeResult
 	_, err := c.doJSON(ctx, http.MethodPost, "/bind/consume", req, &out)
+	return out, err
+}
+
+func (c *urmailInternalClient) GetChatStatus(ctx context.Context, chatID int64) (bot.ChatStatus, error) {
+	var out bot.ChatStatus
+	_, err := c.doJSON(ctx, http.MethodGet, "/mailboxes?telegram_chat_id="+strconv.FormatInt(chatID, 10), nil, &out)
 	return out, err
 }
 
@@ -224,9 +248,31 @@ func (c *urmailInternalClient) UseMailbox(ctx context.Context, req bot.UseMailbo
 	return out, err
 }
 
+func (c *urmailInternalClient) ToggleMailboxNotify(ctx context.Context, chatID, mailboxID int64, notifyEnabled bool) (bot.MailboxBinding, error) {
+	var out bot.MailboxBinding
+	_, err := c.doJSON(ctx, http.MethodPost, "/mailboxes/toggle-notify", map[string]any{
+		"telegram_chat_id": chatID,
+		"mailbox_id":       mailboxID,
+		"notify_enabled":   notifyEnabled,
+	}, &out)
+	return out, err
+}
+
 func (c *urmailInternalClient) Unbind(ctx context.Context, req bot.UnbindRequest) (bot.UnbindResult, error) {
 	var out bot.UnbindResult
 	_, err := c.doJSON(ctx, http.MethodPost, "/unbind", req, &out)
+	return out, err
+}
+
+func (c *urmailInternalClient) ListInbox(ctx context.Context, chatID, mailboxID int64, limit, offset int) (bot.InboxPageResult, error) {
+	var out bot.InboxPageResult
+	_, err := c.doJSON(ctx, http.MethodPost, "/mail/inbox", map[string]any{
+		"telegram_chat_id": chatID,
+		"mailbox_id":       mailboxID,
+		"folder":           "INBOX",
+		"limit":            limit,
+		"offset":           offset,
+	}, &out)
 	return out, err
 }
 
