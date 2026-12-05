@@ -64,6 +64,13 @@ export function formatRelativeMailTime(iso: string | undefined, t: TFunction): s
   return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
 }
 
+export function formatMailDetailDate(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString();
+}
+
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -114,6 +121,25 @@ export function sortFoldersForMobile(folders: TgFolder[]): TgFolder[] {
     if (oa !== ob) return oa - ob;
     return a.name.localeCompare(b.name);
   });
+}
+
+function findFolderMeta(folderName: string, folders?: TgFolder[]): TgFolder {
+  const lower = folderName.toLowerCase().trim();
+  const match = folders?.find((f) => f.name.toLowerCase().trim() === lower);
+  return match ?? { name: folderName };
+}
+
+export function isSentOrDraftsFolder(folderName: string, folders?: TgFolder[]): boolean {
+  const kind = detectStandardFolder(findFolderMeta(folderName, folders));
+  return kind === "sent" || kind === "drafts";
+}
+
+export function isArchiveFolder(folderName: string, folders?: TgFolder[]): boolean {
+  return detectStandardFolder(findFolderMeta(folderName, folders)) === "archive";
+}
+
+export function isSpamFolder(folderName: string, folders?: TgFolder[]): boolean {
+  return detectStandardFolder(findFolderMeta(folderName, folders)) === "junk";
 }
 
 export function localizeFolderName(folder: TgFolder | string, t: TFunction): string {

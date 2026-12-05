@@ -1580,6 +1580,10 @@ func TestCompactTwoRowCardAndInPlaceActionButtons(t *testing.T) {
 	if len(editArch.Buttons) != 1 || len(editArch.Buttons[0]) != 1 || editArch.Buttons[0][0].WebApp == nil {
 		t.Fatalf("expected triage row collapsed to only MiniApp button on archive, got %+v", editArch.Buttons)
 	}
+	archURL := editArch.Buttons[0][0].WebApp.URL
+	if !strings.Contains(archURL, "folder=Archive") || strings.Contains(archURL, "uid=") {
+		t.Fatalf("expected archived MiniApp button to open Archive folder without stale uid, got %q", archURL)
+	}
 
 	// 6. Click ac:j (spam) -> collapses triage row, keeps ONLY [MiniApp]
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
@@ -1593,6 +1597,10 @@ func TestCompactTwoRowCardAndInPlaceActionButtons(t *testing.T) {
 	editSpam := tg.edits[len(tg.edits)-1]
 	if !strings.Contains(editSpam.Text, "<i>🚫 已举报为垃圾邮件</i>") || len(editSpam.Buttons) != 1 || editSpam.Buttons[0][0].WebApp == nil {
 		t.Fatalf("expected spam collapse to MiniApp button, got %+v", editSpam)
+	}
+	spamURL := editSpam.Buttons[0][0].WebApp.URL
+	if !strings.Contains(spamURL, "folder=Spam") || strings.Contains(spamURL, "uid=") {
+		t.Fatalf("expected spam MiniApp button to open Spam folder without stale uid, got %q", spamURL)
 	}
 
 	// 7. Backwards-compatible rd: callback still works with HTML escaping

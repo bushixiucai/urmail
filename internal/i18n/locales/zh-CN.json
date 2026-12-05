@@ -4204,6 +4204,7 @@
   "tg_app.reopen_hint": "请关闭后从 Telegram 聊天窗口重新打开 Mini App。",
   "tg_app.reply": "回复",
   "tg_app.reply_all": "回复全部",
+  "tg_app.reply_to": "回复地址",
   "tg_app.save_filters": "保存过滤规则",
   "tg_app.saving": "保存中...",
   "tg_app.search_placeholder": "搜索主题或发件人...",

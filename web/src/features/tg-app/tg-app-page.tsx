@@ -35,7 +35,12 @@ import { TgInboxView, UNIFIED_MAILBOX_ID } from "./tg-inbox-view";
 import { TgMessageDetailView } from "./tg-message-detail";
 import { TgOpsView } from "./tg-ops-view";
 import { TgSettingsView } from "./tg-settings-view";
-import { getFolderUnread } from "./tg-app-utils";
+import {
+  formatMailDetailDate,
+  getFolderUnread,
+  isArchiveFolder,
+  isSpamFolder,
+} from "./tg-app-utils";
 
 type ActiveTab = "inbox" | "compose" | "ops" | "settings";
 
@@ -90,6 +95,39 @@ export function TgAppPage() {
   // Compose seed
   const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
 
+  // Monotonic request IDs to prevent stale async responses from overwriting newer selections.
+  const inboxReqRef = useRef(0);
+  const foldersReqRef = useRef(0);
+  const detailReqRef = useRef(0);
+
+  const adjustFolderUnread = useCallback((targetFolder: string, delta: number) => {
+    if (!delta) return;
+    const lowerTarget = targetFolder.toLowerCase().trim();
+    setFolders((prev) =>
+      prev.map((f) => {
+        if (f.name.toLowerCase().trim() !== lowerTarget) return f;
+        const cur = getFolderUnread(f);
+        const next = Math.max(0, cur + delta);
+        if (next === cur) return f;
+        return { ...f, unread: next, unseen: next };
+      }),
+    );
+  }, []);
+
+  const loadFoldersForMailbox = useCallback((mbId: number) => {
+    const reqId = ++foldersReqRef.current;
+    if (mbId <= 0) {
+      setFolders([]);
+      return;
+    }
+    void listTgFolders(mbId)
+      .then((r) => {
+        if (reqId !== foldersReqRef.current) return;
+        setFolders(r.folders ?? []);
+      })
+      .catch(() => {});
+  }, []);
+
   const showToast = useCallback((text: string) => {
     setToast(text);
   }, []);
@@ -117,6 +155,7 @@ export function TgAppPage() {
       opts: { append?: boolean; offset?: number } = {},
     ) => {
       if (!mbId) return;
+      const reqId = ++inboxReqRef.current;
       if (opts.append) setLoadingMore(true);
       else setListLoading(true);
       setListError(null);
@@ -124,6 +163,7 @@ export function TgAppPage() {
         if (mbId === UNIFIED_MAILBOX_ID) {
           const limit = opts.append ? Math.min(50, (opts.offset ?? PAGE_SIZE) + PAGE_SIZE) : PAGE_SIZE;
           const res = await listTgUnifiedMessages({ unread_only: unread, q, limit });
+          if (reqId !== inboxReqRef.current) return;
           setMessages(res.messages ?? []);
           setTotal(res.total ?? 0);
           setHasMore(Boolean(res.has_more) && limit < 50);
@@ -136,6 +176,7 @@ export function TgAppPage() {
           limit: PAGE_SIZE,
           offset: opts.offset ?? 0,
         });
+        if (reqId !== inboxReqRef.current) return;
         const nextItems = res.messages ?? [];
         setTotal(res.total ?? nextItems.length);
         setHasMore(Boolean(res.has_more));
@@ -153,10 +194,13 @@ export function TgAppPage() {
           setMessages(nextItems);
         }
       } catch (err: unknown) {
+        if (reqId !== inboxReqRef.current) return;
         setListError(errorMessageRef.current(err));
       } finally {
-        setListLoading(false);
-        setLoadingMore(false);
+        if (reqId === inboxReqRef.current) {
+          setListLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [],
@@ -164,6 +208,7 @@ export function TgAppPage() {
 
   const openMessage = useCallback(
     async (mbId: number, targetFolder: string, uid: number, loadImages = false) => {
+      const reqId = ++detailReqRef.current;
       setSelectedRef({ mailboxId: mbId, folder: targetFolder, uid });
       if (!loadImages) {
         setDetail(null);
@@ -175,6 +220,7 @@ export function TgAppPage() {
         const wa = getTelegramWebApp();
         const theme: "light" | "dark" = wa?.colorScheme === "dark" ? "dark" : "light";
         const res = await readTgMessage(mbId, uid, targetFolder, { loadImages, theme });
+        if (reqId !== detailReqRef.current) return;
         setDetail(res);
         if (loadImages) setImagesLoaded(true);
 
@@ -197,23 +243,27 @@ export function TgAppPage() {
             );
           });
           if (wasUnread) {
-            setFolders((prev) =>
-              prev.map((f) => {
-                if (f.name !== targetFolder) return f;
-                const cur = getFolderUnread(f);
-                if (cur <= 0) return f;
-                return { ...f, unread: cur - 1, unseen: cur - 1 };
-              }),
-            );
+            adjustFolderUnread(targetFolder, -1);
+            if (unreadOnlyRef.current) {
+              setTotal((n) => Math.max(0, n - 1));
+            }
           }
         }
       } catch (err: unknown) {
+        if (reqId !== detailReqRef.current) return;
+        if (!loadImages) {
+          setSelectedRef(null);
+          setDetail(null);
+          setSummaryText(null);
+        }
         setListError(errorMessageRef.current(err));
       } finally {
-        setDetailLoading(false);
+        if (reqId === detailReqRef.current) {
+          setDetailLoading(false);
+        }
       }
     },
-    [],
+    [adjustFolderUnread],
   );
 
   // Boot Telegram SDK & authenticate
@@ -270,9 +320,7 @@ export function TgAppPage() {
         setBootState("ready");
 
         if (targetMb > 0) {
-          void listTgFolders(targetMb)
-            .then((r) => setFolders(r.folders ?? []))
-            .catch(() => {});
+          loadFoldersForMailbox(targetMb);
           void loadInbox(targetMb, folderParam, false, "");
           if (uidParam > 0) {
             void openMessage(targetMb, folderParam, uidParam);
@@ -291,7 +339,7 @@ export function TgAppPage() {
       cancelled = true;
       unsubscribe();
     };
-  }, [loadInbox, openMessage]);
+  }, [loadFoldersForMailbox, loadInbox, openMessage]);
 
   // Sync native Telegram BackButton for detail view or add-mailbox bind form
   useEffect(() => {
@@ -304,6 +352,7 @@ export function TgAppPage() {
     }
     const onBack = () => {
       if (selectedRef !== null) {
+        detailReqRef.current += 1;
         setSelectedRef(null);
         setDetail(null);
         setSummaryText(null);
@@ -331,26 +380,19 @@ export function TgAppPage() {
       setActiveMailboxId(binding.mailbox_id);
       setFolder("INBOX");
       setActiveTab("inbox");
-      void listTgFolders(binding.mailbox_id)
-        .then((r) => setFolders(r.folders ?? []))
-        .catch(() => {});
+      loadFoldersForMailbox(binding.mailbox_id);
       void loadInbox(binding.mailbox_id, "INBOX", false, "");
     }
     showToast(t("tg_app.bind_success_toast", { defaultValue: "账号绑定成功" }));
   };
 
   const handleSelectMailbox = (nextMbId: number) => {
+    detailReqRef.current += 1;
     setActiveMailboxId(nextMbId);
     setFolder("INBOX");
     setSelectedRef(null);
     setDetail(null);
-    if (nextMbId > 0) {
-      void listTgFolders(nextMbId)
-        .then((r) => setFolders(r.folders ?? []))
-        .catch(() => {});
-    } else {
-      setFolders([]);
-    }
+    loadFoldersForMailbox(nextMbId);
     void loadInbox(nextMbId, "INBOX", unreadOnly, searchQuery);
   };
 
@@ -368,8 +410,15 @@ export function TgAppPage() {
           ),
         );
         setTotal((n) => Math.max(0, n - 1));
+        if (item.unread && activeMailboxId === mbId) {
+          adjustFolderUnread(fld, -1);
+        }
       } else if (action === "read" || action === "unread") {
         const nextUnread = action === "unread";
+        const delta = nextUnread ? (item.unread ? 0 : 1) : item.unread ? -1 : 0;
+        if (delta !== 0 && activeMailboxId === mbId) {
+          adjustFolderUnread(fld, delta);
+        }
         setMessages((prev) => {
           if (unreadOnly && !nextUnread) {
             return prev.filter(
@@ -382,6 +431,9 @@ export function TgAppPage() {
               : m,
           );
         });
+        if (unreadOnly && !nextUnread && item.unread) {
+          setTotal((n) => Math.max(0, n - 1));
+        }
       }
       showToast(
         action === "archive"
@@ -423,8 +475,22 @@ export function TgAppPage() {
           prev.filter((m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`)),
         );
         setTotal((n) => Math.max(0, n - items.length));
+        if (activeMailboxId > 0) {
+          const unreadDelta = items.filter(
+            (i) => i.unread && (i.mailbox_id ?? activeMailboxId) === activeMailboxId,
+          ).length;
+          if (unreadDelta > 0) adjustFolderUnread(folder, -unreadDelta);
+        }
       } else if (action === "read" || action === "unread") {
         const nextUnread = action === "unread";
+        if (activeMailboxId > 0) {
+          const delta = items.reduce((acc, i) => {
+            if ((i.mailbox_id ?? activeMailboxId) !== activeMailboxId) return acc;
+            if (nextUnread) return acc + (i.unread ? 0 : 1);
+            return acc + (i.unread ? -1 : 0);
+          }, 0);
+          if (delta !== 0) adjustFolderUnread(folder, delta);
+        }
         setMessages((prev) => {
           if (unreadOnly && !nextUnread) {
             return prev.filter(
@@ -437,6 +503,10 @@ export function TgAppPage() {
               : m,
           );
         });
+        if (unreadOnly && !nextUnread) {
+          const removedCount = items.filter((i) => i.unread).length;
+          if (removedCount > 0) setTotal((n) => Math.max(0, n - removedCount));
+        }
       }
       showToast(
         t("tg_app.toast_batch_done", {
@@ -466,6 +536,11 @@ export function TgAppPage() {
               ),
           ),
         );
+        setTotal((n) => Math.max(0, n - 1));
+        if (detail.unread && activeMailboxId === detail.mailbox_id) {
+          adjustFolderUnread(detail.folder, -1);
+        }
+        detailReqRef.current += 1;
         setSelectedRef(null);
         setDetail(null);
         setSummaryText(null);
@@ -478,15 +553,32 @@ export function TgAppPage() {
         );
       } else if (action === "unread" || action === "read") {
         const nextUnread = action === "unread";
+        const wasUnread = Boolean(detail.unread);
+        const delta = nextUnread ? (wasUnread ? 0 : 1) : wasUnread ? -1 : 0;
+        if (delta !== 0 && activeMailboxId === detail.mailbox_id) {
+          adjustFolderUnread(detail.folder, delta);
+        }
         setDetail((prev) => (prev ? { ...prev, unread: nextUnread } : prev));
-        setMessages((prev) =>
-          prev.map((m) =>
+        setMessages((prev) => {
+          if (unreadOnlyRef.current && !nextUnread) {
+            return prev.filter(
+              (m) =>
+                !(
+                  m.uid === detail.uid &&
+                  (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+                ),
+            );
+          }
+          return prev.map((m) =>
             m.uid === detail.uid &&
             (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
               ? { ...m, unread: nextUnread }
               : m,
-          ),
-        );
+          );
+        });
+        if (unreadOnlyRef.current && !nextUnread && wasUnread) {
+          setTotal((n) => Math.max(0, n - 1));
+        }
       } else if (action === "star" || action === "unstar") {
         const nextFlagged = action === "star";
         setDetail((prev) => (prev ? { ...prev, flagged: nextFlagged } : prev));
@@ -528,12 +620,13 @@ export function TgAppPage() {
       bindings.find((b) => b.mailbox_id === detail.mailbox_id)?.mailbox_address ?? ""
     ).toLowerCase();
     const senderEmail = detail.from?.[0]?.email ?? "";
-    const origDate = detail.date ? new Date(detail.date).toLocaleString() : "";
+    const replyTarget = detail.reply_to?.[0]?.email || senderEmail;
+    const origDate = formatMailDetailDate(detail.date);
     const origText = (detail.text || "").slice(0, 4000);
     const quoteHeader = `--- ${senderEmail}${origDate ? ` (${origDate})` : ""} ---`;
     const quotedText = origText ? `${quoteHeader}\n${origText}` : "";
 
-    let to = senderEmail;
+    let to = replyTarget;
     let cc = "";
     let subject = detail.subject || "";
 
@@ -543,12 +636,13 @@ export function TgAppPage() {
     } else {
       if (!/^re:/i.test(subject)) subject = `Re: ${subject}`;
       if (mode === "reply_all") {
+        const excluded = new Set([selfEmail, senderEmail.toLowerCase(), replyTarget.toLowerCase()]);
         const others = [
           ...(detail.to ?? []).map((a) => a.email),
           ...(detail.cc ?? []).map((a) => a.email),
         ].filter((addr) => {
           const low = addr.toLowerCase();
-          return low && low !== selfEmail && low !== senderEmail.toLowerCase();
+          return low && !excluded.has(low);
         });
         cc = Array.from(new Set(others)).join(", ");
       }
@@ -565,6 +659,7 @@ export function TgAppPage() {
       references: mode === "forward" ? "" : detail.message_id || "",
       nonce: Date.now(),
     });
+    detailReqRef.current += 1;
     setSelectedRef(null);
     setDetail(null);
     setActiveTab("compose");
@@ -731,6 +826,8 @@ export function TgAppPage() {
             loading={detailLoading}
             dark={dark}
             imagesLoaded={imagesLoaded}
+            canArchive={!isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)}
+            canSpam={!isSpamFolder(detail?.folder ?? selectedRef.folder, folders)}
             onLoadRemoteImages={() => {
               if (selectedRef) {
                 void openMessage(selectedRef.mailboxId, selectedRef.folder, selectedRef.uid, true);
@@ -740,6 +837,7 @@ export function TgAppPage() {
             summaryLoading={summaryLoading}
             actionBusy={actionBusy}
             onBack={() => {
+              detailReqRef.current += 1;
               setSelectedRef(null);
               setDetail(null);
               setSummaryText(null);
@@ -768,7 +866,9 @@ export function TgAppPage() {
             }}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
-            onSearchSubmit={() => void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery)}
+            onSearchSubmit={(overrideQuery) =>
+              void loadInbox(activeMailboxId, folder, unreadOnly, overrideQuery ?? searchQuery)
+            }
             messages={messages}
             total={total}
             hasMore={hasMore}
@@ -777,9 +877,7 @@ export function TgAppPage() {
             error={listError}
             onRefresh={() => {
               if (activeMailboxId > 0) {
-                void listTgFolders(activeMailboxId)
-                  .then((r) => setFolders(r.folders ?? []))
-                  .catch(() => {});
+                loadFoldersForMailbox(activeMailboxId);
               }
               void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery);
             }}

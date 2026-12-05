@@ -33,6 +33,7 @@ import {
 import {
   buildSandboxedEmailSrcDoc,
   formatFileSize,
+  formatMailDetailDate,
   parseSenderVisual,
 } from "./tg-app-utils";
 
@@ -41,6 +42,8 @@ export interface TgMessageDetailViewProps {
   loading: boolean;
   dark: boolean;
   imagesLoaded: boolean;
+  canArchive?: boolean;
+  canSpam?: boolean;
   onLoadRemoteImages: () => void;
   summaryText: string | null;
   summaryLoading: boolean;
@@ -57,6 +60,8 @@ export function TgMessageDetailView({
   loading,
   dark,
   imagesLoaded,
+  canArchive = true,
+  canSpam = true,
   onLoadRemoteImages,
   summaryText,
   summaryLoading,
@@ -152,6 +157,8 @@ export function TgMessageDetailView({
     await onAction("delete");
   };
 
+  const formattedDate = useMemo(() => formatMailDetailDate(detail?.date), [detail?.date]);
+
   const canReplyAll =
     (detail?.to?.length ?? 0) + (detail?.cc?.length ?? 0) > 1;
 
@@ -194,20 +201,22 @@ export function TgMessageDetailView({
                 }`}
               />
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={actionBusy}
-              className="h-8 w-8 rounded-lg p-0"
-              aria-label={t("tg_app.archive", { defaultValue: "归档" })}
-              onClick={() => {
-                hapticImpact("medium");
-                void onAction("archive");
-              }}
-            >
-              <Archive className="h-4 w-4" />
-            </Button>
+            {canArchive && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={actionBusy}
+                className="h-8 w-8 rounded-lg p-0"
+                aria-label={t("tg_app.archive", { defaultValue: "归档" })}
+                onClick={() => {
+                  hapticImpact("medium");
+                  void onAction("archive");
+                }}
+              >
+                <Archive className="h-4 w-4" />
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -290,12 +299,20 @@ export function TgMessageDetailView({
                     {detail.cc.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
                   </div>
                 )}
-                {detail.date && (
+                {detail.reply_to && detail.reply_to.length > 0 && (
+                  <div>
+                    <span className="font-medium text-foreground/80">
+                      {t("tg_app.reply_to", { defaultValue: "回复地址" })}:{" "}
+                    </span>
+                    {detail.reply_to.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
+                  </div>
+                )}
+                {formattedDate && (
                   <div>
                     <span className="font-medium text-foreground/80">
                       {t("tg_app.date", { defaultValue: "时间" })}:{" "}
                     </span>
-                    {new Date(detail.date).toLocaleString()}
+                    {formattedDate}
                   </div>
                 )}
               </div>
@@ -336,17 +353,19 @@ export function TgMessageDetailView({
                   </>
                 )}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actionBusy}
-                className="h-8 rounded-full px-3 text-xs"
-                onClick={() => void onAction("spam")}
-              >
-                <ShieldAlert className="mr-1 h-3.5 w-3.5" />
-                {t("tg_app.spam", { defaultValue: "垃圾" })}
-              </Button>
+              {canSpam && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={actionBusy}
+                  className="h-8 rounded-full px-3 text-xs"
+                  onClick={() => void onAction("spam")}
+                >
+                  <ShieldAlert className="mr-1 h-3.5 w-3.5" />
+                  {t("tg_app.spam", { defaultValue: "垃圾" })}
+                </Button>
+              )}
             </div>
 
             {summaryText && (
