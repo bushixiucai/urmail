@@ -7,6 +7,8 @@ package storepg
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getTenantByID = `-- name: GetTenantByID :one
@@ -15,9 +17,20 @@ FROM tenants
 WHERE id = $1
 `
 
-func (q *Queries) GetTenantByID(ctx context.Context, id int64) (Tenants, error) {
+type GetTenantByIDRow struct {
+	ID          int64              `json:"id"`
+	BrandID     int64              `json:"brand_id"`
+	Name        string             `json:"name"`
+	Slug        string             `json:"slug"`
+	Status      string             `json:"status"`
+	OwnerUserID pgtype.Int8        `json:"owner_user_id"`
+	Settings    []byte             `json:"settings"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetTenantByID(ctx context.Context, id int64) (GetTenantByIDRow, error) {
 	row := q.db.QueryRow(ctx, getTenantByID, id)
-	var i Tenants
+	var i GetTenantByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.BrandID,
@@ -42,9 +55,20 @@ type GetTenantBySlugParams struct {
 	Slug    string `json:"slug"`
 }
 
-func (q *Queries) GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (Tenants, error) {
+type GetTenantBySlugRow struct {
+	ID          int64              `json:"id"`
+	BrandID     int64              `json:"brand_id"`
+	Name        string             `json:"name"`
+	Slug        string             `json:"slug"`
+	Status      string             `json:"status"`
+	OwnerUserID pgtype.Int8        `json:"owner_user_id"`
+	Settings    []byte             `json:"settings"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (GetTenantBySlugRow, error) {
 	row := q.db.QueryRow(ctx, getTenantBySlug, arg.BrandID, arg.Slug)
-	var i Tenants
+	var i GetTenantBySlugRow
 	err := row.Scan(
 		&i.ID,
 		&i.BrandID,
@@ -70,9 +94,20 @@ type UpdateTenantSettingsParams struct {
 	Settings []byte `json:"settings"`
 }
 
-func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (Tenants, error) {
+type UpdateTenantSettingsRow struct {
+	ID          int64              `json:"id"`
+	BrandID     int64              `json:"brand_id"`
+	Name        string             `json:"name"`
+	Slug        string             `json:"slug"`
+	Status      string             `json:"status"`
+	OwnerUserID pgtype.Int8        `json:"owner_user_id"`
+	Settings    []byte             `json:"settings"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (UpdateTenantSettingsRow, error) {
 	row := q.db.QueryRow(ctx, updateTenantSettings, arg.ID, arg.Settings)
-	var i Tenants
+	var i UpdateTenantSettingsRow
 	err := row.Scan(
 		&i.ID,
 		&i.BrandID,
@@ -98,9 +133,20 @@ type UpdateTenantStatusParams struct {
 	Status string `json:"status"`
 }
 
-func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenants, error) {
+type UpdateTenantStatusRow struct {
+	ID          int64              `json:"id"`
+	BrandID     int64              `json:"brand_id"`
+	Name        string             `json:"name"`
+	Slug        string             `json:"slug"`
+	Status      string             `json:"status"`
+	OwnerUserID pgtype.Int8        `json:"owner_user_id"`
+	Settings    []byte             `json:"settings"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (UpdateTenantStatusRow, error) {
 	row := q.db.QueryRow(ctx, updateTenantStatus, arg.ID, arg.Status)
-	var i Tenants
+	var i UpdateTenantStatusRow
 	err := row.Scan(
 		&i.ID,
 		&i.BrandID,

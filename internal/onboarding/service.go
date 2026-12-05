@@ -52,15 +52,35 @@ func (s *Service) platformScopeCtx(ctx context.Context) context.Context {
 }
 
 func (s *Service) credentialManager(ctx context.Context, tenant, domain int64) (store.DnsCredentials, dnsprovider.RecordManager, error) {
-	row, err := db.Queries(s.Pool.Pool).PlatformGetDNSCredential(s.platformScopeCtx(ctx), store.PlatformGetDNSCredentialParams{TenantID: tenant, DomainID: domain})
+	pCtx := s.platformScopeCtx(ctx)
+	row, err := db.Queries(s.Pool.Pool).PlatformGetDNSCredential(pCtx, store.PlatformGetDNSCredentialParams{TenantID: tenant, DomainID: domain})
 	if err != nil {
 		return row, nil, errors.New("DNS_CREDENTIAL_UNAVAILABLE")
 	}
 	if s.Secrets == nil {
 		return row, nil, errors.New("DNS_CREDENTIAL_UNAVAILABLE")
 	}
-	plain, err := s.Secrets.DecryptString(row.EncryptedSecret)
-	if err != nil {
+	plain, decErr := s.Secrets.DecryptString(row.EncryptedSecret)
+	if decErr != nil || plain == "" {
+		tCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: tenant})
+		if links, linkErr := db.Queries(s.Pool.Pool).ListDomainCredentialLinks(tCtx, tenant, domain); linkErr == nil {
+			for _, link := range links {
+				if !link.PlatformCredentialID.Valid {
+					continue
+				}
+				platCred, platErr := db.Queries(s.Pool.Pool).PlatformGetPlatformDNSCredential(pCtx, tenant, link.PlatformCredentialID.Int64)
+				if platErr != nil {
+					continue
+				}
+				if p, e := s.Secrets.DecryptString(platCred.EncryptedSecret); e == nil && p != "" {
+					plain = p
+					decErr = nil
+					break
+				}
+			}
+		}
+	}
+	if decErr != nil {
 		return row, nil, errors.New("DNS_CREDENTIAL_UNAVAILABLE")
 	}
 	var creds dnsprovider.Credentials
@@ -107,6 +127,11 @@ type Draft struct {
 
 // Prepare reads upstream data but cannot write DNS or mark a plan confirmed.
 func (s *Service) Prepare(ctx context.Context, tenant, domain int64, kind string, imported []dnsprovider.RemoteRecord) (Draft, error) {
+	return s.PrepareWithOptions(ctx, tenant, domain, kind, imported, PlanOptions{})
+}
+
+// PrepareWithOptions reads upstream data and builds a Draft applying the given PlanOptions.
+func (s *Service) PrepareWithOptions(ctx context.Context, tenant, domain int64, kind string, imported []dnsprovider.RemoteRecord, opts PlanOptions) (Draft, error) {
 	out := Draft{Kind: kind}
 	d, err := db.Queries(s.Pool.Pool).PlatformDNSDomain(s.platformScopeCtx(ctx), store.PlatformDNSDomainParams{TenantID: tenant, ID: domain})
 	if err != nil {
@@ -153,7 +178,7 @@ func (s *Service) Prepare(ctx context.Context, tenant, domain int64, kind string
 			out.Before[i].ID = "import:" + strconv.Itoa(i)
 		}
 	}
-	out.Changes, err = BuildChanges(d.Fqdn, out.Before, out.Desired)
+	out.Changes, err = BuildChangesWithOptions(d.Fqdn, out.Before, out.Desired, opts)
 	if err != nil {
 		return out, err
 	}

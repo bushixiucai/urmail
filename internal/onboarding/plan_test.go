@@ -57,3 +57,53 @@ func TestPlanRejectsConflictsAndOwnershipWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildChangesWithOptions(t *testing.T) {
+	before := []dnsprovider.RemoteRecord{
+		{ID: "mx1", Record: dnsprovider.Record{Type: "MX", Name: "example.test", Value: "old-mx.example.test", Priority: 10, TTL: 300}},
+		{ID: "dmarc1", Record: dnsprovider.Record{Type: "TXT", Name: "_dmarc.example.test", Value: "v=DMARC1; p=none", TTL: 300}},
+	}
+	wanted := []dnsprovider.Record{
+		{Type: "MX", Name: "@", Value: "mail.example.test", Priority: 10, TTL: 300},
+		{Type: "TXT", Name: "@", Value: "v=spf1 mx -all", TTL: 300},
+		{Type: "TXT", Name: "_dmarc.example.test", Value: "v=DMARC1; p=quarantine", TTL: 300},
+		{Type: "CNAME", Name: "autoconfig.example.test", Value: "mail.example.test", TTL: 300},
+		{Type: "CNAME", Name: "autodiscover.example.test", Value: "mail.example.test", TTL: 300},
+	}
+
+	opts := PlanOptions{
+		IncludeOptional: map[string]bool{
+			"autoconfig":   false,
+			"autodiscover": false,
+		},
+		ConflictResolutions: map[string]string{
+			"MX example.test":         "overwrite",
+			"TXT _dmarc.example.test": "skip",
+		},
+	}
+	changes, err := BuildChangesWithOptions("example.test", before, wanted, opts)
+	if err != nil {
+		t.Fatalf("BuildChangesWithOptions error: %v", err)
+	}
+	if len(changes.Conflicts) != 0 {
+		t.Fatalf("expected 0 conflicts, got %+v", changes.Conflicts)
+	}
+	if len(changes.Actions) != 2 {
+		t.Fatalf("expected 2 actions (MX update + SPF create), got %+v", changes.Actions)
+	}
+	if changes.Actions[0].Kind != "update" || changes.Actions[0].Before == nil || changes.Actions[0].Before.ID != "mx1" {
+		t.Fatalf("expected MX overwrite action, got %+v", changes.Actions[0])
+	}
+	if changes.Actions[1].Kind != "create" || changes.Actions[1].After.Type != dnsprovider.RecordTypeTXT {
+		t.Fatalf("expected SPF create action, got %+v", changes.Actions[1])
+	}
+	if err := validatePlannedActions("example.test", changes.Actions); err != nil {
+		t.Fatalf("validatePlannedActions rejected valid PlanOptions actions: %v", err)
+	}
+	if err := validatePlannedActions("example.test", []Action{{Kind: "create", After: dnsprovider.Record{Type: "TXT", Name: "_urmail-verify.example.test", Value: "bad"}}}); err == nil {
+		t.Fatal("expected validatePlannedActions to reject _urmail-verify.*")
+	}
+	if err := validatePlannedActions("example.test", []Action{{Kind: "create", After: dnsprovider.Record{Type: "TXT", Name: "other.test", Value: "bad"}}}); err == nil {
+		t.Fatal("expected validatePlannedActions to reject outside-domain record")
+	}
+}

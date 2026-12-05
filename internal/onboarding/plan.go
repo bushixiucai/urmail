@@ -26,6 +26,39 @@ type Changes struct {
 	Conflicts []string `json:"conflicts"`
 }
 
+// PlanOptions customizes optional record inclusion and conflict resolution.
+type PlanOptions struct {
+	IncludeOptional     map[string]bool   `json:"include_optional,omitempty"`
+	ConflictResolutions map[string]string `json:"conflict_resolutions,omitempty"`
+}
+
+func shouldIncludeDesired(wanted dnsprovider.Record, opts PlanOptions) bool {
+	if len(opts.IncludeOptional) == 0 {
+		return true
+	}
+	var key string
+	switch wanted.Type {
+	case dnsprovider.RecordTypeTXT:
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(wanted.Value)), "v=dmarc1") {
+			key = "dmarc"
+		}
+	case dnsprovider.RecordTypeCNAME:
+		lowerName := strings.ToLower(strings.TrimSpace(wanted.Name))
+		switch {
+		case strings.HasPrefix(lowerName, "autoconfig."):
+			key = "autoconfig"
+		case strings.HasPrefix(lowerName, "autodiscover."):
+			key = "autodiscover"
+		}
+	}
+	if key != "" {
+		if inc, ok := opts.IncludeOptional[key]; ok && !inc {
+			return false
+		}
+	}
+	return true
+}
+
 // Digest hashes canonical input; it never includes a credential or private key.
 func Digest(v any) string {
 	raw, _ := json.Marshal(v)
@@ -63,6 +96,12 @@ func EqualValue(a, b dnsprovider.Record) bool {
 // BuildChanges preserves unrelated records and existing SPF qualifiers. A
 // different MX/DKIM/DMARC/CNAME requires manual resolution, never replacement.
 func BuildChanges(domain string, existing []dnsprovider.RemoteRecord, desired []dnsprovider.Record) (Changes, error) {
+	return BuildChangesWithOptions(domain, existing, desired, PlanOptions{})
+}
+
+// BuildChangesWithOptions builds a DNS change plan while respecting optional
+// record exclusions and explicit conflict resolutions ("overwrite", "merge", "skip").
+func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord, desired []dnsprovider.Record, opts PlanOptions) (Changes, error) {
 	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 	out := Changes{Actions: []Action{}, Conflicts: []string{}}
 	if domain == "" || len(existing) > 5000 || len(desired) > 1000 {
@@ -81,6 +120,9 @@ func BuildChanges(domain string, existing []dnsprovider.RemoteRecord, desired []
 		}
 		if strings.HasPrefix(wanted.Name, "_urmail-verify.") || strings.ContainsAny(wanted.Name+wanted.Value, "\r\n") {
 			return out, errors.New("DNS_OWNERSHIP_CHALLENGE_NOT_MANAGED")
+		}
+		if !shouldIncludeDesired(wanted, opts) {
+			continue
 		}
 		var candidates []dnsprovider.RemoteRecord
 		equal := false
@@ -117,12 +159,23 @@ func BuildChanges(domain string, existing []dnsprovider.RemoteRecord, desired []
 			}
 			candidates = append(candidates, r)
 		}
+		conflictKey := string(wanted.Type) + " " + wanted.Name
+		resolution := strings.ToLower(strings.TrimSpace(opts.ConflictResolutions[conflictKey]))
 		if equal && len(candidates) == 0 {
 			continue
 		}
 		if equal {
-			out.Conflicts = append(out.Conflicts, string(wanted.Type)+" "+wanted.Name+" has duplicate incompatible records")
-			continue
+			switch resolution {
+			case "skip":
+				continue
+			case "overwrite":
+				old := candidates[0]
+				out.Actions = append(out.Actions, Action{Kind: "update", Before: &old, After: wanted})
+				continue
+			default:
+				out.Conflicts = append(out.Conflicts, conflictKey+" has duplicate incompatible records")
+				continue
+			}
 		}
 		if len(candidates) == 0 {
 			out.Actions = append(out.Actions, Action{Kind: "create", After: wanted})
@@ -147,7 +200,15 @@ func BuildChanges(domain string, existing []dnsprovider.RemoteRecord, desired []
 				continue
 			}
 		}
-		out.Conflicts = append(out.Conflicts, string(wanted.Type)+" "+wanted.Name+" requires manual resolution")
+		switch resolution {
+		case "skip":
+			continue
+		case "overwrite":
+			old := candidates[0]
+			out.Actions = append(out.Actions, Action{Kind: "update", Before: &old, After: wanted})
+		default:
+			out.Conflicts = append(out.Conflicts, conflictKey+" requires manual resolution")
+		}
 	}
 	return out, nil
 }

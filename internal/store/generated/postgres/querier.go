@@ -47,6 +47,7 @@ type Querier interface {
 	ArchiveCasesSources(ctx context.Context, arg ArchiveCasesSourcesParams) ([]ArchiveCasesSourcesRow, error)
 	ArchiveCasesWithdrawApproval(ctx context.Context, arg ArchiveCasesWithdrawApprovalParams) (int64, error)
 	ArchiveRetentionCandidateDigest(ctx context.Context, arg ArchiveRetentionCandidateDigestParams) (ArchiveRetentionCandidateDigestRow, error)
+	BindDomainDNSCredential(ctx context.Context, arg BindDomainDNSCredentialParams) (int64, error)
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
 	CancelQueuedMarketingRecipients(ctx context.Context, arg CancelQueuedMarketingRecipientsParams) (int64, error)
 	ChangeMarketingCampaignState(ctx context.Context, arg ChangeMarketingCampaignStateParams) (MarketingCampaigns, error)
@@ -103,7 +104,7 @@ type Querier interface {
 	CountMailboxesByTenant(ctx context.Context, tenantID int64) (int64, error)
 	CountMarketingFlowDefinitions(ctx context.Context, tenantID int64) (int64, error)
 	CountMarketingFlowLiveInstances(ctx context.Context, tenantID int64) (int64, error)
-	CreateAlias(ctx context.Context, arg CreateAliasParams) (MailboxAliases, error)
+	CreateAlias(ctx context.Context, arg CreateAliasParams) (CreateAliasRow, error)
 	// Append-only audit trail for tenant-visible history.
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLogs, error)
 	CreateChannelAttribution(ctx context.Context, arg CreateChannelAttributionParams) (ChannelAttribution, error)
@@ -136,6 +137,7 @@ type Querier interface {
 	DeleteMailboxAIChunkFolder(ctx context.Context, arg DeleteMailboxAIChunkFolderParams) (int64, error)
 	DeleteMailboxAIChunkMessages(ctx context.Context, arg DeleteMailboxAIChunkMessagesParams) (int64, error)
 	DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error
+	DeletePlatformDNSCredential(ctx context.Context, arg DeletePlatformDNSCredentialParams) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteTenantSetting(ctx context.Context, arg DeleteTenantSettingParams) error
 	DeleteUserSession(ctx context.Context, arg DeleteUserSessionParams) (int64, error)
@@ -174,6 +176,7 @@ type Querier interface {
 	GetDomainByID(ctx context.Context, arg GetDomainByIDParams) (GetDomainByIDRow, error)
 	GetDomainProvisioning(ctx context.Context, arg GetDomainProvisioningParams) (GetDomainProvisioningRow, error)
 	GetDomainTransportSecurity(ctx context.Context, arg GetDomainTransportSecurityParams) (DomainTransportSecurity, error)
+	GetDomainWorkflowFields(ctx context.Context, arg GetDomainWorkflowFieldsParams) (GetDomainWorkflowFieldsRow, error)
 	GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error)
 	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
 	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error)
@@ -214,8 +217,8 @@ type Querier interface {
 	GetSessionByID(ctx context.Context, id string) (Sessions, error)
 	GetSupportAttachment(ctx context.Context, arg GetSupportAttachmentParams) (TicketAttachments, error)
 	GetSupportTicket(ctx context.Context, arg GetSupportTicketParams) (Tickets, error)
-	GetTenantByID(ctx context.Context, id int64) (Tenants, error)
-	GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (Tenants, error)
+	GetTenantByID(ctx context.Context, id int64) (GetTenantByIDRow, error)
+	GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (GetTenantBySlugRow, error)
 	// Platform-only collector resolution; sender domain is matched to active owned domain.
 	GetTenantIDBySenderDomain(ctx context.Context, fqdn string) (int64, error)
 	GetTenantSetting(ctx context.Context, arg GetTenantSettingParams) (Settings, error)
@@ -245,8 +248,10 @@ type Querier interface {
 	ListDNSCredentials(ctx context.Context, arg ListDNSCredentialsParams) ([]ListDNSCredentialsRow, error)
 	ListDNSPlans(ctx context.Context, arg ListDNSPlansParams) ([]DnsChangePlans, error)
 	ListDeliveryEventsByTenant(ctx context.Context, tenantID pgtype.Int8) ([]DeliveryEvents, error)
+	ListDomainCredentialLinks(ctx context.Context, arg ListDomainCredentialLinksParams) ([]ListDomainCredentialLinksRow, error)
 	ListDomainTLSReports(ctx context.Context, arg ListDomainTLSReportsParams) ([]ListDomainTLSReportsRow, error)
 	ListDomainsByTenant(ctx context.Context, tenantID int64) ([]ListDomainsByTenantRow, error)
+	ListDomainsWorkflowFields(ctx context.Context, tenantID int64) ([]ListDomainsWorkflowFieldsRow, error)
 	ListMailboxImportItems(ctx context.Context, arg ListMailboxImportItemsParams) ([]MailboxImportItems, error)
 	ListMailboxImportJobs(ctx context.Context, arg ListMailboxImportJobsParams) ([]MailboxImportJobs, error)
 	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error)
@@ -266,6 +271,7 @@ type Querier interface {
 	ListMarketingSuppressions(ctx context.Context, tenantID int64) ([]MarketingSuppressions, error)
 	ListMarketingTemplates(ctx context.Context, tenantID int64) ([]MarketingTemplates, error)
 	ListOnboardingTasksByTenant(ctx context.Context, tenantID int64) ([]OnboardingTasks, error)
+	ListPlatformDNSCredentials(ctx context.Context, tenantID int64) ([]ListPlatformDNSCredentialsRow, error)
 	ListRecalls(ctx context.Context, tenantID int64) ([]RecallRequests, error)
 	ListSessionsForUser(ctx context.Context, userID int64) ([]ListSessionsForUserRow, error)
 	ListSettingsByScopes(ctx context.Context, arg ListSettingsByScopesParams) ([]Settings, error)
@@ -517,6 +523,7 @@ type Querier interface {
 	PlatformGetContactGroup(ctx context.Context, arg PlatformGetContactGroupParams) (MailboxContactGroups, error)
 	// Platform-private credentials and durable side-effect journals.
 	PlatformGetDNSCredential(ctx context.Context, arg PlatformGetDNSCredentialParams) (DnsCredentials, error)
+	PlatformGetDNSDomainWorkflow(ctx context.Context, arg PlatformGetDNSDomainWorkflowParams) (PlatformGetDNSDomainWorkflowRow, error)
 	PlatformGetDNSSecurity(ctx context.Context, fqdn string) (PlatformGetDNSSecurityRow, error)
 	PlatformGetDataImportReceipt(ctx context.Context, arg PlatformGetDataImportReceiptParams) (MailboxJobs, error)
 	PlatformGetDeliveryQueueContext(ctx context.Context, arg PlatformGetDeliveryQueueContextParams) (DeliveryQueueContexts, error)
@@ -556,6 +563,7 @@ type Querier interface {
 	// OPS-003: read only the operational threshold setting so the alert evaluator
 	// never depends on unrelated platform settings keys.
 	PlatformGetObservabilityThresholds(ctx context.Context) ([]PlatformGetObservabilityThresholdsRow, error)
+	PlatformGetPlatformDNSCredential(ctx context.Context, arg PlatformGetPlatformDNSCredentialParams) (PlatformDnsCredentials, error)
 	PlatformGetSendReceipt(ctx context.Context, arg PlatformGetSendReceiptParams) (MailboxSendReceipts, error)
 	PlatformGetSendReceiptByKey(ctx context.Context, arg PlatformGetSendReceiptByKeyParams) (MailboxSendReceipts, error)
 	PlatformGetSendReceiptsForDraft(ctx context.Context, arg PlatformGetSendReceiptsForDraftParams) ([]MailboxSendReceipts, error)
@@ -647,6 +655,7 @@ type Querier interface {
 	PlatformListMarketingFlowSteps(ctx context.Context, arg PlatformListMarketingFlowStepsParams) ([]PlatformListMarketingFlowStepsRow, error)
 	PlatformListOperationalAlerts(ctx context.Context) ([]OperationalAlerts, error)
 	PlatformListPublishedCorporateContacts(ctx context.Context, tenantID int64) ([]TenantDirectoryContacts, error)
+	PlatformListReadyDomainsForHealthCheck(ctx context.Context, limit int32) ([]PlatformListReadyDomainsForHealthCheckRow, error)
 	PlatformListRecentRecipients(ctx context.Context, arg PlatformListRecentRecipientsParams) ([]MailboxRecentRecipients, error)
 	PlatformListSendReceipts(ctx context.Context, arg PlatformListSendReceiptsParams) ([]MailboxSendReceipts, error)
 	PlatformListSettings(ctx context.Context) ([]PlatformListSettingsRow, error)
@@ -840,6 +849,7 @@ type Querier interface {
 	PlatformUpdateCalendar(ctx context.Context, arg PlatformUpdateCalendarParams) (MailboxCalendars, error)
 	PlatformUpdateContact(ctx context.Context, arg PlatformUpdateContactParams) (PlatformUpdateContactRow, error)
 	PlatformUpdateContactEnhanced(ctx context.Context, arg PlatformUpdateContactEnhancedParams) (PlatformUpdateContactEnhancedRow, error)
+	PlatformUpdateDomainDNSHealth(ctx context.Context, arg PlatformUpdateDomainDNSHealthParams) error
 	PlatformUpdateEvent(ctx context.Context, arg PlatformUpdateEventParams) (PlatformUpdateEventRow, error)
 	PlatformUpdateEventCalendar(ctx context.Context, arg PlatformUpdateEventCalendarParams) (PlatformUpdateEventCalendarRow, error)
 	PlatformUpdateMailboxLabel(ctx context.Context, arg PlatformUpdateMailboxLabelParams) (Labels, error)
@@ -888,6 +898,7 @@ type Querier interface {
 	RevokeDNSCredential(ctx context.Context, arg RevokeDNSCredentialParams) error
 	RotateDomainChallenge(ctx context.Context, arg RotateDomainChallengeParams) (RotateDomainChallengeRow, error)
 	SaveDNSCredential(ctx context.Context, arg SaveDNSCredentialParams) (int64, error)
+	SavePlatformDNSCredential(ctx context.Context, arg SavePlatformDNSCredentialParams) (int64, error)
 	ScheduleMarketingCampaign(ctx context.Context, arg ScheduleMarketingCampaignParams) (string, error)
 	SearchArchiveContent(ctx context.Context, arg SearchArchiveContentParams) ([]SearchArchiveContentRow, error)
 	SearchMailboxAIChunks(ctx context.Context, arg SearchMailboxAIChunksParams) ([]SearchMailboxAIChunksRow, error)
@@ -908,8 +919,9 @@ type Querier interface {
 	// Tenant outcomes use the last observation per queue lifecycle/recipient,
 	// not the number of log lines or deferred retries.
 	TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDeliveryOutcomeCountsParams) ([]TenantDeliveryOutcomeCountsRow, error)
-	UpdateAlias(ctx context.Context, arg UpdateAliasParams) (MailboxAliases, error)
-	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (MailboxAliases, error)
+	UpdateAlias(ctx context.Context, arg UpdateAliasParams) (UpdateAliasRow, error)
+	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (UpdateAliasSenderLoginsRow, error)
+	UpdateDomainDNSSetupMode(ctx context.Context, arg UpdateDomainDNSSetupModeParams) error
 	UpdateDomainModeStatus(ctx context.Context, arg UpdateDomainModeStatusParams) (UpdateDomainModeStatusRow, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (UpdateDomainStatusRow, error)
 	UpdateMailboxPassword(ctx context.Context, arg UpdateMailboxPasswordParams) (UpdateMailboxPasswordRow, error)
@@ -918,8 +930,8 @@ type Querier interface {
 	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error)
 	UpdateMarketingFlowDefinition(ctx context.Context, arg UpdateMarketingFlowDefinitionParams) (MarketingFlowDefinitions, error)
 	UpdateSessionTenant(ctx context.Context, arg UpdateSessionTenantParams) error
-	UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (Tenants, error)
-	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenants, error)
+	UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (UpdateTenantSettingsRow, error)
+	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (UpdateTenantStatusRow, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertMarketingContact(ctx context.Context, arg UpsertMarketingContactParams) (MarketingContacts, error)
 	UpsertRetentionPolicy(ctx context.Context, arg UpsertRetentionPolicyParams) (RetentionPolicies, error)

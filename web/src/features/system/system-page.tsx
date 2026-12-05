@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Archive, Globe, Settings, Stethoscope } from "lucide-react";
+import { Archive, Globe, KeyRound, Settings, Stethoscope } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -19,6 +19,7 @@ import { SettingsEditor } from "@/features/auth/settings-editor";
 import { BackupOffsiteAdmin } from "@/features/platform/backup-offsite-admin";
 import { BrandHostLifecycle } from "@/features/platform/brand-host-lifecycle";
 import { SupportDiagnostics } from "@/features/support/support-diagnostics";
+import { PlatformDNSCredentialsDialog } from "@/features/domains/platform-dns-credentials-dialog";
 
 interface ManagedBrand {
   id: number;
@@ -64,6 +65,7 @@ export function SystemPage() {
   const canViewSystem = hasAnyPermission("system:read", "system:manage");
   const canManageSystem = hasPermission("system:manage");
   const canViewBackup = hasAnyPermission("backup:read", "backup:manage");
+  const [dnsVaultOpen, setDnsVaultOpen] = useState(false);
 
   const availableTabs: {
     id: SystemTab;
@@ -417,6 +419,27 @@ export function SystemPage() {
         <div className="space-y-6">
           <SettingsEditor platform />
 
+          {canManageSystem && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
+                <div className="space-y-1">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-primary" />
+                    {t("dns.vault.title")}
+                  </CardTitle>
+                  <CardDescription>{t("dns.vault.desc")}</CardDescription>
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={() => setDnsVaultOpen(true)}
+                  className="shrink-0"
+                >
+                  {t("dns.vault.title")}
+                </Button>
+              </CardHeader>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
@@ -617,6 +640,11 @@ export function SystemPage() {
         onOpenChange={(open) => !open && setNotice(null)}
         message={notice?.message ?? ""}
         variant={notice?.variant ?? "error"}
+      />
+
+      <PlatformDNSCredentialsDialog
+        open={dnsVaultOpen}
+        onOpenChange={setDnsVaultOpen}
       />
     </div>
   );

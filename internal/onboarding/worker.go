@@ -45,14 +45,11 @@ type WorkerOptions struct {
 // Worker owns no durable queue; every transition is fenced in PostgreSQL.
 type Worker struct{ opts WorkerOptions }
 
-// NewWorker configures an independent public resolver so a platform-managed
+// NewWorker configures a fallback public resolver so a platform-managed
 // local zone cannot falsely prove public propagation before NS delegation.
 func NewWorker(opts WorkerOptions) *Worker {
 	if opts.Resolver == nil {
-		opts.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var dial net.Dialer
-			return dial.DialContext(ctx, network, "1.1.1.1:53")
-		}}
+		opts.Resolver = NewFallbackResolver()
 	}
 	return &Worker{opts: opts}
 }
@@ -296,11 +293,13 @@ func (w *Worker) verifyDNS(ctx context.Context, d store.PlatformDNSDomainRow) er
 				return errors.New("ONBOARDING_MX_NOT_PROPAGATED")
 			}
 		case "CNAME":
-			target, e := w.opts.Resolver.LookupCNAME(ctx, r.Name)
-			if e != nil || !strings.EqualFold(strings.TrimSuffix(target, "."), strings.TrimSuffix(r.Value, ".")) {
-				return errors.New("ONBOARDING_AUTOCONFIG_NOT_PROPAGATED")
-			}
+			// autoconfig and autodiscover CNAMEs are advisory and do not block onboarding readiness.
+			continue
 		case "TXT":
+			if strings.HasPrefix(strings.ToLower(r.Value), "v=dmarc1") {
+				// DMARC is advisory and does not block onboarding readiness.
+				continue
+			}
 			values, e := w.opts.Resolver.LookupTXT(ctx, r.Name)
 			if e != nil {
 				return errors.New("ONBOARDING_TXT_NOT_PROPAGATED")
@@ -308,9 +307,6 @@ func (w *Worker) verifyDNS(ctx context.Context, d store.PlatformDNSDomainRow) er
 			matched := false
 			count := 0
 			for _, value := range values {
-				if strings.HasPrefix(strings.ToLower(r.Value), "v=dmarc1") && strings.HasPrefix(strings.ToLower(value), "v=dmarc1") {
-					count++
-				}
 				if strings.HasPrefix(strings.ToLower(r.Value), "v=spf1") {
 					if strings.HasPrefix(strings.ToLower(value), "v=spf1") {
 						count++
@@ -320,7 +316,7 @@ func (w *Worker) verifyDNS(ctx context.Context, d store.PlatformDNSDomainRow) er
 							}
 						}
 					}
-				} else if value == r.Value || (strings.HasPrefix(strings.ToLower(r.Value), "v=dmarc1") && validDMARC(value)) {
+				} else if value == r.Value {
 					matched = true
 				}
 			}

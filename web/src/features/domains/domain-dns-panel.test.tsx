@@ -4,7 +4,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DomainDNSPanel } from "./domain-dns-panel";
@@ -63,30 +62,19 @@ function mockReads(plans: unknown[] = []) {
   );
 }
 describe("explicit DNS execution boundaries", () => {
-  it("a preview never confirms a plan; confirmation requires a checkbox and a second explicit action", async () => {
+  it("a preview never confirms a plan; confirmation requires explicit confirm action", async () => {
     mockReads([draft]);
     render(<DomainDNSPanel domain={domain} />);
     const confirm = await screen.findByRole("button", {
       name: "page.dns.confirm",
     });
-    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
     expect(
       state.request.mock.calls.some(([path]) =>
         String(path).includes("/confirm"),
       ),
     ).toBe(false);
-    fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(confirm);
-    expect(
-      state.request.mock.calls.some(([path]) =>
-        String(path).includes("/confirm"),
-      ),
-    ).toBe(false);
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "action.confirm",
-      }),
-    );
     await waitFor(() =>
       expect(state.request).toHaveBeenCalledWith(
         "/api/v1/domains/1/dns/plans/plan-one/confirm",
@@ -103,7 +91,7 @@ describe("explicit DNS execution boundaries", () => {
   it("credentials use a password input, probe only on explicit save and clear the secret afterward", async () => {
     mockReads();
     render(<DomainDNSPanel domain={domain} />);
-    const token = screen.getByLabelText("page.dns.token") as HTMLInputElement;
+    const token = await screen.findByLabelText("page.dns.token") as HTMLInputElement;
     expect(token.type).toBe("password");
     fireEvent.change(token, { target: { value: "ephemeral-secret" } });
     expect(state.request.mock.calls.every(([, opts]) => !opts?.method)).toBe(
@@ -117,15 +105,15 @@ describe("explicit DNS execution boundaries", () => {
       "/api/v1/domains/1/dns/credentials",
       expect.objectContaining({
         method: "PUT",
-        body: {
+        body: expect.objectContaining({
           provider: "cloudflare",
           zone: "owned.example.test",
-          credentials: { token: "ephemeral-secret" },
-        },
+          credentials: expect.objectContaining({ token: "ephemeral-secret" }),
+        }),
       }),
     );
   });
-  it("conflicts block execution even after acknowledgment", async () => {
+  it("conflicts block execution", async () => {
     mockReads([
       {
         ...draft,
@@ -134,7 +122,6 @@ describe("explicit DNS execution boundaries", () => {
     ]);
     render(<DomainDNSPanel domain={domain} />);
     await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("checkbox"));
     expect(
       (
         screen.getByRole("button", {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -13,8 +14,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/reconcile"
+	"github.com/bushixiucai/urmail/internal/store"
 )
 
 // startDomainOnboarding returns API preparation dependencies even while the
@@ -67,7 +70,53 @@ func startDomainOnboarding(ctx context.Context, cfg *config.Config, pool *db.Poo
 			}
 		}
 	}()
+	startDNSDriftPatrol(ctx, pool, hostname, cfg.Nameservers, logger)
 	return service
+}
+
+func startDNSDriftPatrol(ctx context.Context, pool *db.Pool, hostname string, nameservers []string, logger *zap.Logger) {
+	if pool == nil || pool.Pool == nil {
+		return
+	}
+	resolver := onboarding.NewFallbackResolver()
+	go func() {
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				patrolCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+				q := db.Queries(pool.Pool)
+				domains, err := q.PlatformListReadyDomainsForHealthCheck(patrolCtx, 20)
+				if err != nil {
+					logger.Warn("dns drift patrol list failed", zap.Error(err))
+					continue
+				}
+				for _, d := range domains {
+					if ctx.Err() != nil {
+						return
+					}
+					wf := store.PlatformDNSDomainWorkflow(d)
+					res, checkErr := onboarding.CheckDomainDNS(patrolCtx, resolver, wf, hostname, nameservers)
+					if checkErr != nil {
+						logger.Warn("dns drift patrol check failed", zap.String("domain", d.Fqdn), zap.Error(checkErr))
+						continue
+					}
+					detail, _ := json.Marshal(res)
+					if updateErr := q.PlatformUpdateDomainDNSHealth(patrolCtx, store.PlatformUpdateDomainDNSHealthParams{
+						TenantID:        d.TenantID,
+						ID:              d.ID,
+						DnsHealthStatus: res.HealthStatus,
+						DnsHealthDetail: detail,
+					}); updateErr != nil {
+						logger.Warn("dns drift patrol update failed", zap.String("domain", d.Fqdn), zap.Error(updateErr))
+					}
+				}
+			}
+		}
+	}()
 }
 
 func newOnboardingApply(pipeline *reconcile.Pipeline) func(context.Context, string) (string, error) {

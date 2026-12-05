@@ -1,11 +1,25 @@
-import { formatH23DateTime } from "@/lib/format-h23";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Cloud,
+  FileText,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Card,
   CardContent,
@@ -13,38 +27,29 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import {
+  bindDomainDNSCredential,
+  cancelDNSPlan,
+  confirmDNSPlan,
+  discoverDomainDNS,
+  fetchPlatformDNSCredentials,
+  matchPlatformDNSZone,
+  previewDNSPlan,
+} from "./api";
+import type {
+  DNSConflictAction,
+  DNSCredential,
+  DNSPlan,
+  DNSProviderCredentialsInput,
+  DNSSetupMode,
+  DiscoveredRecord,
+  DomainItem,
+  PlatformDNSCredential,
+  ZoneMatchResult,
+} from "./types";
 
-type DNSRecord = {
-  type: string;
-  name: string;
-  value: string;
-  priority?: number;
-  ttl?: number;
-};
-type Change = {
-  kind: string;
-  before?: DNSRecord & { id: string };
-  after: DNSRecord;
-};
-type Plan = {
-  id: string;
-  kind: string;
-  status: string;
-  source_digest: string;
-  before_records: DNSRecord[];
-  desired_records: DNSRecord[];
-  changes: { actions: Change[]; conflicts: string[] };
-  expires_at: string;
-  last_error_code?: string | null;
-};
-type Credential = {
-  id: number;
-  provider: string;
-  zone_name: string;
-  version: number;
-  enabled: boolean;
-  verified_at: string;
-};
 type Task = {
   id: number;
   domain_id: number;
@@ -55,84 +60,115 @@ type Task = {
   error_code?: string;
   next_attempt_at?: string;
 };
-type Domain = {
-  id: number;
-  fqdn: string;
-  mode: string;
-  status?: string;
-  provisioning_state?: string;
-};
-type Intent = {
-  plan?: Plan;
-  action:
-    | "confirm"
-    | "cancel"
-    | "rollback"
-    | "reconcile"
-    | "abandon"
-    | "revoke"
-    | "retry";
-};
-const selectClass =
-  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
-const textareaClass =
-  "min-h-24 w-full rounded-md border border-input bg-background p-3 font-mono text-xs";
 
-export function DomainDNSPanel({ domain }: { domain: Domain }) {
+type DomainProp = Pick<
+  DomainItem,
+  "id" | "fqdn" | "mode" | "provisioning_state" | "dns_setup_mode"
+> & {
+  status?: string;
+};
+
+type CredentialSource = "platform" | "custom";
+
+type PlanActionIntent = {
+  plan?: DNSPlan;
+  action: "confirm" | "rollback" | "reconcile" | "abandon" | "revoke";
+};
+
+const selectClass =
+  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
+
+const RECORD_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "CAA"];
+
+export function DomainDNSPanel({
+  domain,
+  onSwitchToOverview,
+}: {
+  domain: DomainProp;
+  onSwitchToOverview?: () => void;
+}) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
   const lifetime = useRef<{ active: boolean; controller: AbortController }>({
     active: true,
     controller: new AbortController(),
   });
-  const [credentials, setCredentials] = useState<Credential[]>([]);
-  const [plans, setPlans] = useState<Plan[]>([]);
+
+  const initialMode: DNSSetupMode =
+    domain.dns_setup_mode ??
+    (domain.mode === "managed" ? "managed" : "provider");
+
+  const [activeMode, setActiveMode] = useState<DNSSetupMode>(initialMode);
+  const [credentials, setCredentials] = useState<DNSCredential[]>([]);
+  const [platformCredentials, setPlatformCredentials] = useState<
+    PlatformDNSCredential[]
+  >([]);
+  const [plans, setPlans] = useState<DNSPlan[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+
+  // Provider credential binding state
+  const [credSource, setCredSource] = useState<CredentialSource>("platform");
+  const [selectedPlatformCredId, setSelectedPlatformCredId] = useState<string>("");
+  const [zoneMatch, setZoneMatch] = useState<ZoneMatchResult | null>(null);
+  const [matchingZone, setMatchingZone] = useState(false);
+
   const [provider, setProvider] = useState("cloudflare");
   const [zone, setZone] = useState(domain.fqdn);
   const [token, setToken] = useState("");
   const [keyID, setKeyID] = useState("");
   const [keySecret, setKeySecret] = useState("");
-  const [kind, setKind] = useState(
-    domain.mode === "managed" ? "managed" : "manual",
-  );
-  const [imported, setImported] = useState("[]");
+
+  // Provider plan preview options & conflict resolutions
+  const [includeDmarc, setIncludeDmarc] = useState(true);
+  const [includeAutoconfig, setIncludeAutoconfig] = useState(true);
+  const [conflictResolutions, setConflictResolutions] = useState<
+    Record<string, DNSConflictAction>
+  >({});
+
+  // Managed (NSD) editable table state
+  const [managedRecords, setManagedRecords] = useState<DiscoveredRecord[]>([]);
+  const [discovering, setDiscovering] = useState(false);
   const [reviewedWebsite, setReviewedWebsite] = useState(false);
-  const [approved, setApproved] = useState<string | null>(null);
-  const [reason, setReason] = useState("");
-  const [intent, setIntent] = useState<Intent | null>(null);
-  const [intentReady, setIntentReady] = useState(false);
-  const beginIntent = (value: Intent) => {
-    setIntentReady(false);
-    setIntent(value);
-  };
+
+  // Action & feedback state
+  const [intent, setIntent] = useState<PlanActionIntent | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
   const domainDisabled = domain.status === "disabled";
   const base = `/api/v1/domains/${domain.id}/dns`;
+
   const refresh = useCallback(async () => {
     const scope = lifetime.current;
     try {
-      const [c, p, jobs] = await Promise.all([
-        request<{ credentials: Credential[] }>(`${base}/credentials`, {
+      const [c, p, jobs, plat] = await Promise.all([
+        request<{ credentials: DNSCredential[] }>(`${base}/credentials`, {
           signal: scope.controller.signal,
         }),
-        request<{ plans: Plan[] }>(`${base}/plans`, {
+        request<{ plans: DNSPlan[] }>(`${base}/plans`, {
           signal: scope.controller.signal,
         }),
         request<{ tasks: Task[] }>("/api/v1/onboarding/tasks", {
           signal: scope.controller.signal,
         }),
+        fetchPlatformDNSCredentials(scope.controller.signal).catch(() => []),
       ]);
       if (!scope.active) return;
       setCredentials(c.credentials ?? []);
       setPlans(p.plans ?? []);
       setTasks((jobs.tasks ?? []).filter((job) => job.domain_id === domain.id));
+      setPlatformCredentials(plat);
+      if (plat.length > 0) {
+        setSelectedPlatformCredId((prev) => prev || String(plat[0].id));
+      } else {
+        setCredSource("custom");
+      }
     } catch (err) {
       if (scope.active) setError(errorMessage(err));
     }
   }, [base, domain.id, errorMessage]);
+
   useEffect(() => {
     const scope = { active: true, controller: new AbortController() };
     lifetime.current = scope;
@@ -144,26 +180,21 @@ export function DomainDNSPanel({ domain }: { domain: Domain }) {
       window.clearInterval(timer);
     };
   }, [refresh]);
-  const mutate = async (
-    url: string,
-    body: unknown,
-    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE" = "POST",
-  ) => {
+
+  const runAction = async (fn: () => Promise<void>, successMsg?: string) => {
     const scope = lifetime.current;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await request(url, { method, body, signal: scope.controller.signal });
+      await fn();
       if (!scope.active) return;
-      setNotice(t("page.dns.saved"));
+      setNotice(successMsg ?? t("page.dns.saved"));
       setIntent(null);
-      setApproved(null);
       await refresh();
     } catch (err) {
       if (scope.active) {
         setIntent(null);
-        setApproved(null);
         setError(errorMessage(err));
         await refresh();
       }
@@ -171,494 +202,1050 @@ export function DomainDNSPanel({ domain }: { domain: Domain }) {
       if (scope.active) setBusy(false);
     }
   };
-  const saveCredential = async () => {
-    const secret =
-      provider === "cloudflare" || provider === "dnspod"
-        ? { token }
-        : { access_key_id: keyID, access_key_secret: keySecret };
+
+  const handleMatchZone = async () => {
+    const credId = Number(selectedPlatformCredId);
+    if (!Number.isFinite(credId) || credId <= 0) return;
+    setMatchingZone(true);
+    setError("");
+    try {
+      const res = await matchPlatformDNSZone(credId, domain.fqdn);
+      setZoneMatch(res);
+      if (res.matched && res.zone_name) {
+        setZone(res.zone_name);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setMatchingZone(false);
+    }
+  };
+
+  const handleBindPlatformCredential = async () => {
+    const credId = Number(selectedPlatformCredId);
+    if (!Number.isFinite(credId) || credId <= 0) return;
+    await runAction(async () => {
+      await bindDomainDNSCredential(domain.id, {
+        platform_credential_id: credId,
+        zone: zone || domain.fqdn,
+        auto_verify: true,
+      });
+    });
+  };
+
+  const handleBindCustomCredential = async () => {
+    const secret: DNSProviderCredentialsInput =
+      provider === "cloudflare"
+        ? { api_token: token, token }
+        : provider === "dnspod"
+          ? { token }
+          : { access_key_id: keyID, access_key_secret: keySecret };
     setToken("");
     setKeyID("");
     setKeySecret("");
-    await mutate(
-      `${base}/credentials`,
-      { provider, zone, credentials: secret },
-      "PUT",
-    );
-    if (lifetime.current.active) {
-      setToken("");
-      setKeyID("");
-      setKeySecret("");
-    }
-  };
-  const preview = async () => {
-    let records: unknown;
-    try {
-      records = JSON.parse(imported);
-      if (!Array.isArray(records)) throw new Error();
-    } catch {
-      setError(t("page.dns.import_invalid"));
-      return;
-    }
-    await mutate(`${base}/plans`, {
-      kind,
-      imported_records: records,
-      reviewed_website_records: reviewedWebsite,
+    await runAction(async () => {
+      await bindDomainDNSCredential(domain.id, {
+        provider,
+        zone: zone || domain.fqdn,
+        credentials: secret,
+        auto_verify: true,
+      });
     });
   };
+
+  const handlePreviewProvider = async (
+    overrides?: Record<string, DNSConflictAction>,
+  ) => {
+    const resolutions = overrides ?? conflictResolutions;
+    await runAction(async () => {
+      await previewDNSPlan(domain.id, {
+        kind: "provider",
+        options: {
+          include_optional: {
+            dmarc: includeDmarc,
+            autoconfig: includeAutoconfig,
+          },
+          conflict_resolutions:
+            Object.keys(resolutions).length > 0 ? resolutions : undefined,
+        },
+      });
+    });
+  };
+
+  const handleDiscoverManaged = async () => {
+    setDiscovering(true);
+    setError("");
+    try {
+      const discovered = await discoverDomainDNS(domain.id);
+      setManagedRecords(discovered);
+      if (discovered.length === 0) {
+        setNotice(t("dns.discover.empty"));
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleAddManagedRow = () => {
+    setManagedRecords((prev) => [
+      ...prev,
+      { type: "A", name: "@", value: "", ttl: 300 },
+    ]);
+  };
+
+  const handleUpdateManagedRow = (
+    idx: number,
+    patch: Partial<DiscoveredRecord>,
+  ) => {
+    setManagedRecords((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)),
+    );
+  };
+
+  const handleRemoveManagedRow = (idx: number) => {
+    setManagedRecords((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handlePreviewManaged = async () => {
+    await runAction(async () => {
+      await previewDNSPlan(domain.id, {
+        kind: "managed",
+        imported_records: managedRecords,
+        reviewed_website_records: reviewedWebsite,
+      });
+    });
+  };
+
+  const handleOneClickConfirm = async (plan: DNSPlan) => {
+    await runAction(async () => {
+      await confirmDNSPlan(domain.id, plan.id, plan.source_digest);
+    });
+  };
+
+  const handleOneClickCancel = async (plan: DNSPlan) => {
+    await runAction(async () => {
+      await cancelDNSPlan(domain.id, plan.id);
+    });
+  };
+
+  const handleOneClickRetry = async () => {
+    await runAction(async () => {
+      await request(`/api/v1/domains/${domain.id}/onboarding/retry`, {
+        method: "POST",
+        body: {},
+        signal: lifetime.current.controller.signal,
+      });
+    });
+  };
+
   const executeIntent = async () => {
     if (!intent) return;
-    if (intent.action === "revoke")
-      return mutate(`${base}/credentials`, undefined, "DELETE");
-    if (intent.action === "retry")
-      return mutate(`/api/v1/domains/${domain.id}/onboarding/retry`, {
-        reason,
+    if (intent.action === "revoke") {
+      await runAction(async () => {
+        await request(`${base}/credentials`, {
+          method: "DELETE",
+          signal: lifetime.current.controller.signal,
+        });
       });
+      return;
+    }
     if (!intent.plan) return;
-    return mutate(`${base}/plans/${intent.plan.id}/${intent.action}`, {
-      source_digest: intent.plan.source_digest,
-      confirm: true,
-      confirm_observed: true,
-      confirm_unresolved: true,
-      reason,
+    if (intent.action === "confirm") {
+      await handleOneClickConfirm(intent.plan);
+      return;
+    }
+    const targetPlan = intent.plan;
+    await runAction(async () => {
+      await request(`${base}/plans/${targetPlan.id}/${intent.action}`, {
+        method: "POST",
+        body: {
+          source_digest: targetPlan.source_digest,
+          confirm: true,
+          confirm_observed: true,
+          confirm_unresolved: true,
+        },
+        signal: lifetime.current.controller.signal,
+      });
     });
   };
-  const needsReason =
-    intent !== null && !["confirm", "revoke"].includes(intent.action);
-  return (
-    <Card data-testid="domain-dns-panel">
-      <CardHeader>
-        <CardTitle>{t("page.dns.title", { domain: domain.fqdn })}</CardTitle>
-        <CardDescription>{t("page.dns.identity_notice")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6 min-w-0">
-        {error && (
-          <p role="alert" className="break-words text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {notice}
-          </p>
-        )}
-        <section className="space-y-3" aria-label={t("page.dns.progress")}>
-          <h3 className="font-medium">{t("page.dns.progress")}</h3>
-          <p className="text-sm text-muted-foreground">
-            {t("page.dns.endpoint_notice")}
-          </p>
-          {tasks.length === 0 ? (
-            <p className="text-sm">{t("page.dns.no_tasks")}</p>
-          ) : (
-            tasks.map((job) => (
-              <div
-                key={job.id}
-                className="rounded-md border p-3 space-y-1 text-sm"
-              >
-                <p>
-                  {t(`page.dns.step.${job.step}`)} ·{" "}
-                  {t(`page.dns.state.${job.status}`)}
-                </p>
-                <p className="text-muted-foreground">
-                  {t("page.dns.attempts", {
-                    used: job.attempts,
-                    total: job.max_attempts,
-                  })}
-                </p>
-                {job.error_code && (
-                  <p className="break-all">
-                    {t("page.dns.dependency_failed")}{" "}
-                    <code>{job.error_code}</code>
-                  </p>
-                )}
-                {job.next_attempt_at && job.status === "pending" && (
-                  <time>
-                    {t("page.dns.next_attempt", {
-                      time: formatH23DateTime(job.next_attempt_at),
-                    })}
-                  </time>
-                )}
-              </div>
-            ))
-          )}
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setReason("");
-              beginIntent({ action: "retry" });
-            }}
-          >
-            {t("page.dns.retry")}
-          </Button>
-        </section>
-        <section className="space-y-3" aria-label={t("page.dns.credentials")}>
-          <h3 className="font-medium">{t("page.dns.credentials")}</h3>
-          <p className="text-sm text-muted-foreground">
-            {t("page.dns.credential_notice")}
-          </p>
-          {credentials.map((credential) => (
-            <p key={credential.id} className="break-words text-sm">
-              {t(`page.dns.provider.${credential.provider}`)} ·{" "}
-              {credential.zone_name} ·{" "}
-              {t("page.dns.version", { version: credential.version })} ·{" "}
-              {t(
-                credential.enabled
-                  ? "page.dns.credential_enabled"
-                  : "page.dns.credential_revoked",
-              )}
-            </p>
-          ))}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm space-y-1">
-              <span>{t("page.dns.provider")}</span>
-              <select
-                className={selectClass}
-                value={provider}
-                onChange={(e) => {
-                  setProvider(e.target.value);
-                  setToken("");
-                  setKeyID("");
-                  setKeySecret("");
-                }}
-              >
-                {["cloudflare", "aliyun", "dnspod", "tencent"].map((value) => (
-                  <option key={value} value={value}>
-                    {t(`page.dns.provider.${value}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm space-y-1">
-              <span>{t("page.dns.zone")}</span>
-              <Input
-                value={zone}
-                onChange={(e) => setZone(e.target.value)}
-                autoComplete="off"
-              />
-            </label>
-          </div>
-          {provider === "cloudflare" || provider === "dnspod" ? (
-            <label className="block text-sm space-y-1">
-              <span>
-                {t(
-                  provider === "dnspod"
-                    ? "page.dns.legacy_token"
-                    : "page.dns.token",
-                )}
-              </span>
-              <Input
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                autoComplete="new-password"
-              />
-            </label>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="text-sm space-y-1">
-                <span>{t("page.dns.key_id")}</span>
-                <Input
-                  value={keyID}
-                  onChange={(e) => setKeyID(e.target.value)}
-                  autoComplete="off"
-                />
-              </label>
-              <label className="text-sm space-y-1">
-                <span>{t("page.dns.key_secret")}</span>
-                <Input
-                  type="password"
-                  value={keySecret}
-                  onChange={(e) => setKeySecret(e.target.value)}
-                  autoComplete="new-password"
-                />
-              </label>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={
-                busy ||
-                !zone ||
-                (provider === "cloudflare" || provider === "dnspod"
-                  ? !token
-                  : !keyID || !keySecret)
-              }
-              onClick={() => void saveCredential()}
-            >
-              {t("page.dns.probe_save")}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || credentials.every((c) => !c.enabled)}
-              onClick={() => beginIntent({ action: "revoke" })}
-            >
-              {t("page.dns.revoke")}
-            </Button>
-          </div>
-        </section>
-        <section className="space-y-3" aria-label={t("page.dns.preview")}>
-          <h3 className="font-medium">{t("page.dns.preview")}</h3>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              domain.mode === "managed"
-                ? "page.dns.managed_notice"
-                : "page.dns.delegated_notice",
-            )}
-          </p>
-          <label className="block text-sm space-y-1">
-            <span>{t("page.dns.kind")}</span>
-            <select
-              className={selectClass}
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
-            >
-              <option value={domain.mode === "managed" ? "managed" : "manual"}>
-                {t(
-                  domain.mode === "managed"
-                    ? "page.dns.kind.managed"
-                    : "page.dns.kind.manual",
-                )}
-              </option>
-              <option value="provider">{t("page.dns.kind.provider")}</option>
-            </select>
-          </label>
-          {kind !== "provider" && (
-            <label className="block text-sm space-y-1">
-              <span>{t("page.dns.import_label")}</span>
-              <textarea
-                className={textareaClass}
-                value={imported}
-                onChange={(e) => setImported(e.target.value)}
-                spellCheck={false}
-              />
-            </label>
-          )}
-          {kind === "managed" && (
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={reviewedWebsite}
-                onChange={(e) => setReviewedWebsite(e.target.checked)}
-                className="mt-1"
-              />
-              <span>{t("page.dns.website_confirm")}</span>
-            </label>
-          )}
-          <Button
-            variant="outline"
-            disabled={
-              busy || domainDisabled || (kind === "managed" && !reviewedWebsite)
-            }
-            onClick={() => void preview()}
-          >
-            {t("page.dns.preview_only")}
-          </Button>
-        </section>
-        <section className="space-y-3" aria-label={t("page.dns.plans")}>
-          <h3 className="font-medium">{t("page.dns.plans")}</h3>
-          {plans.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              {t("page.dns.no_plans")}
-            </p>
-          )}
-          {plans.map((plan) => (
-            <details
+
+  const activeCredentials = credentials.filter((c) => c.enabled);
+
+  const modeCards: {
+    id: DNSSetupMode;
+    title: string;
+    desc: string;
+    icon: typeof Cloud;
+    advanced?: boolean;
+  }[] = [
+    {
+      id: "provider",
+      title: t("domain.setup_mode.provider"),
+      desc: t("page.dns.delegated_notice"),
+      icon: Cloud,
+    },
+    {
+      id: "manual",
+      title: t("domain.setup_mode.manual"),
+      desc: t("page.dns.kind.manual"),
+      icon: FileText,
+    },
+    {
+      id: "managed",
+      title: t("domain.setup_mode.managed"),
+      desc: t("page.dns.managed_notice"),
+      icon: Server,
+      advanced: true,
+    },
+  ];
+
+  const filteredPlans = plans.filter((p) => {
+    if (activeMode === "provider") return p.kind === "provider";
+    if (activeMode === "managed") return p.kind === "managed";
+    return p.kind === "manual";
+  });
+
+  const renderPlanList = (list: DNSPlan[]) => (
+    <section className="space-y-3" aria-label={t("page.dns.plans")}>
+      <h4 className="text-sm font-semibold">{t("page.dns.plans")}</h4>
+      {list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("page.dns.no_plans")}</p>
+      ) : (
+        list.map((plan) => {
+          const isExpired = Date.parse(plan.expires_at) <= Date.now();
+          const hasUnresolvedConflicts =
+            plan.changes.conflicts.length > 0 &&
+            plan.changes.conflicts.some((c) => !conflictResolutions[c]);
+
+          return (
+            <div
               key={plan.id}
-              className="rounded-md border p-3 min-w-0"
-              open={plan.status === "draft" || plan.status === "uncertain"}
+              className="rounded-md border p-4 space-y-3 bg-card min-w-0"
             >
-              <summary className="cursor-pointer break-words text-sm">
-                {t(`page.dns.state.${plan.status}`)} ·{" "}
-                {t(`page.dns.kind.${plan.kind}`)}
-              </summary>
-              <div className="mt-3 space-y-3 min-w-0">
-                <p className="text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={
+                      plan.status === "completed"
+                        ? "success"
+                        : plan.status === "draft"
+                          ? "warning"
+                          : "secondary"
+                    }
+                  >
+                    {t(`page.dns.state.${plan.status}`)}
+                  </Badge>
+                  <span className="text-sm font-medium">
+                    {t(`page.dns.kind.${plan.kind}`)}
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground">
                   {t("page.dns.expires", {
                     time: formatH23DateTime(plan.expires_at),
                   })}
+                </span>
+              </div>
+
+              {plan.last_error_code && (
+                <p className="text-xs text-destructive break-all">
+                  <code>{plan.last_error_code}</code>
                 </p>
-                {plan.last_error_code && (
-                  <p className="text-sm break-all">
-                    <code>{plan.last_error_code}</code>
-                  </p>
-                )}
-                {plan.changes.conflicts.map((conflict) => (
-                  <p
-                    role="alert"
-                    key={conflict}
-                    className="text-sm text-destructive break-words"
-                  >
-                    {t("page.dns.conflict")} <code>{conflict}</code>
-                  </p>
-                ))}
-                <div className="overflow-x-auto rounded border">
-                  <table className="w-full min-w-[36rem] text-left text-xs">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="p-2">{t("page.dns.change")}</th>
-                        <th className="p-2">{t("page.dns.record")}</th>
-                        <th className="p-2">{t("page.dns.before")}</th>
-                        <th className="p-2">{t("page.dns.after")}</th>
+              )}
+
+              {plan.changes.conflicts.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/10 p-3 space-y-2.5"
+                >
+                  <div className="flex items-center gap-2 text-xs font-medium text-destructive">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{t("page.dns.conflict")}</span>
+                  </div>
+                  <div className="space-y-2">
+                    {plan.changes.conflicts.map((conflict) => (
+                      <div
+                        key={conflict}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 p-2 text-xs"
+                      >
+                        <code className="break-all text-foreground">
+                          {conflict}
+                        </code>
+                        <div className="flex items-center gap-2">
+                          <span className="text-muted-foreground">
+                            {t("dns.conflict.action_label")}:
+                          </span>
+                          <select
+                            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                            value={conflictResolutions[conflict] ?? ""}
+                            onChange={(e) => {
+                              const val = e.target.value as
+                                | DNSConflictAction
+                                | "";
+                              setConflictResolutions((prev) => {
+                                const next = { ...prev };
+                                if (val) {
+                                  next[conflict] = val;
+                                } else {
+                                  delete next[conflict];
+                                }
+                                return next;
+                              });
+                            }}
+                          >
+                            <option value="">--</option>
+                            <option value="overwrite">
+                              {t("dns.conflict.overwrite")}
+                            </option>
+                            <option value="merge">
+                              {t("dns.conflict.merge")}
+                            </option>
+                            <option value="skip">
+                              {t("dns.conflict.skip")}
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {plan.kind === "provider" && plan.status === "draft" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void handlePreviewProvider()}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                      {t("page.dns.preview_only")}
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <div className="overflow-x-auto rounded border">
+                <table className="w-full min-w-[36rem] text-left text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/40">
+                      <th className="p-2">{t("page.dns.change")}</th>
+                      <th className="p-2">{t("page.dns.record")}</th>
+                      <th className="p-2">{t("page.dns.before")}</th>
+                      <th className="p-2">{t("page.dns.after")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.changes.actions.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={4}
+                          className="p-3 text-center text-muted-foreground"
+                        >
+                          {t("page.dns.no_plans")}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {plan.changes.actions.map((action, index) => (
+                    ) : (
+                      plan.changes.actions.map((action, index) => (
                         <tr
                           className="border-b last:border-b-0"
                           key={`${action.after.type}:${action.after.name}:${index}`}
                         >
                           <td className="p-2">
-                            {t(`page.dns.change.${action.kind}`)}
+                            <Badge variant="outline" className="text-[10px]">
+                              {t(`page.dns.change.${action.kind}`, {
+                                defaultValue: action.kind,
+                              })}
+                            </Badge>
                           </td>
-                          <td className="p-2 break-all">
+                          <td className="p-2 font-mono break-all">
                             {action.after.type} {action.after.name}
                           </td>
-                          <td className="p-2 max-w-64 break-all">
+                          <td className="p-2 font-mono max-w-64 break-all text-muted-foreground">
                             {action.before?.value ?? t("page.dns.absent")}
                           </td>
-                          <td className="p-2 max-w-64 break-all">
+                          <td className="p-2 font-mono max-w-64 break-all">
                             {action.after.value}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <details>
-                  <summary className="cursor-pointer text-sm">
-                    {t("page.dns.all_records")}
-                  </summary>
-                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-xs">
-                    {JSON.stringify(
-                      {
-                        before: plan.before_records,
-                        desired: plan.desired_records,
-                      },
-                      null,
-                      2,
+                      ))
                     )}
-                  </pre>
-                </details>
-                {plan.status === "draft" && (
-                  <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={approved === plan.id}
-                      onChange={(e) =>
-                        setApproved(e.target.checked ? plan.id : null)
-                      }
-                      className="mt-1"
-                    />
-                    <span>{t("page.dns.plan_confirm")}</span>
-                  </label>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {plan.status === "draft" && (
-                    <Button
-                      disabled={
-                        busy ||
-                        approved !== plan.id ||
-                        plan.changes.conflicts.length > 0 ||
-                        Date.parse(plan.expires_at) <= Date.now()
-                      }
-                      onClick={() => beginIntent({ plan, action: "confirm" })}
-                    >
-                      {t("page.dns.confirm")}
-                    </Button>
-                  )}
-                  {["draft", "confirmed"].includes(plan.status) && (
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setReason("");
-                        beginIntent({ plan, action: "cancel" });
-                      }}
-                    >
-                      {t("action.cancel")}
-                    </Button>
-                  )}
-                  {plan.status === "completed" && plan.kind !== "manual" && (
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setReason("");
-                        beginIntent({ plan, action: "rollback" });
-                      }}
-                    >
-                      {t("page.dns.rollback")}
-                    </Button>
-                  )}
-                  {plan.status === "uncertain" && (
-                    <>
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setReason("");
-                          beginIntent({ plan, action: "reconcile" });
-                        }}
-                      >
-                        {t("page.dns.reconcile")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setReason("");
-                          beginIntent({ plan, action: "abandon" });
-                        }}
-                      >
-                        {t("page.dns.abandon")}
-                      </Button>
-                    </>
-                  )}
-                </div>
+                  </tbody>
+                </table>
               </div>
-            </details>
-          ))}
-        </section>
-        {needsReason && !intentReady && (
-          <label className="block text-sm space-y-1">
-            <span>{t("page.dns.reason")}</span>
-            <Input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              maxLength={2000}
-            />
-          </label>
-        )}
-        <ConfirmDialog
-          open={intent !== null && (!needsReason || intentReady)}
-          onOpenChange={(open) => !open && setIntent(null)}
-          title={t(`page.dns.intent.${intent?.action ?? "confirm"}`)}
-          description={t(`page.dns.intent_desc.${intent?.action ?? "confirm"}`)}
-          confirmLabel={t("action.confirm")}
-          destructive={
-            intent?.action === "rollback" ||
-            intent?.action === "revoke" ||
-            intent?.action === "abandon"
-          }
-          onConfirm={executeIntent}
-        />
-        {intent && needsReason && !intentReady && (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("page.dns.reason_required")}
-            </p>
+
+              <div className="flex flex-wrap gap-2">
+                {plan.status === "draft" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={
+                      busy || isExpired || hasUnresolvedConflicts
+                    }
+                    onClick={() => void handleOneClickConfirm(plan)}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                    {t("page.dns.confirm")}
+                  </Button>
+                )}
+                {["draft", "confirmed"].includes(plan.status) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void handleOneClickCancel(plan)}
+                  >
+                    {t("action.cancel")}
+                  </Button>
+                )}
+                {plan.status === "completed" && plan.kind !== "manual" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setIntent({ plan, action: "rollback" })}
+                  >
+                    {t("page.dns.rollback")}
+                  </Button>
+                )}
+                {plan.status === "uncertain" && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setIntent({ plan, action: "reconcile" })}
+                    >
+                      {t("page.dns.reconcile")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setIntent({ plan, action: "abandon" })}
+                    >
+                      {t("page.dns.abandon")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
+
+  return (
+    <div className="space-y-6" data-testid="domain-dns-panel">
+      {/* Onboarding Tasks Progress Card */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">{t("page.dns.progress")}</CardTitle>
+              <CardDescription>{t("page.dns.endpoint_notice")}</CardDescription>
+            </div>
             <Button
-              disabled={reason.trim().length < 10}
-              onClick={() => setIntentReady(true)}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void handleOneClickRetry()}
             >
-              {t("action.continue")}
-            </Button>
-            <Button variant="outline" onClick={() => setIntent(null)}>
-              {t("action.cancel")}
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              {t("page.dns.retry")}
             </Button>
           </div>
-        )}
-      </CardContent>
-    </Card>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {tasks.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {t("page.dns.no_tasks")}
+            </p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {tasks.map((job) => (
+                <div
+                  key={job.id}
+                  className="rounded-md border p-3 space-y-1 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 font-medium">
+                    <span>{t(`page.dns.step.${job.step}`)}</span>
+                    <Badge
+                      variant={
+                        job.status === "completed"
+                          ? "success"
+                          : job.status === "blocked"
+                            ? "destructive"
+                            : "secondary"
+                      }
+                    >
+                      {t(`page.dns.state.${job.status}`)}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground">
+                    {t("page.dns.attempts", {
+                      used: job.attempts,
+                      total: job.max_attempts,
+                    })}
+                  </p>
+                  {job.error_code && (
+                    <p className="text-destructive break-all">
+                      {t("page.dns.dependency_failed")}{" "}
+                      <code>{job.error_code}</code>
+                    </p>
+                  )}
+                  {job.next_attempt_at && job.status === "pending" && (
+                    <time className="block text-muted-foreground">
+                      {t("page.dns.next_attempt", {
+                        time: formatH23DateTime(job.next_attempt_at),
+                      })}
+                    </time>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 3-Mode Workflow Card */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">
+            {t("page.dns.title", { domain: domain.fqdn })}
+          </CardTitle>
+          <CardDescription>{t("page.dns.identity_notice")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6 min-w-0">
+          {error && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 break-words text-sm text-destructive"
+            >
+              {error}
+            </p>
+          )}
+          {notice && (
+            <p
+              role="status"
+              className="rounded-md border bg-muted/40 p-3 text-sm text-foreground"
+            >
+              {notice}
+            </p>
+          )}
+
+          {/* Mode Switcher Cards */}
+          <div className="grid gap-3 md:grid-cols-3">
+            {modeCards.map((m) => {
+              const Icon = m.icon;
+              const selected = activeMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setActiveMode(m.id)}
+                  className={`text-left rounded-lg border p-3.5 transition-colors ${
+                    selected
+                      ? "border-primary bg-primary/5 ring-1 ring-primary"
+                      : "border-border hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                      <Icon className="h-4 w-4 text-primary" />
+                      {m.title}
+                    </span>
+                    {m.advanced && (
+                      <Badge variant="outline" className="text-[10px]">
+                        {t("common.advanced", { defaultValue: "高级" })}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground line-clamp-2">
+                    {m.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* MODE 1: PROVIDER */}
+          {activeMode === "provider" && (
+            <div className="space-y-6">
+              {/* Bound credentials summary */}
+              <div className="space-y-3 rounded-lg border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-muted-foreground" />
+                    <h4 className="text-sm font-semibold">
+                      {t("page.dns.credentials")}
+                    </h4>
+                  </div>
+                  {activeCredentials.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setIntent({ action: "revoke" })}
+                    >
+                      {t("page.dns.revoke")}
+                    </Button>
+                  )}
+                </div>
+
+                {activeCredentials.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {activeCredentials.map((cred) => (
+                      <Badge key={cred.id} variant="secondary">
+                        {t(`page.dns.provider.${cred.provider}`, {
+                          defaultValue: cred.provider,
+                        })}{" "}
+                        · {cred.zone_name} ·{" "}
+                        {t("page.dns.version", { version: cred.version })}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={credSource === "platform" ? "default" : "outline"}
+                    disabled={platformCredentials.length === 0}
+                    onClick={() => setCredSource("platform")}
+                  >
+                    {t("dns.vault.use_platform")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={credSource === "custom" ? "default" : "outline"}
+                    onClick={() => setCredSource("custom")}
+                  >
+                    {t("dns.vault.use_custom")}
+                  </Button>
+                </div>
+
+                {credSource === "platform" && platformCredentials.length > 0 ? (
+                  <div className="space-y-3 pt-2">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs space-y-1">
+                        <span className="font-medium">
+                          {t("dns.vault.title")}
+                        </span>
+                        <select
+                          className={selectClass}
+                          value={selectedPlatformCredId}
+                          onChange={(e) => {
+                            setSelectedPlatformCredId(e.target.value);
+                            setZoneMatch(null);
+                          }}
+                        >
+                          {platformCredentials.map((pc) => (
+                            <option key={pc.id} value={String(pc.id)}>
+                              {pc.name} ({pc.provider})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-xs space-y-1">
+                        <span className="font-medium">{t("page.dns.zone")}</span>
+                        <div className="flex gap-2">
+                          <Input
+                            className="h-9"
+                            value={zone}
+                            onChange={(e) => setZone(e.target.value)}
+                            autoComplete="off"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={matchingZone || !selectedPlatformCredId}
+                            onClick={() => void handleMatchZone()}
+                          >
+                            <Search className="h-3.5 w-3.5 mr-1" />
+                            {t("dns.vault.match_zone", {
+                              defaultValue: "自动匹配 Zone",
+                            })}
+                          </Button>
+                        </div>
+                      </label>
+                    </div>
+                    {zoneMatch && (
+                      <p className="text-xs text-muted-foreground">
+                        {zoneMatch.matched && zoneMatch.zone_name
+                          ? t("dns.vault.matched_zone", {
+                              zone: zoneMatch.zone_name,
+                            })
+                          : t("dns.vault.unmatched_zone", {
+                              defaultValue: "未匹配到托管 Zone，请手动确认 Zone 名称。",
+                            })}
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      {t("domain.wizard.auto_verify_note")}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !selectedPlatformCredId || !zone}
+                      onClick={() => void handleBindPlatformCredential()}
+                    >
+                      {t("page.dns.probe_save")}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3 pt-2">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs space-y-1">
+                        <span className="font-medium">
+                          {t("page.dns.provider")}
+                        </span>
+                        <select
+                          className={selectClass}
+                          value={provider}
+                          onChange={(e) => {
+                            setProvider(e.target.value);
+                            setToken("");
+                            setKeyID("");
+                            setKeySecret("");
+                          }}
+                        >
+                          {["cloudflare", "aliyun", "dnspod", "tencent"].map(
+                            (value) => (
+                              <option key={value} value={value}>
+                                {t(`page.dns.provider.${value}`)}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                      <label className="text-xs space-y-1">
+                        <span className="font-medium">{t("page.dns.zone")}</span>
+                        <Input
+                          className="h-9"
+                          value={zone}
+                          onChange={(e) => setZone(e.target.value)}
+                          autoComplete="off"
+                        />
+                      </label>
+                    </div>
+                    {provider === "cloudflare" || provider === "dnspod" ? (
+                      <label className="block text-xs space-y-1">
+                        <span className="font-medium">
+                          {t(
+                            provider === "dnspod"
+                              ? "page.dns.legacy_token"
+                              : "page.dns.token",
+                          )}
+                        </span>
+                        <Input
+                          className="h-9"
+                          type="password"
+                          value={token}
+                          onChange={(e) => setToken(e.target.value)}
+                          autoComplete="new-password"
+                        />
+                      </label>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-xs space-y-1">
+                          <span className="font-medium">
+                            {t("page.dns.key_id")}
+                          </span>
+                          <Input
+                            className="h-9"
+                            value={keyID}
+                            onChange={(e) => setKeyID(e.target.value)}
+                            autoComplete="off"
+                          />
+                        </label>
+                        <label className="text-xs space-y-1">
+                          <span className="font-medium">
+                            {t("page.dns.key_secret")}
+                          </span>
+                          <Input
+                            className="h-9"
+                            type="password"
+                            value={keySecret}
+                            onChange={(e) => setKeySecret(e.target.value)}
+                            autoComplete="new-password"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={
+                        busy ||
+                        !zone ||
+                        (provider === "cloudflare" || provider === "dnspod"
+                          ? !token
+                          : !keyID || !keySecret)
+                      }
+                      onClick={() => void handleBindCustomCredential()}
+                    >
+                      {t("page.dns.probe_save")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 1: Preview Diff */}
+              <div className="space-y-3 rounded-lg border p-4">
+                <h4 className="text-sm font-semibold">
+                  {t("page.dns.preview")}
+                </h4>
+                <div className="flex flex-col gap-2 text-xs">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={includeDmarc}
+                      onChange={(e) => setIncludeDmarc(e.target.checked)}
+                    />
+                    <span>{t("dns.optional.include_dmarc")}</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={includeAutoconfig}
+                      onChange={(e) => setIncludeAutoconfig(e.target.checked)}
+                    />
+                    <span>{t("dns.optional.include_autoconfig")}</span>
+                  </label>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy || domainDisabled}
+                  onClick={() => void handlePreviewProvider()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                  {t("page.dns.preview_only")}
+                </Button>
+              </div>
+
+              {renderPlanList(filteredPlans)}
+            </div>
+          )}
+
+          {/* MODE 2: MANUAL */}
+          {activeMode === "manual" && (
+            <div className="space-y-4 rounded-lg border p-4">
+              <p className="text-sm text-muted-foreground">
+                {t("page.dns.delegated_notice")}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {onSwitchToOverview ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={onSwitchToOverview}
+                  >
+                    {t("page.domains.tab_overview", {
+                      defaultValue: "概览与 DNS 记录",
+                    })}
+                    <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                  </Button>
+                ) : (
+                  <Button asChild variant="default" size="sm">
+                    <Link to={`/domains/${domain.id}`}>
+                      {t("page.domains.tab_overview", {
+                        defaultValue: "概览与 DNS 记录",
+                      })}
+                      <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* MODE 3: MANAGED (NSD) */}
+          {activeMode === "managed" && (
+            <div className="space-y-5">
+              <div className="rounded-lg border p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
+                    <span>{t("page.dns.managed_notice")}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={discovering}
+                      onClick={() => void handleDiscoverManaged()}
+                    >
+                      <Search className="h-3.5 w-3.5 mr-1.5" />
+                      {discovering
+                        ? t("state.loading")
+                        : t("dns.discover.button")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleAddManagedRow}
+                    >
+                      <Plus className="h-3.5 w-3.5 mr-1.5" />
+                      {t("dns.discover.add_row")}
+                    </Button>
+                  </div>
+                </div>
+
+                {managedRecords.length > 0 && (
+                  <div className="overflow-x-auto rounded border">
+                    <table className="w-full min-w-[40rem] text-left text-xs">
+                      <thead>
+                        <tr className="border-b bg-muted/40">
+                          <th className="p-2 w-24">Type</th>
+                          <th className="p-2 w-36">Name</th>
+                          <th className="p-2">Value</th>
+                          <th className="p-2 w-24">TTL</th>
+                          <th className="p-2 w-24">Priority</th>
+                          <th className="p-2 w-12" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {managedRecords.map((rec, idx) => (
+                          <tr key={idx} className="border-b last:border-b-0">
+                            <td className="p-1.5">
+                              <select
+                                className="h-8 w-full rounded border border-input bg-background px-1.5 text-xs"
+                                value={rec.type}
+                                onChange={(e) =>
+                                  handleUpdateManagedRow(idx, {
+                                    type: e.target.value,
+                                  })
+                                }
+                              >
+                                {RECORD_TYPES.map((rt) => (
+                                  <option key={rt} value={rt}>
+                                    {rt}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="p-1.5">
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                value={rec.name}
+                                onChange={(e) =>
+                                  handleUpdateManagedRow(idx, {
+                                    name: e.target.value,
+                                  })
+                                }
+                              />
+                            </td>
+                            <td className="p-1.5">
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                value={rec.value}
+                                onChange={(e) =>
+                                  handleUpdateManagedRow(idx, {
+                                    value: e.target.value,
+                                  })
+                                }
+                              />
+                            </td>
+                            <td className="p-1.5">
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                type="number"
+                                value={rec.ttl ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateManagedRow(idx, {
+                                    ttl: e.target.value
+                                      ? Number(e.target.value)
+                                      : undefined,
+                                  })
+                                }
+                              />
+                            </td>
+                            <td className="p-1.5">
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                type="number"
+                                value={rec.priority ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateManagedRow(idx, {
+                                    priority: e.target.value
+                                      ? Number(e.target.value)
+                                      : undefined,
+                                  })
+                                }
+                              />
+                            </td>
+                            <td className="p-1.5 text-right">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive"
+                                onClick={() => handleRemoveManagedRow(idx)}
+                                aria-label={t("action.delete")}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <label className="flex items-start gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={reviewedWebsite}
+                    onChange={(e) => setReviewedWebsite(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>{t("page.dns.website_confirm")}</span>
+                </label>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy || domainDisabled || !reviewedWebsite}
+                  onClick={() => void handlePreviewManaged()}
+                >
+                  {t("page.dns.preview_only")}
+                </Button>
+              </div>
+
+              {renderPlanList(filteredPlans)}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={intent !== null}
+        onOpenChange={(open) => !open && setIntent(null)}
+        title={t(`page.dns.intent.${intent?.action ?? "confirm"}`)}
+        description={t(`page.dns.intent_desc.${intent?.action ?? "confirm"}`)}
+        confirmLabel={t("action.confirm")}
+        destructive={
+          intent?.action === "rollback" ||
+          intent?.action === "revoke" ||
+          intent?.action === "abandon"
+        }
+        onConfirm={executeIntent}
+      />
+    </div>
   );
 }

@@ -12,10 +12,13 @@ import {
   Users,
   ScrollText,
   ServerCog,
+  Sparkles,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { getApiErrorKey, request } from "@/lib/api/client";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { fetchDeploymentPreflight } from "@/features/domains/api";
+import type { DeploymentPreflight } from "@/features/domains/types";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -25,6 +28,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DeploymentSetupWizard } from "./deployment-setup-wizard";
 
 function formatBytes(bytes?: number | null): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
@@ -97,6 +101,16 @@ export function DashboardPage() {
 
   const [data, setData] = useState<TenantCurrentData | null>(null);
   const [hasActiveDomain, setHasActiveDomain] = useState(false);
+  const [preflight, setPreflight] = useState<DeploymentPreflight | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [setupSkipped, setSetupSkipped] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("urmail_setup_wizard_skipped") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [refreshKey, setRefreshKey] = useState(0);
   const [adminCount, setAdminCount] = useState<number | null>(null);
   const [recentAudits, setRecentAudits] = useState<AuditPreviewItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -109,6 +123,7 @@ export function DashboardPage() {
       request<{ domains: { status: string }[] }>("/api/v1/domains").catch(
         () => null,
       ),
+      fetchDeploymentPreflight().catch(() => null),
       canReadAdmins
         ? request<{ admins: { id: number }[] }>("/api/v1/admins").catch(
             () => null,
@@ -120,12 +135,13 @@ export function DashboardPage() {
           ).catch(() => null)
         : Promise.resolve(null),
     ])
-      .then(([res, domRes, adminsRes, auditRes]) => {
+      .then(([res, domRes, preflightRes, adminsRes, auditRes]) => {
         if (!active) return;
         setData(res);
         setHasActiveDomain(
           Boolean(domRes?.domains?.some((d) => d.status === "active")),
         );
+        setPreflight(preflightRes);
         if (adminsRes?.admins) {
           setAdminCount(adminsRes.admins.length);
         }
@@ -141,7 +157,16 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [t, canReadAdmins, canReadAudit]);
+  }, [t, canReadAdmins, canReadAudit, refreshKey]);
+
+  const handleSkipSetup = () => {
+    try {
+      window.localStorage.setItem("urmail_setup_wizard_skipped", "1");
+    } catch {
+      // ignore storage errors
+    }
+    setSetupSkipped(true);
+  };
 
   const tenantStatus = data?.tenant?.status ?? data?.subscription?.status;
 
@@ -292,19 +317,62 @@ export function DashboardPage() {
       {data &&
         (data.usage.domains_used === 0 ||
           !hasActiveDomain ||
-          data.usage.mailboxes_used === 0) && (
+          data.usage.mailboxes_used === 0 ||
+          preflight?.needs_setup) && (
           <Card className="border-primary/20 bg-primary/5">
-            <CardHeader>
-              <CardTitle className="text-base">
-                {t("page.dashboard.onboarding_title", {
-                  defaultValue: "快速开始指南",
-                })}
-              </CardTitle>
-              <CardDescription>
-                {t("page.dashboard.onboarding_desc", {
-                  defaultValue: "完成以下步骤即可启用企业邮箱收发服务。",
-                })}
-              </CardDescription>
+            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <CardTitle className="text-base flex items-center gap-2">
+                  {(!hasActiveDomain || preflight?.needs_setup) &&
+                  !setupSkipped ? (
+                    <>
+                      <Sparkles className="h-4 w-4 text-primary" />
+                      {t("setup.wizard.banner_title", {
+                        defaultValue: "新部署初始化向导",
+                      })}
+                    </>
+                  ) : (
+                    t("page.dashboard.onboarding_title", {
+                      defaultValue: "快速开始指南",
+                    })
+                  )}
+                </CardTitle>
+                <CardDescription>
+                  {(!hasActiveDomain || preflight?.needs_setup) &&
+                  !setupSkipped
+                    ? t("setup.wizard.banner_desc", {
+                        defaultValue:
+                          "检测到当前平台尚未配置邮件域名。通过部署向导完成服务器网络预检、域名绑定与首个邮箱创建。",
+                      })
+                    : t("page.dashboard.onboarding_desc", {
+                        defaultValue: "完成以下步骤即可启用企业邮箱收发服务。",
+                      })}
+                </CardDescription>
+              </div>
+              {(!hasActiveDomain || preflight?.needs_setup) && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setWizardOpen(true)}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                    {t("setup.wizard.launch", {
+                      defaultValue: "启动配置向导",
+                    })}
+                  </Button>
+                  {!setupSkipped && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={handleSkipSetup}
+                    >
+                      {t("setup.wizard.skip", { defaultValue: "暂跳过" })}
+                    </Button>
+                  )}
+                </div>
+              )}
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
@@ -493,6 +561,11 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       )}
+      <DeploymentSetupWizard
+        open={wizardOpen}
+        onOpenChange={setWizardOpen}
+        onCompleted={() => setRefreshKey((k) => k + 1)}
+      />
     </div>
   );
 }
