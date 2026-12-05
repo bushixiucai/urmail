@@ -43,7 +43,7 @@ func (q *Queries) ListDomainsWorkflowFields(ctx context.Context, tenantID int64)
 	if isSQLiteDBTX(q.db) {
 		return nil, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).ListDomainsWorkflowFields(ctx, tenantID)
+	return pgstore.New(unwrapPGDBTX(q.db)).ListDomainsWorkflowFields(ctx, tenantID)
 }
 
 // GetDomainWorkflowFields returns workflow fields for a single domain.
@@ -51,7 +51,7 @@ func (q *Queries) GetDomainWorkflowFields(ctx context.Context, tenantID, domainI
 	if isSQLiteDBTX(q.db) {
 		return DomainWorkflowDetail{}, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).GetDomainWorkflowFields(ctx, pgstore.GetDomainWorkflowFieldsParams{
+	return pgstore.New(unwrapPGDBTX(q.db)).GetDomainWorkflowFields(ctx, pgstore.GetDomainWorkflowFieldsParams{
 		TenantID: tenantID,
 		ID:       domainID,
 	})
@@ -62,7 +62,7 @@ func (q *Queries) UpdateDomainDNSSetupMode(ctx context.Context, arg UpdateDomain
 	if isSQLiteDBTX(q.db) {
 		return ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).UpdateDomainDNSSetupMode(ctx, arg)
+	return pgstore.New(unwrapPGDBTX(q.db)).UpdateDomainDNSSetupMode(ctx, arg)
 }
 
 // ListDomainCredentialLinks returns platform credential links for a domain.
@@ -70,7 +70,7 @@ func (q *Queries) ListDomainCredentialLinks(ctx context.Context, tenantID, domai
 	if isSQLiteDBTX(q.db) {
 		return nil, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).ListDomainCredentialLinks(ctx, pgstore.ListDomainCredentialLinksParams{
+	return pgstore.New(unwrapPGDBTX(q.db)).ListDomainCredentialLinks(ctx, pgstore.ListDomainCredentialLinksParams{
 		TenantID: tenantID,
 		DomainID: domainID,
 	})
@@ -81,7 +81,7 @@ func (q *Queries) BindDomainDNSCredential(ctx context.Context, arg BindDomainDNS
 	if isSQLiteDBTX(q.db) {
 		return 0, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).BindDomainDNSCredential(ctx, arg)
+	return pgstore.New(unwrapPGDBTX(q.db)).BindDomainDNSCredential(ctx, arg)
 }
 
 // ListPlatformDNSCredentials lists masked platform DNS credentials.
@@ -89,7 +89,7 @@ func (q *Queries) ListPlatformDNSCredentials(ctx context.Context, tenantID int64
 	if isSQLiteDBTX(q.db) {
 		return nil, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).ListPlatformDNSCredentials(ctx, tenantID)
+	return pgstore.New(unwrapPGDBTX(q.db)).ListPlatformDNSCredentials(ctx, tenantID)
 }
 
 // SavePlatformDNSCredential creates or updates a platform DNS credential.
@@ -97,7 +97,7 @@ func (q *Queries) SavePlatformDNSCredential(ctx context.Context, arg SavePlatfor
 	if isSQLiteDBTX(q.db) {
 		return 0, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).SavePlatformDNSCredential(ctx, arg)
+	return pgstore.New(unwrapPGDBTX(q.db)).SavePlatformDNSCredential(ctx, arg)
 }
 
 // DeletePlatformDNSCredential deletes a platform DNS credential.
@@ -105,7 +105,7 @@ func (q *Queries) DeletePlatformDNSCredential(ctx context.Context, arg DeletePla
 	if isSQLiteDBTX(q.db) {
 		return ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).DeletePlatformDNSCredential(ctx, arg)
+	return pgstore.New(unwrapPGDBTX(q.db)).DeletePlatformDNSCredential(ctx, arg)
 }
 
 // PlatformGetPlatformDNSCredential loads an encrypted platform DNS credential.
@@ -113,7 +113,7 @@ func (q *Queries) PlatformGetPlatformDNSCredential(ctx context.Context, tenantID
 	if isSQLiteDBTX(q.db) {
 		return PlatformDNSCredentialSecret{}, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).PlatformGetPlatformDNSCredential(ctx, pgstore.PlatformGetPlatformDNSCredentialParams{
+	return pgstore.New(unwrapPGDBTX(q.db)).PlatformGetPlatformDNSCredential(ctx, pgstore.PlatformGetPlatformDNSCredentialParams{
 		TenantID: tenantID,
 		ID:       id,
 	})
@@ -124,7 +124,7 @@ func (q *Queries) PlatformGetDNSDomainWorkflow(ctx context.Context, tenantID, do
 	if isSQLiteDBTX(q.db) {
 		return PlatformDNSDomainWorkflow{}, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).PlatformGetDNSDomainWorkflow(ctx, pgstore.PlatformGetDNSDomainWorkflowParams{
+	return pgstore.New(unwrapPGDBTX(q.db)).PlatformGetDNSDomainWorkflow(ctx, pgstore.PlatformGetDNSDomainWorkflowParams{
 		TenantID: tenantID,
 		ID:       domainID,
 	})
@@ -135,7 +135,7 @@ func (q *Queries) PlatformUpdateDomainDNSHealth(ctx context.Context, arg Platfor
 	if isSQLiteDBTX(q.db) {
 		return ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).PlatformUpdateDomainDNSHealth(ctx, arg)
+	return pgstore.New(unwrapPGDBTX(q.db)).PlatformUpdateDomainDNSHealth(ctx, arg)
 }
 
 // PlatformListReadyDomainsForHealthCheck lists ready domains due for DNS drift patrol.
@@ -143,7 +143,7 @@ func (q *Queries) PlatformListReadyDomainsForHealthCheck(ctx context.Context, li
 	if isSQLiteDBTX(q.db) {
 		return nil, ErrPostgreSQLQueryUnavailable
 	}
-	return pgstore.New(q.db).PlatformListReadyDomainsForHealthCheck(ctx, limit)
+	return pgstore.New(unwrapPGDBTX(q.db)).PlatformListReadyDomainsForHealthCheck(ctx, limit)
 }
 
 var _ = pgtype.Int8{}

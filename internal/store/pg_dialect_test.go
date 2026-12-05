@@ -94,3 +94,22 @@ func TestPostgresCompatibleDBTXLeavesSQLiteQueriesNative(t *testing.T) {
 		t.Fatalf("SQLite query changed: got %q want %q", probe.query, query)
 	}
 }
+
+type errReachProbe struct {
+	dialectProbe
+	err error
+}
+
+func (p *errReachProbe) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, p.err
+}
+
+func TestUnwrapPGDBTXExecutesDNSWorkflowWithoutManifestError(t *testing.T) {
+	sentinel := errors.New("reached inner pg dbtx")
+	probe := &errReachProbe{err: sentinel}
+	q := New(probe)
+	_, err := q.ListPlatformDNSCredentials(context.Background(), 1)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("ListPlatformDNSCredentials err=%v, want %v", err, sentinel)
+	}
+}
