@@ -149,6 +149,9 @@ type i18nBundle struct {
 	GuideBound           string
 	BodyTruncatedHint    string
 	MenuUpdated          string
+	MiniAppLaunchText    string
+	BtnComposeMiniApp    string
+	MiniAppUnavailable   string
 }
 
 var bundleZH = i18nBundle{
@@ -195,7 +198,8 @@ var bundleZH = i18nBundle{
 	LabelRate:            "退信率",
 	LabelTarget:          "目标",
 	HelpText: "urMail.cn Telegram 机器人\n" +
-		"/menu - 打开主菜单与 Mini App 工作台\n" +
+		"/app - 打开邮箱 Mini App\n" +
+		"/menu - 打开主菜单与工作台\n" +
 		"/inbox - 查看收件箱最近邮件\n" +
 		"/mailboxes - 管理已绑定邮箱（切换默认/静音/解绑）\n" +
 		"/bind <令牌> - 绑定邮箱或管理员账号（需确认）\n" +
@@ -205,12 +209,14 @@ var bundleZH = i18nBundle{
 		"/ops - 查看平台运维状态（仅运维群/授权管理员）\n" +
 		"/help - 显示此帮助信息",
 	HelpUnbound: "<b>urMail.cn Telegram 机器人</b>\n\n" +
-		"<code>/menu</code> — 打开欢迎菜单与 Mini App\n" +
+		"<code>/app</code> — 打开邮箱 Mini App\n" +
+		"<code>/menu</code> — 打开欢迎菜单\n" +
 		"<code>/bind</code> &lt;令牌&gt; — 绑定邮箱或管理员账号（需确认）\n" +
 		"<code>/help</code> — 显示帮助信息\n\n" +
 		"<i>💡 点击下方按钮打开 Mini App 即可登录并绑定邮箱。</i>",
 	HelpMailbox: "<b>urMail.cn Telegram 机器人</b>\n\n" +
-		"<code>/menu</code> — 打开主菜单与 Mini App 工作台\n" +
+		"<code>/app</code> — 打开邮箱 Mini App\n" +
+		"<code>/menu</code> — 打开主菜单与工作台\n" +
 		"<code>/inbox</code> — 查看收件箱最近邮件\n" +
 		"<code>/mailboxes</code> — 管理已绑定邮箱（切换默认/静音/解绑）\n" +
 		"<code>/use</code> &lt;邮箱&gt; — 切换当前默认邮箱\n" +
@@ -220,7 +226,8 @@ var bundleZH = i18nBundle{
 		"<code>/help</code> — 显示此帮助信息\n\n" +
 		"<i>💡 推荐使用下方 Mini App 阅读、回复与撰写邮件（也支持 <code>/compose</code> 纯文本快速发信）。</i>",
 	HelpPanelOnly: "<b>urMail.cn Telegram 机器人（管理员面板会话）</b>\n\n" +
-		"<code>/menu</code> — 打开主菜单与 Mini App 工作台\n" +
+		"<code>/app</code> — 打开邮箱 Mini App\n" +
+		"<code>/menu</code> — 打开主菜单与工作台\n" +
 		"<code>/bind</code> &lt;令牌&gt; — 绑定邮箱账号\n" +
 		"<code>/unbind</code> panel — 解除管理员面板绑定\n" +
 		"<code>/help</code> — 显示此帮助信息",
@@ -308,6 +315,9 @@ var bundleZH = i18nBundle{
 	GuideBound:           "💡 请点击消息中的操作按钮、打开 Mini App 处理邮件，或点击下方「主菜单」继续操作。",
 	BodyTruncatedHint:    "\n\n…（正文过长已截断，请点击下方按钮在 Mini App 中查看完整内容）",
 	MenuUpdated:          "已更新",
+	MiniAppLaunchText:    "📱 <b>urMail.cn 邮箱 Mini App</b>\n点击下方按钮即可在 Telegram 内直接阅读、搜索、撰写与管理邮件。",
+	BtnComposeMiniApp:    "✍️ 写邮件",
+	MiniAppUnavailable:   "当前尚未配置 HTTPS Mini App 地址，请先在平台插件配置中设置。",
 }
 
 var bundleEN = i18nBundle{
@@ -354,7 +364,8 @@ var bundleEN = i18nBundle{
 	LabelRate:            "Rate",
 	LabelTarget:          "Target",
 	HelpText: "urMail.cn Telegram Bot\n" +
-		"/menu - Open main menu & Mini App\n" +
+		"/app - Open Mail Mini App\n" +
+		"/menu - Open main menu\n" +
 		"/inbox - Browse recent inbox emails\n" +
 		"/mailboxes - Manage bound mailboxes\n" +
 		"/bind <token> - Bind mailbox or admin account (with confirmation)\n" +
@@ -364,12 +375,14 @@ var bundleEN = i18nBundle{
 		"/ops - Platform status (ops only)\n" +
 		"/help - Show this help",
 	HelpUnbound: "<b>urMail.cn Telegram Bot</b>\n\n" +
-		"<code>/menu</code> — Welcome menu &amp; Mini App\n" +
+		"<code>/app</code> — Open Mail Mini App\n" +
+		"<code>/menu</code> — Welcome menu\n" +
 		"<code>/bind</code> &lt;token&gt; — Bind mailbox or admin account (with confirmation)\n" +
 		"<code>/help</code> — Show this help\n\n" +
 		"<i>💡 Open the Mini App below to sign in and bind your mailbox.</i>",
 	HelpMailbox: "<b>urMail.cn Telegram Bot</b>\n\n" +
-		"<code>/menu</code> — Main menu &amp; Mini App\n" +
+		"<code>/app</code> — Open Mail Mini App\n" +
+		"<code>/menu</code> — Main menu\n" +
 		"<code>/inbox</code> — Browse recent inbox emails\n" +
 		"<code>/mailboxes</code> — Manage bound mailboxes\n" +
 		"<code>/use</code> &lt;email&gt; — Switch default mailbox\n" +
@@ -379,7 +392,8 @@ var bundleEN = i18nBundle{
 		"<code>/help</code> — Show this help\n\n" +
 		"<i>💡 Use the Mini App below for full reading, replying, and composing (<code>/compose</code> is also available as a plain-text fallback).</i>",
 	HelpPanelOnly: "<b>urMail.cn Telegram Bot (Admin Panel Session)</b>\n\n" +
-		"<code>/menu</code> — Main menu &amp; Mini App\n" +
+		"<code>/app</code> — Open Mail Mini App\n" +
+		"<code>/menu</code> — Main menu\n" +
 		"<code>/bind</code> &lt;token&gt; — Bind a mailbox\n" +
 		"<code>/unbind</code> panel — Unbind admin panel\n" +
 		"<code>/help</code> — Show this help",
@@ -467,6 +481,9 @@ var bundleEN = i18nBundle{
 	GuideBound:           "💡 Use the inline buttons, open the Mini App to manage emails, or tap Main Menu below.",
 	BodyTruncatedHint:    "\n\n…(Message truncated. Tap below to read the full email in Mini App.)",
 	MenuUpdated:          "Updated",
+	MiniAppLaunchText:    "📱 <b>urMail.cn Mail Mini App</b>\nTap below to read, search, compose, and manage your emails inside Telegram.",
+	BtnComposeMiniApp:    "✍️ Compose",
+	MiniAppUnavailable:   "HTTPS Mini App URL is not configured yet in the platform plugin settings.",
 }
 
 func msgBundle(locale string) i18nBundle {

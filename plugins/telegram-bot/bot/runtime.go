@@ -183,12 +183,18 @@ func (rt *Runtime) ApplyConfig(rc RuntimeConfig) {
 	}
 }
 
-func (rt *Runtime) syncTelegramMenu(botToken, _ string) {
+func (rt *Runtime) syncTelegramMenu(botToken, miniAppURL string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	zhCmds := defaultMenuCommands("zh-CN")
-	enCmds := defaultMenuCommands("en")
+	effectiveMiniApp := strings.TrimSpace(miniAppURL)
+	if effectiveMiniApp == "" {
+		effectiveMiniApp = strings.TrimSpace(rt.bot.currentMiniAppURL())
+	}
+	hasMiniApp := strings.HasPrefix(effectiveMiniApp, "https://")
+
+	zhCmds := defaultMenuCommands("zh-CN", hasMiniApp)
+	enCmds := defaultMenuCommands("en", hasMiniApp)
 	if err := rt.bot.telegram.SetMyCommands(ctx, botToken, "", zhCmds); err != nil {
 		rt.opts.Logger.Warn("failed to set default telegram commands", "error", err)
 	}

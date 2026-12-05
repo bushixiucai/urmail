@@ -2042,3 +2042,85 @@ func TestFlexStringDecodeFromUrmaildPayloads(t *testing.T) {
 		t.Fatalf("expected error decoding object into FlexString")
 	}
 }
+
+func TestMiniAppMenuCommandAndLauncher(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	b, err := bot.New(bot.Config{
+		BotToken:   "tok-app",
+		MiniAppURL: "https://mail.example.com/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	cmdNames := func(cmds []bot.BotCommand) []string {
+		out := make([]string, 0, len(cmds))
+		for _, c := range cmds {
+			out = append(out, c.Command)
+		}
+		return out
+	}
+
+	// 1. Unbound /start registers /app first in menu commands.
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8501, Type: "private"}, From: &bot.TelegramUser{ID: 8501, LanguageCode: "zh"}, Text: "/start"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gotUnbound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotUnbound, []string{"app", "menu", "bind", "help"}) {
+		t.Fatalf("expected unbound commands with /app first, got %v", gotUnbound)
+	}
+
+	// 2. Unbound /app opens launcher with WebApp button + Main Menu (no Compose button yet).
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8501, Type: "private"}, From: &bot.TelegramUser{ID: 8501, LanguageCode: "zh"}, Text: "/app"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unboundAppMsg, _ := tg.last()
+	if len(unboundAppMsg.Req.Buttons) != 2 || unboundAppMsg.Req.Buttons[0][0].WebApp == nil || unboundAppMsg.Req.Buttons[0][0].WebApp.URL != "https://mail.example.com/tg-app" {
+		t.Fatalf("expected WebApp launcher button on /app, got %+v", unboundAppMsg.Req)
+	}
+	if len(unboundAppMsg.Req.Buttons[1]) != 1 || unboundAppMsg.Req.Buttons[1][0].CallbackData != "menu:home" {
+		t.Fatalf("expected only Main Menu button on row 2 for unbound /app, got %+v", unboundAppMsg.Req.Buttons[1])
+	}
+
+	// 3. Bound mailbox user gets /app in menu AND Compose shortcut on /miniapp.
+	backend.mailboxesByChat[8502] = []bot.MailboxBinding{{
+		TenantID: "1", MailboxID: 9, MailboxAddress: "alice@example.com", TelegramChatID: 8502, IsDefault: true, Locale: "en",
+	}}
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8502, Type: "private"}, From: &bot.TelegramUser{ID: 8502, LanguageCode: "en"}, Text: "/menu"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gotBound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotBound, []string{"app", "menu", "inbox", "mailboxes", "bind", "unbind", "help"}) {
+		t.Fatalf("expected bound commands with /app first, got %v", gotBound)
+	}
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8502, Type: "private"}, From: &bot.TelegramUser{ID: 8502, LanguageCode: "en"}, Text: "/miniapp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	boundAppMsg, _ := tg.last()
+	if len(boundAppMsg.Req.Buttons) != 2 || len(boundAppMsg.Req.Buttons[1]) != 2 || boundAppMsg.Req.Buttons[1][0].WebApp == nil || boundAppMsg.Req.Buttons[1][0].WebApp.URL != "https://mail.example.com/tg-app?tab=compose" {
+		t.Fatalf("expected Compose WebApp button + Main Menu on bound /miniapp, got %+v", boundAppMsg.Req.Buttons)
+	}
+
+	// 4. Group chat /app is rejected with PrivateChatOnly.
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: -100999, Type: "supergroup"}, From: &bot.TelegramUser{ID: 8502, LanguageCode: "en"}, Text: "/app"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grpMsg, _ := tg.last()
+	if !strings.Contains(grpMsg.Req.Text, "private chat") {
+		t.Fatalf("expected private chat only notice for group /app, got %q", grpMsg.Req.Text)
+	}
+}

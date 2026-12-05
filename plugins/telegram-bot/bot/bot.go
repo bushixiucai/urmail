@@ -776,28 +776,7 @@ func (b *Bot) replyOrEditHTML(ctx context.Context, botToken string, chatID, mess
 	return b.replyWithButtonsHTML(ctx, botToken, chatID, text, buttons)
 }
 
-func defaultMenuCommands(locale string) []BotCommand {
-	if isEN(locale) {
-		return []BotCommand{
-			{Command: "menu", Description: "Open main menu & Mini App"},
-			{Command: "inbox", Description: "Browse recent inbox emails"},
-			{Command: "mailboxes", Description: "Manage bound mailboxes"},
-			{Command: "bind", Description: "Bind mailbox or admin account"},
-			{Command: "unbind", Description: "Unbind mailbox or panel"},
-			{Command: "help", Description: "Show help"},
-		}
-	}
-	return []BotCommand{
-		{Command: "menu", Description: "打开主菜单与 Mini App 工作台"},
-		{Command: "inbox", Description: "查看收件箱最近邮件"},
-		{Command: "mailboxes", Description: "管理已绑定邮箱"},
-		{Command: "bind", Description: "绑定邮箱或管理员账号"},
-		{Command: "unbind", Description: "解除邮箱或面板绑定"},
-		{Command: "help", Description: "显示帮助说明"},
-	}
-}
-
-func chatCommandsForStatus(locale string, st ChatStatus) []BotCommand {
+func defaultMenuCommands(locale string, hasMiniApp bool) []BotCommand {
 	en := isEN(locale)
 	desc := func(zhText, enText string) string {
 		if en {
@@ -806,7 +785,33 @@ func chatCommandsForStatus(locale string, st ChatStatus) []BotCommand {
 		return zhText
 	}
 	var cmds []BotCommand
-	cmds = append(cmds, BotCommand{Command: "menu", Description: desc("打开主菜单与 Mini App 工作台", "Open main menu & Mini App")})
+	if hasMiniApp {
+		cmds = append(cmds, BotCommand{Command: "app", Description: desc("打开邮箱 Mini App", "Open Mail Mini App")})
+	}
+	cmds = append(cmds,
+		BotCommand{Command: "menu", Description: desc("打开主菜单与工作台", "Open main menu")},
+		BotCommand{Command: "inbox", Description: desc("查看收件箱最近邮件", "Browse recent inbox emails")},
+		BotCommand{Command: "mailboxes", Description: desc("管理已绑定邮箱", "Manage bound mailboxes")},
+		BotCommand{Command: "bind", Description: desc("绑定邮箱或管理员账号", "Bind mailbox or admin account")},
+		BotCommand{Command: "unbind", Description: desc("解除邮箱或面板绑定", "Unbind mailbox or panel")},
+		BotCommand{Command: "help", Description: desc("显示帮助说明", "Show help")},
+	)
+	return cmds
+}
+
+func chatCommandsForStatus(locale string, st ChatStatus, hasMiniApp bool) []BotCommand {
+	en := isEN(locale)
+	desc := func(zhText, enText string) string {
+		if en {
+			return enText
+		}
+		return zhText
+	}
+	var cmds []BotCommand
+	if hasMiniApp {
+		cmds = append(cmds, BotCommand{Command: "app", Description: desc("打开邮箱 Mini App", "Open Mail Mini App")})
+	}
+	cmds = append(cmds, BotCommand{Command: "menu", Description: desc("打开主菜单与工作台", "Open main menu")})
 	switch {
 	case len(st.Mailboxes) > 0:
 		cmds = append(cmds,
@@ -836,7 +841,25 @@ func (b *Bot) syncChatCommands(ctx context.Context, botToken string, chatID int6
 	if botToken == "" || chatID <= 0 {
 		return
 	}
-	_ = b.telegram.SetChatCommands(ctx, botToken, chatID, "", chatCommandsForStatus(locale, st))
+	hasMiniApp := strings.HasPrefix(strings.TrimSpace(b.currentMiniAppURL()), "https://")
+	_ = b.telegram.SetChatCommands(ctx, botToken, chatID, "", chatCommandsForStatus(locale, st, hasMiniApp))
+}
+
+func (b *Bot) sendMiniAppLauncher(ctx context.Context, botToken string, chatID int64, msg i18nBundle) error {
+	openBtn := b.miniAppButton(msg.BtnOpenMiniApp, "")
+	if openBtn == nil {
+		return b.reply(ctx, botToken, chatID, msg.MiniAppUnavailable)
+	}
+	rows := [][]InlineButton{{*openBtn}}
+	var secondRow []InlineButton
+	if st, err := b.backend.GetChatStatus(ctx, chatID); err == nil && len(st.Mailboxes) > 0 {
+		if composeBtn := b.miniAppButton(msg.BtnComposeMiniApp, "tab=compose"); composeBtn != nil {
+			secondRow = append(secondRow, *composeBtn)
+		}
+	}
+	secondRow = append(secondRow, InlineButton{Text: msg.BtnMainMenu, CallbackData: "menu:home"})
+	rows = append(rows, secondRow)
+	return b.replyWithButtonsHTML(ctx, botToken, chatID, msg.MiniAppLaunchText, rows)
 }
 
 func (b *Bot) shouldSendGuide(chatID int64) bool {
@@ -1215,6 +1238,9 @@ func (b *Bot) handleMessage(ctx context.Context, msgObj *TelegramMessage) error 
 			return b.handleBindPreview(ctx, botToken, chatID, tgUserID, tgUsername, locale, token)
 		}
 		return b.sendStartMenu(ctx, botToken, chatID, 0, locale, msg)
+
+	case "/app", "/miniapp":
+		return b.sendMiniAppLauncher(ctx, botToken, chatID, msg)
 
 	case "/menu":
 		return b.sendStartMenu(ctx, botToken, chatID, 0, locale, msg)
