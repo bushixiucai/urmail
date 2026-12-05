@@ -323,29 +323,33 @@ export function WebmailSettingsDrawer({
                       "Language and theme preferences for this browser.",
                     )}
                   </p>
-                  <AppearanceControls className="w-full sm:w-auto" />
-                  {onReadMarkDelayChange && (
-                    <label className="flex flex-wrap items-center gap-3 text-sm">
-                      {t("webmail_next.mark_read")}
-                      <select
-                        value={readMarkDelay}
-                        onChange={(e) =>
-                          onReadMarkDelayChange(e.target.value as ReadMarkDelay)
-                        }
-                        className="h-9 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-sm text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
-                      >
-                        <option value="5s">
-                          {t("page.webmail.read_timer_5s")}
-                        </option>
-                        <option value="instant">
-                          {t("page.webmail.read_timer_immediate")}
-                        </option>
-                        <option value="manual">
-                          {t("page.webmail.read_timer_manual")}
-                        </option>
-                      </select>
-                    </label>
-                  )}
+                  <div className="max-w-sm space-y-4">
+                    <AppearanceControls className="w-full" />
+                    {onReadMarkDelayChange && (
+                      <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                        {t("webmail_next.mark_read")}
+                        <select
+                          value={readMarkDelay}
+                          onChange={(e) =>
+                            onReadMarkDelayChange(
+                              e.target.value as ReadMarkDelay,
+                            )
+                          }
+                          className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <option value="5s">
+                            {t("page.webmail.read_timer_5s")}
+                          </option>
+                          <option value="instant">
+                            {t("page.webmail.read_timer_immediate")}
+                          </option>
+                          <option value="manual">
+                            {t("page.webmail.read_timer_manual")}
+                          </option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
                 </section>
               )}
             </Suspense>

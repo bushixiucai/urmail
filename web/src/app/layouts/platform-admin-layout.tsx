@@ -145,7 +145,7 @@ export function PlatformAdminLayout({ children }: PlatformAdminLayoutProps) {
           </div>
           <div className="min-w-0">
             <h1 className="text-sm font-semibold leading-tight truncate">
-              {t("layout.platform_admin", { defaultValue: "平台超管后台" })}
+              {t("layout.platform_admin", { defaultValue: "平台管理员" })}
             </h1>
             <p className="text-[11px] text-muted-foreground font-mono truncate">
               urMail Admin Console
@@ -228,7 +228,7 @@ export function PlatformAdminLayout({ children }: PlatformAdminLayoutProps) {
               <Menu className="h-5 w-5" />
             </Button>
             <span className="font-semibold text-foreground truncate">
-              {t("page.platform.title", { defaultValue: "平台超管工作台" })}
+              {t("page.platform.title", { defaultValue: "平台管理" })}
             </span>
             <span className="text-muted-foreground">/</span>
             <span className="text-xs text-muted-foreground truncate">

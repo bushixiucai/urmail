@@ -161,8 +161,8 @@ services:
       URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_DATABASE_URL_PLATFORM: postgres://urmail_platform:${URMAIL_PG_PLATFORM_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_URMAILD_URL: http://127.0.0.1:8080
-      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-${URMAIL_SESSION_SECRET}}
-      URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-${URMAIL_SESSION_SECRET}}
+      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+      URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}/healthz"]
       interval: 10s
@@ -275,6 +275,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
+      - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -353,6 +354,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
+      - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:
@@ -511,3 +513,5 @@ services:
 networks:
   pgw-internal:
     internal: true
+  urmail-plugins:
+    name: urmail-plugins

@@ -65,7 +65,7 @@ function explicitInteger(value: FormDataEntryValue | null): number | null {
 export function PlatformAIAdmin({
   tenants,
 }: {
-  tenants: { id: number; name: string }[];
+  tenants: { id: number; name: string; status?: string }[];
 }) {
   const { t } = useTranslation(),
     errorMessage = useApiErrorMessage();
@@ -152,11 +152,13 @@ export function PlatformAIAdmin({
             }}
           >
             <option value="">{t("ai.admin.select_tenant")}</option>
-            {tenants.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} · #{item.id}
-              </option>
-            ))}
+            {tenants
+              .filter((item) => item.status !== "closed")
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} · #{item.id}
+                </option>
+              ))}
           </select>
         </label>
         {notice && <p role="status">{notice}</p>}

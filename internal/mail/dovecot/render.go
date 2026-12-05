@@ -74,11 +74,16 @@ func renderDovecotConf(node NodeConfig) string {
 	b.WriteString("}\n\n")
 
 	b.WriteString("service auth {\n")
+	b.WriteString("  client_limit = 2000\n")
 	b.WriteString("  unix_listener /var/spool/postfix/private/auth {\n")
 	b.WriteString("    mode = 0660\n")
 	b.WriteString("    user = postfix\n")
 	b.WriteString("    group = postfix\n")
 	b.WriteString("  }\n")
+	b.WriteString("}\n\n")
+
+	b.WriteString("service anvil {\n")
+	b.WriteString("  client_limit = 2000\n")
 	b.WriteString("}\n\n")
 
 	b.WriteString("recipient_delimiter = +\n")

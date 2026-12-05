@@ -191,6 +191,13 @@ export function AccountMenu({
             <DropdownMenuSubTrigger>
               <ThemeIcon className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="flex-1">{t("appearance.theme")}</span>
+              <span className="text-[11px] text-muted-foreground">
+                {mode === "system"
+                  ? t("appearance.system")
+                  : mode === "dark"
+                    ? t("appearance.dark")
+                    : t("appearance.light")}
+              </span>
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup

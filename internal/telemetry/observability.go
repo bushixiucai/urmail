@@ -250,7 +250,7 @@ func Conditions(o Observation, t Thresholds) (map[string]bool, map[string]float6
 			}
 		}
 		if o.Host.ComposeMode {
-			for _, unit := range []string{"postfix", "dovecot"} {
+			for _, unit := range []string{"postfix", "dovecot", "caddy"} {
 				active, ok := o.Host.Daemons[unit]
 				conditions["telemetry_daemon_"+unit+"_down"] = !ok || !active
 				if active {
@@ -275,11 +275,15 @@ func Conditions(o Observation, t Thresholds) (map[string]bool, map[string]float6
 				}
 			}
 		}
-		conditions["telemetry_certificate_expiring"] = o.Host.CertificateUnavailable || o.Host.CertificateExpiresAt == nil
-		if o.Host.CertificateExpiresAt != nil {
+		if o.Host.CertificateExpiresAt != nil && !o.Host.CertificateUnavailable {
 			remaining := o.Host.CertificateExpiresAt.Sub(o.Now).Seconds()
 			values["certificate_remaining_seconds"] = remaining
 			conditions["telemetry_certificate_expiring"] = remaining <= float64(t.CertificateDays)*86400
+		} else if o.CertificateProbedDays != nil {
+			values["certificate_remaining_seconds"] = *o.CertificateProbedDays * 86400
+			conditions["telemetry_certificate_expiring"] = *o.CertificateProbedDays <= float64(t.CertificateDays)
+		} else {
+			conditions["telemetry_certificate_expiring"] = true
 		}
 	}
 	if o.AuthSnapshot != nil {

@@ -180,7 +180,7 @@ func (s *Service) buildRouter() *gin.Engine {
 				http.StatusServiceUnavailable,
 				"SERVICE_UNAVAILABLE",
 				"Service Unavailable",
-				err.Error(),
+				"database unavailable",
 			))
 			return
 		}

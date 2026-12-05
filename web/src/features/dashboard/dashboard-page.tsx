@@ -10,7 +10,7 @@ import {
   ArrowUpRight,
   AlertCircle,
 } from "lucide-react";
-import { request } from "@/lib/api/client";
+import { getApiErrorKey, request } from "@/lib/api/client";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -65,12 +65,36 @@ interface TenantCurrentData {
 export function DashboardPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<TenantCurrentData | null>(null);
+  const [hasActiveDomain, setHasActiveDomain] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    request<TenantCurrentData>("/api/v1/tenants/current")
-      .then((res) => setData(res))
-      .catch(() => {});
-  }, []);
+    let active = true;
+    setLoadError(null);
+    Promise.all([
+      request<TenantCurrentData>("/api/v1/tenants/current"),
+      request<{ domains: { status: string }[] }>("/api/v1/domains").catch(
+        () => null,
+      ),
+    ])
+      .then(([res, domRes]) => {
+        if (!active) return;
+        setData(res);
+        setHasActiveDomain(
+          Boolean(domRes?.domains?.some((d) => d.status === "active")),
+        );
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const { key, params } = getApiErrorKey(err, "error.REQUEST_FAILED");
+        setLoadError(t(key, params));
+      });
+    return () => {
+      active = false;
+    };
+  }, [t]);
+
+  const tenantStatus = data?.tenant?.status ?? data?.subscription?.status;
 
   return (
     <div className="space-y-6">
@@ -82,6 +106,16 @@ export function DashboardPage() {
           {t("page.dashboard.subtitle")}
         </p>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {/* Metrics Cards */}
       <div className="grid gap-4 md:grid-cols-3">
@@ -105,10 +139,17 @@ export function DashboardPage() {
               </span>
             </div>
             {(data?.usage?.domains_used ?? 0) > 0 ? (
-              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                {t("page.dashboard.domains_ok")}
-              </p>
+              hasActiveDomain ? (
+                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                  {t("page.dashboard.domains_ok")}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                  <AlertCircle className="h-3 w-3 text-amber-500" />
+                  {t("status.pending")}
+                </p>
+              )
             ) : (
               <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
                 <AlertCircle className="h-3 w-3 text-amber-500" />
@@ -153,21 +194,21 @@ export function DashboardPage() {
             <Shield className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold uppercase">
-              {data?.subscription?.plan_code || "—"}
+            <div className="text-2xl font-bold">
+              {data
+                ? data.usage.storage_bytes_limit === -1
+                  ? "∞"
+                  : formatBytes(data.usage.storage_bytes_limit)
+                : "—"}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-muted-foreground">
                 {t("page.dashboard.status")}:
               </span>
               <Badge
-                variant={
-                  data?.subscription?.status === "active"
-                    ? "success"
-                    : "secondary"
-                }
+                variant={tenantStatus === "active" ? "success" : "secondary"}
               >
-                {t(`status.${data?.subscription?.status}`, {
+                {t(`status.${tenantStatus}`, {
                   defaultValue: "—",
                 })}
               </Badge>
@@ -177,7 +218,9 @@ export function DashboardPage() {
       </div>
 
       {data &&
-        (data.usage.domains_used === 0 || data.usage.mailboxes_used === 0) && (
+        (data.usage.domains_used === 0 ||
+          !hasActiveDomain ||
+          data.usage.mailboxes_used === 0) && (
           <Card className="border-primary/20 bg-primary/5">
             <CardHeader>
               <CardTitle className="text-base">
@@ -201,7 +244,7 @@ export function DashboardPage() {
                   to: "/domains",
                 },
                 {
-                  done: data.usage.domains_used > 0,
+                  done: hasActiveDomain,
                   label: t("page.dashboard.step_verify_dns", {
                     defaultValue: "2. 验证 DNS 记录",
                   }),

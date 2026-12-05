@@ -84,6 +84,32 @@ func TestOperationalConditionsTriggerAndRecoverWithoutPIILabels(t *testing.T) {
 	if !composeDownConds["telemetry_daemon_dovecot_down"] {
 		t.Fatal("compose mode must fire telemetry_daemon_dovecot_down when dovecot is false")
 	}
+	composeObs.Host.Daemons["dovecot"] = true
+	composeObs.Host.Daemons["caddy"] = false
+	caddyDownConds, _ := Conditions(composeObs, thresholds)
+	if !caddyDownConds["telemetry_daemon_caddy_down"] {
+		t.Fatal("compose mode must fire telemetry_daemon_caddy_down when caddy is false")
+	}
+
+	// Host with CertificateUnavailable=true must honor CertificateProbedDays.
+	probedObs := healthyObservation()
+	probedObs.Host.CertificateUnavailable = true
+	probedObs.Host.CertificateExpiresAt = nil
+	healthyDays := 60.0
+	probedObs.CertificateProbedDays = &healthyDays
+	probedConds, probedValues := Conditions(probedObs, thresholds)
+	if probedConds["telemetry_certificate_expiring"] {
+		t.Fatal("healthy CertificateProbedDays must not fire telemetry_certificate_expiring")
+	}
+	if probedValues["certificate_remaining_seconds"] != 60*86400 {
+		t.Fatalf("unexpected certificate_remaining_seconds: %v", probedValues["certificate_remaining_seconds"])
+	}
+	expiringDays := 5.0
+	probedObs.CertificateProbedDays = &expiringDays
+	expiringConds, _ := Conditions(probedObs, thresholds)
+	if !expiringConds["telemetry_certificate_expiring"] {
+		t.Fatal("low CertificateProbedDays must fire telemetry_certificate_expiring")
+	}
 }
 
 type fixedObserver struct{ Observation Observation }

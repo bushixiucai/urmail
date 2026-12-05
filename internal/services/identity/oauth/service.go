@@ -85,18 +85,18 @@ type ClientRecord struct {
 
 // Client is the public view of an OAuth client (without ClientSecretHash).
 type Client struct {
-	ID                int64
-	ClientID          string
-	TenantID          *int64
-	Name              string
-	RedirectURIs      []string
-	GrantTypes        []string
-	AllowedScopes     []string
-	DynamicRegistered bool
-	Approved          bool
-	Confidential      bool
-	RevokedAt         *time.Time
-	CreatedAt         time.Time
+	ID                int64      `json:"id"`
+	ClientID          string     `json:"client_id"`
+	TenantID          *int64     `json:"tenant_id,omitempty"`
+	Name              string     `json:"name"`
+	RedirectURIs      []string   `json:"redirect_uris"`
+	GrantTypes        []string   `json:"grant_types"`
+	AllowedScopes     []string   `json:"allowed_scopes"`
+	DynamicRegistered bool       `json:"dynamic_registered"`
+	Approved          bool       `json:"approved"`
+	Confidential      bool       `json:"confidential"`
+	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // AuthCodeRecord is the persisted representation of a single-use authorization code.
@@ -135,83 +135,83 @@ type TokenRecord struct {
 
 // TokenPair represents an OAuth 2.1 token endpoint response.
 type TokenPair struct {
-	TokenType    string
-	AccessToken  string
-	RefreshToken string
-	ExpiresIn    int64
-	Scopes       []string
-	TenantID     int64
-	UserID       int64
-	MailboxID    int64
+	TokenType    string   `json:"token_type"`
+	AccessToken  string   `json:"access_token"`
+	RefreshToken string   `json:"refresh_token,omitempty"`
+	ExpiresIn    int64    `json:"expires_in"`
+	Scopes       []string `json:"scopes"`
+	TenantID     int64    `json:"tenant_id"`
+	UserID       int64    `json:"user_id"`
+	MailboxID    int64    `json:"mailbox_id"`
 }
 
 // AccessTokenInfo holds verified metadata for a bearer access token.
 type AccessTokenInfo struct {
-	ClientID  string
-	TenantID  int64
-	UserID    int64
-	MailboxID int64
-	Scopes    []string
-	ExpiresAt time.Time
+	ClientID  string    `json:"client_id"`
+	TenantID  int64     `json:"tenant_id"`
+	UserID    int64     `json:"user_id"`
+	MailboxID int64     `json:"mailbox_id"`
+	Scopes    []string  `json:"scopes"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // DynamicClientRegistrationRequest represents an RFC 7591 client registration request.
 type DynamicClientRegistrationRequest struct {
-	TenantID                *int64
-	ClientName              string
-	RedirectURIs            []string
-	GrantTypes              []string
-	Scopes                  []string
-	TokenEndpointAuthMethod string
+	TenantID                *int64   `json:"tenant_id,omitempty"`
+	ClientName              string   `json:"client_name"`
+	RedirectURIs            []string `json:"redirect_uris,omitempty"`
+	GrantTypes              []string `json:"grant_types,omitempty"`
+	Scopes                  []string `json:"scopes,omitempty"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
 }
 
 // DynamicClientRegistrationResponse contains the registered client and optional one-time secret.
 type DynamicClientRegistrationResponse struct {
-	Client       *Client
-	ClientSecret string
+	Client       *Client `json:"client"`
+	ClientSecret string  `json:"client_secret,omitempty"`
 }
 
 // AuthorizeRequest represents an OAuth 2.1 authorization code request.
 type AuthorizeRequest struct {
-	ClientID            string
-	TenantID            int64
-	UserID              int64
-	MailboxID           int64
-	RedirectURI         string
-	Scopes              []string
-	CodeChallenge       string
-	CodeChallengeMethod string
+	ClientID            string   `json:"client_id"`
+	TenantID            int64    `json:"tenant_id"`
+	UserID              int64    `json:"user_id"`
+	MailboxID           int64    `json:"mailbox_id"`
+	RedirectURI         string   `json:"redirect_uri"`
+	Scopes              []string `json:"scopes"`
+	CodeChallenge       string   `json:"code_challenge"`
+	CodeChallengeMethod string   `json:"code_challenge_method"`
 }
 
 // AuthorizeResponse contains the issued authorization code.
 type AuthorizeResponse struct {
-	Code      string
-	ExpiresAt time.Time
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // AuthorizationCodeTokenRequest exchanges an authorization code + PKCE verifier for tokens.
 type AuthorizationCodeTokenRequest struct {
-	ClientID     string
-	ClientSecret string
-	Code         string
-	RedirectURI  string
-	CodeVerifier string
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	Code         string `json:"code"`
+	RedirectURI  string `json:"redirect_uri"`
+	CodeVerifier string `json:"code_verifier"`
 }
 
 // ClientCredentialsRequest requests an access token via the client_credentials grant.
 type ClientCredentialsRequest struct {
-	ClientID     string
-	ClientSecret string
-	TenantID     int64
-	Scopes       []string
+	ClientID     string   `json:"client_id"`
+	ClientSecret string   `json:"client_secret"`
+	TenantID     int64    `json:"tenant_id"`
+	Scopes       []string `json:"scopes,omitempty"`
 }
 
 // RefreshTokenRequest rotates a refresh token for a new token pair.
 type RefreshTokenRequest struct {
-	ClientID     string
-	ClientSecret string
-	RefreshToken string
-	Scopes       []string
+	ClientID     string   `json:"client_id"`
+	ClientSecret string   `json:"client_secret,omitempty"`
+	RefreshToken string   `json:"refresh_token"`
+	Scopes       []string `json:"scopes,omitempty"`
 }
 
 // Store defines the persistence contract for the OAuth 2.1 service.
@@ -297,6 +297,15 @@ func (s *Service) RegisterDynamicClient(ctx context.Context, req DynamicClientRe
 	if !s.policy.DynamicRegistrationEnabled {
 		return nil, ErrDynamicRegistrationDisabled
 	}
+	return s.registerClient(ctx, req, true, !s.policy.RequireApproval)
+}
+
+// RegisterInternalClient creates an approved internal/plugin OAuth client even when public dynamic registration is disabled.
+func (s *Service) RegisterInternalClient(ctx context.Context, req DynamicClientRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
+	return s.registerClient(ctx, req, false, true)
+}
+
+func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrationRequest, dynamicRegistered, approved bool) (*DynamicClientRegistrationResponse, error) {
 	name := strings.TrimSpace(req.ClientName)
 	if name == "" {
 		return nil, fmt.Errorf("%w: client_name is required", ErrInvalidInput)
@@ -368,8 +377,8 @@ func (s *Service) RegisterDynamicClient(ctx context.Context, req DynamicClientRe
 		RedirectURIs:      redirects,
 		GrantTypes:        grants,
 		AllowedScopes:     scopes,
-		DynamicRegistered: true,
-		Approved:          !s.policy.RequireApproval,
+		DynamicRegistered: dynamicRegistered,
+		Approved:          approved,
 		CreatedAt:         s.now(),
 	}
 

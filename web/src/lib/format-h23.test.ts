@@ -44,4 +44,14 @@ describe("h23 shared formatters", () => {
     expect(formatH23Date("not-a-date")).toBe("—");
     expect(formatH23DateTime("not-a-date")).toBe("—");
   });
+
+  it("normalizes Unix seconds and Unix microseconds (number and numeric string)", () => {
+    const ms = new Date(2026, 10, 27, 15, 4, 5).getTime();
+    const sec = Math.floor(ms / 1000);
+    const usec = ms * 1000;
+    expect(formatH23DateTime(sec)).toBe(formatH23DateTime(ms));
+    expect(formatH23DateTime(String(sec))).toBe(formatH23DateTime(ms));
+    expect(formatH23DateTime(usec)).toBe(formatH23DateTime(ms));
+    expect(formatH23DateTime(String(usec))).toBe(formatH23DateTime(ms));
+  });
 });

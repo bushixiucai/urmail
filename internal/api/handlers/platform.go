@@ -168,7 +168,11 @@ func (h *PlatformHandler) Brands(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"brands": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"id": r.ID, "slug": r.Slug, "name": r.Name, "logo_url": r.LogoUrl, "favicon_url": r.FaviconUrl, "primary_color": r.PrimaryColor, "theme": r.Theme, "created_at": microTime(r.CreatedAt)})
+	}
+	c.JSON(http.StatusOK, gin.H{"brands": out})
 }
 
 var tenantSlugPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$")
@@ -315,7 +319,7 @@ func (h *PlatformHandler) UpsertBrand(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"brand": brand})
+	c.JSON(http.StatusOK, gin.H{"brand": gin.H{"id": brand.ID, "slug": brand.Slug, "name": brand.Name, "logo_url": brand.LogoUrl, "favicon_url": brand.FaviconUrl, "primary_color": brand.PrimaryColor, "theme": brand.Theme, "created_at": microTime(brand.CreatedAt)}})
 }
 
 func textOrNull(value string) pgtype.Text {
@@ -348,7 +352,11 @@ func (h *PlatformHandler) Channels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"channels": rows})
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, channelDTO(r))
+	}
+	c.JSON(http.StatusOK, gin.H{"channels": out})
 }
 
 // UpsertChannel validates and saves a distribution channel.
@@ -401,7 +409,11 @@ func (h *PlatformHandler) UpsertChannel(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"channel": row})
+	c.JSON(http.StatusOK, gin.H{"channel": channelDTO(row)})
+}
+
+func channelDTO(r store.Channels) gin.H {
+	return gin.H{"id": r.ID, "brand_id": r.BrandID, "code": r.Code, "name": r.Name, "kind": r.Kind, "commission_bps": r.CommissionBps, "parent_id": r.ParentID, "contact": r.Contact, "active": r.Active, "created_at": microTime(r.CreatedAt)}
 }
 
 // UpdateTenantRequest supplies the tenant display name.

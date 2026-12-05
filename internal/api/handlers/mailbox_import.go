@@ -187,7 +187,7 @@ func importJobDTO(job store.MailboxImportJobs, items []store.MailboxImportItems)
 		views = append(views, importItemDTO(item))
 		counts[item.Status]++
 	}
-	return gin.H{"id": job.ID, "version": job.Version, "status": importAggregate(job, items), "format": job.Format, "filename": job.Filename, "folder_enc": webmail.EncodeFolderName(job.Folder), "uid_validity": job.UidValidity, "source_digest": job.SourceDigest, "preview_digest": job.PreviewDigest, "duplicate_policy": job.DuplicatePolicy, "bytes": job.SourceBytes, "total": len(items), "expires_at": timeutil.FromMicro(job.PreviewExpiresAt), "payload_expires_at": timeutil.FromMicro(job.PayloadExpiresAt), "confirmed_at": job.ConfirmedAt, "cancel_requested": job.CancelRequested, "counts": counts, "items": views}
+	return gin.H{"id": job.ID, "version": job.Version, "status": importAggregate(job, items), "format": job.Format, "filename": job.Filename, "folder_enc": webmail.EncodeFolderName(job.Folder), "uid_validity": job.UidValidity, "source_digest": job.SourceDigest, "preview_digest": job.PreviewDigest, "duplicate_policy": job.DuplicatePolicy, "bytes": job.SourceBytes, "total": len(items), "expires_at": microTime(job.PreviewExpiresAt), "payload_expires_at": microTime(job.PayloadExpiresAt), "confirmed_at": microTimePtr(job.ConfirmedAt), "cancel_requested": job.CancelRequested, "counts": counts, "items": views}
 }
 
 // importViewMicros decodes a JSON timestamp written by PostgreSQL to_jsonb

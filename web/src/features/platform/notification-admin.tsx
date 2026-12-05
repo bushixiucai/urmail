@@ -52,15 +52,19 @@ export function NotificationAdmin() {
           {t("notify.admin.help")}
         </p>
         {notice && <p role="status">{notice}</p>}
-        <ul className="divide-y">
-          {alerts.map((a) => (
-            <li key={a.alert_key} className="break-words py-2 text-sm">
-              {t(`notify.alert.${a.kind}`)} · {a.alert_key} ·{" "}
-              {t(`notify.alert_state.${a.state}`)} ·{" "}
-              {formatH23DateTime(a.last_seen_at)}
-            </li>
-          ))}
-        </ul>
+        {alerts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("notify.empty")}</p>
+        ) : (
+          <ul className="divide-y">
+            {alerts.map((a) => (
+              <li key={a.alert_key} className="break-words py-2 text-sm">
+                {t(`notify.alert.${a.kind}`)} · {a.alert_key} ·{" "}
+                {t(`notify.alert_state.${a.state}`)} ·{" "}
+                {formatH23DateTime(a.last_seen_at)}
+              </li>
+            ))}
+          </ul>
+        )}
         {savedSummary && (
           <div className="rounded-md border bg-muted/30 p-3 text-xs flex flex-wrap items-center gap-2">
             <Badge variant={savedSummary.enabled ? "success" : "secondary"}>
