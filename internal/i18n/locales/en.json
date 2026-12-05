@@ -680,6 +680,8 @@
   "error.REFUND_NOT_FOUND": "Refund not found",
   "error.REFUND_TENANT_MISMATCH": "The refund does not belong to the current tenant",
   "error.REQUEST_FAILED": "Operation failed, please try again",
+  "error.STEP_UP_INVALID": "Step-up verification is invalid or expired, please verify again",
+  "error.STEP_UP_REQUIRED": "Step-up verification is required",
   "error.REQUEST_TIMEOUT": "The request timed out",
   "error.RESPONSE_TOO_LARGE": "Response is too large; narrow your query",
   "error.RESTORE_QUARANTINED": "The restored instance is quarantined. Reconcile external operations before release.",

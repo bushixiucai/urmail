@@ -737,7 +737,6 @@ func New(opts Options) *gin.Engine {
 			userLevel.POST("/auth/mfa/enable", authHandler.MFAEnable)
 			userLevel.POST("/auth/mfa/disable", authHandler.MFADisable)
 			userLevel.POST("/auth/step-up", authHandler.StepUp)
-			userLevel.POST("/auth/step-up/verify", authHandler.VerifyStepUp)
 			userLevel.POST("/auth/step-up/push/start", authHandler.PushStepUpStart)
 			userLevel.GET("/auth/step-up/push/:id", authHandler.PushStepUpStatus)
 			userLevel.GET("/auth/telegram/binding", authHandler.GetTelegramBinding)
@@ -750,6 +749,8 @@ func New(opts Options) *gin.Engine {
 			userLevel.GET("/auth/sessions", authHandler.ListSessions)
 			userLevel.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
 		}
+		// Internal gateway step-up verification only validates a short-lived token and performs no state mutation.
+		v1.POST("/auth/step-up/verify", middleware.RequireAuth(authStore), authHandler.VerifyStepUp)
 
 		if telegramStore != nil {
 			internalTelegram := v1.Group("/internal/telegram")
