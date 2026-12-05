@@ -162,6 +162,13 @@ func isSQLiteDBTX(tx DBTX) bool {
 	return ok && marker.IsSQLite()
 }
 
+func unwrapPGDBTX(tx DBTX) DBTX {
+	if wrapped, ok := tx.(*pgDialectDBTX); ok {
+		return wrapped.inner
+	}
+	return tx
+}
+
 type pgDialectDBTX struct{ inner DBTX }
 
 func (*pgDialectDBTX) isPostgresDialect() {}
