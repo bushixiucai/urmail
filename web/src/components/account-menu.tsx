@@ -226,6 +226,14 @@ export function AccountMenu({
               {t("account_menu.security", { defaultValue: "Account Security" })}
             </span>
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => navigate("/settings/tokens")}>
+            <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>
+              {t("account_menu.personal_tokens", {
+                defaultValue: "Personal Tokens & Apps",
+              })}
+            </span>
+          </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => void handleSignOut()}
             className="text-destructive focus:text-destructive"

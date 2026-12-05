@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -500,6 +501,138 @@ func (h *AuthHandler) MFAStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"mfa_enabled": user.MfaEnabled,
 		"pending":     !user.MfaEnabled && user.MfaSecret.Valid && user.MfaSecret.String != "",
+	})
+}
+
+type stepUpEntry struct {
+	UserID     int64
+	AuthMethod string
+	ExpiresAt  time.Time
+}
+
+var (
+	stepUpMu     sync.Mutex
+	stepUpTokens = make(map[string]stepUpEntry)
+)
+
+const stepUpTTL = 5 * time.Minute
+
+// StepUp issues a short-lived step-up verification token for privileged operations
+// such as installing or removing plugins from the web console.
+// When MFA is enabled on the account, a valid TOTP code is required; otherwise,
+// current password confirmation is accepted as fallback with mfa_recommended=true.
+func (h *AuthHandler) StepUp(c *gin.Context) {
+	userID, ok := middleware.GetUserID(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	var req struct {
+		Code     string `json:"code"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_REQUEST")
+		return
+	}
+	user, err := h.Store.GetUserByID(authScopeContext(c), userID)
+	if err != nil {
+		authError(c, http.StatusNotFound, "USER_NOT_FOUND")
+		return
+	}
+
+	var authMethod string
+	var mfaRecommended bool
+	if user.MfaEnabled {
+		code := strings.TrimSpace(req.Code)
+		if code == "" {
+			authError(c, http.StatusBadRequest, "MFA_CODE_REQUIRED")
+			return
+		}
+		secret, err := h.decryptMFA(user.MfaSecret.String)
+		if err != nil || !totp.Validate(code, secret) {
+			authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
+			return
+		}
+		authMethod = "totp"
+	} else {
+		if req.Password == "" {
+			authError(c, http.StatusBadRequest, "PASSWORD_REQUIRED")
+			return
+		}
+		if !panelpassword.Verify(req.Password, user.PasswordHash) {
+			authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+			return
+		}
+		authMethod = "password_fallback"
+		mfaRecommended = true
+	}
+
+	tok, err := randomHexToken()
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+		return
+	}
+	now := time.Now().UTC()
+	exp := now.Add(stepUpTTL)
+
+	stepUpMu.Lock()
+	for k, v := range stepUpTokens {
+		if !now.Before(v.ExpiresAt) {
+			delete(stepUpTokens, k)
+		}
+	}
+	stepUpTokens[tok] = stepUpEntry{
+		UserID:     userID,
+		AuthMethod: authMethod,
+		ExpiresAt:  exp,
+	}
+	stepUpMu.Unlock()
+
+	c.JSON(http.StatusOK, gin.H{
+		"step_up_token":   tok,
+		"auth_method":     authMethod,
+		"mfa_recommended": mfaRecommended,
+		"expires_at":      exp.Format(time.RFC3339),
+	})
+}
+
+// VerifyStepUp validates a previously issued step-up token for the authenticated user.
+func (h *AuthHandler) VerifyStepUp(c *gin.Context) {
+	userID, ok := middleware.GetUserID(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	var req struct {
+		StepUpToken string `json:"step_up_token"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	tok := strings.TrimSpace(req.StepUpToken)
+	if tok == "" {
+		tok = strings.TrimSpace(c.GetHeader("X-UrMail-Step-Up"))
+	}
+	if tok == "" {
+		authError(c, http.StatusUnauthorized, "STEP_UP_REQUIRED")
+		return
+	}
+
+	now := time.Now().UTC()
+	stepUpMu.Lock()
+	entry, exists := stepUpTokens[tok]
+	if exists && !now.Before(entry.ExpiresAt) {
+		delete(stepUpTokens, tok)
+		exists = false
+	}
+	stepUpMu.Unlock()
+
+	if !exists || entry.UserID != userID {
+		authError(c, http.StatusUnauthorized, "STEP_UP_INVALID")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"valid":       true,
+		"auth_method": entry.AuthMethod,
 	})
 }
 

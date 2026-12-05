@@ -1,6 +1,13 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Plus, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Shield,
+  Trash2,
+} from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -32,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -40,8 +48,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ScopeSelector } from "./scope-selector";
 import { OneTimeSecretDialog } from "./secret-dialog";
-import type { ApiKeyRecord, PatRecord } from "./types";
+import type {
+  ApiKeyRecord,
+  OAuthClientRecord,
+  OAuthSettings,
+  TenantSummary,
+} from "./types";
 
 function parseCommaValues(raw: string): string[] {
   return raw
@@ -67,49 +81,54 @@ function statusBadgeVariant(status: "revoked" | "expired" | "active") {
   return "secondary" as const;
 }
 
-export function CredentialsSection() {
+interface CredentialsSectionProps {
+  mode: "platform" | "tenant";
+}
+
+export function CredentialsSection({ mode }: CredentialsSectionProps) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
 
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
-  const [pats, setPats] = useState<PatRecord[]>([]);
+  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState<string>("all");
   const [loadingKeys, setLoadingKeys] = useState(true);
-  const [loadingPats, setLoadingPats] = useState(true);
   const [keysError, setKeysError] = useState<string | null>(null);
-  const [patsError, setPatsError] = useState<string | null>(null);
+
+  // OAuth 2.1 policy & clients
+  const [oauthSettings, setOauthSettings] = useState<OAuthSettings | null>(
+    null,
+  );
+  const [oauthClients, setOauthClients] = useState<OAuthClientRecord[]>([]);
+  const [loadingOAuth, setLoadingOAuth] = useState(true);
 
   // Create API key dialog state
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [keyName, setKeyName] = useState("");
   const [keyScopeLevel, setKeyScopeLevel] = useState<"tenant" | "platform">(
-    "tenant",
+    mode === "platform" ? "platform" : "tenant",
   );
-  const [keyScopes, setKeyScopes] = useState("domains:read,mailboxes:read");
+  const [keyTenantId, setKeyTenantId] = useState<string>("");
+  const [keyScopes, setKeyScopes] = useState<string[]>([
+    "domains:read",
+    "mailboxes:read",
+  ]);
   const [keyIpAllowlist, setKeyIpAllowlist] = useState("");
-  const [keyExpiresDays, setKeyExpiresDays] = useState("");
+  const [keyExpiresDays, setKeyExpiresDays] = useState("90");
   const [creatingKey, setCreatingKey] = useState(false);
 
-  // Create PAT dialog state
-  const [createPatOpen, setCreatePatOpen] = useState(false);
-  const [patName, setPatName] = useState("");
-  const [patMailboxId, setPatMailboxId] = useState("");
-  const [patScopes, setPatScopes] = useState("mail:read,mail:send");
-  const [patExpiresDays, setPatExpiresDays] = useState("");
-  const [creatingPat, setCreatingPat] = useState(false);
-
-  // One-time secret modal state
   const [revealedSecret, setRevealedSecret] = useState<{
     title: string;
     description: string;
     secret: string;
   } | null>(null);
 
-  // Revoke confirmation & notice state
   const [revokeTarget, setRevokeTarget] = useState<{
-    kind: "api-key" | "pat";
-    id: number;
+    kind: "api-key" | "oauth-client";
+    id: string | number;
     name: string;
   } | null>(null);
+
   const [notice, setNotice] = useState<{
     variant: "error" | "info";
     message: string;
@@ -119,40 +138,70 @@ export function CredentialsSection() {
     setLoadingKeys(true);
     setKeysError(null);
     try {
+      const qs =
+        mode === "platform" && selectedTenantId !== "all"
+          ? `?tenant_id=${encodeURIComponent(selectedTenantId)}`
+          : "";
       const res = await request<
         { api_keys?: ApiKeyRecord[]; items?: ApiKeyRecord[] } | ApiKeyRecord[]
-      >("/api/open/v1/api-keys", { cache: "no-store" });
-      const list = Array.isArray(res)
-        ? res
-        : (res.api_keys ?? res.items ?? []);
-      setApiKeys(list);
+      >(`/api/open/v1/api-keys${qs}`, { cache: "no-store" });
+      setApiKeys(Array.isArray(res) ? res : (res.api_keys ?? res.items ?? []));
     } catch (err: unknown) {
       setKeysError(errorMessage(err));
     } finally {
       setLoadingKeys(false);
     }
-  }, [errorMessage]);
+  }, [errorMessage, mode, selectedTenantId]);
 
-  const loadPats = useCallback(async () => {
-    setLoadingPats(true);
-    setPatsError(null);
+  const loadOAuth = useCallback(async () => {
+    setLoadingOAuth(true);
     try {
-      const res = await request<
-        { pats?: PatRecord[]; items?: PatRecord[] } | PatRecord[]
-      >("/api/open/v1/pats", { cache: "no-store" });
-      const list = Array.isArray(res) ? res : (res.pats ?? res.items ?? []);
-      setPats(list);
-    } catch (err: unknown) {
-      setPatsError(errorMessage(err));
+      if (mode === "platform") {
+        const [cfgRes, clientsRes] = await Promise.all([
+          request<OAuthSettings>("/api/open/v1/oauth/settings", {
+            cache: "no-store",
+          }),
+          request<{ clients?: OAuthClientRecord[] }>(
+            "/api/open/v1/oauth/clients",
+            { cache: "no-store" },
+          ),
+        ]);
+        setOauthSettings(cfgRes);
+        setOauthClients(clientsRes.clients ?? []);
+      } else {
+        const clientsRes = await request<{ clients?: OAuthClientRecord[] }>(
+          "/api/open/v1/oauth/clients",
+          { cache: "no-store" },
+        );
+        setOauthClients(clientsRes.clients ?? []);
+      }
+    } catch {
+      setOauthClients([]);
     } finally {
-      setLoadingPats(false);
+      setLoadingOAuth(false);
     }
-  }, [errorMessage]);
+  }, [mode]);
 
   useEffect(() => {
     void loadApiKeys();
-    void loadPats();
-  }, [loadApiKeys, loadPats]);
+  }, [loadApiKeys]);
+
+  useEffect(() => {
+    void loadOAuth();
+    if (mode === "platform") {
+      request<{ items?: TenantSummary[] }>("/api/open/v1/tenants?limit=100", {
+        cache: "no-store",
+      })
+        .then((res) => {
+          const list = res.items ?? [];
+          setTenants(list);
+          if (list.length > 0 && !keyTenantId) {
+            setKeyTenantId(String(list[0].id));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [loadOAuth, mode, keyTenantId]);
 
   const handleCreateApiKey = async (e: FormEvent) => {
     e.preventDefault();
@@ -160,10 +209,18 @@ export function CredentialsSection() {
     setCreatingKey(true);
     try {
       const expiresDays = Number(keyExpiresDays);
+      const effectiveScopeLevel = mode === "platform" ? keyScopeLevel : "tenant";
+      const parsedTenantId = Number(keyTenantId);
       const body = {
         name: keyName.trim(),
-        scope_level: keyScopeLevel,
-        scopes: parseCommaValues(keyScopes),
+        scope_level: effectiveScopeLevel,
+        ...(mode === "platform" &&
+        effectiveScopeLevel === "tenant" &&
+        Number.isFinite(parsedTenantId) &&
+        parsedTenantId > 0
+          ? { tenant_id: parsedTenantId }
+          : {}),
+        scopes: keyScopes,
         ip_allowlist: parseCommaValues(keyIpAllowlist),
         ...(Number.isFinite(expiresDays) && expiresDays > 0
           ? { expires_in_days: expiresDays }
@@ -180,7 +237,6 @@ export function CredentialsSection() {
       setCreateKeyOpen(false);
       setKeyName("");
       setKeyIpAllowlist("");
-      setKeyExpiresDays("");
       const plaintext = res.plaintext ?? res.token ?? res.secret;
       if (plaintext) {
         setRevealedSecret({
@@ -197,67 +253,71 @@ export function CredentialsSection() {
     }
   };
 
-  const handleCreatePat = async (e: FormEvent) => {
-    e.preventDefault();
-    const mailboxId = Number(patMailboxId);
-    if (!patName.trim() || !Number.isFinite(mailboxId) || mailboxId <= 0) {
-      return;
-    }
-    setCreatingPat(true);
+  const handleRevoke = async () => {
+    if (!revokeTarget) return;
     try {
-      const expiresDays = Number(patExpiresDays);
-      const body = {
-        name: patName.trim(),
-        mailbox_id: mailboxId,
-        scopes: parseCommaValues(patScopes),
-        ...(Number.isFinite(expiresDays) && expiresDays > 0
-          ? { expires_in_days: expiresDays }
-          : {}),
-      };
-      const res = await request<{
-        plaintext?: string;
-        token?: string;
-        secret?: string;
-      }>("/api/open/v1/pats", {
-        method: "POST",
-        body,
-      });
-      setCreatePatOpen(false);
-      setPatName("");
-      setPatMailboxId("");
-      setPatExpiresDays("");
-      const plaintext = res.plaintext ?? res.token ?? res.secret;
-      if (plaintext) {
-        setRevealedSecret({
-          title: t("page.open_platform.pats.created_title"),
-          description: t("page.open_platform.pats.created_desc"),
-          secret: plaintext,
+      if (revokeTarget.kind === "api-key") {
+        await request(`/api/open/v1/api-keys/${revokeTarget.id}`, {
+          method: "DELETE",
         });
+        setRevokeTarget(null);
+        await loadApiKeys();
+      } else {
+        await request(
+          `/api/open/v1/oauth/clients/${encodeURIComponent(String(revokeTarget.id))}`,
+          { method: "DELETE" },
+        );
+        setRevokeTarget(null);
+        await loadOAuth();
       }
-      await loadPats();
     } catch (err: unknown) {
+      setRevokeTarget(null);
       setNotice({ variant: "error", message: errorMessage(err) });
-    } finally {
-      setCreatingPat(false);
     }
   };
 
-  const handleRevoke = async () => {
-    if (!revokeTarget) return;
-    const path =
-      revokeTarget.kind === "api-key"
-        ? `/api/open/v1/api-keys/${revokeTarget.id}`
-        : `/api/open/v1/pats/${revokeTarget.id}`;
+  const handleToggleOAuthSetting = async (
+    field: "dynamic_registration_enabled" | "require_operator_approval",
+    nextVal: boolean,
+  ) => {
+    if (!oauthSettings) return;
     try {
-      await request(path, { method: "DELETE" });
-      setRevokeTarget(null);
-      if (revokeTarget.kind === "api-key") {
-        await loadApiKeys();
-      } else {
-        await loadPats();
-      }
+      const updated = await request<OAuthSettings>(
+        "/api/open/v1/oauth/settings",
+        {
+          method: "PATCH",
+          body: {
+            dynamic_registration_enabled:
+              field === "dynamic_registration_enabled"
+                ? nextVal
+                : oauthSettings.dynamic_registration_enabled,
+            require_operator_approval:
+              field === "require_operator_approval"
+                ? nextVal
+                : oauthSettings.require_operator_approval,
+          },
+        },
+      );
+      setOauthSettings(updated);
     } catch (err: unknown) {
-      setRevokeTarget(null);
+      setNotice({ variant: "error", message: errorMessage(err) });
+    }
+  };
+
+  const handleApproveClient = async (
+    client: OAuthClientRecord,
+    approved: boolean,
+  ) => {
+    try {
+      await request(
+        `/api/open/v1/oauth/clients/${encodeURIComponent(client.client_id)}`,
+        {
+          method: "PATCH",
+          body: { approved },
+        },
+      );
+      await loadOAuth();
+    } catch (err: unknown) {
       setNotice({ variant: "error", message: errorMessage(err) });
     }
   };
@@ -276,7 +336,27 @@ export function CredentialsSection() {
               {t("page.open_platform.api_keys.desc")}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {mode === "platform" && tenants.length > 0 && (
+              <Select
+                value={selectedTenantId}
+                onValueChange={setSelectedTenantId}
+              >
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("page.open_platform.common.all_tenants")}
+                  </SelectItem>
+                  {tenants.map((tn) => (
+                    <SelectItem key={tn.id} value={String(tn.id)}>
+                      {tn.name} (#{tn.id})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -342,7 +422,14 @@ export function CredentialsSection() {
                   );
                   return (
                     <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div>{item.name}</div>
+                        {item.tenant_id ? (
+                          <div className="text-[11px] font-mono text-muted-foreground">
+                            tenant #{item.tenant_id}
+                          </div>
+                        ) : null}
+                      </TableCell>
                       <TableCell>
                         <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
                           urk_{item.prefix}...
@@ -399,125 +486,165 @@ export function CredentialsSection() {
         </CardContent>
       </Card>
 
-      {/* Personal Access Tokens (urp_) */}
+      {/* OAuth 2.1 Policy & Clients */}
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldAlert className="h-4 w-4 text-primary" />
-              {t("page.open_platform.pats.title")}
+              <Shield className="h-4 w-4 text-primary" />
+              {t("page.open_platform.oauth.clients_title")}
             </CardTitle>
             <CardDescription>
-              {t("page.open_platform.pats.desc")}
+              {t("page.open_platform.oauth.clients_desc")}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void loadPats()}
-              disabled={loadingPats}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingPats ? "animate-spin" : ""}`}
-              />
-              {t("action.refresh")}
-            </Button>
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setCreatePatOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("page.open_platform.pats.create")}
-            </Button>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => void loadOAuth()}
+            disabled={loadingOAuth}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loadingOAuth ? "animate-spin" : ""}`}
+            />
+            {t("action.refresh")}
+          </Button>
         </CardHeader>
-        <CardContent>
-          {loadingPats ? (
-            <div className="space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+        <CardContent className="space-y-4">
+          {mode === "platform" && oauthSettings && (
+            <div className="grid gap-3 sm:grid-cols-2 rounded-md border bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium">
+                    {t("page.open_platform.oauth.dynamic_reg_label")}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("page.open_platform.oauth.dynamic_reg_desc")}
+                  </p>
+                </div>
+                <Switch
+                  checked={oauthSettings.dynamic_registration_enabled}
+                  onCheckedChange={(v) =>
+                    void handleToggleOAuthSetting(
+                      "dynamic_registration_enabled",
+                      v,
+                    )
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium">
+                    {t("page.open_platform.oauth.require_approval_label")}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("page.open_platform.oauth.require_approval_desc")}
+                  </p>
+                </div>
+                <Switch
+                  checked={oauthSettings.require_operator_approval}
+                  onCheckedChange={(v) =>
+                    void handleToggleOAuthSetting(
+                      "require_operator_approval",
+                      v,
+                    )
+                  }
+                />
+              </div>
             </div>
-          ) : patsError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {patsError}
-            </div>
-          ) : pats.length === 0 ? (
+          )}
+
+          {loadingOAuth ? (
+            <Skeleton className="h-20 w-full" />
+          ) : oauthClients.length === 0 ? (
             <EmptyState
-              icon={<ShieldAlert className="h-6 w-6" />}
-              title={t("page.open_platform.pats.empty_title")}
-              description={t("page.open_platform.pats.empty_desc")}
+              icon={<Shield className="h-6 w-6" />}
+              title={t("page.open_platform.oauth.clients_empty_title")}
+              description={t("page.open_platform.oauth.clients_empty_desc")}
             />
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.prefix")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.pats.mailbox_id")}
-                  </TableHead>
                   <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
                   <TableHead>{t("page.open_platform.common.status")}</TableHead>
                   <TableHead>
                     {t("page.open_platform.common.created_at")}
                   </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
+                  {mode === "platform" && (
+                    <TableHead className="text-right">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pats.map((item) => {
-                  const status = credentialStatus(
-                    item.revoked_at,
-                    item.expires_at,
-                  );
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.name}</TableCell>
-                      <TableCell>
-                        <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
-                          urp_{item.prefix}...
-                        </code>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        #{item.mailbox_id}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1 max-w-xs">
-                          {(item.scopes ?? []).map((sc) => (
-                            <Badge
-                              key={sc}
-                              variant="secondary"
-                              className="font-mono text-[11px]"
-                            >
-                              {sc}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={statusBadgeVariant(status)}>
-                          {t(`page.open_platform.status.${status}`)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {formatH23DateTime(item.created_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
+                {oauthClients.map((cl) => (
+                  <TableRow key={cl.client_id}>
+                    <TableCell>
+                      <div className="font-medium">{cl.name}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">
+                        {cl.client_id}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1 max-w-xs">
+                        {(cl.allowed_scopes ?? []).map((sc) => (
+                          <Badge
+                            key={sc}
+                            variant="secondary"
+                            className="font-mono text-[11px]"
+                          >
+                            {sc}
+                          </Badge>
+                        ))}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {cl.revoked_at ? (
+                          <Badge variant="destructive">
+                            {t("page.open_platform.status.revoked")}
+                          </Badge>
+                        ) : cl.approved ? (
+                          <Badge variant="success">
+                            {t("page.open_platform.oauth.approved")}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline">
+                            {t("page.open_platform.plugins.pending_approval")}
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatH23DateTime(cl.created_at)}
+                    </TableCell>
+                    {mode === "platform" && (
+                      <TableCell className="text-right space-x-1">
+                        {!cl.approved && !cl.revoked_at && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs gap-1"
+                            onClick={() => void handleApproveClient(cl, true)}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t("page.open_platform.oauth.approve")}
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-8 text-xs text-destructive hover:text-destructive"
-                          disabled={status === "revoked"}
+                          className="h-7 text-xs text-destructive hover:text-destructive"
+                          disabled={Boolean(cl.revoked_at)}
                           onClick={() =>
                             setRevokeTarget({
-                              kind: "pat",
-                              id: item.id,
-                              name: item.name,
+                              kind: "oauth-client",
+                              id: cl.client_id,
+                              name: cl.name,
                             })
                           }
                         >
@@ -525,9 +652,9 @@ export function CredentialsSection() {
                           {t("page.open_platform.common.revoke")}
                         </Button>
                       </TableCell>
-                    </TableRow>
-                  );
-                })}
+                    )}
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           )}
@@ -536,14 +663,17 @@ export function CredentialsSection() {
 
       {/* Create API Key Dialog */}
       <Dialog open={createKeyOpen} onOpenChange={setCreateKeyOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("page.open_platform.api_keys.create")}</DialogTitle>
             <DialogDescription>
               {t("page.open_platform.api_keys.create_desc")}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={(e) => void handleCreateApiKey(e)} className="space-y-4">
+          <form
+            onSubmit={(e) => void handleCreateApiKey(e)}
+            className="space-y-4"
+          >
             <div className="space-y-1.5">
               <label className="text-xs font-medium">
                 {t("page.open_platform.common.name")}
@@ -555,42 +685,78 @@ export function CredentialsSection() {
                 required
               />
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">
-                {t("page.open_platform.api_keys.scope_level")}
-              </label>
-              <Select
-                value={keyScopeLevel}
-                onValueChange={(v) =>
-                  setKeyScopeLevel(v === "platform" ? "platform" : "tenant")
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="tenant">
-                    {t("page.open_platform.api_keys.level_tenant")}
-                  </SelectItem>
-                  <SelectItem value="platform">
-                    {t("page.open_platform.api_keys.level_platform")}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+
+            {mode === "platform" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">
+                    {t("page.open_platform.api_keys.scope_level")}
+                  </label>
+                  <Select
+                    value={keyScopeLevel}
+                    onValueChange={(v) =>
+                      setKeyScopeLevel(v === "platform" ? "platform" : "tenant")
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="tenant">
+                        {t("page.open_platform.api_keys.level_tenant")}
+                      </SelectItem>
+                      <SelectItem value="platform">
+                        {t("page.open_platform.api_keys.level_platform")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {keyScopeLevel === "tenant" && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium">
+                      {t("page.open_platform.overview.tenant_id")}
+                    </label>
+                    {tenants.length > 0 ? (
+                      <Select value={keyTenantId} onValueChange={setKeyTenantId}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {tenants.map((tn) => (
+                            <SelectItem key={tn.id} value={String(tn.id)}>
+                              {tn.name} (#{tn.id})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        type="number"
+                        min={1}
+                        value={keyTenantId}
+                        onChange={(e) => setKeyTenantId(e.target.value)}
+                        placeholder="1"
+                        required
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-xs font-medium">
                 {t("page.open_platform.common.scopes")}
               </label>
-              <Input
-                value={keyScopes}
-                onChange={(e) => setKeyScopes(e.target.value)}
-                placeholder="domains:read,mailboxes:read"
+              <ScopeSelector
+                kind="api_key"
+                scopeLevel={mode === "platform" ? keyScopeLevel : "tenant"}
+                selected={keyScopes}
+                onChange={setKeyScopes}
               />
-              <p className="text-[11px] text-muted-foreground">
-                {t("page.open_platform.common.comma_separated_hint")}
-              </p>
             </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium">
@@ -615,6 +781,7 @@ export function CredentialsSection() {
                 />
               </div>
             </div>
+
             <DialogFooter>
               <Button
                 type="button"
@@ -623,86 +790,9 @@ export function CredentialsSection() {
               >
                 {t("action.cancel")}
               </Button>
-              <Button type="submit" disabled={creatingKey || !keyName.trim()}>
-                {t("action.create")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Create PAT Dialog */}
-      <Dialog open={createPatOpen} onOpenChange={setCreatePatOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("page.open_platform.pats.create")}</DialogTitle>
-            <DialogDescription>
-              {t("page.open_platform.pats.create_desc")}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleCreatePat(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">
-                {t("page.open_platform.common.name")}
-              </label>
-              <Input
-                value={patName}
-                onChange={(e) => setPatName(e.target.value)}
-                placeholder={t("page.open_platform.pats.name_placeholder")}
-                required
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">
-                  {t("page.open_platform.pats.mailbox_id")}
-                </label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={patMailboxId}
-                  onChange={(e) => setPatMailboxId(e.target.value)}
-                  placeholder="1"
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">
-                  {t("page.open_platform.common.expires_days")}
-                </label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={patExpiresDays}
-                  onChange={(e) => setPatExpiresDays(e.target.value)}
-                  placeholder="30"
-                />
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">
-                {t("page.open_platform.common.scopes")}
-              </label>
-              <Input
-                value={patScopes}
-                onChange={(e) => setPatScopes(e.target.value)}
-                placeholder="mail:read,mail:send"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                {t("page.open_platform.common.comma_separated_hint")}
-              </p>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCreatePatOpen(false)}
-              >
-                {t("action.cancel")}
-              </Button>
               <Button
                 type="submit"
-                disabled={creatingPat || !patName.trim() || !patMailboxId}
+                disabled={creatingKey || !keyName.trim() || keyScopes.length === 0}
               >
                 {t("action.create")}
               </Button>
@@ -711,7 +801,6 @@ export function CredentialsSection() {
         </DialogContent>
       </Dialog>
 
-      {/* One-time secret reveal dialog */}
       <OneTimeSecretDialog
         open={Boolean(revealedSecret)}
         onOpenChange={(open) => {
@@ -722,7 +811,6 @@ export function CredentialsSection() {
         secret={revealedSecret?.secret ?? ""}
       />
 
-      {/* Revoke confirmation dialog */}
       <ConfirmDialog
         open={Boolean(revokeTarget)}
         onOpenChange={(open) => {

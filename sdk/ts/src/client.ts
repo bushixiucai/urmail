@@ -193,6 +193,27 @@ export class UrMailClient {
     }
     return all;
   }
+
+  public async getMeta(): Promise<{
+    api: string;
+    service: string;
+    status: string;
+    tenant_id?: number;
+    user_id?: number;
+    auth_type?: string;
+    role?: string;
+  }> {
+    return this.request("GET", "/meta");
+  }
+
+  public async listTenants(params?: PageParams): Promise<Page<Record<string, unknown>>> {
+    return this.request("GET", "/tenants", undefined, {
+      query: {
+        cursor: params?.cursor,
+        limit: params?.limit,
+      },
+    });
+  }
 }
 
 function decodeProblemError(

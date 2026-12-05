@@ -400,3 +400,183 @@ func nonNilStrings(in []string) []string {
 	}
 	return in
 }
+
+func (s *PGStore) GetSettings(ctx context.Context) (OAuthSettings, error) {
+	if s == nil || s.pool == nil {
+		return OAuthSettings{}, errors.New("oauth: nil pgx pool")
+	}
+	var out OAuthSettings
+	err := s.pool.QueryRow(ctx,
+		`SELECT dynamic_registration_enabled, require_operator_approval, updated_at
+		 FROM identity.oauth_settings WHERE id = 1`,
+	).Scan(&out.DynamicRegistrationEnabled, &out.RequireOperatorApproval, &out.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OAuthSettings{DynamicRegistrationEnabled: false, RequireOperatorApproval: true}, nil
+	}
+	return out, err
+}
+
+func (s *PGStore) UpdateSettings(ctx context.Context, dynamicRegEnabled, requireApproval bool) (OAuthSettings, error) {
+	if s == nil || s.pool == nil {
+		return OAuthSettings{}, errors.New("oauth: nil pgx pool")
+	}
+	var out OAuthSettings
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO identity.oauth_settings (id, dynamic_registration_enabled, require_operator_approval, updated_at)
+		 VALUES (1, $1, $2, now())
+		 ON CONFLICT (id) DO UPDATE SET
+		   dynamic_registration_enabled = EXCLUDED.dynamic_registration_enabled,
+		   require_operator_approval = EXCLUDED.require_operator_approval,
+		   updated_at = now()
+		 RETURNING dynamic_registration_enabled, require_operator_approval, updated_at`,
+		dynamicRegEnabled, requireApproval,
+	).Scan(&out.DynamicRegistrationEnabled, &out.RequireOperatorApproval, &out.UpdatedAt)
+	return out, err
+}
+
+func (s *PGStore) ListClients(ctx context.Context, tenantID *int64) ([]*ClientRecord, error) {
+	if s == nil || s.pool == nil {
+		return nil, errors.New("oauth: nil pgx pool")
+	}
+	var rows pgx.Rows
+	var err error
+	if tenantID != nil && *tenantID > 0 {
+		rows, err = s.pool.Query(ctx,
+			`SELECT id, client_id, COALESCE(client_secret_hash, ''), tenant_id, name,
+			        redirect_uris, grant_types, allowed_scopes, dynamic_registered, approved,
+			        revoked_at, created_at
+			 FROM identity.oauth_clients
+			 WHERE tenant_id = $1 OR tenant_id IS NULL
+			 ORDER BY created_at DESC, id DESC`,
+			*tenantID,
+		)
+	} else {
+		rows, err = s.pool.Query(ctx,
+			`SELECT id, client_id, COALESCE(client_secret_hash, ''), tenant_id, name,
+			        redirect_uris, grant_types, allowed_scopes, dynamic_registered, approved,
+			        revoked_at, created_at
+			 FROM identity.oauth_clients
+			 ORDER BY created_at DESC, id DESC`,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ClientRecord
+	for rows.Next() {
+		var rec ClientRecord
+		if err := rows.Scan(
+			&rec.ID, &rec.ClientID, &rec.ClientSecretHash, &rec.TenantID, &rec.Name,
+			&rec.RedirectURIs, &rec.GrantTypes, &rec.AllowedScopes, &rec.DynamicRegistered, &rec.Approved,
+			&rec.RevokedAt, &rec.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, &rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) SetClientApproved(ctx context.Context, clientID string, approved bool) (*ClientRecord, error) {
+	if s == nil || s.pool == nil {
+		return nil, errors.New("oauth: nil pgx pool")
+	}
+	var rec ClientRecord
+	err := s.pool.QueryRow(ctx,
+		`UPDATE identity.oauth_clients
+		 SET approved = $2
+		 WHERE client_id = $1
+		 RETURNING id, client_id, COALESCE(client_secret_hash, ''), tenant_id, name,
+		           redirect_uris, grant_types, allowed_scopes, dynamic_registered, approved,
+		           revoked_at, created_at`,
+		clientID, approved,
+	).Scan(
+		&rec.ID, &rec.ClientID, &rec.ClientSecretHash, &rec.TenantID, &rec.Name,
+		&rec.RedirectURIs, &rec.GrantTypes, &rec.AllowedScopes, &rec.DynamicRegistered, &rec.Approved,
+		&rec.RevokedAt, &rec.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (s *PGStore) RevokeClient(ctx context.Context, clientID string, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("oauth: nil pgx pool")
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE identity.oauth_clients SET revoked_at = COALESCE(revoked_at, $2) WHERE client_id = $1`,
+		clientID, revokedAt,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *PGStore) ListUserAuthorizations(ctx context.Context, tenantID, userID int64, mailboxID *int64) ([]*AuthorizationSummary, error) {
+	if s == nil || s.pool == nil {
+		return nil, errors.New("oauth: nil pgx pool")
+	}
+	var out []*AuthorizationSummary
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT DISTINCT ON (t.client_id)
+			        t.client_id, COALESCE(c.name, t.client_id), t.tenant_id, t.user_id, t.mailbox_id,
+			        t.scopes, t.created_at, t.expires_at
+			 FROM identity.oauth_tokens t
+			 LEFT JOIN identity.oauth_clients c ON c.client_id = t.client_id
+			 WHERE t.tenant_id = $1
+			   AND ($2::bigint = 0 OR t.user_id = $2)
+			   AND ($3::bigint = 0 OR t.mailbox_id = $3)
+			   AND t.revoked_at IS NULL
+			   AND t.expires_at > now()
+			 ORDER BY t.client_id, t.created_at DESC`,
+			tenantID, userID, func() int64 {
+				if mailboxID != nil {
+					return *mailboxID
+				}
+				return 0
+			}(),
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a AuthorizationSummary
+			if err := rows.Scan(
+				&a.ClientID, &a.ClientName, &a.TenantID, &a.UserID, &a.MailboxID,
+				&a.Scopes, &a.AuthorizedAt, &a.ExpiresAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, &a)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *PGStore) RevokeUserAuthorization(ctx context.Context, tenantID, userID int64, clientID string, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("oauth: nil pgx pool")
+	}
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE identity.oauth_tokens
+			 SET revoked_at = COALESCE(revoked_at, $4)
+			 WHERE tenant_id = $1 AND user_id = $2 AND client_id = $3 AND revoked_at IS NULL`,
+			tenantID, userID, clientID, revokedAt,
+		)
+		return err
+	})
+}

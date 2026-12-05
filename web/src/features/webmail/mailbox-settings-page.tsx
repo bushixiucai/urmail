@@ -6,6 +6,7 @@ import { AppearanceControls } from "@/components/appearance-controls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sparkles } from "lucide-react";
+import { PersonalTokensSection } from "@/features/openplatform/personal-tokens-section";
 import { formatZonedInput, zonedInputToISO } from "./people-time";
 
 import {
@@ -1139,6 +1140,13 @@ export function MailboxSettingsPage() {
             </Button>
           </div>
         </div>
+      </section>
+
+      <section aria-labelledby="settings-personal-tokens" className="space-y-3">
+        <h2 id="settings-personal-tokens" className="font-medium">
+          {t("page.open_platform.personal.title")}
+        </h2>
+        <PersonalTokensSection authMode="mailbox" />
       </section>
 
       <section aria-labelledby="settings-password" className="space-y-2">

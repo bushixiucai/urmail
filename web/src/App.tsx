@@ -97,6 +97,11 @@ const OpenPlatformPage = lazy(() =>
     default: m.OpenPlatformPage,
   })),
 );
+const PersonalTokensPage = lazy(() =>
+  import("@/features/openplatform/personal-tokens-page").then((m) => ({
+    default: m.PersonalTokensPage,
+  })),
+);
 const AISettingsPage = lazy(() =>
   import("@/features/ai/ai-settings-page").then((m) => ({
     default: m.AISettingsPage,
@@ -479,9 +484,19 @@ export function App() {
                 element={
                   <PlatformAdminRoute>
                     <LazyPage>
-                      <OpenPlatformPage />
+                      <OpenPlatformPage mode="platform" />
                     </LazyPage>
                   </PlatformAdminRoute>
+                }
+              />
+              <Route
+                path="/open-api"
+                element={
+                  <ProtectedRoute>
+                    <LazyPage>
+                      <OpenPlatformPage mode="tenant" />
+                    </LazyPage>
+                  </ProtectedRoute>
                 }
               />
               <Route
@@ -564,6 +579,16 @@ export function App() {
                   <ProtectedRoute>
                     <LazyPage>
                       <MfaSettingsPage />
+                    </LazyPage>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings/tokens"
+                element={
+                  <ProtectedRoute>
+                    <LazyPage>
+                      <PersonalTokensPage />
                     </LazyPage>
                   </ProtectedRoute>
                 }

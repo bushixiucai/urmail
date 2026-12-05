@@ -84,6 +84,17 @@ func (m *memoryStore) UpdateProvider(_ context.Context, tenantID int64, p Provid
 	return &cp, nil
 }
 
+func (m *memoryStore) DeleteProvider(_ context.Context, tenantID, providerID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.providers[providerID]
+	if !ok || cur.TenantID != tenantID {
+		return ErrNotFound
+	}
+	delete(m.providers, providerID)
+	return nil
+}
+
 func (m *memoryStore) BindIdentity(_ context.Context, tenantID, providerID int64, externalSubject string, userID int64, mailboxID *int64) (*Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -123,6 +134,22 @@ func (m *memoryStore) RecordLDAPSyncRun(_ context.Context, tenantID int64, run L
 	m.syncRuns = append(m.syncRuns, run)
 	cp := run
 	return &cp, nil
+}
+
+func (m *memoryStore) ListLDAPSyncRuns(_ context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []LDAPSyncRun
+	for i := len(m.syncRuns) - 1; i >= 0; i-- {
+		r := m.syncRuns[i]
+		if r.TenantID == tenantID && r.ProviderID == providerID {
+			out = append(out, r)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 type memoryUser struct {

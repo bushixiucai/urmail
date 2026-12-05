@@ -278,6 +278,24 @@ func (c *Client) Do(ctx context.Context, method, path string, reqBody, out any, 
 	return nil
 }
 
+// MetaResponse describes the /meta endpoint response.
+type MetaResponse struct {
+	API      string `json:"api"`
+	Service  string `json:"service"`
+	Status   string `json:"status"`
+	TenantID *int64 `json:"tenant_id,omitempty"`
+	UserID   *int64 `json:"user_id,omitempty"`
+	AuthType string `json:"auth_type,omitempty"`
+	Role     string `json:"role,omitempty"`
+}
+
+// GetMeta fetches /api/open/v1/meta.
+func (c *Client) GetMeta(ctx context.Context) (MetaResponse, error) {
+	var out MetaResponse
+	err := c.Do(ctx, http.MethodGet, "/meta", nil, &out)
+	return out, err
+}
+
 func decodeProblemError(status int, contentType string, body []byte) error {
 	var prob ProblemError
 	if len(body) > 0 && (strings.Contains(contentType, "application/problem+json") || strings.Contains(contentType, "application/json")) {

@@ -21,6 +21,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { OpenApiExplorer } from "./open-api-explorer";
 import type { OpenApiMeta } from "./types";
 
 const GO_SDK_SNIPPET = `package main
@@ -244,6 +245,8 @@ export function OverviewSection() {
           </CardContent>
         </Card>
       </div>
+
+      <OpenApiExplorer />
 
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">

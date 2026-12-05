@@ -294,10 +294,18 @@ func NewService(store Store, serverPepper string, opts ...Option) (*Service, err
 
 // RegisterDynamicClient implements RFC 7591 Dynamic Client Registration gated by operator policy.
 func (s *Service) RegisterDynamicClient(ctx context.Context, req DynamicClientRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
-	if !s.policy.DynamicRegistrationEnabled {
+	dynEnabled := s.policy.DynamicRegistrationEnabled
+	requireApproval := s.policy.RequireApproval
+	if ss, ok := s.store.(settingsStore); ok {
+		if cfg, err := ss.GetSettings(ctx); err == nil {
+			dynEnabled = cfg.DynamicRegistrationEnabled
+			requireApproval = cfg.RequireOperatorApproval
+		}
+	}
+	if !dynEnabled {
 		return nil, ErrDynamicRegistrationDisabled
 	}
-	return s.registerClient(ctx, req, true, !s.policy.RequireApproval)
+	return s.registerClient(ctx, req, true, !requireApproval)
 }
 
 // RegisterInternalClient creates an approved internal/plugin OAuth client even when public dynamic registration is disabled.
@@ -851,6 +859,124 @@ func cloneInt64Ptr(p *int64) *int64 {
 	}
 	v := *p
 	return &v
+}
+
+// OAuthSettings represents platform-level OAuth 2.1 dynamic registration policy.
+type OAuthSettings struct {
+	DynamicRegistrationEnabled bool      `json:"dynamic_registration_enabled"`
+	RequireOperatorApproval    bool      `json:"require_operator_approval"`
+	UpdatedAt                  time.Time `json:"updated_at"`
+}
+
+// AuthorizationSummary represents an authorized OAuth 2.1 application for a user/mailbox.
+type AuthorizationSummary struct {
+	ClientID     string    `json:"client_id"`
+	ClientName   string    `json:"client_name"`
+	TenantID     int64     `json:"tenant_id"`
+	UserID       int64     `json:"user_id"`
+	MailboxID    int64     `json:"mailbox_id"`
+	Scopes       []string  `json:"scopes"`
+	AuthorizedAt time.Time `json:"authorized_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+type settingsStore interface {
+	GetSettings(ctx context.Context) (OAuthSettings, error)
+	UpdateSettings(ctx context.Context, dynamicRegEnabled, requireApproval bool) (OAuthSettings, error)
+}
+
+type clientAdminStore interface {
+	ListClients(ctx context.Context, tenantID *int64) ([]*ClientRecord, error)
+	SetClientApproved(ctx context.Context, clientID string, approved bool) (*ClientRecord, error)
+	RevokeClient(ctx context.Context, clientID string, revokedAt time.Time) error
+}
+
+type authorizationStore interface {
+	ListUserAuthorizations(ctx context.Context, tenantID, userID int64, mailboxID *int64) ([]*AuthorizationSummary, error)
+	RevokeUserAuthorization(ctx context.Context, tenantID, userID int64, clientID string, revokedAt time.Time) error
+}
+
+// GetSettings returns the platform OAuth 2.1 policy settings.
+func (s *Service) GetSettings(ctx context.Context) (OAuthSettings, error) {
+	if ss, ok := s.store.(settingsStore); ok {
+		return ss.GetSettings(ctx)
+	}
+	return OAuthSettings{
+		DynamicRegistrationEnabled: s.policy.DynamicRegistrationEnabled,
+		RequireOperatorApproval:    s.policy.RequireApproval,
+		UpdatedAt:                  s.now().UTC(),
+	}, nil
+}
+
+// UpdateSettings updates the platform OAuth 2.1 policy settings.
+func (s *Service) UpdateSettings(ctx context.Context, dynamicRegEnabled, requireApproval bool) (OAuthSettings, error) {
+	s.policy.DynamicRegistrationEnabled = dynamicRegEnabled
+	s.policy.RequireApproval = requireApproval
+	if ss, ok := s.store.(settingsStore); ok {
+		return ss.UpdateSettings(ctx, dynamicRegEnabled, requireApproval)
+	}
+	return OAuthSettings{
+		DynamicRegistrationEnabled: dynamicRegEnabled,
+		RequireOperatorApproval:    requireApproval,
+		UpdatedAt:                  s.now().UTC(),
+	}, nil
+}
+
+// ListClients returns registered OAuth 2.1 clients, optionally filtered by tenantID.
+func (s *Service) ListClients(ctx context.Context, tenantID *int64) ([]*Client, error) {
+	cs, ok := s.store.(clientAdminStore)
+	if !ok {
+		return nil, nil
+	}
+	recs, err := cs.ListClients(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Client, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, toClient(r))
+	}
+	return out, nil
+}
+
+// SetClientApproved approves or unapproves an OAuth 2.1 client.
+func (s *Service) SetClientApproved(ctx context.Context, clientID string, approved bool) (*Client, error) {
+	cs, ok := s.store.(clientAdminStore)
+	if !ok {
+		return nil, errors.New("oauth: client admin unsupported by store")
+	}
+	rec, err := cs.SetClientApproved(ctx, strings.TrimSpace(clientID), approved)
+	if err != nil {
+		return nil, err
+	}
+	return toClient(rec), nil
+}
+
+// RevokeClient revokes an OAuth 2.1 client.
+func (s *Service) RevokeClient(ctx context.Context, clientID string) error {
+	cs, ok := s.store.(clientAdminStore)
+	if !ok {
+		return errors.New("oauth: client admin unsupported by store")
+	}
+	return cs.RevokeClient(ctx, strings.TrimSpace(clientID), s.now().UTC())
+}
+
+// ListUserAuthorizations returns active OAuth 2.1 client authorizations for a user/mailbox.
+func (s *Service) ListUserAuthorizations(ctx context.Context, tenantID, userID int64, mailboxID *int64) ([]*AuthorizationSummary, error) {
+	as, ok := s.store.(authorizationStore)
+	if !ok {
+		return nil, nil
+	}
+	return as.ListUserAuthorizations(ctx, tenantID, userID, mailboxID)
+}
+
+// RevokeUserAuthorization revokes all active tokens for a user's authorized OAuth client.
+func (s *Service) RevokeUserAuthorization(ctx context.Context, tenantID, userID int64, clientID string) error {
+	as, ok := s.store.(authorizationStore)
+	if !ok {
+		return errors.New("oauth: user authorization management unsupported by store")
+	}
+	return as.RevokeUserAuthorization(ctx, tenantID, userID, strings.TrimSpace(clientID), s.now().UTC())
 }
 
 func cloneTimePtr(p *time.Time) *time.Time {

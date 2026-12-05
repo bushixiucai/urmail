@@ -436,3 +436,16 @@ func defaultProfiles(raw []byte) []byte {
 	}
 	return raw
 }
+
+// Me returns the authenticated native mailbox identity for gateway/Open-API session resolution.
+func (h *MailboxNativeHandler) Me(c *gin.Context) {
+	session, ok := h.settingsReady(c)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"tenant_id":  session.TenantID,
+		"mailbox_id": session.MailboxID,
+		"address":    session.Address,
+	})
+}

@@ -2,16 +2,20 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  Settings2,
   Store,
   Trash2,
   Webhook,
 } from "lucide-react";
-import { request } from "@/lib/api/client";
+import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -44,12 +48,41 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { JsonSchemaForm } from "./json-schema-form";
+import { PluginIframeSlot } from "./plugin-iframe-slot";
 import { OneTimeSecretDialog } from "./secret-dialog";
+import { StepUpDialog } from "./step-up-dialog";
 import type {
   MarketplaceEntry,
   PluginRecord,
+  RemoteIndexSubscription,
+  WebhookDelivery,
   WebhookEndpoint,
 } from "./types";
+
+const STANDARD_WEBHOOK_EVENTS = [
+  "tenant.created.v1",
+  "tenant.suspended.v1",
+  "domain.verified.v1",
+  "domain.dns_error.v1",
+  "mailbox.created.v1",
+  "mailbox.updated.v1",
+  "mailbox.deleted.v1",
+  "alias.changed.v1",
+  "auth.login_succeeded.v1",
+  "auth.login_failed_anomaly.v1",
+  "auth.mfa_changed.v1",
+  "message.received.v1",
+  "inbound.route_matched.v1",
+  "delivery.sent.v1",
+  "delivery.bounced.v1",
+  "delivery.complained.v1",
+  "quota.warning.v1",
+  "quota.exceeded.v1",
+  "bounce_rate.high.v1",
+  "backup.completed.v1",
+  "backup.failed.v1",
+];
 
 function getPluginId(p: PluginRecord): string {
   return String(p.plugin_id ?? p.manifest?.id ?? p.id);
@@ -59,33 +92,69 @@ function getPluginName(p: PluginRecord): string {
   return p.manifest?.name ?? getPluginId(p);
 }
 
-export function IntegrationsSection() {
+interface IntegrationsSectionProps {
+  mode: "platform" | "tenant";
+}
+
+export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
 
   const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [catalog, setCatalog] = useState<MarketplaceEntry[]>([]);
+  const [indexes, setIndexes] = useState<RemoteIndexSubscription[]>([]);
 
-  const [loadingWebhooks, setLoadingWebhooks] = useState(true);
+  const [loadingWebhooks, setLoadingWebhooks] = useState(mode === "tenant");
   const [loadingPlugins, setLoadingPlugins] = useState(true);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingIndexes, setLoadingIndexes] = useState(mode === "platform");
 
   const [webhooksError, setWebhooksError] = useState<string | null>(null);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [catalogSearch, setCatalogSearch] = useState("");
-  const [replayDeliveryId, setReplayDeliveryId] = useState("");
-  const [replaying, setReplaying] = useState(false);
+
+  // Webhook delivery log state
+  const [expandedEndpointId, setExpandedEndpointId] = useState<number | null>(
+    null,
+  );
+  const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
+  const [deliveriesNextCursor, setDeliveriesNextCursor] = useState<string>("");
+  const [deliveriesHasMore, setDeliveriesHasMore] = useState(false);
+  const [loadingDeliveries, setLoadingDeliveries] = useState(false);
 
   // Create webhook dialog
   const [createWebhookOpen, setCreateWebhookOpen] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
-  const [webhookEvents, setWebhookEvents] = useState(
-    "message.received,message.sent",
-  );
+  const [webhookEvents, setWebhookEvents] = useState<string[]>([
+    "message.received.v1",
+    "delivery.sent.v1",
+  ]);
   const [creatingWebhook, setCreatingWebhook] = useState(false);
+
+  // Remote index dialog
+  const [addIndexOpen, setAddIndexOpen] = useState(false);
+  const [indexName, setIndexName] = useState("");
+  const [indexUrl, setIndexUrl] = useState("");
+  const [indexPubKey, setIndexPubKey] = useState("");
+  const [addingIndex, setAddingIndex] = useState(false);
+
+  // Tenant plugin config dialog
+  const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
+  const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Step-up dialog state for privileged plugin install/uninstall
+  const [stepUpAction, setStepUpAction] = useState<
+    | { kind: "install"; entry: MarketplaceEntry }
+    | { kind: "uninstall"; plugin: PluginRecord }
+    | null
+  >(null);
+
+  // CLI fallback modal when agent socket is unavailable (503 AGENT_UNAVAILABLE)
+  const [cliFallbackCmd, setCliFallbackCmd] = useState<string | null>(null);
 
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WebhookEndpoint | null>(
@@ -97,37 +166,30 @@ export function IntegrationsSection() {
   } | null>(null);
 
   const loadWebhooks = useCallback(async () => {
+    if (mode !== "tenant") return;
     setLoadingWebhooks(true);
     setWebhooksError(null);
     try {
       const res = await request<
-        | {
-            webhooks?: WebhookEndpoint[];
-            endpoints?: WebhookEndpoint[];
-            items?: WebhookEndpoint[];
-          }
-        | WebhookEndpoint[]
+        { webhooks?: WebhookEndpoint[] } | WebhookEndpoint[]
       >("/api/open/v1/webhooks", { cache: "no-store" });
-      const list = Array.isArray(res)
-        ? res
-        : (res.webhooks ?? res.endpoints ?? res.items ?? []);
-      setWebhooks(list);
+      setWebhooks(Array.isArray(res) ? res : (res.webhooks ?? []));
     } catch (err: unknown) {
       setWebhooksError(errorMessage(err));
     } finally {
       setLoadingWebhooks(false);
     }
-  }, [errorMessage]);
+  }, [errorMessage, mode]);
 
   const loadPlugins = useCallback(async () => {
     setLoadingPlugins(true);
     setPluginsError(null);
     try {
-      const res = await request<
-        { plugins?: PluginRecord[]; items?: PluginRecord[] } | PluginRecord[]
-      >("/api/open/v1/plugins", { cache: "no-store" });
-      const list = Array.isArray(res) ? res : (res.plugins ?? res.items ?? []);
-      setPlugins(list);
+      const res = await request<{ plugins?: PluginRecord[] } | PluginRecord[]>(
+        "/api/open/v1/plugins",
+        { cache: "no-store" },
+      );
+      setPlugins(Array.isArray(res) ? res : (res.plugins ?? []));
     } catch (err: unknown) {
       setPluginsError(errorMessage(err));
     } finally {
@@ -140,13 +202,9 @@ export function IntegrationsSection() {
     setCatalogError(null);
     try {
       const res = await request<
-        | { items?: MarketplaceEntry[]; entries?: MarketplaceEntry[] }
-        | MarketplaceEntry[]
+        { items?: MarketplaceEntry[] } | MarketplaceEntry[]
       >("/api/open/v1/marketplace/catalog", { cache: "no-store" });
-      const list = Array.isArray(res)
-        ? res
-        : (res.items ?? res.entries ?? []);
-      setCatalog(list);
+      setCatalog(Array.isArray(res) ? res : (res.items ?? []));
     } catch (err: unknown) {
       setCatalogError(errorMessage(err));
     } finally {
@@ -154,11 +212,60 @@ export function IntegrationsSection() {
     }
   }, [errorMessage]);
 
+  const loadIndexes = useCallback(async () => {
+    if (mode !== "platform") return;
+    setLoadingIndexes(true);
+    try {
+      const res = await request<{ indexes?: RemoteIndexSubscription[] }>(
+        "/api/open/v1/marketplace/indexes",
+        { cache: "no-store" },
+      );
+      setIndexes(res.indexes ?? []);
+    } catch {
+      setIndexes([]);
+    } finally {
+      setLoadingIndexes(false);
+    }
+  }, [mode]);
+
   useEffect(() => {
     void loadWebhooks();
     void loadPlugins();
     void loadCatalog();
-  }, [loadWebhooks, loadPlugins, loadCatalog]);
+    void loadIndexes();
+  }, [loadWebhooks, loadPlugins, loadCatalog, loadIndexes]);
+
+  const loadDeliveries = async (endpointId: number, cursor = "") => {
+    setLoadingDeliveries(true);
+    try {
+      const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=10` : "?limit=10";
+      const res = await request<{
+        items?: WebhookDelivery[];
+        page_info?: { next_cursor?: string; has_more?: boolean };
+      }>(`/api/open/v1/webhooks/${endpointId}/deliveries${qs}`, {
+        cache: "no-store",
+      });
+      setDeliveries((prev) =>
+        cursor ? [...prev, ...(res.items ?? [])] : (res.items ?? []),
+      );
+      setDeliveriesNextCursor(res.page_info?.next_cursor ?? "");
+      setDeliveriesHasMore(Boolean(res.page_info?.has_more));
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
+    } finally {
+      setLoadingDeliveries(false);
+    }
+  };
+
+  const handleToggleExpandDeliveries = (endpointId: number) => {
+    if (expandedEndpointId === endpointId) {
+      setExpandedEndpointId(null);
+      setDeliveries([]);
+      return;
+    }
+    setExpandedEndpointId(endpointId);
+    void loadDeliveries(endpointId);
+  };
 
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
@@ -176,22 +283,16 @@ export function IntegrationsSection() {
     if (!webhookUrl.trim()) return;
     setCreatingWebhook(true);
     try {
-      const eventTypes = webhookEvents
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
       const res = await request<{ secret?: string }>("/api/open/v1/webhooks", {
         method: "POST",
         body: {
           url: webhookUrl.trim(),
-          event_types: eventTypes,
+          event_types: webhookEvents,
         },
       });
       setCreateWebhookOpen(false);
       setWebhookUrl("");
-      if (res.secret) {
-        setRevealedSecret(res.secret);
-      }
+      if (res.secret) setRevealedSecret(res.secret);
       await loadWebhooks();
     } catch (err: unknown) {
       setNotice({ variant: "error", message: errorMessage(err) });
@@ -226,33 +327,49 @@ export function IntegrationsSection() {
     }
   };
 
-  const handleReplayDelivery = async (e: FormEvent) => {
-    e.preventDefault();
-    const id = Number(replayDeliveryId);
-    if (!Number.isFinite(id) || id <= 0) return;
-    setReplaying(true);
+  const handleReplayDelivery = async (deliveryId: number) => {
     try {
-      await request(`/api/open/v1/webhooks/deliveries/${id}/replay`, {
+      await request(`/api/open/v1/webhooks/deliveries/${deliveryId}/replay`, {
         method: "POST",
       });
-      setReplayDeliveryId("");
       setNotice({
         variant: "info",
-        message: t("page.open_platform.webhooks.replay_queued", { id }),
+        message: t("page.open_platform.webhooks.replay_queued", {
+          id: deliveryId,
+        }),
       });
+      if (expandedEndpointId) {
+        void loadDeliveries(expandedEndpointId);
+      }
     } catch (err: unknown) {
       setNotice({ variant: "error", message: errorMessage(err) });
-    } finally {
-      setReplaying(false);
+    }
+  };
+
+  const handleApprovePlugin = async (plugin: PluginRecord) => {
+    const pid = getPluginId(plugin);
+    try {
+      await request(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/approve`,
+        {
+          method: "POST",
+          body: { enabled: true },
+        },
+      );
+      await loadPlugins();
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
     }
   };
 
   const handleTogglePlugin = async (plugin: PluginRecord) => {
     const pid = getPluginId(plugin);
+    const current =
+      mode === "tenant" ? Boolean(plugin.tenant_enabled) : plugin.enabled;
     try {
       await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
         method: "PATCH",
-        body: { enabled: !plugin.enabled },
+        body: { enabled: !current },
       });
       await loadPlugins();
     } catch (err: unknown) {
@@ -260,23 +377,123 @@ export function IntegrationsSection() {
     }
   };
 
-  const handleInstallCatalogEntry = async (entry: MarketplaceEntry) => {
+  const handleSavePluginConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!configPlugin) return;
+    setSavingConfig(true);
     try {
-      await request("/api/open/v1/plugins", {
+      const pid = getPluginId(configPlugin);
+      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
+        method: "PATCH",
+        body: { config: configDraft },
+      });
+      setConfigPlugin(null);
+      await loadPlugins();
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleStepUpVerified = async (stepUpToken: string) => {
+    if (!stepUpAction) return;
+    const action = stepUpAction;
+    setStepUpAction(null);
+    if (action.kind === "install") {
+      const entry = action.entry;
+      try {
+        await request("/api/open/v1/plugins", {
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": stepUpToken },
+          body: {
+            plugin_id: entry.id,
+            version: entry.version,
+            digest: entry.digest,
+          },
+        });
+        setNotice({
+          variant: "info",
+          message: t("page.open_platform.marketplace.install_requested", {
+            name: entry.name,
+          }),
+        });
+        await Promise.all([loadPlugins(), loadCatalog()]);
+      } catch (err: unknown) {
+        if (
+          err instanceof ApiRequestError &&
+          (err.status === 503 || err.code === "AGENT_UNAVAILABLE")
+        ) {
+          const ref = entry.image && entry.digest
+            ? `${entry.image}@${entry.digest}`
+            : `${entry.id}@${entry.digest ?? "sha256:..."}`;
+          setCliFallbackCmd(`urmailctl plugin install ${ref}`);
+          return;
+        }
+        setNotice({ variant: "error", message: errorMessage(err) });
+      }
+    } else {
+      const pid = getPluginId(action.plugin);
+      try {
+        await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
+          method: "DELETE",
+          headers: { "X-UrMail-Step-Up": stepUpToken },
+        });
+        await Promise.all([loadPlugins(), loadCatalog()]);
+      } catch (err: unknown) {
+        if (
+          err instanceof ApiRequestError &&
+          (err.status === 503 || err.code === "AGENT_UNAVAILABLE")
+        ) {
+          setCliFallbackCmd(`urmailctl plugin remove ${pid}`);
+          return;
+        }
+        setNotice({ variant: "error", message: errorMessage(err) });
+      }
+    }
+  };
+
+  const handleAddIndex = async (e: FormEvent) => {
+    e.preventDefault();
+    setAddingIndex(true);
+    try {
+      await request("/api/open/v1/marketplace/indexes", {
         method: "POST",
         body: {
-          plugin_id: entry.id,
-          version: entry.version,
-          digest: entry.digest,
+          name: indexName.trim(),
+          index_url: indexUrl.trim(),
+          public_key_b64: indexPubKey.trim(),
         },
       });
-      setNotice({
-        variant: "info",
-        message: t("page.open_platform.marketplace.install_requested", {
-          name: entry.name,
-        }),
+      setAddIndexOpen(false);
+      setIndexName("");
+      setIndexUrl("");
+      setIndexPubKey("");
+      await loadIndexes();
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
+    } finally {
+      setAddingIndex(false);
+    }
+  };
+
+  const handleRefreshIndex = async (id: number) => {
+    try {
+      await request(`/api/open/v1/marketplace/indexes/${id}/refresh`, {
+        method: "POST",
       });
-      await Promise.all([loadPlugins(), loadCatalog()]);
+      await Promise.all([loadIndexes(), loadCatalog()]);
+    } catch (err: unknown) {
+      setNotice({ variant: "error", message: errorMessage(err) });
+    }
+  };
+
+  const handleDeleteIndex = async (id: number) => {
+    try {
+      await request(`/api/open/v1/marketplace/indexes/${id}`, {
+        method: "DELETE",
+      });
+      await Promise.all([loadIndexes(), loadCatalog()]);
     } catch (err: unknown) {
       setNotice({ variant: "error", message: errorMessage(err) });
     }
@@ -284,160 +501,338 @@ export function IntegrationsSection() {
 
   return (
     <div className="space-y-6">
-      {/* Webhooks */}
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Webhook className="h-4 w-4 text-primary" />
-              {t("page.open_platform.webhooks.title")}
-            </CardTitle>
-            <CardDescription>
-              {t("page.open_platform.webhooks.desc")}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void loadWebhooks()}
-              disabled={loadingWebhooks}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingWebhooks ? "animate-spin" : ""}`}
+      {/* Tenant Webhooks */}
+      {mode === "tenant" && (
+        <Card>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Webhook className="h-4 w-4 text-primary" />
+                {t("page.open_platform.webhooks.title")}
+              </CardTitle>
+              <CardDescription>
+                {t("page.open_platform.webhooks.desc")}
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => void loadWebhooks()}
+                disabled={loadingWebhooks}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingWebhooks ? "animate-spin" : ""}`}
+                />
+                {t("action.refresh")}
+              </Button>
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setCreateWebhookOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("page.open_platform.webhooks.create")}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {loadingWebhooks ? (
+              <Skeleton className="h-24 w-full" />
+            ) : webhooksError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                {webhooksError}
+              </div>
+            ) : webhooks.length === 0 ? (
+              <EmptyState
+                icon={<Webhook className="h-6 w-6" />}
+                title={t("page.open_platform.webhooks.empty_title")}
+                description={t("page.open_platform.webhooks.empty_desc")}
               />
-              {t("action.refresh")}
-            </Button>
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setCreateWebhookOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("page.open_platform.webhooks.create")}
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {loadingWebhooks ? (
-            <div className="space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : webhooksError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {webhooksError}
-            </div>
-          ) : webhooks.length === 0 ? (
-            <EmptyState
-              icon={<Webhook className="h-6 w-6" />}
-              title={t("page.open_platform.webhooks.empty_title")}
-              description={t("page.open_platform.webhooks.empty_desc")}
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.webhooks.url")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.webhooks.events")}
-                  </TableHead>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {webhooks.map((wh) => (
-                  <TableRow key={wh.id}>
-                    <TableCell className="font-mono text-xs max-w-xs truncate">
-                      {wh.url}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1 max-w-xs">
-                        {(wh.event_types ?? []).map((ev) => (
-                          <Badge
-                            key={ev}
-                            variant="secondary"
-                            className="font-mono text-[11px]"
-                          >
-                            {ev}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          checked={wh.enabled}
-                          onCheckedChange={() => void handleToggleWebhook(wh)}
-                          aria-label={wh.url}
-                        />
-                        <Badge
-                          variant={wh.enabled ? "success" : "secondary"}
-                        >
-                          {wh.enabled
-                            ? t("status.active")
-                            : t("status.disabled")}
-                        </Badge>
-                        {wh.consecutive_failures > 0 && (
-                          <span className="text-xs text-destructive">
-                            ({wh.consecutive_failures})
-                          </span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatH23DateTime(wh.created_at)}
-                    </TableCell>
-                    <TableCell className="text-right">
+            ) : (
+              <div className="space-y-3">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("page.open_platform.webhooks.url")}</TableHead>
+                      <TableHead>{t("page.open_platform.webhooks.events")}</TableHead>
+                      <TableHead>{t("page.open_platform.common.status")}</TableHead>
+                      <TableHead>{t("page.open_platform.common.created_at")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("page.open_platform.common.actions")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {webhooks.map((wh) => {
+                      const isExpanded = expandedEndpointId === wh.id;
+                      return (
+                        <TableRow key={wh.id}>
+                          <TableCell className="font-mono text-xs max-w-xs truncate">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleExpandDeliveries(wh.id)}
+                              className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              <span>{wh.url}</span>
+                            </button>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1 max-w-xs">
+                              {(wh.event_types ?? []).map((ev) => (
+                                <Badge
+                                  key={ev}
+                                  variant="secondary"
+                                  className="font-mono text-[11px]"
+                                >
+                                  {ev}
+                                </Badge>
+                              ))}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <Switch
+                                checked={wh.enabled}
+                                onCheckedChange={() => void handleToggleWebhook(wh)}
+                                aria-label={wh.url}
+                              />
+                              <Badge variant={wh.enabled ? "success" : "secondary"}>
+                                {wh.enabled ? t("status.active") : t("status.disabled")}
+                              </Badge>
+                              {wh.consecutive_failures > 0 && (
+                                <span className="text-xs text-destructive">
+                                  ({wh.consecutive_failures})
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {formatH23DateTime(wh.created_at)}
+                          </TableCell>
+                          <TableCell className="text-right space-x-1">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => handleToggleExpandDeliveries(wh.id)}
+                            >
+                              {t("page.open_platform.webhooks.deliveries")}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-destructive hover:text-destructive"
+                              onClick={() => setDeleteTarget(wh)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 mr-1" />
+                              {t("action.delete")}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+
+                {expandedEndpointId !== null && (
+                  <div className="rounded-md border bg-muted/20 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">
+                        {t("page.open_platform.webhooks.delivery_logs_title", {
+                          id: expandedEndpointId,
+                        })}
+                      </span>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 text-xs text-destructive hover:text-destructive"
-                        onClick={() => setDeleteTarget(wh)}
+                        className="h-7 text-xs"
+                        onClick={() => void loadDeliveries(expandedEndpointId)}
                       >
-                        <Trash2 className="h-3.5 w-3.5 mr-1" />
-                        {t("action.delete")}
+                        <RefreshCw className="h-3 w-3 mr-1" />
+                        {t("action.refresh")}
                       </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+                    </div>
+                    {loadingDeliveries && deliveries.length === 0 ? (
+                      <Skeleton className="h-16 w-full" />
+                    ) : deliveries.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        {t("page.open_platform.webhooks.no_deliveries")}
+                      </p>
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>ID</TableHead>
+                            <TableHead>{t("page.open_platform.webhooks.events")}</TableHead>
+                            <TableHead>{t("page.open_platform.common.status")}</TableHead>
+                            <TableHead>HTTP</TableHead>
+                            <TableHead>{t("page.open_platform.common.created_at")}</TableHead>
+                            <TableHead className="text-right">
+                              {t("page.open_platform.common.actions")}
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {deliveries.map((del) => (
+                            <TableRow key={del.id}>
+                              <TableCell className="font-mono text-xs">
+                                #{del.id}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {del.event_type}
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={
+                                    del.status === "delivered"
+                                      ? "success"
+                                      : del.status === "failed"
+                                        ? "destructive"
+                                        : "secondary"
+                                  }
+                                >
+                                  {del.status}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {del.http_status ?? "-"}
+                              </TableCell>
+                              <TableCell className="text-xs text-muted-foreground">
+                                {formatH23DateTime(del.created_at)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1"
+                                  onClick={() => void handleReplayDelivery(del.id)}
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  {t("page.open_platform.webhooks.replay_button")}
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                    {deliveriesHasMore && deliveriesNextCursor && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() =>
+                          void loadDeliveries(expandedEndpointId, deliveriesNextCursor)
+                        }
+                      >
+                        {t("page.open_platform.common.load_more")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
-          {/* Delivery replay bar */}
-          <form
-            onSubmit={(e) => void handleReplayDelivery(e)}
-            className="flex flex-wrap items-center gap-2 pt-2 border-t"
-          >
-            <Input
-              type="number"
-              min={1}
-              value={replayDeliveryId}
-              onChange={(e) => setReplayDeliveryId(e.target.value)}
-              placeholder={t("page.open_platform.webhooks.replay_placeholder")}
-              className="w-56 h-8 text-xs"
-            />
+      {/* Platform Remote Marketplace Indexes */}
+      {mode === "platform" && (
+        <Card>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Store className="h-4 w-4 text-primary" />
+                {t("page.open_platform.indexes.title")}
+              </CardTitle>
+              <CardDescription>
+                {t("page.open_platform.indexes.desc")}
+              </CardDescription>
+            </div>
             <Button
-              type="submit"
-              variant="outline"
               size="sm"
               className="h-8 gap-1.5 text-xs"
-              disabled={replaying || !replayDeliveryId}
+              onClick={() => setAddIndexOpen(true)}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {t("page.open_platform.webhooks.replay_button")}
+              <Plus className="h-3.5 w-3.5" />
+              {t("page.open_platform.indexes.add")}
             </Button>
-          </form>
-        </CardContent>
-      </Card>
+          </CardHeader>
+          <CardContent>
+            {loadingIndexes ? (
+              <Skeleton className="h-16 w-full" />
+            ) : indexes.length === 0 ? (
+              <EmptyState
+                icon={<Store className="h-6 w-6" />}
+                title={t("page.open_platform.indexes.empty_title")}
+                description={t("page.open_platform.indexes.empty_desc")}
+              />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("page.open_platform.common.name")}</TableHead>
+                    <TableHead>URL</TableHead>
+                    <TableHead>{t("page.open_platform.common.status")}</TableHead>
+                    <TableHead className="text-right">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {indexes.map((idx) => (
+                    <TableRow key={idx.id}>
+                      <TableCell className="font-medium">{idx.name}</TableCell>
+                      <TableCell className="font-mono text-xs max-w-xs truncate">
+                        {idx.index_url}
+                      </TableCell>
+                      <TableCell>
+                        {idx.last_error ? (
+                          <Badge variant="destructive">{idx.last_error}</Badge>
+                        ) : idx.last_synced_at ? (
+                          <Badge variant="success">
+                            {formatH23DateTime(idx.last_synced_at)}
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary">
+                            {t("page.open_platform.indexes.not_synced")}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right space-x-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs gap-1"
+                          onClick={() => void handleRefreshIndex(idx.id)}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          {t("page.open_platform.indexes.sync")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs text-destructive"
+                          onClick={() => void handleDeleteIndex(idx.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Installed Plugins */}
       <Card>
@@ -464,12 +859,9 @@ export function IntegrationsSection() {
             {t("action.refresh")}
           </Button>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           {loadingPlugins ? (
-            <div className="space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <Skeleton className="h-20 w-full" />
           ) : pluginsError ? (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
               {pluginsError}
@@ -485,12 +877,8 @@ export function IntegrationsSection() {
               <TableHeader>
                 <TableRow>
                   <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.plugins.version")}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.open_platform.plugins.digest")}
-                  </TableHead>
+                  <TableHead>{t("page.open_platform.plugins.version")}</TableHead>
+                  <TableHead>{t("page.open_platform.plugins.digest")}</TableHead>
                   <TableHead>{t("page.open_platform.common.status")}</TableHead>
                   <TableHead className="text-right">
                     {t("page.open_platform.common.actions")}
@@ -500,12 +888,14 @@ export function IntegrationsSection() {
               <TableBody>
                 {plugins.map((plugin) => {
                   const pid = getPluginId(plugin);
+                  const isActive =
+                    mode === "tenant"
+                      ? Boolean(plugin.tenant_enabled)
+                      : plugin.enabled;
                   return (
                     <TableRow key={pid}>
                       <TableCell>
-                        <div className="font-medium">
-                          {getPluginName(plugin)}
-                        </div>
+                        <div className="font-medium">{getPluginName(plugin)}</div>
                         <div className="text-xs font-mono text-muted-foreground">
                           {pid}
                         </div>
@@ -518,12 +908,8 @@ export function IntegrationsSection() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
-                          <Badge
-                            variant={plugin.enabled ? "success" : "secondary"}
-                          >
-                            {plugin.enabled
-                              ? t("status.active")
-                              : t("status.disabled")}
+                          <Badge variant={isActive ? "success" : "secondary"}>
+                            {isActive ? t("status.active") : t("status.disabled")}
                           </Badge>
                           {plugin.approved_by_operator === false && (
                             <Badge variant="outline">
@@ -533,11 +919,56 @@ export function IntegrationsSection() {
                         </div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Switch
-                          checked={plugin.enabled}
-                          onCheckedChange={() => void handleTogglePlugin(plugin)}
-                          aria-label={pid}
-                        />
+                        <div className="inline-flex items-center gap-2">
+                          {mode === "platform" &&
+                            plugin.approved_by_operator === false && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1"
+                                onClick={() => void handleApprovePlugin(plugin)}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {t("page.open_platform.plugins.approve")}
+                              </Button>
+                            )}
+                          {mode === "tenant" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
+                              disabled={!plugin.approved_by_operator || !plugin.enabled}
+                              onClick={() => {
+                                setConfigPlugin(plugin);
+                                setConfigDraft(plugin.config ?? {});
+                              }}
+                            >
+                              <Settings2 className="h-3.5 w-3.5" />
+                              {t("page.open_platform.plugins.configure")}
+                            </Button>
+                          )}
+                          <Switch
+                            checked={isActive}
+                            disabled={
+                              mode === "tenant" &&
+                              (!plugin.approved_by_operator || !plugin.enabled)
+                            }
+                            onCheckedChange={() => void handleTogglePlugin(plugin)}
+                            aria-label={pid}
+                          />
+                          {mode === "platform" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-destructive"
+                              onClick={() =>
+                                setStepUpAction({ kind: "uninstall", plugin })
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -545,6 +976,33 @@ export function IntegrationsSection() {
               </TableBody>
             </Table>
           )}
+
+          {/* Render any sandboxed UI slots declared by enabled plugins */}
+          {mode === "tenant" &&
+            plugins
+              .filter(
+                (p) =>
+                  p.tenant_enabled &&
+                  p.manifest?.ui_slots &&
+                  p.manifest.ui_slots.length > 0,
+              )
+              .map((p) =>
+                (p.manifest?.ui_slots ?? []).map((slot) => (
+                  <div
+                    key={`${getPluginId(p)}-${slot.slot}`}
+                    className="space-y-2 pt-2 border-t"
+                  >
+                    <div className="text-xs font-medium">
+                      {getPluginName(p)} — {slot.slot}
+                    </div>
+                    <PluginIframeSlot
+                      pluginId={getPluginId(p)}
+                      iframeUrl={slot.iframe_url}
+                      title={`${getPluginName(p)} ${slot.slot}`}
+                    />
+                  </div>
+                )),
+              )}
         </CardContent>
       </Card>
 
@@ -658,15 +1116,23 @@ export function IntegrationsSection() {
                       <Badge variant="success">
                         {t("page.open_platform.marketplace.installed")}
                       </Badge>
-                    ) : (
+                    ) : entry.kind === "plugin" && mode === "platform" ? (
                       <Button
                         size="sm"
                         variant="outline"
                         className="h-7 text-xs"
-                        onClick={() => void handleInstallCatalogEntry(entry)}
+                        onClick={() =>
+                          setStepUpAction({ kind: "install", entry })
+                        }
                       >
                         {t("page.open_platform.marketplace.install")}
                       </Button>
+                    ) : (
+                      <Badge variant="secondary">
+                        {entry.kind === "oauth_app"
+                          ? "OAuth 2.1"
+                          : t("page.open_platform.marketplace.operator_only")}
+                      </Badge>
                     )}
                   </div>
                 </div>
@@ -678,7 +1144,7 @@ export function IntegrationsSection() {
 
       {/* Create Webhook Dialog */}
       <Dialog open={createWebhookOpen} onOpenChange={setCreateWebhookOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("page.open_platform.webhooks.create")}</DialogTitle>
             <DialogDescription>
@@ -702,14 +1168,31 @@ export function IntegrationsSection() {
               <label className="text-xs font-medium">
                 {t("page.open_platform.webhooks.events")}
               </label>
-              <Input
-                value={webhookEvents}
-                onChange={(e) => setWebhookEvents(e.target.value)}
-                placeholder="message.received,message.sent"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                {t("page.open_platform.common.comma_separated_hint")}
-              </p>
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto rounded-md border p-2">
+                {STANDARD_WEBHOOK_EVENTS.map((ev) => {
+                  const selected = webhookEvents.includes(ev);
+                  return (
+                    <button
+                      key={ev}
+                      type="button"
+                      onClick={() =>
+                        setWebhookEvents(
+                          selected
+                            ? webhookEvents.filter((x) => x !== ev)
+                            : [...webhookEvents, ev],
+                        )
+                      }
+                      className={`px-2 py-1 rounded text-[11px] font-mono border cursor-pointer ${
+                        selected
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-background hover:bg-muted border-border"
+                      }`}
+                    >
+                      {ev}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <DialogFooter>
               <Button
@@ -721,12 +1204,144 @@ export function IntegrationsSection() {
               </Button>
               <Button
                 type="submit"
-                disabled={creatingWebhook || !webhookUrl.trim()}
+                disabled={
+                  creatingWebhook || !webhookUrl.trim() || webhookEvents.length === 0
+                }
               >
                 {t("action.create")}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Remote Index Dialog */}
+      <Dialog open={addIndexOpen} onOpenChange={setAddIndexOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("page.open_platform.indexes.add")}</DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.indexes.add_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleAddIndex(e)} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">
+                {t("page.open_platform.common.name")}
+              </label>
+              <Input
+                value={indexName}
+                onChange={(e) => setIndexName(e.target.value)}
+                placeholder="Official urMail Index"
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">Index JSON URL</label>
+              <Input
+                type="url"
+                value={indexUrl}
+                onChange={(e) => setIndexUrl(e.target.value)}
+                placeholder="https://raw.githubusercontent.com/.../index.json"
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">
+                {t("page.open_platform.indexes.public_key")}
+              </label>
+              <Input
+                value={indexPubKey}
+                onChange={(e) => setIndexPubKey(e.target.value)}
+                placeholder="Base64 Ed25519 public key"
+                className="font-mono text-xs"
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAddIndexOpen(false)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit" disabled={addingIndex}>
+                {t("action.create")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Tenant Plugin JSON Schema Config Dialog */}
+      <Dialog
+        open={Boolean(configPlugin)}
+        onOpenChange={(open) => {
+          if (!open) setConfigPlugin(null);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.configure_title", {
+                name: configPlugin ? getPluginName(configPlugin) : "",
+              })}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleSavePluginConfig(e)} className="space-y-4">
+            <JsonSchemaForm
+              schema={configPlugin?.manifest?.config_schema}
+              value={configDraft}
+              onChange={setConfigDraft}
+            />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfigPlugin(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit" disabled={savingConfig}>
+                {t("action.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <StepUpDialog
+        open={Boolean(stepUpAction)}
+        onOpenChange={(open) => {
+          if (!open) setStepUpAction(null);
+        }}
+        onVerified={(tok) => void handleStepUpVerified(tok)}
+      />
+
+      <Dialog
+        open={Boolean(cliFallbackCmd)}
+        onOpenChange={(open) => {
+          if (!open) setCliFallbackCmd(null);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.agent_unavailable_title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.agent_unavailable_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          <pre className="rounded-md border bg-muted/40 p-3 font-mono text-xs overflow-x-auto">
+            <code>{cliFallbackCmd}</code>
+          </pre>
+          <DialogFooter>
+            <Button type="button" onClick={() => setCliFallbackCmd(null)}>
+              {t("action.close")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
