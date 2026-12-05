@@ -567,6 +567,15 @@ func newUrmaildStepUpVerifier(baseURL string) func(ctx context.Context, r *http.
 		if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); authHeader != "" {
 			req.Header.Set("Authorization", authHeader)
 		}
+		if csrfToken := strings.TrimSpace(r.Header.Get("X-CSRF-Token")); csrfToken != "" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if referer := strings.TrimSpace(r.Header.Get("Referer")); referer != "" {
+			req.Header.Set("Referer", referer)
+		}
 		if r.Host != "" {
 			req.Host = r.Host
 			req.Header.Set("X-Forwarded-Host", r.Host)

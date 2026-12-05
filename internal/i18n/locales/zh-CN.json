@@ -680,6 +680,8 @@
   "error.REFUND_NOT_FOUND": "找不到该退款",
   "error.REFUND_TENANT_MISMATCH": "退款与当前租户不匹配",
   "error.REQUEST_FAILED": "操作失败，请重试",
+  "error.STEP_UP_INVALID": "二次安全验证无效或已过期，请重新验证",
+  "error.STEP_UP_REQUIRED": "需要先完成二次安全验证",
   "error.REQUEST_TIMEOUT": "请求超时",
   "error.RESPONSE_TOO_LARGE": "响应过大，请缩小查询范围",
   "error.RESTORE_QUARANTINED": "恢复目标处于隔离状态；请先完成对账并由运维解除隔离。",
