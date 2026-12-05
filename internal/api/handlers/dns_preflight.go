@@ -201,14 +201,41 @@ func (h *DNSPlanHandler) prepareDNS(c *gin.Context) bool {
 			ReviewedWebsite     bool                       `json:"reviewed_website_records"`
 			IncludeOptional     map[string]bool            `json:"include_optional"`
 			ConflictResolutions map[string]string          `json:"conflict_resolutions"`
+			Options             *struct {
+				IncludeOptional     map[string]bool   `json:"include_optional"`
+				ConflictResolutions map[string]string `json:"conflict_resolutions"`
+			} `json:"options"`
 		}
 		if c.ShouldBindJSON(&input) != nil || len(input.Imported) > 1000 || (input.Kind == "managed" && !input.ReviewedWebsite) {
 			authError(c, http.StatusBadRequest, "DNS_IMPORT_REVIEW_REQUIRED")
 			return false
 		}
+		includeOpt := make(map[string]bool)
+		if input.Options != nil {
+			for k, v := range input.Options.IncludeOptional {
+				includeOpt[k] = v
+			}
+		}
+		for k, v := range input.IncludeOptional {
+			includeOpt[k] = v
+		}
+		if v, ok := includeOpt["autoconfig"]; ok && !v {
+			if _, hasAutoDiscover := includeOpt["autodiscover"]; !hasAutoDiscover {
+				includeOpt["autodiscover"] = false
+			}
+		}
+		resolutions := make(map[string]string)
+		if input.Options != nil {
+			for k, v := range input.Options.ConflictResolutions {
+				resolutions[k] = v
+			}
+		}
+		for k, v := range input.ConflictResolutions {
+			resolutions[k] = v
+		}
 		draft, err := h.Service.PrepareWithOptions(ctx, tenant, domain, input.Kind, input.Imported, onboarding.PlanOptions{
-			IncludeOptional:     input.IncludeOptional,
-			ConflictResolutions: input.ConflictResolutions,
+			IncludeOptional:     includeOpt,
+			ConflictResolutions: resolutions,
 		})
 		if err != nil {
 			dnsError(c, err)

@@ -415,9 +415,14 @@ export function DomainDNSPanel({
       ) : (
         list.map((plan) => {
           const isExpired = Date.parse(plan.expires_at) <= Date.now();
-          const hasUnresolvedConflicts =
+          const hasUnresolvedConflicts = plan.changes.conflicts.length > 0;
+          const conflictKeyOf = (conflict: string) =>
+            conflict.trim().split(/\s+/).slice(0, 2).join(" ");
+          const allConflictsSelected =
             plan.changes.conflicts.length > 0 &&
-            plan.changes.conflicts.some((c) => !conflictResolutions[c]);
+            plan.changes.conflicts.every(
+              (c) => Boolean(conflictResolutions[conflictKeyOf(c)]),
+            );
 
           return (
             <div
@@ -464,7 +469,9 @@ export function DomainDNSPanel({
                     <span>{t("page.dns.conflict")}</span>
                   </div>
                   <div className="space-y-2">
-                    {plan.changes.conflicts.map((conflict) => (
+                    {plan.changes.conflicts.map((conflict) => {
+                      const cKey = conflictKeyOf(conflict);
+                      return (
                       <div
                         key={conflict}
                         className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 p-2 text-xs"
@@ -478,7 +485,7 @@ export function DomainDNSPanel({
                           </span>
                           <select
                             className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                            value={conflictResolutions[conflict] ?? ""}
+                            value={conflictResolutions[cKey] ?? ""}
                             onChange={(e) => {
                               const val = e.target.value as
                                 | DNSConflictAction
@@ -486,9 +493,9 @@ export function DomainDNSPanel({
                               setConflictResolutions((prev) => {
                                 const next = { ...prev };
                                 if (val) {
-                                  next[conflict] = val;
+                                  next[cKey] = val;
                                 } else {
-                                  delete next[conflict];
+                                  delete next[cKey];
                                 }
                                 return next;
                               });
@@ -507,13 +514,14 @@ export function DomainDNSPanel({
                           </select>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   {plan.kind === "provider" && plan.status === "draft" && (
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
+                      variant={allConflictsSelected ? "default" : "outline"}
                       disabled={busy}
                       onClick={() => void handlePreviewProvider()}
                     >

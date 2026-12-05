@@ -180,11 +180,21 @@ export async function previewDNSPlan(
   id: number,
   payload: PreviewDNSPlanPayload,
 ): Promise<{ plan: DNSPlan }> {
+  const { options, ...rest } = payload;
+  const body = {
+    ...rest,
+    ...(options?.include_optional
+      ? { include_optional: options.include_optional }
+      : {}),
+    ...(options?.conflict_resolutions
+      ? { conflict_resolutions: options.conflict_resolutions }
+      : {}),
+  };
   const res = await request<Record<string, unknown>>(
     `/api/v1/domains/${id}/dns/plans`,
     {
       method: "POST",
-      body: payload,
+      body,
     },
   );
   if (res.plan) {

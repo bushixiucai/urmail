@@ -106,4 +106,18 @@ func TestBuildChangesWithOptions(t *testing.T) {
 	if err := validatePlannedActions("example.test", []Action{{Kind: "create", After: dnsprovider.Record{Type: "TXT", Name: "other.test", Value: "bad"}}}); err == nil {
 		t.Fatal("expected validatePlannedActions to reject outside-domain record")
 	}
+
+	fullMsgChanges, err := BuildChangesWithOptions("example.test", before, wanted, PlanOptions{
+		IncludeOptional: map[string]bool{"autoconfig": false, "autodiscover": false},
+		ConflictResolutions: map[string]string{
+			"MX example.test requires manual resolution":               "overwrite",
+			"TXT _dmarc.example.test has duplicate incompatible records": "skip",
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildChangesWithOptions full-message keys error: %v", err)
+	}
+	if len(fullMsgChanges.Conflicts) != 0 || len(fullMsgChanges.Actions) != 2 {
+		t.Fatalf("expected 0 conflicts and 2 actions with full-message keys, got %+v", fullMsgChanges)
+	}
 }

@@ -93,6 +93,30 @@ func EqualValue(a, b dnsprovider.Record) bool {
 	return a == b
 }
 
+func resolveConflictAction(conflictKey string, resolutions map[string]string) string {
+	if len(resolutions) == 0 {
+		return ""
+	}
+	candidates := []string{
+		conflictKey,
+		conflictKey + " requires manual resolution",
+		conflictKey + " has duplicate incompatible records",
+	}
+	for _, key := range candidates {
+		if v, ok := resolutions[key]; ok {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	lowerKey := strings.ToLower(conflictKey)
+	for k, v := range resolutions {
+		kl := strings.ToLower(strings.TrimSpace(k))
+		if kl == lowerKey || strings.HasPrefix(kl, lowerKey+" ") {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	return ""
+}
+
 // BuildChanges preserves unrelated records and existing SPF qualifiers. A
 // different MX/DKIM/DMARC/CNAME requires manual resolution, never replacement.
 func BuildChanges(domain string, existing []dnsprovider.RemoteRecord, desired []dnsprovider.Record) (Changes, error) {
@@ -160,7 +184,7 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 			candidates = append(candidates, r)
 		}
 		conflictKey := string(wanted.Type) + " " + wanted.Name
-		resolution := strings.ToLower(strings.TrimSpace(opts.ConflictResolutions[conflictKey]))
+		resolution := resolveConflictAction(conflictKey, opts.ConflictResolutions)
 		if equal && len(candidates) == 0 {
 			continue
 		}
