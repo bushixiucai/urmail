@@ -160,6 +160,7 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 	registry.Register(OpSiteListFiles, manager.SiteListFiles)
 	registry.Register(OpSiteClear, manager.SiteClear)
 	registry.Register(OpCertificateManage, manager.ManageCertificate)
+	registry.Register(OpCertificateInventory, manager.CertificateInventory)
 	registry.Register(OpBackupLocalCreate, BackupLocalCreate)
 	registry.Register(OpPluginInstall, PluginInstall)
 	registry.Register(OpPluginRemove, PluginRemove)
@@ -168,7 +169,7 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 
 func quarantineReadOnly(op string) bool {
 	switch op {
-	case OpDNSAuthorityStatus, OpConfigStatus, OpMailLogRead, OpPostfixQueue, OpHostObserve, OpCertificateStatus:
+	case OpDNSAuthorityStatus, OpConfigStatus, OpMailLogRead, OpPostfixQueue, OpHostObserve, OpCertificateStatus, OpCertificateInventory:
 		return true
 	default:
 		return false

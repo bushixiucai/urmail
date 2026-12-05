@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"net/http"
@@ -175,7 +176,9 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 		return
 	}
 	items := make([]gin.H, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
 	for _, r := range rows {
+		seen[strings.ToLower(r.PrimaryDomain)+"|"+r.Usage] = struct{}{}
 		if usageFilter != "" && r.Usage != usageFilter {
 			continue
 		}
@@ -186,6 +189,7 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 		}
 		items = append(items, gin.H{
 			"id":                     r.ID,
+			"managed_by":             "db",
 			"name":                   r.Name,
 			"usage":                  r.Usage,
 			"primary_domain":         r.PrimaryDomain,
@@ -204,6 +208,56 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 			"updated_at":             pgTimePtr(r.UpdatedAt),
 		})
 	}
+
+	if client := h.agentClient(); client != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+		resp, agentErr := client.Do(ctx, agentd.OpCertificateInventory, struct{}{})
+		cancel()
+		if agentErr == nil && resp != nil && resp.Stdout != "" {
+			var inv struct {
+				Certificates []struct {
+					Name          string     `json:"name"`
+					Usage         string     `json:"usage"`
+					PrimaryDomain string     `json:"primary_domain"`
+					SANs          []string   `json:"sans"`
+					Source        string     `json:"source"`
+					Issuer        string     `json:"issuer"`
+					NotBefore     *time.Time `json:"not_before"`
+					NotAfter      *time.Time `json:"not_after"`
+					Status        string     `json:"status"`
+					CertPath      string     `json:"cert_path"`
+				} `json:"certificates"`
+			}
+			if json.Unmarshal([]byte(resp.Stdout), &inv) == nil {
+				for _, dc := range inv.Certificates {
+					key := strings.ToLower(dc.PrimaryDomain) + "|" + dc.Usage
+					if _, dup := seen[key]; dup {
+						continue
+					}
+					if usageFilter != "" && dc.Usage != usageFilter {
+						continue
+					}
+					items = append(items, gin.H{
+						"id":             0,
+						"managed_by":     "system",
+						"name":           dc.Name,
+						"usage":          dc.Usage,
+						"primary_domain": dc.PrimaryDomain,
+						"sans":           dc.SANs,
+						"source":         dc.Source,
+						"issuer":         dc.Issuer,
+						"not_before":     dc.NotBefore,
+						"not_after":      dc.NotAfter,
+						"status":         dc.Status,
+						"auto_renew":     true,
+						"last_error":     "",
+						"cert_path":      dc.CertPath,
+					})
+				}
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{"certificates": items})
 }
 
@@ -468,6 +522,38 @@ func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
 	c.JSON(http.StatusOK, gin.H{"id": row.ID, "status": "renewed"})
+}
+
+// RenewDomainCertificate triggers renewal of a system-managed panel or mail-domain certificate.
+func (h *SystemCertificateHandler) RenewDomainCertificate(c *gin.Context) {
+	var input struct {
+		Domain string `json:"domain"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	domain := caddysite.NormalizeFQDN(input.Domain)
+	if err := caddysite.ValidateFQDN(domain); err != nil {
+		authError(c, http.StatusBadRequest, "CERTIFICATE_DOMAIN_INVALID")
+		return
+	}
+	client := h.agentClient()
+	if client == nil {
+		authError(c, http.StatusServiceUnavailable, "AGENT_UNAVAILABLE")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
+	_, agentErr := client.Do(ctx, agentd.OpCertificateIssue, agentd.CertificateParams{Domain: domain})
+	cancel()
+	if agentErr != nil {
+		authError(c, http.StatusBadGateway, "CERTIFICATE_RENEW_FAILED")
+		return
+	}
+	if h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{"domain": domain, "status": "renewed"})
 }
 
 // DeleteCertificate removes an unreferenced TLS certificate.

@@ -3,14 +3,21 @@ package agentd
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func buildTestZip(t *testing.T, entries []struct {
@@ -163,5 +170,56 @@ func TestSiteDeployZipRejections(t *testing.T) {
 	symPayload, _ := json.Marshal(map[string]any{"site_key": "safe-site", "zip_base64": symB64})
 	if _, _, err := m.SiteDeployZip(symPayload); err == nil {
 		t.Fatal("expected symlink archive rejected")
+	}
+}
+
+func TestCertificateInventory(t *testing.T) {
+	m, err := NewTestApplyManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "mail.example.test"},
+		Issuer:       pkix.Name{CommonName: "Let's Encrypt R3"},
+		DNSNames:     []string{"mail.example.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(60 * 24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+
+	panelPath := m.target(filepath.Join(m.root, "certs/panel/fullchain.pem"))
+	if err := os.MkdirAll(filepath.Dir(panelPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(panelPath, certPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := m.CertificateInventory(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("CertificateInventory: %v", err)
+	}
+	var resp struct {
+		Certificates []struct {
+			Usage         string `json:"usage"`
+			PrimaryDomain string `json:"primary_domain"`
+			Status        string `json:"status"`
+		} `json:"certificates"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Certificates) != 1 || resp.Certificates[0].Usage != "panel" || resp.Certificates[0].PrimaryDomain != "mail.example.test" {
+		t.Fatalf("unexpected inventory: %+v", resp.Certificates)
 	}
 }

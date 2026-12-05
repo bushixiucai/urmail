@@ -13,6 +13,7 @@ export interface ACMESettings {
 
 export interface TLSCertificate {
   id: number;
+  managed_by?: "db" | "system";
   name: string;
   usage: "panel" | "mail" | "web" | "wildcard" | "custom";
   primary_domain: string;
@@ -191,6 +192,16 @@ export function renewCertificate(id: number) {
     `/api/v1/system/certificates/${id}/renew`,
     {
       method: "POST",
+    },
+  );
+}
+
+export function renewDomainCertificate(domain: string) {
+  return request<{ domain: string; status: string }>(
+    "/api/v1/system/certificates/renew-domain",
+    {
+      method: "POST",
+      body: JSON.stringify({ domain }),
     },
   );
 }

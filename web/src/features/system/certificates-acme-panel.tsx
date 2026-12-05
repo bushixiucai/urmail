@@ -35,6 +35,7 @@ import {
   issueCertificate,
   listCertificates,
   renewCertificate,
+  renewDomainCertificate,
   updateACMESettings,
   uploadCertificate,
   type ACMESettings,
@@ -62,7 +63,7 @@ export function CertificatesAcmePanel() {
   const [creds, setCreds] = useState<PlatformDNSCredential[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueDomain, setIssueDomain] = useState("");
@@ -193,11 +194,19 @@ export function CertificatesAcmePanel() {
     }
   };
 
-  const handleRenew = async (id: number) => {
-    setBusyId(id);
+  const certRowKey = (cert: TLSCertificate) =>
+    `${cert.managed_by ?? "db"}-${cert.id}-${cert.primary_domain}-${cert.usage}`;
+
+  const handleRenew = async (cert: TLSCertificate) => {
+    const key = certRowKey(cert);
+    setBusyKey(key);
     setErrorText(null);
     try {
-      await renewCertificate(id);
+      if (cert.managed_by === "system" || cert.id <= 0) {
+        await renewDomainCertificate(cert.primary_domain);
+      } else {
+        await renewCertificate(cert.id);
+      }
       setFeedback(
         t("certificates.renewed_ok", { defaultValue: "证书续期成功。" }),
       );
@@ -205,15 +214,16 @@ export function CertificatesAcmePanel() {
     } catch (err) {
       setErrorText(errorMessage(err));
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
-  const handleDelete = async (id: number) => {
-    setBusyId(id);
+  const handleDelete = async (cert: TLSCertificate) => {
+    const key = certRowKey(cert);
+    setBusyKey(key);
     setErrorText(null);
     try {
-      await deleteCertificate(id);
+      await deleteCertificate(cert.id);
       setFeedback(
         t("certificates.deleted_ok", { defaultValue: "证书已删除。" }),
       );
@@ -221,7 +231,7 @@ export function CertificatesAcmePanel() {
     } catch (err) {
       setErrorText(errorMessage(err));
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
@@ -416,6 +426,10 @@ export function CertificatesAcmePanel() {
               <option value="panel">Panel</option>
               <option value="custom">Custom</option>
             </select>
+            <Button variant="outline" size="sm" onClick={() => void loadAll()}>
+              <RefreshCw className="mr-1.5 h-4 w-4" />
+              {t("common.refresh", { defaultValue: "刷新" })}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -469,70 +483,80 @@ export function CertificatesAcmePanel() {
                   </TableCell>
                 </TableRow>
               ) : (
-                certs.map((cert) => (
-                  <TableRow key={cert.id}>
-                    <TableCell>
-                      <div className="font-medium">{cert.primary_domain}</div>
-                      {cert.sans && cert.sans.length > 1 && (
-                        <div className="text-xs text-muted-foreground">
-                          {cert.sans.join(", ")}
-                        </div>
-                      )}
-                      {cert.last_error && (
-                        <div className="text-xs text-destructive mt-0.5">
-                          {cert.last_error}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{cert.usage}</Badge>
-                    </TableCell>
-                    <TableCell className="text-sm">{cert.source}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          cert.status === "active"
-                            ? "default"
-                            : cert.status === "error" ||
-                                cert.status === "expired"
-                              ? "destructive"
-                              : "secondary"
-                        }
-                      >
-                        {cert.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {cert.not_after
-                        ? new Date(cert.not_after).toLocaleDateString()
-                        : "-"}
-                    </TableCell>
-                    <TableCell className="text-right space-x-1">
-                      {cert.source !== "uploaded" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busyId === cert.id}
-                          onClick={() => handleRenew(cert.id)}
-                          title={t("certificates.renew", {
-                            defaultValue: "立即续期",
-                          })}
+                certs.map((cert) => {
+                  const rowKey = certRowKey(cert);
+                  return (
+                    <TableRow key={rowKey}>
+                      <TableCell>
+                        <div className="font-medium">{cert.primary_domain}</div>
+                        {cert.sans && cert.sans.length > 1 && (
+                          <div className="text-xs text-muted-foreground">
+                            {cert.sans.join(", ")}
+                          </div>
+                        )}
+                        {cert.issuer && (
+                          <div className="text-xs text-muted-foreground">
+                            {cert.issuer}
+                          </div>
+                        )}
+                        {cert.last_error && (
+                          <div className="text-xs text-destructive mt-0.5">
+                            {cert.last_error}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">{cert.usage}</Badge>
+                      </TableCell>
+                      <TableCell className="text-sm">{cert.source}</TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            cert.status === "active"
+                              ? "default"
+                              : cert.status === "error" ||
+                                  cert.status === "expired"
+                                ? "destructive"
+                                : "secondary"
+                          }
                         >
-                          <RefreshCw className="h-4 w-4" />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busyId === cert.id}
-                        onClick={() => handleDelete(cert.id)}
-                        title={t("common.delete", { defaultValue: "删除" })}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
+                          {cert.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {cert.not_after
+                          ? new Date(cert.not_after).toLocaleDateString()
+                          : "-"}
+                      </TableCell>
+                      <TableCell className="text-right space-x-1">
+                        {cert.source !== "uploaded" && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyKey === rowKey}
+                            onClick={() => handleRenew(cert)}
+                            title={t("certificates.renew", {
+                              defaultValue: "立即续期",
+                            })}
+                          >
+                            <RefreshCw className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {cert.managed_by !== "system" && cert.id > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyKey === rowKey}
+                            onClick={() => handleDelete(cert)}
+                            title={t("common.delete", { defaultValue: "删除" })}
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>

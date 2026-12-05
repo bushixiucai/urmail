@@ -277,12 +277,17 @@ func New(opts Options) *gin.Engine {
 	dnsPlanHandler := &handlers.DNSPlanHandler{Store: appQueries, Service: opts.DNSPlans}
 	platformDNSCredHandler := &handlers.PlatformDNSCredentialHandler{Store: appQueries, Service: opts.DNSPlans}
 	deploymentPreflightHandler := &handlers.DeploymentPreflightHandler{Pool: opts.AppPool, Store: appQueries, Hostname: opts.MyHostname, Agent: opts.DNSAuthorityAgent}
+	adminEmail := ""
+	if strings.TrimSpace(opts.PrimaryDomain) != "" {
+		adminEmail = "hostmaster@" + strings.TrimSpace(opts.PrimaryDomain)
+	}
 	systemCertHandler := &handlers.SystemCertificateHandler{
 		Store:       appQueries,
 		Secrets:     opts.Secrets,
 		AgentSocket: opts.AgentSocket,
 		Reconcile:   opts.Reconcile,
 		PrimaryHost: opts.MyHostname,
+		AdminEmail:  adminEmail,
 	}
 	caddySitesHandler := &handlers.CaddySitesHandler{
 		Store:           appQueries,
@@ -901,6 +906,7 @@ func New(opts Options) *gin.Engine {
 		superAdminProbes.POST("/system/certificates/issue", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
 		superAdminProbes.POST("/system/certificates/upload", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
 		superAdminProbes.POST("/system/certificates/:id/renew", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
+		superAdminProbes.POST("/system/certificates/renew-domain", systemCertHandler.RenewDomainCertificate)
 		superAdminProbes.POST("/system/caddy-sites/preview", caddySitesHandler.Preview)
 		superAdminProbes.POST("/system/caddy-sites/dns-probe", caddySitesHandler.DNSProbe)
 		superAdminProbes.POST("/system/caddy-sites/:id/dns-sync", caddySitesHandler.DNSSync)

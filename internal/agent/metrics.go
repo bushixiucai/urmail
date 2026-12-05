@@ -17,7 +17,7 @@ var agentDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "urm
 func (c *Client) Do(ctx context.Context, op string, params any) (*agentd.Response, error) {
 	label := op
 	switch op {
-	case agentd.OpHostObserve, agentd.OpMailLogRead, agentd.OpPostfixQueue, agentd.OpConfigApply, agentd.OpConfigStatus, agentd.OpCertificateStatus, agentd.OpCertificateIssue, agentd.OpCertificateRenew, agentd.OpMailboxExpunge, agentd.OpSieveActivate, agentd.OpCaddyValidate, agentd.OpSiteDeployZip, agentd.OpSiteListFiles, agentd.OpSiteClear, agentd.OpCertificateManage:
+	case agentd.OpHostObserve, agentd.OpMailLogRead, agentd.OpPostfixQueue, agentd.OpConfigApply, agentd.OpConfigStatus, agentd.OpCertificateStatus, agentd.OpCertificateIssue, agentd.OpCertificateRenew, agentd.OpMailboxExpunge, agentd.OpSieveActivate, agentd.OpCaddyValidate, agentd.OpSiteDeployZip, agentd.OpSiteListFiles, agentd.OpSiteClear, agentd.OpCertificateManage, agentd.OpCertificateInventory:
 	default:
 		label = "unknown"
 	}

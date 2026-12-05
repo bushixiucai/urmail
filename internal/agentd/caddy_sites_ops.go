@@ -40,6 +40,8 @@ const (
 	OpSiteClear = "site.clear"
 	// OpCertificateManage manages custom/web/wildcard TLS certificates.
 	OpCertificateManage = "cert.manage"
+	// OpCertificateInventory lists on-disk panel and mail domain TLS certificates.
+	OpCertificateInventory = "cert.inventory"
 
 	maxSiteZipBytes          = 100 * 1024 * 1024 // 100 MiB
 	maxSiteUncompressedBytes = 300 * 1024 * 1024 // 300 MiB
@@ -612,4 +614,95 @@ func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefo
 		})
 		_, _, _ = m.ManageCertificate(payload)
 	}
+}
+
+// CertificateInventory scans on-disk panel and mail-domain certificates so
+// the unified Console certificate view surfaces all existing ACME certificates.
+func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, error) {
+	type diskCertItem struct {
+		Name          string     `json:"name"`
+		Usage         string     `json:"usage"`
+		PrimaryDomain string     `json:"primary_domain"`
+		SANs          []string   `json:"sans"`
+		Source        string     `json:"source"`
+		Issuer        string     `json:"issuer"`
+		NotBefore     *time.Time `json:"not_before,omitempty"`
+		NotAfter      *time.Time `json:"not_after,omitempty"`
+		Status        string     `json:"status"`
+		CertPath      string     `json:"cert_path"`
+	}
+	items := make([]diskCertItem, 0)
+	now := time.Now()
+	inspectFile := func(usage, fallbackDomain, canonicalPath string) {
+		raw, err := os.ReadFile(m.target(canonicalPath)) // #nosec G304 -- canonical agent cert path.
+		if err != nil {
+			return
+		}
+		leaf, err := parseLeafCertificate(raw)
+		if err != nil {
+			return
+		}
+		primary := caddysite.NormalizeFQDN(leaf.Subject.CommonName)
+		if primary == "" && len(leaf.DNSNames) > 0 {
+			primary = caddysite.NormalizeFQDN(leaf.DNSNames[0])
+		}
+		if primary == "" {
+			primary = fallbackDomain
+		}
+		sans := make([]string, 0, len(leaf.DNSNames))
+		for _, s := range leaf.DNSNames {
+			if ns := caddysite.NormalizeFQDN(s); ns != "" {
+				sans = append(sans, ns)
+			}
+		}
+		status := "active"
+		if now.After(leaf.NotAfter) {
+			status = "expired"
+		} else if leaf.Issuer.String() == leaf.Subject.String() {
+			status = "pending"
+		} else if leaf.NotAfter.Sub(now) <= 30*24*time.Hour {
+			status = "expiring"
+		}
+		nb := leaf.NotBefore.UTC()
+		na := leaf.NotAfter.UTC()
+		issuer := leaf.Issuer.CommonName
+		if issuer == "" && len(leaf.Issuer.Organization) > 0 {
+			issuer = leaf.Issuer.Organization[0]
+		}
+		items = append(items, diskCertItem{
+			Name:          primary,
+			Usage:         usage,
+			PrimaryDomain: primary,
+			SANs:          sans,
+			Source:        "acme_http01",
+			Issuer:        issuer,
+			NotBefore:     &nb,
+			NotAfter:      &na,
+			Status:        status,
+			CertPath:      canonicalPath,
+		})
+	}
+
+	panelCert := filepath.Join(m.root, "certs/panel/fullchain.pem")
+	inspectFile("panel", m.hostname(), panelCert)
+
+	domainsDir := m.target(filepath.Join(m.root, "certs/domains"))
+	if entries, err := os.ReadDir(domainsDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".cert") {
+				continue
+			}
+			dom := strings.TrimSuffix(e.Name(), ".cert")
+			inspectFile("mail", dom, filepath.Join(m.root, "certs/domains", e.Name()))
+		}
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Usage != items[j].Usage {
+			return items[i].Usage < items[j].Usage
+		}
+		return items[i].PrimaryDomain < items[j].PrimaryDomain
+	})
+	out, _ := json.Marshal(map[string]any{"certificates": items})
+	return string(out), "", nil
 }
