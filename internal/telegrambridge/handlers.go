@@ -377,6 +377,7 @@ func (h *Handler) MailInbox(c *gin.Context) {
 		TenantID       int64  `json:"tenant_id"`
 		MailboxID      int64  `json:"mailbox_id"`
 		Folder         string `json:"folder"`
+		UnreadOnly     bool   `json:"unread_only"`
 		Limit          int    `json:"limit"`
 		Offset         int    `json:"offset"`
 	}
@@ -384,7 +385,7 @@ func (h *Handler) MailInbox(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
 		return
 	}
-	res, err := h.MailOps.ListMessages(c.Request.Context(), req.TelegramChatID, req.TenantID, req.MailboxID, req.Folder, "", false, req.Limit, req.Offset)
+	res, err := h.MailOps.ListMessages(c.Request.Context(), req.TelegramChatID, req.TenantID, req.MailboxID, req.Folder, "", req.UnreadOnly, req.Limit, req.Offset)
 	if err != nil {
 		writeBridgeError(c, err)
 		return
@@ -560,11 +561,12 @@ func (h *Handler) OpsStatus(c *gin.Context) {
 		writeBridgeError(c, err)
 		return
 	}
-	enrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
+	EnrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
 	c.JSON(http.StatusOK, status)
 }
 
-func enrichOpsStatusWithQueue(ctx context.Context, status map[string]any, queue QueueReader) {
+// EnrichOpsStatusWithQueue enriches an ops status map with live Postfix queue counts.
+func EnrichOpsStatusWithQueue(ctx context.Context, status map[string]any, queue QueueReader) {
 	if status == nil || queue == nil {
 		return
 	}

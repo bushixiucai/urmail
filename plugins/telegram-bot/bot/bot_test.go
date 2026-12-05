@@ -8,8 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,9 +22,29 @@ import (
 	"github.com/bushixiucai/urmail/plugins/telegram-bot/bot"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
+
 type sentTelegramMsg struct {
 	BotToken string
 	Req      bot.SendMessageRequest
+}
+
+type chatCommandCall struct {
+	ChatID       int64
+	LanguageCode string
+	Commands     []bot.BotCommand
+}
+
+type inboxCall struct {
+	ChatID     int64
+	MailboxID  int64
+	UnreadOnly bool
+	Limit      int
+	Offset     int
 }
 
 type pollCall struct {
@@ -32,16 +55,17 @@ type pollCall struct {
 }
 
 type fakeTelegram struct {
-	mu          sync.Mutex
-	baseURL     string
-	messages    []sentTelegramMsg
-	edits       []bot.EditMessageRequest
-	deleted     []int64
-	callbacks   []string
-	commands    [][]bot.BotCommand
-	menuButtons []string
-	pollCalls   []pollCall
-	pollQueue   [][]bot.TelegramUpdate
+	mu           sync.Mutex
+	baseURL      string
+	messages     []sentTelegramMsg
+	edits        []bot.EditMessageRequest
+	deleted      []int64
+	callbacks    []string
+	commands     [][]bot.BotCommand
+	chatCommands []chatCommandCall
+	menuButtons  []string
+	pollCalls    []pollCall
+	pollQueue    [][]bot.TelegramUpdate
 }
 
 func (f *fakeTelegram) SetBaseURL(u string) {
@@ -75,6 +99,19 @@ func (f *fakeTelegram) SetMyCommands(_ context.Context, _ string, _ string, comm
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commands = append(f.commands, commands)
+	return nil
+}
+
+func (f *fakeTelegram) SetChatCommands(_ context.Context, _ string, chatID int64, languageCode string, commands []bot.BotCommand) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make([]bot.BotCommand, len(commands))
+	copy(cp, commands)
+	f.chatCommands = append(f.chatCommands, chatCommandCall{
+		ChatID:       chatID,
+		LanguageCode: languageCode,
+		Commands:     cp,
+	})
 	return nil
 }
 
@@ -148,6 +185,8 @@ type fakeBackend struct {
 	opsAuthChats    map[int64]bool
 	panelChats      map[int64]bool
 	unbindCalls     []bot.UnbindRequest
+	inboxCalls      []inboxCall
+	inboxByMailbox  map[int64][]bot.InboxMessageSummary
 }
 
 func newFakeBackend() *fakeBackend {
@@ -159,6 +198,7 @@ func newFakeBackend() *fakeBackend {
 		messagesByRef:   make(map[string]bot.MailMessage),
 		opsAuthChats:    map[int64]bool{9001: true},
 		panelChats:      make(map[int64]bool),
+		inboxByMailbox:  make(map[int64][]bot.InboxMessageSummary),
 		summaryText:     "Concise AI summary",
 		opsStatus: bot.OpsStatus{
 			QueueDepth:       3,
@@ -241,26 +281,67 @@ func (b *fakeBackend) ToggleMailboxNotify(_ context.Context, chatID, mailboxID i
 	return bot.MailboxBinding{}, fmt.Errorf("mailbox not found")
 }
 
-func (b *fakeBackend) ListInbox(_ context.Context, chatID, mailboxID int64, limit, offset int) (bot.InboxPageResult, error) {
+func (b *fakeBackend) ListInbox(_ context.Context, chatID, mailboxID int64, unreadOnly bool, limit, offset int) (bot.InboxPageResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.inboxCalls = append(b.inboxCalls, inboxCall{
+		ChatID:     chatID,
+		MailboxID:  mailboxID,
+		UnreadOnly: unreadOnly,
+		Limit:      limit,
+		Offset:     offset,
+	})
 	list := b.mailboxesByChat[chatID]
 	if len(list) == 0 {
 		return bot.InboxPageResult{}, bot.ErrNotBound
 	}
-	addr := list[0].MailboxAddress
-	mbID := list[0].MailboxID
+	selected := list[0]
+	for _, mb := range list {
+		if mb.IsDefault {
+			selected = mb
+			break
+		}
+	}
 	if mailboxID > 0 {
-		mbID = mailboxID
+		for _, mb := range list {
+			if mb.MailboxID == mailboxID {
+				selected = mb
+				break
+			}
+		}
+		if selected.MailboxID != mailboxID {
+			selected.MailboxID = mailboxID
+		}
+	}
+	allMsgs, hasCustom := b.inboxByMailbox[selected.MailboxID]
+	if !hasCustom {
+		allMsgs = []bot.InboxMessageSummary{
+			{UID: 101, Subject: "Project Alpha", From: "sender@partner.com", Unread: true},
+		}
+	}
+	var filtered []bot.InboxMessageSummary
+	for _, m := range allMsgs {
+		if unreadOnly && !m.Unread {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	total := len(filtered)
+	start := offset
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if limit <= 0 || end > total {
+		end = total
 	}
 	return bot.InboxPageResult{
-		MailboxID:      mbID,
-		MailboxAddress: addr,
+		MailboxID:      selected.MailboxID,
+		MailboxAddress: selected.MailboxAddress,
 		Folder:         "INBOX",
-		Total:          1,
-		Messages: []bot.InboxMessageSummary{
-			{UID: 101, Subject: "Project Alpha", From: "sender@partner.com", Unread: true},
-		},
+		Total:          total,
+		HasMore:        end < total,
+		Messages:       filtered[start:end],
 	}, nil
 }
 
@@ -271,6 +352,9 @@ func (b *fakeBackend) ConsumeBindToken(_ context.Context, req bot.BindConsumeReq
 	res, ok := b.bindResults[req.Token]
 	if !ok {
 		return bot.BindConsumeResult{}, fmt.Errorf("invalid or expired token")
+	}
+	if res.Kind == "panel" {
+		b.panelChats[req.TelegramChatID] = true
 	}
 	if res.Kind == "mailbox" {
 		b.mailboxesByChat[req.TelegramChatID] = append(b.mailboxesByChat[req.TelegramChatID], bot.MailboxBinding{
@@ -339,7 +423,7 @@ func (b *fakeBackend) Unbind(_ context.Context, req bot.UnbindRequest) (bot.Unbi
 	var kept []bot.MailboxBinding
 	removed := 0
 	for _, mb := range list {
-		if strings.EqualFold(mb.MailboxAddress, req.Target) {
+		if strings.EqualFold(mb.MailboxAddress, req.Target) || strconv.FormatInt(mb.MailboxID, 10) == req.Target {
 			removed++
 		} else {
 			kept = append(kept, mb)
@@ -656,11 +740,11 @@ func TestEventAuthAndCrossTenantPolicyWithCompactCallbacks(t *testing.T) {
 
 	// 1. Send event for tA via Standard Webhooks HMAC signature.
 	evAData, _ := json.Marshal(bot.MessageReceivedData{
-		MailboxID: 999888777,
-		From:      "ceo@example.com",
-		Subject:   "Secret Merger",
-		Folder:    "INBOX",
-		UID:       42,
+		MailboxID:   999888777,
+		From:        "ceo@example.com",
+		Subject:     "Secret Merger",
+		Folder:      "INBOX",
+		UID:         42,
 		UIDValidity: 17000001,
 		Attachments: []bot.AttachmentMeta{
 			{Filename: "term-sheet.pdf", SizeBytes: 12288},
@@ -741,8 +825,11 @@ func TestEventAuthAndCrossTenantPolicyWithCompactCallbacks(t *testing.T) {
 	if !strings.Contains(msgB.Req.Text, "Concise AI summary") {
 		t.Fatalf("expected auto AI summary for allow_send + auto_summary_on_match, got %q", msgB.Req.Text)
 	}
-	if len(msgB.Req.Buttons) != 2 || len(msgB.Req.Buttons[0]) != 3 {
-		t.Fatalf("expected 2 button rows (sum/rd/rp + quick actions), got %+v", msgB.Req.Buttons)
+	if msgB.Req.ParseMode != "HTML" {
+		t.Fatalf("expected HTML parse_mode for new email notification, got %q", msgB.Req.ParseMode)
+	}
+	if len(msgB.Req.Buttons) != 2 || len(msgB.Req.Buttons[0]) != 4 || len(msgB.Req.Buttons[1]) != 1 || !strings.HasPrefix(msgB.Req.Buttons[1][0].CallbackData, "sum:") {
+		t.Fatalf("expected compact 2-row buttons (4 quick actions + sum), got %+v", msgB.Req.Buttons)
 	}
 	for _, row := range msgB.Req.Buttons {
 		for _, btn := range row {
@@ -1212,5 +1299,655 @@ func TestStrictRoleBasedAuthorizationAndCallbacks(t *testing.T) {
 	})
 	if got := tg.callbacks[len(tg.callbacks)-1]; !strings.Contains(got, "bind") {
 		t.Fatalf("expected BindRequired ack on stale callback, got %q", got)
+	}
+}
+
+func TestHTMLEscapingHostileInputsAndHTTPClientWire(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.summaryText = `Summary with <script>alert("xss")</script> & <b>raw</b>`
+	backend.dispatchByKey["t1"] = bot.DispatchContext{
+		Tenant: bot.TenantConfig{
+			TenantID:              "t1",
+			Enabled:               true,
+			ContentPolicy:         bot.PolicyAllowSend,
+			NotifyAnomalousLogins: true,
+			NotifyTenantAlerts:    true,
+			AdminChatIDs:          []int64{9901},
+		},
+		MailboxBindings: []bot.MailboxBinding{
+			{
+				TenantID:           "t1",
+				MailboxID:          42,
+				MailboxAddress:     `a&b@example.com`,
+				TelegramChatID:     1001,
+				Locale:             "en",
+				NotifyEnabled:      true,
+				AutoSummaryOnMatch: true,
+			},
+		},
+		OpsChatIDs: []int64{9902},
+	}
+
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Hostile new email notification
+	mailRaw, _ := json.Marshal(bot.MessageReceivedData{
+		MailboxID:   42,
+		From:        `Mallory <mallory&evil@example.com>`,
+		Subject:     `<script>alert("pwn")</script> & <b>urgent</b>`,
+		Folder:      `INBOX/<tag>`,
+		UID:         7,
+		UIDValidity: 99,
+		Attachments: []bot.AttachmentMeta{{Filename: `<invoice>&"1".pdf`, SizeBytes: 2048}},
+	})
+	if err := b.HandleEvent(ctx, bot.EventEnvelope{
+		Type:     bot.EventMessageReceived,
+		TenantID: "t1",
+		Data:     mailRaw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mailMsg, _ := tg.last()
+	if mailMsg.Req.ParseMode != "HTML" {
+		t.Fatalf("expected HTML parse_mode, got %q", mailMsg.Req.ParseMode)
+	}
+	if strings.Contains(mailMsg.Req.Text, "<script>") || strings.Contains(mailMsg.Req.Text, "<invoice>") {
+		t.Fatalf("unescaped hostile HTML leaked into message: %q", mailMsg.Req.Text)
+	}
+	if !strings.Contains(mailMsg.Req.Text, "&lt;script&gt;alert(&#34;pwn&#34;)&lt;/script&gt; &amp; &lt;b&gt;urgent&lt;/b&gt;") {
+		t.Fatalf("expected escaped subject in HTML card, got %q", mailMsg.Req.Text)
+	}
+	if !strings.Contains(mailMsg.Req.Text, "<blockquote>Summary with &lt;script&gt;") {
+		t.Fatalf("expected escaped AI summary inside blockquote, got %q", mailMsg.Req.Text)
+	}
+	if !strings.Contains(mailMsg.Req.Text, "<code>a&amp;b@example.com</code>") {
+		t.Fatalf("expected escaped mailbox inside code tag, got %q", mailMsg.Req.Text)
+	}
+
+	// 2. Hostile backup alert
+	backupRaw, _ := json.Marshal(bot.BackupFailedData{
+		Target: "s3://<bucket>&prod",
+		Error:  `EOF <timeout> & "retry"`,
+	})
+	if err := b.HandleEvent(ctx, bot.EventEnvelope{
+		Type:     bot.EventBackupFailed,
+		TenantID: "t1",
+		Data:     backupRaw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backupMsg, _ := tg.last()
+	if backupMsg.Req.ParseMode != "HTML" || strings.Contains(backupMsg.Req.Text, "<bucket>") || !strings.Contains(backupMsg.Req.Text, "&lt;timeout&gt;") {
+		t.Fatalf("expected escaped HTML backup alert, got %+v", backupMsg.Req)
+	}
+
+	// 3. Wire-level check on HTTPTelegramClient for parse_mode and SetChatCommands scope
+	var captured []map[string]any
+	rtClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			payload["_path"] = r.URL.Path
+			captured = append(captured, payload)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	httpTG := bot.NewHTTPTelegramClient("https://api.telegram.test", rtClient)
+	if err := httpTG.SendMessage(ctx, "tok1", bot.SendMessageRequest{
+		ChatID:    123,
+		Text:      "<b>hi</b>",
+		ParseMode: "HTML",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpTG.EditMessageText(ctx, "tok1", bot.EditMessageRequest{
+		ChatID:    123,
+		MessageID: 9,
+		Text:      "<i>updated</i>",
+		ParseMode: "HTML",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpTG.SetChatCommands(ctx, "tok1", 123, "", []bot.BotCommand{{Command: "start", Description: "Menu"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 3 {
+		t.Fatalf("expected 3 HTTP calls, got %d", len(captured))
+	}
+	if captured[0]["parse_mode"] != "HTML" || captured[1]["parse_mode"] != "HTML" {
+		t.Fatalf("expected parse_mode HTML on sendMessage/editMessageText, got %+v", captured)
+	}
+	scope, ok := captured[2]["scope"].(map[string]any)
+	if !ok || scope["type"] != "chat" || scope["chat_id"] != float64(123) {
+		t.Fatalf("expected chat scope on SetChatCommands, got %+v", captured[2])
+	}
+}
+
+func TestCompactTwoRowCardAndInPlaceActionButtons(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.dispatchByKey["t1"] = bot.DispatchContext{
+		Tenant: bot.TenantConfig{
+			TenantID:      "t1",
+			Enabled:       true,
+			ContentPolicy: bot.PolicyAllowSend,
+		},
+		MailboxBindings: []bot.MailboxBinding{
+			{
+				TenantID:       "t1",
+				MailboxID:      42,
+				MailboxAddress: "alice@example.com",
+				TelegramChatID: 7001,
+				Locale:         "zh-CN",
+				NotifyEnabled:  true,
+			},
+		},
+	}
+	backend.messagesByRef[refKey(42, "INBOX", 55, 88)] = bot.MailMessage{
+		TenantID:    "t1",
+		MailboxID:   42,
+		Folder:      "INBOX",
+		UID:         55,
+		UIDValidity: 88,
+		From:        "boss@example.com",
+		Subject:     "Q4 <Plan> & Notes",
+		BodyText:    "Body with <tag> & details",
+	}
+
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Push notification has compact 2-row keyboard: [Read, Star, Archive, Spam] + [Summary, Open Email]
+	mailRaw, _ := json.Marshal(bot.MessageReceivedData{
+		MailboxID:   42,
+		From:        "boss@example.com",
+		Subject:     "Q4 <Plan> & Notes",
+		Folder:      "INBOX",
+		UID:         55,
+		UIDValidity: 88,
+	})
+	if err := b.HandleEvent(ctx, bot.EventEnvelope{
+		Type:     bot.EventMessageReceived,
+		TenantID: "t1",
+		Data:     mailRaw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notif, _ := tg.last()
+	if len(notif.Req.Buttons) != 2 || len(notif.Req.Buttons[0]) != 4 || len(notif.Req.Buttons[1]) != 2 {
+		t.Fatalf("expected 2-row compact buttons (4 triage + 2 secondary), got %+v", notif.Req.Buttons)
+	}
+	if !strings.HasPrefix(notif.Req.Buttons[0][0].CallbackData, "ac:r:") ||
+		!strings.HasPrefix(notif.Req.Buttons[0][1].CallbackData, "ac:s:") ||
+		!strings.HasPrefix(notif.Req.Buttons[0][2].CallbackData, "ac:a:") ||
+		!strings.HasPrefix(notif.Req.Buttons[0][3].CallbackData, "ac:j:") {
+		t.Fatalf("unexpected row 1 triage order: %+v", notif.Req.Buttons[0])
+	}
+	if !strings.HasPrefix(notif.Req.Buttons[1][0].CallbackData, "sum:") || notif.Req.Buttons[1][1].WebApp == nil {
+		t.Fatalf("unexpected row 2 buttons (expected sum + WebApp): %+v", notif.Req.Buttons[1])
+	}
+
+	// Simulate Telegram plain-text stripped callback message text (containing raw <Plan> & Notes).
+	plainCardText := "📩 Q4 <Plan> & Notes\n👤 boss@example.com\n📥 alice@example.com · INBOX"
+
+	// 2. Click ac:r (mark read) -> appends badge, escapes HTML, preserves Star/Archive/Spam + Open Mini App
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-r1",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: plainCardText},
+			Data:    notif.Req.Buttons[0][0].CallbackData,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	edit1 := tg.edits[len(tg.edits)-1]
+	if edit1.ParseMode != "HTML" || !strings.Contains(edit1.Text, "&lt;Plan&gt; &amp; Notes") || !strings.Contains(edit1.Text, "<i>✓ 已标记为已读</i>") {
+		t.Fatalf("unexpected edit after ac:r: %+v", edit1)
+	}
+	if len(edit1.Buttons) != 2 || len(edit1.Buttons[0]) != 3 || !strings.HasPrefix(edit1.Buttons[0][0].CallbackData, "ac:s:") || edit1.Buttons[1][0].WebApp == nil {
+		t.Fatalf("expected remaining [Star, Archive, Spam] + [MiniApp] after ac:r, got %+v", edit1.Buttons)
+	}
+
+	// 3. Re-clicking ac:r on the already-badged card does NOT duplicate the badge
+	afterReadPlain := plainCardText + "\n\n✓ 已标记为已读"
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-r2",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: afterReadPlain},
+			Data:    notif.Req.Buttons[0][0].CallbackData,
+		},
+	})
+	editDup := tg.edits[len(tg.edits)-1]
+	if strings.Count(editDup.Text, "已标记为已读") != 1 {
+		t.Fatalf("expected deduplicated read badge, got %q", editDup.Text)
+	}
+
+	// 4. Click ac:s (star) after ac:r -> combines badges, preserves [Archive, Spam] + [MiniApp]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-s1",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: afterReadPlain},
+			Data:    notif.Req.Buttons[0][1].CallbackData,
+		},
+	})
+	editStar := tg.edits[len(tg.edits)-1]
+	if !strings.Contains(editStar.Text, "<i>✓ 已标记为已读 · ⭐ 已加星标</i>") {
+		t.Fatalf("expected combined read+star badge, got %q", editStar.Text)
+	}
+	if len(editStar.Buttons) != 2 || len(editStar.Buttons[0]) != 2 || editStar.Buttons[1][0].WebApp == nil {
+		t.Fatalf("expected [Archive, Spam] + [MiniApp] after read+star, got %+v", editStar.Buttons)
+	}
+
+	// 5. Click ac:a (archive) -> collapses triage row, keeps ONLY [MiniApp]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-a1",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: afterReadPlain},
+			Data:    notif.Req.Buttons[0][2].CallbackData,
+		},
+	})
+	editArch := tg.edits[len(tg.edits)-1]
+	if !strings.Contains(editArch.Text, "<i>📥 已归档</i>") {
+		t.Fatalf("expected archive badge, got %q", editArch.Text)
+	}
+	if len(editArch.Buttons) != 1 || len(editArch.Buttons[0]) != 1 || editArch.Buttons[0][0].WebApp == nil {
+		t.Fatalf("expected triage row collapsed to only MiniApp button on archive, got %+v", editArch.Buttons)
+	}
+
+	// 6. Click ac:j (spam) -> collapses triage row, keeps ONLY [MiniApp]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-j1",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: plainCardText},
+			Data:    notif.Req.Buttons[0][3].CallbackData,
+		},
+	})
+	editSpam := tg.edits[len(tg.edits)-1]
+	if !strings.Contains(editSpam.Text, "<i>🚫 已举报为垃圾邮件</i>") || len(editSpam.Buttons) != 1 || editSpam.Buttons[0][0].WebApp == nil {
+		t.Fatalf("expected spam collapse to MiniApp button, got %+v", editSpam)
+	}
+
+	// 7. Backwards-compatible rd: callback still works with HTML escaping
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-rd",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "zh"},
+			Message: &bot.TelegramMessage{MessageID: 301, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    "rd:42:I:55:88",
+		},
+	})
+	rdMsg, _ := tg.last()
+	if rdMsg.Req.ParseMode != "HTML" || !strings.Contains(rdMsg.Req.Text, "&lt;tag&gt; &amp; details") {
+		t.Fatalf("expected legacy rd: callback to still render escaped HTML, got %+v", rdMsg.Req)
+	}
+}
+
+func TestInboxUnreadToggleMailboxSwitcherAndNavigation(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.mailboxesByChat[7001] = []bot.MailboxBinding{
+		{MailboxID: 42, MailboxAddress: "alice@example.com", Locale: "zh-CN", IsDefault: true, NotifyEnabled: true},
+		{MailboxID: 43, MailboxAddress: "work@example.com", Locale: "zh-CN", IsDefault: false, NotifyEnabled: true},
+	}
+	backend.inboxByMailbox[42] = []bot.InboxMessageSummary{
+		{UID: 1, Subject: "Unread <Alert>", From: "ops@example.com", Unread: true},
+		{UID: 2, Subject: "Already Read", From: "news@example.com", Unread: false},
+	}
+	backend.inboxByMailbox[43] = []bot.InboxMessageSummary{
+		{UID: 9, Subject: "Work Unread", From: "ceo@example.com", Unread: true},
+	}
+
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. /inbox -> HTML card, unread toggle, mailbox switcher (>1 mailbox), and « 返回主菜单
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: "/inbox"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inbMsg, _ := tg.last()
+	if inbMsg.Req.ParseMode != "HTML" || !strings.Contains(inbMsg.Req.Text, "&lt;Alert&gt;") || !strings.Contains(inbMsg.Req.Text, "Already Read") {
+		t.Fatalf("unexpected /inbox HTML text: %+v", inbMsg.Req)
+	}
+	var hasUnreadToggle, hasSwitch43, hasHomeBtn bool
+	for _, row := range inbMsg.Req.Buttons {
+		for _, btn := range row {
+			if btn.CallbackData == "inb:42:0:1" {
+				hasUnreadToggle = true
+			}
+			if btn.CallbackData == "inb:43:0:0" {
+				hasSwitch43 = true
+			}
+			if btn.CallbackData == "menu:home" {
+				hasHomeBtn = true
+			}
+		}
+	}
+	if !hasUnreadToggle || !hasSwitch43 || !hasHomeBtn {
+		t.Fatalf("missing inbox controls (toggle=%v switch43=%v home=%v): %+v", hasUnreadToggle, hasSwitch43, hasHomeBtn, inbMsg.Req.Buttons)
+	}
+
+	// 2. Toggle unread-only via inb:42:0:1
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-u1",
+			From:    bot.TelegramUser{ID: 7001},
+			Message: &bot.TelegramMessage{MessageID: 50, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    "inb:42:0:1",
+		},
+	})
+	lastCall := backend.inboxCalls[len(backend.inboxCalls)-1]
+	if !lastCall.UnreadOnly || lastCall.MailboxID != 42 {
+		t.Fatalf("expected ListInbox(mb=42, unreadOnly=true), got %+v", lastCall)
+	}
+	editUnread := tg.edits[len(tg.edits)-1]
+	if strings.Contains(editUnread.Text, "Already Read") || !strings.Contains(editUnread.Text, "&lt;Alert&gt;") {
+		t.Fatalf("expected only unread messages in unread view, got %q", editUnread.Text)
+	}
+
+	// 3. Switch to mailbox 43 keeping unread filter via inb:43:0:1
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-sw43",
+			From:    bot.TelegramUser{ID: 7001},
+			Message: &bot.TelegramMessage{MessageID: 50, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    "inb:43:0:1",
+		},
+	})
+	edit43 := tg.edits[len(tg.edits)-1]
+	if !strings.Contains(edit43.Text, "work@example.com") || !strings.Contains(edit43.Text, "Work Unread") {
+		t.Fatalf("expected mailbox 43 unread inbox, got %q", edit43.Text)
+	}
+
+	// 4. Legacy 3-part callback inb:42:0 remains backwards compatible (unreadOnly=false)
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-legacy",
+			From:    bot.TelegramUser{ID: 7001},
+			Message: &bot.TelegramMessage{MessageID: 50, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    "inb:42:0",
+		},
+	})
+	if backend.inboxCalls[len(backend.inboxCalls)-1].UnreadOnly {
+		t.Fatalf("expected legacy inb:42:0 callback to default unreadOnly=false")
+	}
+
+	// 5. /mailboxes includes « 返回主菜单 button
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, Text: "/mailboxes"},
+	})
+	mbMsg, _ := tg.last()
+	lastRow := mbMsg.Req.Buttons[len(mbMsg.Req.Buttons)-1]
+	if mbMsg.Req.ParseMode != "HTML" || len(lastRow) != 1 || lastRow[0].CallbackData != "menu:home" {
+		t.Fatalf("expected /mailboxes HTML card with menu:home button at bottom, got %+v", mbMsg.Req)
+	}
+}
+
+func TestOpsRefreshTimestampAndGroupNavigation(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.opsAuthChats[9001] = true
+	backend.opsAuthChats[-100777] = true
+
+	clock := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	b, err := bot.New(bot.Config{
+		BotToken:           "plat-tok",
+		PlatformOpsChatIDs: []int64{9001, -100777},
+		Telegram:           tg,
+		Backend:            backend,
+		Now:                func() time.Time { return clock },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Private /ops has timestamp AND « Main Menu button
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 9001, Type: "private"}, From: &bot.TelegramUser{ID: 9001, LanguageCode: "en"}, Text: "/ops"},
+	})
+	privOps, _ := tg.last()
+	if privOps.Req.ParseMode != "HTML" || !strings.Contains(privOps.Req.Text, "<i>Updated: 12:00:00 UTC</i>") {
+		t.Fatalf("expected HTML /ops with UTC timestamp, got %+v", privOps.Req)
+	}
+	if len(privOps.Req.Buttons) != 2 || privOps.Req.Buttons[1][0].CallbackData != "menu:home" {
+		t.Fatalf("expected private /ops to include menu:home button, got %+v", privOps.Req.Buttons)
+	}
+
+	// 2. Refresh 5 seconds later produces updated timestamp text
+	clock = clock.Add(5 * time.Second)
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-ops-ref",
+			From:    bot.TelegramUser{ID: 9001, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 77, Chat: bot.TelegramChat{ID: 9001, Type: "private"}},
+			Data:    "ops:ref",
+		},
+	})
+	refEdit := tg.edits[len(tg.edits)-1]
+	if !strings.Contains(refEdit.Text, "<i>Updated: 12:00:05 UTC</i>") || refEdit.Text == privOps.Req.Text {
+		t.Fatalf("expected refreshed /ops timestamp to advance, got %q", refEdit.Text)
+	}
+
+	// 3. Group /ops has timestamp and Refresh button, but NO menu:home button
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: -100777, Type: "supergroup"}, From: &bot.TelegramUser{ID: 9001, LanguageCode: "en"}, Text: "/ops"},
+	})
+	grpOps, _ := tg.last()
+	if len(grpOps.Req.Buttons) != 1 || grpOps.Req.Buttons[0][0].CallbackData != "ops:ref" {
+		t.Fatalf("expected group /ops to have ONLY refresh button (no menu:home), got %+v", grpOps.Req.Buttons)
+	}
+}
+
+func TestNonCommandGuideCooldownAndGroupSilence(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.mailboxesByChat[7002] = []bot.MailboxBinding{
+		{MailboxID: 42, MailboxAddress: "alice@example.com", Locale: "en", IsDefault: true, NotifyEnabled: true},
+	}
+
+	clock := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+		Now:        func() time.Time { return clock },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Unbound private chat non-command text -> friendly guide + Mini App button
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, From: &bot.TelegramUser{ID: 7001, LanguageCode: "en"}, Text: "hello"},
+	})
+	if len(tg.all()) != 1 {
+		t.Fatalf("expected 1 guide message, got %d", len(tg.all()))
+	}
+	m1, _ := tg.last()
+	if m1.Req.ParseMode != "HTML" || len(m1.Req.Buttons) != 1 || m1.Req.Buttons[0][0].WebApp == nil {
+		t.Fatalf("expected unbound guide with Mini App button, got %+v", m1.Req)
+	}
+
+	// 2. Second message within 60s cooldown -> silently suppressed
+	clock = clock.Add(30 * time.Second)
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, From: &bot.TelegramUser{ID: 7001, LanguageCode: "en"}, Text: "hello again"},
+	})
+	if len(tg.all()) != 1 {
+		t.Fatalf("expected message within 60s cooldown to be suppressed, got %d total", len(tg.all()))
+	}
+
+	// 3. After 60s cooldown expires -> guide sent again
+	clock = clock.Add(31 * time.Second)
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, From: &bot.TelegramUser{ID: 7001, LanguageCode: "en"}, Text: "still there?"},
+	})
+	if len(tg.all()) != 2 {
+		t.Fatalf("expected guide after cooldown expiry, got %d total", len(tg.all()))
+	}
+
+	// 4. Bound private chat non-command text -> concise guide + [Mini App, Main Menu]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7002, Type: "private"}, From: &bot.TelegramUser{ID: 7002, LanguageCode: "en"}, Text: "hi bot"},
+	})
+	mBound, _ := tg.last()
+	if len(mBound.Req.Buttons) != 1 || len(mBound.Req.Buttons[0]) != 2 || mBound.Req.Buttons[0][0].WebApp == nil || mBound.Req.Buttons[0][1].CallbackData != "menu:home" {
+		t.Fatalf("expected bound guide with [MiniApp, menu:home], got %+v", mBound.Req.Buttons)
+	}
+
+	// 5. Group chat non-command text -> completely silent
+	beforeGroup := len(tg.all())
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: -100999, Type: "supergroup"}, From: &bot.TelegramUser{ID: 7002}, Text: "regular group chat"},
+	})
+	if len(tg.all()) != beforeGroup {
+		t.Fatalf("expected group chat non-command text to stay silent, got %d new messages", len(tg.all())-beforeGroup)
+	}
+}
+
+func TestPerChatDynamicSlashCommands(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.bindResults["tok-mb"] = bot.BindConsumeResult{
+		Kind:           "mailbox",
+		TenantID:       "t1",
+		MailboxID:      42,
+		MailboxAddress: "alice@example.com",
+		Locale:         "en",
+	}
+	backend.bindResults["tok-panel"] = bot.BindConsumeResult{
+		Kind:   "panel",
+		UserID: "u-admin",
+		Locale: "en",
+	}
+	backend.opsAuthChats[8002] = true
+
+	b, err := bot.New(bot.Config{
+		BotToken: "plat-tok",
+		Telegram: tg,
+		Backend:  backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	cmdNames := func(cmds []bot.BotCommand) []string {
+		out := make([]string, 0, len(cmds))
+		for _, c := range cmds {
+			out = append(out, c.Command)
+		}
+		return out
+	}
+
+	// 1. Unbound /start -> [start, bind, help]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8001, Type: "private"}, From: &bot.TelegramUser{ID: 8001, LanguageCode: "en"}, Text: "/start"},
+	})
+	if len(tg.chatCommands) == 0 {
+		t.Fatal("expected SetChatCommands call on /start")
+	}
+	gotUnbound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotUnbound, []string{"start", "bind", "help"}) {
+		t.Fatalf("unexpected unbound chat commands: %v", gotUnbound)
+	}
+
+	// 2. Bind mailbox via preview + bind:y -> [start, inbox, mailboxes, bind, unbind, help]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8001, Type: "private"}, From: &bot.TelegramUser{ID: 8001, LanguageCode: "en"}, Text: "/bind tok-mb"},
+	})
+	prevMsg, _ := tg.last()
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-bind-mb",
+			From:    bot.TelegramUser{ID: 8001, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 10, Chat: bot.TelegramChat{ID: 8001, Type: "private"}},
+			Data:    prevMsg.Req.Buttons[0][0].CallbackData,
+		},
+	})
+	gotMailbox := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotMailbox, []string{"start", "inbox", "mailboxes", "bind", "unbind", "help"}) {
+		t.Fatalf("unexpected mailbox chat commands: %v", gotMailbox)
+	}
+
+	// 3. Unbind via mb:unb_y -> reverts to [start, bind, help]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-unb-mb",
+			From:    bot.TelegramUser{ID: 8001, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 11, Chat: bot.TelegramChat{ID: 8001, Type: "private"}},
+			Data:    "mb:unb_y:42",
+		},
+	})
+	gotAfterUnbind := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotAfterUnbind, []string{"start", "bind", "help"}) {
+		t.Fatalf("unexpected commands after mb:unb_y: %v", gotAfterUnbind)
+	}
+
+	// 4. Ops-authorized panel-only admin bind -> [start, bind, unbind, ops, help]
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8002, Type: "private"}, From: &bot.TelegramUser{ID: 8002, LanguageCode: "en"}, Text: "/bind tok-panel"},
+	})
+	prevPanel, _ := tg.last()
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-bind-panel",
+			From:    bot.TelegramUser{ID: 8002, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 12, Chat: bot.TelegramChat{ID: 8002, Type: "private"}},
+			Data:    prevPanel.Req.Buttons[0][0].CallbackData,
+		},
+	})
+	gotPanelOps := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotPanelOps, []string{"start", "bind", "unbind", "ops", "help"}) {
+		t.Fatalf("unexpected ops-authorized panel commands: %v", gotPanelOps)
+	}
+
+	// 5. /unbind panel -> updates chat commands cleanly
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8002, Type: "private"}, From: &bot.TelegramUser{ID: 8002, LanguageCode: "en"}, Text: "/unbind panel"},
+	})
+	gotPanelUnbound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
+	if !slices.Equal(gotPanelUnbound, []string{"start", "bind", "ops", "help"}) {
+		t.Fatalf("unexpected commands after /unbind panel: %v", gotPanelUnbound)
 	}
 }

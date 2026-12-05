@@ -90,4 +90,28 @@ func TestMiniAppAndBindConfirmTokens(t *testing.T) {
 	if err != nil || cp.MailboxAddress != "tiger@urmail.cn" {
 		t.Fatalf("VerifyBindConfirmToken = (%+v, %v)", cp, err)
 	}
+
+	dlTok, err := SignAttachmentDownloadToken(secret, AttachmentDownloadPayload{
+		TelegramUserID: 5131924767,
+		TenantID:       1,
+		MailboxID:      42,
+		Folder:         "INBOX",
+		UID:            101,
+		PartID:         "1.2",
+		ExpiresAt:      now.Add(2 * time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatalf("SignAttachmentDownloadToken: %v", err)
+	}
+	dl, err := VerifyAttachmentDownloadToken(secret, dlTok, now)
+	if err != nil || dl.UID != 101 || dl.PartID != "1.2" {
+		t.Fatalf("VerifyAttachmentDownloadToken = (%+v, %v)", dl, err)
+	}
+	if _, err := VerifyAttachmentDownloadToken(secret, dlTok, now.Add(5*time.Minute)); !errors.Is(err, ErrInvalidMiniAppAuth) {
+		t.Fatalf("expected expired download token error, got %v", err)
+	}
+	// Cross-domain replay must fail (bind confirm token cannot pass as download token).
+	if _, err := VerifyAttachmentDownloadToken(secret, ctok, now); !errors.Is(err, ErrInvalidMiniAppAuth) {
+		t.Fatalf("expected cross-domain rejection, got %v", err)
+	}
 }

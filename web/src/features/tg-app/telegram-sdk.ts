@@ -1,11 +1,75 @@
+export interface TelegramThemeParams {
+  bg_color?: string;
+  text_color?: string;
+  hint_color?: string;
+  link_color?: string;
+  button_color?: string;
+  button_text_color?: string;
+  secondary_bg_color?: string;
+  header_bg_color?: string;
+  accent_text_color?: string;
+  section_bg_color?: string;
+  section_header_text_color?: string;
+  subtitle_text_color?: string;
+  destructive_text_color?: string;
+}
+
+export interface TelegramSafeAreaInset {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+
+export interface TelegramMainButton {
+  text?: string;
+  isVisible?: boolean;
+  setText: (text: string) => void;
+  show: () => void;
+  hide: () => void;
+  enable?: () => void;
+  disable?: () => void;
+  showProgress?: (leaveActive?: boolean) => void;
+  hideProgress?: () => void;
+  onClick: (cb: () => void) => void;
+  offClick: (cb: () => void) => void;
+  setParams?: (params: {
+    text?: string;
+    color?: string;
+    text_color?: string;
+    is_active?: boolean;
+    is_visible?: boolean;
+  }) => void;
+}
+
 export interface TelegramWebApp {
   initData: string;
+  version?: string;
+  platform?: string;
   colorScheme?: "light" | "dark";
-  themeParams?: Record<string, string>;
+  themeParams?: TelegramThemeParams;
   isExpanded?: boolean;
+  viewportHeight?: number;
+  viewportStableHeight?: number;
+  safeAreaInset?: TelegramSafeAreaInset;
+  contentSafeAreaInset?: TelegramSafeAreaInset;
   ready: () => void;
   expand: () => void;
   close?: () => void;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  disableVerticalSwipes?: () => void;
+  enableVerticalSwipes?: () => void;
+  onEvent?: (eventType: string, cb: () => void) => void;
+  offEvent?: (eventType: string, cb: () => void) => void;
+  showConfirm?: (message: string, cb: (confirmed: boolean) => void) => void;
+  showAlert?: (message: string, cb?: () => void) => void;
+  openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
+  downloadFile?: (
+    params: { url: string; file_name: string },
+    cb?: (accepted: boolean) => void,
+  ) => void;
+  MainButton?: TelegramMainButton;
   BackButton?: {
     show: () => void;
     hide: () => void;
@@ -13,8 +77,9 @@ export interface TelegramWebApp {
     offClick: (cb: () => void) => void;
   };
   HapticFeedback?: {
-    impactOccurred?: (style: "light" | "medium" | "heavy") => void;
+    impactOccurred?: (style: "light" | "medium" | "heavy" | "rigid" | "soft") => void;
     notificationOccurred?: (type: "error" | "success" | "warning") => void;
+    selectionChanged?: () => void;
   };
 }
 
@@ -40,14 +105,65 @@ export function applyTelegramTheme(wa: TelegramWebApp | null): void {
   } else if (wa.colorScheme === "light") {
     root.classList.remove("dark");
   }
-  const tp = wa.themeParams;
-  if (!tp) return;
-  if (tp.bg_color) root.style.setProperty("--tg-theme-bg-color", tp.bg_color);
-  if (tp.text_color) root.style.setProperty("--tg-theme-text-color", tp.text_color);
-  if (tp.hint_color) root.style.setProperty("--tg-theme-hint-color", tp.hint_color);
-  if (tp.button_color) root.style.setProperty("--tg-theme-button-color", tp.button_color);
-  if (tp.button_text_color) root.style.setProperty("--tg-theme-button-text-color", tp.button_text_color);
-  if (tp.secondary_bg_color) root.style.setProperty("--tg-theme-secondary-bg-color", tp.secondary_bg_color);
+  const tp = wa.themeParams ?? {};
+  const setVar = (name: string, value?: string) => {
+    if (value) root.style.setProperty(name, value);
+  };
+  setVar("--tg-theme-bg-color", tp.bg_color);
+  setVar("--tg-theme-secondary-bg-color", tp.secondary_bg_color);
+  setVar("--tg-theme-section-bg-color", tp.section_bg_color ?? tp.bg_color);
+  setVar("--tg-theme-header-bg-color", tp.header_bg_color ?? tp.secondary_bg_color ?? tp.bg_color);
+  setVar("--tg-theme-text-color", tp.text_color);
+  setVar("--tg-theme-hint-color", tp.hint_color);
+  setVar("--tg-theme-link-color", tp.link_color);
+  setVar("--tg-theme-button-color", tp.button_color);
+  setVar("--tg-theme-button-text-color", tp.button_text_color);
+  setVar("--tg-theme-accent-text-color", tp.accent_text_color ?? tp.link_color ?? tp.button_color);
+  setVar("--tg-theme-subtitle-text-color", tp.subtitle_text_color ?? tp.hint_color);
+  setVar("--tg-theme-destructive-text-color", tp.destructive_text_color);
+
+  if (typeof wa.viewportStableHeight === "number" && wa.viewportStableHeight > 0) {
+    root.style.setProperty("--tg-viewport-stable-height", `${wa.viewportStableHeight}px`);
+  }
+  const safeTop = (wa.safeAreaInset?.top ?? 0) + (wa.contentSafeAreaInset?.top ?? 0);
+  const safeBottom = (wa.safeAreaInset?.bottom ?? 0) + (wa.contentSafeAreaInset?.bottom ?? 0);
+  if (safeTop > 0) root.style.setProperty("--tg-safe-top", `${safeTop}px`);
+  if (safeBottom > 0) root.style.setProperty("--tg-safe-bottom", `${safeBottom}px`);
+
+  try {
+    if (tp.secondary_bg_color) {
+      wa.setBackgroundColor?.(tp.secondary_bg_color);
+    } else if (tp.bg_color) {
+      wa.setBackgroundColor?.(tp.bg_color);
+    }
+    if (tp.header_bg_color) {
+      wa.setHeaderColor?.(tp.header_bg_color);
+    } else if (tp.secondary_bg_color) {
+      wa.setHeaderColor?.(tp.secondary_bg_color);
+    }
+  } catch {
+    // Older Telegram clients may ignore custom hex header/bg colors.
+  }
+}
+
+export function subscribeTelegramEvents(
+  wa: TelegramWebApp | null,
+  onThemeChange?: (scheme: "light" | "dark") => void,
+): () => void {
+  if (!wa?.onEvent) return () => {};
+  const handleTheme = () => {
+    applyTelegramTheme(wa);
+    onThemeChange?.(wa.colorScheme === "dark" ? "dark" : "light");
+  };
+  const handleViewport = () => {
+    applyTelegramTheme(wa);
+  };
+  wa.onEvent("themeChanged", handleTheme);
+  wa.onEvent("viewportChanged", handleViewport);
+  return () => {
+    wa.offEvent?.("themeChanged", handleTheme);
+    wa.offEvent?.("viewportChanged", handleViewport);
+  };
 }
 
 export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp | null> {
@@ -55,6 +171,11 @@ export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp 
   if (existing) {
     existing.ready();
     existing.expand();
+    try {
+      existing.disableVerticalSwipes?.();
+    } catch {
+      // Optional on older WebApp versions.
+    }
     applyTelegramTheme(existing);
     return existing;
   }
@@ -79,6 +200,11 @@ export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp 
   if (wa) {
     wa.ready();
     wa.expand();
+    try {
+      wa.disableVerticalSwipes?.();
+    } catch {
+      // Optional on older WebApp versions.
+    }
     applyTelegramTheme(wa);
   }
   return wa;
@@ -86,4 +212,59 @@ export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp 
 
 export function hapticSuccess(): void {
   getTelegramWebApp()?.HapticFeedback?.notificationOccurred?.("success");
+}
+
+export function hapticError(): void {
+  getTelegramWebApp()?.HapticFeedback?.notificationOccurred?.("error");
+}
+
+export function hapticImpact(style: "light" | "medium" | "heavy" = "light"): void {
+  getTelegramWebApp()?.HapticFeedback?.impactOccurred?.(style);
+}
+
+export function hapticSelection(): void {
+  getTelegramWebApp()?.HapticFeedback?.selectionChanged?.();
+}
+
+export function confirmTelegramAction(message: string): Promise<boolean> {
+  const wa = getTelegramWebApp();
+  if (wa?.showConfirm) {
+    return new Promise<boolean>((resolve) => {
+      try {
+        wa.showConfirm?.(message, (ok) => resolve(Boolean(ok)));
+      } catch {
+        resolve(window.confirm(message));
+      }
+    });
+  }
+  return Promise.resolve(window.confirm(message));
+}
+
+export function openTelegramDownload(relativeOrAbsoluteUrl: string, filename: string): void {
+  const absUrl = new URL(relativeOrAbsoluteUrl, window.location.origin).toString();
+  const wa = getTelegramWebApp();
+  if (wa?.downloadFile) {
+    try {
+      wa.downloadFile({ url: absUrl, file_name: filename || "attachment" });
+      return;
+    } catch {
+      // Fall through to openLink.
+    }
+  }
+  if (wa?.openLink) {
+    try {
+      wa.openLink(absUrl);
+      return;
+    } catch {
+      // Fall through to browser link.
+    }
+  }
+  const a = document.createElement("a");
+  a.href = absUrl;
+  a.download = filename || "attachment";
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }

@@ -5,7 +5,14 @@ import { TgAppPage } from "./tg-app-page";
 const sdkMocks = vi.hoisted(() => ({
   loadTelegramSDK: vi.fn(),
   getTelegramWebApp: vi.fn(),
+  applyTelegramTheme: vi.fn(),
+  subscribeTelegramEvents: vi.fn(() => () => {}),
   hapticSuccess: vi.fn(),
+  hapticError: vi.fn(),
+  hapticImpact: vi.fn(),
+  hapticSelection: vi.fn(),
+  confirmTelegramAction: vi.fn(async () => true),
+  openTelegramDownload: vi.fn(),
 }));
 
 vi.mock("./telegram-sdk", () => sdkMocks);
@@ -30,8 +37,11 @@ describe("TgAppPage", () => {
       initData: "auth_date=1796459000&user=%7B%22id%22%3A5131924767%7D&hash=abc",
       ready: vi.fn(),
       expand: vi.fn(),
+      colorScheme: "light",
     });
     sdkMocks.getTelegramWebApp.mockReturnValue(null);
+    sdkMocks.subscribeTelegramEvents.mockReturnValue(() => {});
+    sdkMocks.confirmTelegramAction.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -50,6 +60,7 @@ describe("TgAppPage", () => {
             expires_at: "2026-12-05T17:00:00Z",
             telegram_user: { id: 5131924767, username: "tiger" },
             bindings: [],
+            ops_authorized: false,
           }),
           { status: 200 },
         );
@@ -139,6 +150,8 @@ describe("TgAppPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Welcome to urMail")).toBeTruthy();
     });
+    // Non-ops user must NOT see the Ops tab
+    expect(screen.queryByRole("button", { name: "运维" })).toBeNull();
   });
 
   it("marks an unread message as read when opened in Mini App", async () => {
@@ -163,6 +176,7 @@ describe("TgAppPage", () => {
                 auto_summary_on_match: false,
               },
             ],
+            ops_authorized: false,
           }),
           { status: 200 },
         );
@@ -206,7 +220,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      return new Response(JSON.stringify({ folders: [{ name: "INBOX", unread: 1 }] }), {
+      return new Response(JSON.stringify({ folders: [{ name: "INBOX", unseen: 1 }] }), {
         status: 200,
       });
     });
@@ -229,6 +243,197 @@ describe("TgAppPage", () => {
     await waitFor(() => {
       const updatedSubject = screen.getByText("Unread Notice");
       expect(updatedSubject.className).not.toContain("font-semibold");
+    });
+  });
+
+  it("lands ops-authorized panel-only admin directly on read-only Ops view", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_ops_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "opsadmin" },
+            bindings: [],
+            ops_authorized: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/tg-app/ops/status") {
+        return new Response(
+          JSON.stringify({
+            queue_depth: 3,
+            deferred_count: 1,
+            last_backup_status: "success",
+            last_backup_at: "2026-12-05T08:00:00Z",
+            service_health: { database: "ok", postfix_queue: "ok" },
+            checked_at: "2026-12-05T09:00:00Z",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("平台运维状态（只读）")).toBeTruthy();
+      expect(screen.getByText("当前为管理员运维会话")).toBeTruthy();
+      expect(screen.getByText("database")).toBeTruthy();
+    });
+    expect(screen.queryByText("登录您的邮箱账号")).toBeNull();
+  });
+
+  it("supports Unified Inbox switching and multi-select batch actions", async () => {
+    const batchCalls: Array<{ url: string; body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_multi_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "tiger" },
+            bindings: [
+              {
+                id: 10,
+                tenant_id: 1,
+                mailbox_id: 1,
+                mailbox_address: "a@urmail.cn",
+                telegram_chat_id: 5131924767,
+                locale: "zh-CN",
+                is_default: true,
+                notify_enabled: true,
+                auto_summary_on_match: false,
+              },
+              {
+                id: 11,
+                tenant_id: 1,
+                mailbox_id: 2,
+                mailbox_address: "b@urmail.cn",
+                telegram_chat_id: 5131924767,
+                locale: "zh-CN",
+                is_default: false,
+                notify_enabled: true,
+                auto_summary_on_match: false,
+              },
+            ],
+            ops_authorized: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/tg-app/messages/unified")) {
+        return new Response(
+          JSON.stringify({
+            folder: "INBOX",
+            total: 2,
+            has_more: false,
+            messages: [
+              {
+                uid: 101,
+                mailbox_id: 1,
+                mailbox_address: "a@urmail.cn",
+                folder: "INBOX",
+                subject: "Unified Alpha",
+                from: "alice@example.com",
+                snippet: "Preview alpha",
+                unread: true,
+                flagged: false,
+                has_attachments: false,
+              },
+              {
+                uid: 202,
+                mailbox_id: 2,
+                mailbox_address: "b@urmail.cn",
+                folder: "INBOX",
+                subject: "Unified Beta",
+                from: "bob@example.com",
+                snippet: "Preview beta",
+                unread: false,
+                flagged: false,
+                has_attachments: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/messages/batch-action")) {
+        batchCalls.push({
+          url,
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        });
+        return new Response(JSON.stringify({ ok: true, count: 1 }), { status: 200 });
+      }
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            mailbox_address: "a@urmail.cn",
+            folder: "INBOX",
+            total: 1,
+            has_more: false,
+            messages: [
+              {
+                uid: 101,
+                mailbox_id: 1,
+                mailbox_address: "a@urmail.cn",
+                folder: "INBOX",
+                subject: "Single Box Mail",
+                from: "alice@example.com",
+                unread: true,
+                flagged: false,
+                has_attachments: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ folders: [{ name: "INBOX", unseen: 1 }] }), {
+        status: 200,
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+
+    await screen.findByText("Single Box Mail");
+    // Ops tab should be visible since ops_authorized is true
+    expect(screen.getByRole("button", { name: "运维" })).toBeTruthy();
+
+    // Switch to Unified Inbox (-1)
+    const switcher = screen.getByLabelText("切换邮箱") as HTMLSelectElement;
+    fireEvent.change(switcher, { target: { value: "-1" } });
+
+    await waitFor(() => {
+      expect(screen.getByText("Unified Alpha")).toBeTruthy();
+      expect(screen.getByText("Unified Beta")).toBeTruthy();
+    });
+
+    // Enter multi-select mode, select Unified Alpha, and click Mark Read
+    fireEvent.click(screen.getByLabelText("批量选择"));
+    fireEvent.click(screen.getByText("Unified Alpha"));
+
+    await waitFor(() => {
+      expect(screen.getByText("已选 1 封")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "已读" }));
+
+    await waitFor(() => {
+      expect(batchCalls.length).toBe(1);
+    });
+    expect(batchCalls[0].url).toBe("/api/v1/tg-app/mailboxes/1/messages/batch-action");
+    expect(batchCalls[0].body).toEqual({
+      folder: "INBOX",
+      uids: [101],
+      action: "read",
     });
   });
 });

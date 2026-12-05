@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/ai"
@@ -17,13 +20,13 @@ import (
 )
 
 var (
-	ErrPolicyDenied    = errors.New("telegrambridge: action denied by tenant content_policy")
-	ErrSendDenied      = errors.New("telegrambridge: mailbox is not allowed to send")
-	ErrQuotaExceeded   = errors.New("telegrambridge: AI quota exceeded")
-	ErrAIUnavailable   = errors.New("telegrambridge: AI provider not configured or disabled")
-	ErrInvalidAction   = errors.New("telegrambridge: invalid mail action")
-	ErrSecretMissing   = errors.New("telegrambridge: mailbox credential unavailable")
-	ErrExcludedFolder  = errors.New("telegrambridge: folder is excluded from monitoring")
+	ErrPolicyDenied   = errors.New("telegrambridge: action denied by tenant content_policy")
+	ErrSendDenied     = errors.New("telegrambridge: mailbox is not allowed to send")
+	ErrQuotaExceeded  = errors.New("telegrambridge: AI quota exceeded")
+	ErrAIUnavailable  = errors.New("telegrambridge: AI provider not configured or disabled")
+	ErrInvalidAction  = errors.New("telegrambridge: invalid mail action")
+	ErrSecretMissing  = errors.New("telegrambridge: mailbox credential unavailable")
+	ErrExcludedFolder = errors.New("telegrambridge: folder is excluded from monitoring")
 )
 
 // PolicyAllows checks whether a tenant content_policy permits an operation:
@@ -76,6 +79,9 @@ type AttachmentMeta struct {
 
 // MailListItem is a compact message header entry for /inbox and Mini App lists.
 type MailListItem struct {
+	MailboxID      int64      `json:"mailbox_id,omitempty"`
+	MailboxAddress string     `json:"mailbox_address,omitempty"`
+	Folder         string     `json:"folder,omitempty"`
 	UID            uint32     `json:"uid"`
 	UIDValidity    uint32     `json:"uid_validity,omitempty"`
 	Subject        string     `json:"subject"`
@@ -97,24 +103,33 @@ type MailListResult struct {
 	Messages       []MailListItem `json:"messages"`
 }
 
+// UnifiedMailListResult merges INBOX messages across all bound mailboxes for a Telegram user.
+type UnifiedMailListResult struct {
+	Total          int            `json:"total"`
+	HasMore        bool           `json:"has_more"`
+	MailboxesCount int            `json:"mailboxes_count"`
+	Messages       []MailListItem `json:"messages"`
+}
+
 // MailReadResult is returned by ReadMessage.
 type MailReadResult struct {
-	TenantID    int64            `json:"tenant_id"`
-	MailboxID   int64            `json:"mailbox_id"`
-	Folder      string           `json:"folder"`
-	UID         uint32           `json:"uid"`
-	UIDValidity uint32           `json:"uid_validity"`
-	Subject     string           `json:"subject"`
-	From        []webmail.Address `json:"from"`
-	To          []webmail.Address `json:"to,omitempty"`
-	Cc          []webmail.Address `json:"cc,omitempty"`
-	Date        *time.Time       `json:"date,omitempty"`
-	MessageID   string           `json:"message_id,omitempty"`
-	Text        string           `json:"text"`
-	HTML        string           `json:"html,omitempty"`
-	Unread      bool             `json:"unread"`
-	Flagged     bool             `json:"flagged"`
-	Attachments []AttachmentMeta `json:"attachments,omitempty"`
+	TenantID        int64             `json:"tenant_id"`
+	MailboxID       int64             `json:"mailbox_id"`
+	Folder          string            `json:"folder"`
+	UID             uint32            `json:"uid"`
+	UIDValidity     uint32            `json:"uid_validity"`
+	Subject         string            `json:"subject"`
+	From            []webmail.Address `json:"from"`
+	To              []webmail.Address `json:"to,omitempty"`
+	Cc              []webmail.Address `json:"cc,omitempty"`
+	Date            *time.Time        `json:"date,omitempty"`
+	MessageID       string            `json:"message_id,omitempty"`
+	Text            string            `json:"text"`
+	HTML            string            `json:"html,omitempty"`
+	HasRemoteImages bool              `json:"has_remote_images,omitempty"`
+	Unread          bool              `json:"unread"`
+	Flagged         bool              `json:"flagged"`
+	Attachments     []AttachmentMeta  `json:"attachments,omitempty"`
 }
 
 // MailSummarizeResult is returned by SummarizeMessage.
@@ -167,7 +182,7 @@ func (m *MailOps) dialBinding(ctx context.Context, b *MailboxBinding) (webmail.C
 	return client, secret, nil
 }
 
-// ListFolders lists IMAP folders for a bound mailbox.
+// ListFolders lists IMAP folders for a bound mailbox, enriching unread/total counts when supported.
 func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID int64) ([]webmail.Folder, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
@@ -178,10 +193,83 @@ func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID i
 		return nil, err
 	}
 	defer func() { _ = client.Close() }()
-	return client.ListFolders(ctx)
+	folders, err := client.ListFolders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if statusReader, ok := client.(webmail.FolderStatusReader); ok {
+		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for i := range folders {
+			if i >= 20 || statusCtx.Err() != nil {
+				break
+			}
+			if folders[i].Unseen != nil && folders[i].Messages != nil {
+				continue
+			}
+			if hasIMAPFlag(folders[i].Flags, `\Noselect`) {
+				continue
+			}
+			msgs, unseen, cErr := statusReader.FolderCounts(statusCtx, folders[i].Name)
+			if cErr == nil {
+				mCount := msgs
+				uCount := unseen
+				folders[i].Messages = &mCount
+				folders[i].Unseen = &uCount
+			}
+		}
+	}
+	return folders, nil
 }
 
-// ListMessages lists messages in a bound mailbox folder with optional unread/search filters.
+func buildUnreadQuery(query string, unreadOnly bool) string {
+	q := strings.TrimSpace(query)
+	if !unreadOnly {
+		return q
+	}
+	lower := strings.ToLower(q)
+	for _, tok := range strings.Fields(lower) {
+		if tok == "is:unread" || tok == "is:unseen" || tok == "unread" || tok == "unseen" {
+			return q
+		}
+	}
+	if q == "" {
+		return "is:unread"
+	}
+	return "is:unread " + q
+}
+
+func mapSummariesToMailListItems(b *MailboxBinding, folder string, res webmail.ListResult) []MailListItem {
+	items := make([]MailListItem, 0, len(res.Messages))
+	for _, msg := range res.Messages {
+		unread := !hasIMAPFlag(msg.Flags, `\Seen`)
+		fromStr := ""
+		if len(msg.From) > 0 {
+			if strings.TrimSpace(msg.From[0].Name) != "" {
+				fromStr = fmt.Sprintf("%s <%s>", msg.From[0].Name, msg.From[0].Email)
+			} else {
+				fromStr = msg.From[0].Email
+			}
+		}
+		items = append(items, MailListItem{
+			MailboxID:      b.MailboxID,
+			MailboxAddress: b.MailboxAddress,
+			Folder:         folder,
+			UID:            msg.UID,
+			UIDValidity:    res.UIDValidity,
+			Subject:        msg.Subject,
+			From:           fromStr,
+			Snippet:        strings.TrimSpace(msg.Preview),
+			Unread:         unread,
+			Flagged:        hasIMAPFlag(msg.Flags, `\Flagged`),
+			HasAttachments: msg.HasAttachments,
+			Date:           msg.Date,
+		})
+	}
+	return items
+}
+
+// ListMessages lists messages in a bound mailbox folder with native IMAP unread/search filtering and snippets.
 func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID int64, folder, query string, unreadOnly bool, limit, offset int) (*MailListResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
@@ -207,36 +295,13 @@ func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID 
 		Offset:   offset,
 		SortBy:   "arrival",
 		SortDesc: true,
-		Query:    strings.TrimSpace(query),
+		Query:    buildUnreadQuery(query, unreadOnly),
+		Preview:  true,
 	})
 	if err != nil {
 		return nil, err
 	}
-	items := make([]MailListItem, 0, len(res.Messages))
-	for _, msg := range res.Messages {
-		unread := !hasIMAPFlag(msg.Flags, `\Seen`)
-		if unreadOnly && !unread {
-			continue
-		}
-		fromStr := ""
-		if len(msg.From) > 0 {
-			if strings.TrimSpace(msg.From[0].Name) != "" {
-				fromStr = fmt.Sprintf("%s <%s>", msg.From[0].Name, msg.From[0].Email)
-			} else {
-				fromStr = msg.From[0].Email
-			}
-		}
-		items = append(items, MailListItem{
-			UID:            msg.UID,
-			UIDValidity:    res.UIDValidity,
-			Subject:        msg.Subject,
-			From:           fromStr,
-			Unread:         unread,
-			Flagged:        hasIMAPFlag(msg.Flags, `\Flagged`),
-			HasAttachments: msg.HasAttachments,
-			Date:           msg.Date,
-		})
-	}
+	items := mapSummariesToMailListItems(b, folder, res)
 	return &MailListResult{
 		MailboxID:      b.MailboxID,
 		MailboxAddress: b.MailboxAddress,
@@ -244,6 +309,121 @@ func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID 
 		Total:          res.Total,
 		HasMore:        offset+len(res.Messages) < res.Total,
 		Messages:       items,
+	}, nil
+}
+
+// ListUnifiedInbox merges recent INBOX messages across all bound mailboxes for a Telegram chat.
+func (m *MailOps) ListUnifiedInbox(ctx context.Context, chatID int64, query string, unreadOnly bool, limit int) (*UnifiedMailListResult, error) {
+	bindings, err := m.Store.ListMailboxBindingsByChat(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if len(bindings) == 0 {
+		return nil, ErrBindingNotFound
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 25
+	}
+	const maxMergedMailboxes = 10
+	if len(bindings) > maxMergedMailboxes {
+		bindings = bindings[:maxMergedMailboxes]
+	}
+
+	type boxResult struct {
+		items   []MailListItem
+		total   int
+		hasMore bool
+		err     error
+	}
+	results := make([]boxResult, len(bindings))
+	var wg sync.WaitGroup
+	effectiveQuery := buildUnreadQuery(query, unreadOnly)
+
+	for i := range bindings {
+		idx := i
+		b := bindings[idx]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			boxCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			client, _, dialErr := m.dialBinding(boxCtx, &b)
+			if dialErr != nil {
+				results[idx].err = dialErr
+				return
+			}
+			defer func() { _ = client.Close() }()
+			res, listErr := client.ListMessages(boxCtx, "INBOX", webmail.ListOpts{
+				Limit:    limit,
+				Offset:   0,
+				SortBy:   "arrival",
+				SortDesc: true,
+				Query:    effectiveQuery,
+				Preview:  true,
+			})
+			if listErr != nil {
+				results[idx].err = listErr
+				return
+			}
+			results[idx] = boxResult{
+				items:   mapSummariesToMailListItems(&b, "INBOX", res),
+				total:   res.Total,
+				hasMore: len(res.Messages) < res.Total,
+			}
+		}()
+	}
+	wg.Wait()
+
+	var merged []MailListItem
+	total := 0
+	anyMore := false
+	successCount := 0
+	var firstErr error
+	for _, r := range results {
+		if r.err != nil {
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			continue
+		}
+		successCount++
+		total += r.total
+		if r.hasMore {
+			anyMore = true
+		}
+		merged = append(merged, r.items...)
+	}
+	if successCount == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		di, dj := merged[i].Date, merged[j].Date
+		if di != nil && dj != nil {
+			if !di.Equal(*dj) {
+				return di.After(*dj)
+			}
+		} else if di != nil {
+			return true
+		} else if dj != nil {
+			return false
+		}
+		if merged[i].UID != merged[j].UID {
+			return merged[i].UID > merged[j].UID
+		}
+		return merged[i].MailboxID < merged[j].MailboxID
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+		anyMore = true
+	}
+	if merged == nil {
+		merged = []MailListItem{}
+	}
+	return &UnifiedMailListResult{
+		Total:          total,
+		HasMore:        anyMore || total > len(merged),
+		MailboxesCount: len(bindings),
+		Messages:       merged,
 	}, nil
 }
 
@@ -258,13 +438,19 @@ func hasIMAPFlag(flags []string, want string) bool {
 
 // ReadMessage fetches full message body + attachment metadata when content_policy allows.
 func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false, false)
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false, false, false, webmail.ColorSchemeNone)
 }
 
 // ReadMessageForMiniApp fetches a full message with sanitized HTML for direct HTTPS Mini App display
 // and marks the message as \Seen on IMAP if it was unread.
 func (m *MailOps) ReadMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true, true)
+	return m.ReadMessageForMiniAppOpts(ctx, chatID, tenantID, mailboxID, folder, uid, false, webmail.ColorSchemeNone)
+}
+
+// ReadMessageForMiniAppOpts fetches a full message for Mini App with mobile viewport adaptation
+// and optional remote-image loading.
+func (m *MailOps) ReadMessageForMiniAppOpts(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, loadImages bool, colorScheme webmail.ColorScheme) (*MailReadResult, error) {
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true, true, loadImages, colorScheme)
 }
 
 type flagSetter interface {
@@ -281,7 +467,7 @@ func markSeenOnRead(ctx context.Context, client flagSetter, folder string, uid u
 	return false
 }
 
-func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy, markSeen bool) (*MailReadResult, error) {
+func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy, markSeen, loadImages bool, colorScheme webmail.ColorScheme) (*MailReadResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
@@ -319,26 +505,37 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		})
 	}
 	htmlBody := msg.HTML
+	hasRemoteImages := false
 	if bypassPolicy && strings.TrimSpace(htmlBody) != "" {
-		htmlBody, _ = webmail.SanitizeHTML(htmlBody)
+		inlined := webmail.InlineCSS(htmlBody, webmail.UAClassMobile, colorScheme)
+		safe, notes := webmail.SanitizeHTMLOpts(inlined, webmail.SanitizeOptions{
+			AllowRemoteImages: loadImages,
+		})
+		hasRemoteImages = slices.Contains(notes, webmail.NoteRemoteImagesBlocked)
+		htmlBody = webmail.AdaptHTMLForViewport(safe, webmail.Viewport{
+			UAClass:     webmail.UAClassMobile,
+			Width:       390,
+			ColorScheme: colorScheme,
+		})
 	}
 	return &MailReadResult{
-		TenantID:    b.TenantID,
-		MailboxID:   b.MailboxID,
-		Folder:      folder,
-		UID:         msg.UID,
-		UIDValidity: msg.UIDValidity,
-		Subject:     msg.Subject,
-		From:        msg.From,
-		To:          msg.To,
-		Cc:          msg.Cc,
-		Date:        msg.Date,
-		MessageID:   msg.MessageID,
-		Text:        msg.Text,
-		HTML:        htmlBody,
-		Unread:      unread,
-		Flagged:     hasIMAPFlag(msg.Flags, `\Flagged`),
-		Attachments: atts,
+		TenantID:        b.TenantID,
+		MailboxID:       b.MailboxID,
+		Folder:          folder,
+		UID:             msg.UID,
+		UIDValidity:     msg.UIDValidity,
+		Subject:         msg.Subject,
+		From:            msg.From,
+		To:              msg.To,
+		Cc:              msg.Cc,
+		Date:            msg.Date,
+		MessageID:       msg.MessageID,
+		Text:            msg.Text,
+		HTML:            htmlBody,
+		HasRemoteImages: hasRemoteImages,
+		Unread:          unread,
+		Flagged:         hasIMAPFlag(msg.Flags, `\Flagged`),
+		Attachments:     atts,
 	}, nil
 }
 
@@ -519,14 +716,34 @@ func (m *MailOps) resolveAIProvider(ctx context.Context, tenantID, mailboxID int
 	return cfg, p, err
 }
 
-// PerformAction executes read, star, archive, or spam on a bound mailbox message.
+// PerformAction executes read, unread, star, unstar, archive, spam, or delete on a bound mailbox message.
 func (m *MailOps) PerformAction(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, action string) error {
+	return m.BatchAction(ctx, chatID, tenantID, mailboxID, folder, []uint32{uid}, action)
+}
+
+// BatchAction executes read, unread, star, unstar, archive, spam, or delete across up to 100 UIDs in one IMAP session.
+func (m *MailOps) BatchAction(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uids []uint32, action string) error {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return err
 	}
 	if !PolicyAllows(b.ContentPolicy, "action") {
 		return ErrPolicyDenied
+	}
+	cleanUIDs := make([]uint32, 0, len(uids))
+	seen := make(map[uint32]struct{}, len(uids))
+	for _, u := range uids {
+		if u == 0 {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		cleanUIDs = append(cleanUIDs, u)
+	}
+	if len(cleanUIDs) == 0 || len(cleanUIDs) > 100 {
+		return ErrInvalidAction
 	}
 	if strings.TrimSpace(folder) == "" {
 		folder = "INBOX"
@@ -539,27 +756,27 @@ func (m *MailOps) PerformAction(ctx context.Context, chatID, tenantID, mailboxID
 
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "read":
-		return client.SetFlags(ctx, folder, []uint32{uid}, []string{`\Seen`}, nil)
+		return client.SetFlags(ctx, folder, cleanUIDs, []string{`\Seen`}, nil)
 	case "unread":
-		return client.SetFlags(ctx, folder, []uint32{uid}, nil, []string{`\Seen`})
+		return client.SetFlags(ctx, folder, cleanUIDs, nil, []string{`\Seen`})
 	case "star":
-		return client.SetFlags(ctx, folder, []uint32{uid}, []string{`\Flagged`}, nil)
+		return client.SetFlags(ctx, folder, cleanUIDs, []string{`\Flagged`}, nil)
 	case "unstar":
-		return client.SetFlags(ctx, folder, []uint32{uid}, nil, []string{`\Flagged`})
+		return client.SetFlags(ctx, folder, cleanUIDs, nil, []string{`\Flagged`})
 	case "archive":
 		dest := findSpecialFolder(ctx, client, `\Archive`, "Archive")
-		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, dest)
+		_, err = client.MoveMessages(ctx, folder, cleanUIDs, dest)
 		return err
 	case "spam":
 		dest := findSpecialFolder(ctx, client, `\Junk`, "Junk")
-		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, dest)
+		_, err = client.MoveMessages(ctx, folder, cleanUIDs, dest)
 		return err
 	case "delete":
 		trash := findSpecialFolder(ctx, client, `\Trash`, "Trash")
 		if strings.EqualFold(folder, trash) {
-			return client.DeleteMessages(ctx, folder, []uint32{uid}, true)
+			return client.DeleteMessages(ctx, folder, cleanUIDs, true)
 		}
-		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, trash)
+		_, err = client.MoveMessages(ctx, folder, cleanUIDs, trash)
 		return err
 	default:
 		return ErrInvalidAction
@@ -588,21 +805,26 @@ func findSpecialFolder(ctx context.Context, client webmail.Client, flagName, fal
 
 // SendMessage submits an email via SMTP and saves a copy in Sent.
 func (m *MailOps) SendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) error {
-	_, err := m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, false)
+	_, err := m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, "", nil, false)
 	return err
 }
 
 // SendMessageWithID submits an email via SMTP, enforcing content_policy, and returns its Message-ID.
 func (m *MailOps) SendMessageWithID(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) (string, error) {
-	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, false)
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, "", nil, false)
 }
 
 // SendMessageForMiniApp submits an email from the direct HTTPS Mini App (bypasses Telegram chat content_policy).
 func (m *MailOps) SendMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo string) (string, error) {
-	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, cc, subject, text, inReplyTo, true)
+	return m.SendMessageForMiniAppFull(ctx, chatID, tenantID, mailboxID, to, cc, subject, text, inReplyTo, "", nil)
 }
 
-func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo string, bypassPolicy bool) (string, error) {
+// SendMessageForMiniAppFull submits an email with optional references and attachments from the Mini App.
+func (m *MailOps) SendMessageForMiniAppFull(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment) (string, error) {
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, cc, subject, text, inReplyTo, references, attachments, true)
+}
+
+func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment, bypassPolicy bool) (string, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return "", err
@@ -627,14 +849,20 @@ func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		return "", err
 	}
 
+	refs := strings.TrimSpace(references)
+	if refs == "" {
+		refs = strings.TrimSpace(inReplyTo)
+	}
 	out := webmail.Outgoing{
-		From:      b.MailboxAddress,
-		To:        to,
-		Cc:        cc,
-		Subject:   subject,
-		Text:      text,
-		InReplyTo: inReplyTo,
-		Date:      m.Store.now(),
+		From:        b.MailboxAddress,
+		To:          to,
+		Cc:          cc,
+		Subject:     subject,
+		Text:        text,
+		InReplyTo:   strings.TrimSpace(inReplyTo),
+		References:  refs,
+		Attachments: attachments,
+		Date:        m.Store.now(),
 	}
 	sub, err := m.Submitter.Send(ctx, b.MailboxAddress, secret, out)
 	if err != nil {
@@ -675,21 +903,21 @@ func BuildMessageReceivedPayload(b MailboxBinding, folder string, msg *webmail.M
 		fromName = msg.From[0].Name
 	}
 	payload := map[string]any{
-		"tenant_id":       b.TenantID,
-		"mailbox_id":      b.MailboxID,
-		"mailbox_address": b.MailboxAddress,
+		"tenant_id":        b.TenantID,
+		"mailbox_id":       b.MailboxID,
+		"mailbox_address":  b.MailboxAddress,
 		"telegram_chat_id": b.TelegramChatID,
-		"locale":          b.Locale,
-		"folder":          folder,
-		"uid":             msg.UID,
-		"uid_validity":    msg.UIDValidity,
-		"from":            fromAddr,
-		"from_name":       fromName,
-		"subject":         msg.Subject,
-		"message_id":      msg.MessageID,
-		"content_policy":  b.ContentPolicy,
-		"auto_summary":    b.AutoSummaryOnMatch,
-		"attachments":     ExtractAttachmentMeta(msg.Attachments),
+		"locale":           b.Locale,
+		"folder":           folder,
+		"uid":              msg.UID,
+		"uid_validity":     msg.UIDValidity,
+		"from":             fromAddr,
+		"from_name":        fromName,
+		"subject":          msg.Subject,
+		"message_id":       msg.MessageID,
+		"content_policy":   b.ContentPolicy,
+		"auto_summary":     b.AutoSummaryOnMatch,
+		"attachments":      ExtractAttachmentMeta(msg.Attachments),
 	}
 	if msg.Date != nil {
 		payload["date"] = msg.Date.UTC().Format(time.RFC3339)

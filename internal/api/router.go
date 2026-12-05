@@ -26,8 +26,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/dnsprovider"
-	"github.com/bushixiucai/urmail/internal/eas"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/eas"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
@@ -799,6 +799,7 @@ func New(opts Options) *gin.Engine {
 				MailboxAuth:   mailboxNative.Auth,
 				Secrets:       opts.Secrets,
 				Store:         telegramStore,
+				Queue:         opts.Queue,
 				MiniAppSecret: telegrambridge.DeriveMiniAppSecret(opts.PlatformConfigPepper),
 				MailOps: &telegrambridge.MailOps{
 					Store:            telegramStore,
@@ -812,20 +813,26 @@ func New(opts Options) *gin.Engine {
 			}
 			tgApp := v1.Group("/tg-app")
 			tgApp.POST("/auth", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.Auth)
+			tgApp.GET("/download/:token", middleware.RateLimitWindow(60, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.DownloadAttachmentByToken)
 			tgAppAuthed := tgApp.Group("")
 			tgAppAuthed.Use(miniAppHandler.RequireAuth())
 			{
 				tgAppAuthed.GET("/me", miniAppHandler.Me)
+				tgAppAuthed.GET("/ops/status", miniAppHandler.OpsStatus)
+				tgAppAuthed.GET("/messages/unified", miniAppHandler.ListUnifiedMessages)
 				tgAppAuthed.POST("/bind/preview", middleware.RateLimitWindow(10, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.PreviewBind)
 				tgAppAuthed.POST("/bind/confirm", miniAppHandler.ConfirmBind)
 				tgAppAuthed.PATCH("/bindings/:mailbox_id", miniAppHandler.UpdateBinding)
 				tgAppAuthed.DELETE("/bindings/:mailbox_id", miniAppHandler.DeleteBinding)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/folders", miniAppHandler.ListFolders)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages", miniAppHandler.ListMessages)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/batch-action", miniAppHandler.BatchMailAction)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid", miniAppHandler.ReadMessage)
 				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id", miniAppHandler.DownloadAttachment)
+				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id/link", miniAppHandler.CreateAttachmentLink)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/summarize", miniAppHandler.SummarizeMessage)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/action", miniAppHandler.MailAction)
+				tgAppAuthed.GET("/mailboxes/:mailbox_id/contacts", miniAppHandler.ListRecentContacts)
 				tgAppAuthed.POST("/mailboxes/:mailbox_id/send", miniAppHandler.SendMail)
 			}
 		}

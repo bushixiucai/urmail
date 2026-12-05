@@ -15,9 +15,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/store"
 	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 	"github.com/bushixiucai/urmail/internal/telegrambridge"
+	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const contextMiniAppClaims = "urmail.tg_miniapp_claims"
@@ -29,6 +32,7 @@ type TelegramMiniAppHandler struct {
 	Secrets       SecretsBox
 	Store         *telegrambridge.Store
 	MailOps       *telegrambridge.MailOps
+	Queue         telegrambridge.QueueReader
 	MiniAppSecret string
 }
 
@@ -88,12 +92,14 @@ func (h *TelegramMiniAppHandler) Auth(c *gin.Context) {
 	if bindings == nil {
 		bindings = []telegrambridge.MailboxBinding{}
 	}
+	opsAuthorized, _ := h.Store.IsOpsAuthorized(c.Request.Context(), tgUser.ID)
 	c.JSON(http.StatusOK, gin.H{
-		"token":         token,
-		"expires_at":    exp.Format(time.RFC3339),
-		"telegram_user": tgUser,
-		"bot_username":  rt.BotUsername,
-		"bindings":      bindings,
+		"token":          token,
+		"expires_at":     exp.Format(time.RFC3339),
+		"telegram_user":  tgUser,
+		"bot_username":   rt.BotUsername,
+		"bindings":       bindings,
+		"ops_authorized": opsAuthorized,
 	})
 }
 
@@ -153,12 +159,37 @@ func (h *TelegramMiniAppHandler) Me(c *gin.Context) {
 	if bindings == nil {
 		bindings = []telegrambridge.MailboxBinding{}
 	}
+	opsAuthorized, _ := h.Store.IsOpsAuthorized(c.Request.Context(), claims.TelegramUserID)
 	c.JSON(http.StatusOK, gin.H{
 		"telegram_user_id":  claims.TelegramUserID,
 		"telegram_username": claims.TelegramUsername,
 		"locale":            claims.Locale,
 		"bindings":          bindings,
+		"ops_authorized":    opsAuthorized,
 	})
+}
+
+// OpsStatus returns read-only platform operational status exclusively for ops-authorized Telegram users.
+// Strict dual-identity isolation: mailbox-only users always receive 403 UNAUTHORIZED_OPS.
+func (h *TelegramMiniAppHandler) OpsStatus(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	allowed, err := h.Store.IsOpsAuthorized(c.Request.Context(), claims.TelegramUserID)
+	if err != nil || !allowed {
+		authError(c, http.StatusForbidden, "UNAUTHORIZED_OPS")
+		return
+	}
+	status, err := h.Store.GetOpsStatus(c.Request.Context())
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	telegrambridge.EnrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
+	status["checked_at"] = time.Now().UTC().Format(time.RFC3339)
+	c.JSON(http.StatusOK, status)
 }
 
 // PreviewBind verifies mailbox credentials (or a web bind token) and returns a
@@ -507,6 +538,28 @@ func (h *TelegramMiniAppHandler) ListMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+// ListUnifiedMessages merges INBOX messages across all bound mailboxes for the authenticated Telegram user.
+func (h *TelegramMiniAppHandler) ListUnifiedMessages(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	query := strings.TrimSpace(c.Query("q"))
+	unreadOnly := c.Query("unread_only") == "true"
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "25"))
+	res, err := h.MailOps.ListUnifiedInbox(c.Request.Context(), claims.TelegramUserID, query, unreadOnly, limit)
+	if errors.Is(err, telegrambridge.ErrBindingNotFound) {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusBadGateway, "IMAP_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 // ReadMessage returns full sanitized HTML/text body and attachment descriptors for Mini App display.
 func (h *TelegramMiniAppHandler) ReadMessage(c *gin.Context) {
 	claims, ok := miniAppClaims(c)
@@ -525,12 +578,87 @@ func (h *TelegramMiniAppHandler) ReadMessage(c *gin.Context) {
 		return
 	}
 	folder := strings.TrimSpace(c.DefaultQuery("folder", "INBOX"))
-	res, err := h.MailOps.ReadMessageForMiniApp(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, uint32(uid64))
+	loadImages := c.Query("load_images") == "1" || c.Query("load_images") == "true"
+	scheme := webmail.ParseColorScheme(c.Query("theme"))
+	res, err := h.MailOps.ReadMessageForMiniAppOpts(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, uint32(uid64), loadImages, scheme)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_ERROR")
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+// CreateAttachmentLink mints a short-lived signed download URL compatible with Telegram WebView openLink / downloadFile.
+func (h *TelegramMiniAppHandler) CreateAttachmentLink(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	uid64, err := strconv.ParseUint(strings.TrimSpace(c.Param("uid")), 10, 32)
+	partID := strings.TrimSpace(c.Param("part_id"))
+	if err != nil || uid64 == 0 || partID == "" {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	folder := strings.TrimSpace(c.DefaultQuery("folder", "INBOX"))
+	exp := time.Now().UTC().Add(2 * time.Minute)
+	token, err := telegrambridge.SignAttachmentDownloadToken(h.miniAppSecret(), telegrambridge.AttachmentDownloadPayload{
+		TelegramUserID: claims.TelegramUserID,
+		TenantID:       b.TenantID,
+		MailboxID:      b.MailboxID,
+		Folder:         folder,
+		UID:            uint32(uid64),
+		PartID:         partID,
+		ExpiresAt:      exp.Unix(),
+	})
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"url":        "/api/v1/tg-app/download/" + url.PathEscape(token),
+		"expires_at": exp.Format(time.RFC3339),
+	})
+}
+
+// DownloadAttachmentByToken streams an attachment authorized by a short-lived HMAC token.
+func (h *TelegramMiniAppHandler) DownloadAttachmentByToken(c *gin.Context) {
+	payload, err := telegrambridge.VerifyAttachmentDownloadToken(h.miniAppSecret(), c.Param("token"), time.Now().UTC())
+	if err != nil {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	if h.Store == nil || h.MailOps == nil {
+		authError(c, http.StatusServiceUnavailable, "TELEGRAM_NOT_CONFIGURED")
+		return
+	}
+	rt, err := h.Store.GetRuntimeConfig(c.Request.Context())
+	if err != nil || !rt.Enabled || strings.TrimSpace(rt.BotToken) == "" {
+		authError(c, http.StatusServiceUnavailable, "TELEGRAM_NOT_CONFIGURED")
+		return
+	}
+	filename, ct, data, err := h.MailOps.GetAttachmentForMiniApp(c.Request.Context(), payload.TelegramUserID, payload.TenantID, payload.MailboxID, payload.Folder, payload.UID, payload.PartID)
+	if err != nil {
+		authError(c, http.StatusNotFound, "ATTACHMENT_NOT_FOUND")
+		return
+	}
+	if strings.TrimSpace(filename) == "" {
+		filename = "attachment.bin"
+	}
+	if strings.TrimSpace(ct) == "" {
+		ct = "application/octet-stream"
+	}
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "no-store")
+	c.Header("Content-Disposition", `attachment; filename*=UTF-8''`+url.PathEscape(filename))
+	c.Data(http.StatusOK, ct, data)
 }
 
 // DownloadAttachment streams an attachment safely with sandbox CSP.
@@ -639,6 +767,91 @@ func (h *TelegramMiniAppHandler) MailAction(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
+// BatchMailAction performs read, unread, star, unstar, archive, spam, or delete across multiple UIDs.
+func (h *TelegramMiniAppHandler) BatchMailAction(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	var req struct {
+		Folder string   `json:"folder"`
+		UIDs   []uint32 `json:"uids" binding:"required"`
+		Action string   `json:"action" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.UIDs) == 0 || len(req.UIDs) > 100 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	if err := h.MailOps.BatchAction(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, req.Folder, req.UIDs, req.Action); err != nil {
+		if errors.Is(err, telegrambridge.ErrInvalidAction) {
+			authError(c, http.StatusBadRequest, "INVALID_ACTION")
+			return
+		}
+		authError(c, http.StatusBadGateway, "IMAP_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "count": len(req.UIDs)})
+}
+
+// ListRecentContacts returns recent recipients for autocomplete in Mini App compose.
+func (h *TelegramMiniAppHandler) ListRecentContacts(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	if h.Pool == nil {
+		c.JSON(http.StatusOK, gin.H{"contacts": []any{}})
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	qStr := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	pCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rows, err := db.Queries(h.Pool.Pool).PlatformListRecentRecipients(pCtx, store.PlatformListRecentRecipientsParams{
+		TenantID:  b.TenantID,
+		MailboxID: b.MailboxID,
+		PageLimit: 100,
+	})
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"contacts": []any{}})
+		return
+	}
+	type contactItem struct {
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name,omitempty"`
+		UseCount    int32  `json:"use_count"`
+	}
+	out := make([]contactItem, 0, min(len(rows), limit))
+	for _, r := range rows {
+		if qStr != "" && !strings.Contains(strings.ToLower(r.Email), qStr) && !strings.Contains(strings.ToLower(r.DisplayName), qStr) {
+			continue
+		}
+		out = append(out, contactItem{
+			Email:       r.Email,
+			DisplayName: r.DisplayName,
+			UseCount:    r.UseCount,
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"contacts": out})
+}
+
 // SendMail sends an email or reply from a bound mailbox via the Mini App.
 func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 	claims, ok := miniAppClaims(c)
@@ -652,17 +865,28 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 		return
 	}
 	var req struct {
-		To        []string `json:"to" binding:"required"`
-		Cc        []string `json:"cc"`
-		Subject   string   `json:"subject"`
-		Body      string   `json:"body" binding:"required"`
-		InReplyTo string   `json:"in_reply_to"`
+		To          []string                `json:"to" binding:"required"`
+		Cc          []string                `json:"cc"`
+		Subject     string                  `json:"subject"`
+		Body        string                  `json:"body" binding:"required"`
+		InReplyTo   string                  `json:"in_reply_to"`
+		References  string                  `json:"references"`
+		Attachments []mailboxSendAttachment `json:"attachments"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || len(req.To) == 0 {
+	if !bindMailboxMessage(c, &req) {
+		return
+	}
+	to := cleanAddrs(req.To)
+	cc := cleanAddrs(req.Cc)
+	if len(to) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || !validReplyHeader(req.References) || len(req.Attachments) > maxSendAttachments {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	msgID, err := h.MailOps.SendMessageForMiniApp(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, req.To, req.Cc, req.Subject, req.Body, req.InReplyTo)
+	atts, ok := decodeSendAttachments(c, req.Attachments)
+	if !ok {
+		return
+	}
+	msgID, err := h.MailOps.SendMessageForMiniAppFull(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, to, cc, req.Subject, req.Body, req.InReplyTo, req.References, atts)
 	if errors.Is(err, telegrambridge.ErrSendDenied) {
 		authError(c, http.StatusForbidden, "SEND_DENIED")
 		return
@@ -670,6 +894,10 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 	if err != nil {
 		authError(c, http.StatusBadGateway, "SEND_FAILED")
 		return
+	}
+	if h.Pool != nil {
+		names := extractRecipientDisplayNames(req.To, req.Cc)
+		recordRecentRecipients(c.Request.Context(), db.Queries(h.Pool.Pool), b.TenantID, b.MailboxID, names, to, cc)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message_id": msgID})
 }

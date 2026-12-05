@@ -1,53 +1,45 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  ArrowLeft,
-  CheckCircle2,
-  Inbox,
-  Mail,
-  Paperclip,
-  PenSquare,
-  Plus,
-  RefreshCw,
-  Search,
-  Send,
-  Settings,
-  ShieldAlert,
-  Sparkles,
-  Star,
-  Trash2,
-  Unlink,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Activity, Inbox, Mail, PenSquare, Settings, ShieldAlert } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
-import { getTelegramWebApp, hapticSuccess, loadTelegramSDK } from "./telegram-sdk";
+import {
+  getTelegramWebApp,
+  hapticError,
+  hapticSelection,
+  hapticSuccess,
+  loadTelegramSDK,
+  subscribeTelegramEvents,
+} from "./telegram-sdk";
 import {
   authenticateMiniApp,
-  confirmMailboxBind,
+  batchTgMailAction,
   deleteTgBinding,
-  downloadTgAttachment,
   listTgFolders,
   listTgMessages,
+  listTgUnifiedMessages,
   performTgMailAction,
-  previewMailboxBind,
   readTgMessage,
-  sendTgMail,
   setTgToken,
   summarizeTgMessage,
-  TgBindPreviewResponse,
   TgFolder,
+  TgMailAction,
   TgMailboxBinding,
   TgMessageDetail,
   TgMessageItem,
   updateTgBinding,
 } from "./tg-app-api";
+import { TgBindView } from "./tg-bind-view";
+import { ComposeSeed, TgComposeView } from "./tg-compose-view";
+import { TgInboxView, UNIFIED_MAILBOX_ID } from "./tg-inbox-view";
+import { TgMessageDetailView } from "./tg-message-detail";
+import { TgOpsView } from "./tg-ops-view";
+import { TgSettingsView } from "./tg-settings-view";
+import { getFolderUnread } from "./tg-app-utils";
 
-type ActiveTab = "inbox" | "compose" | "settings";
+type ActiveTab = "inbox" | "compose" | "ops" | "settings";
+
+const PAGE_SIZE = 25;
 
 export function TgAppPage() {
   const { t } = useTranslation();
@@ -57,21 +49,16 @@ export function TgAppPage() {
 
   const [bootState, setBootState] = useState<"loading" | "ready" | "no_sdk" | "error">("loading");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [tgUsername, setTgUsername] = useState<string>("");
+  const [dark, setDark] = useState<boolean>(false);
+  const [tgUsername, setTgUsername] = useState("");
+  const [opsAuthorized, setOpsAuthorized] = useState(false);
   const [bindings, setBindings] = useState<TgMailboxBinding[]>([]);
   const [activeMailboxId, setActiveMailboxId] = useState<number>(0);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("inbox");
   const [showBindForm, setShowBindForm] = useState(false);
-
-  // Bind + confirm state
-  const [bindEmail, setBindEmail] = useState("");
-  const [bindPassword, setBindPassword] = useState("");
-  const [bindTotp, setBindTotp] = useState("");
-  const [needsTotp, setNeedsTotp] = useState(false);
-  const [bindBusy, setBindBusy] = useState(false);
-  const [bindError, setBindError] = useState<string | null>(null);
-  const [bindPreview, setBindPreview] = useState<TgBindPreviewResponse | null>(null);
+  const [initialBindToken, setInitialBindToken] = useState<string | undefined>(undefined);
+  const [toast, setToast] = useState<string | null>(null);
 
   // Inbox state
   const [folders, setFolders] = useState<TgFolder[]>([]);
@@ -81,92 +68,142 @@ export function TgAppPage() {
   unreadOnlyRef.current = unreadOnly;
   const [searchQuery, setSearchQuery] = useState("");
   const [messages, setMessages] = useState<TgMessageItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [listLoading, setListLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
-  // Detail state
-  const [selectedUID, setSelectedUID] = useState<number | null>(null);
+  // Message detail state
+  const [selectedRef, setSelectedRef] = useState<{
+    mailboxId: number;
+    folder: string;
+    uid: number;
+  } | null>(null);
   const [detail, setDetail] = useState<TgMessageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [imagesLoaded, setImagesLoaded] = useState(false);
   const [summaryText, setSummaryText] = useState<string | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
-  // Compose state
-  const [composeTo, setComposeTo] = useState("");
-  const [composeCc, setComposeCc] = useState("");
-  const [composeSubject, setComposeSubject] = useState("");
-  const [composeBody, setComposeBody] = useState("");
-  const [composeInReplyTo, setComposeInReplyTo] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendStatus, setSendStatus] = useState<string | null>(null);
+  // Compose seed
+  const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
 
-  // Settings filters draft
-  const [sendersDraft, setSendersDraft] = useState("");
-  const [foldersDraft, setFoldersDraft] = useState("");
-
-  const activeBinding = useMemo(
-    () => bindings.find((b) => b.mailbox_id === activeMailboxId) ?? bindings[0] ?? null,
-    [bindings, activeMailboxId],
-  );
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+  }, []);
 
   useEffect(() => {
-    if (activeBinding) {
-      setSendersDraft((activeBinding.filters?.senders ?? []).join(", "));
-      setFoldersDraft((activeBinding.filters?.folders ?? []).join(", "));
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  const activeBinding = useMemo(() => {
+    if (activeMailboxId > 0) {
+      const found = bindings.find((b) => b.mailbox_id === activeMailboxId);
+      if (found) return found;
     }
-  }, [activeBinding]);
+    return bindings.find((b) => b.is_default) ?? bindings[0] ?? null;
+  }, [bindings, activeMailboxId]);
 
   const loadInbox = useCallback(
-    async (mbId: number, targetFolder: string, unread: boolean, q: string) => {
+    async (
+      mbId: number,
+      targetFolder: string,
+      unread: boolean,
+      q: string,
+      opts: { append?: boolean; offset?: number } = {},
+    ) => {
       if (!mbId) return;
-      setListLoading(true);
+      if (opts.append) setLoadingMore(true);
+      else setListLoading(true);
       setListError(null);
       try {
+        if (mbId === UNIFIED_MAILBOX_ID) {
+          const limit = opts.append ? Math.min(50, (opts.offset ?? PAGE_SIZE) + PAGE_SIZE) : PAGE_SIZE;
+          const res = await listTgUnifiedMessages({ unread_only: unread, q, limit });
+          setMessages(res.messages ?? []);
+          setTotal(res.total ?? 0);
+          setHasMore(Boolean(res.has_more) && limit < 50);
+          return;
+        }
         const res = await listTgMessages(mbId, {
           folder: targetFolder,
           unread_only: unread,
           q,
-          limit: 30,
+          limit: PAGE_SIZE,
+          offset: opts.offset ?? 0,
         });
-        setMessages(res.messages ?? []);
+        const nextItems = res.messages ?? [];
+        setTotal(res.total ?? nextItems.length);
+        setHasMore(Boolean(res.has_more));
+        if (opts.append) {
+          setMessages((prev) => {
+            const seen = new Set(prev.map((m) => `${m.mailbox_id ?? mbId}:${m.uid}`));
+            const merged = [...prev];
+            for (const item of nextItems) {
+              const key = `${item.mailbox_id ?? mbId}:${item.uid}`;
+              if (!seen.has(key)) merged.push(item);
+            }
+            return merged;
+          });
+        } else {
+          setMessages(nextItems);
+        }
       } catch (err: unknown) {
         setListError(errorMessageRef.current(err));
       } finally {
         setListLoading(false);
+        setLoadingMore(false);
       }
     },
     [],
   );
 
   const openMessage = useCallback(
-    async (mbId: number, targetFolder: string, uid: number) => {
-      setSelectedUID(uid);
-      setDetail(null);
-      setSummaryText(null);
+    async (mbId: number, targetFolder: string, uid: number, loadImages = false) => {
+      setSelectedRef({ mailboxId: mbId, folder: targetFolder, uid });
+      if (!loadImages) {
+        setDetail(null);
+        setSummaryText(null);
+        setImagesLoaded(false);
+      }
       setDetailLoading(true);
       try {
-        const res = await readTgMessage(mbId, uid, targetFolder);
+        const wa = getTelegramWebApp();
+        const theme: "light" | "dark" = wa?.colorScheme === "dark" ? "dark" : "light";
+        const res = await readTgMessage(mbId, uid, targetFolder, { loadImages, theme });
         setDetail(res);
+        if (loadImages) setImagesLoaded(true);
+
         if (res.unread !== true) {
           let wasUnread = false;
           setMessages((prev) => {
-            const target = prev.find((m) => m.uid === uid);
-            if (target?.unread) {
-              wasUnread = true;
-            }
+            const target = prev.find(
+              (m) => m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId),
+            );
+            if (target?.unread) wasUnread = true;
             if (unreadOnlyRef.current) {
-              return prev.filter((m) => m.uid !== uid);
+              return prev.filter(
+                (m) => !(m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+              );
             }
-            return prev.map((m) => (m.uid === uid ? { ...m, unread: false } : m));
+            return prev.map((m) =>
+              m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)
+                ? { ...m, unread: false }
+                : m,
+            );
           });
           if (wasUnread) {
             setFolders((prev) =>
-              prev.map((f) =>
-                f.name === targetFolder && typeof f.unread === "number" && f.unread > 0
-                  ? { ...f, unread: f.unread - 1 }
-                  : f,
-              ),
+              prev.map((f) => {
+                if (f.name !== targetFolder) return f;
+                const cur = getFolderUnread(f);
+                if (cur <= 0) return f;
+                return { ...f, unread: cur - 1, unseen: cur - 1 };
+              }),
             );
           }
         }
@@ -179,11 +216,18 @@ export function TgAppPage() {
     [],
   );
 
+  // Boot Telegram SDK & authenticate
   useEffect(() => {
     let cancelled = false;
+    let unsubscribe = () => {};
+
     async function boot() {
       const wa = await loadTelegramSDK();
       if (cancelled) return;
+      if (wa) {
+        setDark(wa.colorScheme === "dark");
+        unsubscribe = subscribeTelegramEvents(wa, (scheme) => setDark(scheme === "dark"));
+      }
       const initData = wa?.initData?.trim() ?? "";
       if (!initData) {
         setBootState("no_sdk");
@@ -194,28 +238,35 @@ export function TgAppPage() {
         if (cancelled) return;
         setTgToken(auth.token);
         setTgUsername(auth.telegram_user?.username ?? "");
+        const isOps = Boolean(auth.ops_authorized);
+        setOpsAuthorized(isOps);
         const list = auth.bindings ?? [];
         setBindings(list);
+
         const def = list.find((b) => b.is_default) ?? list[0];
-        if (def) {
-          setActiveMailboxId(def.mailbox_id);
+        const sp = new URLSearchParams(window.location.search);
+        const bindTok = sp.get("bind_token")?.trim();
+        if (bindTok) {
+          setInitialBindToken(bindTok);
+          setShowBindForm(true);
         }
 
-        const sp = new URLSearchParams(window.location.search);
         const tabParam = sp.get("tab");
-        if (tabParam === "compose") {
+        if (tabParam === "compose" && list.length > 0) {
           setActiveTab("compose");
+        } else if (tabParam === "ops" && isOps) {
+          setActiveTab("ops");
+        } else if (list.length === 0 && isOps) {
+          setActiveTab("ops");
         }
+
         const mbParam = Number(sp.get("mb") ?? "0");
         const folderParam = sp.get("folder") ?? "INBOX";
         const uidParam = Number(sp.get("uid") ?? "0");
         const targetMb = mbParam > 0 ? mbParam : def?.mailbox_id ?? 0;
-        if (mbParam > 0) {
-          setActiveMailboxId(mbParam);
-        }
-        if (folderParam) {
-          setFolder(folderParam);
-        }
+        if (targetMb > 0) setActiveMailboxId(targetMb);
+        if (folderParam) setFolder(folderParam);
+
         setBootState("ready");
 
         if (targetMb > 0) {
@@ -234,24 +285,32 @@ export function TgAppPage() {
         }
       }
     }
+
     void boot();
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [loadInbox, openMessage]);
 
-  // Sync Telegram native BackButton when viewing a message detail.
+  // Sync native Telegram BackButton for detail view or add-mailbox bind form
   useEffect(() => {
     const wa = getTelegramWebApp();
     if (!wa?.BackButton) return;
-    if (selectedUID === null) {
+    const canGoBack = selectedRef !== null || (showBindForm && (bindings.length > 0 || opsAuthorized));
+    if (!canGoBack) {
       wa.BackButton.hide();
       return;
     }
     const onBack = () => {
-      setSelectedUID(null);
-      setDetail(null);
-      setSummaryText(null);
+      if (selectedRef !== null) {
+        setSelectedRef(null);
+        setDetail(null);
+        setSummaryText(null);
+      } else if (showBindForm) {
+        setShowBindForm(false);
+        setInitialBindToken(undefined);
+      }
     };
     wa.BackButton.show();
     wa.BackButton.onClick(onBack);
@@ -259,86 +318,189 @@ export function TgAppPage() {
       wa.BackButton?.offClick(onBack);
       wa.BackButton?.hide();
     };
-  }, [selectedUID]);
+  }, [selectedRef, showBindForm, bindings.length, opsAuthorized]);
 
-  const handleBindPreview = async (e: FormEvent) => {
-    e.preventDefault();
-    setBindBusy(true);
-    setBindError(null);
-    try {
-      const prev = await previewMailboxBind({
-        email: bindEmail.trim(),
-        password: bindPassword,
-        totp_code: needsTotp ? bindTotp.trim() : undefined,
+  const handleBound = (binding?: TgMailboxBinding) => {
+    setShowBindForm(false);
+    setInitialBindToken(undefined);
+    if (binding) {
+      setBindings((prev) => {
+        const filtered = prev.filter((b) => b.mailbox_id !== binding.mailbox_id);
+        return [binding, ...filtered];
       });
-      setBindPreview(prev);
-    } catch (err: unknown) {
-      const msg = errorMessage(err);
-      if (msg.includes("MFA") || (err as { code?: string })?.code === "MAILBOX_MFA_REQUIRED") {
-        setNeedsTotp(true);
-      }
-      setBindError(msg);
-    } finally {
-      setBindBusy(false);
-    }
-  };
-
-  const handleBindConfirm = async () => {
-    if (!bindPreview?.confirm_token) return;
-    setBindBusy(true);
-    setBindError(null);
-    try {
-      const res = await confirmMailboxBind({ confirm_token: bindPreview.confirm_token });
-      hapticSuccess();
-      if (res.binding) {
-        const nextList = [
-          ...bindings.filter((b) => b.mailbox_id !== res.binding!.mailbox_id),
-          res.binding,
-        ];
-        setBindings(nextList);
-        setActiveMailboxId(res.binding.mailbox_id);
-        void loadInbox(res.binding.mailbox_id, "INBOX", false, "");
-      }
-      setBindPreview(null);
-      setBindEmail("");
-      setBindPassword("");
-      setBindTotp("");
-      setNeedsTotp(false);
-      setShowBindForm(false);
+      setActiveMailboxId(binding.mailbox_id);
+      setFolder("INBOX");
       setActiveTab("inbox");
-    } catch (err: unknown) {
-      setBindError(errorMessage(err));
-    } finally {
-      setBindBusy(false);
+      void listTgFolders(binding.mailbox_id)
+        .then((r) => setFolders(r.folders ?? []))
+        .catch(() => {});
+      void loadInbox(binding.mailbox_id, "INBOX", false, "");
     }
+    showToast(t("tg_app.bind_success_toast", { defaultValue: "账号绑定成功" }));
   };
 
-  const handleMailAction = async (
-    action: "read" | "unread" | "star" | "unstar" | "archive" | "spam" | "delete",
-  ) => {
-    if (!activeBinding || !detail) return;
-    setActionBusy(true);
+  const handleSelectMailbox = (nextMbId: number) => {
+    setActiveMailboxId(nextMbId);
+    setFolder("INBOX");
+    setSelectedRef(null);
+    setDetail(null);
+    if (nextMbId > 0) {
+      void listTgFolders(nextMbId)
+        .then((r) => setFolders(r.folders ?? []))
+        .catch(() => {});
+    } else {
+      setFolders([]);
+    }
+    void loadInbox(nextMbId, "INBOX", unreadOnly, searchQuery);
+  };
+
+  const handleQuickAction = async (item: TgMessageItem, action: TgMailAction) => {
+    const mbId = item.mailbox_id ?? activeMailboxId;
+    const fld = item.folder ?? folder;
+    if (!mbId || mbId === UNIFIED_MAILBOX_ID) return;
     try {
-      await performTgMailAction(activeBinding.mailbox_id, detail.uid, detail.folder, action);
+      await performTgMailAction(mbId, item.uid, fld, action);
       hapticSuccess();
       if (action === "archive" || action === "spam" || action === "delete") {
-        setSelectedUID(null);
+        setMessages((prev) =>
+          prev.filter(
+            (m) => !(m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+          ),
+        );
+        setTotal((n) => Math.max(0, n - 1));
+      } else if (action === "read" || action === "unread") {
+        const nextUnread = action === "unread";
+        setMessages((prev) => {
+          if (unreadOnly && !nextUnread) {
+            return prev.filter(
+              (m) => !(m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+            );
+          }
+          return prev.map((m) =>
+            m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)
+              ? { ...m, unread: nextUnread }
+              : m,
+          );
+        });
+      }
+      showToast(
+        action === "archive"
+          ? t("tg_app.toast_archived", { defaultValue: "已归档" })
+          : action === "read"
+            ? t("tg_app.toast_marked_read", { defaultValue: "已标为已读" })
+            : action === "unread"
+              ? t("tg_app.toast_marked_unread", { defaultValue: "已标为未读" })
+              : t("tg_app.toast_done", { defaultValue: "操作完成" }),
+      );
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    }
+  };
+
+  const handleBatchAction = async (items: TgMessageItem[], action: TgMailAction) => {
+    // Group by (mailbox_id, folder) so batch works in both single and unified inbox!
+    const groups = new Map<string, { mailboxId: number; folder: string; uids: number[] }>();
+    for (const item of items) {
+      const mbId = item.mailbox_id ?? activeMailboxId;
+      const fld = item.folder ?? folder;
+      if (!mbId || mbId === UNIFIED_MAILBOX_ID) continue;
+      const k = `${mbId}:${fld}`;
+      const existing = groups.get(k);
+      if (existing) existing.uids.push(item.uid);
+      else groups.set(k, { mailboxId: mbId, folder: fld, uids: [item.uid] });
+    }
+    try {
+      for (const g of groups.values()) {
+        await batchTgMailAction(g.mailboxId, g.folder, g.uids, action);
+      }
+      hapticSuccess();
+      const affected = new Set(
+        items.map((i) => `${i.mailbox_id ?? activeMailboxId}:${i.uid}`),
+      );
+      if (action === "archive" || action === "spam" || action === "delete") {
+        setMessages((prev) =>
+          prev.filter((m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`)),
+        );
+        setTotal((n) => Math.max(0, n - items.length));
+      } else if (action === "read" || action === "unread") {
+        const nextUnread = action === "unread";
+        setMessages((prev) => {
+          if (unreadOnly && !nextUnread) {
+            return prev.filter(
+              (m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`),
+            );
+          }
+          return prev.map((m) =>
+            affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`)
+              ? { ...m, unread: nextUnread }
+              : m,
+          );
+        });
+      }
+      showToast(
+        t("tg_app.toast_batch_done", {
+          count: items.length,
+          defaultValue: `已处理 ${items.length} 封邮件`,
+        }),
+      );
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    }
+  };
+
+  const handleDetailAction = async (action: TgMailAction) => {
+    if (!detail) return;
+    setActionBusy(true);
+    try {
+      await performTgMailAction(detail.mailbox_id, detail.uid, detail.folder, action);
+      hapticSuccess();
+      if (action === "archive" || action === "spam" || action === "delete") {
+        setMessages((prev) =>
+          prev.filter(
+            (m) =>
+              !(
+                m.uid === detail.uid &&
+                (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+              ),
+          ),
+        );
+        setSelectedRef(null);
         setDetail(null);
+        setSummaryText(null);
+        showToast(
+          action === "delete"
+            ? t("tg_app.toast_deleted", { defaultValue: "已删除" })
+            : action === "archive"
+              ? t("tg_app.toast_archived", { defaultValue: "已归档" })
+              : t("tg_app.toast_spam", { defaultValue: "已移至垃圾邮件" }),
+        );
       } else if (action === "unread" || action === "read") {
         const nextUnread = action === "unread";
         setDetail((prev) => (prev ? { ...prev, unread: nextUnread } : prev));
         setMessages((prev) =>
-          prev.map((m) => (m.uid === detail.uid ? { ...m, unread: nextUnread } : m)),
+          prev.map((m) =>
+            m.uid === detail.uid &&
+            (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+              ? { ...m, unread: nextUnread }
+              : m,
+          ),
         );
       } else if (action === "star" || action === "unstar") {
         const nextFlagged = action === "star";
         setDetail((prev) => (prev ? { ...prev, flagged: nextFlagged } : prev));
         setMessages((prev) =>
-          prev.map((m) => (m.uid === detail.uid ? { ...m, flagged: nextFlagged } : m)),
+          prev.map((m) =>
+            m.uid === detail.uid &&
+            (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+              ? { ...m, flagged: nextFlagged }
+              : m,
+          ),
         );
       }
-      void loadInbox(activeBinding.mailbox_id, folder, unreadOnly, searchQuery);
     } catch (err: unknown) {
+      hapticError();
       setListError(errorMessage(err));
     } finally {
       setActionBusy(false);
@@ -346,90 +508,147 @@ export function TgAppPage() {
   };
 
   const handleSummarize = async () => {
-    if (!activeBinding || !detail) return;
+    if (!detail) return;
     setSummaryLoading(true);
     try {
-      const res = await summarizeTgMessage(activeBinding.mailbox_id, detail.uid, detail.folder);
-      setSummaryText(res.summary_text || JSON.stringify(res.summary));
+      const res = await summarizeTgMessage(detail.mailbox_id, detail.uid, detail.folder);
+      setSummaryText(res.summary_text || JSON.stringify(res.summary ?? ""));
+      hapticSuccess();
     } catch (err: unknown) {
+      hapticError();
       setSummaryText(errorMessage(err));
     } finally {
       setSummaryLoading(false);
     }
   };
 
-  const handleReplyFromDetail = () => {
+  const handleReplyFromDetail = (mode: "reply" | "reply_all" | "forward") => {
     if (!detail) return;
-    const replyTo = detail.from?.[0]?.email ?? "";
-    const subj = detail.subject?.toLowerCase().startsWith("re:")
-      ? detail.subject
-      : `Re: ${detail.subject ?? ""}`;
-    setComposeTo(replyTo);
-    setComposeCc("");
-    setComposeSubject(subj);
-    setComposeBody("");
-    setComposeInReplyTo(detail.message_id ?? "");
-    setSelectedUID(null);
+    const selfEmail = (
+      bindings.find((b) => b.mailbox_id === detail.mailbox_id)?.mailbox_address ?? ""
+    ).toLowerCase();
+    const senderEmail = detail.from?.[0]?.email ?? "";
+    const origDate = detail.date ? new Date(detail.date).toLocaleString() : "";
+    const origText = (detail.text || "").slice(0, 4000);
+    const quoteHeader = `--- ${senderEmail}${origDate ? ` (${origDate})` : ""} ---`;
+    const quotedText = origText ? `${quoteHeader}\n${origText}` : "";
+
+    let to = senderEmail;
+    let cc = "";
+    let subject = detail.subject || "";
+
+    if (mode === "forward") {
+      to = "";
+      if (!/^fwd:/i.test(subject)) subject = `Fwd: ${subject}`;
+    } else {
+      if (!/^re:/i.test(subject)) subject = `Re: ${subject}`;
+      if (mode === "reply_all") {
+        const others = [
+          ...(detail.to ?? []).map((a) => a.email),
+          ...(detail.cc ?? []).map((a) => a.email),
+        ].filter((addr) => {
+          const low = addr.toLowerCase();
+          return low && low !== selfEmail && low !== senderEmail.toLowerCase();
+        });
+        cc = Array.from(new Set(others)).join(", ");
+      }
+    }
+
+    setComposeSeed({
+      mailboxId: detail.mailbox_id,
+      to,
+      cc,
+      subject,
+      body: "",
+      quotedText,
+      inReplyTo: mode === "forward" ? "" : detail.message_id || "",
+      references: mode === "forward" ? "" : detail.message_id || "",
+      nonce: Date.now(),
+    });
+    setSelectedRef(null);
+    setDetail(null);
     setActiveTab("compose");
   };
 
-  const handleSend = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeBinding) return;
-    const toList = composeTo
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const ccList = composeCc
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (toList.length === 0) return;
-
-    setSending(true);
-    setSendStatus(null);
+  const handleUpdateBinding = async (
+    mailboxId: number,
+    patch: {
+      notify_enabled?: boolean;
+      is_default?: boolean;
+      auto_summary_on_match?: boolean;
+      filters?: { senders: string[]; folders: string[] };
+    },
+  ) => {
     try {
-      await sendTgMail(activeBinding.mailbox_id, {
-        to: toList,
-        cc: ccList.length > 0 ? ccList : undefined,
-        subject: composeSubject.trim(),
-        body: composeBody,
-        in_reply_to: composeInReplyTo || undefined,
-      });
+      const res = await updateTgBinding(mailboxId, patch);
+      setBindings((prev) =>
+        prev.map((b) => {
+          if (b.mailbox_id === mailboxId) return res.binding;
+          if (patch.is_default) return { ...b, is_default: false };
+          return b;
+        }),
+      );
       hapticSuccess();
-      setComposeTo("");
-      setComposeCc("");
-      setComposeSubject("");
-      setComposeBody("");
-      setComposeInReplyTo("");
-      setSendStatus(t("tg_app.send_success", { defaultValue: "邮件已发送" }));
-      setActiveTab("inbox");
+      showToast(t("tg_app.toast_saved", { defaultValue: "设置已保存" }));
     } catch (err: unknown) {
-      setSendStatus(errorMessage(err));
-    } finally {
-      setSending(false);
+      hapticError();
+      setListError(errorMessage(err));
     }
   };
 
+  const handleUnbind = async (mailboxId: number) => {
+    try {
+      await deleteTgBinding(mailboxId);
+      const remaining = bindings.filter((b) => b.mailbox_id !== mailboxId);
+      setBindings(remaining);
+      hapticSuccess();
+      showToast(t("tg_app.toast_unbound", { defaultValue: "已解除绑定" }));
+      if (remaining.length === 0) {
+        setActiveMailboxId(0);
+        setMessages([]);
+        if (opsAuthorized) setActiveTab("ops");
+      } else if (activeMailboxId === mailboxId || activeMailboxId === UNIFIED_MAILBOX_ID) {
+        const nextMb = remaining[0].mailbox_id;
+        setActiveMailboxId(nextMb);
+        void loadInbox(nextMb, "INBOX", false, "");
+      }
+    } catch (err: unknown) {
+      hapticError();
+      setListError(errorMessage(err));
+    }
+  };
+
+  // Loading state
   if (bootState === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 text-sm text-muted-foreground">
-        {t("state.loading", { defaultValue: "加载中..." })}
+      <div className="flex min-h-screen items-center justify-center bg-[var(--tg-theme-bg-color,hsl(var(--background)))] p-6 text-sm text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
+        <div className="flex flex-col items-center gap-3">
+          <div
+            className="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
+            style={{ background: "var(--tg-theme-button-color, #2563eb)" }}
+          >
+            <Mail className="h-5 w-5 animate-pulse" />
+          </div>
+          <span>{t("tg_app.loading", { defaultValue: "正在初始化 Telegram Mini App..." })}</span>
+        </div>
       </div>
     );
   }
 
+  // Opened outside Telegram
   if (bootState === "no_sdk") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-background">
-        <Card className="w-full max-w-md">
+      <div className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4">
+        <Card className="w-full rounded-2xl">
           <CardHeader>
-            <CardTitle className="text-base">
-              {t("tg_app.title", { defaultValue: "urMail Telegram 工作台" })}
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlert className="h-5 w-5 text-amber-500" />
+              {t("tg_app.open_in_telegram_title", { defaultValue: "请在 Telegram 中打开" })}
             </CardTitle>
             <CardDescription>
-              {t("tg_app.open_in_telegram", {
-                defaultValue: "请在 Telegram 客户端内通过机器人菜单或按钮打开此 Mini App。",
+              {t("tg_app.open_in_telegram_desc", {
+                defaultValue:
+                  "此页面为 urMail.cn Telegram Mini App，需要从 Telegram Bot 的菜单按钮或邮件卡片内打开以完成安全签名校验。",
               })}
             </CardDescription>
           </CardHeader>
@@ -438,651 +657,262 @@ export function TgAppPage() {
     );
   }
 
+  // Boot error
   if (bootState === "error") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-background">
-        <Card className="w-full max-w-md">
+      <div className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4">
+        <Card className="w-full rounded-2xl">
           <CardHeader>
             <CardTitle className="text-base text-destructive">
-              {t("tg_app.auth_failed", { defaultValue: "Telegram 会话校验失败" })}
+              {t("tg_app.auth_failed", { defaultValue: "身份验证失败" })}
             </CardTitle>
             <CardDescription>{bootError}</CardDescription>
           </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            {t("tg_app.reopen_hint", {
+              defaultValue: "请关闭后从 Telegram 聊天窗口重新打开 Mini App。",
+            })}
+          </CardContent>
         </Card>
       </div>
     );
   }
 
-  // Unbound onboarding or explicit "add mailbox" flow with preview -> confirm step
-  if (bindings.length === 0 || showBindForm) {
+  // Unbound non-ops user OR explicit "Add Mailbox" flow
+  const mustBind = bindings.length === 0 && !opsAuthorized;
+  if (mustBind || showBindForm) {
     return (
-      <div className="min-h-screen bg-background p-4 max-w-lg mx-auto space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-semibold">
-            {t("tg_app.bind_title", { defaultValue: "绑定 urMail 邮箱" })}
-          </h1>
-          {bindings.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => setShowBindForm(false)}>
-              {t("action.cancel", { defaultValue: "取消" })}
-            </Button>
-          )}
-        </div>
-
-        {bindError && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-            {bindError}
-          </div>
-        )}
-
-        {bindPreview ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-primary" />
-                {t("tg_app.confirm_bind_title", { defaultValue: "确认绑定以下账号" })}
-              </CardTitle>
-              <CardDescription>
-                {t("tg_app.confirm_bind_desc", {
-                  defaultValue: "确认后将开启实时新邮件通知，并允许在此 Mini App 中安全收发邮件。",
-                })}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1">
-                <div>
-                  <span className="text-muted-foreground">
-                    {t("tg_app.target_mailbox", { defaultValue: "目标邮箱：" })}
-                  </span>
-                  <span className="font-mono font-medium">{bindPreview.mailbox_address}</span>
-                </div>
-                {tgUsername && (
-                  <div>
-                    <span className="text-muted-foreground">Telegram：</span>
-                    <span className="font-mono">@{tgUsername}</span>
-                  </div>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="flex-1"
-                  disabled={bindBusy}
-                  onClick={() => setBindPreview(null)}
-                >
-                  {t("action.cancel", { defaultValue: "取消" })}
-                </Button>
-                <Button
-                  type="button"
-                  className="flex-1"
-                  disabled={bindBusy}
-                  onClick={() => void handleBindConfirm()}
-                >
-                  {t("tg_app.confirm_bind_btn", { defaultValue: "确认绑定" })}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                {t("tg_app.login_bind_title", { defaultValue: "登录您的邮箱账号" })}
-              </CardTitle>
-              <CardDescription>
-                {t("tg_app.login_bind_desc", {
-                  defaultValue: "凭据直连您的自托管 urMail 服务器验证，提交后将进入确认页面。",
-                })}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={(e) => void handleBindPreview(e)} className="space-y-3">
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.email_label", { defaultValue: "邮箱地址" })}</span>
-                  <Input
-                    type="email"
-                    required
-                    value={bindEmail}
-                    onChange={(e) => setBindEmail(e.target.value)}
-                    placeholder="you@urmail.cn"
-                  />
-                </label>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.password_label", { defaultValue: "邮箱密码" })}</span>
-                  <Input
-                    type="password"
-                    required
-                    value={bindPassword}
-                    onChange={(e) => setBindPassword(e.target.value)}
-                  />
-                </label>
-                {needsTotp && (
-                  <label className="grid gap-1 text-xs">
-                    <span>{t("tg_app.totp_label", { defaultValue: "两步验证码 (TOTP)" })}</span>
-                    <Input
-                      type="text"
-                      inputMode="numeric"
-                      value={bindTotp}
-                      onChange={(e) => setBindTotp(e.target.value)}
-                      placeholder="123456"
-                    />
-                  </label>
-                )}
-                <Button type="submit" className="w-full" disabled={bindBusy}>
-                  {t("tg_app.next_confirm", { defaultValue: "下一步：预览并确认" })}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        )}
+      <div className="min-h-screen bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]">
+        <TgBindView
+          tgUsername={tgUsername}
+          hasExistingBindings={bindings.length > 0 || opsAuthorized}
+          initialBindToken={initialBindToken}
+          onCancel={
+            !mustBind
+              ? () => {
+                  setShowBindForm(false);
+                  setInitialBindToken(undefined);
+                }
+              : undefined
+          }
+          onBound={handleBound}
+        />
       </div>
     );
   }
 
+  const hasMailboxes = bindings.length > 0;
+  const navCols =
+    hasMailboxes && opsAuthorized
+      ? "grid-cols-4"
+      : hasMailboxes
+        ? "grid-cols-3"
+        : "grid-cols-1";
+
   return (
-    <div className="min-h-screen bg-background pb-20 max-w-2xl mx-auto">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur px-3 py-2.5 flex items-center justify-between gap-2">
-        {selectedUID !== null ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setSelectedUID(null);
+    <div
+      className="mx-auto flex min-h-screen max-w-xl flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]"
+      style={{
+        paddingBottom: "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
+      }}
+    >
+      {/* Floating toast */}
+      {toast && (
+        <div className="pointer-events-none fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-full bg-foreground/90 px-4 py-1.5 text-xs font-medium text-background shadow-md">
+          {toast}
+        </div>
+      )}
+
+      {/* Main Content */}
+      {activeTab === "inbox" && hasMailboxes && (
+        selectedRef !== null ? (
+          <TgMessageDetailView
+            detail={detail}
+            loading={detailLoading}
+            dark={dark}
+            imagesLoaded={imagesLoaded}
+            onLoadRemoteImages={() => {
+              if (selectedRef) {
+                void openMessage(selectedRef.mailboxId, selectedRef.folder, selectedRef.uid, true);
+              }
+            }}
+            summaryText={summaryText}
+            summaryLoading={summaryLoading}
+            actionBusy={actionBusy}
+            onBack={() => {
+              setSelectedRef(null);
               setDetail(null);
               setSummaryText(null);
             }}
-          >
-            <ArrowLeft className="h-4 w-4 mr-1" />
-            {t("action.back", { defaultValue: "返回" })}
-          </Button>
+            onSummarize={() => void handleSummarize()}
+            onAction={handleDetailAction}
+            onReply={handleReplyFromDetail}
+            onError={(err) => setListError(errorMessage(err))}
+          />
         ) : (
-          <div className="flex items-center gap-2 min-w-0">
-            <Mail className="h-4 w-4 text-primary shrink-0" />
-            <select
-              aria-label={t("tg_app.select_mailbox", { defaultValue: "切换邮箱" })}
-              className="text-sm font-medium bg-transparent truncate max-w-[200px] focus:outline-none"
-              value={activeBinding?.mailbox_id ?? ""}
-              onChange={(e) => {
-                const nextId = Number(e.target.value);
-                setActiveMailboxId(nextId);
-                setSelectedUID(null);
-                setFolder("INBOX");
-                void listTgFolders(nextId).then((r) => setFolders(r.folders ?? [])).catch(() => {});
-                void loadInbox(nextId, "INBOX", unreadOnly, searchQuery);
-              }}
-            >
-              {bindings.map((b) => (
-                <option key={b.mailbox_id} value={b.mailbox_id}>
-                  {b.mailbox_address}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className="flex items-center gap-1">
-          {selectedUID === null && activeTab === "inbox" && activeBinding && (
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={t("action.refresh", { defaultValue: "刷新" })}
-              onClick={() => void loadInbox(activeBinding.mailbox_id, folder, unreadOnly, searchQuery)}
-            >
-              <RefreshCw className={`h-4 w-4 ${listLoading ? "animate-spin" : ""}`} />
-            </Button>
-          )}
-        </div>
-      </header>
+          <TgInboxView
+            bindings={bindings}
+            activeMailboxId={activeMailboxId}
+            onSelectMailbox={handleSelectMailbox}
+            folders={folders}
+            folder={folder}
+            onSelectFolder={(nextFolder) => {
+              setFolder(nextFolder);
+              void loadInbox(activeMailboxId, nextFolder, unreadOnly, searchQuery);
+            }}
+            unreadOnly={unreadOnly}
+            onToggleUnreadOnly={() => {
+              const next = !unreadOnly;
+              setUnreadOnly(next);
+              void loadInbox(activeMailboxId, folder, next, searchQuery);
+            }}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            onSearchSubmit={() => void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery)}
+            messages={messages}
+            total={total}
+            hasMore={hasMore}
+            loading={listLoading}
+            loadingMore={loadingMore}
+            error={listError}
+            onRefresh={() => {
+              if (activeMailboxId > 0) {
+                void listTgFolders(activeMailboxId)
+                  .then((r) => setFolders(r.folders ?? []))
+                  .catch(() => {});
+              }
+              void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery);
+            }}
+            onLoadMore={() =>
+              void loadInbox(activeMailboxId, folder, unreadOnly, searchQuery, {
+                append: true,
+                offset: messages.length,
+              })
+            }
+            onOpenMessage={(item) => {
+              const mbId = item.mailbox_id ?? activeMailboxId;
+              const fld = item.folder ?? folder;
+              if (mbId > 0) {
+                void openMessage(mbId, fld, item.uid, false);
+              }
+            }}
+            onQuickAction={handleQuickAction}
+            onBatchAction={handleBatchAction}
+          />
+        )
+      )}
 
-      <main className="p-3 space-y-3">
-        {sendStatus && (
-          <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs">{sendStatus}</div>
-        )}
-
-        {/* Message Detail View */}
-        {selectedUID !== null ? (
-          detailLoading || !detail ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              {t("state.loading", { defaultValue: "加载中..." })}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <h1 className="text-base font-semibold leading-snug">
-                  {detail.subject || "(No Subject)"}
-                </h1>
-                <div className="text-xs text-muted-foreground">
-                  {detail.from?.[0]?.name
-                    ? `${detail.from[0].name} <${detail.from[0].email}>`
-                    : detail.from?.[0]?.email}
-                </div>
-                {detail.date && (
-                  <div className="text-[11px] text-muted-foreground">
-                    {new Date(detail.date).toLocaleString()}
-                  </div>
-                )}
-              </div>
-
-              {/* Action bar */}
-              <div className="flex flex-wrap gap-1.5">
-                <Button size="sm" variant="outline" disabled={summaryLoading} onClick={() => void handleSummarize()}>
-                  <Sparkles className="h-3.5 w-3.5 mr-1" />
-                  {t("tg_app.ai_summary", { defaultValue: "AI 摘要" })}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={actionBusy}
-                  onClick={() => void handleMailAction(detail.unread ? "read" : "unread")}
-                >
-                  <Mail className="h-3.5 w-3.5 mr-1" />
-                  {detail.unread
-                    ? t("tg_app.mark_read", { defaultValue: "标为已读" })
-                    : t("tg_app.mark_unread", { defaultValue: "标为未读" })}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={actionBusy}
-                  onClick={() => void handleMailAction(detail.flagged ? "unstar" : "star")}
-                >
-                  <Star className={`h-3.5 w-3.5 mr-1 ${detail.flagged ? "text-amber-500 fill-amber-500" : ""}`} />
-                  {detail.flagged
-                    ? t("tg_app.unstar", { defaultValue: "取消星标" })
-                    : t("tg_app.star", { defaultValue: "星标" })}
-                </Button>
-                <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void handleMailAction("archive")}>
-                  <Archive className="h-3.5 w-3.5 mr-1" />
-                  {t("tg_app.archive", { defaultValue: "归档" })}
-                </Button>
-                <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void handleMailAction("spam")}>
-                  <ShieldAlert className="h-3.5 w-3.5 mr-1" />
-                  {t("tg_app.spam", { defaultValue: "垃圾" })}
-                </Button>
-                <Button size="sm" variant="outline" className="text-destructive" disabled={actionBusy} onClick={() => void handleMailAction("delete")}>
-                  <Trash2 className="h-3.5 w-3.5 mr-1" />
-                  {t("action.delete", { defaultValue: "删除" })}
-                </Button>
-              </div>
-
-              {summaryText && (
-                <Card className="border-primary/30 bg-primary/5">
-                  <CardContent className="p-3 text-xs whitespace-pre-wrap">{summaryText}</CardContent>
-                </Card>
-              )}
-
-              {detail.attachments && detail.attachments.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {detail.attachments.map((att, idx) => (
-                    <Button
-                      key={att.part_id || idx}
-                      size="sm"
-                      variant="secondary"
-                      className="text-xs"
-                      onClick={() => {
-                        if (att.part_id && activeBinding) {
-                          void downloadTgAttachment(
-                            activeBinding.mailbox_id,
-                            detail.uid,
-                            detail.folder,
-                            att.part_id,
-                            att.filename,
-                          );
-                        }
-                      }}
-                    >
-                      <Paperclip className="h-3 w-3 mr-1" />
-                      {att.filename}
-                    </Button>
-                  ))}
-                </div>
-              )}
-
-              {detail.html ? (
-                <iframe
-                  title="email-body"
-                  sandbox="allow-popups allow-popups-to-escape-sandbox"
-                  srcDoc={detail.html}
-                  className="w-full min-h-[360px] rounded-md border bg-white"
-                />
-              ) : (
-                <div className="rounded-md border p-3 text-sm whitespace-pre-wrap break-words">
-                  {detail.text}
-                </div>
-              )}
-
-              <Button className="w-full" onClick={handleReplyFromDetail}>
-                <Send className="h-4 w-4 mr-1.5" />
-                {t("tg_app.reply", { defaultValue: "回复" })}
-              </Button>
-            </div>
-          )
-        ) : activeTab === "inbox" && activeBinding ? (
-          <div className="space-y-3">
-            {/* Filters */}
-            <div className="flex items-center gap-2">
-              <select
-                aria-label={t("tg_app.folder", { defaultValue: "文件夹" })}
-                className="h-9 rounded-md border bg-background px-2 text-xs"
-                value={folder}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setFolder(next);
-                  void loadInbox(activeBinding.mailbox_id, next, unreadOnly, searchQuery);
-                }}
-              >
-                <option value="INBOX">INBOX</option>
-                {folders
-                  .filter((f) => f.name !== "INBOX")
-                  .map((f) => (
-                    <option key={f.name} value={f.name}>
-                      {f.name}
-                    </option>
-                  ))}
-              </select>
-              <div className="relative flex-1">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      void loadInbox(activeBinding.mailbox_id, folder, unreadOnly, searchQuery);
-                    }
-                  }}
-                  placeholder={t("tg_app.search_placeholder", { defaultValue: "搜索邮件..." })}
-                  className="pl-8 h-9 text-xs"
-                />
-              </div>
-              <Button
-                size="sm"
-                variant={unreadOnly ? "default" : "outline"}
-                className="text-xs h-9"
-                onClick={() => {
-                  const next = !unreadOnly;
-                  setUnreadOnly(next);
-                  void loadInbox(activeBinding.mailbox_id, folder, next, searchQuery);
-                }}
-              >
-                {t("tg_app.unread_only", { defaultValue: "未读" })}
-              </Button>
-            </div>
-
-            {listError && (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
-                {listError}
-              </div>
-            )}
-
-            {messages.length === 0 && !listLoading ? (
-              <div className="py-12 text-center text-sm text-muted-foreground">
-                {t("tg_app.empty_inbox", { defaultValue: "暂无邮件" })}
-              </div>
-            ) : (
-              <div className="divide-y rounded-lg border bg-card">
-                {messages.map((m) => (
-                  <button
-                    key={m.uid}
-                    type="button"
-                    onClick={() => void openMessage(activeBinding.mailbox_id, folder, m.uid)}
-                    className="w-full text-left p-3 hover:bg-muted/40 transition-colors flex flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs truncate ${m.unread ? "font-semibold" : "text-muted-foreground"}`}>
-                        {m.unread && <span className="inline-block w-2 h-2 rounded-full bg-primary mr-1.5" />}
-                        {m.from || "-"}
-                      </span>
-                      <div className="flex items-center gap-1 shrink-0 text-[11px] text-muted-foreground">
-                        {m.flagged && <Star className="h-3 w-3 text-amber-500 fill-amber-500" />}
-                        {m.has_attachments && <Paperclip className="h-3 w-3" />}
-                        {m.date && <span>{new Date(m.date).toLocaleDateString()}</span>}
-                      </div>
-                    </div>
-                    <div className={`text-sm truncate ${m.unread ? "font-semibold" : ""}`}>
-                      {m.subject || "(No Subject)"}
-                    </div>
-                    {m.snippet && (
-                      <div className="text-xs text-muted-foreground truncate">{m.snippet}</div>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : activeTab === "compose" && activeBinding ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                {t("tg_app.compose_title", { defaultValue: "写邮件" })}
-              </CardTitle>
-              <CardDescription>{activeBinding.mailbox_address}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={(e) => void handleSend(e)} className="space-y-3">
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.to", { defaultValue: "收件人（多个用逗号分隔）" })}</span>
-                  <Input
-                    required
-                    value={composeTo}
-                    onChange={(e) => setComposeTo(e.target.value)}
-                    placeholder="user@example.com"
-                  />
-                </label>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.cc", { defaultValue: "抄送（可选）" })}</span>
-                  <Input
-                    value={composeCc}
-                    onChange={(e) => setComposeCc(e.target.value)}
-                    placeholder="cc@example.com"
-                  />
-                </label>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.subject", { defaultValue: "主题" })}</span>
-                  <Input
-                    required
-                    value={composeSubject}
-                    onChange={(e) => setComposeSubject(e.target.value)}
-                  />
-                </label>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("tg_app.body", { defaultValue: "正文" })}</span>
-                  <textarea
-                    required
-                    rows={8}
-                    value={composeBody}
-                    onChange={(e) => setComposeBody(e.target.value)}
-                    className="w-full rounded-md border bg-background p-2.5 text-sm"
-                  />
-                </label>
-                <Button type="submit" className="w-full" disabled={sending}>
-                  <Send className="h-4 w-4 mr-1.5" />
-                  {t("tg_app.send_btn", { defaultValue: "发送邮件" })}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">
-                {t("tg_app.bound_mailboxes", { defaultValue: "已绑定邮箱与通知偏好" })}
-              </h2>
-              <Button size="sm" variant="outline" onClick={() => setShowBindForm(true)}>
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                {t("tg_app.add_mailbox", { defaultValue: "绑定新邮箱" })}
-              </Button>
-            </div>
-
-            {bindings.map((b) => (
-              <Card key={b.mailbox_id}>
-                <CardContent className="p-3 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="font-mono text-sm font-medium truncate">
-                      {b.mailbox_address}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {b.is_default && (
-                        <Badge variant="secondary">
-                          {t("tg_app.default_badge", { defaultValue: "默认" })}
-                        </Badge>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive h-7 px-2"
-                        onClick={() => {
-                          void deleteTgBinding(b.mailbox_id).then(() => {
-                            const next = bindings.filter((x) => x.mailbox_id !== b.mailbox_id);
-                            setBindings(next);
-                            if (activeMailboxId === b.mailbox_id) {
-                              setActiveMailboxId(next[0]?.mailbox_id ?? 0);
-                            }
-                          });
-                        }}
-                      >
-                        <Unlink className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs">
-                    <span>{t("page.webmail.telegram.notify_enabled", { defaultValue: "新邮件通知" })}</span>
-                    <Switch
-                      checked={b.notify_enabled}
-                      onCheckedChange={(checked) => {
-                        void updateTgBinding(b.mailbox_id, { notify_enabled: checked }).then((r) => {
-                          setBindings((prev) =>
-                            prev.map((x) => (x.mailbox_id === b.mailbox_id ? r.binding : x)),
-                          );
-                        });
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span>{t("page.webmail.telegram.auto_summary", { defaultValue: "匹配邮件自动摘要" })}</span>
-                    <Switch
-                      checked={b.auto_summary_on_match}
-                      onCheckedChange={(checked) => {
-                        void updateTgBinding(b.mailbox_id, { auto_summary_on_match: checked }).then((r) => {
-                          setBindings((prev) =>
-                            prev.map((x) => (x.mailbox_id === b.mailbox_id ? r.binding : x)),
-                          );
-                        });
-                      }}
-                    />
-                  </div>
-                  {!b.is_default && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full text-xs"
-                      onClick={() => {
-                        void updateTgBinding(b.mailbox_id, { is_default: true }).then(() => {
-                          setBindings((prev) =>
-                            prev.map((x) => ({
-                              ...x,
-                              is_default: x.mailbox_id === b.mailbox_id,
-                            })),
-                          );
-                        });
-                      }}
-                    >
-                      {t("tg_app.set_default", { defaultValue: "设为默认发件邮箱" })}
-                    </Button>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-
-            {activeBinding && (
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-xs font-medium">
-                    {t("tg_app.filters_title", { defaultValue: "当前邮箱通知过滤规则" })}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <Input
-                    value={sendersDraft}
-                    onChange={(e) => setSendersDraft(e.target.value)}
-                    placeholder={t("page.webmail.telegram.filter_senders", { defaultValue: "发件人过滤（逗号分隔）" })}
-                    className="text-xs"
-                  />
-                  <Input
-                    value={foldersDraft}
-                    onChange={(e) => setFoldersDraft(e.target.value)}
-                    placeholder={t("page.webmail.telegram.filter_folders", { defaultValue: "文件夹过滤（逗号分隔）" })}
-                    className="text-xs"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full text-xs"
-                    onClick={() => {
-                      void updateTgBinding(activeBinding.mailbox_id, {
-                        filters: {
-                          senders: sendersDraft.split(",").map((s) => s.trim()).filter(Boolean),
-                          folders: foldersDraft.split(",").map((s) => s.trim()).filter(Boolean),
-                        },
-                      }).then((r) => {
-                        hapticSuccess();
-                        setBindings((prev) =>
-                          prev.map((x) => (x.mailbox_id === activeBinding.mailbox_id ? r.binding : x)),
-                        );
-                      });
-                    }}
-                  >
-                    {t("page.webmail.telegram.save_filters", { defaultValue: "保存过滤规则" })}
-                  </Button>
-                </CardContent>
-              </Card>
-            )}
-          </div>
-        )}
-      </main>
-
-      {/* Bottom Tab Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-20 border-t bg-background/95 backdrop-blur max-w-2xl mx-auto grid grid-cols-3 h-14">
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedUID(null);
+      {activeTab === "compose" && hasMailboxes && (
+        <TgComposeView
+          bindings={bindings}
+          defaultMailboxId={activeBinding?.mailbox_id ?? 0}
+          seed={composeSeed}
+          onSent={() => {
+            showToast(t("tg_app.sent_success", { defaultValue: "邮件已发送" }));
+            setComposeSeed(null);
             setActiveTab("inbox");
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] ${
-            activeTab === "inbox" ? "text-primary font-semibold" : "text-muted-foreground"
-          }`}
-        >
-          <Inbox className="h-4 w-4" />
-          <span>{t("tg_app.tab_inbox", { defaultValue: "收件箱" })}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedUID(null);
-            setActiveTab("compose");
+        />
+      )}
+
+      {activeTab === "ops" && opsAuthorized && (
+        <TgOpsView
+          hasMailboxes={hasMailboxes}
+          onBindMailbox={() => setShowBindForm(true)}
+        />
+      )}
+
+      {activeTab === "settings" && hasMailboxes && (
+        <TgSettingsView
+          bindings={bindings}
+          activeBinding={activeBinding}
+          onUpdateBinding={handleUpdateBinding}
+          onUnbind={handleUnbind}
+          onAddMailbox={() => setShowBindForm(true)}
+        />
+      )}
+
+      {/* Bottom Tab Bar (hidden if panel-only ops admin has only 1 tab) */}
+      {(hasMailboxes || opsAuthorized) && (
+        <nav
+          aria-label="Mini App Navigation"
+          style={{
+            paddingBottom: "max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))",
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] ${
-            activeTab === "compose" ? "text-primary font-semibold" : "text-muted-foreground"
-          }`}
+          className={`fixed bottom-0 left-0 right-0 z-30 mx-auto grid max-w-xl border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 backdrop-blur ${navCols}`}
         >
-          <PenSquare className="h-4 w-4" />
-          <span>{t("tg_app.tab_compose", { defaultValue: "写信" })}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedUID(null);
-            setActiveTab("settings");
-          }}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] ${
-            activeTab === "settings" ? "text-primary font-semibold" : "text-muted-foreground"
-          }`}
-        >
-          <Settings className="h-4 w-4" />
-          <span>{t("tg_app.tab_settings", { defaultValue: "设置" })}</span>
-        </button>
-      </nav>
+          {hasMailboxes && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                setActiveTab("inbox");
+                setSelectedRef(null);
+                setDetail(null);
+              }}
+              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                activeTab === "inbox"
+                  ? "text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                  : "text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
+              }`}
+            >
+              <Inbox className="h-4.5 w-4.5" />
+              <span>{t("tg_app.tab_inbox", { defaultValue: "收件箱" })}</span>
+            </button>
+          )}
+          {hasMailboxes && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                setActiveTab("compose");
+              }}
+              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                activeTab === "compose"
+                  ? "text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                  : "text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
+              }`}
+            >
+              <PenSquare className="h-4.5 w-4.5" />
+              <span>{t("tg_app.tab_compose", { defaultValue: "写邮件" })}</span>
+            </button>
+          )}
+          {opsAuthorized && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                setActiveTab("ops");
+              }}
+              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                activeTab === "ops"
+                  ? "text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                  : "text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
+              }`}
+            >
+              <Activity className="h-4.5 w-4.5" />
+              <span>{t("tg_app.tab_ops", { defaultValue: "运维" })}</span>
+            </button>
+          )}
+          {hasMailboxes && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                setActiveTab("settings");
+              }}
+              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                activeTab === "settings"
+                  ? "text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                  : "text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
+              }`}
+            >
+              <Settings className="h-4.5 w-4.5" />
+              <span>{t("tg_app.tab_settings", { defaultValue: "设置" })}</span>
+            </button>
+          )}
+        </nav>
+      )}
     </div>
   );
 }

@@ -264,12 +264,13 @@ func (c *urmailInternalClient) Unbind(ctx context.Context, req bot.UnbindRequest
 	return out, err
 }
 
-func (c *urmailInternalClient) ListInbox(ctx context.Context, chatID, mailboxID int64, limit, offset int) (bot.InboxPageResult, error) {
+func (c *urmailInternalClient) ListInbox(ctx context.Context, chatID, mailboxID int64, unreadOnly bool, limit, offset int) (bot.InboxPageResult, error) {
 	var out bot.InboxPageResult
 	_, err := c.doJSON(ctx, http.MethodPost, "/mail/inbox", map[string]any{
 		"telegram_chat_id": chatID,
 		"mailbox_id":       mailboxID,
 		"folder":           "INBOX",
+		"unread_only":      unreadOnly,
 		"limit":            limit,
 		"offset":           offset,
 	}, &out)

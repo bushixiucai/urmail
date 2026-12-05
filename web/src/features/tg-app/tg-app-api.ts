@@ -1,4 +1,5 @@
 import { ApiRequestError } from "@/lib/api/client";
+import { getTelegramWebApp } from "./telegram-sdk";
 
 export interface TgMailboxBinding {
   id: number;
@@ -21,6 +22,7 @@ export interface TgAuthResponse {
   token: string;
   expires_at: string;
   bot_username?: string;
+  ops_authorized?: boolean;
   telegram_user: {
     id: number;
     username?: string;
@@ -47,10 +49,15 @@ export interface TgFolder {
   delimiter?: string;
   flags?: string[];
   unread?: number;
+  unseen?: number;
   total?: number;
+  messages?: number;
 }
 
 export interface TgMessageItem {
+  mailbox_id?: number;
+  mailbox_address?: string;
+  folder?: string;
   uid: number;
   uid_validity?: number;
   subject: string;
@@ -68,6 +75,13 @@ export interface TgMessageListResponse {
   folder: string;
   total: number;
   has_more: boolean;
+  messages: TgMessageItem[];
+}
+
+export interface TgUnifiedMessageListResponse {
+  total: number;
+  has_more: boolean;
+  mailboxes_count: number;
   messages: TgMessageItem[];
 }
 
@@ -92,6 +106,7 @@ export interface TgMessageDetail {
   message_id?: string;
   text: string;
   html?: string;
+  has_remote_images?: boolean;
   unread?: boolean;
   flagged?: boolean;
   attachments?: TgAttachmentMeta[];
@@ -103,7 +118,38 @@ export interface TgSummarizeResponse {
   model?: string;
 }
 
+export interface TgContactItem {
+  email: string;
+  display_name?: string;
+  use_count: number;
+}
+
+export interface TgOpsStatus {
+  queue_depth: number;
+  deferred_count: number;
+  last_backup_status: string;
+  last_backup_at?: string;
+  service_health?: Record<string, string>;
+  checked_at?: string;
+}
+
+export interface TgSendAttachment {
+  filename: string;
+  content_type: string;
+  content_base64: string;
+}
+
+export type TgMailAction =
+  | "read"
+  | "unread"
+  | "star"
+  | "unstar"
+  | "archive"
+  | "spam"
+  | "delete";
+
 let tgToken = "";
+let reauthPromise: Promise<boolean> | null = null;
 
 export function setTgToken(tok: string): void {
   tgToken = tok;
@@ -113,9 +159,30 @@ export function getTgToken(): string {
   return tgToken;
 }
 
+async function trySilentReauth(): Promise<boolean> {
+  if (reauthPromise) return reauthPromise;
+  const initData = getTelegramWebApp()?.initData?.trim() ?? "";
+  if (!initData) return false;
+  reauthPromise = (async () => {
+    try {
+      const auth = await authenticateMiniApp(initData);
+      if (auth?.token) {
+        tgToken = auth.token;
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      reauthPromise = null;
+    }
+  })();
+  return reauthPromise;
+}
+
 async function tgFetch<T>(
   path: string,
-  options: { method?: string; body?: unknown; auth?: boolean } = {},
+  options: { method?: string; body?: unknown; auth?: boolean; _retried?: boolean } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -132,6 +199,12 @@ async function tgFetch<T>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: "no-store",
   });
+  if (res.status === 401 && options.auth !== false && !options._retried) {
+    const refreshed = await trySilentReauth();
+    if (refreshed) {
+      return tgFetch<T>(path, { ...options, _retried: true });
+    }
+  }
   if (!res.ok) {
     let code = `HTTP_${res.status}`;
     let message = code;
@@ -155,6 +228,10 @@ export function authenticateMiniApp(initData: string): Promise<TgAuthResponse> {
     body: { init_data: initData },
     auth: false,
   });
+}
+
+export function getTgOpsStatus(): Promise<TgOpsStatus> {
+  return tgFetch<TgOpsStatus>("/api/v1/tg-app/ops/status");
 }
 
 export function previewMailboxBind(payload: {
@@ -217,14 +294,27 @@ export function listTgMessages(
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages?${sp.toString()}`);
 }
 
+export function listTgUnifiedMessages(
+  params: { unread_only?: boolean; q?: string; limit?: number } = {},
+): Promise<TgUnifiedMessageListResponse> {
+  const sp = new URLSearchParams();
+  if (params.unread_only) sp.set("unread_only", "true");
+  if (params.q) sp.set("q", params.q);
+  if (params.limit) sp.set("limit", String(params.limit));
+  return tgFetch(`/api/v1/tg-app/messages/unified?${sp.toString()}`);
+}
+
 export function readTgMessage(
   mailboxId: number,
   uid: number,
   folder = "INBOX",
+  opts: { loadImages?: boolean; theme?: "light" | "dark" } = {},
 ): Promise<TgMessageDetail> {
-  return tgFetch(
-    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}?folder=${encodeURIComponent(folder)}`,
-  );
+  const sp = new URLSearchParams();
+  sp.set("folder", folder);
+  if (opts.loadImages) sp.set("load_images", "1");
+  if (opts.theme) sp.set("theme", opts.theme);
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}?${sp.toString()}`);
 }
 
 export function summarizeTgMessage(
@@ -242,7 +332,7 @@ export function performTgMailAction(
   mailboxId: number,
   uid: number,
   folder: string,
-  action: "read" | "unread" | "star" | "unstar" | "archive" | "spam" | "delete",
+  action: TgMailAction,
 ): Promise<{ status: string }> {
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/action`, {
     method: "POST",
@@ -250,37 +340,55 @@ export function performTgMailAction(
   });
 }
 
+export function batchTgMailAction(
+  mailboxId: number,
+  folder: string,
+  uids: number[],
+  action: TgMailAction,
+): Promise<{ status: string; count: number }> {
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/batch-action`, {
+    method: "POST",
+    body: { folder, uids, action },
+  });
+}
+
+export function createTgAttachmentLink(
+  mailboxId: number,
+  uid: number,
+  folder: string,
+  partId: string,
+): Promise<{ url: string; expires_at: string }> {
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/attachments/${encodeURIComponent(partId)}/link?folder=${encodeURIComponent(folder)}`,
+    { method: "POST", body: {} },
+  );
+}
+
+export function listTgContacts(
+  mailboxId: number,
+  q = "",
+  limit = 12,
+): Promise<{ contacts: TgContactItem[] }> {
+  const sp = new URLSearchParams();
+  if (q.trim()) sp.set("q", q.trim());
+  sp.set("limit", String(limit));
+  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/contacts?${sp.toString()}`);
+}
+
 export function sendTgMail(
   mailboxId: number,
-  payload: { to: string[]; cc?: string[]; subject: string; body: string; in_reply_to?: string },
+  payload: {
+    to: string[];
+    cc?: string[];
+    subject: string;
+    body: string;
+    in_reply_to?: string;
+    references?: string;
+    attachments?: TgSendAttachment[];
+  },
 ): Promise<{ status: string; message_id?: string }> {
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/send`, {
     method: "POST",
     body: payload,
   });
-}
-
-export async function downloadTgAttachment(
-  mailboxId: number,
-  uid: number,
-  folder: string,
-  partId: string,
-  filename: string,
-): Promise<void> {
-  const res = await fetch(
-    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/attachments/${encodeURIComponent(partId)}?folder=${encodeURIComponent(folder)}`,
-    {
-      headers: tgToken ? { Authorization: `Bearer ${tgToken}` } : {},
-    },
-  );
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename || "attachment";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }

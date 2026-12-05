@@ -187,22 +187,8 @@ func (rt *Runtime) syncTelegramMenu(botToken, miniAppURL string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	zhCmds := []BotCommand{
-		{Command: "start", Description: "主菜单与 Mini App 工作台"},
-		{Command: "inbox", Description: "查看收件箱最近邮件"},
-		{Command: "mailboxes", Description: "管理已绑定邮箱"},
-		{Command: "bind", Description: "绑定邮箱或管理员账号"},
-		{Command: "unbind", Description: "解除邮箱或面板绑定"},
-		{Command: "help", Description: "显示帮助说明"},
-	}
-	enCmds := []BotCommand{
-		{Command: "start", Description: "Main menu & Mini App"},
-		{Command: "inbox", Description: "Browse recent inbox emails"},
-		{Command: "mailboxes", Description: "Manage bound mailboxes"},
-		{Command: "bind", Description: "Bind mailbox or admin account"},
-		{Command: "unbind", Description: "Unbind mailbox or panel"},
-		{Command: "help", Description: "Show help"},
-	}
+	zhCmds := defaultMenuCommands("zh-CN")
+	enCmds := defaultMenuCommands("en")
 	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "", zhCmds)
 	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "zh", zhCmds)
 	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "en", enCmds)

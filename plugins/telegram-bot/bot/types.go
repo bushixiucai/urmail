@@ -384,6 +384,7 @@ type InlineButton struct {
 type SendMessageRequest struct {
 	ChatID      int64            `json:"chat_id"`
 	Text        string           `json:"text"`
+	ParseMode   string           `json:"parse_mode,omitempty"`
 	Buttons     [][]InlineButton `json:"buttons,omitempty"`
 	DisableLink bool             `json:"disable_web_page_preview,omitempty"`
 }
@@ -393,6 +394,7 @@ type EditMessageRequest struct {
 	ChatID      int64            `json:"chat_id"`
 	MessageID   int64            `json:"message_id"`
 	Text        string           `json:"text"`
+	ParseMode   string           `json:"parse_mode,omitempty"`
 	Buttons     [][]InlineButton `json:"buttons,omitempty"`
 	DisableLink bool             `json:"disable_web_page_preview,omitempty"`
 }
@@ -411,6 +413,7 @@ type TelegramClient interface {
 	AnswerCallbackQuery(ctx context.Context, botToken string, callbackID string, text string) error
 	GetUpdates(ctx context.Context, botToken string, offset int64, timeoutSec int) ([]TelegramUpdate, error)
 	SetMyCommands(ctx context.Context, botToken string, languageCode string, commands []BotCommand) error
+	SetChatCommands(ctx context.Context, botToken string, chatID int64, languageCode string, commands []BotCommand) error
 	SetChatMenuButton(ctx context.Context, botToken string, text, webAppURL string) error
 }
 
@@ -429,7 +432,7 @@ type BackendClient interface {
 	GetSession(ctx context.Context, chatID int64) (*ChatSession, error)
 	PutSession(ctx context.Context, sess ChatSession) error
 	DeleteSession(ctx context.Context, chatID int64) error
-	ListInbox(ctx context.Context, chatID, mailboxID int64, limit, offset int) (InboxPageResult, error)
+	ListInbox(ctx context.Context, chatID, mailboxID int64, unreadOnly bool, limit, offset int) (InboxPageResult, error)
 	ReadMail(ctx context.Context, ref MailRef) (MailMessage, error)
 	SummarizeMail(ctx context.Context, ref MailRef) (SummarizeResult, error)
 	SendMail(ctx context.Context, req SendMailRequest) (SendMailResult, error)
