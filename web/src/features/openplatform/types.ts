@@ -107,11 +107,29 @@ export interface PluginManifest {
   events?: string[];
   homepage_url?: string;
   config_schema?: Record<string, unknown>;
+  platform_config_schema?: Record<string, unknown>;
   ui_slots?: Array<{
     slot: string;
     label_key?: string;
     iframe_url: string;
   }>;
+}
+
+export interface TelegramPlatformConfig {
+  bot_token_configured: boolean;
+  bot_token_masked?: string;
+  bot_username?: string;
+  mode: "webhook" | "polling";
+  webhook_url?: string;
+  api_base_url?: string;
+  ops_chat_ids?: number[];
+}
+
+export interface TelegramPlatformTestResult {
+  ok: boolean;
+  bot_username?: string;
+  mode?: string;
+  webhook_synced?: boolean;
 }
 
 export interface PluginRecord {

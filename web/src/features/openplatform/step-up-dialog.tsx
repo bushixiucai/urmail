@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Send, ShieldCheck } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
@@ -35,30 +35,115 @@ export function StepUpDialog({
 
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [mfaEnabled, setMfaEnabled] = useState<boolean>(true);
+  const [telegramPushAvailable, setTelegramPushAvailable] = useState(false);
+  const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
+  const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
+  const [pushStarting, setPushStarting] = useState(false);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const onVerifiedRef = useRef(onVerified);
+  onVerifiedRef.current = onVerified;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPushChallengeId(null);
+      setPushSecondsLeft(0);
+      return;
+    }
     setCode("");
     setPassword("");
     setError(null);
+    setPushChallengeId(null);
+    setPushSecondsLeft(0);
     setLoadingStatus(true);
-    request<{ mfa_enabled?: boolean }>("/api/v1/auth/mfa/status", {
-      cache: "no-store",
-    })
+    request<{ mfa_enabled?: boolean; telegram_push_available?: boolean }>(
+      "/api/v1/auth/mfa/status",
+      {
+        cache: "no-store",
+      },
+    )
       .then((res) => {
         setMfaEnabled(Boolean(res.mfa_enabled));
+        setTelegramPushAvailable(Boolean(res.telegram_push_available));
       })
       .catch(() => {
         setMfaEnabled(false);
+        setTelegramPushAvailable(false);
       })
       .finally(() => {
         setLoadingStatus(false);
       });
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !pushChallengeId) return;
+    let cancelled = false;
+
+    const countdownId = window.setInterval(() => {
+      setPushSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
+    const pollId = window.setInterval(() => {
+      void (async () => {
+        try {
+          const res = await request<{
+            status: "pending" | "approved" | "denied" | "expired";
+            step_up_token?: string;
+            auth_method?: string;
+          }>(`/api/v1/auth/step-up/push/${encodeURIComponent(pushChallengeId)}`, {
+            cache: "no-store",
+          });
+          if (cancelled) return;
+          if (res.status === "approved" && res.step_up_token) {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            onOpenChangeRef.current(false);
+            onVerifiedRef.current(
+              res.step_up_token,
+              res.auth_method ?? "telegram_push",
+            );
+          } else if (res.status === "denied") {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            setError(t("login.telegram_push_denied"));
+          } else if (res.status === "expired") {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            setError(t("login.telegram_push_expired"));
+          }
+        } catch {
+          // Ignore transient poll errors.
+        }
+      })();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(countdownId);
+      window.clearInterval(pollId);
+    };
+  }, [open, pushChallengeId, t]);
+
+  const handleStartPush = async () => {
+    setError(null);
+    setPushStarting(true);
+    try {
+      const res = await request<{ challenge_id: string; expires_at: string }>(
+        "/api/v1/auth/step-up/push/start",
+        { method: "POST", body: {} },
+      );
+      setPushChallengeId(res.challenge_id);
+      setPushSecondsLeft(60);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setPushStarting(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -153,6 +238,23 @@ export function StepUpDialog({
               <div className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
                 {error}
               </div>
+            )}
+
+            {telegramPushAvailable && (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={submitting || pushStarting || Boolean(pushChallengeId)}
+                onClick={() => void handleStartPush()}
+              >
+                <Send className="h-4 w-4 mr-2" />
+                {pushChallengeId
+                  ? t("login.telegram_push_waiting", {
+                      seconds: pushSecondsLeft,
+                    })
+                  : t("login.telegram_push_button")}
+              </Button>
             )}
 
             <DialogFooter>

@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,10 +65,14 @@ type OpenAPIDeps struct {
 	RateLimiter      *ratelimit.DualLimiter
 	SessionResolver  func(ctx context.Context, r *http.Request) (*principal.Principal, error)
 	StepUpVerifier   func(ctx context.Context, r *http.Request, stepUpToken string) (authMethod string, err error)
-	PluginAuditor    PluginAuditor
-	CosignVerifier   plugin.CosignVerifier
-	AgentExecutor    plugin.AgentPluginExecutor
-	IdempotencyStore IdempotencyBackend
+	PluginAuditor        PluginAuditor
+	CosignVerifier       plugin.CosignVerifier
+	AgentExecutor        plugin.AgentPluginExecutor
+	PluginConfigCipher   sso.ConfigCipher
+	PluginInternalSecret string
+	PluginBaseURL        string
+	TelegramHTTPClient   *http.Client
+	IdempotencyStore     IdempotencyBackend
 }
 
 const (
@@ -1377,6 +1384,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					}
 				}
 			}
+			if manifest.ID != "" && len(bytes.TrimSpace(manifest.ConfigSchema)) == 0 {
+				if builtinManifest, ok := plugin.BuiltInManifest(manifest.ID); ok {
+					manifest = builtinManifest
+				}
+			}
 			if deps.CosignVerifier != nil && digest != "" {
 				if err := deps.CosignVerifier.Verify(c.Request.Context(), digest); err != nil {
 					writeDomainError(c, err)
@@ -1531,6 +1543,257 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "enabled or config is required"))
+		})
+		authed.GET("/plugins/:id/platform-config", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.Role != "platform_admin" || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			if _, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			cfg, err := loadPlatformBotConfig(c.Request.Context(), deps, pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, maskedPlatformBotConfig(cfg))
+		})
+		authed.PUT("/plugins/:id/platform-config", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			if _, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginConfigCipher == nil {
+				problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", "plugin config cipher not configured"))
+				return
+			}
+			var req struct {
+				BotToken      string  `json:"bot_token"`
+				ClearBotToken bool    `json:"clear_bot_token"`
+				BotUsername   string  `json:"bot_username"`
+				Mode          string  `json:"mode"`
+				WebhookURL    string  `json:"webhook_url"`
+				APIBaseURL    string  `json:"api_base_url"`
+				OpsChatIDs    []int64 `json:"ops_chat_ids"`
+				WebhookSecret string  `json:"webhook_secret"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+
+			existing, err := loadPlatformBotConfig(c.Request.Context(), deps, pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+
+			mode := strings.TrimSpace(req.Mode)
+			if mode == "" {
+				mode = existing.Mode
+			}
+			if mode == "" {
+				mode = "webhook"
+			}
+			if mode != "webhook" && mode != "polling" {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "mode must be webhook or polling"))
+				return
+			}
+
+			apiBaseURL := strings.TrimRight(strings.TrimSpace(req.APIBaseURL), "/")
+			if apiBaseURL == "" {
+				apiBaseURL = existing.APIBaseURL
+			}
+			if apiBaseURL == "" {
+				apiBaseURL = defaultTelegramAPIBaseURL
+			}
+			if parsed, err := url.Parse(apiBaseURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "api_base_url must be a valid http or https URL"))
+				return
+			}
+
+			webhookURL := strings.TrimSpace(req.WebhookURL)
+			if webhookURL != "" {
+				if parsed, err := url.Parse(webhookURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "webhook_url must be a valid http or https URL"))
+					return
+				}
+			}
+
+			botToken := existing.BotToken
+			if req.ClearBotToken {
+				botToken = ""
+			} else if tok := strings.TrimSpace(req.BotToken); tok != "" {
+				botToken = tok
+			}
+
+			webhookSecret := strings.TrimSpace(req.WebhookSecret)
+			if webhookSecret == "" {
+				webhookSecret = existing.WebhookSecret
+			}
+			if webhookSecret == "" {
+				webhookSecret = randomHexSecret()
+			}
+
+			botUsername := strings.TrimSpace(req.BotUsername)
+			if botUsername == "" {
+				botUsername = existing.BotUsername
+			}
+
+			opsChatIDs := req.OpsChatIDs
+			if opsChatIDs == nil {
+				opsChatIDs = existing.OpsChatIDs
+			}
+			if opsChatIDs == nil {
+				opsChatIDs = []int64{}
+			}
+
+			updated := PlatformBotConfig{
+				BotToken:      botToken,
+				BotUsername:   botUsername,
+				Mode:          mode,
+				WebhookURL:    webhookURL,
+				WebhookSecret: webhookSecret,
+				APIBaseURL:    apiBaseURL,
+				OpsChatIDs:    opsChatIDs,
+			}
+			if err := savePlatformBotConfig(c.Request.Context(), deps, pluginID, updated); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			reloadPluginContainer(c.Request.Context(), deps)
+			c.JSON(http.StatusOK, maskedPlatformBotConfig(updated))
+		})
+		authed.POST("/plugins/:id/test", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			if _, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			cfg, err := loadPlatformBotConfig(c.Request.Context(), deps, pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if strings.TrimSpace(cfg.BotToken) == "" {
+				problem.Write(c, problem.BadRequest("BOT_TOKEN_MISSING", "Bad Request", "bot_token is not configured"))
+				return
+			}
+			apiBase := strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/")
+			if apiBase == "" {
+				apiBase = defaultTelegramAPIBaseURL
+			}
+			mode := strings.TrimSpace(cfg.Mode)
+			if mode == "" {
+				mode = "webhook"
+			}
+
+			var getMeResp struct {
+				OK          bool   `json:"ok"`
+				Description string `json:"description"`
+				Result      struct {
+					Username string `json:"username"`
+				} `json:"result"`
+			}
+			if err := callTelegramAPI(c.Request.Context(), deps.TelegramHTTPClient, http.MethodGet, fmt.Sprintf("%s/bot%s/getMe", apiBase, cfg.BotToken), nil, &getMeResp); err != nil {
+				problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", err.Error()))
+				return
+			}
+			if !getMeResp.OK {
+				msg := strings.TrimSpace(getMeResp.Description)
+				if msg == "" {
+					msg = "telegram getMe returned ok=false"
+				}
+				problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", msg))
+				return
+			}
+			cfg.BotUsername = getMeResp.Result.Username
+
+			webhookSynced := false
+			if mode == "webhook" && strings.TrimSpace(cfg.WebhookURL) != "" {
+				if cfg.WebhookSecret == "" {
+					cfg.WebhookSecret = randomHexSecret()
+				}
+				var setResp struct {
+					OK          bool   `json:"ok"`
+					Description string `json:"description"`
+				}
+				payload := map[string]any{
+					"url":             strings.TrimSpace(cfg.WebhookURL),
+					"secret_token":    cfg.WebhookSecret,
+					"allowed_updates": []string{"message", "callback_query"},
+				}
+				if err := callTelegramAPI(c.Request.Context(), deps.TelegramHTTPClient, http.MethodPost, fmt.Sprintf("%s/bot%s/setWebhook", apiBase, cfg.BotToken), payload, &setResp); err != nil {
+					problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", err.Error()))
+					return
+				}
+				if !setResp.OK {
+					msg := strings.TrimSpace(setResp.Description)
+					if msg == "" {
+						msg = "telegram setWebhook returned ok=false"
+					}
+					problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", msg))
+					return
+				}
+				webhookSynced = true
+			} else if mode == "polling" {
+				var delResp struct {
+					OK          bool   `json:"ok"`
+					Description string `json:"description"`
+				}
+				if err := callTelegramAPI(c.Request.Context(), deps.TelegramHTTPClient, http.MethodPost, fmt.Sprintf("%s/bot%s/deleteWebhook", apiBase, cfg.BotToken), map[string]any{}, &delResp); err != nil {
+					problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", err.Error()))
+					return
+				}
+				if !delResp.OK {
+					msg := strings.TrimSpace(delResp.Description)
+					if msg == "" {
+						msg = "telegram deleteWebhook returned ok=false"
+					}
+					problem.Write(c, problem.New(http.StatusBadGateway, "TELEGRAM_API_ERROR", "Bad Gateway", msg))
+					return
+				}
+				webhookSynced = true
+			}
+
+			if err := savePlatformBotConfig(c.Request.Context(), deps, pluginID, cfg); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			reloadPluginContainer(c.Request.Context(), deps)
+			c.JSON(http.StatusOK, gin.H{
+				"ok":             true,
+				"bot_username":   cfg.BotUsername,
+				"mode":           mode,
+				"webhook_synced": webhookSynced,
+			})
 		})
 	}
 	if deps.Marketplace != nil {
@@ -2224,4 +2487,180 @@ func mapSSOProvidersJSON(items []sso.Provider) []gin.H {
 		out = append(out, mapSSOProviderJSON(p))
 	}
 	return out
+}
+
+const (
+	defaultTelegramAPIBaseURL = "https://api.telegram.org"
+	defaultPluginBaseURL      = "http://127.0.0.1:18082"
+)
+
+// PlatformBotConfig holds the platform-wide Telegram Bot configuration
+// persisted encrypted in integration.plugins.platform_config_encrypted.
+type PlatformBotConfig struct {
+	BotToken      string  `json:"bot_token,omitempty"`
+	BotUsername   string  `json:"bot_username,omitempty"`
+	Mode          string  `json:"mode,omitempty"`
+	WebhookURL    string  `json:"webhook_url,omitempty"`
+	WebhookSecret string  `json:"webhook_secret,omitempty"`
+	APIBaseURL    string  `json:"api_base_url,omitempty"`
+	OpsChatIDs    []int64 `json:"ops_chat_ids,omitempty"`
+}
+
+func loadPlatformBotConfig(ctx context.Context, deps *OpenAPIDeps, pluginID string) (PlatformBotConfig, error) {
+	enc, err := deps.Plugins.GetPlatformConfig(ctx, pluginID)
+	if err != nil {
+		return PlatformBotConfig{}, err
+	}
+	if strings.TrimSpace(enc) == "" {
+		return PlatformBotConfig{
+			Mode:       "webhook",
+			APIBaseURL: defaultTelegramAPIBaseURL,
+			OpsChatIDs: []int64{},
+		}, nil
+	}
+	if deps.PluginConfigCipher == nil {
+		return PlatformBotConfig{}, errors.New("plugin config cipher not configured")
+	}
+	plain, err := deps.PluginConfigCipher.Decrypt(enc)
+	if err != nil {
+		return PlatformBotConfig{}, fmt.Errorf("decrypt platform config: %w", err)
+	}
+	var cfg PlatformBotConfig
+	if err := json.Unmarshal(plain, &cfg); err != nil {
+		return PlatformBotConfig{}, fmt.Errorf("unmarshal platform config: %w", err)
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = "webhook"
+	}
+	if cfg.APIBaseURL == "" {
+		cfg.APIBaseURL = defaultTelegramAPIBaseURL
+	}
+	if cfg.OpsChatIDs == nil {
+		cfg.OpsChatIDs = []int64{}
+	}
+	return cfg, nil
+}
+
+func savePlatformBotConfig(ctx context.Context, deps *OpenAPIDeps, pluginID string, cfg PlatformBotConfig) error {
+	if deps.PluginConfigCipher == nil {
+		return errors.New("plugin config cipher not configured")
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	enc, err := deps.PluginConfigCipher.Encrypt(raw)
+	if err != nil {
+		return err
+	}
+	return deps.Plugins.SavePlatformConfig(ctx, pluginID, enc)
+}
+
+func maskedPlatformBotConfig(cfg PlatformBotConfig) gin.H {
+	mode := strings.TrimSpace(cfg.Mode)
+	if mode == "" {
+		mode = "webhook"
+	}
+	apiBase := strings.TrimSpace(cfg.APIBaseURL)
+	if apiBase == "" {
+		apiBase = defaultTelegramAPIBaseURL
+	}
+	opsChatIDs := cfg.OpsChatIDs
+	if opsChatIDs == nil {
+		opsChatIDs = []int64{}
+	}
+	return gin.H{
+		"bot_token_configured": strings.TrimSpace(cfg.BotToken) != "",
+		"bot_token_masked":     maskBotToken(cfg.BotToken),
+		"bot_username":         cfg.BotUsername,
+		"mode":                 mode,
+		"webhook_url":          cfg.WebhookURL,
+		"api_base_url":         apiBase,
+		"ops_chat_ids":         opsChatIDs,
+	}
+}
+
+func maskBotToken(tok string) string {
+	trimmed := strings.TrimSpace(tok)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) <= 8 {
+		return "****"
+	}
+	return trimmed[:4] + "..." + trimmed[len(trimmed)-4:]
+}
+
+func randomHexSecret() string {
+	var buf [24]byte
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
+}
+
+func reloadPluginContainer(ctx context.Context, deps *OpenAPIDeps) {
+	if deps == nil {
+		return
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(deps.PluginBaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultPluginBaseURL
+	}
+	client := deps.TelegramHTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Second}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/internal/reload", nil)
+	if err != nil {
+		return
+	}
+	if deps.PluginInternalSecret != "" {
+		req.Header.Set("X-UrMail-Plugin-Secret", deps.PluginInternalSecret)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
+}
+
+func callTelegramAPI(ctx context.Context, client *http.Client, method, endpoint string, body any, out any) error {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if out != nil && len(bytes.TrimSpace(rawResp)) > 0 {
+		if err := json.Unmarshal(rawResp, out); err != nil {
+			return fmt.Errorf("telegram api status %d: invalid json: %w", resp.StatusCode, err)
+		}
+	}
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("telegram api returned status %d", resp.StatusCode)
+	}
+	return nil
 }

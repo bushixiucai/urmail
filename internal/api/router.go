@@ -31,6 +31,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/telegrambridge"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -117,6 +118,12 @@ type Options struct {
 	MarketingTokens interface {
 		VerifyUnsubscribeToken(string) (int64, string, bool)
 	}
+	// TelegramStore backs panel/webmail Telegram bindings and Push MFA.
+	TelegramStore *telegrambridge.Store
+	// PluginInternalSecret authenticates /api/v1/internal/telegram/* requests.
+	PluginInternalSecret string
+	// PlatformConfigPepper decrypts integration.plugins.platform_config_encrypted.
+	PlatformConfigPepper string
 }
 
 // workloadPoolDefaults keeps existing embedders working while production supplies
@@ -190,7 +197,7 @@ func New(opts Options) *gin.Engine {
 			authException := false
 			if c.Request.Method == http.MethodPost {
 				switch c.Request.URL.Path {
-				case "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/logout", "/api/v1/auth/switch-tenant":
+				case "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/push/start", "/api/v1/auth/logout", "/api/v1/auth/switch-tenant":
 					authException = true
 				}
 			}
@@ -242,6 +249,16 @@ func New(opts Options) *gin.Engine {
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
 	authHandler.Issuer = opts.AppName
+	telegramStore := opts.TelegramStore
+	if telegramStore == nil && opts.PlatformPool != nil {
+		telegramStore = &telegrambridge.Store{
+			AppPool:      opts.AppPool,
+			PlatformPool: opts.PlatformPool,
+			Pepper:       opts.PlatformConfigPepper,
+			Secrets:      opts.Secrets,
+		}
+	}
+	authHandler.Telegram = telegramStore
 	var platformQueries *store.Queries
 	if opts.PlatformPool != nil {
 		platformQueries = db.Queries(opts.PlatformPool)
@@ -501,6 +518,11 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
 			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
 			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
+			mailboxTelegram := &handlers.MailboxTelegramHandler{Pool: opts.PlatformPool, Secrets: opts.Secrets, Telegram: telegramStore}
+			mailboxAuthed.GET("/telegram/binding", mailboxTelegram.GetBinding)
+			mailboxAuthed.PATCH("/telegram/binding", mailboxTelegram.UpdateBinding)
+			mailboxAuthed.DELETE("/telegram/binding", mailboxTelegram.DeleteBinding)
+			mailboxAuthed.POST("/telegram/bind-token", mailboxTelegram.CreateBindToken)
 			// WEBMAIL-005 signature, display name, preferences, identities.
 			mailboxAuthed.GET("/settings", mailboxNative.GetSettings)
 			mailboxAuthed.PUT("/settings", mailboxNative.PutSettings)
@@ -615,6 +637,8 @@ func New(opts Options) *gin.Engine {
 			// Second MFA login leg: authenticated by the short-lived
 			// one-time mfa_token, not a session.
 			authGroup.POST("/mfa/verify", authHandler.MFAVerify)
+			authGroup.POST("/mfa/push/start", authHandler.PushMFAStart)
+			authGroup.GET("/mfa/push/:id", authHandler.PushMFAStatus)
 		}
 
 		// Platform administration. These routes deliberately run outside
@@ -714,11 +738,34 @@ func New(opts Options) *gin.Engine {
 			userLevel.POST("/auth/mfa/disable", authHandler.MFADisable)
 			userLevel.POST("/auth/step-up", authHandler.StepUp)
 			userLevel.POST("/auth/step-up/verify", authHandler.VerifyStepUp)
+			userLevel.POST("/auth/step-up/push/start", authHandler.PushStepUpStart)
+			userLevel.GET("/auth/step-up/push/:id", authHandler.PushStepUpStatus)
+			userLevel.GET("/auth/telegram/binding", authHandler.GetTelegramBinding)
+			userLevel.PATCH("/auth/telegram/binding", authHandler.UpdateTelegramBinding)
+			userLevel.DELETE("/auth/telegram/binding", authHandler.DeleteTelegramBinding)
+			userLevel.POST("/auth/telegram/bind-token", authHandler.CreateTelegramBindToken)
 
 			userLevel.POST("/auth/switch-tenant", authHandler.SwitchTenant)
 			userLevel.POST("/auth/password", authHandler.ChangePassword)
 			userLevel.GET("/auth/sessions", authHandler.ListSessions)
 			userLevel.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
+		}
+
+		if telegramStore != nil {
+			internalTelegram := v1.Group("/internal/telegram")
+			internalTelegram.Use(telegrambridge.RequireInternalAuth(opts.PluginInternalSecret, opts.DevMode))
+			telegrambridge.RegisterInternalRoutes(internalTelegram, &telegrambridge.Handler{
+				Store: telegramStore,
+				MailOps: &telegrambridge.MailOps{
+					Store:            telegramStore,
+					Dialer:           mailboxNative.Dialer,
+					Submitter:        mailboxNative.Submitter,
+					MaySend:          mailboxNative.MaySend,
+					Secrets:          opts.Secrets,
+					AICloudEndpoints: opts.AICloudEndpoints,
+					AILocalEndpoints: opts.AILocalEndpoints,
+				},
+			})
 		}
 
 		// Tenant-scoped routes run inside the RLS transaction.

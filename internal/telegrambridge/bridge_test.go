@@ -1,0 +1,210 @@
+package telegrambridge
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/webmail"
+)
+
+func TestDeriveInternalSecretAndDecryptPlatformConfig(t *testing.T) {
+	if got := DeriveInternalSecret("explicit-sec", "principal"); got != "explicit-sec" {
+		t.Fatalf("expected explicit secret, got %q", got)
+	}
+	derived1 := DeriveInternalSecret("", "principal-abc")
+	derived2 := DeriveInternalSecret("", "principal-abc")
+	if derived1 == "" || derived1 != derived2 || len(derived1) != 64 {
+		t.Fatalf("expected deterministic 64-hex derived secret, got %q", derived1)
+	}
+	if DeriveInternalSecret("", "") != "" {
+		t.Fatal("expected empty secret when both inputs are empty")
+	}
+
+	// Encrypt platform config matching gateway/bootstrap.go AES-256-GCM(sha256(pepper)).
+	pepper := "test-pepper-secret"
+	key := sha256.Sum256([]byte(pepper))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		t.Fatal(err)
+	}
+	plain := `{"bot_token":"123:abc","bot_username":"urmail_test_bot","ops_chat_ids":[1001,1002]}`
+	sealed := base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), nil))
+
+	cfg, err := DecryptPlatformConfig(sealed, pepper)
+	if err != nil {
+		t.Fatalf("DecryptPlatformConfig failed: %v", err)
+	}
+	if cfg["bot_token"] != "123:abc" || cfg["bot_username"] != "urmail_test_bot" {
+		t.Fatalf("unexpected decrypted config: %+v", cfg)
+	}
+	ops := parseInt64Slice(cfg["ops_chat_ids"])
+	if len(ops) != 2 || ops[0] != 1001 || ops[1] != 1002 {
+		t.Fatalf("unexpected ops_chat_ids: %+v", ops)
+	}
+	if _, err := DecryptPlatformConfig(sealed, "wrong-pepper"); err == nil {
+		t.Fatal("expected decryption failure with wrong pepper")
+	}
+}
+
+func TestRequireInternalAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/test", RequireInternalAuth("top-secret", false), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	// Non-loopback rejected even with valid secret.
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.RemoteAddr = "198.51.100.2:12345"
+	req.Header.Set(HeaderPluginSecret, "top-secret")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback, got %d", w.Code)
+	}
+
+	// Loopback with wrong secret rejected.
+	req = httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set(HeaderPluginSecret, "wrong")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong secret, got %d", w.Code)
+	}
+
+	// Loopback with valid secret allowed.
+	req = httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set(HeaderPluginSecret, "top-secret")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for loopback + valid secret, got %d", w.Code)
+	}
+}
+
+func TestPolicyAllowsCrossTenantIsolation(t *testing.T) {
+	cases := []struct {
+		policy string
+		op     string
+		want   bool
+	}{
+		{ContentPolicyNotifyOnly, "action", true},
+		{ContentPolicyNotifyOnly, "summarize", false},
+		{ContentPolicyNotifyOnly, "read", false},
+		{ContentPolicyNotifyOnly, "send", false},
+
+		{ContentPolicySummary, "action", true},
+		{ContentPolicySummary, "summarize", true},
+		{ContentPolicySummary, "read", false},
+		{ContentPolicySummary, "send", false},
+
+		{ContentPolicyFullBody, "action", true},
+		{ContentPolicyFullBody, "summarize", true},
+		{ContentPolicyFullBody, "read", true},
+		{ContentPolicyFullBody, "send", false},
+
+		{ContentPolicyAllowSend, "action", true},
+		{ContentPolicyAllowSend, "summarize", true},
+		{ContentPolicyAllowSend, "read", true},
+		{ContentPolicyAllowSend, "send", true},
+	}
+	for _, tc := range cases {
+		if got := PolicyAllows(tc.policy, tc.op); got != tc.want {
+			t.Errorf("PolicyAllows(%q, %q) = %v, want %v", tc.policy, tc.op, got, tc.want)
+		}
+	}
+}
+
+func TestIsExcludedFolder(t *testing.T) {
+	excluded := []struct {
+		name  string
+		flags []string
+	}{
+		{"Junk", nil},
+		{"spam", nil},
+		{"Trash", nil},
+		{"Deleted Items", nil},
+		{"drafts", nil},
+		{"Sent", nil},
+		{"Sent Messages", nil},
+		{"CustomSpam", []string{`\Junk`}},
+		{"MyTrash", []string{`\Trash`}},
+		{"MyDrafts", []string{`\Drafts`}},
+		{"OutboxCopy", []string{`\Sent`}},
+	}
+	for _, tc := range excluded {
+		if !IsExcludedFolder(tc.name, tc.flags) {
+			t.Errorf("expected IsExcludedFolder(%q, %v) = true", tc.name, tc.flags)
+		}
+	}
+	if IsExcludedFolder("INBOX", []string{`\HasNoChildren`}) {
+		t.Error("INBOX must not be excluded")
+	}
+	if IsExcludedFolder("VIP", nil) {
+		t.Error("VIP custom folder must not be excluded")
+	}
+}
+
+func TestBuildMessageReceivedPayloadMetadataOnly(t *testing.T) {
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	b := MailboxBinding{
+		TenantID:       42,
+		MailboxID:      99,
+		MailboxAddress: "alice@example.com",
+		TelegramChatID: 777001,
+		Locale:         "en",
+		ContentPolicy:  ContentPolicyNotifyOnly,
+	}
+	msg := &webmail.Message{
+		MessageSummary: webmail.MessageSummary{
+			UID:       123,
+			Subject:   "Invoice #2026",
+			From:      []webmail.Address{{Name: "Billing", Email: "billing@vendor.com"}},
+			Date:      &now,
+			MessageID: "<inv@vendor.com>",
+		},
+		UIDValidity: 55,
+		Text:        "SUPER SECRET BODY TEXT THAT MUST NOT APPEAR IN OUTBOX",
+		HTML:        "<p>SUPER SECRET HTML</p>",
+		Attachments: []webmail.AttachmentMeta{
+			{Inline: false, PartID: "2", Filename: "invoice.pdf", ContentType: "application/pdf", Size: 48120},
+			{Inline: true, PartID: "1.2", Filename: "logo.png", ContentType: "image/png", Size: 1200},
+		},
+	}
+
+	payload := BuildMessageReceivedPayload(b, "INBOX", msg)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if strings.Contains(s, "SUPER SECRET") {
+		t.Fatalf("outbox payload leaked body content: %s", s)
+	}
+	atts, ok := payload["attachments"].([]AttachmentMeta)
+	if !ok || len(atts) != 1 || atts[0].Filename != "invoice.pdf" || atts[0].SizeBytes != 48120 {
+		t.Fatalf("unexpected attachment metadata: %+v", payload["attachments"])
+	}
+}

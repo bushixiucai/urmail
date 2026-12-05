@@ -218,3 +218,156 @@ describe("Dashboard login return", () => {
     expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("LoginPage Telegram Push MFA", () => {
+  it("shows Telegram push button when available, polls challenge, and completes login on approved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let pollCount = 0;
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/login") {
+        return new Response(
+          JSON.stringify({
+            mfa_required: true,
+            mfa_token: "mfa-tok-1",
+            telegram_push_available: true,
+          }),
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/start") {
+        return new Response(
+          JSON.stringify({
+            challenge_id: "chal-1",
+            expires_at: "2026-12-05T12:01:00Z",
+          }),
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/chal-1") {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return new Response(JSON.stringify({ status: "pending" }));
+        }
+        return new Response(
+          JSON.stringify({
+            status: "approved",
+            token: "push-jwt",
+            csrf_token: "push-csrf",
+            user: { id: 1, email: "admin@example.com", locale: "zh-CN" },
+            tenants: [],
+            is_admin: true,
+          }),
+        );
+      }
+      return new Response(JSON.stringify({}));
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    try {
+      render(
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText("login.email_label"), {
+        target: { value: "admin@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("login.password_label"), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+      const pushBtn = await screen.findByRole("button", {
+        name: "login.telegram_push_button",
+      });
+      // TOTP input remains usable alongside push button
+      expect(screen.getByLabelText("login.mfa_code_label")).toBeTruthy();
+
+      fireEvent.click(pushBtn);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText("login.telegram_push_waiting"),
+        ).toBeTruthy();
+      });
+
+      await vi.advanceTimersByTimeAsync(1600);
+      await vi.advanceTimersByTimeAsync(1600);
+
+      await waitFor(() => {
+        expect(mockLogin).toHaveBeenCalledWith(
+          "push-jwt",
+          "push-csrf",
+          expect.objectContaining({ email: "admin@example.com" }),
+          [],
+          true,
+          undefined,
+          true,
+        );
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows error when Telegram push is denied and keeps TOTP usable", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/login") {
+        return new Response(
+          JSON.stringify({
+            mfa_required: true,
+            mfa_token: "mfa-tok-2",
+            telegram_push_available: true,
+          }),
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/start") {
+        return new Response(
+          JSON.stringify({
+            challenge_id: "chal-2",
+            expires_at: "2026-12-05T12:01:00Z",
+          }),
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/chal-2") {
+        return new Response(JSON.stringify({ status: "denied" }));
+      }
+      return new Response(JSON.stringify({}));
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    try {
+      render(
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText("login.email_label"), {
+        target: { value: "admin@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("login.password_label"), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+      const pushBtn = await screen.findByRole("button", {
+        name: "login.telegram_push_button",
+      });
+      fireEvent.click(pushBtn);
+
+      await screen.findByRole("button", {
+        name: "login.telegram_push_waiting",
+      });
+      await vi.advanceTimersByTimeAsync(1600);
+
+      await waitFor(() => {
+        expect(screen.getByText("login.telegram_push_denied")).toBeTruthy();
+      });
+      expect(screen.getByLabelText("login.mfa_code_label")).toBeTruthy();
+      expect(mockLogin).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

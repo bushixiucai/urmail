@@ -12,18 +12,20 @@ import (
 
 // memoryStore is a thread-safe in-memory Store for unit tests.
 type memoryStore struct {
-	mu            sync.RWMutex
-	plugins       map[string]PluginRecord
-	tenantPlugins map[string]TenantPluginRecord // key: "<tenantID>:<pluginID>"
-	hooks         []HookRecord
-	nextID        int64
+	mu              sync.RWMutex
+	plugins         map[string]PluginRecord
+	platformConfigs map[string]string
+	tenantPlugins   map[string]TenantPluginRecord // key: "<tenantID>:<pluginID>"
+	hooks           []HookRecord
+	nextID          int64
 }
 
 func newMemoryStore() *memoryStore {
 	return &memoryStore{
-		plugins:       make(map[string]PluginRecord),
-		tenantPlugins: make(map[string]TenantPluginRecord),
-		nextID:        1,
+		plugins:         make(map[string]PluginRecord),
+		platformConfigs: make(map[string]string),
+		tenantPlugins:   make(map[string]TenantPluginRecord),
+		nextID:          1,
 	}
 }
 
@@ -103,6 +105,7 @@ func (m *memoryStore) DeletePlugin(_ context.Context, pluginID string) error {
 		return ErrPluginNotFound
 	}
 	delete(m.plugins, pluginID)
+	delete(m.platformConfigs, pluginID)
 	for k, tp := range m.tenantPlugins {
 		if tp.PluginID == pluginID {
 			delete(m.tenantPlugins, k)
@@ -190,6 +193,25 @@ func (m *memoryStore) ListEnabledHooksByStage(_ context.Context, stage string) (
 		}
 	}
 	return out, nil
+}
+
+func (m *memoryStore) GetPlatformConfig(_ context.Context, pluginID string) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if _, ok := m.plugins[pluginID]; !ok {
+		return "", ErrPluginNotFound
+	}
+	return m.platformConfigs[pluginID], nil
+}
+
+func (m *memoryStore) SetPlatformConfig(_ context.Context, pluginID, encrypted string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.plugins[pluginID]; !ok {
+		return ErrPluginNotFound
+	}
+	m.platformConfigs[pluginID] = encrypted
+	return nil
 }
 
 type fakeBinder struct {
@@ -583,5 +605,38 @@ func TestHookGatewayClampsExcessiveTimeout(t *testing.T) {
 	}
 	if deadlineDelta > MaxHookTimeout || deadlineDelta <= 0 {
 		t.Fatalf("expected clamped deadline in (0, %v], got %v", MaxHookTimeout, deadlineDelta)
+	}
+}
+
+func TestPlatformConfigStorage(t *testing.T) {
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	if _, err := svc.GetPlatformConfig(context.Background(), "telegram-bot"); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound, got %v", err)
+	}
+	if err := svc.SavePlatformConfig(context.Background(), "telegram-bot", "enc-1"); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound on save, got %v", err)
+	}
+
+	m, ok := BuiltInManifest("telegram-bot")
+	if !ok {
+		t.Fatal("expected built-in telegram-bot manifest")
+	}
+	if _, err := svc.InstallPlugin(context.Background(), m, OfficialTelegramBotDigest); err != nil {
+		t.Fatalf("InstallPlugin: %v", err)
+	}
+	if err := svc.SavePlatformConfig(context.Background(), "telegram-bot", "enc-payload"); err != nil {
+		t.Fatalf("SavePlatformConfig: %v", err)
+	}
+	got, err := svc.GetPlatformConfig(context.Background(), "telegram-bot")
+	if err != nil {
+		t.Fatalf("GetPlatformConfig: %v", err)
+	}
+	if got != "enc-payload" {
+		t.Fatalf("GetPlatformConfig = %q, want enc-payload", got)
 	}
 }

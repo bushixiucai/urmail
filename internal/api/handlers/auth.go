@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/timeutil"
@@ -21,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/telegrambridge"
 )
 
 // dummyPasswordHash is verified against whenever a login names an unknown
@@ -86,6 +88,8 @@ type AuthHandler struct {
 	PanelDomain string
 	// Issuer overrides the TOTP authenticator issuer name (defaults to "urMail").
 	Issuer string
+	// Telegram bridges panel bindings, Push MFA challenges, and anomaly outbox events.
+	Telegram *telegrambridge.Store
 }
 
 // authError writes a structured i18n error JSON response.
@@ -187,6 +191,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			return
 		}
 		reservation.RecordFailure()
+		h.recordFailedLoginAnomaly(c, req.Email, user.ID)
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
 		})
@@ -203,6 +208,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			}
 		}
 		reservation.RecordFailure()
+		h.recordFailedLoginAnomaly(c, req.Email, user.ID)
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
 		})
@@ -268,7 +274,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			return
 		}
 		reservation.Discard()
-		c.JSON(http.StatusOK, gin.H{"mfa_required": true, "mfa_token": mfaToken})
+		c.JSON(http.StatusOK, gin.H{
+			"mfa_required":            true,
+			"mfa_token":               mfaToken,
+			"telegram_push_available": h.telegramPushAvailable(c.Request.Context(), user.ID),
+		})
 		return
 	}
 
@@ -633,4 +643,89 @@ func panelPasswordMatches(c *gin.Context, password, hash string) (bool, bool) {
 		return false, false
 	}
 	return matches, true
+}
+
+func (h *AuthHandler) telegramPushAvailable(ctx context.Context, userID int64) bool {
+	if h == nil || h.Telegram == nil || userID <= 0 {
+		return false
+	}
+	rt, err := h.Telegram.GetRuntimeConfig(ctx)
+	if err != nil || !rt.Enabled {
+		return false
+	}
+	ok, err := h.Telegram.HasPanelBinding(ctx, userID)
+	return err == nil && ok
+}
+
+type loginAnomalyBucket struct {
+	count       int
+	windowStart time.Time
+	lastAlerted time.Time
+}
+
+var (
+	loginAnomalyMu      sync.Mutex
+	loginAnomalyBuckets = make(map[string]*loginAnomalyBucket)
+)
+
+const (
+	loginAnomalyThreshold = 3
+	loginAnomalyWindow    = 10 * time.Minute
+)
+
+func (h *AuthHandler) recordFailedLoginAnomaly(c *gin.Context, email string, userID int64) {
+	if h == nil || h.Telegram == nil {
+		return
+	}
+	now := time.Now().UTC()
+	key := c.ClientIP() + "|" + strings.ToLower(strings.TrimSpace(email))
+
+	loginAnomalyMu.Lock()
+	b, ok := loginAnomalyBuckets[key]
+	if !ok || now.Sub(b.windowStart) > loginAnomalyWindow {
+		b = &loginAnomalyBucket{windowStart: now}
+		loginAnomalyBuckets[key] = b
+	}
+	b.count++
+	shouldEmit := b.count >= loginAnomalyThreshold && (b.lastAlerted.IsZero() || now.Sub(b.lastAlerted) > loginAnomalyWindow)
+	if shouldEmit {
+		b.lastAlerted = now
+	}
+	if len(loginAnomalyBuckets) > 4096 {
+		for k, v := range loginAnomalyBuckets {
+			if now.Sub(v.windowStart) > loginAnomalyWindow {
+				delete(loginAnomalyBuckets, k)
+			}
+		}
+	}
+	count := b.count
+	loginAnomalyMu.Unlock()
+
+	if !shouldEmit {
+		return
+	}
+
+	ctx := authScopeContext(c)
+	payload := map[string]any{
+		"email":       strings.ToLower(strings.TrimSpace(email)),
+		"user_id":     userID,
+		"ip":          c.ClientIP(),
+		"user_agent":  c.Request.UserAgent(),
+		"attempts":    count,
+		"occurred_at": now.Format(time.RFC3339),
+	}
+	if userID > 0 && h.Store != nil {
+		if tenants, err := h.Store.GetUserTenants(ctx, userID); err == nil && len(tenants) > 0 {
+			for _, t := range tenants {
+				p := make(map[string]any, len(payload)+1)
+				for k, v := range payload {
+					p[k] = v
+				}
+				p["tenant_id"] = t.ID
+				_ = h.Telegram.EmitOutboxEvent(ctx, t.ID, "auth.login_failed_anomaly.v1", p)
+			}
+			return
+		}
+	}
+	_ = h.Telegram.EmitOutboxEvent(ctx, 0, "auth.login_failed_anomaly.v1", payload)
 }

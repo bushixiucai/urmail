@@ -2,12 +2,12 @@
   "id": "telegram-bot",
   "name": "Telegram Bot",
   "version": "2.0.0",
-  "description": "Official out-of-container Telegram Bot plugin for urMail.cn: email notifications, AI summaries, quick actions, 2FA approvals, tenant admin alerts, and platform ops status.",
+  "description": "Official urMail.cn Telegram Bot plugin: real-time new email notifications, on-demand AI summaries, quick actions, reply/compose, Push 2FA approvals, tenant alerts, and platform ops status.",
   "author": "urMail.cn",
   "license": "AGPL-3.0",
   "runtime": {
     "type": "container",
-    "port": 8080,
+    "port": 18082,
     "health_path": "/healthz",
     "events_path": "/events"
   },
@@ -21,37 +21,60 @@
   "events": [
     "message.received.v1",
     "auth.login_failed_anomaly.v1",
+    "auth.login_challenge.v1",
     "domain.dns_error.v1",
     "quota.warning.v1",
     "bounce_rate.high.v1",
     "backup.failed.v1"
   ],
   "hooks": [],
-  "ui_slots": [
-    {
-      "slot": "user_settings",
-      "id": "telegram-user-binding",
-      "title_key": "plugin.telegram.user_settings.title",
-      "path": "/ui/user-settings",
-      "sandbox": [
-        "allow-scripts",
-        "allow-forms"
-      ]
-    },
-    {
-      "slot": "tenant_settings",
-      "id": "telegram-tenant-policy",
-      "title_key": "plugin.telegram.tenant_settings.title",
-      "path": "/ui/tenant-settings",
-      "sandbox": [
-        "allow-scripts",
-        "allow-forms"
-      ]
+  "ui_slots": [],
+  "platform_config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Platform Telegram Bot Configuration",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "bot_token": {
+        "type": "string",
+        "title": "Bot Token",
+        "description": "Single platform-wide Telegram Bot API token from @BotFather.",
+        "format": "password"
+      },
+      "bot_username": {
+        "type": "string",
+        "title": "Bot Username",
+        "description": "Telegram @username of the bot (auto-populated on connection test)."
+      },
+      "mode": {
+        "type": "string",
+        "title": "Update Mode",
+        "enum": ["webhook", "polling"],
+        "default": "webhook"
+      },
+      "webhook_url": {
+        "type": "string",
+        "title": "Webhook URL",
+        "description": "Public HTTPS endpoint routed via Caddy to /hooks/telegram/webhook."
+      },
+      "api_base_url": {
+        "type": "string",
+        "title": "Telegram API Base URL",
+        "description": "Optional custom Telegram Bot API base URL or proxy.",
+        "default": "https://api.telegram.org"
+      },
+      "ops_chat_ids": {
+        "type": "array",
+        "title": "Platform Ops Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for platform ops alerts and /ops queries.",
+        "items": { "type": "integer" },
+        "default": []
+      }
     }
-  ],
+  },
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "Telegram Bot Plugin Configuration",
+    "title": "Telegram Bot Tenant Policy",
     "type": "object",
     "additionalProperties": false,
     "properties": {
@@ -67,21 +90,10 @@
         ],
         "default": "notify_only"
       },
-      "white_label_bot_token": {
-        "type": "string",
-        "title": "Tenant White-Label Bot Token",
-        "description": "Optional Telegram Bot API token for tenant-branded bot delivery. Leave empty to use the platform default bot.",
-        "format": "password"
-      },
-      "white_label_bot_username": {
-        "type": "string",
-        "title": "Tenant White-Label Bot Username",
-        "description": "Optional Telegram @username corresponding to the white-label bot token."
-      },
       "admin_chat_ids": {
         "type": "array",
-        "title": "Tenant Admin Chat IDs",
-        "description": "Telegram chat IDs that receive tenant admin alerts (DNS errors, quota warnings, bounce rate spikes).",
+        "title": "Tenant Admin Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for tenant admin alerts (DNS errors, quota warnings, bounce rate spikes).",
         "items": {
           "type": "integer"
         },
@@ -94,23 +106,14 @@
         "properties": {
           "senders": {
             "type": "array",
-            "items": {
-              "type": "string"
-            },
+            "title": "Allowed Senders or @Domains",
+            "items": { "type": "string" },
             "default": []
           },
           "folders": {
             "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "default": []
-          },
-          "rule_ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
+            "title": "Extra Monitored Folders",
+            "items": { "type": "string" },
             "default": []
           }
         }

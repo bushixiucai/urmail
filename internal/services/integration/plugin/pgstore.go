@@ -189,6 +189,43 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 	return out, rows.Err()
 }
 
+// GetPlatformConfig returns the encrypted platform-wide configuration for a plugin.
+func (s *PGStore) GetPlatformConfig(ctx context.Context, pluginID string) (string, error) {
+	if err := s.checkPool(); err != nil {
+		return "", err
+	}
+	var encrypted string
+	err := s.pool.QueryRow(ctx,
+		`SELECT platform_config_encrypted FROM integration.plugins WHERE id = $1`,
+		pluginID,
+	).Scan(&encrypted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrPluginNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return encrypted, nil
+}
+
+// SetPlatformConfig persists the encrypted platform-wide configuration for a plugin.
+func (s *PGStore) SetPlatformConfig(ctx context.Context, pluginID, encrypted string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE integration.plugins SET platform_config_encrypted = $2 WHERE id = $1`,
+		pluginID, encrypted,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPluginNotFound
+	}
+	return nil
+}
+
 // ApprovePlugin updates operator approval and enablement for a plugin and its hooks.
 func (s *PGStore) ApprovePlugin(ctx context.Context, pluginID string, approved, enabled bool) (PluginRecord, error) {
 	if err := s.checkPool(); err != nil {
