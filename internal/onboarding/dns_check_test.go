@@ -319,3 +319,16 @@ func TestCheckDomainDNSDKIMSemanticMatch(t *testing.T) {
 		t.Fatal("expected mismatched public key to fail dkimEquivalent")
 	}
 }
+
+func TestNewFallbackResolverPrioritizesPublicUpstreams(t *testing.T) {
+	r := NewFallbackResolver()
+	if len(r.resolvers) != 4 {
+		t.Fatalf("expected 4 resolvers (3 public + default), got %d", len(r.resolvers))
+	}
+	if r.resolvers[0] == net.DefaultResolver {
+		t.Fatal("expected public resolvers before net.DefaultResolver")
+	}
+	if r.resolvers[len(r.resolvers)-1] != net.DefaultResolver {
+		t.Fatal("expected net.DefaultResolver as final fallback")
+	}
+}
