@@ -287,3 +287,51 @@ func TestOpsStatusRejectsMissingChatID(t *testing.T) {
 		t.Fatalf("expected 403 when telegram_chat_id is missing, got %d body=%s", w.Code, w.Body.String())
 	}
 }
+
+type stubFlagSetter struct {
+	calls int
+	last  struct {
+		folder string
+		uids   []uint32
+		add    []string
+		remove []string
+	}
+	err error
+}
+
+func (s *stubFlagSetter) SetFlags(_ context.Context, folder string, uids []uint32, add, remove []string) error {
+	s.calls++
+	s.last.folder = folder
+	s.last.uids = append([]uint32(nil), uids...)
+	s.last.add = append([]string(nil), add...)
+	s.last.remove = append([]string(nil), remove...)
+	return s.err
+}
+
+func TestMarkSeenOnRead(t *testing.T) {
+	ctx := context.Background()
+
+	// Unread message: should call SetFlags with \Seen and return unread=false.
+	st := &stubFlagSetter{}
+	if unread := markSeenOnRead(ctx, st, "INBOX", 42, []string{`\Flagged`}); unread {
+		t.Fatalf("expected unread=false after marking seen")
+	}
+	if st.calls != 1 || st.last.folder != "INBOX" || len(st.last.uids) != 1 || st.last.uids[0] != 42 || len(st.last.add) != 1 || st.last.add[0] != `\Seen` {
+		t.Fatalf("unexpected SetFlags call: %+v", st.last)
+	}
+
+	// Already seen message: should skip SetFlags and return unread=false.
+	st2 := &stubFlagSetter{}
+	if unread := markSeenOnRead(ctx, st2, "INBOX", 43, []string{`\Seen`}); unread {
+		t.Fatalf("expected unread=false for already-seen message")
+	}
+	if st2.calls != 0 {
+		t.Fatalf("expected 0 SetFlags calls when already seen, got %d", st2.calls)
+	}
+
+	// SetFlags failure: keeps unread=true.
+	st3 := &stubFlagSetter{err: context.DeadlineExceeded}
+	if unread := markSeenOnRead(ctx, st3, "INBOX", 44, nil); !unread {
+		t.Fatalf("expected unread=true when SetFlags fails")
+	}
+}

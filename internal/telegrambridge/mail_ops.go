@@ -112,6 +112,8 @@ type MailReadResult struct {
 	MessageID   string           `json:"message_id,omitempty"`
 	Text        string           `json:"text"`
 	HTML        string           `json:"html,omitempty"`
+	Unread      bool             `json:"unread"`
+	Flagged     bool             `json:"flagged"`
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 }
 
@@ -256,15 +258,30 @@ func hasIMAPFlag(flags []string, want string) bool {
 
 // ReadMessage fetches full message body + attachment metadata when content_policy allows.
 func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false)
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false, false)
 }
 
-// ReadMessageForMiniApp fetches a full message with sanitized HTML for direct HTTPS Mini App display.
+// ReadMessageForMiniApp fetches a full message with sanitized HTML for direct HTTPS Mini App display
+// and marks the message as \Seen on IMAP if it was unread.
 func (m *MailOps) ReadMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true)
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true, true)
 }
 
-func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy bool) (*MailReadResult, error) {
+type flagSetter interface {
+	SetFlags(ctx context.Context, folder string, uids []uint32, add, remove []string) error
+}
+
+func markSeenOnRead(ctx context.Context, client flagSetter, folder string, uid uint32, flags []string) bool {
+	if hasIMAPFlag(flags, `\Seen`) {
+		return false
+	}
+	if err := client.SetFlags(ctx, folder, []uint32{uid}, []string{`\Seen`}, nil); err != nil {
+		return true
+	}
+	return false
+}
+
+func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy, markSeen bool) (*MailReadResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
@@ -284,6 +301,10 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 	msg, err := client.GetMessage(ctx, folder, uid)
 	if err != nil {
 		return nil, err
+	}
+	unread := !hasIMAPFlag(msg.Flags, `\Seen`)
+	if markSeen && unread {
+		unread = markSeenOnRead(ctx, client, folder, uid, msg.Flags)
 	}
 	atts := make([]AttachmentMeta, 0, len(msg.Attachments))
 	for _, a := range msg.Attachments {
@@ -315,6 +336,8 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		MessageID:   msg.MessageID,
 		Text:        msg.Text,
 		HTML:        htmlBody,
+		Unread:      unread,
+		Flagged:     hasIMAPFlag(msg.Flags, `\Flagged`),
 		Attachments: atts,
 	}, nil
 }
