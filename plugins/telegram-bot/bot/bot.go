@@ -779,7 +779,7 @@ func (b *Bot) replyOrEditHTML(ctx context.Context, botToken string, chatID, mess
 func defaultMenuCommands(locale string) []BotCommand {
 	if isEN(locale) {
 		return []BotCommand{
-			{Command: "start", Description: "Main menu & Mini App"},
+			{Command: "menu", Description: "Open main menu & Mini App"},
 			{Command: "inbox", Description: "Browse recent inbox emails"},
 			{Command: "mailboxes", Description: "Manage bound mailboxes"},
 			{Command: "bind", Description: "Bind mailbox or admin account"},
@@ -788,7 +788,7 @@ func defaultMenuCommands(locale string) []BotCommand {
 		}
 	}
 	return []BotCommand{
-		{Command: "start", Description: "主菜单与 Mini App 工作台"},
+		{Command: "menu", Description: "打开主菜单与 Mini App 工作台"},
 		{Command: "inbox", Description: "查看收件箱最近邮件"},
 		{Command: "mailboxes", Description: "管理已绑定邮箱"},
 		{Command: "bind", Description: "绑定邮箱或管理员账号"},
@@ -806,7 +806,7 @@ func chatCommandsForStatus(locale string, st ChatStatus) []BotCommand {
 		return zhText
 	}
 	var cmds []BotCommand
-	cmds = append(cmds, BotCommand{Command: "start", Description: desc("主菜单与 Mini App 工作台", "Main menu & Mini App")})
+	cmds = append(cmds, BotCommand{Command: "menu", Description: desc("打开主菜单与 Mini App 工作台", "Open main menu & Mini App")})
 	switch {
 	case len(st.Mailboxes) > 0:
 		cmds = append(cmds,
@@ -1214,6 +1214,9 @@ func (b *Bot) handleMessage(ctx context.Context, msgObj *TelegramMessage) error 
 			token := strings.TrimPrefix(fields[1], "bind_")
 			return b.handleBindPreview(ctx, botToken, chatID, tgUserID, tgUsername, locale, token)
 		}
+		return b.sendStartMenu(ctx, botToken, chatID, 0, locale, msg)
+
+	case "/menu":
 		return b.sendStartMenu(ctx, botToken, chatID, 0, locale, msg)
 
 	case "/help":
@@ -2044,12 +2047,20 @@ func (c *HTTPTelegramClient) SetChatCommands(ctx context.Context, botToken strin
 }
 
 func (c *HTTPTelegramClient) SetChatMenuButton(ctx context.Context, botToken, text, webAppURL string) error {
+	trimmedURL := strings.TrimSpace(webAppURL)
+	if trimmedURL == "" {
+		return c.postJSON(ctx, botToken, "setChatMenuButton", map[string]any{
+			"menu_button": map[string]any{
+				"type": "commands",
+			},
+		}, nil)
+	}
 	return c.postJSON(ctx, botToken, "setChatMenuButton", map[string]any{
 		"menu_button": map[string]any{
 			"type": "web_app",
 			"text": fallbackStr(text, "urMail"),
 			"web_app": map[string]string{
-				"url": webAppURL,
+				"url": trimmedURL,
 			},
 		},
 	}, nil)

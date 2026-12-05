@@ -1880,7 +1880,7 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		return out
 	}
 
-	// 1. Unbound /start -> [start, bind, help]
+	// 1. Unbound /start -> [menu, bind, help]
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
 		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8001, Type: "private"}, From: &bot.TelegramUser{ID: 8001, LanguageCode: "en"}, Text: "/start"},
 	})
@@ -1888,11 +1888,20 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		t.Fatal("expected SetChatCommands call on /start")
 	}
 	gotUnbound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
-	if !slices.Equal(gotUnbound, []string{"start", "bind", "help"}) {
+	if !slices.Equal(gotUnbound, []string{"menu", "bind", "help"}) {
 		t.Fatalf("unexpected unbound chat commands: %v", gotUnbound)
 	}
 
-	// 2. Bind mailbox via preview + bind:y -> [start, inbox, mailboxes, bind, unbind, help]
+	// 1b. /menu also opens main menu and refreshes chat commands
+	prevCalls := len(tg.chatCommands)
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8001, Type: "private"}, From: &bot.TelegramUser{ID: 8001, LanguageCode: "en"}, Text: "/menu"},
+	})
+	if len(tg.chatCommands) <= prevCalls {
+		t.Fatal("expected SetChatCommands call on /menu")
+	}
+
+	// 2. Bind mailbox via preview + bind:y -> [menu, inbox, mailboxes, bind, unbind, help]
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
 		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8001, Type: "private"}, From: &bot.TelegramUser{ID: 8001, LanguageCode: "en"}, Text: "/bind tok-mb"},
 	})
@@ -1906,11 +1915,11 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		},
 	})
 	gotMailbox := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
-	if !slices.Equal(gotMailbox, []string{"start", "inbox", "mailboxes", "bind", "unbind", "help"}) {
+	if !slices.Equal(gotMailbox, []string{"menu", "inbox", "mailboxes", "bind", "unbind", "help"}) {
 		t.Fatalf("unexpected mailbox chat commands: %v", gotMailbox)
 	}
 
-	// 3. Unbind via mb:unb_y -> reverts to [start, bind, help]
+	// 3. Unbind via mb:unb_y -> reverts to [menu, bind, help]
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
 		CallbackQuery: &bot.TelegramCallbackQuery{
 			ID:      "cb-unb-mb",
@@ -1920,11 +1929,11 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		},
 	})
 	gotAfterUnbind := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
-	if !slices.Equal(gotAfterUnbind, []string{"start", "bind", "help"}) {
+	if !slices.Equal(gotAfterUnbind, []string{"menu", "bind", "help"}) {
 		t.Fatalf("unexpected commands after mb:unb_y: %v", gotAfterUnbind)
 	}
 
-	// 4. Ops-authorized panel-only admin bind -> [start, bind, unbind, ops, help]
+	// 4. Ops-authorized panel-only admin bind -> [menu, bind, unbind, ops, help]
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
 		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8002, Type: "private"}, From: &bot.TelegramUser{ID: 8002, LanguageCode: "en"}, Text: "/bind tok-panel"},
 	})
@@ -1938,7 +1947,7 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		},
 	})
 	gotPanelOps := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
-	if !slices.Equal(gotPanelOps, []string{"start", "bind", "unbind", "ops", "help"}) {
+	if !slices.Equal(gotPanelOps, []string{"menu", "bind", "unbind", "ops", "help"}) {
 		t.Fatalf("unexpected ops-authorized panel commands: %v", gotPanelOps)
 	}
 
@@ -1947,7 +1956,30 @@ func TestPerChatDynamicSlashCommands(t *testing.T) {
 		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 8002, Type: "private"}, From: &bot.TelegramUser{ID: 8002, LanguageCode: "en"}, Text: "/unbind panel"},
 	})
 	gotPanelUnbound := cmdNames(tg.chatCommands[len(tg.chatCommands)-1].Commands)
-	if !slices.Equal(gotPanelUnbound, []string{"start", "bind", "ops", "help"}) {
+	if !slices.Equal(gotPanelUnbound, []string{"menu", "bind", "ops", "help"}) {
 		t.Fatalf("unexpected commands after /unbind panel: %v", gotPanelUnbound)
+	}
+}
+
+func TestSetChatMenuButtonCommandsWireFormat(t *testing.T) {
+	var captured map[string]any
+	httpTG := bot.NewHTTPTelegramClient("https://tg.test", &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"ok":true,"result":true}`)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	})
+	if err := httpTG.SetChatMenuButton(context.Background(), "tok1", "", ""); err != nil {
+		t.Fatalf("SetChatMenuButton(commands): %v", err)
+	}
+	mb, _ := captured["menu_button"].(map[string]any)
+	if mb["type"] != "commands" {
+		t.Fatalf("expected menu_button.type=commands, got %+v", captured)
 	}
 }
