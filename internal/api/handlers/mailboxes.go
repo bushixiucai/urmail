@@ -95,6 +95,9 @@ func (h *MailboxHandler) List(c *gin.Context) {
 
 	items := make([]MailboxResponse, 0, len(mailboxes))
 	for _, m := range mailboxes {
+		if !domainAllowed(c, m.DomainID) {
+			continue
+		}
 		items = append(items, newMailboxResponse(m))
 	}
 
@@ -122,6 +125,9 @@ func (h *MailboxHandler) Create(c *gin.Context) {
 	var req CreateMailboxRequest
 	if err := c.ShouldBindJSON(&req); err != nil || passwordwork.ValidateNew(req.Password) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+	if !requireDomainInScope(c, req.DomainID) {
 		return
 	}
 
@@ -223,6 +229,11 @@ func (h *MailboxHandler) UpdatePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
 		return
 	}
+	if existing, lookupErr := q.GetMailboxByID(c.Request.Context(), store.GetMailboxByIDParams{TenantID: tenantID, ID: id}); lookupErr == nil {
+		if !requireDomainInScope(c, existing.DomainID) {
+			return
+		}
+	}
 
 	hash, err := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
 	if err != nil {
@@ -280,6 +291,11 @@ func (h *MailboxHandler) UpdateQuota(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
 		return
 	}
+	if existing, lookupErr := q.GetMailboxByID(c.Request.Context(), store.GetMailboxByIDParams{TenantID: tenantID, ID: id}); lookupErr == nil {
+		if !requireDomainInScope(c, existing.DomainID) {
+			return
+		}
+	}
 
 	mailbox, err := q.UpdateMailboxQuota(c.Request.Context(), store.UpdateMailboxQuotaParams{
 		TenantID:   tenantID,
@@ -313,6 +329,12 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
 		return
+	}
+
+	if existing, lookupErr := q.GetMailboxByID(c.Request.Context(), store.GetMailboxByIDParams{TenantID: tenantID, ID: id}); lookupErr == nil {
+		if !requireDomainInScope(c, existing.DomainID) {
+			return
+		}
 	}
 
 	// Compliance: a mailbox with archive entries under legal hold must not
@@ -379,6 +401,9 @@ func (h *MailboxHandler) UpdateSettings(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "MAILBOX_NOT_FOUND"}})
+		return
+	}
+	if !requireDomainInScope(c, current.DomainID) {
 		return
 	}
 	var req UpdateMailboxSettingsRequest

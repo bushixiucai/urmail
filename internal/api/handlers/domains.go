@@ -155,6 +155,9 @@ func (h *DomainHandler) List(c *gin.Context) {
 
 	items := make([]DomainResponse, 0, len(domains))
 	for _, d := range domains {
+		if !domainAllowed(c, d.ID) {
+			continue
+		}
 		items = append(items, newDomainResponse(d.ID, d.Fqdn, d.Mode, d.Status, d.DkimSelector, timeutil.FromMicro(d.CreatedAt), d.ProvisioningState))
 	}
 
@@ -169,6 +172,9 @@ type CreateDomainRequest struct {
 
 // Create serves the tenant management operation.
 func (h *DomainHandler) Create(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	q := requestStore(c, h.Store)
 	tenantID, ok := middleware.GetTenantID(c)
 	if !ok {
@@ -313,6 +319,9 @@ func (h *DomainVerificationHandler) Verify(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
 		return
 	}
+	if !requireDomainInScope(c, id) {
+		return
+	}
 	uid, _ := middleware.GetUserID(c)
 	actor := ProbeActor{TenantID: tenantID, UserID: uid}
 	domain, err := h.Verification.ReadVerification(c.Request.Context(), actor, id)
@@ -404,6 +413,9 @@ func (h *DomainHandler) ReissueChallenge(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
+	if !requireDomainInScope(c, id) {
+		return
+	}
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
@@ -437,6 +449,9 @@ func (h *DomainHandler) Delete(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
+		return
+	}
+	if !requireDomainInScope(c, id) {
 		return
 	}
 
@@ -478,6 +493,9 @@ func (h *DomainHandler) Update(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
+		return
+	}
+	if !requireDomainInScope(c, id) {
 		return
 	}
 	current, err := q.GetDomainByID(c.Request.Context(), store.GetDomainByIDParams{TenantID: tenantID, ID: id})

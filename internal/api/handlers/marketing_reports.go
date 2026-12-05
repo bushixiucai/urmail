@@ -25,7 +25,7 @@ type marketingReportHandler struct{ store *store.Queries }
 // facts. Export is explicit, audited, and bound to the displayed snapshot.
 func RegisterMarketingReportRoutes(group *gin.RouterGroup, q *store.Queries) {
 	h := &marketingReportHandler{store: q}
-	r := group.Group("/marketing/reports", middleware.RequireRole("owner", "admin"))
+	r := group.Group("/marketing/reports", middleware.RequirePermission("marketing:read", "marketing:write"))
 	for _, kind := range []string{"campaigns", "flows"} {
 		r.GET("/"+kind+"/:id", h.view(kind))
 		r.POST("/"+kind+"/:id/export", middleware.RateLimitWindow(10, time.Minute, middleware.TenantRateKey), h.export(kind))

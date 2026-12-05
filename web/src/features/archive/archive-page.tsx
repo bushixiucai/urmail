@@ -2,9 +2,8 @@ import { formatH23DateTime } from "@/lib/format-h23";
 import { RecallWorkspace } from "./recall-workspace";
 import { ArchiveInvestigations } from "./investigations";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "@/app/auth-context";
+import { useOptionalAuth } from "@/app/auth-context";
 import {
   ApiRequestError,
   getSessionToken,
@@ -61,13 +60,12 @@ function formatHumanBytes(bytes: number): string {
 }
 
 export function ArchivePage() {
-  const { currentTenant } = useAuth();
-  return <ArchiveWorkspace key={currentTenant?.id ?? 0} />;
+  return <ArchiveWorkspace />;
 }
 
 function ArchiveWorkspace() {
   const { t } = useTranslation();
-  const { currentTenant } = useAuth();
+  const auth = useOptionalAuth();
   const errorMessage = useApiErrorMessage();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [content, setContent] = useState<Content | null>(null);
@@ -99,8 +97,8 @@ function ArchiveWorkspace() {
   const [confirmed, setConfirmed] = useState(false);
   const [deleting, setDeleting] = useState<Entry | null>(null);
   const lifetime = useRef<AbortController | null>(null);
-  const mayManage =
-    currentTenant?.role === "owner" || currentTenant?.role === "admin";
+  const mayContent = auth ? auth.hasPermission("archive:content") : false;
+  const mayManage = auth ? auth.hasPermission("archive:manage") : false;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -235,16 +233,13 @@ function ArchiveWorkspace() {
         <p className="text-sm text-muted-foreground max-w-prose">
           {t("archive.authorization")}
         </p>
-        <Link to="/audit" className="text-sm underline underline-offset-4">
-          {t("archive.manage_grants")}
-        </Link>
       </header>
       {notice && (
         <p role="alert" className="text-sm text-destructive break-words">
           {notice}
         </p>
       )}
-      <ArchiveInvestigations archiveRevision={refresh} />
+      {mayContent && <ArchiveInvestigations archiveRevision={refresh} />}
       {mayManage && <RecallWorkspace entries={entries} />}
       <section className="space-y-4" aria-label={t("archive.title")}>
         <form onSubmit={applySearch} className="flex flex-wrap gap-2">
@@ -365,9 +360,9 @@ function ArchiveWorkspace() {
                     <p className="text-sm font-medium">{t("archive.held")}</p>
                   )}
                 </div>
-                {mayManage && (
+                {(mayContent || mayManage) && (
                   <div className="flex flex-wrap items-start gap-2">
-                    {trashed ? (
+                    {trashed && mayManage ? (
                       <Button
                         size="sm"
                         disabled={busy}
@@ -386,70 +381,78 @@ function ArchiveWorkspace() {
                       >
                         {t("archive.restore")}
                       </Button>
-                    ) : (
+                    ) : !trashed ? (
                       <>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            void act(async (signal) => {
-                              const data = await request<Content>(
-                                `/api/v1/archive/${entry.id}/content`,
-                                { signal },
-                              );
-                              if (!signal.aborted) setContent(data);
-                            })
-                          }
-                        >
-                          {t("archive.preview_content")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            void download(
-                              `/api/v1/archive/${entry.id}/export`,
-                              `archive-${entry.id}.eml`,
-                            )
-                          }
-                        >
-                          {t("archive.export")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            void act(async (signal) => {
-                              await request(
-                                `/api/v1/archive/${entry.id}/${entry.legal_hold ? "release" : "hold"}`,
-                                { method: "POST", signal },
-                              );
-                              if (!signal.aborted) {
-                                setContent(null);
-                                setRefresh((value) => value + 1);
+                        {mayContent && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() =>
+                                void act(async (signal) => {
+                                  const data = await request<Content>(
+                                    `/api/v1/archive/${entry.id}/content`,
+                                    { signal },
+                                  );
+                                  if (!signal.aborted) setContent(data);
+                                })
                               }
-                            })
-                          }
-                        >
-                          {t(
-                            entry.legal_hold
-                              ? "archive.release_hold"
-                              : "archive.hold",
-                          )}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          disabled={busy || entry.legal_hold}
-                          onClick={() => setDeleting(entry)}
-                        >
-                          {t("archive.delete")}
-                        </Button>{" "}
+                            >
+                              {t("archive.preview_content")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() =>
+                                void download(
+                                  `/api/v1/archive/${entry.id}/export`,
+                                  `archive-${entry.id}.eml`,
+                                )
+                              }
+                            >
+                              {t("archive.export")}
+                            </Button>
+                          </>
+                        )}
+                        {mayManage && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() =>
+                                void act(async (signal) => {
+                                  await request(
+                                    `/api/v1/archive/${entry.id}/${entry.legal_hold ? "release" : "hold"}`,
+                                    { method: "POST", signal },
+                                  );
+                                  if (!signal.aborted) {
+                                    setContent(null);
+                                    setRefresh((value) => value + 1);
+                                  }
+                                })
+                              }
+                            >
+                              {t(
+                                entry.legal_hold
+                                  ? "archive.release_hold"
+                                  : "archive.hold",
+                              )}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={busy || entry.legal_hold}
+                              onClick={() => setDeleting(entry)}
+                            >
+                              {t("archive.delete")}
+                            </Button>
+                          </>
+                        )}
                       </>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </li>

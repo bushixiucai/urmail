@@ -156,9 +156,16 @@ func New(opts Options) (*Service, error) {
 	}, nil
 }
 
+func isAdminRole(p principal.Principal) bool {
+	return p.Role == "platform_admin" || p.Role == "admin"
+}
+
 func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targetMailboxID int64, resource string) error {
 	if p.TenantID <= 0 || targetMailboxID <= 0 {
 		return ErrUnauthorized
+	}
+	if isAdminRole(p) && p.HasScope("compliance:read") {
+		return nil
 	}
 
 	switch p.AuthType {

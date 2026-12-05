@@ -89,6 +89,9 @@ func (h *AliasHandler) List(c *gin.Context) {
 
 	items := make([]AliasResponse, 0, len(aliases))
 	for _, a := range aliases {
+		if !domainAllowed(c, a.DomainID) {
+			continue
+		}
 		items = append(items, newAliasResponse(
 			a.ID, a.DomainID, a.DomainFqdn, a.LocalPart, a.Target, a.Kind, a.Active, timeutil.FromMicro(a.CreatedAt), a.SenderLogins,
 		))
@@ -175,6 +178,9 @@ func (h *AliasHandler) Create(c *gin.Context) {
 	var req CreateAliasRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+	if !requireDomainInScope(c, req.DomainID) {
 		return
 	}
 
@@ -333,6 +339,15 @@ func (h *AliasHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
 		return
 	}
+	if lookup, ok := q.(interface {
+		GetAliasByID(context.Context, store.GetAliasByIDParams) (store.GetAliasByIDRow, error)
+	}); ok {
+		if existing, lookupErr := lookup.GetAliasByID(c.Request.Context(), store.GetAliasByIDParams{TenantID: tenantID, ID: id}); lookupErr == nil {
+			if !requireDomainInScope(c, existing.DomainID) {
+				return
+			}
+		}
+	}
 
 	if err := q.DeleteAlias(c.Request.Context(), store.DeleteAliasParams{
 		TenantID: tenantID,
@@ -375,6 +390,9 @@ func (h *AliasHandler) Update(c *gin.Context) {
 	existing, err := q.GetAliasByID(c.Request.Context(), store.GetAliasByIDParams{TenantID: tid, ID: id})
 	if err != nil {
 		c.JSON(404, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
+		return
+	}
+	if !requireDomainInScope(c, existing.DomainID) {
 		return
 	}
 	var in struct {

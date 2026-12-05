@@ -51,6 +51,9 @@ func (h *TransportSecurityHandler) owned(c *gin.Context) (store.GetDomainByIDRow
 	if !ok {
 		return empty, false
 	}
+	if !requireDomainInScope(c, id) {
+		return empty, false
+	}
 	if h.Pool == nil || h.AppPool == nil {
 		authError(c, 503, "TRANSPORT_UNAVAILABLE")
 		return empty, false

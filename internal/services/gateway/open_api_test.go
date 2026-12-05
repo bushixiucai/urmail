@@ -296,7 +296,7 @@ func TestOpenAPIAuthIsolationAndCompliance(t *testing.T) {
 		CreatedByUserID: 500,
 		Name:            "tenant-admin",
 		ScopeLevel:      apikey.ScopeLevelTenant,
-		Scopes:          []string{"tenants:read", "compliance:read"},
+		Scopes:          []string{"compliance:write"},
 	})
 	if err != nil {
 		t.Fatalf("create api key: %v", err)
@@ -318,7 +318,7 @@ func TestOpenAPIAuthIsolationAndCompliance(t *testing.T) {
 		CreatedByUserID: 501,
 		Name:            "revoked",
 		ScopeLevel:      apikey.ScopeLevelTenant,
-		Scopes:          []string{"tenants:read"},
+		Scopes:          []string{"domains:read"},
 	})
 	if err != nil {
 		t.Fatalf("create revoked key: %v", err)
@@ -473,7 +473,7 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 	}
 
 	// 3. POST /api-keys with session cookie -> 201 + plaintext token.
-	reqCreate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["tenants:read"]}`))
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["api_keys:read"]}`))
 	reqCreate.Header.Set("Cookie", "urmail_session=valid")
 	reqCreate.Header.Set("Content-Type", "application/json")
 	recCreate := httptest.NewRecorder()
@@ -1066,5 +1066,103 @@ func TestSessionResolverPreservesHost(t *testing.T) {
 	}
 	if p.Role != "platform_admin" {
 		t.Fatalf("expected platform_admin, got %q", p.Role)
+	}
+}
+
+func TestAPIKeyAntiEscalation(t *testing.T) {
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	callerScopes := []string{"api_keys:read", "api_keys:write", "domains:read"}
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					TenantID: 1,
+					UserID:   42,
+					Role:     "admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   callerScopes,
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Requesting a scope the caller does not hold -> 403.
+	reqEscalate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"bad-key","scopes":["domains:write"]}`))
+	reqEscalate.Header.Set("Cookie", "urmail_session=valid")
+	reqEscalate.Header.Set("Content-Type", "application/json")
+	recEscalate := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recEscalate, reqEscalate)
+	if recEscalate.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unheld scope, got %d: %s", recEscalate.Code, recEscalate.Body.String())
+	}
+
+	// 2. Requesting removed multi-tenant scope -> 403 even if held.
+	callerScopes = append(callerScopes, "tenants:read")
+	reqTenant := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"tenant-scope-key","scopes":["tenants:read"]}`))
+	reqTenant.Header.Set("Cookie", "urmail_session=valid")
+	reqTenant.Header.Set("Content-Type", "application/json")
+	recTenant := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recTenant, reqTenant)
+	if recTenant.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for tenants:read scope, got %d: %s", recTenant.Code, recTenant.Body.String())
+	}
+
+	// 3. Requesting held non-tenant scope -> 201.
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"ok-key","scopes":["domains:read"]}`))
+	reqOK.Header.Set("Cookie", "urmail_session=valid")
+	reqOK.Header.Set("Content-Type", "application/json")
+	recOK := httptest.NewRecorder()
+	svc.Router().ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for held scope, got %d: %s", recOK.Code, recOK.Body.String())
+	}
+}
+
+func TestSessionResolverRBACAdminObject(t *testing.T) {
+	var payload string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	resolver := newUrmaildSessionResolver(srv.URL)
+
+	// 1. Sub-admin with granular permissions -> role "admin", tenantID defaults to 1.
+	payload = `{"user":{"id":7},"is_admin":false,"current_tenant_id":null,"tenants":[],"admin":{"role_preset":"mail_admin","is_super_admin":false,"permissions":["domains:read","mailboxes:read"],"domain_scope":"all","allowed_domain_ids":[]}}`
+	req1 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req1.Header.Set("Authorization", "Bearer tok")
+	p1, err := resolver(context.Background(), req1)
+	if err != nil {
+		t.Fatalf("sub-admin resolver failed: %v", err)
+	}
+	if p1.Role != "admin" || p1.TenantID != 1 {
+		t.Fatalf("unexpected sub-admin principal: %+v", p1)
+	}
+	if !p1.HasScope("domains:read") || !p1.HasScope("mailboxes:read") || p1.HasScope("domains:write") {
+		t.Fatalf("unexpected sub-admin scopes: %v", p1.Scopes)
+	}
+
+	// 2. Super admin -> role "platform_admin", no tenants:read/write scopes.
+	payload = `{"user":{"id":1},"is_admin":true,"current_tenant_id":null,"tenants":[],"admin":{"role_preset":"super_admin","is_super_admin":true,"permissions":[],"domain_scope":"all","allowed_domain_ids":[]}}`
+	req2 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req2.Header.Set("Authorization", "Bearer tok")
+	p2, err := resolver(context.Background(), req2)
+	if err != nil {
+		t.Fatalf("super-admin resolver failed: %v", err)
+	}
+	if p2.Role != "platform_admin" || p2.TenantID != 1 {
+		t.Fatalf("unexpected super-admin principal: %+v", p2)
+	}
+	if !p2.HasScope("plugins:write") || p2.HasScope("tenants:read") || p2.HasScope("tenants:write") {
+		t.Fatalf("unexpected super-admin scopes: %v", p2.Scopes)
 	}
 }

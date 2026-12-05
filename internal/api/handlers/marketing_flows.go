@@ -32,7 +32,7 @@ type marketingFlowHandler struct {
 // RegisterMarketingFlowRoutes expects the authenticated tenant transaction group.
 func RegisterMarketingFlowRoutes(group *gin.RouterGroup, q *store.Queries, enabled ...bool) {
 	h := &marketingFlowHandler{store: q, workerEnabled: len(enabled) > 0 && enabled[0]}
-	routes := group.Group("/marketing/flows", middleware.RequireRole("owner", "admin"))
+	routes := group.Group("/marketing/flows", middleware.RequirePermission("marketing:read", "marketing:write"))
 	routes.GET("", h.list)
 	routes.POST("", h.create)
 	routes.GET("/:id", h.get)

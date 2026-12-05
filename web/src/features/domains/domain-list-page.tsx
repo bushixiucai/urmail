@@ -12,7 +12,7 @@ import {
   Search,
   ChevronRight,
 } from "lucide-react";
-import { useAuth } from "@/app/auth-context";
+import { useAuth, useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
@@ -48,8 +48,11 @@ export function DomainListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { currentTenant } = useAuth();
-  const canManage =
-    currentTenant?.role === "owner" || currentTenant?.role === "admin";
+  const auth = useOptionalAuth();
+  const canManage = auth
+    ? auth.hasPermission("domains:write")
+    : currentTenant?.role === "owner" || currentTenant?.role === "admin";
+  const canAddDomain = canManage && (auth ? auth.domainScope !== "selected" : true);
   const [mode, setMode] = useState("delegated");
   const errorMessage = useApiErrorMessage();
   const domainFetch = useRef({ version: 0 });
@@ -218,43 +221,45 @@ export function DomainListPage() {
       </div>
 
       {/* Add Domain Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            {t("page.domains.add_title")}
-          </CardTitle>
-          <CardDescription>{t("page.domains.add_desc")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={handleAddDomain}
-            className="flex flex-wrap gap-3 max-w-xl"
-          >
-            <Input
-              placeholder="example.com"
-              value={newFqdn}
-              onChange={(e) => setNewFqdn(e.target.value)}
-              required
-              className="flex-1 min-w-[200px]"
-            />
-            <Select value={mode} onValueChange={setMode}>
-              <SelectTrigger className="w-40" aria-label={t("page.dns.mode")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="delegated">
-                  {t("page.dns.delegated")}
-                </SelectItem>
-                <SelectItem value="managed">{t("page.dns.managed")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button type="submit" disabled={isAdding}>
-              <Plus className="h-4 w-4 mr-1" />
-              {isAdding ? t("page.domains.adding") : t("page.domains.add")}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+      {canAddDomain && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {t("page.domains.add_title")}
+            </CardTitle>
+            <CardDescription>{t("page.domains.add_desc")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={handleAddDomain}
+              className="flex flex-wrap gap-3 max-w-xl"
+            >
+              <Input
+                placeholder="example.com"
+                value={newFqdn}
+                onChange={(e) => setNewFqdn(e.target.value)}
+                required
+                className="flex-1 min-w-[200px]"
+              />
+              <Select value={mode} onValueChange={setMode}>
+                <SelectTrigger className="w-40" aria-label={t("page.dns.mode")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="delegated">
+                    {t("page.dns.delegated")}
+                  </SelectItem>
+                  <SelectItem value="managed">{t("page.dns.managed")}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button type="submit" disabled={isAdding}>
+                <Plus className="h-4 w-4 mr-1" />
+                {isAdding ? t("page.domains.adding") : t("page.domains.add")}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {/* DNS Guidance Box (if present) */}
       {dnsGuidance && (
@@ -484,18 +489,19 @@ export function DomainListPage() {
                       {t("page.domains.manage", { defaultValue: "管理" })}
                       <ChevronRight className="h-3.5 w-3.5 ml-1" />
                     </Button>
-                    {(d.status === "active" || d.status === "disabled") && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void handleToggleStatus(d)}
-                      >
-                        <Power className="h-3.5 w-3.5 mr-1" />
-                        {d.status === "active"
-                          ? t("page.domains.disable")
-                          : t("page.domains.enable")}
-                      </Button>
-                    )}
+                    {canManage &&
+                      (d.status === "active" || d.status === "disabled") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void handleToggleStatus(d)}
+                        >
+                          <Power className="h-3.5 w-3.5 mr-1" />
+                          {d.status === "active"
+                            ? t("page.domains.disable")
+                            : t("page.domains.enable")}
+                        </Button>
+                      )}
                     {canManage && (
                       <Button
                         size="sm"

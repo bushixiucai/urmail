@@ -294,3 +294,33 @@ func TestOpenMail_AdminAPIKeyDeniedByDefaultUnlessGrantActive(t *testing.T) {
 		t.Fatalf("expected ErrWriteDeniedForAPIKey, got %v", err)
 	}
 }
+
+func TestOpenMail_AdminComplianceReadDirectWithoutGrant(t *testing.T) {
+	svc, err := New(Options{Store: newStubStore()})
+	if err != nil {
+		t.Fatalf("openmail.New() error = %v", err)
+	}
+
+	adminSession := principal.Principal{
+		TenantID: 1,
+		UserID:   77,
+		Role:     "admin",
+		AuthType: principal.AuthTypeSession,
+		Scopes:   []string{"compliance:read"},
+	}
+
+	folders, err := svc.ListFolders(context.Background(), adminSession, 10)
+	if err != nil || len(folders) != 1 {
+		t.Fatalf("ListFolders with compliance:read failed: err=%v len=%d", err, len(folders))
+	}
+	msg, err := svc.GetMessage(context.Background(), adminSession, 10, 200)
+	if err != nil || msg.ID != 200 {
+		t.Fatalf("GetMessage with compliance:read failed: msg=%+v err=%v", msg, err)
+	}
+
+	// Write operations remain denied for admin without matching MailboxID.
+	tr := true
+	if _, err := svc.UpdateFlags(context.Background(), adminSession, 10, 200, FlagsUpdate{Read: &tr}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("expected ErrForbiddenMailboxAccess for admin write, got %v", err)
+	}
+}

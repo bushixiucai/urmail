@@ -49,7 +49,7 @@ describe("CredentialsSection", () => {
   });
 
   it("submits expires_in_days and blocks body-read scopes in ScopeSelector", async () => {
-    render(<CredentialsSection mode="tenant" />);
+    render(<CredentialsSection />);
     await waitFor(() => {
       expect(screen.getByText("page.open_platform.api_keys.create")).toBeTruthy();
     });
@@ -71,7 +71,6 @@ describe("CredentialsSection", () => {
           method: "POST",
           body: expect.objectContaining({
             name: "CI Key",
-            scope_level: "tenant",
             expires_in_days: 90,
           }),
         }),

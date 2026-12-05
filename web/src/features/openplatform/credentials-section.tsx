@@ -8,6 +8,7 @@ import {
   Shield,
   Trash2,
 } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -31,13 +32,6 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -54,7 +48,6 @@ import type {
   ApiKeyRecord,
   OAuthClientRecord,
   OAuthSettings,
-  TenantSummary,
 } from "./types";
 
 function parseCommaValues(raw: string): string[] {
@@ -81,17 +74,13 @@ function statusBadgeVariant(status: "revoked" | "expired" | "active") {
   return "secondary" as const;
 }
 
-interface CredentialsSectionProps {
-  mode: "platform" | "tenant";
-}
-
-export function CredentialsSection({ mode }: CredentialsSectionProps) {
+export function CredentialsSection() {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
+  const auth = useOptionalAuth();
+  const canWrite = auth ? auth.hasPermission("open_api:write") : true;
 
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
-  const [tenants, setTenants] = useState<TenantSummary[]>([]);
-  const [selectedTenantId, setSelectedTenantId] = useState<string>("all");
   const [loadingKeys, setLoadingKeys] = useState(true);
   const [keysError, setKeysError] = useState<string | null>(null);
 
@@ -105,10 +94,6 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
   // Create API key dialog state
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [keyName, setKeyName] = useState("");
-  const [keyScopeLevel, setKeyScopeLevel] = useState<"tenant" | "platform">(
-    mode === "platform" ? "platform" : "tenant",
-  );
-  const [keyTenantId, setKeyTenantId] = useState<string>("");
   const [keyScopes, setKeyScopes] = useState<string[]>([
     "domains:read",
     "mailboxes:read",
@@ -138,49 +123,37 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
     setLoadingKeys(true);
     setKeysError(null);
     try {
-      const qs =
-        mode === "platform" && selectedTenantId !== "all"
-          ? `?tenant_id=${encodeURIComponent(selectedTenantId)}`
-          : "";
       const res = await request<
         { api_keys?: ApiKeyRecord[]; items?: ApiKeyRecord[] } | ApiKeyRecord[]
-      >(`/api/open/v1/api-keys${qs}`, { cache: "no-store" });
+      >("/api/open/v1/api-keys", { cache: "no-store" });
       setApiKeys(Array.isArray(res) ? res : (res.api_keys ?? res.items ?? []));
     } catch (err: unknown) {
       setKeysError(errorMessage(err));
     } finally {
       setLoadingKeys(false);
     }
-  }, [errorMessage, mode, selectedTenantId]);
+  }, [errorMessage]);
 
   const loadOAuth = useCallback(async () => {
     setLoadingOAuth(true);
     try {
-      if (mode === "platform") {
-        const [cfgRes, clientsRes] = await Promise.all([
-          request<OAuthSettings>("/api/open/v1/oauth/settings", {
-            cache: "no-store",
-          }),
-          request<{ clients?: OAuthClientRecord[] }>(
-            "/api/open/v1/oauth/clients",
-            { cache: "no-store" },
-          ),
-        ]);
-        setOauthSettings(cfgRes);
-        setOauthClients(clientsRes.clients ?? []);
-      } else {
-        const clientsRes = await request<{ clients?: OAuthClientRecord[] }>(
+      const [cfgRes, clientsRes] = await Promise.all([
+        request<OAuthSettings>("/api/open/v1/oauth/settings", {
+          cache: "no-store",
+        }).catch(() => null),
+        request<{ clients?: OAuthClientRecord[] }>(
           "/api/open/v1/oauth/clients",
           { cache: "no-store" },
-        );
-        setOauthClients(clientsRes.clients ?? []);
-      }
+        ),
+      ]);
+      if (cfgRes) setOauthSettings(cfgRes);
+      setOauthClients(clientsRes.clients ?? []);
     } catch {
       setOauthClients([]);
     } finally {
       setLoadingOAuth(false);
     }
-  }, [mode]);
+  }, []);
 
   useEffect(() => {
     void loadApiKeys();
@@ -188,20 +161,7 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
 
   useEffect(() => {
     void loadOAuth();
-    if (mode === "platform") {
-      request<{ items?: TenantSummary[] }>("/api/open/v1/tenants?limit=100", {
-        cache: "no-store",
-      })
-        .then((res) => {
-          const list = res.items ?? [];
-          setTenants(list);
-          if (list.length > 0 && !keyTenantId) {
-            setKeyTenantId(String(list[0].id));
-          }
-        })
-        .catch(() => {});
-    }
-  }, [loadOAuth, mode, keyTenantId]);
+  }, [loadOAuth]);
 
   const handleCreateApiKey = async (e: FormEvent) => {
     e.preventDefault();
@@ -209,17 +169,8 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
     setCreatingKey(true);
     try {
       const expiresDays = Number(keyExpiresDays);
-      const effectiveScopeLevel = mode === "platform" ? keyScopeLevel : "tenant";
-      const parsedTenantId = Number(keyTenantId);
       const body = {
         name: keyName.trim(),
-        scope_level: effectiveScopeLevel,
-        ...(mode === "platform" &&
-        effectiveScopeLevel === "tenant" &&
-        Number.isFinite(parsedTenantId) &&
-        parsedTenantId > 0
-          ? { tenant_id: parsedTenantId }
-          : {}),
         scopes: keyScopes,
         ip_allowlist: parseCommaValues(keyIpAllowlist),
         ...(Number.isFinite(expiresDays) && expiresDays > 0
@@ -337,26 +288,6 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {mode === "platform" && tenants.length > 0 && (
-              <Select
-                value={selectedTenantId}
-                onValueChange={setSelectedTenantId}
-              >
-                <SelectTrigger className="h-8 w-44 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {t("page.open_platform.common.all_tenants")}
-                  </SelectItem>
-                  {tenants.map((tn) => (
-                    <SelectItem key={tn.id} value={String(tn.id)}>
-                      {tn.name} (#{tn.id})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
             <Button
               variant="outline"
               size="sm"
@@ -369,14 +300,16 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
               />
               {t("action.refresh")}
             </Button>
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setCreateKeyOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("page.open_platform.api_keys.create")}
-            </Button>
+            {canWrite && (
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setCreateKeyOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("page.open_platform.api_keys.create")}
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -401,9 +334,6 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
                 <TableRow>
                   <TableHead>{t("page.open_platform.common.name")}</TableHead>
                   <TableHead>{t("page.open_platform.common.prefix")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.api_keys.scope_level")}
-                  </TableHead>
                   <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
                   <TableHead>{t("page.open_platform.common.status")}</TableHead>
                   <TableHead>
@@ -424,19 +354,11 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
                     <TableRow key={item.id}>
                       <TableCell className="font-medium">
                         <div>{item.name}</div>
-                        {item.tenant_id ? (
-                          <div className="text-[11px] font-mono text-muted-foreground">
-                            tenant #{item.tenant_id}
-                          </div>
-                        ) : null}
                       </TableCell>
                       <TableCell>
                         <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
                           urk_{item.prefix}...
                         </code>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{item.scope_level}</Badge>
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1 max-w-xs">
@@ -512,7 +434,7 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
           </Button>
         </CardHeader>
         <CardContent className="space-y-4">
-          {mode === "platform" && oauthSettings && (
+          {oauthSettings && (
             <div className="grid gap-3 sm:grid-cols-2 rounded-md border bg-muted/20 p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -573,7 +495,7 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
                   <TableHead>
                     {t("page.open_platform.common.created_at")}
                   </TableHead>
-                  {mode === "platform" && (
+                  {canWrite && (
                     <TableHead className="text-right">
                       {t("page.open_platform.common.actions")}
                     </TableHead>
@@ -622,7 +544,7 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
                     <TableCell className="text-xs text-muted-foreground">
                       {formatH23DateTime(cl.created_at)}
                     </TableCell>
-                    {mode === "platform" && (
+                    {canWrite && (
                       <TableCell className="text-right space-x-1">
                         {!cl.approved && !cl.revoked_at && (
                           <Button
@@ -686,72 +608,12 @@ export function CredentialsSection({ mode }: CredentialsSectionProps) {
               />
             </div>
 
-            {mode === "platform" && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium">
-                    {t("page.open_platform.api_keys.scope_level")}
-                  </label>
-                  <Select
-                    value={keyScopeLevel}
-                    onValueChange={(v) =>
-                      setKeyScopeLevel(v === "platform" ? "platform" : "tenant")
-                    }
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="tenant">
-                        {t("page.open_platform.api_keys.level_tenant")}
-                      </SelectItem>
-                      <SelectItem value="platform">
-                        {t("page.open_platform.api_keys.level_platform")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {keyScopeLevel === "tenant" && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">
-                      {t("page.open_platform.overview.tenant_id")}
-                    </label>
-                    {tenants.length > 0 ? (
-                      <Select value={keyTenantId} onValueChange={setKeyTenantId}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {tenants.map((tn) => (
-                            <SelectItem key={tn.id} value={String(tn.id)}>
-                              {tn.name} (#{tn.id})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Input
-                        type="number"
-                        min={1}
-                        value={keyTenantId}
-                        onChange={(e) => setKeyTenantId(e.target.value)}
-                        placeholder="1"
-                        required
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
             <div className="space-y-1.5">
               <label className="text-xs font-medium">
                 {t("page.open_platform.common.scopes")}
               </label>
               <ScopeSelector
                 kind="api_key"
-                scopeLevel={mode === "platform" ? keyScopeLevel : "tenant"}
                 selected={keyScopes}
                 onChange={setKeyScopes}
               />

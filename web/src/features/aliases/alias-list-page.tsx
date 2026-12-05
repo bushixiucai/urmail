@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Share2, Plus, Trash2, Search } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,8 @@ const PAGE_SIZE = 10;
 
 export function AliasListPage() {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const canWrite = auth ? auth.hasPermission("aliases:write") : true;
   const errorMessage = useApiErrorMessage();
   const [aliases, setAliases] = useState<AliasItem[]>([]);
   const [domains, setDomains] = useState<DomainItem[]>([]);
@@ -222,7 +225,8 @@ export function AliasListPage() {
       </div>
 
       {/* Create Alias Card */}
-      <Card>
+      {canWrite && (
+        <Card>
         <CardHeader>
           <CardTitle className="text-base">
             {t("page.aliases.create_title")}
@@ -319,6 +323,7 @@ export function AliasListPage() {
           </form>
         </CardContent>
       </Card>
+      )}
 
       {/* Aliases List Table */}
       <Card>
@@ -427,30 +432,32 @@ export function AliasListPage() {
                     </div>
                   </div>
 
-                  <div className="flex gap-2 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setEditing(a);
-                        setEditTarget(a.target);
-                        setEditSenderLoginsInput(
-                          (a.sender_logins || []).join(", "),
-                        );
-                      }}
-                    >
-                      {t("action.edit")}
-                    </Button>
-                    <Button
-                      aria-label={t("action.delete")}
-                      size="sm"
-                      variant="ghost"
-                      className="text-destructive hover:bg-destructive/10"
-                      onClick={() => setDeleteTarget(a)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  {canWrite && (
+                    <div className="flex gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditing(a);
+                          setEditTarget(a.target);
+                          setEditSenderLoginsInput(
+                            (a.sender_logins || []).join(", "),
+                          );
+                        }}
+                      >
+                        {t("action.edit")}
+                      </Button>
+                      <Button
+                        aria-label={t("action.delete")}
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteTarget(a)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

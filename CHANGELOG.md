@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 新增与架构演进
+- **单平台统一控制台（合并 `/platform` 与 `/console`）**：移除多租户管理、租户切换、视察代入（Assume Tenant）、分销渠道及工单系统，将平台运维与域名邮箱管理收敛至唯一统一控制台 `/console`（保留 `/platform*`、`/admin`、`/support` 等旧路径重定向兼容）。
+- **多管理员生命周期与细粒度 RBAC（`0178_single_platform_rbac`）**：
+  - 新增 `identity.admin_profiles` 与 `identity.admin_domain_scopes`，定义 16 个功能域共 32 项读写权限与 5 套预设角色模板（`super_admin`、`mail_admin`、`ops_admin`、`security_auditor`、`marketing_admin`）。
+  - 支持「全部域名」与「仅限指定域名」双模式按域名隔离，覆盖域名、邮箱、别名、DNS/传输安全与投递队列；后台 `/admins` 支持创建/编辑管理员、重置密码/MFA、强制下线及最后一名活跃超管防自锁保护。
+  - 简化归档与合规授权流程：具备 `archive:content` / `archive:manage` 权限的管理员可直接查阅/导出归档及管理保留策略并全量写入不可篡改审计日志。
+- **Gateway 与 Open API 收敛**：移除 `/api/open/v1/tenants*` 多租户端点，支持细粒度 Scope 授权与 API Key 签发防越权校验。
+- **官方 Telegram Bot 进程外插件与内置市场目录**：新增单平台统一 Bot 配置、Webhook/Long Polling 双模式接入、Dovecot/Postfix/AI 真实桥接、Deep Link 绑定、按需摘要与 Push 2FA 审批。
+
 ## [1.0.0] - 2026-12-04
 
 urMail **v1.0.0** 正式版（GA），正式定型 **PostgreSQL 16 + Docker Compose** 单栈交付形态、Vellum Webmail v2 全套邮件/联系人/日历协作体验，以及端到端备份与可观测性体系。

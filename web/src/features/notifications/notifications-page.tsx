@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { NotificationAdmin } from "@/features/platform/notification-admin";
+import { ReminderPolicy } from "@/features/platform/reminder-policy";
 
 type Notice = {
   id: number;
@@ -18,6 +21,8 @@ type Notice = {
 export function NotificationsPage() {
   const { t } = useTranslation(),
     errorMessage = useApiErrorMessage();
+  const auth = useOptionalAuth();
+  const canManage = auth ? auth.hasPermission("notifications:manage") : false;
   const [rows, setRows] = useState<Notice[]>([]),
     [before, setBefore] = useState(0),
     [more, setMore] = useState(false),
@@ -123,6 +128,12 @@ export function NotificationsPage() {
           </div>
         </CardContent>
       </Card>
+      {canManage && (
+        <div className="space-y-6">
+          <NotificationAdmin />
+          <ReminderPolicy />
+        </div>
+      )}
     </div>
   );
 }

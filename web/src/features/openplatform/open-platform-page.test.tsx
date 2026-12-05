@@ -3,10 +3,22 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { OpenPlatformPage } from "./open-platform-page";
 
+const authMock = vi.hoisted(() => ({
+  value: null as null | {
+    hasAnyPermission: (...perms: string[]) => boolean;
+    hasPermission: (perm: string) => boolean;
+    isSuperAdmin: boolean;
+  },
+}));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
+}));
+
+vi.mock("@/app/auth-context", () => ({
+  useOptionalAuth: () => authMock.value,
 }));
 
 vi.mock("@/lib/api/client", () => ({
@@ -23,28 +35,40 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
 describe("OpenPlatformPage", () => {
   afterEach(() => {
     cleanup();
+    authMock.value = null;
   });
 
-  it("renders platform mode without SSO tab", () => {
+  it("renders all unified tabs by default", () => {
     render(
       <MemoryRouter>
-        <OpenPlatformPage mode="platform" />
+        <OpenPlatformPage />
       </MemoryRouter>,
     );
     expect(screen.getByText("page.open_platform.title")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_credentials")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_integrations")).toBeTruthy();
-    expect(screen.queryByText("page.open_platform.tab_sso")).toBeNull();
+    expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
   });
 
-  it("renders tenant mode with SSO tab", () => {
+  it("gates tabs by caller permissions", () => {
+    authMock.value = {
+      isSuperAdmin: false,
+      hasPermission: (p) => p === "sso:read",
+      hasAnyPermission: (...perms) => perms.includes("sso:read"),
+    };
     render(
       <MemoryRouter>
-        <OpenPlatformPage mode="tenant" />
+        <OpenPlatformPage />
       </MemoryRouter>,
     );
-    expect(screen.getByText("page.open_platform.tenant_title")).toBeTruthy();
+    expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
+    expect(
+      screen.queryByText("page.open_platform.tab_credentials"),
+    ).toBeNull();
+    expect(
+      screen.queryByText("page.open_platform.tab_integrations"),
+    ).toBeNull();
   });
 });

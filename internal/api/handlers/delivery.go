@@ -15,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -148,8 +149,52 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 			visible = append(visible, entry)
 		}
 	}
+	visible = filterQueueByDomainScope(c, h.Platform, tenantID, visible)
 	snapshot.Entries = visible
 	c.JSON(http.StatusOK, snapshot)
+}
+
+func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID int64, entries []agentd.QueueEntry) []agentd.QueueEntry {
+	access := middleware.GetAdminAccess(c)
+	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected || platform == nil {
+		return entries
+	}
+	domains, err := platform.ListDomainsByTenant(platformCtx(c), tenantID)
+	if err != nil {
+		return []agentd.QueueEntry{}
+	}
+	allowedFQDNs := make(map[string]struct{})
+	for _, d := range domains {
+		if domainAllowed(c, d.ID) {
+			allowedFQDNs[strings.ToLower(d.Fqdn)] = struct{}{}
+		}
+	}
+	addrInScope := func(addr string) bool {
+		at := strings.LastIndexByte(addr, '@')
+		if at < 0 {
+			return false
+		}
+		_, ok := allowedFQDNs[strings.ToLower(addr[at+1:])]
+		return ok
+	}
+	filtered := make([]agentd.QueueEntry, 0, len(entries))
+	for _, entry := range entries {
+		if addrInScope(entry.Sender) {
+			filtered = append(filtered, entry)
+			continue
+		}
+		var rcpts []agentd.QueueRecipient
+		for _, r := range entry.Recipients {
+			if addrInScope(r.Address) {
+				rcpts = append(rcpts, r)
+			}
+		}
+		if len(rcpts) > 0 {
+			entry.Recipients = rcpts
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
 // PlatformQueue returns unknown as well as attributed envelope metadata. The

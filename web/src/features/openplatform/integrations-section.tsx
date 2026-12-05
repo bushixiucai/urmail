@@ -15,6 +15,7 @@ import {
   Trash2,
   Webhook,
 } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -101,23 +102,27 @@ function getPluginName(p: PluginRecord): string {
   return p.manifest?.name ?? getPluginId(p);
 }
 
-interface IntegrationsSectionProps {
-  mode: "platform" | "tenant";
-}
-
-export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
+export function IntegrationsSection() {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
+  const auth = useOptionalAuth();
+  const canReadPlugins = auth
+    ? auth.hasAnyPermission("plugins:read", "plugins:write")
+    : true;
+  const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
+  const canReadWebhooks = auth
+    ? auth.hasAnyPermission("open_api:read", "open_api:write")
+    : true;
 
   const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [catalog, setCatalog] = useState<MarketplaceEntry[]>([]);
   const [indexes, setIndexes] = useState<RemoteIndexSubscription[]>([]);
 
-  const [loadingWebhooks, setLoadingWebhooks] = useState(mode === "tenant");
+  const [loadingWebhooks, setLoadingWebhooks] = useState(true);
   const [loadingPlugins, setLoadingPlugins] = useState(true);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
-  const [loadingIndexes, setLoadingIndexes] = useState(mode === "platform");
+  const [loadingIndexes, setLoadingIndexes] = useState(true);
 
   const [webhooksError, setWebhooksError] = useState<string | null>(null);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
@@ -196,7 +201,10 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
   } | null>(null);
 
   const loadWebhooks = useCallback(async () => {
-    if (mode !== "tenant") return;
+    if (!canReadWebhooks) {
+      setLoadingWebhooks(false);
+      return;
+    }
     setLoadingWebhooks(true);
     setWebhooksError(null);
     try {
@@ -209,7 +217,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
     } finally {
       setLoadingWebhooks(false);
     }
-  }, [errorMessage, mode]);
+  }, [errorMessage, canReadWebhooks]);
 
   const loadPlugins = useCallback(async () => {
     setLoadingPlugins(true);
@@ -243,7 +251,10 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
   }, [errorMessage]);
 
   const loadIndexes = useCallback(async () => {
-    if (mode !== "platform") return;
+    if (!canReadPlugins) {
+      setLoadingIndexes(false);
+      return;
+    }
     setLoadingIndexes(true);
     try {
       const res = await request<{ indexes?: RemoteIndexSubscription[] }>(
@@ -256,7 +267,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
     } finally {
       setLoadingIndexes(false);
     }
-  }, [mode]);
+  }, [canReadPlugins]);
 
   useEffect(() => {
     void loadWebhooks();
@@ -394,8 +405,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
 
   const handleTogglePlugin = async (plugin: PluginRecord) => {
     const pid = getPluginId(plugin);
-    const current =
-      mode === "tenant" ? Boolean(plugin.tenant_enabled) : plugin.enabled;
+    const current = Boolean(plugin.enabled);
     try {
       await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
         method: "PATCH",
@@ -621,8 +631,8 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
 
   return (
     <div className="space-y-6">
-      {/* Tenant Webhooks */}
-      {mode === "tenant" && (
+      {/* Webhooks */}
+      {canReadWebhooks && (
         <Card>
           <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
             <div>
@@ -863,8 +873,8 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
         </Card>
       )}
 
-      {/* Platform Remote Marketplace Indexes */}
-      {mode === "platform" && (
+      {/* Remote Marketplace Indexes */}
+      {canReadPlugins && (
         <Card>
           <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
             <div>
@@ -1008,10 +1018,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
               <TableBody>
                 {plugins.map((plugin) => {
                   const pid = getPluginId(plugin);
-                  const isActive =
-                    mode === "tenant"
-                      ? Boolean(plugin.tenant_enabled)
-                      : plugin.enabled;
+                  const isActive = Boolean(plugin.enabled);
                   return (
                     <TableRow key={pid}>
                       <TableCell>
@@ -1040,7 +1047,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-2">
-                          {mode === "platform" &&
+                          {canWritePlugins &&
                             plugin.approved_by_operator === false && (
                               <Button
                                 variant="outline"
@@ -1052,7 +1059,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                                 {t("page.open_platform.plugins.approve")}
                               </Button>
                             )}
-                          {mode === "platform" &&
+                          {canWritePlugins &&
                             (Boolean(plugin.manifest?.platform_config_schema) ||
                               pid === "telegram-bot") && (
                               <Button
@@ -1065,7 +1072,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                                 {t("page.open_platform.plugins.platform_config")}
                               </Button>
                             )}
-                          {mode === "tenant" && (
+                          {canWritePlugins && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1082,14 +1089,11 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                           )}
                           <Switch
                             checked={isActive}
-                            disabled={
-                              mode === "tenant" &&
-                              (!plugin.approved_by_operator || !plugin.enabled)
-                            }
+                            disabled={!canWritePlugins}
                             onCheckedChange={() => void handleTogglePlugin(plugin)}
                             aria-label={pid}
                           />
-                          {mode === "platform" && (
+                          {canWritePlugins && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1111,15 +1115,14 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
           )}
 
           {/* Render any sandboxed UI slots declared by enabled plugins */}
-          {mode === "tenant" &&
-            plugins
-              .filter(
-                (p) =>
-                  p.tenant_enabled &&
-                  p.manifest?.ui_slots &&
-                  p.manifest.ui_slots.length > 0,
-              )
-              .map((p) =>
+          {plugins
+            .filter(
+              (p) =>
+                p.enabled &&
+                p.manifest?.ui_slots &&
+                p.manifest.ui_slots.length > 0,
+            )
+            .map((p) =>
                 (p.manifest?.ui_slots ?? []).map((slot) => (
                   <div
                     key={`${getPluginId(p)}-${slot.slot}`}
@@ -1249,7 +1252,7 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                       <Badge variant="success">
                         {t("page.open_platform.marketplace.installed")}
                       </Badge>
-                    ) : entry.kind === "plugin" && mode === "platform" ? (
+                    ) : entry.kind === "plugin" && canWritePlugins ? (
                       <Button
                         size="sm"
                         variant="outline"

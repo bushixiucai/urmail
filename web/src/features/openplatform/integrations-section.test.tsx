@@ -122,7 +122,7 @@ describe("IntegrationsSection", () => {
   });
 
   it("loads webhook delivery logs and triggers replay in tenant mode", async () => {
-    render(<IntegrationsSection mode="tenant" />);
+    render(<IntegrationsSection />);
     await waitFor(() => {
       expect(screen.getByText("page.open_platform.webhooks.deliveries")).toBeTruthy();
     });
@@ -142,7 +142,7 @@ describe("IntegrationsSection", () => {
   });
 
   it("separates plugin approval from toggle and oauth_app from install in platform mode", async () => {
-    render(<IntegrationsSection mode="platform" />);
+    render(<IntegrationsSection />);
     await waitFor(() => {
       expect(screen.getByText("page.open_platform.plugins.approve")).toBeTruthy();
     });
@@ -161,7 +161,7 @@ describe("IntegrationsSection", () => {
   });
 
   it("opens platform config dialog for telegram-bot, saves config, and runs test & sync", async () => {
-    render(<IntegrationsSection mode="platform" />);
+    render(<IntegrationsSection />);
     await waitFor(() => {
       expect(
         screen.getByText("page.open_platform.plugins.platform_config"),

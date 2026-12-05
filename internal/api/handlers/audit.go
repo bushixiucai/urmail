@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -164,9 +165,8 @@ func auditCursorScope(tenantID int64, filters ...string) string {
 // Export returns one consistent, tenant-scoped metadata snapshot. Oversized
 // results are rejected before any content is released, never silently truncated.
 func (h *AuditHandler) Export(c *gin.Context) {
-	role := middleware.GetRole(c)
-	if role != "owner" && role != "admin" {
-		authError(c, 403, "FORBIDDEN_ROLE")
+	if !middleware.HasPermission(c, rbac.PermAuditExport) {
+		authError(c, 403, "FORBIDDEN_PERMISSION")
 		return
 	}
 	c.Set("urmail.audit_export", true)

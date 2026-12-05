@@ -99,6 +99,15 @@ func RequireTenantTx(pool *db.Pool, logger *zap.Logger) gin.HandlerFunc {
 			UserID:   userID,
 			TenantID: tenantID,
 		})
+		if access := GetAdminAccess(c); access != nil {
+			if access.IsSuperAdmin {
+				role = "owner"
+				err = nil
+			} else if len(access.Permissions) > 0 && err != nil {
+				role = "admin"
+				err = nil
+			}
+		}
 		if err != nil {
 			if checkerVal, ok := c.Get(contextPlatformAdminChecker); ok && CanonicalHostAllowed(c) && userID > 0 {
 				if checker, valid := checkerVal.(PlatformAdminChecker); valid {

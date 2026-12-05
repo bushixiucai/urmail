@@ -1,38 +1,38 @@
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { Badge } from "@/components/ui/badge";
 
 interface ScopeOption {
   scope: string;
   group: string;
+  requiredPerm?: string;
   bodyRead?: boolean;
 }
 
 const ADMIN_SCOPES: ScopeOption[] = [
-  { scope: "tenants:read", group: "platform" },
-  { scope: "tenants:write", group: "platform" },
-  { scope: "ops:read", group: "platform" },
-  { scope: "ops:write", group: "platform" },
-  { scope: "domains:read", group: "provisioning" },
-  { scope: "domains:write", group: "provisioning" },
-  { scope: "mailboxes:read", group: "provisioning" },
-  { scope: "mailboxes:write", group: "provisioning" },
-  { scope: "aliases:read", group: "provisioning" },
-  { scope: "aliases:write", group: "provisioning" },
-  { scope: "directory:sync", group: "provisioning" },
-  { scope: "api_keys:read", group: "credentials" },
-  { scope: "api_keys:write", group: "credentials" },
-  { scope: "pats:read", group: "credentials" },
-  { scope: "pats:write", group: "credentials" },
-  { scope: "webhooks:read", group: "integration" },
-  { scope: "webhooks:write", group: "integration" },
-  { scope: "plugins:read", group: "integration" },
-  { scope: "plugins:write", group: "integration" },
-  { scope: "sso:read", group: "identity" },
-  { scope: "sso:write", group: "identity" },
-  { scope: "compliance:read", group: "compliance" },
-  { scope: "compliance:write", group: "compliance" },
-  { scope: "messages:send", group: "messaging" },
+  { scope: "ops:read", group: "platform", requiredPerm: "system:read" },
+  { scope: "ops:write", group: "platform", requiredPerm: "system:manage" },
+  { scope: "domains:read", group: "provisioning", requiredPerm: "domains:read" },
+  { scope: "domains:write", group: "provisioning", requiredPerm: "domains:write" },
+  { scope: "mailboxes:read", group: "provisioning", requiredPerm: "mailboxes:read" },
+  { scope: "mailboxes:write", group: "provisioning", requiredPerm: "mailboxes:write" },
+  { scope: "aliases:read", group: "provisioning", requiredPerm: "aliases:read" },
+  { scope: "aliases:write", group: "provisioning", requiredPerm: "aliases:write" },
+  { scope: "directory:sync", group: "provisioning", requiredPerm: "mailboxes:write" },
+  { scope: "api_keys:read", group: "credentials", requiredPerm: "open_api:read" },
+  { scope: "api_keys:write", group: "credentials", requiredPerm: "open_api:write" },
+  { scope: "pats:read", group: "credentials", requiredPerm: "open_api:read" },
+  { scope: "pats:write", group: "credentials", requiredPerm: "open_api:write" },
+  { scope: "webhooks:read", group: "integration", requiredPerm: "open_api:read" },
+  { scope: "webhooks:write", group: "integration", requiredPerm: "open_api:write" },
+  { scope: "plugins:read", group: "integration", requiredPerm: "plugins:read" },
+  { scope: "plugins:write", group: "integration", requiredPerm: "plugins:write" },
+  { scope: "sso:read", group: "identity", requiredPerm: "sso:read" },
+  { scope: "sso:write", group: "identity", requiredPerm: "sso:write" },
+  { scope: "compliance:read", group: "compliance", requiredPerm: "archive:read" },
+  { scope: "compliance:write", group: "compliance", requiredPerm: "archive:manage" },
+  { scope: "messages:send", group: "messaging", requiredPerm: "delivery:manage" },
   { scope: "mail:read", group: "forbidden_body", bodyRead: true },
   { scope: "messages:read", group: "forbidden_body", bodyRead: true },
   { scope: "attachments:read", group: "forbidden_body", bodyRead: true },
@@ -56,18 +56,20 @@ interface ScopeSelectorProps {
 
 export function ScopeSelector({
   kind,
-  scopeLevel = "tenant",
   selected,
   onChange,
 }: ScopeSelectorProps) {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
 
   const options =
     kind === "pat"
       ? PAT_SCOPES
-      : ADMIN_SCOPES.filter(
-          (o) => scopeLevel === "platform" || o.group !== "platform",
-        );
+      : ADMIN_SCOPES.filter((o) => {
+          if (o.bodyRead) return true;
+          if (!auth || auth.isSuperAdmin || !o.requiredPerm) return true;
+          return auth.hasPermission(o.requiredPerm);
+        });
 
   const toggle = (scope: string, disabled?: boolean) => {
     if (disabled) return;

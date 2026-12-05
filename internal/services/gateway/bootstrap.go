@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
@@ -717,6 +718,13 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 			} `json:"tenants"`
 			IsAdmin         bool   `json:"is_admin"`
 			CurrentTenantID *int64 `json:"current_tenant_id"`
+			Admin           *struct {
+				RolePreset       string   `json:"role_preset"`
+				IsSuperAdmin     bool     `json:"is_super_admin"`
+				Permissions      []string `json:"permissions"`
+				DomainScope      string   `json:"domain_scope"`
+				AllowedDomainIDs []int64  `json:"allowed_domain_ids"`
+			} `json:"admin"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			return nil, err
@@ -727,6 +735,31 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 		var tenantID int64
 		if body.CurrentTenantID != nil && *body.CurrentTenantID > 0 {
 			tenantID = *body.CurrentTenantID
+		}
+		if body.Admin != nil && (body.Admin.IsSuperAdmin || len(body.Admin.Permissions) > 0) {
+			if tenantID <= 0 && len(body.Tenants) > 0 {
+				tid := body.Tenants[0].ID
+				if tid == 0 {
+					tid = body.Tenants[0].TenantID
+				}
+				if tid > 0 {
+					tenantID = tid
+				}
+			}
+			if tenantID <= 0 {
+				tenantID = 1
+			}
+			role := "admin"
+			if body.Admin.IsSuperAdmin {
+				role = "platform_admin"
+			}
+			return &principal.Principal{
+				TenantID: tenantID,
+				UserID:   body.User.ID,
+				Role:     role,
+				AuthType: principal.AuthTypeSession,
+				Scopes:   rbac.AllowedOpenAPIScopes(body.Admin.IsSuperAdmin, body.Admin.Permissions),
+			}, nil
 		}
 		if body.IsAdmin {
 			return &principal.Principal{
