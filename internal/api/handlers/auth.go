@@ -21,6 +21,7 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/telegrambridge"
 )
@@ -90,6 +91,8 @@ type AuthHandler struct {
 	Issuer string
 	// Telegram bridges panel bindings, Push MFA challenges, and anomaly outbox events.
 	Telegram *telegrambridge.Store
+	// AdminStore loads single-platform RBAC permissions and primary workspace ID.
+	AdminStore middleware.AdminAccessStore
 }
 
 // authError writes a structured i18n error JSON response.
@@ -150,6 +153,7 @@ type LoginResponse struct {
 	} `json:"user"`
 	Tenants []store.GetUserTenantsRow `json:"tenants"`
 	IsAdmin bool                      `json:"is_admin"`
+	Admin   *middleware.AdminAccess   `json:"admin,omitempty"`
 
 	// CurrentTenantID is the tenant the new session is bound to. The browser
 	// must use this value instead of assuming tenants[0].
@@ -310,6 +314,20 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 	authCtx := authScopeContext(c)
 	tenants, _ := h.Store.GetUserTenants(authCtx, userID)
 	isAdmin, _ := h.Store.CheckPlatformAdmin(authCtx, userID)
+	var adminAccess *middleware.AdminAccess
+	if h.AdminStore != nil {
+		loaded, loadErr := h.AdminStore.LoadAdminAccess(authCtx, userID)
+		if loadErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		if loaded == nil {
+			authError(c, http.StatusForbidden, "ADMIN_ACCESS_REQUIRED")
+			return
+		}
+		adminAccess = loaded
+		isAdmin = loaded.IsSuperAdmin
+	}
 	if brand, ok := c.Get(middleware.ContextBrandID); ok {
 		filtered := make([]store.GetUserTenantsRow, 0, len(tenants))
 		for _, tenant := range tenants {
@@ -319,7 +337,7 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 		}
 		tenants = filtered
 		isAdmin = false
-		if len(tenants) == 0 {
+		if len(tenants) == 0 && adminAccess == nil {
 			authError(c, 403, "BRAND_HOST_TENANT_MISMATCH")
 			return
 		}
@@ -328,6 +346,10 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 	var defaultTenantID pgtype.Int8
 	if len(tenants) > 0 {
 		defaultTenantID = pgtype.Int8{Int64: tenants[0].ID, Valid: true}
+	} else if h.AdminStore != nil {
+		if tid, tErr := h.AdminStore.PrimaryTenantID(authCtx); tErr == nil && tid > 0 {
+			defaultTenantID = pgtype.Int8{Int64: tid, Valid: true}
+		}
 	}
 
 	session, err := h.Store.CreateSession(authCtx, store.CreateSessionParams{
@@ -363,6 +385,7 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 		CSRFToken: session.CsrfToken,
 		Tenants:   tenants,
 		IsAdmin:   isAdmin,
+		Admin:     adminAccess,
 	}
 	resp.User.ID = userID
 	resp.User.Email = email
@@ -464,12 +487,22 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 		!middleware.SessionOriginAllowed(c, session.OriginHost) {
 		return "", http.StatusUnauthorized
 	}
-	admin, err := h.Store.CheckPlatformAdmin(ctx, session.UserID)
-	if err != nil {
-		return "", http.StatusServiceUnavailable
-	}
-	if !admin {
-		return "", http.StatusForbidden
+	if h.AdminStore != nil {
+		access, loadErr := h.AdminStore.LoadAdminAccess(ctx, session.UserID)
+		if loadErr != nil {
+			return "", http.StatusServiceUnavailable
+		}
+		if access == nil || !rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermMonitoringRead) {
+			return "", http.StatusForbidden
+		}
+	} else {
+		admin, err := h.Store.CheckPlatformAdmin(ctx, session.UserID)
+		if err != nil {
+			return "", http.StatusServiceUnavailable
+		}
+		if !admin {
+			return "", http.StatusForbidden
+		}
 	}
 	user, err := h.Store.GetUserByID(ctx, session.UserID)
 	if err != nil || user.Email == "" {
@@ -543,11 +576,31 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		isAdmin = false
 	}
 
+	var adminAccess *middleware.AdminAccess
+	if h.AdminStore != nil {
+		loaded, loadErr := h.AdminStore.LoadAdminAccess(authCtx, userID)
+		if loadErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		if loaded == nil {
+			authError(c, http.StatusForbidden, "ADMIN_ACCESS_REQUIRED")
+			return
+		}
+		adminAccess = loaded
+		isAdmin = loaded.IsSuperAdmin
+	}
+
 	var currentTenantID *int64
 	if val, exists := c.Get(middleware.ContextSession); exists {
 		if session, ok := val.(store.Sessions); ok && session.TenantID.Valid {
 			id := session.TenantID.Int64
 			currentTenantID = &id
+		}
+	}
+	if currentTenantID == nil && h.AdminStore != nil {
+		if tid, tErr := h.AdminStore.PrimaryTenantID(authCtx); tErr == nil && tid > 0 {
+			currentTenantID = &tid
 		}
 	}
 
@@ -560,6 +613,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		},
 		"tenants":           tenants,
 		"is_admin":          isAdmin,
+		"admin":             adminAccess,
 		"current_tenant_id": currentTenantID,
 	})
 }
@@ -573,6 +627,10 @@ type SwitchTenantRequest struct {
 // member of. Membership is checked against user_tenant_roles, so a session
 // can never be pointed at an unrelated tenant.
 func (h *AuthHandler) SwitchTenant(c *gin.Context) {
+	if h.AdminStore != nil {
+		authError(c, http.StatusGone, "SINGLE_PLATFORM_MODE")
+		return
+	}
 	var req SwitchTenantRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{

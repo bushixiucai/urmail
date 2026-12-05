@@ -33,7 +33,7 @@ type RecallReviewer interface {
 
 // RegisterRecallProductRoutes reuses the authenticated tenant/CSRF transaction group.
 func RegisterRecallProductRoutes(group *gin.RouterGroup, h *RecallHandler) {
-	group.POST("/compliance/recalls/preview", middleware.RequireRole("owner", "admin"), h.Preview)
+	group.POST("/compliance/recalls/preview", middleware.RequirePermission("archive:manage"), h.Preview)
 }
 func recallPrincipal(c *gin.Context) (int64, int64, bool) {
 	tenant, tok := middleware.GetTenantID(c)

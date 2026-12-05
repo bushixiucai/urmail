@@ -29,6 +29,20 @@ export interface TenantInfo {
   role: string;
 }
 
+export interface AdminAccess {
+  role_preset:
+    | "super_admin"
+    | "mail_admin"
+    | "ops_admin"
+    | "security_auditor"
+    | "marketing_admin"
+    | "custom";
+  is_super_admin: boolean;
+  permissions: string[];
+  domain_scope: "all" | "selected";
+  allowed_domain_ids: number[];
+}
+
 interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -37,6 +51,12 @@ interface AuthState {
   tenants: TenantInfo[];
   currentTenant: TenantInfo | null;
   isAdmin: boolean;
+  admin: AdminAccess | null;
+  isSuperAdmin: boolean;
+  hasPermission: (perm: string) => boolean;
+  hasAnyPermission: (...perms: string[]) => boolean;
+  domainScope: "all" | "selected";
+  allowedDomainIds: number[];
   login: (
     token: string,
     csrfToken: string,
@@ -45,6 +65,7 @@ interface AuthState {
     isAdmin: boolean,
     currentTenantId?: number | null,
     remember?: boolean,
+    admin?: AdminAccess | null,
   ) => void;
   logout: () => Promise<void>;
   switchTenant: (tenant: TenantInfo) => Promise<void>;
@@ -61,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [tenants, setTenants] = useState<TenantInfo[]>([]);
   const [currentTenant, setCurrentTenant] = useState<TenantInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [admin, setAdmin] = useState<AdminAccess | null>(null);
 
   useEffect(() => {
     const token = getSessionToken();
@@ -74,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: User;
       tenants: TenantInfo[];
       is_admin: boolean;
+      admin?: AdminAccess | null;
       current_tenant_id?: number | null;
     }>("/api/v1/auth/me")
       .then((data) => {
@@ -85,7 +108,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ? data.tenants.find((t) => t.id === data.current_tenant_id)
             : undefined;
         setCurrentTenant(current ?? data.tenants[0] ?? null);
-        setIsAdmin(data.is_admin);
+        setAdmin(data.admin ?? null);
+        setIsAdmin(Boolean(data.admin?.is_super_admin || data.is_admin));
         setIsAuthenticated(true);
       })
       .catch((error: unknown) => {
@@ -113,9 +137,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     csrfToken: string,
     u: User,
     t: TenantInfo[],
-    admin: boolean,
+    isAdminFlag: boolean,
     currentTenantId?: number | null,
     remember = true,
+    adminData?: AdminAccess | null,
   ) => {
     setSessionToken(token, remember);
     setCSRFToken(csrfToken, remember);
@@ -127,7 +152,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? t.find((tenant) => tenant.id === currentTenantId)
         : undefined;
     setCurrentTenant(current ?? t[0] ?? null);
-    setIsAdmin(admin);
+    setAdmin(adminData ?? null);
+    setIsAdmin(Boolean(adminData?.is_super_admin || isAdminFlag));
     setIsAuthenticated(true);
   };
 
@@ -142,6 +168,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setTenants([]);
       setCurrentTenant(null);
+      setAdmin(null);
+      setIsAdmin(false);
       setIsAuthenticated(false);
     }
   };
@@ -159,11 +187,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: User;
         tenants: TenantInfo[];
         is_admin: boolean;
+        admin?: AdminAccess | null;
         current_tenant_id?: number | null;
       }>("/api/v1/auth/me");
       setUser(me.user);
       setTenants(me.tenants);
-      setIsAdmin(me.is_admin);
+      setAdmin(me.admin ?? null);
+      setIsAdmin(Boolean(me.admin?.is_super_admin || me.is_admin));
       const currentId = me.current_tenant_id ?? tenant.id;
       const match = me.tenants.find((t) => t.id === currentId);
       setCurrentTenant(match ?? tenant);
@@ -173,6 +203,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       setCurrentTenant(previous);
     }
+  };
+
+  const isSuperAdmin = Boolean(admin?.is_super_admin);
+  const domainScope: "all" | "selected" = admin?.domain_scope ?? "all";
+  const allowedDomainIds: number[] = admin?.allowed_domain_ids ?? [];
+
+  const hasPermission = (perm: string): boolean => {
+    if (isSuperAdmin) return true;
+    return Boolean(admin?.permissions?.includes(perm));
+  };
+
+  const hasAnyPermission = (...perms: string[]): boolean => {
+    if (isSuperAdmin) return true;
+    return perms.some((perm) => admin?.permissions?.includes(perm));
   };
 
   return (
@@ -185,6 +229,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenants,
         currentTenant,
         isAdmin,
+        admin,
+        isSuperAdmin,
+        hasPermission,
+        hasAnyPermission,
+        domainScope,
+        allowedDomainIds,
         login,
         logout,
         switchTenant,
@@ -193,6 +243,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
+}
+
+export function useOptionalAuth(): AuthState | null {
+  return useContext(AuthContext);
 }
 
 export function useAuth(): AuthState {

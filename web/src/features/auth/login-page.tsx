@@ -16,7 +16,7 @@ import {
   Info,
   Send,
 } from "lucide-react";
-import { useAuth, User, TenantInfo } from "@/app/auth-context";
+import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, request } from "@/lib/api/client";
 import "@/features/webmail-next/theme-vellum.css";
@@ -36,6 +36,7 @@ interface LoginResponse {
   user: User;
   tenants: TenantInfo[];
   is_admin: boolean;
+  admin?: AdminAccess | null;
   current_tenant_id?: number | null;
   mfa_required?: boolean;
   mfa_token?: string;
@@ -86,6 +87,7 @@ export function LoginPage() {
       data.is_admin,
       data.current_tenant_id,
       remember,
+      data.admin ?? null,
     );
     setLocale(data.user.locale || "zh-CN");
     if (params.has("returnTo")) {
@@ -93,8 +95,6 @@ export function LoginPage() {
         replace: true,
         state: { dashboardLogin: true },
       });
-    } else if (data.is_admin && data.tenants.length === 0) {
-      navigate("/platform");
     } else {
       navigate("/console");
     }

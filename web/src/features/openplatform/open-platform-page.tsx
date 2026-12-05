@@ -2,31 +2,90 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Blocks, Code2, KeyRound, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
 import { IntegrationsSection } from "./integrations-section";
 import { SsoSection } from "./sso-section";
 
-interface OpenPlatformPageProps {
-  mode?: "platform" | "tenant";
-}
+type OpenPlatformTab = "overview" | "credentials" | "integrations" | "sso";
 
-export function OpenPlatformPage({ mode = "platform" }: OpenPlatformPageProps) {
+export function OpenPlatformPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const auth = useOptionalAuth();
 
-  const validTabs =
-    mode === "platform"
-      ? (["overview", "credentials", "integrations"] as const)
-      : (["overview", "credentials", "integrations", "sso"] as const);
+  const canOverview = auth
+    ? auth.hasAnyPermission(
+        "open_api:read",
+        "open_api:write",
+        "plugins:read",
+        "plugins:write",
+        "sso:read",
+        "sso:write",
+      )
+    : true;
+  const canCredentials = auth
+    ? auth.hasAnyPermission("open_api:read", "open_api:write")
+    : true;
+  const canIntegrations = auth
+    ? auth.hasAnyPermission(
+        "plugins:read",
+        "plugins:write",
+        "open_api:read",
+        "open_api:write",
+      )
+    : true;
+  const canSso = auth ? auth.hasAnyPermission("sso:read", "sso:write") : true;
 
-  type OpenPlatformTab = "overview" | "credentials" | "integrations" | "sso";
+  const tabs: Array<{
+    id: OpenPlatformTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    ...(canOverview
+      ? [
+          {
+            id: "overview" as const,
+            label: t("page.open_platform.tab_overview"),
+            icon: Code2,
+          },
+        ]
+      : []),
+    ...(canCredentials
+      ? [
+          {
+            id: "credentials" as const,
+            label: t("page.open_platform.tab_credentials"),
+            icon: KeyRound,
+          },
+        ]
+      : []),
+    ...(canIntegrations
+      ? [
+          {
+            id: "integrations" as const,
+            label: t("page.open_platform.tab_integrations"),
+            icon: Blocks,
+          },
+        ]
+      : []),
+    ...(canSso
+      ? [
+          {
+            id: "sso" as const,
+            label: t("page.open_platform.tab_sso"),
+            icon: Shield,
+          },
+        ]
+      : []),
+  ];
 
-  const paramTab = searchParams.get("tab");
+  const paramTab = searchParams.get("tab") as OpenPlatformTab | null;
   const activeTab: OpenPlatformTab =
-    paramTab && (validTabs as readonly string[]).includes(paramTab)
-      ? (paramTab as OpenPlatformTab)
-      : "overview";
+    paramTab && tabs.some((tab) => tab.id === paramTab)
+      ? paramTab
+      : (tabs[0]?.id ?? "overview");
 
   const handleTabChange = (tabId: OpenPlatformTab) => {
     setSearchParams(
@@ -39,49 +98,14 @@ export function OpenPlatformPage({ mode = "platform" }: OpenPlatformPageProps) {
     );
   };
 
-  const tabs: Array<{
-    id: OpenPlatformTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      id: "overview",
-      label: t("page.open_platform.tab_overview"),
-      icon: Code2,
-    },
-    {
-      id: "credentials",
-      label: t("page.open_platform.tab_credentials"),
-      icon: KeyRound,
-    },
-    {
-      id: "integrations",
-      label: t("page.open_platform.tab_integrations"),
-      icon: Blocks,
-    },
-    ...(mode === "tenant"
-      ? [
-          {
-            id: "sso" as const,
-            label: t("page.open_platform.tab_sso"),
-            icon: Shield,
-          },
-        ]
-      : []),
-  ];
-
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">
-          {mode === "platform"
-            ? t("page.open_platform.title")
-            : t("page.open_platform.tenant_title")}
+          {t("page.open_platform.title")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {mode === "platform"
-            ? t("page.open_platform.subtitle")
-            : t("page.open_platform.tenant_subtitle")}
+          {t("page.open_platform.subtitle")}
         </p>
       </div>
 
@@ -113,10 +137,12 @@ export function OpenPlatformPage({ mode = "platform" }: OpenPlatformPageProps) {
         </nav>
       </div>
 
-      {activeTab === "overview" && <OverviewSection />}
-      {activeTab === "credentials" && <CredentialsSection mode={mode} />}
-      {activeTab === "integrations" && <IntegrationsSection mode={mode} />}
-      {activeTab === "sso" && mode === "tenant" && <SsoSection />}
+      {activeTab === "overview" && canOverview && <OverviewSection />}
+      {activeTab === "credentials" && canCredentials && <CredentialsSection />}
+      {activeTab === "integrations" && canIntegrations && (
+        <IntegrationsSection />
+      )}
+      {activeTab === "sso" && canSso && <SsoSection />}
     </div>
   );
 }

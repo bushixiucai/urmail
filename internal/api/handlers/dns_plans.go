@@ -29,6 +29,9 @@ func (h *DNSPlanHandler) tenantDomain(c *gin.Context) (int64, int64, bool) {
 	if !ok {
 		return 0, 0, false
 	}
+	if !requireDomainInScope(c, domain) {
+		return 0, 0, false
+	}
 	if h.Service == nil || h.Service.Pool == nil {
 		authError(c, http.StatusServiceUnavailable, "DNS_UNAVAILABLE")
 		return 0, 0, false

@@ -10,7 +10,6 @@ import {
   Monitor,
   Moon,
   ShieldCheck,
-  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
@@ -56,18 +55,24 @@ export function AccountMenu({
 }: AccountMenuProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { user, tenants, currentTenant, isAdmin, logout } = useAuth();
+  const { user, isAdmin, admin, logout } = useAuth();
   const { locale, setLocale } = useI18nLocale();
   const { mode, setMode, resolvedTheme } = useThemeMode();
 
   const displayName = user?.display_name || user?.email || "";
   const email = user?.email || "";
   const initials = getInitials(user?.display_name, user?.email);
-  const roleLabel = isAdmin
-    ? t("account_menu.role_admin", { defaultValue: "Platform Admin" })
-    : currentTenant?.role;
+  const roleLabel = admin?.role_preset
+    ? t(`admins.preset_${admin.role_preset}`, {
+        defaultValue: admin.role_preset,
+      })
+    : isAdmin
+      ? t("account_menu.role_admin", { defaultValue: "Platform Admin" })
+      : undefined;
 
-  const showWorkspaces = tenants.length > 0 || isAdmin;
+  const isConsoleSurface =
+    currentSurface === "console" || currentSurface === "platform";
+  const showWorkspaces = Boolean(admin || isAdmin);
 
   const handleSignOut = async () => {
     await logout();
@@ -136,28 +141,17 @@ export function AccountMenu({
                   <Check className="h-3.5 w-3.5 text-primary" />
                 )}
               </DropdownMenuItem>
-              {tenants.length > 0 && (
-                <DropdownMenuItem onSelect={() => navigate("/console")}>
-                  <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="flex-1">
-                    {t("account_menu.tenant_console", {
-                      defaultValue: "Tenant Console",
-                    })}
-                  </span>
-                  {currentSurface === "console" && (
-                    <Check className="h-3.5 w-3.5 text-primary" />
-                  )}
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem onSelect={() => navigate("/platform")}>
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="flex-1">{t("nav.platform")}</span>
-                  {currentSurface === "platform" && (
-                    <Check className="h-3.5 w-3.5 text-primary" />
-                  )}
-                </DropdownMenuItem>
-              )}
+              <DropdownMenuItem onSelect={() => navigate("/console")}>
+                <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="flex-1">
+                  {t("account_menu.admin_console", {
+                    defaultValue: "管理控制台",
+                  })}
+                </span>
+                {isConsoleSurface && (
+                  <Check className="h-3.5 w-3.5 text-primary" />
+                )}
+              </DropdownMenuItem>
             </DropdownMenuGroup>
           </>
         )}

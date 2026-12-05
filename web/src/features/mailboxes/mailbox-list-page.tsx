@@ -10,6 +10,7 @@ import {
   Power,
   Search,
 } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +80,8 @@ function resolveDisplayName(dn: MailboxItem["display_name"]): string {
 
 export function MailboxListPage() {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const canWrite = auth ? auth.hasPermission("mailboxes:write") : true;
   const errorMessage = useApiErrorMessage();
   const [mailboxes, setMailboxes] = useState<MailboxItem[]>([]);
   const [domains, setDomains] = useState<DomainItem[]>([]);
@@ -321,7 +324,8 @@ export function MailboxListPage() {
       </div>
 
       {/* Create Mailbox Card */}
-      <Card>
+      {canWrite && (
+        <Card>
         <CardHeader>
           <CardTitle className="text-base">
             {t("page.mailboxes.create_title")}
@@ -407,6 +411,7 @@ export function MailboxListPage() {
           </form>
         </CardContent>
       </Card>
+      )}
 
       {/* Mailbox List Table */}
       <Card>
@@ -535,46 +540,48 @@ export function MailboxListPage() {
                       </div>
                     </div>
 
-                    <div className="flex max-w-full flex-wrap items-center gap-2 lg:shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setResetTarget(m);
-                          setNewPassword("");
-                        }}
-                      >
-                        <KeyRound className="h-3.5 w-3.5 mr-1" />
-                        {t("page.mailboxes.change_password")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openQuotaDialog(m)}
-                      >
-                        <HardDrive className="h-3.5 w-3.5 mr-1" />
-                        {t("page.mailboxes.quota")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void toggleStatus(m)}
-                      >
-                        <Power className="h-3.5 w-3.5 mr-1" />
-                        {m.status === "active"
-                          ? t("page.mailboxes.disable")
-                          : t("page.mailboxes.enable")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t("action.delete")}
-                        className="text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteTarget(m)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    {canWrite && (
+                      <div className="flex max-w-full flex-wrap items-center gap-2 lg:shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setResetTarget(m);
+                            setNewPassword("");
+                          }}
+                        >
+                          <KeyRound className="h-3.5 w-3.5 mr-1" />
+                          {t("page.mailboxes.change_password")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openQuotaDialog(m)}
+                        >
+                          <HardDrive className="h-3.5 w-3.5 mr-1" />
+                          {t("page.mailboxes.quota")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void toggleStatus(m)}
+                        >
+                          <Power className="h-3.5 w-3.5 mr-1" />
+                          {m.status === "active"
+                            ? t("page.mailboxes.disable")
+                            : t("page.mailboxes.enable")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t("action.delete")}
+                          className="text-destructive hover:bg-destructive/10"
+                          onClick={() => setDeleteTarget(m)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

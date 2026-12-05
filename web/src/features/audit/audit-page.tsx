@@ -1,7 +1,7 @@
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "@/app/auth-context";
+import { useOptionalAuth } from "@/app/auth-context";
 import {
   ApiRequestError,
   getSessionToken,
@@ -13,7 +13,6 @@ import { NoticeDialog } from "@/components/ui/notice-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ContentGrants } from "./content-grants";
 
 interface AuditLog {
   id: number;
@@ -35,13 +34,12 @@ const emptyFilters = {
 };
 
 export function AuditPage() {
-  const { currentTenant } = useAuth();
-  return <AuditWorkspace key={currentTenant?.id ?? 0} />;
+  return <AuditWorkspace />;
 }
 
 function AuditWorkspace() {
   const { t } = useTranslation();
-  const { currentTenant } = useAuth();
+  const auth = useOptionalAuth();
   const errorMessage = useApiErrorMessage();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -52,8 +50,7 @@ function AuditWorkspace() {
   const [next, setNext] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const mayExport =
-    currentTenant?.role === "owner" || currentTenant?.role === "admin";
+  const mayExport = auth ? auth.hasPermission("audit:export") : false;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -262,7 +259,6 @@ function AuditWorkspace() {
           </div>
         </CardContent>
       </Card>
-      {currentTenant?.role === "owner" && <ContentGrants />}
       <NoticeDialog
         open={notice !== null}
         onOpenChange={(open) => !open && setNotice(null)}

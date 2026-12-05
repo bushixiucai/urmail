@@ -22,6 +22,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	archiveStore "github.com/bushixiucai/urmail/internal/archive"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -43,6 +44,17 @@ func (h *ArchiveContentHandler) authorized(c *gin.Context, scope string) (*store
 		return nil, 0, 0, false
 	}
 	q := requestStore(c, h.Store)
+	if access := middleware.GetAdminAccess(c); access != nil {
+		reqPerm := rbac.PermArchiveContent
+		if scope == "retention_manage" {
+			reqPerm = rbac.PermArchiveManage
+		}
+		if rbac.HasPermission(access.IsSuperAdmin, access.Permissions, reqPerm) {
+			return q, tenant, user, true
+		}
+		authError(c, 403, "FORBIDDEN_PERMISSION")
+		return nil, 0, 0, false
+	}
 	grant, err := q.GetComplianceGrant(c.Request.Context(), store.GetComplianceGrantParams{TenantID: tenant, UserID: user, RequiredScope: scope})
 	if err != nil {
 		code := "COMPLIANCE_GRANT_REQUIRED"
@@ -64,22 +76,24 @@ func (h *ArchiveContentHandler) authorized(c *gin.Context, scope string) (*store
 }
 
 func archiveAccessAudit(c *gin.Context, q *store.Queries, tenant, user int64, action, target string) bool {
-	scope := "full_content"
-	if action == "archive.export" {
-		scope = "export"
+	if access := middleware.GetAdminAccess(c); access == nil {
+		scope := "full_content"
+		if action == "archive.export" {
+			scope = "export"
+		}
+		grant, err := q.GetComplianceGrant(c.Request.Context(), store.GetComplianceGrantParams{TenantID: tenant, UserID: user, RequiredScope: scope})
+		if err != nil {
+			authError(c, 403, "COMPLIANCE_GRANT_REQUIRED")
+			return false
+		}
+		// Same independence re-check as authorized(): grantor and beneficiary
+		// must be independent subjects at exercise time (PD-112).
+		if grant.GrantedBy.Valid && grant.GrantedBy.Int64 == user {
+			authError(c, 403, "FORBIDDEN")
+			return false
+		}
 	}
-	grant, err := q.GetComplianceGrant(c.Request.Context(), store.GetComplianceGrantParams{TenantID: tenant, UserID: user, RequiredScope: scope})
-	if err != nil {
-		authError(c, 403, "COMPLIANCE_GRANT_REQUIRED")
-		return false
-	}
-	// Same independence re-check as authorized(): grantor and beneficiary
-	// must be independent subjects at exercise time (PD-112).
-	if grant.GrantedBy.Valid && grant.GrantedBy.Int64 == user {
-		authError(c, 403, "FORBIDDEN")
-		return false
-	}
-	err = q.RecordTenantAudit(c.Request.Context(), store.RecordTenantAuditParams{TenantID: tenant, UserID: user, Action: "READ " + action, Target: target, Status: 200})
+	err := q.RecordTenantAudit(c.Request.Context(), store.RecordTenantAuditParams{TenantID: tenant, UserID: user, Action: "READ " + action, Target: target, Status: 200})
 	if err != nil {
 		middleware.RecordAuditFailure(true)
 		authError(c, 500, "DB_ERROR")
@@ -311,10 +325,12 @@ func (h *ArchiveContentHandler) RetentionConfirm(c *gin.Context) {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
-	valid, grantErr := q.GetRetentionPolicyAuthority(c.Request.Context(), store.GetRetentionPolicyAuthorityParams{TenantID: tenant, CreatedBy: user, GrantID: preview.AuthorizationGrantID.Int64})
-	if grantErr != nil || !valid {
-		authError(c, 403, "RETENTION_MANAGE_REQUIRED")
-		return
+	if access := middleware.GetAdminAccess(c); access == nil || !rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermArchiveManage) {
+		valid, grantErr := q.GetRetentionPolicyAuthority(c.Request.Context(), store.GetRetentionPolicyAuthorityParams{TenantID: tenant, CreatedBy: user, GrantID: preview.AuthorizationGrantID.Int64})
+		if grantErr != nil || !valid {
+			authError(c, 403, "RETENTION_MANAGE_REQUIRED")
+			return
+		}
 	}
 	if err = q.ActivateArchiveRetention(c.Request.Context(), store.ActivateArchiveRetentionParams{TenantID: tenant, RetentionDays: preview.RetentionDays, CreatedBy: pgtype.Int8{Int64: user, Valid: true}, ConfirmedPreview: id, AuthorizationGrantID: preview.AuthorizationGrantID}); err != nil {
 		authError(c, 500, "DB_ERROR")

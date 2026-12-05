@@ -63,13 +63,15 @@ function explicitInteger(value: FormDataEntryValue | null): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 export function PlatformAIAdmin({
-  tenants,
+  tenants = [],
+  fixedTenantId,
 }: {
-  tenants: { id: number; name: string; status?: string }[];
+  tenants?: { id: number; name: string; status?: string }[];
+  fixedTenantId?: string;
 }) {
   const { t } = useTranslation(),
     errorMessage = useApiErrorMessage();
-  const [tenant, setTenant] = useState(""),
+  const [tenant, setTenant] = useState(fixedTenantId ?? ""),
     [metadata, setMetadata] = useState<Metadata | null>(null),
     [budget, setBudget] = useState<AIBudgetStatus | null>(null),
     [budgetUnavailable, setBudgetUnavailable] = useState(false),
@@ -140,27 +142,29 @@ export function PlatformAIAdmin({
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{t("ai.admin.help")}</p>
-        <label className="grid gap-1 text-sm">
-          {t("ai.admin.tenant")}
-          <select
-            className={selectClass}
-            value={tenant}
-            disabled={busy}
-            onChange={(e) => {
-              setNotice("");
-              setTenant(e.target.value);
-            }}
-          >
-            <option value="">{t("ai.admin.select_tenant")}</option>
-            {tenants
-              .filter((item) => item.status !== "closed")
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · #{item.id}
-                </option>
-              ))}
-          </select>
-        </label>
+        {!fixedTenantId && (
+          <label className="grid gap-1 text-sm">
+            {t("ai.admin.tenant")}
+            <select
+              className={selectClass}
+              value={tenant}
+              disabled={busy}
+              onChange={(e) => {
+                setNotice("");
+                setTenant(e.target.value);
+              }}
+            >
+              <option value="">{t("ai.admin.select_tenant")}</option>
+              {tenants
+                .filter((item) => item.status !== "closed")
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · #{item.id}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         {notice && <p role="status">{notice}</p>}
         {loading && <p role="status">{t("common.loading")}</p>}
         {tenant && !loading && metadata && (

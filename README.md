@@ -1,13 +1,14 @@
 # urMail
 
-Self-hosted, multi-tenant mail SaaS platform packaged as a single **PostgreSQL 16 + Docker Compose** stack (`urmaild`, `urmail-agent`, `urmail-signer`, `postfix`, `dovecot`, `caddy`, `postgres`), with an optional `observability` profile (`prometheus`, `alertmanager`, `grafana`, `node-exporter`).
+Self-hosted, single-platform multi-domain mail suite packaged as a single **PostgreSQL 16 + Docker Compose** stack (`urmaild`, `urmail-gateway`, `urmail-plugin-telegram`, `urmail-agent`, `urmail-signer`, `postfix`, `dovecot`, `caddy`, `postgres`), with an optional `observability` profile (`prometheus`, `alertmanager`, `grafana`, `node-exporter`).
 
-> **v1.0.0 Production Scope**: Official production support targets **Docker Compose with PostgreSQL 16**. Experimental SQLite single-engine tooling and `reverse-migrate` utilities remain internal/experimental and are not supported for v1.0.0 production deployments.
+> **Production Scope**: Official production support targets **Docker Compose with PostgreSQL 16**. Experimental SQLite single-engine tooling and `reverse-migrate` utilities remain internal/experimental and are not supported for production deployments.
 
 ## Highlights
 
-- **Multi-Tenant & White-Label**: PostgreSQL Row-Level Security (RLS), custom brand hosts, per-tenant quota/aliases/DKIM/DMARC/Sieve management, and MFA.
-- **Vellum Webmail v2**: Fast indexed conversation threading (tested on 38,000+ message mailboxes), instant non-blocking read marking with inline PG flag sync, sanitized HTML iframe rendering, 3-pane Contacts & tenant directory, and 4-view Calendar with RSVP invites.
+- **Single-Platform Multi-Domain & Granular RBAC**: Unified `/console` admin workspace supporting multiple owned domains, 5 built-in admin role presets (`super_admin`, `mail_admin`, `ops_admin`, `security_auditor`, `marketing_admin`) with 32 granular module permissions, optional per-domain admin scoping (`all` / `selected`), and PostgreSQL Row-Level Security (RLS).
+- **Open API & Official Telegram Bot Plugin**: `/api/open/v1` REST API (`urk_` API keys, `urp_` PATs, OAuth 2.1, Standard Webhooks, built-in SSO/LDAP) and the official out-of-container `telegram-bot` plugin (Webhook / Long Polling, real IMAP/SMTP & AI summary integration, Push 2FA approvals, and ops/admin alerts).
+- **Vellum Webmail v2**: Fast indexed conversation threading (tested on 38,000+ message mailboxes), instant non-blocking read marking with inline PG flag sync, sanitized HTML iframe rendering, 3-pane Contacts & directory, and 4-view Calendar with RSVP invites.
 - **Encrypted Offsite Backups**: `age`-encrypted 4-artifact complete backups (`pg_dump`, config, Maildir, Postfix queue) to S3-compatible storage with pre-upgrade fresh-backup preflight checks.
 
 ## Quick Start (Fresh Linux Server)

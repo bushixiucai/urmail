@@ -936,12 +936,22 @@ func (s *Store) GetDispatchContext(ctx context.Context) (DispatchContext, error)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Merge platform admins who bound Telegram and opted into ops alerts.
+	// Merge platform ops admins (super admins or admins with monitoring/backup/system perms) who bound Telegram and opted into ops alerts.
 	opsRows, err := tx.Query(ctx,
 		`SELECT DISTINCT pb.telegram_chat_id
 		 FROM integration.telegram_panel_bindings pb
-		 JOIN public.platform_admins pa ON pa.user_id = pb.user_id
-		 WHERE pb.receive_ops_alerts = true`,
+		 JOIN public.users u ON u.id = pb.user_id
+		 LEFT JOIN identity.admin_profiles ap ON ap.user_id = pb.user_id
+		 LEFT JOIN public.platform_admins pa ON pa.user_id = pb.user_id
+		 WHERE pb.receive_ops_alerts = true
+		   AND u.status = 'active'
+		   AND (
+		     ap.is_super_admin = true
+		     OR 'monitoring:read' = ANY(ap.permissions)
+		     OR 'backup:manage' = ANY(ap.permissions)
+		     OR 'system:manage' = ANY(ap.permissions)
+		     OR (ap.user_id IS NULL AND pa.user_id IS NOT NULL)
+		   )`,
 	)
 	if err == nil {
 		for opsRows.Next() {
@@ -996,13 +1006,22 @@ func (s *Store) GetDispatchContext(ctx context.Context) (DispatchContext, error)
 		tpRows.Close()
 	}
 
-	// Merge tenant owners/admins who bound Telegram and opted into tenant alerts.
+	// Merge active admins who bound Telegram and opted into admin/tenant alerts.
 	taRows, err := tx.Query(ctx,
 		`SELECT DISTINCT utr.tenant_id, pb.telegram_chat_id
 		 FROM integration.telegram_panel_bindings pb
+		 JOIN public.users u ON u.id = pb.user_id
 		 JOIN public.user_tenant_roles utr ON utr.user_id = pb.user_id
+		 LEFT JOIN identity.admin_profiles ap ON ap.user_id = pb.user_id
 		 WHERE pb.receive_tenant_alerts = true
-		   AND utr.role IN ('owner', 'admin')`,
+		   AND u.status = 'active'
+		   AND (
+		     ap.is_super_admin = true
+		     OR 'domains:read' = ANY(ap.permissions)
+		     OR 'delivery:read' = ANY(ap.permissions)
+		     OR 'notifications:read' = ANY(ap.permissions)
+		     OR (ap.user_id IS NULL AND utr.role IN ('owner', 'admin'))
+		   )`,
 	)
 	if err == nil {
 		for taRows.Next() {

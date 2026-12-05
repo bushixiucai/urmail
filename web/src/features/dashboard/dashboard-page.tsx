@@ -9,7 +9,11 @@ import {
   Circle,
   ArrowUpRight,
   AlertCircle,
+  Users,
+  ScrollText,
+  ServerCog,
 } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { getApiErrorKey, request } from "@/lib/api/client";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -62,10 +66,39 @@ interface TenantCurrentData {
   };
 }
 
+interface AuditPreviewItem {
+  id: number;
+  action: string;
+  actor_email?: string;
+  created_at: string;
+}
+
 export function DashboardPage() {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const canReadAdmins = auth
+    ? auth.hasAnyPermission("admins:read", "admins:manage")
+    : false;
+  const canReadAudit = auth
+    ? auth.hasAnyPermission("audit:read", "audit:export")
+    : false;
+  const canDomains = auth
+    ? auth.hasAnyPermission("domains:read", "domains:write")
+    : true;
+  const canMailboxes = auth
+    ? auth.hasAnyPermission("mailboxes:read", "mailboxes:write")
+    : true;
+  const canAliases = auth
+    ? auth.hasAnyPermission("aliases:read", "aliases:write")
+    : true;
+  const canSystem = auth
+    ? auth.hasAnyPermission("system:read", "system:manage")
+    : false;
+
   const [data, setData] = useState<TenantCurrentData | null>(null);
   const [hasActiveDomain, setHasActiveDomain] = useState(false);
+  const [adminCount, setAdminCount] = useState<number | null>(null);
+  const [recentAudits, setRecentAudits] = useState<AuditPreviewItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,13 +109,29 @@ export function DashboardPage() {
       request<{ domains: { status: string }[] }>("/api/v1/domains").catch(
         () => null,
       ),
+      canReadAdmins
+        ? request<{ admins: { id: number }[] }>("/api/v1/admins").catch(
+            () => null,
+          )
+        : Promise.resolve(null),
+      canReadAudit
+        ? request<{ logs: AuditPreviewItem[] }>(
+            "/api/v1/audit/logs?limit=5",
+          ).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([res, domRes]) => {
+      .then(([res, domRes, adminsRes, auditRes]) => {
         if (!active) return;
         setData(res);
         setHasActiveDomain(
           Boolean(domRes?.domains?.some((d) => d.status === "active")),
         );
+        if (adminsRes?.admins) {
+          setAdminCount(adminsRes.admins.length);
+        }
+        if (auditRes?.logs) {
+          setRecentAudits(auditRes.logs.slice(0, 5));
+        }
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -92,7 +141,7 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [t]);
+  }, [t, canReadAdmins, canReadAudit]);
 
   const tenantStatus = data?.tenant?.status ?? data?.subscription?.status;
 
@@ -118,7 +167,9 @@ export function DashboardPage() {
       )}
 
       {/* Metrics Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <div
+        className={`grid gap-4 ${canReadAdmins ? "md:grid-cols-4" : "md:grid-cols-3"}`}
+      >
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
@@ -215,6 +266,27 @@ export function DashboardPage() {
             </div>
           </CardContent>
         </Card>
+
+        {canReadAdmins && (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">
+                {t("nav.admins", { defaultValue: "管理员与权限" })}
+              </CardTitle>
+              <Users className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{adminCount ?? "—"}</div>
+              <Link
+                to="/admins"
+                className="text-xs text-primary hover:underline mt-1 inline-flex items-center gap-1"
+              >
+                {t("admins.manage_link", { defaultValue: "管理权限" })}
+                <ArrowUpRight className="h-3 w-3" />
+              </Link>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       {data &&
@@ -332,28 +404,95 @@ export function DashboardPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link to="/domains">
-              <Globe className="h-4 w-4 mr-2" />
-              {t("page.dashboard.add_domain")}
-              <ArrowUpRight className="h-4 w-4 ml-1" />
-            </Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link to="/mailboxes">
-              <Mail className="h-4 w-4 mr-2" />
-              {t("page.dashboard.create_mailbox")}
-              <ArrowUpRight className="h-4 w-4 ml-1" />
-            </Link>
-          </Button>
-          <Button asChild variant="secondary">
-            <Link to="/aliases">
-              {t("page.dashboard.aliases")}
-              <ArrowUpRight className="h-4 w-4 ml-1" />
-            </Link>
-          </Button>
+          {canDomains && (
+            <Button asChild>
+              <Link to="/domains">
+                <Globe className="h-4 w-4 mr-2" />
+                {t("page.dashboard.add_domain")}
+                <ArrowUpRight className="h-4 w-4 ml-1" />
+              </Link>
+            </Button>
+          )}
+          {canMailboxes && (
+            <Button asChild variant="outline">
+              <Link to="/mailboxes">
+                <Mail className="h-4 w-4 mr-2" />
+                {t("page.dashboard.create_mailbox")}
+                <ArrowUpRight className="h-4 w-4 ml-1" />
+              </Link>
+            </Button>
+          )}
+          {canAliases && (
+            <Button asChild variant="secondary">
+              <Link to="/aliases">
+                {t("page.dashboard.aliases")}
+                <ArrowUpRight className="h-4 w-4 ml-1" />
+              </Link>
+            </Button>
+          )}
+          {canReadAdmins && (
+            <Button asChild variant="outline">
+              <Link to="/admins">
+                <Users className="h-4 w-4 mr-2" />
+                {t("nav.admins", { defaultValue: "管理员与权限" })}
+                <ArrowUpRight className="h-4 w-4 ml-1" />
+              </Link>
+            </Button>
+          )}
+          {canSystem && (
+            <Button asChild variant="outline">
+              <Link to="/system">
+                <ServerCog className="h-4 w-4 mr-2" />
+                {t("nav.system", { defaultValue: "系统与运维" })}
+                <ArrowUpRight className="h-4 w-4 ml-1" />
+              </Link>
+            </Button>
+          )}
         </CardContent>
       </Card>
+
+      {canReadAudit && recentAudits.length > 0 && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <ScrollText className="h-4 w-4 text-muted-foreground" />
+                {t("page.dashboard.recent_audit", {
+                  defaultValue: "近期审计日志",
+                })}
+              </CardTitle>
+            </div>
+            <Button asChild size="sm" variant="ghost">
+              <Link to="/audit">
+                {t("action.view_all", { defaultValue: "查看全部" })}
+                <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="divide-y">
+            {recentAudits.map((entry) => (
+              <div
+                key={entry.id}
+                className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Badge variant="outline" className="font-mono">
+                    {entry.action}
+                  </Badge>
+                  {entry.actor_email && (
+                    <span className="text-muted-foreground truncate">
+                      {entry.actor_email}
+                    </span>
+                  )}
+                </div>
+                <span className="text-muted-foreground">
+                  {formatH23DateTime(entry.created_at)}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

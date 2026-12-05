@@ -15,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -58,6 +59,13 @@ func (h *archiveCases) principal(c *gin.Context, scope string) (*store.Queries, 
 		return nil, 0, 0, false
 	}
 	q := requestStore(c, db.Queries(h.App.Pool))
+	if access := middleware.GetAdminAccess(c); access != nil {
+		if rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermArchiveContent) {
+			return q, tenant, actor, true
+		}
+		authError(c, 403, "FORBIDDEN_PERMISSION")
+		return nil, 0, 0, false
+	}
 	allowed, err := q.ArchiveCasesGrantEligible(c.Request.Context(), store.ArchiveCasesGrantEligibleParams{TenantID: tenant, UserID: actor, Scope: scope})
 	if err != nil {
 		authError(c, 503, "ARCHIVE_UNAVAILABLE")

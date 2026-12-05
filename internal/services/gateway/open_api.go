@@ -255,73 +255,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	}
 	authed.Use(idempotencyMiddleware(idemBackend))
 
-	// Provisioning & Tenant Admin routes.
+	// Provisioning & Admin routes.
 	if deps.Admin != nil {
-		authed.GET("/tenants", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			limit, _ := strconv.Atoi(c.Query("limit"))
-			res, err := deps.Admin.ListTenants(c.Request.Context(), p, admin.PageRequest{
-				Cursor: c.Query("cursor"),
-				Limit:  limit,
-			})
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, res)
-		})
-		authed.POST("/tenants", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			var in admin.CreateTenantInput
-			if err := c.ShouldBindJSON(&in); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			t, err := deps.Admin.CreateTenant(c.Request.Context(), p, in)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.Header("ETag", t.ETag)
-			c.JSON(http.StatusCreated, t)
-		})
-		authed.GET("/tenants/:id", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			id, ok := parseIDParam(c, "id")
-			if !ok {
-				return
-			}
-			t, err := deps.Admin.GetTenant(c.Request.Context(), p, id)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.Header("ETag", t.ETag)
-			c.JSON(http.StatusOK, t)
-		})
-		authed.PATCH("/tenants/:id/quota", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			id, ok := parseIDParam(c, "id")
-			if !ok {
-				return
-			}
-			var in admin.UpdateTenantQuotaInput
-			if err := c.ShouldBindJSON(&in); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			in.TenantID = id
-			if in.ETag == "" {
-				in.ETag = c.GetHeader("If-Match")
-			}
-			t, err := deps.Admin.UpdateTenantQuota(c.Request.Context(), p, in)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.Header("ETag", t.ETag)
-			c.JSON(http.StatusOK, t)
-		})
 		authed.GET("/domains", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			tenantID := p.TenantID
@@ -497,18 +432,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			if p.Role != "platform_admin" && p.TenantID <= 0 {
-				writeForbidden(c)
-				return
-			}
 			var req grants.RequestAndApproveParams
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
-			if p.TenantID > 0 {
-				req.TenantID = p.TenantID
-			}
+			req.TenantID = effectiveTenantID(p)
 			req.ApprovedByUserID = p.UserID
 			req.GrantedToUserID = p.UserID
 			g, err := deps.Grants.RequestAndApprove(c.Request.Context(), req)
@@ -530,11 +459,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			var tid *int64
 			if p.Role != "platform_admin" {
-				if p.TenantID <= 0 {
-					writeForbidden(c)
-					return
-				}
-				t := p.TenantID
+				t := effectiveTenantID(p)
 				tid = &t
 			} else if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
 				parsed, err := strconv.ParseInt(raw, 10, 64)
@@ -557,10 +482,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			if p.Role != "platform_admin" && p.TenantID <= 0 {
-				writeForbidden(c)
-				return
-			}
 			var req struct {
 				Name          string   `json:"name"`
 				ScopeLevel    string   `json:"scope_level"`
@@ -574,17 +495,35 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
+			for _, rawScope := range req.Scopes {
+				s := strings.TrimSpace(rawScope)
+				if s == "tenants:read" || s == "tenants:write" || !p.HasScope(s) {
+					writeForbidden(c)
+					return
+				}
+			}
 			scopeLevel := apikey.ScopeLevel(strings.TrimSpace(req.ScopeLevel))
 			tenantID := req.TenantID
 			if p.Role != "platform_admin" {
 				scopeLevel = apikey.ScopeLevelTenant
-				t := p.TenantID
+				t := effectiveTenantID(p)
 				tenantID = &t
-			} else if scopeLevel == "" {
-				if tenantID != nil && *tenantID > 0 {
-					scopeLevel = apikey.ScopeLevelTenant
-				} else {
-					scopeLevel = apikey.ScopeLevelPlatform
+			} else {
+				if scopeLevel == "" {
+					if tenantID != nil && *tenantID > 0 {
+						scopeLevel = apikey.ScopeLevelTenant
+					} else {
+						scopeLevel = apikey.ScopeLevelPlatform
+					}
+				}
+				switch scopeLevel {
+				case apikey.ScopeLevelPlatform:
+					tenantID = nil
+				case apikey.ScopeLevelTenant:
+					if tenantID == nil || *tenantID <= 0 {
+						t := effectiveTenantID(p)
+						tenantID = &t
+					}
 				}
 			}
 			var allowlist []netip.Prefix
@@ -637,11 +576,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if p.Role == "platform_admin" {
 				err = deps.APIKeys.Revoke(c.Request.Context(), id)
 			} else {
-				if p.TenantID <= 0 {
-					writeForbidden(c)
-					return
-				}
-				err = deps.APIKeys.RevokeForTenant(c.Request.Context(), p.TenantID, id)
+				err = deps.APIKeys.RevokeForTenant(c.Request.Context(), effectiveTenantID(p), id)
 			}
 			if err != nil {
 				writeDomainError(c, err)
@@ -823,14 +758,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.Webhooks != nil {
 		authed.GET("/webhooks", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("webhooks:read") {
-				writeForbidden(c)
-				return
-			}
-			if p.Role == "platform_admin" && p.TenantID <= 0 && strings.TrimSpace(c.Query("tenant_id")) == "" {
-				c.JSON(http.StatusOK, gin.H{"webhooks": []any{}})
-				return
-			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:read")
 			if !ok {
 				return
@@ -971,14 +898,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.SSO != nil {
 		authed.GET("/sso/providers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("sso:read") {
-				writeForbidden(c)
-				return
-			}
-			if p.Role == "platform_admin" && p.TenantID <= 0 && strings.TrimSpace(c.Query("tenant_id")) == "" {
-				c.JSON(http.StatusOK, gin.H{"providers": []any{}})
-				return
-			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:read")
 			if !ok {
 				return
@@ -1135,7 +1054,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.OAuth != nil {
 		authed.GET("/oauth/settings", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" {
+			if !isAdminRole(p) || !p.HasScope("oauth:read") {
 				writeForbidden(c)
 				return
 			}
@@ -1148,7 +1067,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/oauth/settings", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" {
+			if !isAdminRole(p) || !p.HasScope("oauth:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1169,17 +1088,13 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/oauth/clients", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) {
+			if !isAdminRole(p) || !p.HasScope("oauth:read") {
 				writeForbidden(c)
 				return
 			}
 			var tid *int64
 			if p.Role != "platform_admin" {
-				if p.TenantID <= 0 {
-					writeForbidden(c)
-					return
-				}
-				t := p.TenantID
+				t := effectiveTenantID(p)
 				tid = &t
 			} else if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
 				parsed, err := strconv.ParseInt(raw, 10, 64)
@@ -1198,7 +1113,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/oauth/clients/:client_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" {
+			if !isAdminRole(p) || !p.HasScope("oauth:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1219,7 +1134,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.DELETE("/oauth/clients/:client_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" {
+			if !isAdminRole(p) || !p.HasScope("oauth:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1297,7 +1212,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			tenantID := p.TenantID
+			tenantID := effectiveTenantID(p)
 			if p.Role == "platform_admin" {
 				if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
 					if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && parsed > 0 {
@@ -1341,7 +1256,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/plugins", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1413,7 +1328,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/plugins/:id/approve", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1442,7 +1357,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.DELETE("/plugins/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1491,7 +1406,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
-			if p.Role == "platform_admin" && (req.Approved != nil || (p.TenantID <= 0 && req.TenantID == nil)) {
+			if isAdminRole(p) && req.Approved != nil {
 				enable := true
 				if req.Enabled != nil {
 					enable = *req.Enabled
@@ -1504,13 +1419,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				c.JSON(http.StatusOK, gin.H{"plugin": rec})
 				return
 			}
-			tenantID := p.TenantID
+			tenantID := effectiveTenantID(p)
 			if p.Role == "platform_admin" && req.TenantID != nil && *req.TenantID > 0 {
 				tenantID = *req.TenantID
-			}
-			if tenantID <= 0 {
-				writeForbidden(c)
-				return
 			}
 			if req.Enabled != nil {
 				if *req.Enabled {
@@ -1546,7 +1457,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/plugins/:id/platform-config", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:read") {
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
 				writeForbidden(c)
 				return
 			}
@@ -1568,7 +1479,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PUT("/plugins/:id/platform-config", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1684,7 +1595,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/plugins/:id/test", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1803,10 +1714,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			tenantIDStr := "0"
-			if p.TenantID > 0 {
-				tenantIDStr = strconv.FormatInt(p.TenantID, 10)
-			} else if p.Role == "platform_admin" {
+			tenantIDStr := strconv.FormatInt(effectiveTenantID(p), 10)
+			if p.Role == "platform_admin" {
 				if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
 					parsed, err := strconv.ParseInt(raw, 10, 64)
 					if err != nil || parsed <= 0 {
@@ -1825,7 +1734,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/marketplace/indexes", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:read") {
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
 				writeForbidden(c)
 				return
 			}
@@ -1838,7 +1747,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/marketplace/indexes", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1860,7 +1769,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/marketplace/indexes/:id/refresh", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1877,7 +1786,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.DELETE("/marketplace/indexes/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.Role != "platform_admin" || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1897,6 +1806,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.Ops != nil {
 		authed.GET("/ops/health", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:read") {
+				writeForbidden(c)
+				return
+			}
 			res, err := deps.Ops.GetHealthAndQueues(c.Request.Context(), p)
 			if err != nil {
 				writeDomainError(c, err)
@@ -1906,6 +1819,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/ops/backups", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:write") {
+				writeForbidden(c)
+				return
+			}
 			var in opsopenapi.TriggerBackupInput
 			_ = c.ShouldBindJSON(&in)
 			res, err := deps.Ops.TriggerBackup(c.Request.Context(), p, in)
@@ -1917,6 +1834,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/ops/backups/:backup_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:read") {
+				writeForbidden(c)
+				return
+			}
 			id, ok := parseIDParam(c, "backup_id")
 			if !ok {
 				return
@@ -1930,6 +1851,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/ops/alerts", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:read") {
+				writeForbidden(c)
+				return
+			}
 			limit, _ := strconv.Atoi(c.Query("limit"))
 			res, err := deps.Ops.ListAlerts(c.Request.Context(), p, opsopenapi.ListAlertsFilter{
 				Cursor: c.Query("cursor"),
@@ -1943,6 +1868,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/migrations", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:write") {
+				writeForbidden(c)
+				return
+			}
 			var in opsopenapi.CreateMigrationJobInput
 			if err := c.ShouldBindJSON(&in); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
@@ -1957,11 +1886,15 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/migrations/:job_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:read") {
+				writeForbidden(c)
+				return
+			}
 			id, ok := parseIDParam(c, "job_id")
 			if !ok {
 				return
 			}
-			res, err := deps.Ops.GetMigrationJob(c.Request.Context(), p, p.TenantID, id)
+			res, err := deps.Ops.GetMigrationJob(c.Request.Context(), p, effectiveTenantID(p), id)
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -1970,11 +1903,15 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/migrations/:job_id/cancel", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("ops:write") {
+				writeForbidden(c)
+				return
+			}
 			id, ok := parseIDParam(c, "job_id")
 			if !ok {
 				return
 			}
-			res, err := deps.Ops.CancelMigrationJob(c.Request.Context(), p, p.TenantID, id)
+			res, err := deps.Ops.CancelMigrationJob(c.Request.Context(), p, effectiveTenantID(p), id)
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -2241,6 +2178,13 @@ func isAdminRole(p principal.Principal) bool {
 	return p.Role == "platform_admin" || p.Role == "admin"
 }
 
+func effectiveTenantID(p principal.Principal) int64 {
+	if p.TenantID > 0 {
+		return p.TenantID
+	}
+	return 1
+}
+
 func writeForbidden(c *gin.Context) {
 	problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", "insufficient permissions"))
 }
@@ -2250,33 +2194,20 @@ func resolveAdminTenantID(c *gin.Context, p principal.Principal, requiredScope s
 		writeForbidden(c)
 		return 0, false
 	}
-	if p.Role == "platform_admin" {
-		tenantID := p.TenantID
-		if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
-			parsed, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || parsed <= 0 {
-				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid tenant_id"))
-				return 0, false
-			}
-			tenantID = parsed
-		}
-		if tenantID <= 0 {
-			problem.Write(c, problem.BadRequest("INVALID_TENANT_ID", "Bad Request", "tenant_id must be positive"))
+	tenantID := effectiveTenantID(p)
+	if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid tenant_id"))
 			return 0, false
 		}
-		return tenantID, true
-	}
-	if p.TenantID <= 0 {
-		writeForbidden(c)
-		return 0, false
-	}
-	if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
-		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed != p.TenantID {
+		if p.Role != "platform_admin" && p.TenantID > 0 && parsed != p.TenantID {
 			writeForbidden(c)
 			return 0, false
 		}
+		tenantID = parsed
 	}
-	return p.TenantID, true
+	return tenantID, true
 }
 
 func parseIDParam(c *gin.Context, name string) (int64, bool) {

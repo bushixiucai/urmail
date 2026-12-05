@@ -10,8 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { I18nProvider } from "@/app/providers";
 import { AuthProvider, useAuth } from "@/app/auth-context";
-import { TenantLayout } from "@/app/layouts/tenant-layout";
-import { PlatformAdminLayout } from "@/app/layouts/platform-admin-layout";
+import { ConsoleLayout } from "@/app/layouts/console-layout";
 import { hasMailboxSession } from "@/features/webmail/mailbox-api";
 
 const LoginPage = lazy(() =>
@@ -67,9 +66,14 @@ const DeliveryPage = lazy(() =>
     default: m.DeliveryPage,
   })),
 );
-const PlatformPage = lazy(() =>
-  import("@/features/platform/platform-page").then((m) => ({
-    default: m.PlatformPage,
+const AdminsPage = lazy(() =>
+  import("@/features/admins/admins-page").then((m) => ({
+    default: m.AdminsPage,
+  })),
+);
+const SystemPage = lazy(() =>
+  import("@/features/system/system-page").then((m) => ({
+    default: m.SystemPage,
   })),
 );
 const MarketingPage = lazy(() =>
@@ -80,16 +84,6 @@ const MarketingPage = lazy(() =>
 const NotificationsPage = lazy(() =>
   import("@/features/notifications/notifications-page").then((m) => ({
     default: m.NotificationsPage,
-  })),
-);
-const SupportPage = lazy(() =>
-  import("@/features/support/support-page").then((m) => ({
-    default: m.SupportPage,
-  })),
-);
-const PlatformSupportPage = lazy(() =>
-  import("@/features/support/support-page").then((m) => ({
-    default: m.PlatformSupportPage,
   })),
 );
 const OpenPlatformPage = lazy(() =>
@@ -183,8 +177,15 @@ function SessionUnavailable() {
   );
 }
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
+function AdminRoute({
+  children,
+  anyOf,
+}: {
+  children: React.ReactNode;
+  anyOf?: string[];
+}) {
+  const { isAuthenticated, isLoading, sessionUnavailable, hasAnyPermission } =
+    useAuth();
   const { t } = useTranslation();
   if (isLoading) {
     return (
@@ -197,27 +198,10 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
-  return <TenantLayout>{children}</TenantLayout>;
-}
-
-function PlatformAdminRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading, isAdmin, sessionUnavailable } = useAuth();
-  const { t } = useTranslation();
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
-        {t("state.loading")}
-      </div>
-    );
-  }
-  if (sessionUnavailable) return <SessionUnavailable />;
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
-  if (!isAdmin) {
+  if (anyOf && anyOf.length > 0 && !hasAnyPermission(...anyOf)) {
     return <Navigate to="/console" replace />;
   }
-  return <PlatformAdminLayout>{children}</PlatformAdminLayout>;
+  return <ConsoleLayout>{children}</ConsoleLayout>;
 }
 
 function MailAliasRoute() {
@@ -295,11 +279,11 @@ export function App() {
               <Route
                 path="/ai"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["ai:read", "ai:manage"]}>
                     <LazyPage>
                       <AISettingsPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
@@ -412,185 +396,199 @@ export function App() {
               <Route
                 path="/console"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute>
                     <LazyPage>
                       <DashboardPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/archive"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute
+                    anyOf={[
+                      "archive:read",
+                      "archive:content",
+                      "archive:manage",
+                    ]}
+                  >
                     <LazyPage>
                       <ArchivePage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/delivery"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["delivery:read", "delivery:manage"]}>
                     <LazyPage>
                       <DeliveryPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/marketing"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["marketing:read", "marketing:write"]}>
                     <LazyPage>
                       <MarketingPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/notifications"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute
+                    anyOf={["notifications:read", "notifications:manage"]}
+                  >
                     <LazyPage>
                       <NotificationsPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/support"
-                element={
-                  <ProtectedRoute>
-                    <LazyPage>
-                      <SupportPage />
-                    </LazyPage>
-                  </ProtectedRoute>
-                }
+                element={<Navigate to="/system?tab=diagnostics" replace />}
               />
               <Route
                 path="/platform/support"
-                element={
-                  <PlatformAdminRoute>
-                    <LazyPage>
-                      <PlatformSupportPage />
-                    </LazyPage>
-                  </PlatformAdminRoute>
-                }
+                element={<Navigate to="/system?tab=diagnostics" replace />}
               />
               <Route
                 path="/platform/open-api"
-                element={
-                  <PlatformAdminRoute>
-                    <LazyPage>
-                      <OpenPlatformPage mode="platform" />
-                    </LazyPage>
-                  </PlatformAdminRoute>
-                }
+                element={<Navigate to="/open-api" replace />}
               />
               <Route
                 path="/open-api"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute
+                    anyOf={[
+                      "open_api:read",
+                      "open_api:write",
+                      "plugins:read",
+                      "plugins:write",
+                      "sso:read",
+                      "sso:write",
+                    ]}
+                  >
                     <LazyPage>
-                      <OpenPlatformPage mode="tenant" />
+                      <OpenPlatformPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/open-platform"
-                element={<Navigate to="/platform/open-api" replace />}
+                element={<Navigate to="/open-api" replace />}
               />
               <Route
                 path="/domains"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["domains:read", "domains:write"]}>
                     <LazyPage>
                       <DomainListPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/domains/:id"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["domains:read", "domains:write"]}>
                     <LazyPage>
                       <DomainDetailPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/mailboxes"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["mailboxes:read", "mailboxes:write"]}>
                     <LazyPage>
                       <MailboxListPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/aliases"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["aliases:read", "aliases:write"]}>
                     <LazyPage>
                       <AliasListPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/audit"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute anyOf={["audit:read", "audit:export"]}>
                     <LazyPage>
                       <AuditPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="/admins"
+                element={
+                  <AdminRoute anyOf={["admins:read", "admins:manage"]}>
+                    <LazyPage>
+                      <AdminsPage />
+                    </LazyPage>
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="/system"
+                element={
+                  <AdminRoute
+                    anyOf={[
+                      "system:read",
+                      "system:manage",
+                      "backup:read",
+                      "backup:manage",
+                    ]}
+                  >
+                    <LazyPage>
+                      <SystemPage />
+                    </LazyPage>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/platform"
-                element={
-                  <PlatformAdminRoute>
-                    <LazyPage>
-                      <PlatformPage />
-                    </LazyPage>
-                  </PlatformAdminRoute>
-                }
+                element={<Navigate to="/console" replace />}
               />
               <Route
                 path="/admin"
-                element={
-                  <PlatformAdminRoute>
-                    <LazyPage>
-                      <PlatformPage />
-                    </LazyPage>
-                  </PlatformAdminRoute>
-                }
+                element={<Navigate to="/console" replace />}
               />
               <Route
                 path="/settings/mfa"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute>
                     <LazyPage>
                       <MfaSettingsPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route
                 path="/settings/tokens"
                 element={
-                  <ProtectedRoute>
+                  <AdminRoute>
                     <LazyPage>
                       <PersonalTokensPage />
                     </LazyPage>
-                  </ProtectedRoute>
+                  </AdminRoute>
                 }
               />
               <Route

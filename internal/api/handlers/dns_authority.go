@@ -29,8 +29,8 @@ type DNSAuthorityHandler struct {
 
 // RegisterDNSAuthorityRoutes adds owner/admin-only authority lifecycle endpoints.
 func RegisterDNSAuthorityRoutes(group *gin.RouterGroup, h *DNSAuthorityHandler) {
-	group.GET("/domains/:id/authority", middleware.RequireRole("owner", "admin"), h.Status)
-	group.POST("/domains/:id/authority", middleware.RequireRole("owner", "admin"), h.Manage)
+	group.GET("/domains/:id/authority", middleware.RequirePermission("domains:read", "domains:write"), h.Status)
+	group.POST("/domains/:id/authority", middleware.RequirePermission("domains:write"), h.Manage)
 }
 func (h *DNSAuthorityHandler) domain(c *gin.Context) (store.GetDomainByIDRow, bool) {
 	var empty store.GetDomainByIDRow
@@ -40,6 +40,9 @@ func (h *DNSAuthorityHandler) domain(c *gin.Context) (store.GetDomainByIDRow, bo
 	}
 	id, ok := marketingID(c, "id")
 	if !ok {
+		return empty, false
+	}
+	if !requireDomainInScope(c, id) {
 		return empty, false
 	}
 	if h.App == nil || h.Agent == nil {

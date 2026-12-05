@@ -1,6 +1,8 @@
 import { CloudConsent, type CloudPolicy } from "./cloud-consent";
 import { AIBudgetSummary } from "./ai-budget-summary";
 import type { AIBudgetStatus } from "./ai-budget";
+import { PlatformAIAdmin } from "@/features/platform/platform-ai-admin";
+import { useOptionalAuth } from "@/app/auth-context";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
@@ -34,6 +36,8 @@ function formatMicros(value: number): string {
 }
 export function AISettingsPage() {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const canManageAI = auth ? auth.hasPermission("ai:manage") : false;
   const [config, setConfig] = useState<Configuration>({
     mode: "local",
     provider: "ollama",
@@ -397,6 +401,7 @@ export function AISettingsPage() {
           </div>
         )}
       </section>
+      {canManageAI && <PlatformAIAdmin fixedTenantId="1" />}
     </div>
   );
 }
