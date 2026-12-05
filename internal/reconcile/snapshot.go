@@ -38,6 +38,77 @@ type StoreQuerier interface {
 	PlatformListDKIMDomains(ctx context.Context) ([]store.PlatformListDKIMDomainsRow, error)
 }
 
+type customSiteQuerier interface {
+	PlatformListEnabledCaddySites(context.Context) ([]store.PlatformListEnabledCaddySitesRow, error)
+	PlatformListCaddySiteRoutesBySite(context.Context, int64) ([]store.PlatformListCaddySiteRoutesBySiteRow, error)
+}
+
+func loadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
+	csq, ok := q.(customSiteQuerier)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := csq.PlatformListEnabledCaddySites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]nginx.CustomSiteConfig, 0, len(rows))
+	for _, r := range rows {
+		var headersUp, headersDown map[string]string
+		if len(r.ExtraHeadersUp) > 0 {
+			_ = json.Unmarshal(r.ExtraHeadersUp, &headersUp)
+		}
+		if len(r.ExtraHeadersDown) > 0 {
+			_ = json.Unmarshal(r.ExtraHeadersDown, &headersDown)
+		}
+		routeRows, err := csq.PlatformListCaddySiteRoutesBySite(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		routes := make([]nginx.CustomSiteRouteConfig, 0, len(routeRows))
+		for _, rr := range routeRows {
+			var opts struct {
+				PreserveHost       bool `json:"preserve_host"`
+				InsecureSkipVerify bool `json:"insecure_skip_verify"`
+				RedirectCode       int  `json:"redirect_code"`
+			}
+			if len(rr.Options) > 0 {
+				_ = json.Unmarshal(rr.Options, &opts)
+			}
+			routes = append(routes, nginx.CustomSiteRouteConfig{
+				PathPattern:        rr.PathPattern,
+				StripPrefix:        rr.StripPrefix,
+				RouteType:          rr.RouteType,
+				Target:             rr.Target,
+				PreserveHost:       opts.PreserveHost,
+				InsecureSkipVerify: opts.InsecureSkipVerify,
+				RedirectCode:       opts.RedirectCode,
+			})
+		}
+		out = append(out, nginx.CustomSiteConfig{
+			SiteKey:            r.SiteKey,
+			Domain:             r.Domain,
+			Aliases:            r.Aliases,
+			RedirectAliases:    r.RedirectAliases,
+			Mode:               r.Mode,
+			StaticSPAFallback:  r.StaticSpaFallback,
+			StaticBrowse:       r.StaticBrowse,
+			StaticIndexFiles:   r.StaticIndexFiles,
+			UpstreamURL:        r.UpstreamUrl,
+			PreserveHost:       r.PreserveHost,
+			InsecureSkipVerify: r.InsecureSkipVerify,
+			ExtraHeadersUp:     headersUp,
+			ExtraHeadersDown:   headersDown,
+			TLSMode:            r.TlsMode,
+			TLSCertFile:        r.CertPath,
+			TLSKeyFile:         r.KeyPath,
+			CustomDirectives:   r.CustomDirectives,
+			Routes:             routes,
+		})
+	}
+	return out, nil
+}
+
 // AssembleConfigContext builds the complete ConfigContext for all mail services
 // by querying the database store and combining it with node-level runtime config.
 func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQuerier, publicIPv4 string, nameservers []string) (*mail.ConfigContext, error) {
@@ -302,6 +373,11 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		NginxSnap: nginx.Snapshot{Domains: nginxDomains},
 
 		DKIM: opendkim.Snapshot{Domains: dkimDomains},
+	}
+	if customSites, err := loadCustomSites(ctx, q); err != nil {
+		return nil, err
+	} else if len(customSites) > 0 {
+		result.NginxSnap.CustomSites = customSites
 	}
 	if err := reserveZoneSerials(ctx, q, result.NSDNode, &result.NSDSnap); err != nil {
 		return nil, err

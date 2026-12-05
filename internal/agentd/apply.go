@@ -553,6 +553,16 @@ func (m *ApplyManager) Apply(raw json.RawMessage) (stdout, stderr string, result
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	applyErr := func() error {
+		if m.isComposeRendered() {
+			caddyPath := filepath.Join(m.configRoot(), "caddy", "Caddyfile")
+			if caddyBody, ok := files[caddyPath]; ok {
+				if _, statErr := os.Stat(caddyAdminSocketPath); statErr == nil {
+					if err := validateCaddyAdmin([]byte(caddyBody)); err != nil {
+						return fmt.Errorf("pre-validate Caddyfile: %w", err)
+					}
+				}
+			}
+		}
 		m.status.Step = "write"
 		m.publish()
 		for _, path := range paths {
@@ -1011,6 +1021,14 @@ func (m *ApplyManager) reloadComposeServices(reason string) error {
 		}
 		if _, err := writeFileAtomic(stampPath, stamp, 0o644, roots); err != nil {
 			return fmt.Errorf("write %s reload stamp: %w", svc, err)
+		}
+	}
+	if _, statErr := os.Stat(caddyAdminSocketPath); statErr == nil {
+		caddyfile := m.target(filepath.Join(renderDir, "caddy", "Caddyfile"))
+		if raw, readErr := os.ReadFile(caddyfile); readErr == nil { // #nosec G304 -- canonical rendered Caddyfile path.
+			if err := reloadCaddyAdmin(raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

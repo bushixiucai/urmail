@@ -307,3 +307,66 @@ func TestAdminIPPortHTTPSBlock(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomSitesAndAutoHTTPSOff(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "example.com", TransportOnly: true, TLSCertFile: "/certs/example.cert", TLSKeyFile: "/certs/example.key"},
+		},
+		CustomSites: []nginx.CustomSiteConfig{
+			{
+				SiteKey:           "apex-site",
+				Domain:            "example.com",
+				Aliases:           []string{"www.example.com"},
+				RedirectAliases:   true,
+				Mode:              "static",
+				StaticSPAFallback: true,
+				TLSMode:           "mail_cert",
+				Routes: []nginx.CustomSiteRouteConfig{
+					{PathPattern: "/api/*", StripPrefix: true, RouteType: "reverse_proxy", Target: "http://127.0.0.1:9000"},
+				},
+			},
+			{
+				SiteKey:     "app-site",
+				Domain:      "app.example.net",
+				Mode:        "reverse_proxy",
+				UpstreamURL: "http://127.0.0.1:9001",
+				TLSMode:     "certificate",
+				TLSCertFile: "/certs/custom/app.cert",
+				TLSKeyFile:  "/certs/custom/app.key",
+			},
+			{
+				SiteKey: "http-only-site",
+				Domain:  "plain.example.net",
+				Mode:    "static",
+				TLSMode: "http_only",
+			},
+		},
+	}
+
+	files, err := Generate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	for _, want := range []string{
+		"auto_https off",
+		"handle /.well-known/mta-sts.txt",
+		"handle_path /api/* {\n    reverse_proxy http://127.0.0.1:9000",
+		"root * /srv/urmail/sites/apex-site",
+		"try_files {path} /index.html",
+		"www.example.com {\n  tls /certs/example.cert /certs/example.key\n  redir https://example.com{uri} 301",
+		"app.example.net {\n  tls /certs/custom/app.cert /certs/custom/app.key",
+		"reverse_proxy http://127.0.0.1:9001",
+		"http://plain.example.net {",
+		"root * /srv/urmail/sites/http-only-site",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("custom site output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "\nexample.com {") != 1 {
+		t.Fatalf("expected transport mail domain and custom site to merge into one site block:\n%s", out)
+	}
+}

@@ -280,6 +280,7 @@ func (m *ApplyManager) RenewCertificates(raw json.RawMessage) (string, string, e
 	}
 	var hostnameFailed bool
 	deadline := time.Now().Add(3 * time.Minute)
+	renewBefore := time.Duration(m.loadACMEConfig(context.Background()).RenewBeforeDays) * 24 * time.Hour
 	for _, domain := range domains {
 		if !m.certificateProvisioningAllowed(domain) {
 			continue
@@ -296,7 +297,7 @@ func (m *ApplyManager) RenewCertificates(raw json.RawMessage) (string, string, e
 			block, _ := pem.Decode(raw)
 			if block != nil {
 				certificate, e := x509.ParseCertificate(block.Bytes)
-				if e == nil && certificate.Issuer.String() != certificate.Subject.String() && time.Until(certificate.NotAfter) > 30*24*time.Hour {
+				if e == nil && certificate.Issuer.String() != certificate.Subject.String() && time.Until(certificate.NotAfter) > renewBefore {
 					continue
 				}
 			}
@@ -311,6 +312,7 @@ func (m *ApplyManager) RenewCertificates(raw json.RawMessage) (string, string, e
 		}
 		cancel()
 	}
+	m.renewManagedTLSCertificates(deadline, renewBefore)
 	if hostnameFailed {
 		m.certRenewFails++
 		m.certRenewNextTry = time.Now().Add(certRenewDelay(m.certRenewFails))

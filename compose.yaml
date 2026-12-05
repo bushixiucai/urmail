@@ -307,6 +307,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
+      - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites
       - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
@@ -386,6 +387,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
+      - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites:ro
       - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config

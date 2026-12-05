@@ -10,6 +10,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AcmeSettings struct {
+	ID               int64              `json:"id"`
+	TenantID         int64              `json:"tenant_id"`
+	CaPreset         string             `json:"ca_preset"`
+	DirectoryUrl     string             `json:"directory_url"`
+	ContactEmail     string             `json:"contact_email"`
+	EabKid           string             `json:"eab_kid"`
+	EabHmacEnc       pgtype.Text        `json:"eab_hmac_enc"`
+	RenewBeforeDays  int32              `json:"renew_before_days"`
+	DefaultChallenge string             `json:"default_challenge"`
+	UpdatedBy        pgtype.Int8        `json:"updated_by"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
 type AiProviderConfigs struct {
 	TenantID                    int64              `json:"tenant_id"`
 	Mode                        string             `json:"mode"`
@@ -258,6 +273,55 @@ type Brands struct {
 	PrimaryColor pgtype.Text        `json:"primary_color"`
 	Status       string             `json:"status"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type CaddySiteRoutes struct {
+	ID          int64              `json:"id"`
+	TenantID    int64              `json:"tenant_id"`
+	SiteID      int64              `json:"site_id"`
+	SortOrder   int32              `json:"sort_order"`
+	PathPattern string             `json:"path_pattern"`
+	StripPrefix bool               `json:"strip_prefix"`
+	RouteType   string             `json:"route_type"`
+	Target      string             `json:"target"`
+	Options     []byte             `json:"options"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CaddySites struct {
+	ID                   int64              `json:"id"`
+	TenantID             int64              `json:"tenant_id"`
+	SiteKey              string             `json:"site_key"`
+	Domain               string             `json:"domain"`
+	Aliases              []string           `json:"aliases"`
+	RedirectAliases      bool               `json:"redirect_aliases"`
+	Enabled              bool               `json:"enabled"`
+	Mode                 string             `json:"mode"`
+	StaticSpaFallback    bool               `json:"static_spa_fallback"`
+	StaticBrowse         bool               `json:"static_browse"`
+	StaticIndexFiles     []string           `json:"static_index_files"`
+	UpstreamUrl          string             `json:"upstream_url"`
+	PreserveHost         bool               `json:"preserve_host"`
+	InsecureSkipVerify   bool               `json:"insecure_skip_verify"`
+	ExtraHeadersUp       []byte             `json:"extra_headers_up"`
+	ExtraHeadersDown     []byte             `json:"extra_headers_down"`
+	TlsMode              string             `json:"tls_mode"`
+	CertificateID        pgtype.Int8        `json:"certificate_id"`
+	CustomDirectives     string             `json:"custom_directives"`
+	DnsMode              string             `json:"dns_mode"`
+	DnsRecordType        string             `json:"dns_record_type"`
+	CloudflareProxied    bool               `json:"cloudflare_proxied"`
+	PlatformCredentialID pgtype.Int8        `json:"platform_credential_id"`
+	DnsZoneName          string             `json:"dns_zone_name"`
+	DnsZoneID            string             `json:"dns_zone_id"`
+	DnsHealthStatus      string             `json:"dns_health_status"`
+	DnsLastCheckedAt     pgtype.Timestamptz `json:"dns_last_checked_at"`
+	DnsHealthDetail      []byte             `json:"dns_health_detail"`
+	CreatedBy            pgtype.Int8        `json:"created_by"`
+	UpdatedBy            pgtype.Int8        `json:"updated_by"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
 type ChannelAttribution struct {
@@ -2098,6 +2162,30 @@ type Tickets struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	AssignedTo pgtype.Int8        `json:"assigned_to"`
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+type TlsCertificates struct {
+	ID                   int64              `json:"id"`
+	TenantID             int64              `json:"tenant_id"`
+	Name                 string             `json:"name"`
+	Usage                string             `json:"usage"`
+	PrimaryDomain        string             `json:"primary_domain"`
+	Sans                 []string           `json:"sans"`
+	Source               string             `json:"source"`
+	PlatformCredentialID pgtype.Int8        `json:"platform_credential_id"`
+	Issuer               string             `json:"issuer"`
+	NotBefore            pgtype.Timestamptz `json:"not_before"`
+	NotAfter             pgtype.Timestamptz `json:"not_after"`
+	Status               string             `json:"status"`
+	AutoRenew            bool               `json:"auto_renew"`
+	LastError            string             `json:"last_error"`
+	LastRenewedAt        pgtype.Timestamptz `json:"last_renewed_at"`
+	CertPem              string             `json:"cert_pem"`
+	KeyPemEnc            pgtype.Text        `json:"key_pem_enc"`
+	CertPath             string             `json:"cert_path"`
+	KeyPath              string             `json:"key_path"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
 type UserTenantRoles struct {

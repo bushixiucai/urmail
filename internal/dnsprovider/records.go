@@ -20,6 +20,12 @@ const (
 // DefaultTTL is the default TTL in seconds for generated DNS records.
 const DefaultTTL = 300
 
+// Record categories distinguish mail-critical DNS records from web-hosting DNS records.
+const (
+	CategoryMail = "mail"
+	CategoryWeb  = "web"
+)
+
 // Record represents a single DNS resource record.
 type Record struct {
 	Type     RecordType `json:"type"`
@@ -27,6 +33,49 @@ type Record struct {
 	Value    string     `json:"value"`
 	Priority int        `json:"priority,omitempty"`
 	TTL      int        `json:"ttl,omitempty"`
+	Category string     `json:"category,omitempty"`
+	Proxied  bool       `json:"proxied,omitempty"`
+}
+
+// IsMailRelatedHost reports whether a DNS host name is reserved for mail transport
+// or panel/infrastructure routing and therefore must never be Cloudflare-proxied.
+func IsMailRelatedHost(name string, mailHosts []string) bool {
+	clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	if clean == "" {
+		return false
+	}
+	for _, h := range mailHosts {
+		mh := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+		if mh != "" && clean == mh {
+			return true
+		}
+	}
+	firstLabel := clean
+	if idx := strings.IndexByte(clean, '.'); idx >= 0 {
+		firstLabel = clean[:idx]
+	}
+	switch firstLabel {
+	case "mail", "smtp", "imap", "pop", "pop3", "autoconfig", "autodiscover", "mta-sts", "box", "ns1", "ns2":
+		return true
+	}
+	if strings.HasPrefix(clean, "_dmarc.") || strings.Contains(clean, "._domainkey.") || strings.HasPrefix(clean, "_mta-sts.") || strings.HasPrefix(clean, "_acme-challenge.") {
+		return true
+	}
+	return false
+}
+
+// EffectiveProxied returns true only when a record is explicitly categorized as web,
+// requests proxying, is an A/AAAA/CNAME record, and does not target a mail-related host.
+func EffectiveProxied(record Record, mailHosts []string) bool {
+	if !record.Proxied || record.Category != CategoryWeb {
+		return false
+	}
+	switch record.Type {
+	case RecordTypeA, RecordTypeAAAA, RecordTypeCNAME:
+	default:
+		return false
+	}
+	return !IsMailRelatedHost(record.Name, mailHosts)
 }
 
 // RecordConflict captures an incompatible difference between existing and desired records.
