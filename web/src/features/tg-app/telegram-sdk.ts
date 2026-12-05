@@ -49,6 +49,7 @@ export interface TelegramWebApp {
   colorScheme?: "light" | "dark";
   themeParams?: TelegramThemeParams;
   isExpanded?: boolean;
+  isFullscreen?: boolean;
   viewportHeight?: number;
   viewportStableHeight?: number;
   safeAreaInset?: TelegramSafeAreaInset;
@@ -127,8 +128,8 @@ export function applyTelegramTheme(wa: TelegramWebApp | null): void {
   }
   const safeTop = (wa.safeAreaInset?.top ?? 0) + (wa.contentSafeAreaInset?.top ?? 0);
   const safeBottom = (wa.safeAreaInset?.bottom ?? 0) + (wa.contentSafeAreaInset?.bottom ?? 0);
-  if (safeTop > 0) root.style.setProperty("--tg-safe-top", `${safeTop}px`);
-  if (safeBottom > 0) root.style.setProperty("--tg-safe-bottom", `${safeBottom}px`);
+  root.style.setProperty("--tg-safe-top", `${safeTop}px`);
+  root.style.setProperty("--tg-safe-bottom", `${safeBottom}px`);
 
   try {
     if (tp.secondary_bg_color) {
@@ -160,9 +161,15 @@ export function subscribeTelegramEvents(
   };
   wa.onEvent("themeChanged", handleTheme);
   wa.onEvent("viewportChanged", handleViewport);
+  wa.onEvent("safeAreaChanged", handleViewport);
+  wa.onEvent("contentSafeAreaChanged", handleViewport);
+  wa.onEvent("fullscreenChanged", handleViewport);
   return () => {
     wa.offEvent?.("themeChanged", handleTheme);
     wa.offEvent?.("viewportChanged", handleViewport);
+    wa.offEvent?.("safeAreaChanged", handleViewport);
+    wa.offEvent?.("contentSafeAreaChanged", handleViewport);
+    wa.offEvent?.("fullscreenChanged", handleViewport);
   };
 }
 

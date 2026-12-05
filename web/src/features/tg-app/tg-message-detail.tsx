@@ -40,6 +40,7 @@ import {
   localizeFolderName,
   parseSenderVisual,
   sortFoldersForMobile,
+  TG_SAFE_TOP,
 } from "./tg-app-utils";
 
 export interface TgMessageDetailViewProps {
@@ -194,7 +195,10 @@ export function TgMessageDetailView({
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))]">
       {/* Top bar */}
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2 backdrop-blur">
+      <div
+        style={{ top: TG_SAFE_TOP }}
+        className="sticky z-10 flex items-center justify-between border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2 backdrop-blur"
+      >
         <Button
           type="button"
           variant="ghost"

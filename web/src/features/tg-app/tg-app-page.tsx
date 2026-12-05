@@ -47,6 +47,7 @@ import {
   isArchiveFolder,
   isDraftsFolder,
   isSpamFolder,
+  TG_SAFE_TOP,
 } from "./tg-app-utils";
 
 type ActiveTab = "inbox" | "compose" | "ops" | "settings";
@@ -899,7 +900,10 @@ export function TgAppPage() {
   // Loading state
   if (bootState === "loading") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--tg-theme-bg-color,hsl(var(--background)))] p-6 text-sm text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
+      <div
+        className="flex min-h-screen items-center justify-center bg-[var(--tg-theme-bg-color,hsl(var(--background)))] p-6 text-sm text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
+        style={{ paddingTop: TG_SAFE_TOP }}
+      >
         <div className="flex flex-col items-center gap-3">
           <div
             className="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
@@ -916,7 +920,10 @@ export function TgAppPage() {
   // Opened outside Telegram
   if (bootState === "no_sdk") {
     return (
-      <div className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4">
+      <div
+        className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4"
+        style={{ paddingTop: TG_SAFE_TOP }}
+      >
         <Card className="w-full rounded-2xl">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -938,7 +945,10 @@ export function TgAppPage() {
   // Boot error
   if (bootState === "error") {
     return (
-      <div className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4">
+      <div
+        className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4"
+        style={{ paddingTop: TG_SAFE_TOP }}
+      >
         <Card className="w-full rounded-2xl">
           <CardHeader>
             <CardTitle className="text-base text-destructive">
@@ -960,7 +970,10 @@ export function TgAppPage() {
   const mustBind = bindings.length === 0 && !opsAuthorized;
   if (mustBind || showBindForm) {
     return (
-      <div className="min-h-screen bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]">
+      <div
+        className="min-h-screen bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]"
+        style={{ paddingTop: TG_SAFE_TOP }}
+      >
         <TgBindView
           tgUsername={tgUsername}
           hasExistingBindings={bindings.length > 0 || opsAuthorized}
@@ -991,12 +1004,23 @@ export function TgAppPage() {
     <div
       className="mx-auto flex min-h-screen max-w-xl flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]"
       style={{
+        paddingTop: TG_SAFE_TOP,
         paddingBottom: "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
       }}
     >
+      {/* Top safe-area backdrop in Telegram fullscreen mode */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed left-0 right-0 top-0 z-40 mx-auto max-w-xl bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 backdrop-blur"
+        style={{ height: TG_SAFE_TOP }}
+      />
+
       {/* Undo send banner */}
       {pendingSend && (
-        <div className="fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-foreground/95 px-4 py-1.5 text-xs font-medium text-background shadow-md">
+        <div
+          style={{ top: `calc(0.75rem + ${TG_SAFE_TOP})` }}
+          className="fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-foreground/95 px-4 py-1.5 text-xs font-medium text-background shadow-md"
+        >
           <span>{t("tg_app.undo_send_countdown", { defaultValue: "邮件将在 5 秒后发送" })}</span>
           <button
             type="button"
@@ -1010,7 +1034,10 @@ export function TgAppPage() {
 
       {/* Floating toast */}
       {toast && !pendingSend && (
-        <div className="pointer-events-none fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-full bg-foreground/90 px-4 py-1.5 text-xs font-medium text-background shadow-md">
+        <div
+          style={{ top: `calc(0.75rem + ${TG_SAFE_TOP})` }}
+          className="pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 rounded-full bg-foreground/90 px-4 py-1.5 text-xs font-medium text-background shadow-md"
+        >
           {toast}
         </div>
       )}
