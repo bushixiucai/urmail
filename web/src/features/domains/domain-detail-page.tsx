@@ -45,6 +45,7 @@ import { DNSRecordsTable } from "./dns-records-table";
 import { DomainAuthorityPanel } from "./domain-authority-panel";
 import { DomainDNSPanel } from "./domain-dns-panel";
 import { DomainTransportPanel } from "./domain-transport-panel";
+import { QuickDNSSyncDialog } from "./quick-dns-sync-dialog";
 import {
   domainLifecycleBadgeVariant,
   type DNSCheckResult,
@@ -140,6 +141,7 @@ export function DomainDetailPage() {
   const [verifying, setVerifying] = useState(false);
   const [reissuing, setReissuing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [quickSyncOpen, setQuickSyncOpen] = useState(false);
 
   const loadDomain = useCallback(
     async (signal?: AbortSignal) => {
@@ -209,11 +211,9 @@ export function DomainDetailPage() {
       if (!Number.isFinite(domainId) || domainId <= 0) return;
       setCheckingDNS(true);
       try {
-        const [result, detail] = await Promise.all([
-          checkDomainDNS(domainId),
-          fetchDomainDetail(domainId).catch(() => null),
-        ]);
+        const result = await checkDomainDNS(domainId);
         setDnsCheck(result);
+        const detail = await fetchDomainDetail(domainId).catch(() => null);
         if (detail) {
           setDomain(detail.domain);
           setGuidance(detail.dns_guidance ?? null);
@@ -221,6 +221,8 @@ export function DomainDetailPage() {
           if (lc && lc !== "pending_dns" && lc !== "configuring") {
             setAutoPoll(false);
           }
+        } else if (result.health_status === "healthy") {
+          setAutoPoll(false);
         }
       } catch (err: unknown) {
         if (!silent) {
@@ -597,12 +599,20 @@ export function DomainDetailPage() {
             onCheckNow={() => void handleCheckDNS(false)}
             onResync={
               setupMode === "provider" && canManage
-                ? () => handleTabChange("dns")
+                ? () => setQuickSyncOpen(true)
                 : undefined
             }
             canManage={canManage}
             setupMode={setupMode}
           />
+          {setupMode === "provider" && canManage && (
+            <QuickDNSSyncDialog
+              open={quickSyncOpen}
+              onOpenChange={setQuickSyncOpen}
+              domain={domain}
+              onSynced={() => void handleCheckDNS(false)}
+            />
+          )}
         </div>
       )}
 

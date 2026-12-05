@@ -105,10 +105,7 @@ export function DNSRecordsTable({
     advisoryWarnings.length > 0 || Boolean(check?.advisory);
 
   const showResync =
-    check?.health_status === "drifted" &&
-    setupMode === "provider" &&
-    canManage &&
-    Boolean(onResync);
+    setupMode === "provider" && canManage && Boolean(onResync);
 
   const renderGroup = (
     title: string,

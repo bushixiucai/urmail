@@ -99,7 +99,7 @@ func startDNSDriftPatrol(ctx context.Context, pool *db.Pool, hostname string, na
 						return
 					}
 					wf := store.PlatformDNSDomainWorkflow(d)
-					res, checkErr := onboarding.CheckDomainDNS(patrolCtx, resolver, wf, hostname, nameservers)
+					res, checkErr := service.CheckDomainDNS(patrolCtx, resolver, wf, nameservers)
 					if checkErr != nil {
 						logger.Warn("dns drift patrol check failed", zap.String("domain", d.Fqdn), zap.Error(checkErr))
 						continue

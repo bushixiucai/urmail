@@ -532,29 +532,48 @@ export function DomainDNSPanel({
                         </td>
                       </tr>
                     ) : (
-                      plan.changes.actions.map((action, index) => (
-                        <tr
-                          className="border-b last:border-b-0"
-                          key={`${action.after.type}:${action.after.name}:${index}`}
-                        >
-                          <td className="p-2">
-                            <Badge variant="outline" className="text-[10px]">
-                              {t(`page.dns.change.${action.kind}`, {
-                                defaultValue: action.kind,
-                              })}
-                            </Badge>
-                          </td>
-                          <td className="p-2 font-mono break-all">
-                            {action.after.type} {action.after.name}
-                          </td>
-                          <td className="p-2 font-mono max-w-64 break-all text-muted-foreground">
-                            {action.before?.value ?? t("page.dns.absent")}
-                          </td>
-                          <td className="p-2 font-mono max-w-64 break-all">
-                            {action.after.value}
-                          </td>
-                        </tr>
-                      ))
+                      plan.changes.actions.map((action, index) => {
+                        const recType =
+                          action.kind === "delete"
+                            ? action.before?.type
+                            : action.after.type;
+                        const recName =
+                          action.kind === "delete"
+                            ? action.before?.name
+                            : action.after.name;
+                        return (
+                          <tr
+                            className="border-b last:border-b-0"
+                            key={`${recType}:${recName}:${index}`}
+                          >
+                            <td className="p-2">
+                              <Badge
+                                variant={
+                                  action.kind === "delete"
+                                    ? "destructive"
+                                    : "outline"
+                                }
+                                className="text-[10px]"
+                              >
+                                {t(`page.dns.change.${action.kind}`, {
+                                  defaultValue: action.kind,
+                                })}
+                              </Badge>
+                            </td>
+                            <td className="p-2 font-mono break-all">
+                              {recType} {recName}
+                            </td>
+                            <td className="p-2 font-mono max-w-64 break-all text-muted-foreground">
+                              {action.before?.value ?? t("page.dns.absent")}
+                            </td>
+                            <td className="p-2 font-mono max-w-64 break-all">
+                              {action.kind === "delete"
+                                ? t("page.dns.change.delete")
+                                : action.after.value}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

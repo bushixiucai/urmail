@@ -419,7 +419,7 @@ func (h *DNSPlanHandler) Status(c *gin.Context) {
 		detail = json.RawMessage(wf.DnsHealthDetail)
 	} else {
 		checkCtx, cancel := context.WithTimeout(platCtx, 10*time.Second)
-		res, checkErr := onboarding.CheckDomainDNS(checkCtx, onboarding.NewFallbackResolver(), wf, h.Service.Hostname, h.Nameservers)
+		res, checkErr := h.Service.CheckDomainDNS(checkCtx, onboarding.NewFallbackResolver(), wf, h.Nameservers)
 		cancel()
 		if checkErr == nil {
 			if raw, mErr := json.Marshal(res); mErr == nil {
@@ -456,7 +456,7 @@ func (h *DNSPlanHandler) Check(c *gin.Context) {
 
 	checkCtx, cancel := context.WithTimeout(platCtx, 15*time.Second)
 	defer cancel()
-	check, err := onboarding.CheckDomainDNS(checkCtx, onboarding.NewFallbackResolver(), wf, h.Service.Hostname, h.Nameservers)
+	check, err := h.Service.CheckDomainDNS(checkCtx, onboarding.NewFallbackResolver(), wf, h.Nameservers)
 	if err != nil {
 		dnsError(c, err)
 		return
