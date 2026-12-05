@@ -2,9 +2,12 @@ package telegrambridge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -86,6 +89,7 @@ type MailListItem struct {
 	UIDValidity    uint32     `json:"uid_validity,omitempty"`
 	Subject        string     `json:"subject"`
 	From           string     `json:"from"`
+	To             string     `json:"to,omitempty"`
 	Snippet        string     `json:"snippet,omitempty"`
 	Unread         bool       `json:"unread"`
 	Flagged        bool       `json:"flagged"`
@@ -122,6 +126,7 @@ type MailReadResult struct {
 	From            []webmail.Address `json:"from"`
 	To              []webmail.Address `json:"to,omitempty"`
 	Cc              []webmail.Address `json:"cc,omitempty"`
+	ReplyTo         []webmail.Address `json:"reply_to,omitempty"`
 	Date            *time.Time        `json:"date,omitempty"`
 	MessageID       string            `json:"message_id,omitempty"`
 	Text            string            `json:"text"`
@@ -182,6 +187,22 @@ func (m *MailOps) dialBinding(ctx context.Context, b *MailboxBinding) (webmail.C
 	return client, secret, nil
 }
 
+func isInternalDovecotFolder(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "dovecot" || strings.HasPrefix(lower, "dovecot.")
+}
+
+func filterVisibleFolders(folders []webmail.Folder) []webmail.Folder {
+	visible := make([]webmail.Folder, 0, len(folders))
+	for _, f := range folders {
+		if hasIMAPFlag(f.Flags, `\Noselect`) || isInternalDovecotFolder(f.Name) {
+			continue
+		}
+		visible = append(visible, f)
+	}
+	return visible
+}
+
 // ListFolders lists IMAP folders for a bound mailbox, enriching unread/total counts when supported.
 func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID int64) ([]webmail.Folder, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
@@ -197,6 +218,7 @@ func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID i
 	if err != nil {
 		return nil, err
 	}
+	folders = filterVisibleFolders(folders)
 	if statusReader, ok := client.(webmail.FolderStatusReader); ok {
 		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -205,9 +227,6 @@ func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID i
 				break
 			}
 			if folders[i].Unseen != nil && folders[i].Messages != nil {
-				continue
-			}
-			if hasIMAPFlag(folders[i].Flags, `\Noselect`) {
 				continue
 			}
 			msgs, unseen, cErr := statusReader.FolderCounts(statusCtx, folders[i].Name)
@@ -239,17 +258,23 @@ func buildUnreadQuery(query string, unreadOnly bool) string {
 	return "is:unread " + q
 }
 
+func formatFirstAddress(addrs []webmail.Address) string {
+	if len(addrs) == 0 {
+		return ""
+	}
+	if strings.TrimSpace(addrs[0].Name) != "" {
+		return fmt.Sprintf("%s <%s>", addrs[0].Name, addrs[0].Email)
+	}
+	return addrs[0].Email
+}
+
 func mapSummariesToMailListItems(b *MailboxBinding, folder string, res webmail.ListResult) []MailListItem {
 	items := make([]MailListItem, 0, len(res.Messages))
 	for _, msg := range res.Messages {
 		unread := !hasIMAPFlag(msg.Flags, `\Seen`)
-		fromStr := ""
-		if len(msg.From) > 0 {
-			if strings.TrimSpace(msg.From[0].Name) != "" {
-				fromStr = fmt.Sprintf("%s <%s>", msg.From[0].Name, msg.From[0].Email)
-			} else {
-				fromStr = msg.From[0].Email
-			}
+		date := msg.Date
+		if date == nil {
+			date = msg.InternalDate
 		}
 		items = append(items, MailListItem{
 			MailboxID:      b.MailboxID,
@@ -258,12 +283,13 @@ func mapSummariesToMailListItems(b *MailboxBinding, folder string, res webmail.L
 			UID:            msg.UID,
 			UIDValidity:    res.UIDValidity,
 			Subject:        msg.Subject,
-			From:           fromStr,
+			From:           formatFirstAddress(msg.From),
+			To:             formatFirstAddress(msg.To),
 			Snippet:        strings.TrimSpace(msg.Preview),
 			Unread:         unread,
 			Flagged:        hasIMAPFlag(msg.Flags, `\Flagged`),
 			HasAttachments: msg.HasAttachments,
-			Date:           msg.Date,
+			Date:           date,
 		})
 	}
 	return items
@@ -467,6 +493,119 @@ func markSeenOnRead(ctx context.Context, client flagSetter, folder string, uid u
 	return false
 }
 
+const (
+	maxInlineCIDBytes      = 512 * 1024
+	maxInlineCIDTotalBytes = 2 * 1024 * 1024
+)
+
+type attachmentFetcher interface {
+	GetAttachment(ctx context.Context, folder string, uid uint32, partID string) (filename, contentType string, data []byte, err error)
+}
+
+func normalizeSafeInlineImageMIME(raw string) (string, bool) {
+	mimeType := strings.ToLower(strings.TrimSpace(raw))
+	if idx := strings.IndexByte(mimeType, ';'); idx >= 0 {
+		mimeType = strings.TrimSpace(mimeType[:idx])
+	}
+	if mimeType == "image/jpg" {
+		mimeType = "image/jpeg"
+	}
+	switch mimeType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mimeType, true
+	default:
+		return "", false
+	}
+}
+
+func buildInlineCIDRewriter(ctx context.Context, fetcher attachmentFetcher, folder string, uid uint32, atts []webmail.AttachmentMeta) func(cid string) (string, bool) {
+	if fetcher == nil || len(atts) == 0 {
+		return nil
+	}
+	byCID := make(map[string]webmail.AttachmentMeta)
+	for _, a := range atts {
+		cid := strings.ToLower(strings.Trim(strings.TrimSpace(a.ContentID), "<>"))
+		if cid == "" || strings.TrimSpace(a.PartID) == "" {
+			continue
+		}
+		if _, exists := byCID[cid]; !exists {
+			byCID[cid] = a
+		}
+	}
+	if len(byCID) == 0 {
+		return nil
+	}
+	cache := make(map[string]string, len(byCID))
+	totalBytes := 0
+	return func(rawCID string) (string, bool) {
+		key := strings.ToLower(strings.Trim(strings.TrimSpace(rawCID), "<>"))
+		if key == "" {
+			return "", false
+		}
+		meta, ok := byCID[key]
+		if !ok {
+			if unesc, err := url.PathUnescape(rawCID); err == nil {
+				alt := strings.ToLower(strings.Trim(strings.TrimSpace(unesc), "<>"))
+				if alt != "" && alt != key {
+					key = alt
+					meta, ok = byCID[key]
+				}
+			}
+		}
+		if cached, found := cache[key]; found {
+			return cached, cached != ""
+		}
+		if !ok {
+			cache[key] = ""
+			return "", false
+		}
+		if meta.Size > maxInlineCIDBytes {
+			cache[key] = ""
+			return "", false
+		}
+		_, contentType, data, err := fetcher.GetAttachment(ctx, folder, uid, meta.PartID)
+		if err != nil || len(data) == 0 || len(data) > maxInlineCIDBytes {
+			cache[key] = ""
+			return "", false
+		}
+		mimeType, ok := normalizeSafeInlineImageMIME(contentType)
+		if !ok {
+			mimeType, ok = normalizeSafeInlineImageMIME(meta.ContentType)
+		}
+		if !ok {
+			lowerCT := strings.ToLower(strings.TrimSpace(contentType))
+			if lowerCT == "" || strings.HasPrefix(lowerCT, "application/octet-stream") {
+				mimeType, ok = normalizeSafeInlineImageMIME(http.DetectContentType(data))
+			}
+		}
+		if !ok {
+			cache[key] = ""
+			return "", false
+		}
+		if totalBytes+len(data) > maxInlineCIDTotalBytes {
+			cache[key] = ""
+			return "", false
+		}
+		totalBytes += len(data)
+		dataURI := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+		cache[key] = dataURI
+		return dataURI, true
+	}
+}
+
+func resolveMessageDate(msg *webmail.Message) *time.Time {
+	if msg == nil {
+		return nil
+	}
+	if msg.Date != nil {
+		return msg.Date
+	}
+	if msg.ReceivedDate != nil {
+		return msg.ReceivedDate
+	}
+	return msg.InternalDate
+}
+
 func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy, markSeen, loadImages bool, colorScheme webmail.ColorScheme) (*MailReadResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
@@ -507,9 +646,11 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 	htmlBody := msg.HTML
 	hasRemoteImages := false
 	if bypassPolicy && strings.TrimSpace(htmlBody) != "" {
+		cidRewriter := buildInlineCIDRewriter(ctx, client, folder, uid, msg.Attachments)
 		inlined := webmail.InlineCSS(htmlBody, webmail.UAClassMobile, colorScheme)
 		safe, notes := webmail.SanitizeHTMLOpts(inlined, webmail.SanitizeOptions{
 			AllowRemoteImages: loadImages,
+			CIDRewriter:       cidRewriter,
 		})
 		hasRemoteImages = slices.Contains(notes, webmail.NoteRemoteImagesBlocked)
 		htmlBody = webmail.AdaptHTMLForViewport(safe, webmail.Viewport{
@@ -528,7 +669,8 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		From:            msg.From,
 		To:              msg.To,
 		Cc:              msg.Cc,
-		Date:            msg.Date,
+		ReplyTo:         msg.ReplyTo,
+		Date:            resolveMessageDate(msg),
 		MessageID:       msg.MessageID,
 		Text:            msg.Text,
 		HTML:            htmlBody,
@@ -765,10 +907,16 @@ func (m *MailOps) BatchAction(ctx context.Context, chatID, tenantID, mailboxID i
 		return client.SetFlags(ctx, folder, cleanUIDs, nil, []string{`\Flagged`})
 	case "archive":
 		dest := findSpecialFolder(ctx, client, `\Archive`, "Archive")
+		if strings.EqualFold(folder, dest) {
+			return nil
+		}
 		_, err = client.MoveMessages(ctx, folder, cleanUIDs, dest)
 		return err
 	case "spam":
 		dest := findSpecialFolder(ctx, client, `\Junk`, "Junk")
+		if strings.EqualFold(folder, dest) {
+			return nil
+		}
 		_, err = client.MoveMessages(ctx, folder, cleanUIDs, dest)
 		return err
 	case "delete":
@@ -919,8 +1067,8 @@ func BuildMessageReceivedPayload(b MailboxBinding, folder string, msg *webmail.M
 		"auto_summary":     b.AutoSummaryOnMatch,
 		"attachments":      ExtractAttachmentMeta(msg.Attachments),
 	}
-	if msg.Date != nil {
-		payload["date"] = msg.Date.UTC().Format(time.RFC3339)
+	if date := resolveMessageDate(msg); date != nil {
+		payload["date"] = date.UTC().Format(time.RFC3339)
 	}
 	return payload
 }

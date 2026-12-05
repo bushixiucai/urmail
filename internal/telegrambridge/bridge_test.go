@@ -350,3 +350,152 @@ func TestBuildUnreadQuery(t *testing.T) {
 		t.Fatalf("got %q, want is:unread invoice (no duplicate)", got)
 	}
 }
+
+func TestFilterVisibleFolders(t *testing.T) {
+	in := []webmail.Folder{
+		{Name: "INBOX"},
+		{Name: "dovecot", Flags: []string{`\Noselect`}},
+		{Name: "dovecot.lda-dupes"},
+		{Name: "dovecot.lda-dupes.locks"},
+		{Name: "Dovecot.Index"},
+		{Name: "Archive", Flags: []string{`\Archive`}},
+		{Name: "NonSelectableParent", Flags: []string{`\Noselect`, `\HasChildren`}},
+		{Name: "Sent", Flags: []string{`\Sent`}},
+	}
+	got := filterVisibleFolders(in)
+	if len(got) != 3 {
+		t.Fatalf("got %d visible folders (%+v), want 3", len(got), got)
+	}
+	want := []string{"INBOX", "Archive", "Sent"}
+	for i, name := range want {
+		if got[i].Name != name {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i].Name, name)
+		}
+	}
+}
+
+func TestMapSummariesDateFallbackAndTo(t *testing.T) {
+	internal := time.Date(2026, 7, 28, 6, 36, 41, 0, time.UTC)
+	explicit := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	b := &MailboxBinding{MailboxID: 10, MailboxAddress: "me@urmail.cn"}
+	res := webmail.ListResult{
+		UIDValidity: 7,
+		Messages: []webmail.MessageSummary{
+			{
+				UID:          8,
+				Subject:      "Undated Mail",
+				From:         []webmail.Address{{Name: "Me", Email: "me@urmail.cn"}},
+				To:           []webmail.Address{{Name: "Alice", Email: "alice@example.com"}},
+				Date:         nil,
+				InternalDate: &internal,
+			},
+			{
+				UID:          9,
+				Subject:      "Dated Mail",
+				From:         []webmail.Address{{Email: "bob@example.com"}},
+				To:           []webmail.Address{{Email: "me@urmail.cn"}},
+				Date:         &explicit,
+				InternalDate: &internal,
+			},
+		},
+	}
+	items := mapSummariesToMailListItems(b, "Sent", res)
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2", len(items))
+	}
+	if items[0].Date == nil || !items[0].Date.Equal(internal) {
+		t.Fatalf("expected InternalDate fallback %v, got %v", internal, items[0].Date)
+	}
+	if items[0].To != "Alice <alice@example.com>" {
+		t.Fatalf("items[0].To = %q, want Alice <alice@example.com>", items[0].To)
+	}
+	if items[1].Date == nil || !items[1].Date.Equal(explicit) {
+		t.Fatalf("expected explicit Date %v, got %v", explicit, items[1].Date)
+	}
+	if items[1].To != "me@urmail.cn" {
+		t.Fatalf("items[1].To = %q, want me@urmail.cn", items[1].To)
+	}
+}
+
+func TestResolveMessageDatePrecedence(t *testing.T) {
+	d1 := time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC)
+	d2 := time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC)
+	d3 := time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
+
+	if got := resolveMessageDate(&webmail.Message{MessageSummary: webmail.MessageSummary{Date: &d1, InternalDate: &d3}, ReceivedDate: &d2}); got == nil || !got.Equal(d1) {
+		t.Fatalf("want Date %v, got %v", d1, got)
+	}
+	if got := resolveMessageDate(&webmail.Message{MessageSummary: webmail.MessageSummary{InternalDate: &d3}, ReceivedDate: &d2}); got == nil || !got.Equal(d2) {
+		t.Fatalf("want ReceivedDate %v, got %v", d2, got)
+	}
+	if got := resolveMessageDate(&webmail.Message{MessageSummary: webmail.MessageSummary{InternalDate: &d3}}); got == nil || !got.Equal(d3) {
+		t.Fatalf("want InternalDate %v, got %v", d3, got)
+	}
+}
+
+type stubAttachmentFetcher struct {
+	parts map[string]struct {
+		ct   string
+		data []byte
+	}
+	calls map[string]int
+}
+
+func (s *stubAttachmentFetcher) GetAttachment(_ context.Context, _ string, _ uint32, partID string) (string, string, []byte, error) {
+	if s.calls == nil {
+		s.calls = make(map[string]int)
+	}
+	s.calls[partID]++
+	p, ok := s.parts[partID]
+	if !ok {
+		return "", "", nil, io.EOF
+	}
+	return "inline", p.ct, p.data, nil
+}
+
+func TestBuildInlineCIDRewriter(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	fetcher := &stubAttachmentFetcher{
+		parts: map[string]struct {
+			ct   string
+			data []byte
+		}{
+			"1.2": {ct: "image/png; name=logo.png", data: pngBytes},
+			"1.3": {ct: "image/jpg", data: []byte{0xff, 0xd8, 0xff, 0xe0}},
+			"1.4": {ct: "image/svg+xml", data: []byte("<svg></svg>")},
+		},
+	}
+	atts := []webmail.AttachmentMeta{
+		{Inline: true, PartID: "1.2", ContentType: "image/png", ContentID: "<Logo@Contabo.com>", Size: int64(len(pngBytes))},
+		{Inline: true, PartID: "1.3", ContentType: "image/jpg", ContentID: "banner@contabo.com", Size: 4},
+		{Inline: true, PartID: "1.4", ContentType: "image/svg+xml", ContentID: "evil@contabo.com", Size: 11},
+	}
+
+	rw := buildInlineCIDRewriter(context.Background(), fetcher, "INBOX", 38716, atts)
+	if rw == nil {
+		t.Fatal("expected non-nil CIDRewriter")
+	}
+
+	htmlIn := `<p><img src="CID:logo@contabo.com"><img src="cid:logo%40contabo.com"><img src="cid:banner@contabo.com"><img src="cid:evil@contabo.com"></p>`
+	out, notes := webmail.SanitizeHTMLOpts(htmlIn, webmail.SanitizeOptions{
+		AllowRemoteImages: false,
+		CIDRewriter:       rw,
+	})
+
+	wantPNG := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	if !strings.Contains(out, wantPNG) {
+		t.Fatalf("expected inline PNG data URI in sanitized HTML, got: %s", out)
+	}
+	if !strings.Contains(out, "data:image/jpeg;base64,") {
+		t.Fatalf("expected image/jpg normalized to data:image/jpeg;base64, got: %s", out)
+	}
+	if strings.Contains(out, "image/svg+xml") {
+		t.Fatalf("SVG cid must be rejected, got: %s", out)
+	}
+	if fetcher.calls["1.2"] != 1 {
+		t.Fatalf("expected CID part 1.2 fetched once (cached), got %d", fetcher.calls["1.2"])
+	}
+	if len(notes) == 0 || notes[0] != webmail.NoteCIDUnresolved {
+		t.Fatalf("expected NoteCIDUnresolved for rejected SVG part, got %+v", notes)
+	}
+}

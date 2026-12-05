@@ -474,9 +474,15 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}
-	if folders == nil {
-		folders = []webmail.Folder{}
+	filtered := make([]webmail.Folder, 0, len(folders))
+	for _, f := range folders {
+		lowerName := strings.ToLower(strings.TrimSpace(f.Name))
+		if lowerName == "dovecot" || strings.HasPrefix(lowerName, "dovecot.") {
+			continue
+		}
+		filtered = append(filtered, f)
 	}
+	folders = filtered
 	if c.Query("with_counts") == "1" {
 		if statusReader, ok := client.(webmail.FolderStatusReader); ok {
 			for i := range folders {

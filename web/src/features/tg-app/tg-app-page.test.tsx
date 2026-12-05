@@ -436,4 +436,167 @@ describe("TgAppPage", () => {
       action: "read",
     });
   });
+
+  it("clears search without stale query, shows recipients in Sent, prefers Reply-To, and exits detail on error", async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_test_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "tiger" },
+            bindings: [
+              {
+                id: 10,
+                tenant_id: 1,
+                mailbox_id: 1,
+                mailbox_address: "tiger@urmail.cn",
+                telegram_chat_id: 5131924767,
+                locale: "zh-CN",
+                is_default: true,
+                notify_enabled: true,
+                auto_summary_on_match: false,
+              },
+            ],
+            ops_authorized: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/folders")) {
+        return new Response(
+          JSON.stringify({
+            folders: [
+              { name: "INBOX", unseen: 1 },
+              { name: "Sent", flags: ["\\Sent"], unseen: 0 },
+              { name: "Archive", flags: ["\\Archive"], unseen: 0 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/messages/500")) {
+        return new Response(
+          JSON.stringify({ error: { code: "NOT_FOUND", message: "Message gone" } }),
+          { status: 404 },
+        );
+      }
+      if (url.includes("/messages/200")) {
+        return new Response(
+          JSON.stringify({
+            tenant_id: 1,
+            mailbox_id: 1,
+            folder: "INBOX",
+            uid: 200,
+            uid_validity: 1,
+            subject: "GitHub Alert",
+            from: [{ name: "GitHub", email: "noreply@github.com" }],
+            reply_to: [{ name: "Thread Reply", email: "reply+123@reply.github.com" }],
+            to: [{ email: "tiger@urmail.cn" }],
+            text: "Issue updated",
+            unread: false,
+            flagged: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("folder=Sent")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            mailbox_address: "tiger@urmail.cn",
+            folder: "Sent",
+            total: 1,
+            has_more: false,
+            messages: [
+              {
+                uid: 300,
+                subject: "Sent Proposal",
+                from: "tiger@urmail.cn",
+                to: "Client Bob <bob@client.com>",
+                unread: false,
+                flagged: false,
+                has_attachments: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          mailbox_id: 1,
+          mailbox_address: "tiger@urmail.cn",
+          folder: "INBOX",
+          total: 2,
+          has_more: false,
+          messages: [
+            {
+              uid: 200,
+              subject: "GitHub Alert",
+              from: "GitHub <noreply@github.com>",
+              unread: true,
+              flagged: false,
+              has_attachments: false,
+            },
+            {
+              uid: 500,
+              subject: "Moved Mail",
+              from: "old@example.com",
+              unread: false,
+              flagged: false,
+              has_attachments: false,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+    await screen.findByText("GitHub Alert");
+
+    // 1. Search and clear search -> final request must NOT contain q=invoice
+    const searchInput = screen.getByPlaceholderText("搜索主题或发件人...");
+    fireEvent.change(searchInput, { target: { value: "invoice" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes("q=invoice"))).toBe(true);
+    });
+
+    const beforeClearLen = requestedUrls.length;
+    fireEvent.click(screen.getByLabelText("清空搜索"));
+    await waitFor(() => {
+      expect(requestedUrls.length).toBeGreaterThan(beforeClearLen);
+    });
+    expect(requestedUrls[requestedUrls.length - 1]).not.toContain("q=");
+
+    // 2. Failing detail fetch returns to list with error instead of stuck skeleton
+    fireEvent.click(screen.getByText("Moved Mail"));
+    await waitFor(() => {
+      expect(screen.getByText("Message gone")).toBeTruthy();
+      expect(screen.getByText("GitHub Alert")).toBeTruthy();
+    });
+
+    // 3. Sent folder displays recipient instead of self address
+    fireEvent.click(screen.getByRole("button", { name: "已发送" }));
+    await waitFor(() => {
+      expect(screen.getByText("Client Bob")).toBeTruthy();
+      expect(screen.getByText("Sent Proposal")).toBeTruthy();
+    });
+
+    // 4. Back to INBOX -> open GitHub Alert -> click Reply -> pre-fills Reply-To address
+    fireEvent.click(screen.getAllByRole("button", { name: /收件箱/ })[0]);
+    fireEvent.click(await screen.findByText("GitHub Alert"));
+    await screen.findByText("Issue updated");
+    fireEvent.click(screen.getByRole("button", { name: "回复" }));
+    await waitFor(() => {
+      const toInput = document.querySelector('input[value="reply+123@reply.github.com"]');
+      expect(toInput).toBeTruthy();
+    });
+  });
 });

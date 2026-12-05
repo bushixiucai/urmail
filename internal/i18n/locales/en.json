@@ -4204,6 +4204,7 @@
   "tg_app.reopen_hint": "Please close and reopen the Mini App from your Telegram chat.",
   "tg_app.reply": "Reply",
   "tg_app.reply_all": "Reply all",
+  "tg_app.reply_to": "Reply-To",
   "tg_app.save_filters": "Save Filter Rules",
   "tg_app.saving": "Saving...",
   "tg_app.search_placeholder": "Search subject or sender...",

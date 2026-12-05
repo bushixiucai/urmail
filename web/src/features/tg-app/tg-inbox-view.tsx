@@ -22,6 +22,8 @@ import type { TgFolder, TgMailAction, TgMailboxBinding, TgMessageItem } from "./
 import {
   formatRelativeMailTime,
   getFolderUnread,
+  isArchiveFolder,
+  isSentOrDraftsFolder,
   localizeFolderName,
   parseSenderVisual,
   sortFoldersForMobile,
@@ -40,7 +42,7 @@ export interface TgInboxViewProps {
   onToggleUnreadOnly: () => void;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
-  onSearchSubmit: () => void;
+  onSearchSubmit: (overrideQuery?: string) => void;
   messages: TgMessageItem[];
   total: number;
   hasMore: boolean;
@@ -63,6 +65,8 @@ function messageKey(item: TgMessageItem, fallbackMailboxId: number, fallbackFold
 interface SwipeRowProps {
   item: TgMessageItem;
   unified: boolean;
+  showRecipient: boolean;
+  canArchive: boolean;
   selectMode: boolean;
   selected: boolean;
   onToggleSelect: () => void;
@@ -74,6 +78,8 @@ interface SwipeRowProps {
 function SwipeMessageRow({
   item,
   unified,
+  showRecipient,
+  canArchive,
   selectMode,
   selected,
   onToggleSelect,
@@ -90,7 +96,8 @@ function SwipeMessageRow({
     locked: null,
   });
 
-  const sender = useMemo(() => parseSenderVisual(item.from), [item.from]);
+  const displayAddress = showRecipient ? item.to || item.from : item.from;
+  const sender = useMemo(() => parseSenderVisual(displayAddress), [displayAddress]);
   const timeLabel = useMemo(() => formatRelativeMailTime(item.date, t), [item.date, t]);
 
   const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
@@ -111,8 +118,10 @@ function SwipeMessageRow({
       startRef.current.locked = Math.abs(dx) > Math.abs(dy) * 1.2 ? "h" : "v";
     }
     if (startRef.current.locked !== "h") return;
+    const minX = canArchive ? -104 : 0;
+    const clamped = Math.max(minX, Math.min(104, dx));
+    if (clamped === 0 && !swiping) return;
     setSwiping(true);
-    const clamped = Math.max(-104, Math.min(104, dx));
     setOffsetX(clamped);
   };
 
@@ -121,7 +130,7 @@ function SwipeMessageRow({
     const finalX = offsetX;
     setSwiping(false);
     setOffsetX(0);
-    if (finalX <= -72) {
+    if (canArchive && finalX <= -72) {
       hapticImpact("medium");
       onSwipeArchive();
     } else if (finalX >= 72) {
@@ -288,6 +297,8 @@ export function TgInboxView({
 
   const isUnified = activeMailboxId === UNIFIED_MAILBOX_ID;
   const sortedFolders = useMemo(() => sortFoldersForMobile(folders), [folders]);
+  const showRecipient = !isUnified && isSentOrDraftsFolder(folder, folders);
+  const canArchive = isUnified || !isArchiveFolder(folder, folders);
 
   const selectedItems = useMemo(
     () =>
@@ -412,7 +423,7 @@ export function TgInboxView({
                 aria-label={t("tg_app.clear_search", { defaultValue: "清空搜索" })}
                 onClick={() => {
                   onSearchQueryChange("");
-                  setTimeout(onSearchSubmit, 0);
+                  onSearchSubmit("");
                 }}
                 className="absolute right-2 top-2 text-muted-foreground"
               >
@@ -504,17 +515,19 @@ export function TgInboxView({
               <Mail className="mr-1 h-3.5 w-3.5" />
               {t("tg_app.mark_unread_short", { defaultValue: "未读" })}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={selectedItems.length === 0 || batchBusy}
-              className="h-7 rounded-lg px-2 text-xs"
-              onClick={() => void runBatch("archive")}
-            >
-              <Archive className="mr-1 h-3.5 w-3.5" />
-              {t("tg_app.archive", { defaultValue: "归档" })}
-            </Button>
+            {canArchive && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={selectedItems.length === 0 || batchBusy}
+                className="h-7 rounded-lg px-2 text-xs"
+                onClick={() => void runBatch("archive")}
+              >
+                <Archive className="mr-1 h-3.5 w-3.5" />
+                {t("tg_app.archive", { defaultValue: "归档" })}
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -563,6 +576,8 @@ export function TgInboxView({
                   key={key}
                   item={m}
                   unified={isUnified}
+                  showRecipient={showRecipient}
+                  canArchive={canArchive}
                   selectMode={selectMode}
                   selected={selectedKeys.has(key)}
                   onToggleSelect={() => toggleSelectItem(m)}

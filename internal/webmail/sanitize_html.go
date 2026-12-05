@@ -345,7 +345,7 @@ func imgSrcURL(src string, opts SanitizeOptions) (url, note string) {
 		if opts.CIDRewriter == nil {
 			return "", NoteCIDUnresolved
 		}
-		if u, ok := opts.CIDRewriter(strings.TrimPrefix(v, "cid:")); ok && u != "" {
+		if u, ok := opts.CIDRewriter(v[4:]); ok && u != "" {
 			return u, ""
 		}
 		return "", NoteCIDUnresolved

@@ -1884,15 +1884,23 @@ func formatUpdatedMailActionCard(existingText, actionCode string, msg i18nBundle
 
 func (b *Bot) buildMailActionButtons(actionCode string, ref MailRef, doneActions map[string]bool, msg i18nBundle) [][]InlineButton {
 	folder := fallbackStr(ref.Folder, "INBOX")
-	q := fmt.Sprintf("mb=%d&folder=%s&uid=%d", ref.MailboxID, url.QueryEscape(folder), ref.UID)
-	openBtn := b.miniAppButton(msg.BtnOpenMsgMiniApp, q)
 
 	if actionCode == "a" || actionCode == "j" {
-		if openBtn != nil {
-			return [][]InlineButton{{*openBtn}}
+		// The message was moved out of its original folder so its old UID is no longer valid.
+		// Point the Mini App button directly to the destination folder instead of a dead UID.
+		destFolder := "Archive"
+		if actionCode == "j" {
+			destFolder = "Spam"
+		}
+		movedQ := fmt.Sprintf("mb=%d&folder=%s", ref.MailboxID, url.QueryEscape(destFolder))
+		if movedBtn := b.miniAppButton(msg.BtnOpenMiniApp, movedQ); movedBtn != nil {
+			return [][]InlineButton{{*movedBtn}}
 		}
 		return [][]InlineButton{}
 	}
+
+	q := fmt.Sprintf("mb=%d&folder=%s&uid=%d", ref.MailboxID, url.QueryEscape(folder), ref.UID)
+	openBtn := b.miniAppButton(msg.BtnOpenMsgMiniApp, q)
 
 	var triage []InlineButton
 	if !doneActions["r"] {

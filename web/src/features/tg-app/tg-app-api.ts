@@ -62,6 +62,7 @@ export interface TgMessageItem {
   uid_validity?: number;
   subject: string;
   from: string;
+  to?: string;
   snippet?: string;
   unread: boolean;
   flagged: boolean;
@@ -102,6 +103,7 @@ export interface TgMessageDetail {
   from: { name?: string; email: string }[];
   to?: { name?: string; email: string }[];
   cc?: { name?: string; email: string }[];
+  reply_to?: { name?: string; email: string }[];
   date?: string;
   message_id?: string;
   text: string;
