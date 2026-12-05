@@ -424,35 +424,12 @@ export function DomainDNSPanel({
               (c) => Boolean(conflictResolutions[conflictKeyOf(c)]),
             );
 
-          return (
-            <div
-              key={plan.id}
-              className="rounded-md border p-4 space-y-3 bg-card min-w-0"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant={
-                      plan.status === "completed"
-                        ? "success"
-                        : plan.status === "draft"
-                          ? "warning"
-                          : "secondary"
-                    }
-                  >
-                    {t(`page.dns.state.${plan.status}`)}
-                  </Badge>
-                  <span className="text-sm font-medium">
-                    {t(`page.dns.kind.${plan.kind}`)}
-                  </span>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {t("page.dns.expires", {
-                    time: formatH23DateTime(plan.expires_at),
-                  })}
-                </span>
-              </div>
+          const isHistorical = ["canceled", "failed", "rolled_back"].includes(
+            plan.status,
+          );
 
+          const bodyContent = (
+            <>
               {plan.last_error_code && (
                 <p className="text-xs text-destructive break-all">
                   <code>{plan.last_error_code}</code>
@@ -479,40 +456,42 @@ export function DomainDNSPanel({
                         <code className="break-all text-foreground">
                           {conflict}
                         </code>
-                        <div className="flex items-center gap-2">
-                          <span className="text-muted-foreground">
-                            {t("dns.conflict.action_label")}:
-                          </span>
-                          <select
-                            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                            value={conflictResolutions[cKey] ?? ""}
-                            onChange={(e) => {
-                              const val = e.target.value as
-                                | DNSConflictAction
-                                | "";
-                              setConflictResolutions((prev) => {
-                                const next = { ...prev };
-                                if (val) {
-                                  next[cKey] = val;
-                                } else {
-                                  delete next[cKey];
-                                }
-                                return next;
-                              });
-                            }}
-                          >
-                            <option value="">--</option>
-                            <option value="overwrite">
-                              {t("dns.conflict.overwrite")}
-                            </option>
-                            <option value="merge">
-                              {t("dns.conflict.merge")}
-                            </option>
-                            <option value="skip">
-                              {t("dns.conflict.skip")}
-                            </option>
-                          </select>
-                        </div>
+                        {plan.status === "draft" && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground">
+                              {t("dns.conflict.action_label")}:
+                            </span>
+                            <select
+                              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                              value={conflictResolutions[cKey] ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value as
+                                  | DNSConflictAction
+                                  | "";
+                                setConflictResolutions((prev) => {
+                                  const next = { ...prev };
+                                  if (val) {
+                                    next[cKey] = val;
+                                  } else {
+                                    delete next[cKey];
+                                  }
+                                  return next;
+                                });
+                              }}
+                            >
+                              <option value="">--</option>
+                              <option value="overwrite">
+                                {t("dns.conflict.overwrite")}
+                              </option>
+                              <option value="merge">
+                                {t("dns.conflict.merge")}
+                              </option>
+                              <option value="skip">
+                                {t("dns.conflict.skip")}
+                              </option>
+                            </select>
+                          </div>
+                        )}
                       </div>
                       );
                     })}
@@ -640,6 +619,56 @@ export function DomainDNSPanel({
                   </>
                 )}
               </div>
+            </>
+          );
+
+          const headerSummary = (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    plan.status === "completed"
+                      ? "success"
+                      : plan.status === "draft"
+                        ? "warning"
+                        : "secondary"
+                  }
+                >
+                  {t(`page.dns.state.${plan.status}`)}
+                </Badge>
+                <span className="text-sm font-medium">
+                  {t(`page.dns.kind.${plan.kind}`)}
+                </span>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {t("page.dns.expires", {
+                  time: formatH23DateTime(plan.expires_at),
+                })}
+              </span>
+            </div>
+          );
+
+          if (isHistorical) {
+            return (
+              <details
+                key={plan.id}
+                className="rounded-md border p-3 bg-muted/20 min-w-0"
+              >
+                <summary className="cursor-pointer list-none flex items-center justify-between gap-2">
+                  {headerSummary}
+                </summary>
+                <div className="mt-3 space-y-3">{bodyContent}</div>
+              </details>
+            );
+          }
+
+          return (
+            <div
+              key={plan.id}
+              className="rounded-md border p-4 space-y-3 bg-card min-w-0"
+            >
+              {headerSummary}
+              {bodyContent}
             </div>
           );
         })

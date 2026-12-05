@@ -316,7 +316,7 @@ func (w *Worker) verifyDNS(ctx context.Context, d store.PlatformDNSDomainRow) er
 							}
 						}
 					}
-				} else if value == r.Value {
+				} else if value == r.Value || (strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Value)), "v=dkim1") && dkimEquivalent(value, r.Value)) {
 					matched = true
 				}
 			}

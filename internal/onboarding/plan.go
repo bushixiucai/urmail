@@ -160,7 +160,9 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 				candidates = append(candidates, r)
 				continue
 			}
-			if EqualValue(r.Record, wanted) || (wanted.Type == "TXT" && strings.HasPrefix(strings.ToLower(wanted.Value), "v=dmarc1") && validDMARC(r.Value)) {
+			if EqualValue(r.Record, wanted) ||
+				(wanted.Type == "TXT" && strings.HasPrefix(strings.ToLower(wanted.Value), "v=dmarc1") && validDMARC(r.Value)) ||
+				(wanted.Type == "TXT" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(wanted.Value)), "v=dkim1") && dkimEquivalent(r.Value, wanted.Value)) {
 				equal = true
 				continue
 			}
@@ -235,6 +237,71 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 		}
 	}
 	return out, nil
+}
+
+func dkimEquivalent(observed, expected string) bool {
+	parse := func(raw string) (map[string]string, bool) {
+		s := strings.TrimSpace(raw)
+		s = strings.Trim(s, `"`)
+		tags := map[string]string{}
+		for _, part := range strings.Split(s, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				return nil, false
+			}
+			k = strings.ToLower(strings.TrimSpace(k))
+			v = strings.TrimSpace(v)
+			if _, exists := tags[k]; exists {
+				return nil, false
+			}
+			tags[k] = v
+		}
+		if !strings.EqualFold(tags["v"], "dkim1") {
+			return nil, false
+		}
+		return tags, true
+	}
+	obsTags, ok1 := parse(observed)
+	expTags, ok2 := parse(expected)
+	if !ok1 || !ok2 {
+		return false
+	}
+	obsK := strings.ToLower(obsTags["k"])
+	if obsK == "" {
+		obsK = "rsa"
+	}
+	expK := strings.ToLower(expTags["k"])
+	if expK == "" {
+		expK = "rsa"
+	}
+	if obsK != expK {
+		return false
+	}
+	obsP := strings.Join(strings.Fields(obsTags["p"]), "")
+	expP := strings.Join(strings.Fields(expTags["p"]), "")
+	if expP == "" || obsP != expP {
+		return false
+	}
+	if h := strings.ToLower(obsTags["h"]); h != "" {
+		hasSHA256 := false
+		for _, alg := range strings.Split(h, ":") {
+			if strings.TrimSpace(alg) == "sha256" {
+				hasSHA256 = true
+				break
+			}
+		}
+		if !hasSHA256 {
+			return false
+		}
+	}
+	if s := strings.ToLower(obsTags["s"]); s != "" && s != "*" && s != "email" {
+		return false
+	}
+	return true
 }
 
 func validDMARC(value string) bool {

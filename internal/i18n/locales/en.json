@@ -1563,7 +1563,7 @@
   "page.dns.kind": "Operation method",
   "page.dns.kind.managed": "Import existing records and host NS here",
   "page.dns.kind.manual": "Manual configuration guidance",
-  "page.dns.kind.provider": "Provider API (tenant credentials required)",
+  "page.dns.kind.provider": "DNS Provider API Sync",
   "page.dns.legacy_token": "DNSPod legacy DToken (ID,Token; not Tencent Cloud SecretId)",
   "page.dns.managed": "Managed NS",
   "page.dns.managed_notice": "Managed NS mode requires importing and reviewing existing website, subdomain and third-party records before confirming the complete set and switching nameservers yourself. No apex website address is synthesized.",
