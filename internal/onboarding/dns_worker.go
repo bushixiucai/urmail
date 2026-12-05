@@ -153,7 +153,7 @@ func (s *Service) applyDNS(ctx context.Context, p store.DnsChangePlans) error {
 		if json.Unmarshal(a.AfterRecord, &after) != nil {
 			return errors.New("DNS_PLAN_INVALID")
 		}
-		if a.Kind == "update" {
+		if a.Kind == "update" || a.Kind == "delete" {
 			old = &dnsprovider.RemoteRecord{}
 			if json.Unmarshal(a.BeforeRecord, old) != nil {
 				return errors.New("DNS_PLAN_INVALID")
@@ -170,21 +170,28 @@ func (s *Service) applyDNS(ctx context.Context, p store.DnsChangePlans) error {
 			return err
 		}
 		var result dnsprovider.RemoteRecord
-		if old == nil {
+		removed := a.Kind == "delete"
+		switch a.Kind {
+		case "create":
 			result, err = manager.Create(ctx, zone, after)
-		} else {
+		case "update":
 			result, err = manager.Update(ctx, zone, *old, after)
+		case "delete":
+			result = *old
+			err = manager.Delete(ctx, zone, *old)
+		default:
+			err = errors.New("DNS_PLAN_INVALID")
 		}
 		if err != nil {
 			_ = s.finishDNSAction(ctx, p, a, "uncertain", dnsprovider.RemoteRecord{}, false)
 			return errors.New("DNS_RESULT_UNKNOWN")
 		}
-		observed, observedResult, observeErr := observeDNSWrite(ctx, manager, zone, current, result, false)
+		observed, observedResult, observeErr := observeDNSWrite(ctx, manager, zone, current, result, removed)
 		if observeErr != nil {
 			_ = s.finishDNSAction(ctx, p, a, "uncertain", result, false)
 			return observeErr
 		}
-		if err = s.finishDNSAction(ctx, p, a, "applied", observedResult, old == nil); err != nil {
+		if err = s.finishDNSAction(ctx, p, a, "applied", observedResult, a.Kind == "create"); err != nil {
 			return err
 		}
 		current = observed
@@ -206,6 +213,21 @@ func validatePlannedActions(fqdn string, actions []Action) error {
 			if a.Before == nil {
 				return errors.New("DNS_PLAN_INVALID")
 			}
+		case "delete":
+			if a.Before == nil {
+				return errors.New("DNS_PLAN_INVALID")
+			}
+			bName := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.Before.Name), "."))
+			if bName == "@" {
+				bName = domain
+			}
+			if bName != domain && !strings.HasSuffix(bName, "."+domain) {
+				return errors.New("DNS_RECORD_OUTSIDE_OWNED_DOMAIN")
+			}
+			if strings.HasPrefix(bName, "_urmail-verify.") {
+				return errors.New("DNS_OWNERSHIP_CHALLENGE_NOT_MANAGED")
+			}
+			continue
 		default:
 			return errors.New("DNS_PLAN_INVALID")
 		}

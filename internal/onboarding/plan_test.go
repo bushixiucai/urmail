@@ -120,4 +120,21 @@ func TestBuildChangesWithOptions(t *testing.T) {
 	if len(fullMsgChanges.Conflicts) != 0 || len(fullMsgChanges.Actions) != 2 {
 		t.Fatalf("expected 0 conflicts and 2 actions with full-message keys, got %+v", fullMsgChanges)
 	}
+
+	dupSPF := []dnsprovider.RemoteRecord{
+		{ID: "spf1", Record: dnsprovider.Record{Type: "TXT", Name: "example.test", Value: `"v=spf1 mx -all"`, TTL: 300}},
+		{ID: "spf2", Record: dnsprovider.Record{Type: "TXT", Name: "example.test", Value: "v=spf1 mx -all", TTL: 300}},
+	}
+	dupChanges, err := BuildChangesWithOptions("example.test", dupSPF, []dnsprovider.Record{{Type: "TXT", Name: "@", Value: "v=spf1 mx -all", TTL: 300}}, PlanOptions{
+		ConflictResolutions: map[string]string{"TXT example.test": "overwrite"},
+	})
+	if err != nil {
+		t.Fatalf("duplicate SPF resolution error: %v", err)
+	}
+	if len(dupChanges.Conflicts) != 0 || len(dupChanges.Actions) != 1 || dupChanges.Actions[0].Kind != "delete" || dupChanges.Actions[0].Before == nil || dupChanges.Actions[0].Before.ID != "spf2" {
+		t.Fatalf("expected 1 delete action for duplicate spf2, got %+v", dupChanges)
+	}
+	if err := validatePlannedActions("example.test", dupChanges.Actions); err != nil {
+		t.Fatalf("validatePlannedActions rejected delete action: %v", err)
+	}
 }

@@ -65,11 +65,43 @@ func Digest(v any) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
+func unquoteTXT(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) < 2 || !strings.HasPrefix(s, `"`) || !strings.HasSuffix(s, `"`) {
+		return s
+	}
+	var out strings.Builder
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			out.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if inQuotes {
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
+}
+
 func canonical(record dnsprovider.Record) dnsprovider.Record {
 	record.Name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Name), "."))
 	record.Type = dnsprovider.RecordType(strings.ToUpper(string(record.Type)))
 	if record.Type == dnsprovider.RecordTypeMX || record.Type == dnsprovider.RecordTypeCNAME || record.Type == "NS" {
 		record.Value = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Value), "."))
+	} else if record.Type == dnsprovider.RecordTypeTXT {
+		record.Value = unquoteTXT(record.Value)
 	}
 	return record
 }
@@ -149,7 +181,7 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 			continue
 		}
 		var candidates []dnsprovider.RemoteRecord
-		equal := false
+		var matchedRemotes []dnsprovider.RemoteRecord
 		for _, raw := range existing {
 			r := raw
 			r.Record = canonical(r.Record)
@@ -163,7 +195,7 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 			if EqualValue(r.Record, wanted) ||
 				(wanted.Type == "TXT" && strings.HasPrefix(strings.ToLower(wanted.Value), "v=dmarc1") && validDMARC(r.Value)) ||
 				(wanted.Type == "TXT" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(wanted.Value)), "v=dkim1") && dkimEquivalent(r.Value, wanted.Value)) {
-				equal = true
+				matchedRemotes = append(matchedRemotes, r)
 				continue
 			}
 			if r.Type == dnsprovider.RecordTypeCNAME || wanted.Type == dnsprovider.RecordTypeCNAME {
@@ -187,16 +219,22 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 		}
 		conflictKey := string(wanted.Type) + " " + wanted.Name
 		resolution := resolveConflictAction(conflictKey, opts.ConflictResolutions)
-		if equal && len(candidates) == 0 {
+		if len(matchedRemotes) == 1 && len(candidates) == 0 {
 			continue
 		}
-		if equal {
+		if len(matchedRemotes) >= 1 {
 			switch resolution {
 			case "skip":
 				continue
-			case "overwrite":
-				old := candidates[0]
-				out.Actions = append(out.Actions, Action{Kind: "update", Before: &old, After: wanted})
+			case "overwrite", "delete", "clean":
+				for _, extra := range matchedRemotes[1:] {
+					dup := extra
+					out.Actions = append(out.Actions, Action{Kind: "delete", Before: &dup})
+				}
+				for _, extra := range candidates {
+					dup := extra
+					out.Actions = append(out.Actions, Action{Kind: "delete", Before: &dup})
+				}
 				continue
 			default:
 				out.Conflicts = append(out.Conflicts, conflictKey+" has duplicate incompatible records")
@@ -229,9 +267,13 @@ func BuildChangesWithOptions(domain string, existing []dnsprovider.RemoteRecord,
 		switch resolution {
 		case "skip":
 			continue
-		case "overwrite":
+		case "overwrite", "delete", "clean":
 			old := candidates[0]
 			out.Actions = append(out.Actions, Action{Kind: "update", Before: &old, After: wanted})
+			for _, extra := range candidates[1:] {
+				dup := extra
+				out.Actions = append(out.Actions, Action{Kind: "delete", Before: &dup})
+			}
 		default:
 			out.Conflicts = append(out.Conflicts, conflictKey+" requires manual resolution")
 		}

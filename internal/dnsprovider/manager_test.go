@@ -136,3 +136,25 @@ func TestProviderErrorsAndRedirectsDoNotLeakCredential(t *testing.T) {
 		t.Fatal("secret-bearing redirect followed")
 	}
 }
+
+func TestCloudflareTXTQuotingAndChunking(t *testing.T) {
+	short := formatCloudflareTXT("v=spf1 mx -all")
+	if short != `"v=spf1 mx -all"` {
+		t.Fatalf("unexpected short TXT format: %s", short)
+	}
+	if got := unquoteCloudflareTXT(short); got != "v=spf1 mx -all" {
+		t.Fatalf("unexpected unquote short: %q", got)
+	}
+
+	longVal := "v=DKIM1; k=rsa; p=" + strings.Repeat("A", 300)
+	chunked := formatCloudflareTXT(longVal)
+	if !strings.Contains(chunked, `""`) {
+		t.Fatalf("expected >255 byte TXT to be chunked into quoted strings: %s", chunked)
+	}
+	if got := unquoteCloudflareTXT(chunked); got != longVal {
+		t.Fatalf("chunked round-trip mismatch: got len=%d want len=%d", len(got), len(longVal))
+	}
+	if got := unquoteCloudflareTXT(`"part1" "part2"`); got != "part1part2" {
+		t.Fatalf("space-separated quoted TXT unquote mismatch: %q", got)
+	}
+}

@@ -68,6 +68,16 @@ func workflowToDomainRow(d store.PlatformDNSDomainWorkflow) store.PlatformDNSDom
 // CheckDomainDNS probes live public DNS for a domain and compares it against the
 // desired records produced by DomainDigest.
 func CheckDomainDNS(ctx context.Context, resolver Resolver, d store.PlatformDNSDomainWorkflow, hostname string, nameservers []string) (DNSCheckResult, error) {
+	return checkDomainDNSWithService(ctx, nil, resolver, d, hostname, nameservers)
+}
+
+// CheckDomainDNS probes live public DNS for a domain including enabled transport
+// security (MTA-STS / TLS-RPT) records when available.
+func (s *Service) CheckDomainDNS(ctx context.Context, resolver Resolver, d store.PlatformDNSDomainWorkflow, nameservers []string) (DNSCheckResult, error) {
+	return checkDomainDNSWithService(ctx, s, resolver, d, s.Hostname, nameservers)
+}
+
+func checkDomainDNSWithService(ctx context.Context, svc *Service, resolver Resolver, d store.PlatformDNSDomainWorkflow, hostname string, nameservers []string) (DNSCheckResult, error) {
 	if resolver == nil {
 		resolver = NewFallbackResolver()
 	}
@@ -97,7 +107,13 @@ func CheckDomainDNS(ctx context.Context, resolver Resolver, d store.PlatformDNSD
 		}
 	}
 
-	_, desired, err := DomainDigest(row, hostname)
+	var desired []dnsprovider.Record
+	var err error
+	if svc != nil && svc.Pool != nil {
+		_, desired, err = svc.domainDigest(ctx, row)
+	} else {
+		_, desired, err = DomainDigest(row, hostname)
+	}
 	if err != nil {
 		if d.Status == "pending_dns" && !d.DkimPrivateKey.Valid {
 			result.HealthStatus = computeHealthStatus(result.Records)
@@ -123,6 +139,18 @@ func CheckDomainDNS(ctx context.Context, resolver Resolver, d store.PlatformDNSD
 				result.Records = append(result.Records, checkSPFRecord(ctx, resolver, r))
 			case strings.HasPrefix(lowerVal, "v=dmarc1"):
 				check := checkDMARCRecord(ctx, resolver, r)
+				result.Records = append(result.Records, check)
+				if check.Status != "ok" {
+					result.AdvisoryWarnings = append(result.AdvisoryWarnings, advisoryKey(check.Key, check.Status))
+				}
+			case strings.HasPrefix(lowerVal, "v=stsv1"):
+				check := checkOptionalTXTRecord(ctx, resolver, r, "mta_sts_policy", "v=stsv1")
+				result.Records = append(result.Records, check)
+				if check.Status != "ok" {
+					result.AdvisoryWarnings = append(result.AdvisoryWarnings, advisoryKey(check.Key, check.Status))
+				}
+			case strings.HasPrefix(lowerVal, "v=tlsrptv1"):
+				check := checkOptionalTXTRecord(ctx, resolver, r, "tls_rpt", "v=tlsrptv1")
 				result.Records = append(result.Records, check)
 				if check.Status != "ok" {
 					result.AdvisoryWarnings = append(result.AdvisoryWarnings, advisoryKey(check.Key, check.Status))
@@ -402,10 +430,58 @@ func checkDMARCRecord(ctx context.Context, resolver Resolver, r dnsprovider.Reco
 	return check
 }
 
+func checkOptionalTXTRecord(ctx context.Context, resolver Resolver, r dnsprovider.Record, key, prefix string) DNSRecordCheck {
+	check := DNSRecordCheck{
+		Key:      key,
+		Type:     "TXT",
+		Name:     r.Name,
+		Expected: r.Value,
+		Observed: []string{},
+		Required: false,
+		Status:   "missing",
+	}
+	values, err := resolver.LookupTXT(ctx, r.Name)
+	if err != nil {
+		check.FixHint = "add_" + key + "_record"
+		return check
+	}
+	count := 0
+	matched := false
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if !strings.HasPrefix(strings.ToLower(trimmed), strings.ToLower(prefix)) {
+			continue
+		}
+		count++
+		check.Observed = append(check.Observed, trimmed)
+		if trimmed == strings.TrimSpace(r.Value) {
+			matched = true
+		}
+	}
+	switch {
+	case count == 0:
+		check.Status = "missing"
+		check.FixHint = "add_" + key + "_record"
+	case count > 1:
+		check.Status = "conflict"
+		check.FixHint = "remove_duplicate_" + key
+	case matched:
+		check.Status = "ok"
+	default:
+		check.Status = "mismatch"
+		check.FixHint = "update_" + key + "_record"
+	}
+	return check
+}
+
 func checkCNAMERecord(ctx context.Context, resolver Resolver, r dnsprovider.Record) DNSRecordCheck {
 	key := "autoconfig"
-	if strings.HasPrefix(strings.ToLower(r.Name), "autodiscover.") {
+	lowerName := strings.ToLower(r.Name)
+	switch {
+	case strings.HasPrefix(lowerName, "autodiscover."):
 		key = "autodiscover"
+	case strings.HasPrefix(lowerName, "mta-sts."):
+		key = "mta_sts"
 	}
 	expected := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Value)), ".")
 	check := DNSRecordCheck{

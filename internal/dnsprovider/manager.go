@@ -305,6 +305,9 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 			}
 			for _, row := range rows {
 				value := row.Value
+				if row.Type == RecordTypeTXT {
+					value = unquoteCloudflareTXT(value)
+				}
 
 				batch = append(batch, RemoteRecord{ID: row.ID, Record: Record{row.Type, strings.TrimSuffix(strings.ToLower(row.Name), "."), value, row.Priority, row.TTL}, Proxied: row.Proxied})
 			}
@@ -419,6 +422,59 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 	}
 	return nil, ErrProvider
 }
+func formatCloudflareTXT(raw string) string {
+	val := unquoteCloudflareTXT(raw)
+	if val == "" {
+		return `""`
+	}
+	var out strings.Builder
+	const maxChunk = 255
+	for len(val) > 0 {
+		n := len(val)
+		if n > maxChunk {
+			n = maxChunk
+		}
+		chunk := val[:n]
+		val = val[n:]
+		escaped := strings.ReplaceAll(chunk, `\`, `\\`)
+		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+		out.WriteByte('"')
+		out.WriteString(escaped)
+		out.WriteByte('"')
+	}
+	return out.String()
+}
+
+func unquoteCloudflareTXT(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) < 2 || !strings.HasPrefix(s, `"`) || !strings.HasSuffix(s, `"`) {
+		return s
+	}
+	var out strings.Builder
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			out.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if inQuotes {
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
+}
+
 func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, record Record, remove bool) (RemoteRecord, error) {
 	if !validZoneRecord(zone, record) {
 		return RemoteRecord{}, errors.New("DNS_RECORD_OUTSIDE_AUTHORIZED_ZONE")
@@ -435,7 +491,11 @@ func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, re
 		if remove {
 			method = http.MethodDelete
 		}
-		payload := map[string]any{"type": record.Type, "name": record.Name, "content": record.Value, "ttl": max(record.TTL, 60), "proxied": false}
+		content := record.Value
+		if record.Type == RecordTypeTXT {
+			content = formatCloudflareTXT(content)
+		}
+		payload := map[string]any{"type": record.Type, "name": record.Name, "content": content, "ttl": max(record.TTL, 60), "proxied": false}
 		if record.Type == RecordTypeMX {
 			payload["priority"] = record.Priority
 		}
