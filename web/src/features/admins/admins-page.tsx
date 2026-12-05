@@ -85,7 +85,7 @@ export interface AdminDomainOption {
 interface AdminsResponse {
   admins: AdminRecord[];
   presets: PresetInfo[];
-  permissions: PermissionInfo[];
+  permissions: (PermissionInfo | string)[];
   domains: AdminDomainOption[];
 }
 
@@ -136,7 +136,9 @@ export function AdminsPage() {
   const [loading, setLoading] = useState(true);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
   const [presets, setPresets] = useState<PresetInfo[]>([]);
-  const [permissionInfos, setPermissionInfos] = useState<PermissionInfo[]>([]);
+  const [permissionInfos, setPermissionInfos] = useState<
+    (PermissionInfo | string)[]
+  >([]);
   const [domains, setDomains] = useState<AdminDomainOption[]>([]);
   const [notice, setNotice] = useState<{
     variant: "success" | "error";
@@ -195,14 +197,24 @@ export function AdminsPage() {
     if (!permissionInfos.length) return DEFAULT_PERMISSION_GROUPS;
     const grouped = new Map<string, string[]>();
     for (const info of permissionInfos) {
-      const list = grouped.get(info.group) ?? [];
-      list.push(info.id);
-      grouped.set(info.group, list);
+      const id = typeof info === "string" ? info : info?.id;
+      if (!id) continue;
+      const group =
+        typeof info === "string"
+          ? id.includes(":")
+            ? id.split(":")[0]
+            : "other"
+          : info.group || (id.includes(":") ? id.split(":")[0] : "other");
+      const list = grouped.get(group) ?? [];
+      list.push(id);
+      grouped.set(group, list);
     }
-    return Array.from(grouped.entries()).map(([group, perms]) => ({
-      group,
-      perms,
-    }));
+    return grouped.size > 0
+      ? Array.from(grouped.entries()).map(([group, perms]) => ({
+          group,
+          perms,
+        }))
+      : DEFAULT_PERMISSION_GROUPS;
   }, [permissionInfos]);
 
   const superAdminCount = useMemo(

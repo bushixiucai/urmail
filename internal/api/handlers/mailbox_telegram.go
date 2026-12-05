@@ -24,6 +24,44 @@ type MailboxTelegramHandler struct {
 	Telegram *telegrambridge.Store
 }
 
+func buildMailboxTelegramBindingResponse(rt telegrambridge.RuntimeConfig, mb *telegrambridge.MailboxBinding) gin.H {
+	var telegramUsername string
+	var notifyEnabled, isDefault, autoSummaryOnMatch bool
+	contentPolicy := telegrambridge.ContentPolicyNotifyOnly
+	filters := telegrambridge.MailboxFilters{
+		Senders: []string{},
+		Folders: []string{},
+	}
+	if mb != nil {
+		telegramUsername = mb.TelegramUsername
+		notifyEnabled = mb.NotifyEnabled
+		isDefault = mb.IsDefault
+		autoSummaryOnMatch = mb.AutoSummaryOnMatch
+		if mb.ContentPolicy != "" {
+			contentPolicy = mb.ContentPolicy
+		}
+		if mb.Filters.Senders != nil {
+			filters.Senders = mb.Filters.Senders
+		}
+		if mb.Filters.Folders != nil {
+			filters.Folders = mb.Filters.Folders
+		}
+	}
+	return gin.H{
+		"enabled":               rt.Enabled,
+		"plugin_enabled":        rt.Enabled,
+		"bot_username":          rt.BotUsername,
+		"tenant_content_policy": contentPolicy,
+		"bound":                 mb != nil,
+		"binding":               mb,
+		"telegram_username":     telegramUsername,
+		"notify_enabled":        notifyEnabled,
+		"is_default":            isDefault,
+		"auto_summary_on_match": autoSummaryOnMatch,
+		"filters":               filters,
+	}
+}
+
 // GetBinding returns the authenticated mailbox's Telegram binding and policy.
 func (h *MailboxTelegramHandler) GetBinding(c *gin.Context) {
 	session, ok := middleware.GetMailboxSession(c)
@@ -45,12 +83,7 @@ func (h *MailboxTelegramHandler) GetBinding(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"enabled":      rt.Enabled,
-		"bot_username": rt.BotUsername,
-		"bound":        mb != nil,
-		"binding":      mb,
-	})
+	c.JSON(http.StatusOK, buildMailboxTelegramBindingResponse(rt, mb))
 }
 
 // UpdateBinding updates notify_enabled, filters, auto_summary_on_match, or is_default.
@@ -74,6 +107,11 @@ func (h *MailboxTelegramHandler) UpdateBinding(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
+	rt, err := h.Telegram.GetRuntimeConfig(c.Request.Context())
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	mb, err := h.Telegram.UpdateMailboxBinding(c.Request.Context(), session.TenantID, session.MailboxID, req.NotifyEnabled, req.Filters, req.AutoSummaryOnMatch, req.IsDefault)
 	if errors.Is(err, telegrambridge.ErrBindingNotFound) {
 		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
@@ -83,7 +121,7 @@ func (h *MailboxTelegramHandler) UpdateBinding(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"binding": mb})
+	c.JSON(http.StatusOK, buildMailboxTelegramBindingResponse(rt, mb))
 }
 
 // DeleteBinding unbinds Telegram from this mailbox and revokes its app password.

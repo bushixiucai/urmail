@@ -17,6 +17,95 @@ interface SchemaProperty {
   default?: unknown;
   enum?: string[];
   format?: string;
+  items?: SchemaProperty;
+  properties?: Record<string, SchemaProperty>;
+}
+
+function formatArrayValue(raw: unknown): string {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item)).join(", ");
+  }
+  if (typeof raw === "string") {
+    return raw;
+  }
+  return "";
+}
+
+function parseArrayInput(text: string, itemType?: string): unknown[] {
+  const parts = text
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (itemType === "integer") {
+    const out: number[] = [];
+    for (const part of parts) {
+      if (/^-?\d+$/.test(part)) {
+        const n = Number.parseInt(part, 10);
+        if (Number.isSafeInteger(n)) out.push(n);
+      }
+    }
+    return out;
+  }
+  if (itemType === "number") {
+    const out: number[] = [];
+    for (const part of parts) {
+      const n = Number(part);
+      if (Number.isFinite(n)) out.push(n);
+    }
+    return out;
+  }
+  return text
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+interface ArrayFieldInputProps {
+  id?: string;
+  value: unknown;
+  itemType?: string;
+  required?: boolean;
+  onChange: (next: unknown[]) => void;
+}
+
+function ArrayFieldInput({
+  id,
+  value,
+  itemType,
+  required,
+  onChange,
+}: ArrayFieldInputProps) {
+  const [text, setText] = useState(() => formatArrayValue(value));
+  const serialized = formatArrayValue(value);
+
+  useEffect(() => {
+    setText((prev) => {
+      const prevParsed = JSON.stringify(parseArrayInput(prev, itemType));
+      const nextParsed = JSON.stringify(
+        Array.isArray(value) ? value : parseArrayInput(serialized, itemType),
+      );
+      return prevParsed === nextParsed ? prev : serialized;
+    });
+  }, [serialized, itemType, value]);
+
+  return (
+    <Input
+      id={id}
+      type="text"
+      value={text}
+      placeholder={
+        itemType === "integer" || itemType === "number"
+          ? "123456, -100123456"
+          : "item1, item2"
+      }
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setText(nextText);
+        onChange(parseArrayInput(nextText, itemType));
+      }}
+      required={required}
+    />
+  );
 }
 
 interface JsonSchemaFormProps {
@@ -95,101 +184,171 @@ export function JsonSchemaForm({
           {t("page.open_platform.plugins.use_json_editor")}
         </button>
       </div>
-      {Object.entries(props).map(([key, prop]) => {
-        const currentVal = value[key] ?? prop.default;
-        const label = prop.title ?? key;
-        const isReq = required.has(key);
+      {Object.entries(props).map(([key, prop]) =>
+        renderSchemaField(key, prop, value, onChange, required.has(key)),
+      )}
+    </div>
+  );
+}
 
-        if (prop.type === "boolean") {
-          return (
-            <div
-              key={key}
-              className="flex items-center justify-between rounded-md border p-2.5"
-            >
-              <div className="space-y-0.5">
-                <div className="text-xs font-medium">
-                  {label}
-                  {isReq && <span className="text-destructive ml-0.5">*</span>}
-                </div>
-                {prop.description && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {prop.description}
-                  </p>
-                )}
-              </div>
-              <Switch
-                checked={Boolean(currentVal)}
-                onCheckedChange={(checked) =>
-                  onChange({ ...value, [key]: checked })
-                }
-              />
-            </div>
-          );
-        }
+function renderSchemaField(
+  key: string,
+  prop: SchemaProperty,
+  value: Record<string, unknown>,
+  onChange: (next: Record<string, unknown>) => void,
+  isReq: boolean,
+  prefix = "",
+) {
+  const fieldId = prefix ? `${prefix}.${key}` : key;
+  const currentVal = value[key] ?? prop.default;
+  const label = prop.title ?? key;
 
-        if (Array.isArray(prop.enum) && prop.enum.length > 0) {
-          return (
-            <div key={key} className="space-y-1">
-              <label className="text-xs font-medium">
-                {label}
-                {isReq && <span className="text-destructive ml-0.5">*</span>}
-              </label>
-              <Select
-                value={String(currentVal ?? prop.enum[0])}
-                onValueChange={(v) => onChange({ ...value, [key]: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {prop.enum.map((opt) => (
-                    <SelectItem key={opt} value={opt}>
-                      {opt}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {prop.description && (
-                <p className="text-[11px] text-muted-foreground">
-                  {prop.description}
-                </p>
-              )}
-            </div>
-          );
-        }
-
-        const isNumeric = prop.type === "number" || prop.type === "integer";
-        const isSecret =
-          prop.format === "password" ||
-          key.toLowerCase().includes("secret") ||
-          key.toLowerCase().includes("token");
-
-        return (
-          <div key={key} className="space-y-1">
-            <label className="text-xs font-medium">
-              {label}
-              {isReq && <span className="text-destructive ml-0.5">*</span>}
-            </label>
-            <Input
-              type={isSecret ? "password" : isNumeric ? "number" : "text"}
-              value={currentVal === undefined ? "" : String(currentVal)}
-              onChange={(e) => {
-                const v = e.target.value;
-                onChange({
-                  ...value,
-                  [key]: isNumeric ? (v === "" ? undefined : Number(v)) : v,
-                });
-              }}
-              required={isReq}
-            />
-            {prop.description && (
-              <p className="text-[11px] text-muted-foreground">
-                {prop.description}
-              </p>
-            )}
+  if (prop.type === "boolean") {
+    return (
+      <div
+        key={fieldId}
+        className="flex items-center justify-between rounded-md border p-2.5"
+      >
+        <div className="space-y-0.5">
+          <div className="text-xs font-medium">
+            {label}
+            {isReq && <span className="text-destructive ml-0.5">*</span>}
           </div>
-        );
-      })}
+          {prop.description && (
+            <p className="text-[11px] text-muted-foreground">
+              {prop.description}
+            </p>
+          )}
+        </div>
+        <Switch
+          checked={Boolean(currentVal)}
+          onCheckedChange={(checked) =>
+            onChange({ ...value, [key]: checked })
+          }
+        />
+      </div>
+    );
+  }
+
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+    return (
+      <div key={fieldId} className="space-y-1">
+        <label className="text-xs font-medium">
+          {label}
+          {isReq && <span className="text-destructive ml-0.5">*</span>}
+        </label>
+        <Select
+          value={String(currentVal ?? prop.enum[0])}
+          onValueChange={(v) => onChange({ ...value, [key]: v })}
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {prop.enum.map((opt) => (
+              <SelectItem key={opt} value={opt}>
+                {opt}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {prop.description && (
+          <p className="text-[11px] text-muted-foreground">
+            {prop.description}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (prop.type === "array") {
+    return (
+      <div key={fieldId} className="space-y-1">
+        <label htmlFor={fieldId} className="text-xs font-medium">
+          {label}
+          {isReq && <span className="text-destructive ml-0.5">*</span>}
+        </label>
+        <ArrayFieldInput
+          id={fieldId}
+          value={currentVal}
+          itemType={prop.items?.type}
+          required={isReq}
+          onChange={(arr) => onChange({ ...value, [key]: arr })}
+        />
+        {prop.description && (
+          <p className="text-[11px] text-muted-foreground">
+            {prop.description}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (
+    prop.type === "object" &&
+    prop.properties &&
+    Object.keys(prop.properties).length > 0
+  ) {
+    const childValue =
+      value[key] && typeof value[key] === "object" && !Array.isArray(value[key])
+        ? (value[key] as Record<string, unknown>)
+        : {};
+    return (
+      <div key={fieldId} className="space-y-2.5 rounded-md border p-3">
+        <div className="space-y-0.5">
+          <div className="text-xs font-medium">{label}</div>
+          {prop.description && (
+            <p className="text-[11px] text-muted-foreground">
+              {prop.description}
+            </p>
+          )}
+        </div>
+        <div className="space-y-2.5">
+          {Object.entries(prop.properties).map(([childKey, childProp]) =>
+            renderSchemaField(
+              childKey,
+              childProp,
+              childValue,
+              (nextChild) => onChange({ ...value, [key]: nextChild }),
+              false,
+              fieldId,
+            ),
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const isNumeric = prop.type === "number" || prop.type === "integer";
+  const isSecret =
+    prop.format === "password" ||
+    key.toLowerCase().includes("secret") ||
+    key.toLowerCase().includes("token");
+
+  return (
+    <div key={fieldId} className="space-y-1">
+      <label htmlFor={fieldId} className="text-xs font-medium">
+        {label}
+        {isReq && <span className="text-destructive ml-0.5">*</span>}
+      </label>
+      <Input
+        id={fieldId}
+        type={isSecret ? "password" : isNumeric ? "number" : "text"}
+        value={currentVal === undefined ? "" : String(currentVal)}
+        onChange={(e) => {
+          const v = e.target.value;
+          onChange({
+            ...value,
+            [key]: isNumeric ? (v === "" ? undefined : Number(v)) : v,
+          });
+        }}
+        required={isReq}
+      />
+      {prop.description && (
+        <p className="text-[11px] text-muted-foreground">
+          {prop.description}
+        </p>
+      )}
     </div>
   );
 }

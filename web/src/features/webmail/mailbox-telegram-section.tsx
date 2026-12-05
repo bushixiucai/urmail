@@ -16,7 +16,8 @@ import { toast } from "@/components/ui/toast";
 import { getMailboxToken, hasMailboxSession } from "./mailbox-api";
 
 export interface MailboxTelegramBinding {
-  plugin_enabled: boolean;
+  plugin_enabled?: boolean;
+  enabled?: boolean;
   tenant_content_policy?: string;
   bot_username?: string;
   bound: boolean;
@@ -120,7 +121,10 @@ export function MailboxTelegramSection() {
       const data = await mailboxTelegramRequest<MailboxTelegramBinding>(
         "/api/v1/mailbox/telegram/binding",
       );
-      setBinding(data);
+      setBinding({
+        ...data,
+        plugin_enabled: Boolean(data.plugin_enabled ?? data.enabled),
+      });
       setSendersInput((data.filters?.senders ?? []).join(", "));
       setFoldersInput((data.filters?.folders ?? []).join(", "));
       if (data.bound) setBindToken(null);
@@ -164,7 +168,12 @@ export function MailboxTelegramSection() {
         "/api/v1/mailbox/telegram/binding",
         { method: "PATCH", body: patch },
       );
-      setBinding(updated);
+      setBinding({
+        ...updated,
+        plugin_enabled: Boolean(
+          updated.plugin_enabled ?? updated.enabled ?? binding.plugin_enabled,
+        ),
+      });
       setSendersInput((updated.filters?.senders ?? []).join(", "));
       setFoldersInput((updated.filters?.folders ?? []).join(", "));
       toast.success(t("page.webmail.telegram.saved"));

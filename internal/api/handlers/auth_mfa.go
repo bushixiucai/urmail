@@ -23,6 +23,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/telegrambridge"
 )
@@ -690,6 +691,43 @@ func (s *mfaTokenStore) failed(token string) {
 	}
 }
 
+func buildAuthTelegramBindingResponse(c *gin.Context, h *AuthHandler, userID int64, rt telegrambridge.RuntimeConfig, pb *telegrambridge.PanelBinding) gin.H {
+	var isPlatformAdmin, isTenantAdmin bool
+	if h != nil && h.AdminStore != nil {
+		if access, err := h.AdminStore.LoadAdminAccess(c.Request.Context(), userID); err == nil && access != nil {
+			isTenantAdmin = true
+			isPlatformAdmin = access.IsSuperAdmin ||
+				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemRead) ||
+				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemManage) ||
+				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermMonitoringRead)
+		}
+	} else {
+		role := middleware.GetRole(c)
+		isPlatformAdmin = role == "platform_admin"
+		isTenantAdmin = role == "platform_admin" || role == "tenant_admin"
+	}
+
+	var telegramUsername string
+	var receiveOpsAlerts, receiveTenantAlerts bool
+	if pb != nil {
+		telegramUsername = pb.TelegramUsername
+		receiveOpsAlerts = pb.ReceiveOpsAlerts
+		receiveTenantAlerts = pb.ReceiveTenantAlerts
+	}
+	return gin.H{
+		"enabled":               rt.Enabled,
+		"plugin_enabled":        rt.Enabled,
+		"bot_username":          rt.BotUsername,
+		"bound":                 pb != nil,
+		"binding":               pb,
+		"telegram_username":     telegramUsername,
+		"receive_ops_alerts":    receiveOpsAlerts,
+		"receive_tenant_alerts": receiveTenantAlerts,
+		"is_platform_admin":     isPlatformAdmin,
+		"is_tenant_admin":       isTenantAdmin,
+	}
+}
+
 // GetTelegramBinding returns the authenticated panel user's Telegram binding status.
 func (h *AuthHandler) GetTelegramBinding(c *gin.Context) {
 	userID, ok := middleware.GetUserID(c)
@@ -711,12 +749,7 @@ func (h *AuthHandler) GetTelegramBinding(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"enabled":      rt.Enabled,
-		"bot_username": rt.BotUsername,
-		"bound":        pb != nil,
-		"binding":      pb,
-	})
+	c.JSON(http.StatusOK, buildAuthTelegramBindingResponse(c, h, userID, rt, pb))
 }
 
 // UpdateTelegramBinding updates alert toggles for the authenticated panel user.
@@ -738,6 +771,11 @@ func (h *AuthHandler) UpdateTelegramBinding(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
+	rt, err := h.Telegram.GetRuntimeConfig(c.Request.Context())
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	pb, err := h.Telegram.UpdatePanelBindingAlerts(c.Request.Context(), userID, req.ReceiveOpsAlerts, req.ReceiveTenantAlerts)
 	if errors.Is(err, telegrambridge.ErrBindingNotFound) {
 		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
@@ -747,7 +785,7 @@ func (h *AuthHandler) UpdateTelegramBinding(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"binding": pb})
+	c.JSON(http.StatusOK, buildAuthTelegramBindingResponse(c, h, userID, rt, pb))
 }
 
 // DeleteTelegramBinding unbinds Telegram from the authenticated panel user.
