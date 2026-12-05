@@ -54,6 +54,7 @@ func main() {
 		baseURL:      internalBase,
 		pluginSecret: pluginSecret,
 		http:         &http.Client{Timeout: 15 * time.Second},
+		logger:       logger,
 	}
 	tgClient := bot.NewHTTPTelegramClient(telegramAPIBase, nil)
 
@@ -137,6 +138,7 @@ type urmailInternalClient struct {
 	baseURL      string
 	pluginSecret string
 	http         *http.Client
+	logger       *slog.Logger
 }
 
 func (c *urmailInternalClient) doJSON(ctx context.Context, method, path string, reqBody, respBody any) (int, error) {
@@ -175,13 +177,26 @@ func (c *urmailInternalClient) doJSON(ctx context.Context, method, path string, 
 			return resp.StatusCode, bot.ErrUnauthorizedOps
 		}
 		return resp.StatusCode, bot.ErrPolicyDenied
+	case http.StatusNotFound:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if strings.Contains(string(msg), "BINDING_NOT_FOUND") {
+			return resp.StatusCode, bot.ErrNotBound
+		}
+		return resp.StatusCode, fmt.Errorf("urmail internal api %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return resp.StatusCode, fmt.Errorf("urmail internal api %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("urmail internal api %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+		if resp.StatusCode >= 500 && c.logger != nil {
+			c.logger.Warn("urmail internal api error", "method", method, "path", path, "status", resp.StatusCode, "error", err)
+		}
+		return resp.StatusCode, err
 	}
 	if respBody != nil {
 		if err := json.NewDecoder(resp.Body).Decode(respBody); err != nil {
+			if c.logger != nil {
+				c.logger.Warn("urmail internal api decode failed", "method", method, "path", path, "error", err)
+			}
 			return resp.StatusCode, err
 		}
 	}
