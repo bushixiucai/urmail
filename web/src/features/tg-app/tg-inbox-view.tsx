@@ -28,6 +28,7 @@ import {
   localizeFolderName,
   parseSenderVisual,
   sortFoldersForMobile,
+  TG_SAFE_TOP,
 } from "./tg-app-utils";
 
 export const UNIFIED_MAILBOX_ID = -1;
@@ -370,7 +371,10 @@ export function TgInboxView({
   return (
     <div className="flex flex-col">
       {/* Sticky controls header */}
-      <div className="sticky top-0 z-10 space-y-2 border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2.5 backdrop-blur">
+      <div
+        style={{ top: TG_SAFE_TOP }}
+        className="sticky z-10 space-y-2 border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2.5 backdrop-blur"
+      >
         <div className="flex items-center gap-2">
           <select
             aria-label={t("tg_app.select_mailbox", { defaultValue: "切换邮箱" })}
