@@ -183,18 +183,28 @@ func (rt *Runtime) ApplyConfig(rc RuntimeConfig) {
 	}
 }
 
-func (rt *Runtime) syncTelegramMenu(botToken, miniAppURL string) {
+func (rt *Runtime) syncTelegramMenu(botToken, _ string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	zhCmds := defaultMenuCommands("zh-CN")
 	enCmds := defaultMenuCommands("en")
-	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "", zhCmds)
-	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "zh", zhCmds)
-	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "en", enCmds)
+	if err := rt.bot.telegram.SetMyCommands(ctx, botToken, "", zhCmds); err != nil {
+		rt.opts.Logger.Warn("failed to set default telegram commands", "error", err)
+	}
+	if err := rt.bot.telegram.SetMyCommands(ctx, botToken, "zh", zhCmds); err != nil {
+		rt.opts.Logger.Warn("failed to set zh telegram commands", "error", err)
+	}
+	if err := rt.bot.telegram.SetMyCommands(ctx, botToken, "en", enCmds); err != nil {
+		rt.opts.Logger.Warn("failed to set en telegram commands", "error", err)
+	}
 
-	if strings.HasPrefix(miniAppURL, "https://") {
-		_ = rt.bot.telegram.SetChatMenuButton(ctx, botToken, "urMail", miniAppURL)
+	// Restore Telegram's bottom-left "≡ Menu / 菜单" command list button (type: "commands").
+	// Mini App stays accessible from /start, /menu cards, email push cards, and Bot profile.
+	if err := rt.bot.telegram.SetChatMenuButton(ctx, botToken, "", ""); err != nil {
+		rt.opts.Logger.Warn("failed to set telegram chat menu button", "error", err)
+	} else {
+		rt.opts.Logger.Info("synced telegram bot commands and menu button", "menu_type", "commands")
 	}
 }
 
