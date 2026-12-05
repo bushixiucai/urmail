@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,36 @@ import (
 	"strings"
 	"time"
 )
+
+// FlexString unmarshals JSON strings, JSON numbers, or null into a string.
+// This keeps the Telegram bot client compatible whether urmaild encodes IDs as
+// JSON strings ("1") or integers (1).
+type FlexString string
+
+// UnmarshalJSON accepts a JSON string, number, or null.
+func (s *FlexString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return err
+		}
+		*s = FlexString(str)
+		return nil
+	}
+	var num json.Number
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&num); err != nil {
+		return err
+	}
+	*s = FlexString(num.String())
+	return nil
+}
 
 // ContentPolicy controls how much email content may leave urMail for Telegram.
 type ContentPolicy string
@@ -160,7 +191,7 @@ func (f NotificationFilter) Matches(sender, folder string, ruleIDs []string) boo
 
 // TenantConfig stores per-tenant plugin settings.
 type TenantConfig struct {
-	TenantID              string             `json:"tenant_id"`
+	TenantID              FlexString         `json:"tenant_id"`
 	Enabled               bool               `json:"enabled"`
 	ContentPolicy         ContentPolicy      `json:"content_policy"`
 	AdminChatIDs          []int64            `json:"admin_chat_ids,omitempty"`
@@ -172,7 +203,7 @@ type TenantConfig struct {
 // MailboxBinding represents a Telegram chat <-> urMail mailbox binding.
 type MailboxBinding struct {
 	ID                 int64              `json:"id,omitempty"`
-	TenantID           string             `json:"tenant_id"`
+	TenantID           FlexString         `json:"tenant_id"`
 	MailboxID          int64              `json:"mailbox_id"`
 	MailboxAddress     string             `json:"mailbox_address"`
 	TelegramChatID     int64              `json:"telegram_chat_id"`
@@ -188,13 +219,13 @@ type MailboxBinding struct {
 
 // PanelBinding represents a Telegram chat <-> urMail panel user binding.
 type PanelBinding struct {
-	UserID              string `json:"user_id"`
-	TelegramChatID      int64  `json:"telegram_chat_id"`
-	TelegramUserID      int64  `json:"telegram_user_id"`
-	TelegramUsername    string `json:"telegram_username,omitempty"`
-	Locale              string `json:"locale,omitempty"`
-	ReceiveOpsAlerts    bool   `json:"receive_ops_alerts"`
-	ReceiveTenantAlerts bool   `json:"receive_tenant_alerts"`
+	UserID              FlexString `json:"user_id"`
+	TelegramChatID      int64      `json:"telegram_chat_id"`
+	TelegramUserID      int64      `json:"telegram_user_id"`
+	TelegramUsername    string     `json:"telegram_username,omitempty"`
+	Locale              string     `json:"locale,omitempty"`
+	ReceiveOpsAlerts    bool       `json:"receive_ops_alerts"`
+	ReceiveTenantAlerts bool       `json:"receive_tenant_alerts"`
 }
 
 // DispatchContext is returned by GET /dispatch-context for event delivery.
@@ -256,12 +287,12 @@ type BindConsumeRequest struct {
 
 // BindConsumeResult describes the newly created binding.
 type BindConsumeResult struct {
-	Kind           string `json:"kind"` // "panel" or "mailbox"
-	TenantID       string `json:"tenant_id,omitempty"`
-	UserID         string `json:"user_id,omitempty"`
-	MailboxID      int64  `json:"mailbox_id,omitempty"`
-	MailboxAddress string `json:"mailbox_address,omitempty"`
-	Locale         string `json:"locale,omitempty"`
+	Kind           string     `json:"kind"` // "panel" or "mailbox"
+	TenantID       FlexString `json:"tenant_id,omitempty"`
+	UserID         FlexString `json:"user_id,omitempty"`
+	MailboxID      int64      `json:"mailbox_id,omitempty"`
+	MailboxAddress string     `json:"mailbox_address,omitempty"`
+	Locale         string     `json:"locale,omitempty"`
 }
 
 // UnbindRequest removes mailbox or panel bindings for a chat.
@@ -285,15 +316,15 @@ type UseMailboxRequest struct {
 
 // ChatSession represents an active conversational reply/compose session.
 type ChatSession struct {
-	TelegramChatID   int64  `json:"telegram_chat_id"`
-	Mode             string `json:"mode"` // "reply" or "compose"
-	TenantID         string `json:"tenant_id"`
-	MailboxID        int64  `json:"mailbox_id"`
-	ReplyFolder      string `json:"reply_folder,omitempty"`
-	ReplyUID         int64  `json:"reply_uid,omitempty"`
-	ReplyUIDValidity int64  `json:"reply_uid_validity,omitempty"`
-	ReplyToAddress   string `json:"reply_to_address,omitempty"`
-	ReplySubject     string `json:"reply_subject,omitempty"`
+	TelegramChatID   int64      `json:"telegram_chat_id"`
+	Mode             string     `json:"mode"` // "reply" or "compose"
+	TenantID         FlexString `json:"tenant_id"`
+	MailboxID        int64      `json:"mailbox_id"`
+	ReplyFolder      string     `json:"reply_folder,omitempty"`
+	ReplyUID         int64      `json:"reply_uid,omitempty"`
+	ReplyUIDValidity int64      `json:"reply_uid_validity,omitempty"`
+	ReplyToAddress   string     `json:"reply_to_address,omitempty"`
+	ReplySubject     string     `json:"reply_subject,omitempty"`
 }
 
 // AttachmentMeta describes an email attachment without its binary content.
@@ -305,7 +336,7 @@ type AttachmentMeta struct {
 // MailMessage represents an email fetched from urmaild.
 type MailMessage struct {
 	ID          string           `json:"id,omitempty"`
-	TenantID    string           `json:"tenant_id,omitempty"`
+	TenantID    FlexString       `json:"tenant_id,omitempty"`
 	MailboxID   int64            `json:"mailbox_id,omitempty"`
 	Folder      string           `json:"folder"`
 	UID         int64            `json:"uid,omitempty"`
@@ -445,8 +476,8 @@ type BackendClient interface {
 type EventEnvelope struct {
 	ID         string          `json:"id"`
 	Type       string          `json:"type"`
-	TenantID   string          `json:"tenant_id"`
-	UserID     string          `json:"user_id,omitempty"`
+	TenantID   FlexString      `json:"tenant_id"`
+	UserID     FlexString      `json:"user_id,omitempty"`
 	OccurredAt time.Time       `json:"occurred_at"`
 	Data       json.RawMessage `json:"data"`
 }

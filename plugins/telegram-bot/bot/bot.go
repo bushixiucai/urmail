@@ -306,7 +306,7 @@ func (b *Bot) HandleEvent(ctx context.Context, ev EventEnvelope) error {
 		mailboxID = tmp.MailboxID
 	}
 
-	dc, err := b.backend.GetDispatchContext(ctx, ev.Type, ev.TenantID, ev.UserID, mailboxID)
+	dc, err := b.backend.GetDispatchContext(ctx, ev.Type, string(ev.TenantID), string(ev.UserID), mailboxID)
 	if err != nil {
 		return fmt.Errorf("dispatch context: %w", err)
 	}

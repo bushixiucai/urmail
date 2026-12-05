@@ -1983,3 +1983,62 @@ func TestSetChatMenuButtonCommandsWireFormat(t *testing.T) {
 		t.Fatalf("expected menu_button.type=commands, got %+v", captured)
 	}
 }
+
+func TestFlexStringDecodeFromUrmaildPayloads(t *testing.T) {
+	// urmaild's GET /api/v1/internal/telegram/mailboxes returns tenant_id as a JSON number (int64).
+	rawStatus := `{
+		"mailboxes": [{
+			"id": 3,
+			"tenant_id": 1,
+			"mailbox_id": 1,
+			"mailbox_address": "tiger@urmail.cn",
+			"telegram_chat_id": 5131924767,
+			"telegram_user_id": 5131924767,
+			"locale": "zh-CN",
+			"is_default": true,
+			"notify_enabled": true,
+			"content_policy": "allow_send"
+		}],
+		"has_panel": true,
+		"ops_authorized": true
+	}`
+	var st bot.ChatStatus
+	if err := json.Unmarshal([]byte(rawStatus), &st); err != nil {
+		t.Fatalf("unmarshal ChatStatus with numeric tenant_id: %v", err)
+	}
+	if len(st.Mailboxes) != 1 || st.Mailboxes[0].TenantID != "1" || st.Mailboxes[0].MailboxAddress != "tiger@urmail.cn" || !st.HasPanel || !st.OpsAuthorized {
+		t.Fatalf("unexpected ChatStatus decoded: %+v", st)
+	}
+
+	// urmaild's GET /session returns tenant_id as a JSON number, and PanelBinding returns user_id as a JSON number.
+	var sess bot.ChatSession
+	if err := json.Unmarshal([]byte(`{"telegram_chat_id":5131924767,"mode":"reply","tenant_id":1,"mailbox_id":2}`), &sess); err != nil {
+		t.Fatalf("unmarshal ChatSession with numeric tenant_id: %v", err)
+	}
+	if sess.TenantID != "1" {
+		t.Fatalf("expected ChatSession.TenantID=1, got %q", sess.TenantID)
+	}
+
+	var pb bot.PanelBinding
+	if err := json.Unmarshal([]byte(`{"user_id":42,"telegram_chat_id":5131924767,"receive_ops_alerts":true}`), &pb); err != nil {
+		t.Fatalf("unmarshal PanelBinding with numeric user_id: %v", err)
+	}
+	if pb.UserID != "42" {
+		t.Fatalf("expected PanelBinding.UserID=42, got %q", pb.UserID)
+	}
+
+	// String and null values must also decode cleanly.
+	var ev bot.EventEnvelope
+	if err := json.Unmarshal([]byte(`{"id":"e1","type":"message.received.v1","tenant_id":"1","user_id":null}`), &ev); err != nil {
+		t.Fatalf("unmarshal EventEnvelope with string/null IDs: %v", err)
+	}
+	if ev.TenantID != "1" || ev.UserID != "" {
+		t.Fatalf("unexpected EventEnvelope IDs: tenant=%q user=%q", ev.TenantID, ev.UserID)
+	}
+
+	// Non-scalar JSON values must still fail decoding.
+	var bad bot.ChatSession
+	if err := json.Unmarshal([]byte(`{"tenant_id":{"nested":1}}`), &bad); err == nil {
+		t.Fatalf("expected error decoding object into FlexString")
+	}
+}
