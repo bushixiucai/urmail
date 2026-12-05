@@ -1771,6 +1771,7 @@
   "page.open_platform.plugins.platform_config_desc": "Configure platform-wide credentials and runtime settings for this plugin.",
   "page.open_platform.plugins.platform_config_title": "Platform Config: {{name}}",
   "page.open_platform.plugins.telegram.api_base_url": "API Base URL",
+  "page.open_platform.plugins.telegram.mini_app_url": "Mini App URL (Optional)",
   "page.open_platform.plugins.telegram.bot_token": "Bot Token",
   "page.open_platform.plugins.telegram.bot_token_keep_placeholder": "Leave blank to keep existing token",
   "page.open_platform.plugins.telegram.bot_username": "Bot Username",

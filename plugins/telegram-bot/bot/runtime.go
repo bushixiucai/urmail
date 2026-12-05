@@ -153,16 +153,22 @@ func (rt *Runtime) ApplyConfig(rc RuntimeConfig) {
 	oldToken := rt.bot.currentBotToken()
 	_, oldMode := rt.bot.StatusSnapshot()
 	oldBaseURL := rt.apiBaseURL
+	oldMiniApp := rt.bot.currentMiniAppURL()
 
 	newToken := strings.TrimSpace(rc.BotToken)
 	newMode := normalizeMode(rc.Mode)
 	newBaseURL := strings.TrimRight(strings.TrimSpace(rc.APIBaseURL), "/")
+	newMiniApp := strings.TrimSpace(rc.MiniAppURL)
 
 	if setter, ok := rt.bot.telegram.(interface{ SetBaseURL(string) }); ok && newBaseURL != oldBaseURL {
 		setter.SetBaseURL(newBaseURL)
 	}
 	rt.apiBaseURL = newBaseURL
 	rt.bot.ApplyRuntimeConfig(rc)
+
+	if newToken != "" && (oldToken != newToken || (newMiniApp != "" && newMiniApp != oldMiniApp)) {
+		go rt.syncTelegramMenu(newToken, newMiniApp)
+	}
 
 	changed := oldToken != newToken || oldMode != newMode || oldBaseURL != newBaseURL
 	if !changed && (newMode != ModePolling || newToken == "" || rt.pollCancel != nil) {
@@ -174,6 +180,35 @@ func (rt *Runtime) ApplyConfig(rc RuntimeConfig) {
 
 	if newMode == ModePolling && newToken != "" && rt.rootCtx != nil && rt.rootCtx.Err() == nil {
 		rt.startPollerLocked(newToken)
+	}
+}
+
+func (rt *Runtime) syncTelegramMenu(botToken, miniAppURL string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	zhCmds := []BotCommand{
+		{Command: "start", Description: "主菜单与 Mini App 工作台"},
+		{Command: "inbox", Description: "查看收件箱最近邮件"},
+		{Command: "mailboxes", Description: "管理已绑定邮箱"},
+		{Command: "bind", Description: "绑定邮箱或管理员账号"},
+		{Command: "unbind", Description: "解除邮箱或面板绑定"},
+		{Command: "help", Description: "显示帮助说明"},
+	}
+	enCmds := []BotCommand{
+		{Command: "start", Description: "Main menu & Mini App"},
+		{Command: "inbox", Description: "Browse recent inbox emails"},
+		{Command: "mailboxes", Description: "Manage bound mailboxes"},
+		{Command: "bind", Description: "Bind mailbox or admin account"},
+		{Command: "unbind", Description: "Unbind mailbox or panel"},
+		{Command: "help", Description: "Show help"},
+	}
+	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "", zhCmds)
+	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "zh", zhCmds)
+	_ = rt.bot.telegram.SetMyCommands(ctx, botToken, "en", enCmds)
+
+	if strings.HasPrefix(miniAppURL, "https://") {
+		_ = rt.bot.telegram.SetChatMenuButton(ctx, botToken, "urMail", miniAppURL)
 	}
 }
 

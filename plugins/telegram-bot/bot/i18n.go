@@ -62,6 +62,11 @@ type i18nBundle struct {
 	LabelRate             string
 	LabelTarget           string
 	HelpText              string
+	HelpUnbound           string
+	HelpMailbox           string
+	HelpPanelOnly         string
+	HelpOpsLine           string
+	HelpGroupOps          string
 	BindUsage             string
 	BindFailed            string
 	BindPanelSuccess      string
@@ -103,6 +108,37 @@ type i18nBundle struct {
 	AuthFailed            string
 	FetchingSummary       string
 	FetchingMessage       string
+	PrivateChatOnly       string
+	BindPreviewTitle      string
+	BindPreviewMailbox    string
+	BindPreviewPanel      string
+	BindPreviewCapsMail   string
+	BindPreviewCapsPanel  string
+	BindPreviewExpires    string
+	BtnConfirmBind        string
+	BtnCancelBind         string
+	BindCancelled         string
+	BindExpiredOrInvalid  string
+	WelcomeUnbound        string
+	WelcomeBound          string
+	WelcomePanelBound     string
+	BtnOpenMiniApp        string
+	BtnOpenMsgMiniApp     string
+	BtnInbox              string
+	BtnMailboxes          string
+	BtnOps                string
+	BtnRefresh            string
+	BtnPrevPage           string
+	BtnNextPage           string
+	BtnSetDefault         string
+	BtnToggleNotifyOn     string
+	BtnToggleNotifyOff    string
+	BtnUnbind             string
+	BtnConfirmUnbind      string
+	InboxHeader           string
+	InboxEmpty            string
+	BodyTruncatedHint     string
+	MenuUpdated           string
 }
 
 var bundleZH = i18nBundle{
@@ -115,10 +151,10 @@ var bundleZH = i18nBundle{
 	LabelAISummary:       "🤖 AI 摘要",
 	AISummaryQuotaExceed: "🤖 AI 摘要：不可用（AI 配额已耗尽）",
 	AISummaryFailed:      "AI 摘要生成失败：%s",
-	AISummaryDisabled:    "租户策略不允许发送 AI 摘要（当前策略为 notify_only）。",
-	ReadDisabled:         "租户策略不允许查看邮件正文（需要 full_body 或 allow_send）。",
+	AISummaryDisabled:    "当前安全策略为 notify_only，不允许在 Telegram 中生成 AI 摘要。",
+	ReadDisabled:         "当前安全策略不允许在 Telegram 中查看邮件正文（需要 full_body 或 allow_send），可通过 Mini App 安全查看。",
 	ReadFailed:           "读取邮件失败：%s",
-	SendDisabled:         "租户策略不允许从 Telegram 回复或发送邮件（需要 allow_send）。",
+	SendDisabled:         "当前安全策略不允许在 Telegram 对话中发送邮件（需要 allow_send），可通过 Mini App 发送。",
 	BtnAISummary:         "🤖 AI 摘要",
 	BtnRead:              "📖 查看正文",
 	BtnReply:             "↩️ 回复",
@@ -137,9 +173,9 @@ var bundleZH = i18nBundle{
 	LabelAttempts:        "尝试次数",
 	LabelReason:          "原因",
 	UnknownValue:         "未知",
-	TenantDNSAlert:       "🚨 租户告警：DNS 记录异常",
-	TenantQuotaAlert:     "⚠️ 租户告警：配额预警",
-	TenantBounceAlert:    "📉 租户告警：退信率过高",
+	TenantDNSAlert:       "🚨 管理员告警：DNS 记录异常",
+	TenantQuotaAlert:     "⚠️ 管理员告警：配额预警",
+	TenantBounceAlert:    "📉 管理员告警：退信率过高",
 	PlatformBackupAlert:  "🚨 平台运维告警：备份失败",
 	LabelDomain:          "域名",
 	LabelRecord:          "记录类型",
@@ -149,14 +185,37 @@ var bundleZH = i18nBundle{
 	LabelRate:            "退信率",
 	LabelTarget:          "目标",
 	HelpText: "urMail.cn Telegram 机器人\n" +
-		"/bind <令牌> - 绑定邮箱或面板账号\n" +
-		"/mailboxes - 查看已绑定的邮箱列表\n" +
+		"/start - 打开主菜单与 Mini App 工作台\n" +
+		"/inbox - 查看收件箱最近邮件\n" +
+		"/mailboxes - 管理已绑定邮箱（切换默认/静音/解绑）\n" +
+		"/bind <令牌> - 绑定邮箱或管理员账号（需确认）\n" +
 		"/use <邮箱> - 切换当前默认邮箱\n" +
 		"/unbind [邮箱|panel|all] - 解除绑定\n" +
-		"/compose <收件人> | <主题> | <正文> - 发送新邮件\n" +
 		"/cancel - 取消当前对话式回复\n" +
-		"/ops - 查看平台运维状态（仅运维群/管理员）\n" +
+		"/ops - 查看平台运维状态（仅运维群/授权管理员）\n" +
 		"/help - 显示此帮助信息",
+	HelpUnbound: "urMail.cn Telegram 机器人\n" +
+		"/start - 打开欢迎菜单与 Mini App\n" +
+		"/bind <令牌> - 绑定邮箱或管理员账号（需确认）\n" +
+		"/help - 显示帮助信息\n" +
+		"提示：您也可以直接点击下方按钮打开 Mini App 登录并绑定邮箱。",
+	HelpMailbox: "urMail.cn Telegram 机器人\n" +
+		"/start - 打开主菜单与 Mini App 工作台\n" +
+		"/inbox - 查看收件箱最近邮件\n" +
+		"/mailboxes - 管理已绑定邮箱（切换默认/静音/解绑）\n" +
+		"/use <邮箱> - 切换当前默认邮箱\n" +
+		"/compose <收件人> | <主题> | <正文> - 发送邮件\n" +
+		"/cancel - 取消当前对话式回复\n" +
+		"/bind <令牌> - 绑定更多邮箱或管理员账号\n" +
+		"/unbind [邮箱|panel|all] - 解除绑定\n" +
+		"/help - 显示此帮助信息",
+	HelpPanelOnly: "urMail.cn Telegram 机器人（管理员面板会话）\n" +
+		"/start - 打开主菜单与 Mini App 工作台\n" +
+		"/bind <令牌> - 绑定邮箱账号\n" +
+		"/unbind panel - 解除管理员面板绑定\n" +
+		"/help - 显示此帮助信息",
+	HelpOpsLine:  "\n/ops - 查看平台运维状态",
+	HelpGroupOps: "urMail.cn 运维群命令\n/ops - 查看平台运维状态",
 	BindUsage:          "用法：/bind <绑定令牌>",
 	BindFailed:         "绑定失败：%s",
 	BindPanelSuccess:   "✅ 面板账号已成功绑定到当前 Telegram 会话（用于登录确认与告警通知）。",
@@ -186,7 +245,7 @@ var bundleZH = i18nBundle{
 	ReplySent:          "✅ 回复已发送（ID：%s）。",
 	ReplyFailed:        "发送回复失败：%s",
 	UnknownCommand:     "未知命令，请发送 /help 查看可用命令。",
-	BindRequired:       "请先绑定邮箱或面板账号（使用 /bind <令牌>）。",
+	BindRequired:       "请先绑定邮箱或管理员账号：点击下方 Mini App 一键绑定，或在网页端生成链接后使用 /bind <令牌>。",
 	InvalidAction:      "无效操作",
 	ActionMarkedRead:   "已标记为已读",
 	ActionArchived:     "已归档",
@@ -198,6 +257,37 @@ var bundleZH = i18nBundle{
 	AuthFailed:         "处理失败：%s",
 	FetchingSummary:    "正在生成 AI 摘要…",
 	FetchingMessage:    "正在读取邮件正文…",
+	PrivateChatOnly:    "🔒 出于隐私与安全考虑，个人邮箱操作与绑定仅支持与机器人私聊使用。",
+	BindPreviewTitle:   "🔐 确认绑定 urMail.cn 账号",
+	BindPreviewMailbox: "目标邮箱：%s",
+	BindPreviewPanel:   "目标管理员账号：%s",
+	BindPreviewCapsMail:  "将授予能力：新邮件通知、快速标记/归档、以及策略允许的摘要/回复。",
+	BindPreviewCapsPanel: "将授予能力：登录二次确认（Push 2FA）审批、管理员与运维告警通知。",
+	BindPreviewExpires:   "令牌有效期至：%s",
+	BtnConfirmBind:       "✅ 确认绑定",
+	BtnCancelBind:        "❌ 取消",
+	BindCancelled:        "已取消绑定操作。",
+	BindExpiredOrInvalid: "绑定确认已失效或已使用，请重新发起绑定。",
+	WelcomeUnbound:       "👋 欢迎使用 urMail.cn Telegram 机器人！\n您尚未绑定账号。请打开下方 Mini App 登录绑定邮箱，或在 Webmail / 控制台设置中生成一次性绑定链接。",
+	WelcomeBound:         "📬 urMail.cn 个人工作台\n当前默认邮箱：%s（共绑定 %d 个邮箱）",
+	WelcomePanelBound:    "🛡️ urMail.cn 管理员工作台\n当前已绑定管理员面板账号（用于登录二次确认与平台告警通知）。\n如需在 Telegram 中收发邮件，请点击下方 Mini App 或使用 /bind <令牌> 绑定邮箱。",
+	BtnOpenMiniApp:       "📱 打开邮箱 Mini App",
+	BtnOpenMsgMiniApp:    "📱 在 Mini App 中查看/回复",
+	BtnInbox:             "📥 收件箱",
+	BtnMailboxes:         "📬 我的邮箱",
+	BtnOps:               "📊 运维状态",
+	BtnRefresh:           "🔄 刷新",
+	BtnPrevPage:          "⬅️ 上一页",
+	BtnNextPage:          "下一页 ➡️",
+	BtnSetDefault:        "设为默认",
+	BtnToggleNotifyOn:    "🔔 开启通知",
+	BtnToggleNotifyOff:   "🔕 静音通知",
+	BtnUnbind:            "解绑",
+	BtnConfirmUnbind:     "⚠️ 确认解绑",
+	InboxHeader:          "📥 %s 收件箱（第 %d 页 / 共 %d 封）",
+	InboxEmpty:           "📭 %s 收件箱暂无邮件。",
+	BodyTruncatedHint:    "\n\n…（正文过长已截断，请点击下方按钮在 Mini App 中查看完整内容）",
+	MenuUpdated:          "已更新",
 }
 
 var bundleEN = i18nBundle{
@@ -210,10 +300,10 @@ var bundleEN = i18nBundle{
 	LabelAISummary:       "🤖 AI Summary",
 	AISummaryQuotaExceed: "🤖 AI Summary: unavailable (quota exceeded)",
 	AISummaryFailed:      "AI summary failed: %s",
-	AISummaryDisabled:    "Denied by tenant policy: AI summaries are disabled under notify_only.",
-	ReadDisabled:         "Denied by tenant policy: reading message body requires full_body or allow_send.",
+	AISummaryDisabled:    "Blocked by security policy: AI summaries are disabled under notify_only.",
+	ReadDisabled:         "Blocked by security policy: reading body in chat requires full_body or allow_send. Open in Mini App instead.",
 	ReadFailed:           "Failed to read message: %s",
-	SendDisabled:         "Denied by tenant policy: sending/replying requires allow_send.",
+	SendDisabled:         "Blocked by security policy: sending in chat requires allow_send. Open in Mini App instead.",
 	BtnAISummary:         "🤖 AI Summary",
 	BtnRead:              "📖 Read",
 	BtnReply:             "↩️ Reply",
@@ -232,9 +322,9 @@ var bundleEN = i18nBundle{
 	LabelAttempts:        "Attempts",
 	LabelReason:          "Reason",
 	UnknownValue:         "unknown",
-	TenantDNSAlert:       "🚨 Tenant Alert: DNS Error",
-	TenantQuotaAlert:     "⚠️ Tenant Alert: Quota Warning",
-	TenantBounceAlert:    "📉 Tenant Alert: High Bounce Rate",
+	TenantDNSAlert:       "🚨 Admin Alert: DNS Error",
+	TenantQuotaAlert:     "⚠️ Admin Alert: Quota Warning",
+	TenantBounceAlert:    "📉 Admin Alert: High Bounce Rate",
 	PlatformBackupAlert:  "🚨 Platform Ops Alert: Backup Failed",
 	LabelDomain:          "Domain",
 	LabelRecord:          "Record",
@@ -244,14 +334,37 @@ var bundleEN = i18nBundle{
 	LabelRate:            "Rate",
 	LabelTarget:          "Target",
 	HelpText: "urMail.cn Telegram Bot\n" +
-		"/bind <token> - Bind mailbox or panel account\n" +
-		"/mailboxes - List bound mailboxes\n" +
+		"/start - Main menu & Mini App\n" +
+		"/inbox - Browse recent inbox emails\n" +
+		"/mailboxes - Manage bound mailboxes\n" +
+		"/bind <token> - Bind mailbox or admin account (with confirmation)\n" +
 		"/use <email> - Switch default mailbox\n" +
 		"/unbind [email|panel|all] - Unbind account\n" +
-		"/compose <to> | <subject> | <body> - Send new email\n" +
 		"/cancel - Cancel active reply session\n" +
 		"/ops - Platform status (ops only)\n" +
 		"/help - Show this help",
+	HelpUnbound: "urMail.cn Telegram Bot\n" +
+		"/start - Welcome menu & Mini App\n" +
+		"/bind <token> - Bind mailbox or admin account (with confirmation)\n" +
+		"/help - Show this help\n" +
+		"Tip: Open the Mini App below to sign in and bind your mailbox.",
+	HelpMailbox: "urMail.cn Telegram Bot\n" +
+		"/start - Main menu & Mini App\n" +
+		"/inbox - Browse recent inbox emails\n" +
+		"/mailboxes - Manage bound mailboxes\n" +
+		"/use <email> - Switch default mailbox\n" +
+		"/compose <to> | <subject> | <body> - Send email\n" +
+		"/cancel - Cancel active reply session\n" +
+		"/bind <token> - Bind another mailbox or admin account\n" +
+		"/unbind [email|panel|all] - Unbind account\n" +
+		"/help - Show this help",
+	HelpPanelOnly: "urMail.cn Telegram Bot (Admin Panel Session)\n" +
+		"/start - Main menu & Mini App\n" +
+		"/bind <token> - Bind a mailbox\n" +
+		"/unbind panel - Unbind admin panel\n" +
+		"/help - Show this help",
+	HelpOpsLine:  "\n/ops - View platform ops status",
+	HelpGroupOps: "urMail.cn Ops Group Commands\n/ops - View platform ops status",
 	BindUsage:          "Usage: /bind <token>",
 	BindFailed:         "Binding failed: %s",
 	BindPanelSuccess:   "✅ Panel account bound to this Telegram chat (for Push 2FA and alerts).",
@@ -281,7 +394,7 @@ var bundleEN = i18nBundle{
 	ReplySent:          "✅ Reply sent (id: %s).",
 	ReplyFailed:        "Reply failed: %s",
 	UnknownCommand:     "Unknown command. Use /help for available commands.",
-	BindRequired:       "Please bind your mailbox or panel account first using /bind <token>.",
+	BindRequired:       "Please bind your mailbox or admin account first via the Mini App below or /bind <token>.",
 	InvalidAction:      "Invalid action",
 	ActionMarkedRead:   "Marked as read",
 	ActionArchived:     "Archived",
@@ -293,6 +406,37 @@ var bundleEN = i18nBundle{
 	AuthFailed:         "Error: %s",
 	FetchingSummary:    "Generating AI summary…",
 	FetchingMessage:    "Fetching message…",
+	PrivateChatOnly:    "🔒 For privacy and security, personal mailbox commands and binding are only available in private chat with the bot.",
+	BindPreviewTitle:   "🔐 Confirm urMail.cn Account Binding",
+	BindPreviewMailbox: "Target Mailbox: %s",
+	BindPreviewPanel:   "Target Admin Account: %s",
+	BindPreviewCapsMail:  "Capabilities: real-time notifications, quick actions, and policy-permitted summaries/replies.",
+	BindPreviewCapsPanel: "Capabilities: Push 2FA login approvals and admin/ops alerts.",
+	BindPreviewExpires:   "Expires at: %s",
+	BtnConfirmBind:       "✅ Confirm Bind",
+	BtnCancelBind:        "❌ Cancel",
+	BindCancelled:        "Binding cancelled.",
+	BindExpiredOrInvalid: "This bind confirmation has expired or was already used.",
+	WelcomeUnbound:       "👋 Welcome to urMail.cn Telegram Bot!\nYour account is not bound yet. Open the Mini App below to sign in and bind, or use /bind <token> from Webmail/Console settings.",
+	WelcomeBound:         "📬 urMail.cn Workspace\nDefault Mailbox: %s (%d bound)",
+	WelcomePanelBound:    "🛡️ urMail.cn Admin Workspace\nYour admin panel account is bound (Push 2FA & platform alerts).\nTo read or send emails here, open the Mini App below or bind a mailbox with /bind <token>.",
+	BtnOpenMiniApp:       "📱 Open Mail Mini App",
+	BtnOpenMsgMiniApp:    "📱 Open in Mini App",
+	BtnInbox:             "📥 Inbox",
+	BtnMailboxes:         "📬 Mailboxes",
+	BtnOps:               "📊 Ops Status",
+	BtnRefresh:           "🔄 Refresh",
+	BtnPrevPage:          "⬅️ Prev",
+	BtnNextPage:          "Next ➡️",
+	BtnSetDefault:        "Set Default",
+	BtnToggleNotifyOn:    "🔔 Enable Alerts",
+	BtnToggleNotifyOff:   "🔕 Mute Alerts",
+	BtnUnbind:            "Unbind",
+	BtnConfirmUnbind:     "⚠️ Confirm Unbind",
+	InboxHeader:          "📥 %s Inbox (Page %d / %d total)",
+	InboxEmpty:           "📭 No messages in %s inbox.",
+	BodyTruncatedHint:    "\n\n…(Message truncated. Tap below to read the full email in Mini App.)",
+	MenuUpdated:          "Updated",
 }
 
 func msgBundle(locale string) i18nBundle {

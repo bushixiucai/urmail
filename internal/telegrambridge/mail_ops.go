@@ -68,8 +68,33 @@ func IsExcludedFolder(name string, flags []string) bool {
 
 // AttachmentMeta is the metadata-only attachment descriptor (no body bytes).
 type AttachmentMeta struct {
-	Filename  string `json:"filename"`
-	SizeBytes int64  `json:"size_bytes"`
+	PartID      string `json:"part_id,omitempty"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	SizeBytes   int64  `json:"size_bytes"`
+}
+
+// MailListItem is a compact message header entry for /inbox and Mini App lists.
+type MailListItem struct {
+	UID            uint32     `json:"uid"`
+	UIDValidity    uint32     `json:"uid_validity,omitempty"`
+	Subject        string     `json:"subject"`
+	From           string     `json:"from"`
+	Snippet        string     `json:"snippet,omitempty"`
+	Unread         bool       `json:"unread"`
+	Flagged        bool       `json:"flagged"`
+	HasAttachments bool       `json:"has_attachments"`
+	Date           *time.Time `json:"date,omitempty"`
+}
+
+// MailListResult is returned by ListMessages.
+type MailListResult struct {
+	MailboxID      int64          `json:"mailbox_id"`
+	MailboxAddress string         `json:"mailbox_address"`
+	Folder         string         `json:"folder"`
+	Total          int            `json:"total"`
+	HasMore        bool           `json:"has_more"`
+	Messages       []MailListItem `json:"messages"`
 }
 
 // MailReadResult is returned by ReadMessage.
@@ -98,6 +123,7 @@ type MailSummarizeResult struct {
 	UID         uint32          `json:"uid"`
 	Subject     string          `json:"subject"`
 	Summary     json.RawMessage `json:"summary"`
+	SummaryText string          `json:"summary_text,omitempty"`
 	Model       string          `json:"model,omitempty"`
 }
 
@@ -139,13 +165,111 @@ func (m *MailOps) dialBinding(ctx context.Context, b *MailboxBinding) (webmail.C
 	return client, secret, nil
 }
 
-// ReadMessage fetches full message body + attachment metadata when content_policy allows.
-func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
+// ListFolders lists IMAP folders for a bound mailbox.
+func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID int64) ([]webmail.Folder, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
 	}
-	if !PolicyAllows(b.ContentPolicy, "read") {
+	client, _, err := m.dialBinding(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = client.Close() }()
+	return client.ListFolders(ctx)
+}
+
+// ListMessages lists messages in a bound mailbox folder with optional unread/search filters.
+func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID int64, folder, query string, unreadOnly bool, limit, offset int) (*MailListResult, error) {
+	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(folder) == "" {
+		folder = "INBOX"
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	client, _, err := m.dialBinding(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = client.Close() }()
+
+	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{
+		Limit:    limit,
+		Offset:   offset,
+		SortBy:   "arrival",
+		SortDesc: true,
+		Query:    strings.TrimSpace(query),
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]MailListItem, 0, len(res.Messages))
+	for _, msg := range res.Messages {
+		unread := !hasIMAPFlag(msg.Flags, `\Seen`)
+		if unreadOnly && !unread {
+			continue
+		}
+		fromStr := ""
+		if len(msg.From) > 0 {
+			if strings.TrimSpace(msg.From[0].Name) != "" {
+				fromStr = fmt.Sprintf("%s <%s>", msg.From[0].Name, msg.From[0].Email)
+			} else {
+				fromStr = msg.From[0].Email
+			}
+		}
+		items = append(items, MailListItem{
+			UID:            msg.UID,
+			UIDValidity:    res.UIDValidity,
+			Subject:        msg.Subject,
+			From:           fromStr,
+			Unread:         unread,
+			Flagged:        hasIMAPFlag(msg.Flags, `\Flagged`),
+			HasAttachments: msg.HasAttachments,
+			Date:           msg.Date,
+		})
+	}
+	return &MailListResult{
+		MailboxID:      b.MailboxID,
+		MailboxAddress: b.MailboxAddress,
+		Folder:         folder,
+		Total:          res.Total,
+		HasMore:        offset+len(res.Messages) < res.Total,
+		Messages:       items,
+	}, nil
+}
+
+func hasIMAPFlag(flags []string, want string) bool {
+	for _, f := range flags {
+		if strings.EqualFold(strings.TrimSpace(f), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadMessage fetches full message body + attachment metadata when content_policy allows.
+func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false)
+}
+
+// ReadMessageForMiniApp fetches a full message with sanitized HTML for direct HTTPS Mini App display.
+func (m *MailOps) ReadMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true)
+}
+
+func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy bool) (*MailReadResult, error) {
+	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	if !bypassPolicy && !PolicyAllows(b.ContentPolicy, "read") {
 		return nil, ErrPolicyDenied
 	}
 	if strings.TrimSpace(folder) == "" {
@@ -167,9 +291,15 @@ func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID i
 			continue
 		}
 		atts = append(atts, AttachmentMeta{
-			Filename:  a.Filename,
-			SizeBytes: a.Size,
+			PartID:      a.PartID,
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			SizeBytes:   a.Size,
 		})
+	}
+	htmlBody := msg.HTML
+	if bypassPolicy && strings.TrimSpace(htmlBody) != "" {
+		htmlBody, _ = webmail.SanitizeHTML(htmlBody)
 	}
 	return &MailReadResult{
 		TenantID:    b.TenantID,
@@ -184,18 +314,44 @@ func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		Date:        msg.Date,
 		MessageID:   msg.MessageID,
 		Text:        msg.Text,
-		HTML:        msg.HTML,
+		HTML:        htmlBody,
 		Attachments: atts,
 	}, nil
 }
 
+// GetAttachmentForMiniApp downloads a specific attachment part for a bound mailbox.
+func (m *MailOps) GetAttachmentForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, partID string) (filename, contentType string, data []byte, err error) {
+	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if strings.TrimSpace(folder) == "" {
+		folder = "INBOX"
+	}
+	client, _, err := m.dialBinding(ctx, b)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() { _ = client.Close() }()
+	return client.GetAttachment(ctx, folder, uid, partID)
+}
+
 // SummarizeMessage generates an AI summary for a message when content_policy and AI quota allow.
 func (m *MailOps) SummarizeMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailSummarizeResult, error) {
+	return m.summarizeMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false)
+}
+
+// SummarizeMessageForMiniApp generates an AI summary for direct HTTPS Mini App display.
+func (m *MailOps) SummarizeMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailSummarizeResult, error) {
+	return m.summarizeMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true)
+}
+
+func (m *MailOps) summarizeMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy bool) (*MailSummarizeResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
 	}
-	if !PolicyAllows(b.ContentPolicy, "summarize") {
+	if !bypassPolicy && !PolicyAllows(b.ContentPolicy, "summarize") {
 		return nil, ErrPolicyDenied
 	}
 	if strings.TrimSpace(folder) == "" {
@@ -257,14 +413,38 @@ func (m *MailOps) SummarizeMessage(ctx context.Context, chatID, tenantID, mailbo
 	}
 
 	return &MailSummarizeResult{
-		TenantID:  b.TenantID,
-		MailboxID: b.MailboxID,
-		Folder:    folder,
-		UID:       msg.UID,
-		Subject:   msg.Subject,
-		Summary:   raw,
-		Model:     providerCfg.Model,
+		TenantID:    b.TenantID,
+		MailboxID:   b.MailboxID,
+		Folder:      folder,
+		UID:         msg.UID,
+		Subject:     msg.Subject,
+		Summary:     raw,
+		SummaryText: extractSummaryText(raw),
+		Model:       providerCfg.Model,
 	}, nil
+}
+
+func extractSummaryText(raw json.RawMessage) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) == nil {
+		for _, k := range []string{"summary", "text", "tldr"} {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		if bullets, ok := m["bullets"].([]any); ok && len(bullets) > 0 {
+			var lines []string
+			for _, item := range bullets {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					lines = append(lines, "• "+strings.TrimSpace(s))
+				}
+			}
+			if len(lines) > 0 {
+				return strings.Join(lines, "\n")
+			}
+		}
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func (m *MailOps) resolveAIProvider(ctx context.Context, tenantID, mailboxID int64) (store.AiProviderConfigs, ai.Provider, error) {
@@ -337,8 +517,12 @@ func (m *MailOps) PerformAction(ctx context.Context, chatID, tenantID, mailboxID
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "read":
 		return client.SetFlags(ctx, folder, []uint32{uid}, []string{`\Seen`}, nil)
+	case "unread":
+		return client.SetFlags(ctx, folder, []uint32{uid}, nil, []string{`\Seen`})
 	case "star":
 		return client.SetFlags(ctx, folder, []uint32{uid}, []string{`\Flagged`}, nil)
+	case "unstar":
+		return client.SetFlags(ctx, folder, []uint32{uid}, nil, []string{`\Flagged`})
 	case "archive":
 		dest := findSpecialFolder(ctx, client, `\Archive`, "Archive")
 		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, dest)
@@ -346,6 +530,13 @@ func (m *MailOps) PerformAction(ctx context.Context, chatID, tenantID, mailboxID
 	case "spam":
 		dest := findSpecialFolder(ctx, client, `\Junk`, "Junk")
 		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, dest)
+		return err
+	case "delete":
+		trash := findSpecialFolder(ctx, client, `\Trash`, "Trash")
+		if strings.EqualFold(folder, trash) {
+			return client.DeleteMessages(ctx, folder, []uint32{uid}, true)
+		}
+		_, err = client.MoveMessages(ctx, folder, []uint32{uid}, trash)
 		return err
 	default:
 		return ErrInvalidAction
@@ -374,33 +565,49 @@ func findSpecialFolder(ctx context.Context, client webmail.Client, flagName, fal
 
 // SendMessage submits an email via SMTP and saves a copy in Sent.
 func (m *MailOps) SendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) error {
+	_, err := m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, false)
+	return err
+}
+
+// SendMessageWithID submits an email via SMTP, enforcing content_policy, and returns its Message-ID.
+func (m *MailOps) SendMessageWithID(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) (string, error) {
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, false)
+}
+
+// SendMessageForMiniApp submits an email from the direct HTTPS Mini App (bypasses Telegram chat content_policy).
+func (m *MailOps) SendMessageForMiniApp(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo string) (string, error) {
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, cc, subject, text, inReplyTo, true)
+}
+
+func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo string, bypassPolicy bool) (string, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !PolicyAllows(b.ContentPolicy, "send") {
-		return ErrPolicyDenied
+	if !bypassPolicy && !PolicyAllows(b.ContentPolicy, "send") {
+		return "", ErrPolicyDenied
 	}
 	if m.MaySend != nil {
 		allowed, mErr := m.MaySend(ctx, b.TenantID, b.MailboxID)
 		if mErr != nil {
-			return mErr
+			return "", mErr
 		}
 		if !allowed {
-			return ErrSendDenied
+			return "", ErrSendDenied
 		}
 	}
 	if m.Submitter == nil {
-		return errors.New("telegrambridge: SMTP submitter not configured")
+		return "", errors.New("telegrambridge: SMTP submitter not configured")
 	}
 	secret, err := m.unsealSecret(b.SealedMailSecret)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	out := webmail.Outgoing{
 		From:      b.MailboxAddress,
 		To:        to,
+		Cc:        cc,
 		Subject:   subject,
 		Text:      text,
 		InReplyTo: inReplyTo,
@@ -408,7 +615,7 @@ func (m *MailOps) SendMessage(ctx context.Context, chatID, tenantID, mailboxID i
 	}
 	sub, err := m.Submitter.Send(ctx, b.MailboxAddress, secret, out)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if m.Dialer != nil && len(sub.Raw) > 0 {
@@ -417,7 +624,7 @@ func (m *MailOps) SendMessage(ctx context.Context, chatID, tenantID, mailboxID i
 			_, _ = client.SaveSentCopy(ctx, sub.Raw)
 		}
 	}
-	return nil
+	return fmt.Sprintf("sent-%d", m.Store.now().Unix()), nil
 }
 
 // ExtractAttachmentMeta returns metadata-only descriptors (filename + size_bytes).

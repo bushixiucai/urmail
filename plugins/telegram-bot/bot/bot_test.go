@@ -32,12 +32,16 @@ type pollCall struct {
 }
 
 type fakeTelegram struct {
-	mu        sync.Mutex
-	baseURL   string
-	messages  []sentTelegramMsg
-	callbacks []string
-	pollCalls []pollCall
-	pollQueue [][]bot.TelegramUpdate
+	mu          sync.Mutex
+	baseURL     string
+	messages    []sentTelegramMsg
+	edits       []bot.EditMessageRequest
+	deleted     []int64
+	callbacks   []string
+	commands    [][]bot.BotCommand
+	menuButtons []string
+	pollCalls   []pollCall
+	pollQueue   [][]bot.TelegramUpdate
 }
 
 func (f *fakeTelegram) SetBaseURL(u string) {
@@ -50,6 +54,34 @@ func (f *fakeTelegram) SendMessage(_ context.Context, botToken string, req bot.S
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.messages = append(f.messages, sentTelegramMsg{BotToken: botToken, Req: req})
+	return nil
+}
+
+func (f *fakeTelegram) EditMessageText(_ context.Context, _ string, req bot.EditMessageRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edits = append(f.edits, req)
+	return nil
+}
+
+func (f *fakeTelegram) DeleteMessage(_ context.Context, _ string, _ int64, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, messageID)
+	return nil
+}
+
+func (f *fakeTelegram) SetMyCommands(_ context.Context, _ string, _ string, commands []bot.BotCommand) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commands = append(f.commands, commands)
+	return nil
+}
+
+func (f *fakeTelegram) SetChatMenuButton(_ context.Context, _ string, _ string, webAppURL string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.menuButtons = append(f.menuButtons, webAppURL)
 	return nil
 }
 
@@ -114,6 +146,8 @@ type fakeBackend struct {
 	challenges      []bot.LoginChallengeResponse
 	opsStatus       bot.OpsStatus
 	opsAuthChats    map[int64]bool
+	panelChats      map[int64]bool
+	unbindCalls     []bot.UnbindRequest
 }
 
 func newFakeBackend() *fakeBackend {
@@ -124,6 +158,7 @@ func newFakeBackend() *fakeBackend {
 		sessions:        make(map[int64]*bot.ChatSession),
 		messagesByRef:   make(map[string]bot.MailMessage),
 		opsAuthChats:    map[int64]bool{9001: true},
+		panelChats:      make(map[int64]bool),
 		summaryText:     "Concise AI summary",
 		opsStatus: bot.OpsStatus{
 			QueueDepth:       3,
@@ -157,6 +192,76 @@ func (b *fakeBackend) GetDispatchContext(_ context.Context, eventType, tenantID,
 		return dc, nil
 	}
 	return bot.DispatchContext{}, nil
+}
+
+func (b *fakeBackend) PreviewBindToken(_ context.Context, token string) (bot.BindPreviewResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	res, ok := b.bindResults[token]
+	if !ok {
+		return bot.BindPreviewResult{}, fmt.Errorf("invalid or expired token")
+	}
+	return bot.BindPreviewResult{
+		Kind:           res.Kind,
+		MailboxID:      res.MailboxID,
+		MailboxAddress: res.MailboxAddress,
+		Locale:         res.Locale,
+		ExpiresAt:      time.Now().Add(5 * time.Minute),
+	}, nil
+}
+
+func (b *fakeBackend) CancelBindToken(_ context.Context, _ string) error {
+	return nil
+}
+
+func (b *fakeBackend) GetChatStatus(_ context.Context, chatID int64) (bot.ChatStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	list := b.mailboxesByChat[chatID]
+	out := make([]bot.MailboxBinding, len(list))
+	copy(out, list)
+	return bot.ChatStatus{
+		Mailboxes:     out,
+		HasPanel:      b.panelChats[chatID],
+		OpsAuthorized: b.opsAuthChats[chatID],
+	}, nil
+}
+
+func (b *fakeBackend) ToggleMailboxNotify(_ context.Context, chatID, mailboxID int64, notifyEnabled bool) (bot.MailboxBinding, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	list := b.mailboxesByChat[chatID]
+	for i := range list {
+		if list[i].MailboxID == mailboxID {
+			list[i].NotifyEnabled = notifyEnabled
+			b.mailboxesByChat[chatID] = list
+			return list[i], nil
+		}
+	}
+	return bot.MailboxBinding{}, fmt.Errorf("mailbox not found")
+}
+
+func (b *fakeBackend) ListInbox(_ context.Context, chatID, mailboxID int64, limit, offset int) (bot.InboxPageResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	list := b.mailboxesByChat[chatID]
+	if len(list) == 0 {
+		return bot.InboxPageResult{}, bot.ErrNotBound
+	}
+	addr := list[0].MailboxAddress
+	mbID := list[0].MailboxID
+	if mailboxID > 0 {
+		mbID = mailboxID
+	}
+	return bot.InboxPageResult{
+		MailboxID:      mbID,
+		MailboxAddress: addr,
+		Folder:         "INBOX",
+		Total:          1,
+		Messages: []bot.InboxMessageSummary{
+			{UID: 101, Subject: "Project Alpha", From: "sender@partner.com", Unread: true},
+		},
+	}, nil
 }
 
 func (b *fakeBackend) ConsumeBindToken(_ context.Context, req bot.BindConsumeRequest) (bot.BindConsumeResult, error) {
@@ -213,10 +318,18 @@ func (b *fakeBackend) UseMailbox(_ context.Context, req bot.UseMailboxRequest) (
 func (b *fakeBackend) Unbind(_ context.Context, req bot.UnbindRequest) (bot.UnbindResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.unbindCalls = append(b.unbindCalls, req)
 	list := b.mailboxesByChat[req.TelegramChatID]
 	locale := "zh-CN"
 	if len(list) > 0 && list[0].Locale != "" {
 		locale = list[0].Locale
+	}
+	if req.Target == "panel" {
+		if b.panelChats[req.TelegramChatID] {
+			delete(b.panelChats, req.TelegramChatID)
+			return bot.UnbindResult{RemovedCount: 1, Locale: locale}, nil
+		}
+		return bot.UnbindResult{RemovedCount: 0, Locale: locale}, nil
 	}
 	if req.Target == "" || req.Target == "all" {
 		n := len(list)
@@ -681,27 +794,56 @@ func TestDeepLinkBindCommandsAndConversationalReply(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// 1. Deep Link /start bind_tok-abc
+	// 1. Deep Link /start bind_tok-abc -> sends preview confirmation card first (does NOT consume yet)
 	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
 		Message: &bot.TelegramMessage{
-			Chat: bot.TelegramChat{ID: 7001},
+			Chat: bot.TelegramChat{ID: 7001, Type: "private"},
 			From: &bot.TelegramUser{ID: 7001, Username: "alice"},
 			Text: "/start bind_tok-abc",
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if len(backend.consumedTokens) != 0 {
+		t.Fatalf("expected bind token not to be consumed before confirmation")
+	}
 	m1, _ := tg.last()
-	if !strings.Contains(m1.Req.Text, "alice@example.com") || !strings.Contains(m1.Req.Text, "已成功绑定") {
-		t.Fatalf("unexpected zh-CN bind reply: %q", m1.Req.Text)
+	if !strings.Contains(m1.Req.Text, "alice@example.com") || len(m1.Req.Buttons) != 1 || len(m1.Req.Buttons[0]) != 2 {
+		t.Fatalf("expected bind confirmation card with 2 buttons, got text=%q buttons=%+v", m1.Req.Text, m1.Req.Buttons)
+	}
+	confirmCB := m1.Req.Buttons[0][0].CallbackData
+	if err := b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-bind-1",
+			From:    bot.TelegramUser{ID: 7001, Username: "alice"},
+			Message: &bot.TelegramMessage{MessageID: 10, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    confirmCB,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.consumedTokens) != 1 {
+		t.Fatalf("expected 1 consumed token after confirm, got %d", len(backend.consumedTokens))
+	}
+	if len(tg.edits) == 0 || !strings.Contains(tg.edits[len(tg.edits)-1].Text, "alice@example.com") || !strings.Contains(tg.edits[len(tg.edits)-1].Text, "已成功绑定") {
+		t.Fatalf("unexpected zh-CN bind edit reply: %+v", tg.edits)
 	}
 
-	// 2. Bind second mailbox in English + /mailboxes + /use
+	// 2. Bind second mailbox in English (preview + confirm) + /mailboxes + /use
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
 		Message: &bot.TelegramMessage{
-			Chat: bot.TelegramChat{ID: 7001},
+			Chat: bot.TelegramChat{ID: 7001, Type: "private"},
 			From: &bot.TelegramUser{ID: 7001},
 			Text: "/bind tok-en",
+		},
+	})
+	m2Prev, _ := tg.last()
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-bind-2",
+			From:    bot.TelegramUser{ID: 7001},
+			Message: &bot.TelegramMessage{MessageID: 11, Chat: bot.TelegramChat{ID: 7001, Type: "private"}},
+			Data:    m2Prev.Req.Buttons[0][0].CallbackData,
 		},
 	})
 	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
@@ -878,5 +1020,197 @@ func TestPushMFACallbacksAndOpsAlerts(t *testing.T) {
 	wg.Wait()
 	if counter.Load() != 10 {
 		t.Fatalf("expected 10 concurrent updates")
+	}
+}
+
+func TestSecurityGatingAndMiniAppButtons(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.bindResults["tok-sec"] = bot.BindConsumeResult{
+		Kind:           "mailbox",
+		TenantID:       "t1",
+		MailboxID:      42,
+		MailboxAddress: "alice@example.com",
+		Locale:         "zh-CN",
+	}
+
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Unbound user calling /inbox or /mailboxes is blocked and given Mini App CTA.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 5555, Type: "private"}, Text: "/inbox"},
+	})
+	mUnbound, _ := tg.last()
+	if !strings.Contains(mUnbound.Req.Text, "请先绑定") || len(mUnbound.Req.Buttons) == 0 || mUnbound.Req.Buttons[0][0].WebApp == nil {
+		t.Fatalf("expected BindRequired + MiniApp button, got %+v", mUnbound.Req)
+	}
+
+	// 2. /bind in a group chat is rejected and message deletion is attempted.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{
+			MessageID: 888,
+			Chat:      bot.TelegramChat{ID: -100999, Type: "supergroup"},
+			Text:      "/bind tok-sec",
+		},
+	})
+	mGroup, _ := tg.last()
+	if !strings.Contains(mGroup.Req.Text, "私聊") || len(tg.deleted) != 1 || tg.deleted[0] != 888 {
+		t.Fatalf("expected group rejection + deleteMessage(888), got text=%q deleted=%v", mGroup.Req.Text, tg.deleted)
+	}
+
+	// 3. Cancel bind confirmation flow.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 5555, Type: "private"}, Text: "/bind tok-sec"},
+	})
+	mPrev, _ := tg.last()
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-cancel",
+			Message: &bot.TelegramMessage{MessageID: 99, Chat: bot.TelegramChat{ID: 5555, Type: "private"}},
+			Data:    mPrev.Req.Buttons[0][1].CallbackData,
+		},
+	})
+	if len(backend.consumedTokens) != 0 {
+		t.Fatalf("expected cancelled bind not to consume token")
+	}
+}
+
+func TestStrictRoleBasedAuthorizationAndCallbacks(t *testing.T) {
+	tg := &fakeTelegram{}
+	backend := newFakeBackend()
+	backend.bindResults["tok-own"] = bot.BindConsumeResult{
+		Kind:           "mailbox",
+		TenantID:       "t1",
+		MailboxID:      42,
+		MailboxAddress: "alice@example.com",
+		Locale:         "zh-CN",
+	}
+	backend.mailboxesByChat[7001] = []bot.MailboxBinding{{MailboxID: 42, MailboxAddress: "alice@example.com", IsDefault: true, NotifyEnabled: true}}
+	backend.panelChats[7002] = true
+
+	b, err := bot.New(bot.Config{
+		BotToken:   "plat-tok",
+		MiniAppURL: "https://box.urmail.cn/tg-app",
+		Telegram:   tg,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 1. Unbound user /help gets HelpUnbound only (no /ops, /inbox, /compose).
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 6001, Type: "private"}, From: &bot.TelegramUser{ID: 6001, LanguageCode: "en"}, Text: "/help"},
+	})
+	m, _ := tg.last()
+	if !strings.Contains(m.Req.Text, "/bind") || strings.Contains(m.Req.Text, "/ops") || strings.Contains(m.Req.Text, "/inbox") || strings.Contains(m.Req.Text, "/compose") {
+		t.Fatalf("unbound /help leaked privileged commands: %q", m.Req.Text)
+	}
+
+	// 2. Unbound user calling unknown command gets BindRequired (not UnknownCommand).
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 6001, Type: "private"}, From: &bot.TelegramUser{ID: 6001, LanguageCode: "en"}, Text: "/randomcmd"},
+	})
+	m, _ = tg.last()
+	if !strings.Contains(m.Req.Text, "Please bind") {
+		t.Fatalf("expected BindRequired for unbound unknown command, got %q", m.Req.Text)
+	}
+
+	// 3. Bound non-ops mailbox user /help excludes /ops, and /ops returns OpsUnauthorized.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, From: &bot.TelegramUser{ID: 7001, LanguageCode: "en"}, Text: "/help"},
+	})
+	m, _ = tg.last()
+	if !strings.Contains(m.Req.Text, "/inbox") || strings.Contains(m.Req.Text, "/ops") {
+		t.Fatalf("mailbox user /help unexpected: %q", m.Req.Text)
+	}
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7001, Type: "private"}, From: &bot.TelegramUser{ID: 7001, LanguageCode: "en"}, Text: "/ops"},
+	})
+	m, _ = tg.last()
+	if !strings.Contains(m.Req.Text, "Unauthorized") {
+		t.Fatalf("expected OpsUnauthorized for non-ops mailbox user, got %q", m.Req.Text)
+	}
+
+	// 4. Panel-only admin (HasPanel=true, Mailboxes=empty) is blocked from /inbox and /mailboxes,
+	// while /unbind panel works.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7002, Type: "private"}, From: &bot.TelegramUser{ID: 7002, LanguageCode: "en"}, Text: "/inbox"},
+	})
+	m, _ = tg.last()
+	if !strings.Contains(m.Req.Text, "Please bind") {
+		t.Fatalf("expected panel-only admin blocked from /inbox, got %q", m.Req.Text)
+	}
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 7002, Type: "private"}, From: &bot.TelegramUser{ID: 7002, LanguageCode: "en"}, Text: "/unbind panel"},
+	})
+	if len(backend.unbindCalls) == 0 || backend.unbindCalls[len(backend.unbindCalls)-1].Target != "panel" {
+		t.Fatalf("expected /unbind panel to be forwarded for panel-only admin, got %+v", backend.unbindCalls)
+	}
+
+	// 5. Personal callbacks in group chat are rejected with PrivateChatOnly.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-group-inb",
+			From:    bot.TelegramUser{ID: 7001, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 12, Chat: bot.TelegramChat{ID: -100555, Type: "supergroup"}},
+			Data:    "inb:42:0",
+		},
+	})
+	if got := tg.callbacks[len(tg.callbacks)-1]; !strings.Contains(got, "private chat") {
+		t.Fatalf("expected PrivateChatOnly ack on group personal callback, got %q", got)
+	}
+
+	// 6. Cross-user bind:y callback does not consume or delete the owner's pending bind.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		Message: &bot.TelegramMessage{Chat: bot.TelegramChat{ID: 6002, Type: "private"}, From: &bot.TelegramUser{ID: 6002, LanguageCode: "en"}, Text: "/bind tok-own"},
+	})
+	prevMsg, _ := tg.last()
+	confirmData := prevMsg.Req.Buttons[0][0].CallbackData
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-attacker",
+			From:    bot.TelegramUser{ID: 999999, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 20, Chat: bot.TelegramChat{ID: 6002, Type: "private"}},
+			Data:    confirmData,
+		},
+	})
+	if len(backend.consumedTokens) != 0 {
+		t.Fatalf("cross-user bind callback must not consume token")
+	}
+	// Real owner can still confirm afterwards.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-owner",
+			From:    bot.TelegramUser{ID: 6002, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 20, Chat: bot.TelegramChat{ID: 6002, Type: "private"}},
+			Data:    confirmData,
+		},
+	})
+	if len(backend.consumedTokens) != 1 || backend.consumedTokens[0].Token != "tok-own" {
+		t.Fatalf("expected owner to still confirm pending bind, got %+v", backend.consumedTokens)
+	}
+
+	// 7. Stale inb: callback from an unbound chat returns BindRequired.
+	_ = b.HandleUpdate(ctx, bot.TelegramUpdate{
+		CallbackQuery: &bot.TelegramCallbackQuery{
+			ID:      "cb-stale",
+			From:    bot.TelegramUser{ID: 6003, LanguageCode: "en"},
+			Message: &bot.TelegramMessage{MessageID: 30, Chat: bot.TelegramChat{ID: 6003, Type: "private"}},
+			Data:    "inb:42:0",
+		},
+	})
+	if got := tg.callbacks[len(tg.callbacks)-1]; !strings.Contains(got, "bind") {
+		t.Fatalf("expected BindRequired ack on stale callback, got %q", got)
 	}
 }
