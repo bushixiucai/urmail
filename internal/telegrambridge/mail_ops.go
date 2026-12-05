@@ -293,7 +293,7 @@ func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID 
 	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{
 		Limit:    limit,
 		Offset:   offset,
-		SortBy:   "arrival",
+		SortBy:   "", // default UID-descending (newest first), matching Webmail and immune to restored mtimes
 		SortDesc: true,
 		Query:    buildUnreadQuery(query, unreadOnly),
 		Preview:  true,
@@ -356,7 +356,7 @@ func (m *MailOps) ListUnifiedInbox(ctx context.Context, chatID int64, query stri
 			res, listErr := client.ListMessages(boxCtx, "INBOX", webmail.ListOpts{
 				Limit:    limit,
 				Offset:   0,
-				SortBy:   "arrival",
+				SortBy:   "", // default UID-descending (newest first), matching Webmail and immune to restored mtimes
 				SortDesc: true,
 				Query:    effectiveQuery,
 				Preview:  true,
