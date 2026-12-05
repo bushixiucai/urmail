@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	initDataMaxAge        = 5 * time.Minute
-	initDataMaxFutureSkew = 60 * time.Second
-	miniAppTokenPrefix    = "urmt_"
-	miniAppSecretDomain   = "urmail-tg-miniapp-v1"
-	bindConfirmDomain     = "urmail-tg-bind-confirm-v1"
+	initDataMaxAge           = 5 * time.Minute
+	initDataMaxFutureSkew    = 60 * time.Second
+	miniAppTokenPrefix       = "urmt_"
+	miniAppSecretDomain      = "urmail-tg-miniapp-v1"
+	bindConfirmDomain        = "urmail-tg-bind-confirm-v1"
+	attachmentDownloadDomain = "urmail-tg-att-dl-v1"
 )
 
 var (
@@ -53,6 +54,18 @@ type BindConfirmPayload struct {
 	TenantID       int64  `json:"tenant_id"`
 	MailboxID      int64  `json:"mailbox_id"`
 	MailboxAddress string `json:"mailbox_address"`
+	ExpiresAt      int64  `json:"exp"`
+}
+
+// AttachmentDownloadPayload holds a signed short-lived grant for downloading one attachment
+// directly via Telegram WebView (openLink / downloadFile) without Bearer headers.
+type AttachmentDownloadPayload struct {
+	TelegramUserID int64  `json:"tg_user_id"`
+	TenantID       int64  `json:"tenant_id"`
+	MailboxID      int64  `json:"mailbox_id"`
+	Folder         string `json:"folder"`
+	UID            uint32 `json:"uid"`
+	PartID         string `json:"part_id"`
 	ExpiresAt      int64  `json:"exp"`
 }
 
@@ -223,6 +236,53 @@ func VerifyBindConfirmToken(secret, token string, now time.Time) (*BindConfirmPa
 	}
 	if out.ExpiresAt <= now.Unix() {
 		return nil, ErrBindTokenInvalid
+	}
+	return &out, nil
+}
+
+// SignAttachmentDownloadToken signs a short-lived download grant for one attachment part.
+func SignAttachmentDownloadToken(secret string, p AttachmentDownloadPayload) (string, error) {
+	if strings.TrimSpace(secret) == "" || p.TelegramUserID <= 0 || p.MailboxID <= 0 || p.UID == 0 || strings.TrimSpace(p.PartID) == "" {
+		return "", errors.New("telegrambridge: invalid attachment download arguments")
+	}
+	if strings.TrimSpace(p.Folder) == "" {
+		p.Folder = "INBOX"
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	sig := signTokenPart(secret, attachmentDownloadDomain, payload)
+	return payload + "." + sig, nil
+}
+
+// VerifyAttachmentDownloadToken validates a signed attachment download grant and checks expiry.
+func VerifyAttachmentDownloadToken(secret, token string, now time.Time) (*AttachmentDownloadPayload, error) {
+	if strings.TrimSpace(secret) == "" {
+		return nil, ErrInvalidMiniAppAuth
+	}
+	payload, sig, ok := strings.Cut(strings.TrimSpace(token), ".")
+	if !ok || payload == "" || sig == "" {
+		return nil, ErrInvalidMiniAppAuth
+	}
+	expected := signTokenPart(secret, attachmentDownloadDomain, payload)
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(sig)) != 1 {
+		return nil, ErrInvalidMiniAppAuth
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, ErrInvalidMiniAppAuth
+	}
+	var out AttachmentDownloadPayload
+	if err := json.Unmarshal(raw, &out); err != nil || out.TelegramUserID <= 0 || out.MailboxID <= 0 || out.UID == 0 || strings.TrimSpace(out.PartID) == "" {
+		return nil, ErrInvalidMiniAppAuth
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if out.ExpiresAt <= now.Unix() {
+		return nil, ErrInvalidMiniAppAuth
 	}
 	return &out, nil
 }

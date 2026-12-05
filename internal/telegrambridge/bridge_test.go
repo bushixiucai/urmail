@@ -234,7 +234,7 @@ func TestEnrichOpsStatusWithQueue(t *testing.T) {
 		},
 	}
 
-	enrichOpsStatusWithQueue(context.Background(), status, stubQueueReader{
+	EnrichOpsStatusWithQueue(context.Background(), status, stubQueueReader{
 		snap: agentd.QueueSnapshot{
 			Entries: []agentd.QueueEntry{
 				{QueueID: "Q1", QueueName: "active"},
@@ -333,5 +333,20 @@ func TestMarkSeenOnRead(t *testing.T) {
 	st3 := &stubFlagSetter{err: context.DeadlineExceeded}
 	if unread := markSeenOnRead(ctx, st3, "INBOX", 44, nil); !unread {
 		t.Fatalf("expected unread=true when SetFlags fails")
+	}
+}
+
+func TestBuildUnreadQuery(t *testing.T) {
+	if got := buildUnreadQuery("", false); got != "" {
+		t.Fatalf("got %q, want empty", got)
+	}
+	if got := buildUnreadQuery("", true); got != "is:unread" {
+		t.Fatalf("got %q, want is:unread", got)
+	}
+	if got := buildUnreadQuery("invoice", true); got != "is:unread invoice" {
+		t.Fatalf("got %q, want is:unread invoice", got)
+	}
+	if got := buildUnreadQuery("is:unread invoice", true); got != "is:unread invoice" {
+		t.Fatalf("got %q, want is:unread invoice (no duplicate)", got)
 	}
 }
