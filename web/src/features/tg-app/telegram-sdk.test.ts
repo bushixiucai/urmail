@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyTelegramTheme,
+  loadTelegramSDK,
   subscribeTelegramEvents,
   type TelegramWebApp,
 } from "./telegram-sdk";
@@ -56,5 +57,52 @@ describe("telegram-sdk safe area and fullscreen handling", () => {
 
     unsub();
     expect(handlers.size).toBe(0);
+  });
+
+  afterEach(() => {
+    delete window.Telegram;
+  });
+
+  it("requests fullscreen on mobile platforms when not already fullscreen", async () => {
+    const requestFullscreen = vi.fn();
+    window.Telegram = {
+      WebApp: {
+        initData: "test",
+        platform: "android",
+        isFullscreen: false,
+        ready: vi.fn(),
+        expand: vi.fn(),
+        requestFullscreen,
+      },
+    };
+    await loadTelegramSDK();
+    expect(requestFullscreen).toHaveBeenCalledTimes(1);
+
+    requestFullscreen.mockClear();
+    window.Telegram = {
+      WebApp: {
+        initData: "test",
+        platform: "tdesktop",
+        isFullscreen: false,
+        ready: vi.fn(),
+        expand: vi.fn(),
+        requestFullscreen,
+      },
+    };
+    await loadTelegramSDK();
+    expect(requestFullscreen).not.toHaveBeenCalled();
+
+    window.Telegram = {
+      WebApp: {
+        initData: "test",
+        platform: "ios",
+        isFullscreen: true,
+        ready: vi.fn(),
+        expand: vi.fn(),
+        requestFullscreen,
+      },
+    };
+    await loadTelegramSDK();
+    expect(requestFullscreen).not.toHaveBeenCalled();
   });
 });
