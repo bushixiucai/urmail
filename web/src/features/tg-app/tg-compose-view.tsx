@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp, Paperclip, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   getTelegramWebApp,
@@ -27,22 +28,42 @@ export interface ComposeSeed {
   mailboxId?: number;
   to?: string;
   cc?: string;
+  bcc?: string;
   subject?: string;
   body?: string;
   quotedText?: string;
   inReplyTo?: string;
   references?: string;
+  attachments?: AttachedFile[];
+  skipSignature?: boolean;
   nonce: number;
+}
+
+export interface PendingTgSend {
+  mailboxId: number;
+  payload: {
+    to: string[];
+    cc?: string[];
+    bcc?: string[];
+    subject: string;
+    body: string;
+    in_reply_to?: string;
+    references?: string;
+    attachments?: TgSendAttachment[];
+  };
+  restoreSeed: Omit<ComposeSeed, "nonce">;
 }
 
 export interface TgComposeViewProps {
   bindings: TgMailboxBinding[];
   defaultMailboxId: number;
+  signatureByMailbox?: Record<number, string>;
   seed: ComposeSeed | null;
+  onQueueSend?: (pending: PendingTgSend) => void;
   onSent: () => void;
 }
 
-interface AttachedFile extends TgSendAttachment {
+export interface AttachedFile extends TgSendAttachment {
   size: number;
 }
 
@@ -66,7 +87,9 @@ function draftKey(mailboxId: number): string {
 export function TgComposeView({
   bindings,
   defaultMailboxId,
+  signatureByMailbox,
   seed,
+  onQueueSend,
   onSent,
 }: TgComposeViewProps) {
   const { t } = useTranslation();
@@ -77,11 +100,14 @@ export function TgComposeView({
   );
   const [to, setTo] = useState("");
   const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
   const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [quotedText, setQuotedText] = useState("");
   const [showQuoted, setShowQuoted] = useState(false);
+  const [includeSignature, setIncludeSignature] = useState(true);
   const [inReplyTo, setInReplyTo] = useState("");
   const [references, setReferences] = useState("");
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
@@ -89,25 +115,30 @@ export function TgComposeView({
   const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [draftSavedHint, setDraftSavedHint] = useState(false);
 
+  const signatureText = (signatureByMailbox?.[mailboxId] ?? "").trim();
+
   // Recent contacts autocomplete
   const [contacts, setContacts] = useState<TgContactItem[]>([]);
   const [toFocused, setToFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Apply reply/forward seed when changed.
+  // Apply reply/forward/draft/undo seed when changed.
   useEffect(() => {
     if (!seed) return;
     if (seed.mailboxId) setMailboxId(seed.mailboxId);
     setTo(seed.to ?? "");
     setCc(seed.cc ?? "");
+    setBcc(seed.bcc ?? "");
     setShowCc(Boolean(seed.cc));
+    setShowBcc(Boolean(seed.bcc));
     setSubject(seed.subject ?? "");
     setBody(seed.body ?? "");
     setQuotedText(seed.quotedText ?? "");
     setShowQuoted(false);
+    setIncludeSignature(!seed.skipSignature);
     setInReplyTo(seed.inReplyTo ?? "");
     setReferences(seed.references ?? "");
-    setAttachments([]);
+    setAttachments(seed.attachments ?? []);
     setStatusMsg(null);
   }, [seed]);
 
@@ -120,13 +151,16 @@ export function TgComposeView({
       const saved = JSON.parse(raw) as {
         to?: string;
         cc?: string;
+        bcc?: string;
         subject?: string;
         body?: string;
       };
-      if (saved.to || saved.subject || saved.body) {
+      if (saved.to || saved.cc || saved.bcc || saved.subject || saved.body) {
         setTo(saved.to ?? "");
         setCc(saved.cc ?? "");
+        setBcc(saved.bcc ?? "");
         if (saved.cc) setShowCc(true);
+        if (saved.bcc) setShowBcc(true);
         setSubject(saved.subject ?? "");
         setBody(saved.body ?? "");
       }
@@ -140,14 +174,14 @@ export function TgComposeView({
     if (!mailboxId) return;
     const timer = window.setTimeout(() => {
       try {
-        if (!to.trim() && !cc.trim() && !subject.trim() && !body.trim()) {
+        if (!to.trim() && !cc.trim() && !bcc.trim() && !subject.trim() && !body.trim()) {
           window.localStorage.removeItem(draftKey(mailboxId));
           setDraftSavedHint(false);
           return;
         }
         window.localStorage.setItem(
           draftKey(mailboxId),
-          JSON.stringify({ to, cc, subject, body }),
+          JSON.stringify({ to, cc, bcc, subject, body }),
         );
         setDraftSavedHint(true);
       } catch {
@@ -155,7 +189,7 @@ export function TgComposeView({
       }
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [mailboxId, to, cc, subject, body]);
+  }, [mailboxId, to, cc, bcc, subject, body]);
 
   // Load recent contacts for selected mailbox.
   useEffect(() => {
@@ -270,6 +304,10 @@ export function TgComposeView({
       .split(/[,\n;]/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const bccList = bcc
+      .split(/[,\n;]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (toList.length === 0) {
       setStatusMsg({
         kind: "err",
@@ -277,9 +315,13 @@ export function TgComposeView({
       });
       return;
     }
+    let bodyWithSig = body.trim();
+    if (includeSignature && signatureText && !bodyWithSig.includes(signatureText)) {
+      bodyWithSig = bodyWithSig ? `${bodyWithSig}\n\n-- \n${signatureText}` : `-- \n${signatureText}`;
+    }
     const combinedBody = quotedText.trim()
-      ? `${body.trim()}\n\n${quotedText.trim()}`
-      : body.trim();
+      ? `${bodyWithSig}\n\n${quotedText.trim()}`
+      : bodyWithSig;
     if (!combinedBody) {
       setStatusMsg({
         kind: "err",
@@ -288,25 +330,61 @@ export function TgComposeView({
       return;
     }
 
+    const payload = {
+      to: toList,
+      cc: ccList.length > 0 ? ccList : undefined,
+      bcc: bccList.length > 0 ? bccList : undefined,
+      subject: subject.trim(),
+      body: combinedBody,
+      in_reply_to: inReplyTo || undefined,
+      references: references || undefined,
+      attachments:
+        attachments.length > 0
+          ? attachments.map(({ filename, content_type, content_base64 }) => ({
+              filename,
+              content_type,
+              content_base64,
+            }))
+          : undefined,
+    };
+
+    if (onQueueSend) {
+      const restoreSeed: Omit<ComposeSeed, "nonce"> = {
+        mailboxId,
+        to,
+        cc,
+        bcc,
+        subject,
+        body,
+        quotedText,
+        inReplyTo,
+        references,
+        attachments: [...attachments],
+        skipSignature: !includeSignature,
+      };
+      try {
+        window.localStorage.removeItem(draftKey(mailboxId));
+      } catch {
+        // ignore
+      }
+      setTo("");
+      setCc("");
+      setBcc("");
+      setSubject("");
+      setBody("");
+      setQuotedText("");
+      setInReplyTo("");
+      setReferences("");
+      setAttachments([]);
+      setDraftSavedHint(false);
+      onQueueSend({ mailboxId, payload, restoreSeed });
+      return;
+    }
+
     setSending(true);
     setStatusMsg(null);
     try {
-      await sendTgMail(mailboxId, {
-        to: toList,
-        cc: ccList.length > 0 ? ccList : undefined,
-        subject: subject.trim(),
-        body: combinedBody,
-        in_reply_to: inReplyTo || undefined,
-        references: references || undefined,
-        attachments:
-          attachments.length > 0
-            ? attachments.map(({ filename, content_type, content_base64 }) => ({
-                filename,
-                content_type,
-                content_base64,
-              }))
-            : undefined,
-      });
+      await sendTgMail(mailboxId, payload);
       hapticSuccess();
       try {
         window.localStorage.removeItem(draftKey(mailboxId));
@@ -315,6 +393,7 @@ export function TgComposeView({
       }
       setTo("");
       setCc("");
+      setBcc("");
       setSubject("");
       setBody("");
       setQuotedText("");
@@ -364,6 +443,7 @@ export function TgComposeView({
   const clearDraft = () => {
     setTo("");
     setCc("");
+    setBcc("");
     setSubject("");
     setBody("");
     setQuotedText("");
@@ -394,7 +474,7 @@ export function TgComposeView({
             </span>
           )}
         </div>
-        {(to || subject || body || attachments.length > 0) && (
+        {(to || cc || bcc || subject || body || attachments.length > 0) && (
           <Button
             type="button"
             variant="ghost"
@@ -443,15 +523,26 @@ export function TgComposeView({
               className="h-8 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
               required
             />
-            {!showCc && (
-              <button
-                type="button"
-                onClick={() => setShowCc(true)}
-                className="shrink-0 text-xs text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
-              >
-                Cc
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {!showCc && (
+                <button
+                  type="button"
+                  onClick={() => setShowCc(true)}
+                  className="shrink-0 text-xs text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                >
+                  Cc
+                </button>
+              )}
+              {!showBcc && (
+                <button
+                  type="button"
+                  onClick={() => setShowBcc(true)}
+                  className="shrink-0 text-xs text-[var(--tg-theme-link-color,hsl(var(--primary)))]"
+                >
+                  Bcc
+                </button>
+              )}
+            </div>
           </div>
 
           {toFocused && filteredContacts.length > 0 && (
@@ -494,6 +585,20 @@ export function TgComposeView({
           </div>
         )}
 
+        {showBcc && (
+          <div className="flex items-center gap-2 border-b border-border/50 pb-2">
+            <span className="w-12 shrink-0 text-xs text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
+              {t("tg_app.bcc", { defaultValue: "密送" })}
+            </span>
+            <Input
+              value={bcc}
+              onChange={(e) => setBcc(e.target.value)}
+              placeholder="bcc@example.com"
+              className="h-8 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
+            />
+          </div>
+        )}
+
         <div className="flex items-center gap-2 border-b border-border/50 pb-2">
           <span className="w-12 shrink-0 text-xs text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
             {t("tg_app.subject", { defaultValue: "主题" })}
@@ -513,6 +618,30 @@ export function TgComposeView({
           placeholder={t("tg_app.body_placeholder", { defaultValue: "输入邮件正文..." })}
           className="w-full resize-none bg-transparent pt-1 text-sm leading-relaxed outline-none placeholder:text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
         />
+
+        {signatureText && (
+          <div className="space-y-1.5 rounded-xl bg-[var(--tg-theme-secondary-bg-color,hsl(var(--muted)/0.4))] p-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
+                {t("tg_app.include_signature", { defaultValue: "附带签名" })}
+              </span>
+              <Switch
+                aria-label={t("tg_app.include_signature", { defaultValue: "附带签名" })}
+                checked={includeSignature}
+                onCheckedChange={(checked) => {
+                  hapticSelection();
+                  setIncludeSignature(checked);
+                }}
+              />
+            </div>
+            {includeSignature && (
+              <pre className="whitespace-pre-wrap break-words font-sans text-[11px] opacity-75">
+                -- {"\n"}
+                {signatureText}
+              </pre>
+            )}
+          </div>
+        )}
 
         {quotedText && (
           <div className="rounded-xl bg-[var(--tg-theme-secondary-bg-color,hsl(var(--muted)/0.5))] p-2.5 text-xs">

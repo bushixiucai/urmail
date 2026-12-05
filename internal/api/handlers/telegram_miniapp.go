@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +36,8 @@ type TelegramMiniAppHandler struct {
 	Store         *telegrambridge.Store
 	MailOps       *telegrambridge.MailOps
 	Queue         telegrambridge.QueueReader
+	SelfSettings  MailboxSelfSettingsStore
+	RenderKey     []byte
 	MiniAppSecret string
 }
 
@@ -528,9 +533,10 @@ func (h *TelegramMiniAppHandler) ListMessages(c *gin.Context) {
 	folder := strings.TrimSpace(c.DefaultQuery("folder", "INBOX"))
 	query := strings.TrimSpace(c.Query("q"))
 	unreadOnly := c.Query("unread_only") == "true"
+	starredOnly := c.Query("starred_only") == "true"
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "25"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-	res, err := h.MailOps.ListMessages(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, query, unreadOnly, limit, offset)
+	res, err := h.MailOps.ListMessagesFiltered(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, query, unreadOnly, starredOnly, limit, offset)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_ERROR")
 		return
@@ -547,8 +553,9 @@ func (h *TelegramMiniAppHandler) ListUnifiedMessages(c *gin.Context) {
 	}
 	query := strings.TrimSpace(c.Query("q"))
 	unreadOnly := c.Query("unread_only") == "true"
+	starredOnly := c.Query("starred_only") == "true"
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "25"))
-	res, err := h.MailOps.ListUnifiedInbox(c.Request.Context(), claims.TelegramUserID, query, unreadOnly, limit)
+	res, err := h.MailOps.ListUnifiedInboxFiltered(c.Request.Context(), claims.TelegramUserID, query, unreadOnly, starredOnly, limit)
 	if errors.Is(err, telegrambridge.ErrBindingNotFound) {
 		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
 		return
@@ -578,9 +585,28 @@ func (h *TelegramMiniAppHandler) ReadMessage(c *gin.Context) {
 		return
 	}
 	folder := strings.TrimSpace(c.DefaultQuery("folder", "INBOX"))
-	loadImages := c.Query("load_images") == "1" || c.Query("load_images") == "true"
+	rawLoadImages := strings.TrimSpace(c.Query("load_images"))
+	loadImagesExplicit := rawLoadImages != ""
+	loadImages := rawLoadImages == "1" || strings.EqualFold(rawLoadImages, "true")
+	markSeen := c.Query("mark_seen") != "0" && !strings.EqualFold(c.Query("mark_seen"), "false")
 	scheme := webmail.ParseColorScheme(c.Query("theme"))
-	res, err := h.MailOps.ReadMessageForMiniAppOpts(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, uint32(uid64), loadImages, scheme)
+
+	var allowAllRemote bool
+	var trustedSenders []string
+	if !loadImagesExplicit && h.SelfSettings != nil {
+		if settings, sErr := h.SelfSettings.Settings(c.Request.Context(), b.TenantID, b.MailboxID); sErr == nil {
+			allowAllRemote, trustedSenders = extractImagePrefsFromJSON(settings.Preferences)
+		}
+	}
+
+	res, err := h.MailOps.ReadMessageForMiniAppWithOpts(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, folder, uint32(uid64), telegrambridge.ReadMiniAppOpts{
+		LoadImages:           loadImages,
+		LoadImagesExplicit:   loadImagesExplicit,
+		AllowAllRemoteImages: allowAllRemote,
+		TrustedImageSenders:  trustedSenders,
+		MarkSeen:             markSeen,
+		ColorScheme:          scheme,
+	})
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_ERROR")
 		return
@@ -867,6 +893,7 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 	var req struct {
 		To          []string                `json:"to" binding:"required"`
 		Cc          []string                `json:"cc"`
+		Bcc         []string                `json:"bcc"`
 		Subject     string                  `json:"subject"`
 		Body        string                  `json:"body" binding:"required"`
 		InReplyTo   string                  `json:"in_reply_to"`
@@ -878,6 +905,7 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 	}
 	to := cleanAddrs(req.To)
 	cc := cleanAddrs(req.Cc)
+	bcc := cleanAddrs(req.Bcc)
 	if len(to) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || !validReplyHeader(req.References) || len(req.Attachments) > maxSendAttachments {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -886,7 +914,7 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 	if !ok {
 		return
 	}
-	msgID, err := h.MailOps.SendMessageForMiniAppFull(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, to, cc, req.Subject, req.Body, req.InReplyTo, req.References, atts)
+	msgID, err := h.MailOps.SendMessageForMiniAppWithBcc(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, to, cc, bcc, req.Subject, req.Body, req.InReplyTo, req.References, atts)
 	if errors.Is(err, telegrambridge.ErrSendDenied) {
 		authError(c, http.StatusForbidden, "SEND_DENIED")
 		return
@@ -896,8 +924,278 @@ func (h *TelegramMiniAppHandler) SendMail(c *gin.Context) {
 		return
 	}
 	if h.Pool != nil {
-		names := extractRecipientDisplayNames(req.To, req.Cc)
-		recordRecentRecipients(c.Request.Context(), db.Queries(h.Pool.Pool), b.TenantID, b.MailboxID, names, to, cc)
+		names := extractRecipientDisplayNames(req.To, req.Cc, req.Bcc)
+		recordRecentRecipients(c.Request.Context(), db.Queries(h.Pool.Pool), b.TenantID, b.MailboxID, names, to, cc, bcc)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message_id": msgID})
+}
+
+const (
+	prefKeyTrustedImageSenders = "trusted_image_senders"
+	maxTrustedImageSenders     = 50
+	maxTrustedSendersStringLen = 2048
+)
+
+func parsePreferenceMap(raw json.RawMessage) map[string]any {
+	out := make(map[string]any)
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	if out == nil {
+		out = make(map[string]any)
+	}
+	return out
+}
+
+func parseTrustedSendersScalar(v any) []string {
+	raw, ok := v.(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		addr := strings.ToLower(strings.TrimSpace(part))
+		if addr == "" {
+			continue
+		}
+		if _, exists := seen[addr]; exists {
+			continue
+		}
+		seen[addr] = struct{}{}
+		out = append(out, addr)
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func formatTrustedSendersScalar(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var kept []string
+	totalLen := 0
+	for _, s := range list {
+		addr := strings.ToLower(strings.TrimSpace(s))
+		if addr == "" {
+			continue
+		}
+		addLen := len(addr)
+		if len(kept) > 0 {
+			addLen++
+		}
+		if len(kept) >= maxTrustedImageSenders || totalLen+addLen > maxTrustedSendersStringLen {
+			break
+		}
+		kept = append(kept, addr)
+		totalLen += addLen
+	}
+	return strings.Join(kept, ",")
+}
+
+func extractImagePrefsFromJSON(raw json.RawMessage) (allowAll bool, trusted []string) {
+	m := parsePreferenceMap(raw)
+	allowAll, _ = m["allow_all_remote_images"].(bool)
+	trusted = parseTrustedSendersScalar(m[prefKeyTrustedImageSenders])
+	return allowAll, trusted
+}
+
+func normalizeSingleEmail(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 320 {
+		return "", false
+	}
+	parsed, err := mail.ParseAddress(s)
+	if err != nil || parsed == nil || strings.TrimSpace(parsed.Address) == "" {
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(parsed.Address)), true
+}
+
+// GetMailboxPreferences returns Webmail-synced privacy/remote-image preferences, signature, and storage quota.
+func (h *TelegramMiniAppHandler) GetMailboxPreferences(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	allowAll := false
+	trusted := []string{}
+	signatureText := ""
+	var quotaUsed, quotaLimit int64
+
+	if h.SelfSettings != nil {
+		if settings, sErr := h.SelfSettings.Settings(c.Request.Context(), b.TenantID, b.MailboxID); sErr == nil {
+			allowAll, trusted = extractImagePrefsFromJSON(settings.Preferences)
+			signatureText = settings.SignatureText
+		}
+		if used, limit, qErr := h.SelfSettings.Quota(c.Request.Context(), b.TenantID, b.MailboxID); qErr == nil {
+			quotaUsed = used
+			quotaLimit = limit
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"allow_all_remote_images": allowAll,
+		"trusted_image_senders":   trusted,
+		"signature_text":          signatureText,
+		"quota_used_bytes":        quotaUsed,
+		"quota_limit_bytes":       quotaLimit,
+	})
+}
+
+// UpdateMailboxPreferences updates Webmail-synced remote-image preferences and trusted senders.
+func (h *TelegramMiniAppHandler) UpdateMailboxPreferences(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	if h.SelfSettings == nil {
+		authError(c, http.StatusServiceUnavailable, "SETTINGS_UNAVAILABLE")
+		return
+	}
+	var req struct {
+		AllowAllRemoteImages *bool   `json:"allow_all_remote_images"`
+		AddTrustedSender     *string `json:"add_trusted_sender"`
+		RemoveTrustedSender  *string `json:"remove_trusted_sender"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	var addAddr string
+	if req.AddTrustedSender != nil && strings.TrimSpace(*req.AddTrustedSender) != "" {
+		addr, valid := normalizeSingleEmail(*req.AddTrustedSender)
+		if !valid {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		addAddr = addr
+	}
+	var removeAddr string
+	if req.RemoveTrustedSender != nil && strings.TrimSpace(*req.RemoveTrustedSender) != "" {
+		removeAddr = strings.ToLower(strings.TrimSpace(*req.RemoveTrustedSender))
+		if addr, valid := normalizeSingleEmail(removeAddr); valid {
+			removeAddr = addr
+		}
+	}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		current, sErr := h.SelfSettings.Settings(c.Request.Context(), b.TenantID, b.MailboxID)
+		if sErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		prefsMap := parsePreferenceMap(current.Preferences)
+		if req.AllowAllRemoteImages != nil {
+			prefsMap["allow_all_remote_images"] = *req.AllowAllRemoteImages
+		}
+		trusted := parseTrustedSendersScalar(prefsMap[prefKeyTrustedImageSenders])
+		if addAddr != "" && !slices.Contains(trusted, addAddr) {
+			trusted = append(trusted, addAddr)
+		}
+		if removeAddr != "" {
+			filtered := make([]string, 0, len(trusted))
+			for _, item := range trusted {
+				if item != removeAddr {
+					filtered = append(filtered, item)
+				}
+			}
+			trusted = filtered
+		}
+		if len(trusted) > 0 {
+			prefsMap[prefKeyTrustedImageSenders] = formatTrustedSendersScalar(trusted)
+		} else {
+			delete(prefsMap, prefKeyTrustedImageSenders)
+		}
+		rawPrefs, mErr := json.Marshal(prefsMap)
+		if mErr != nil {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		_, saveErr := h.SelfSettings.SaveSettings(c.Request.Context(), MailboxSettingsSave{
+			TenantID:         b.TenantID,
+			MailboxID:        b.MailboxID,
+			DisplayName:      current.DisplayName,
+			SignatureText:    current.SignatureText,
+			SignatureHTML:    current.SignatureHTML,
+			Preferences:      rawPrefs,
+			IdentityProfiles: current.IdentityProfiles,
+			ExpectedVersion:  current.Version,
+		})
+		if errors.Is(saveErr, ErrSettingsConflict) && attempt == 0 {
+			continue
+		}
+		if errors.Is(saveErr, ErrSettingsConflict) {
+			authError(c, http.StatusConflict, "MAILBOX_SETTINGS_VERSION_CONFLICT")
+			return
+		}
+		if saveErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		allowAll, nextTrusted := extractImagePrefsFromJSON(rawPrefs)
+		var quotaUsed, quotaLimit int64
+		if used, limit, qErr := h.SelfSettings.Quota(c.Request.Context(), b.TenantID, b.MailboxID); qErr == nil {
+			quotaUsed = used
+			quotaLimit = limit
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"allow_all_remote_images": allowAll,
+			"trusted_image_senders":   nextTrusted,
+			"signature_text":          current.SignatureText,
+			"quota_used_bytes":        quotaUsed,
+			"quota_limit_bytes":       quotaLimit,
+		})
+		return
+	}
+}
+
+// MoveMessage moves a single message to a user-selected target folder.
+func (h *TelegramMiniAppHandler) MoveMessage(c *gin.Context) {
+	claims, ok := miniAppClaims(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	b, err := h.resolveBoundMailbox(c.Request.Context(), claims.TelegramUserID, c.Param("mailbox_id"))
+	if err != nil {
+		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
+		return
+	}
+	uid64, err := strconv.ParseUint(strings.TrimSpace(c.Param("uid")), 10, 32)
+	if err != nil || uid64 == 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	var req struct {
+		Folder       string `json:"folder"`
+		TargetFolder string `json:"target_folder" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.TargetFolder) == "" {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	if err := h.MailOps.MoveMessage(c.Request.Context(), claims.TelegramUserID, b.TenantID, b.MailboxID, req.Folder, uint32(uid64), req.TargetFolder); err != nil {
+		if errors.Is(err, telegrambridge.ErrInvalidAction) {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		authError(c, http.StatusBadGateway, "IMAP_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }

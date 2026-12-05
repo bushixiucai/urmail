@@ -17,6 +17,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/imageproxy"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -117,24 +118,25 @@ type UnifiedMailListResult struct {
 
 // MailReadResult is returned by ReadMessage.
 type MailReadResult struct {
-	TenantID        int64             `json:"tenant_id"`
-	MailboxID       int64             `json:"mailbox_id"`
-	Folder          string            `json:"folder"`
-	UID             uint32            `json:"uid"`
-	UIDValidity     uint32            `json:"uid_validity"`
-	Subject         string            `json:"subject"`
-	From            []webmail.Address `json:"from"`
-	To              []webmail.Address `json:"to,omitempty"`
-	Cc              []webmail.Address `json:"cc,omitempty"`
-	ReplyTo         []webmail.Address `json:"reply_to,omitempty"`
-	Date            *time.Time        `json:"date,omitempty"`
-	MessageID       string            `json:"message_id,omitempty"`
-	Text            string            `json:"text"`
-	HTML            string            `json:"html,omitempty"`
-	HasRemoteImages bool              `json:"has_remote_images,omitempty"`
-	Unread          bool              `json:"unread"`
-	Flagged         bool              `json:"flagged"`
-	Attachments     []AttachmentMeta  `json:"attachments,omitempty"`
+	TenantID           int64             `json:"tenant_id"`
+	MailboxID          int64             `json:"mailbox_id"`
+	Folder             string            `json:"folder"`
+	UID                uint32            `json:"uid"`
+	UIDValidity        uint32            `json:"uid_validity"`
+	Subject            string            `json:"subject"`
+	From               []webmail.Address `json:"from"`
+	To                 []webmail.Address `json:"to,omitempty"`
+	Cc                 []webmail.Address `json:"cc,omitempty"`
+	ReplyTo            []webmail.Address `json:"reply_to,omitempty"`
+	Date               *time.Time        `json:"date,omitempty"`
+	MessageID          string            `json:"message_id,omitempty"`
+	Text               string            `json:"text"`
+	HTML               string            `json:"html,omitempty"`
+	HasRemoteImages    bool              `json:"has_remote_images,omitempty"`
+	RemoteImagesLoaded bool              `json:"remote_images_loaded,omitempty"`
+	Unread             bool              `json:"unread"`
+	Flagged            bool              `json:"flagged"`
+	Attachments        []AttachmentMeta  `json:"attachments,omitempty"`
 }
 
 // MailSummarizeResult is returned by SummarizeMessage.
@@ -159,6 +161,7 @@ type MailOps struct {
 	AICloudEndpoints  []string
 	AILocalEndpoints  []string
 	AIProviderFactory func(store.AiProviderConfigs) (ai.Provider, error)
+	RenderKey         []byte
 }
 
 func (m *MailOps) unsealSecret(sealed string) (string, error) {
@@ -242,20 +245,45 @@ func (m *MailOps) ListFolders(ctx context.Context, chatID, tenantID, mailboxID i
 }
 
 func buildUnreadQuery(query string, unreadOnly bool) string {
+	return buildListQuery(query, unreadOnly, false)
+}
+
+func buildListQuery(query string, unreadOnly, starredOnly bool) string {
 	q := strings.TrimSpace(query)
-	if !unreadOnly {
-		return q
-	}
 	lower := strings.ToLower(q)
-	for _, tok := range strings.Fields(lower) {
-		if tok == "is:unread" || tok == "is:unseen" || tok == "unread" || tok == "unseen" {
-			return q
+	fields := strings.Fields(lower)
+	var prefixes []string
+	if unreadOnly {
+		hasUnread := false
+		for _, tok := range fields {
+			if tok == "is:unread" || tok == "is:unseen" || tok == "unread" || tok == "unseen" {
+				hasUnread = true
+				break
+			}
+		}
+		if !hasUnread {
+			prefixes = append(prefixes, "is:unread")
 		}
 	}
-	if q == "" {
-		return "is:unread"
+	if starredOnly {
+		hasStarred := false
+		for _, tok := range fields {
+			if tok == "is:starred" || tok == "is:flagged" || tok == "starred" || tok == "flagged" {
+				hasStarred = true
+				break
+			}
+		}
+		if !hasStarred {
+			prefixes = append(prefixes, "is:starred")
+		}
 	}
-	return "is:unread " + q
+	if len(prefixes) == 0 {
+		return q
+	}
+	if q == "" {
+		return strings.Join(prefixes, " ")
+	}
+	return strings.Join(prefixes, " ") + " " + q
 }
 
 func formatFirstAddress(addrs []webmail.Address) string {
@@ -297,6 +325,11 @@ func mapSummariesToMailListItems(b *MailboxBinding, folder string, res webmail.L
 
 // ListMessages lists messages in a bound mailbox folder with native IMAP unread/search filtering and snippets.
 func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID int64, folder, query string, unreadOnly bool, limit, offset int) (*MailListResult, error) {
+	return m.ListMessagesFiltered(ctx, chatID, tenantID, mailboxID, folder, query, unreadOnly, false, limit, offset)
+}
+
+// ListMessagesFiltered lists messages in a bound mailbox folder with unread/starred/search filtering.
+func (m *MailOps) ListMessagesFiltered(ctx context.Context, chatID, tenantID, mailboxID int64, folder, query string, unreadOnly, starredOnly bool, limit, offset int) (*MailListResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
@@ -321,7 +354,7 @@ func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID 
 		Offset:   offset,
 		SortBy:   "", // default UID-descending (newest first), matching Webmail and immune to restored mtimes
 		SortDesc: true,
-		Query:    buildUnreadQuery(query, unreadOnly),
+		Query:    buildListQuery(query, unreadOnly, starredOnly),
 		Preview:  true,
 	})
 	if err != nil {
@@ -340,6 +373,11 @@ func (m *MailOps) ListMessages(ctx context.Context, chatID, tenantID, mailboxID 
 
 // ListUnifiedInbox merges recent INBOX messages across all bound mailboxes for a Telegram chat.
 func (m *MailOps) ListUnifiedInbox(ctx context.Context, chatID int64, query string, unreadOnly bool, limit int) (*UnifiedMailListResult, error) {
+	return m.ListUnifiedInboxFiltered(ctx, chatID, query, unreadOnly, false, limit)
+}
+
+// ListUnifiedInboxFiltered merges recent INBOX messages across all bound mailboxes with unread/starred filtering.
+func (m *MailOps) ListUnifiedInboxFiltered(ctx context.Context, chatID int64, query string, unreadOnly, starredOnly bool, limit int) (*UnifiedMailListResult, error) {
 	bindings, err := m.Store.ListMailboxBindingsByChat(ctx, chatID)
 	if err != nil {
 		return nil, err
@@ -363,7 +401,7 @@ func (m *MailOps) ListUnifiedInbox(ctx context.Context, chatID int64, query stri
 	}
 	results := make([]boxResult, len(bindings))
 	var wg sync.WaitGroup
-	effectiveQuery := buildUnreadQuery(query, unreadOnly)
+	effectiveQuery := buildListQuery(query, unreadOnly, starredOnly)
 
 	for i := range bindings {
 		idx := i
@@ -462,9 +500,19 @@ func hasIMAPFlag(flags []string, want string) bool {
 	return false
 }
 
+// ReadMiniAppOpts controls Mini App message rendering, remote-image loading, and seen marking.
+type ReadMiniAppOpts struct {
+	LoadImages           bool
+	LoadImagesExplicit   bool
+	AllowAllRemoteImages bool
+	TrustedImageSenders  []string
+	MarkSeen             bool
+	ColorScheme          webmail.ColorScheme
+}
+
 // ReadMessage fetches full message body + attachment metadata when content_policy allows.
 func (m *MailOps) ReadMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false, false, false, webmail.ColorSchemeNone)
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, false, ReadMiniAppOpts{})
 }
 
 // ReadMessageForMiniApp fetches a full message with sanitized HTML for direct HTTPS Mini App display
@@ -476,7 +524,17 @@ func (m *MailOps) ReadMessageForMiniApp(ctx context.Context, chatID, tenantID, m
 // ReadMessageForMiniAppOpts fetches a full message for Mini App with mobile viewport adaptation
 // and optional remote-image loading.
 func (m *MailOps) ReadMessageForMiniAppOpts(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, loadImages bool, colorScheme webmail.ColorScheme) (*MailReadResult, error) {
-	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true, true, loadImages, colorScheme)
+	return m.ReadMessageForMiniAppWithOpts(ctx, chatID, tenantID, mailboxID, folder, uid, ReadMiniAppOpts{
+		LoadImages:         loadImages,
+		LoadImagesExplicit: loadImages,
+		MarkSeen:           true,
+		ColorScheme:        colorScheme,
+	})
+}
+
+// ReadMessageForMiniAppWithOpts fetches a full message for Mini App with fine-grained image and seen options.
+func (m *MailOps) ReadMessageForMiniAppWithOpts(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, opts ReadMiniAppOpts) (*MailReadResult, error) {
+	return m.readMessage(ctx, chatID, tenantID, mailboxID, folder, uid, true, opts)
 }
 
 type flagSetter interface {
@@ -606,7 +664,45 @@ func resolveMessageDate(msg *webmail.Message) *time.Time {
 	return msg.InternalDate
 }
 
-func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy, markSeen, loadImages bool, colorScheme webmail.ColorScheme) (*MailReadResult, error) {
+func senderMatchesTrusted(from []webmail.Address, trusted []string) bool {
+	if len(from) == 0 || len(trusted) == 0 {
+		return false
+	}
+	for _, a := range from {
+		email := strings.ToLower(strings.TrimSpace(a.Email))
+		if email == "" {
+			continue
+		}
+		for _, t := range trusted {
+			cand := strings.ToLower(strings.TrimSpace(t))
+			if cand != "" && email == cand {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *MailOps) imageProxyRewriter(mailboxID int64, uid uint32) func(string) (string, bool) {
+	signer := imageproxy.NewSigner(m.RenderKey)
+	if !signer.Enabled() {
+		return nil
+	}
+	return func(remote string) (string, bool) {
+		token, signature, err := signer.Sign(imageproxy.Payload{
+			MailboxID: mailboxID,
+			UID:       uid,
+			Expires:   time.Now().Add(imageproxy.SignatureTTL).Unix(),
+			URL:       remote,
+		})
+		if err != nil {
+			return "", false
+		}
+		return "/api/v1/mailbox/images/proxy?u=" + token + "&sig=" + signature, true
+	}
+}
+
+func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, bypassPolicy bool, opts ReadMiniAppOpts) (*MailReadResult, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return nil, err
@@ -628,7 +724,7 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		return nil, err
 	}
 	unread := !hasIMAPFlag(msg.Flags, `\Seen`)
-	if markSeen && unread {
+	if opts.MarkSeen && unread {
 		unread = markSeenOnRead(ctx, client, folder, uid, msg.Flags)
 	}
 	atts := make([]AttachmentMeta, 0, len(msg.Attachments))
@@ -643,41 +739,54 @@ func (m *MailOps) readMessage(ctx context.Context, chatID, tenantID, mailboxID i
 			SizeBytes:   a.Size,
 		})
 	}
+	allowRemote := false
+	if bypassPolicy {
+		if opts.LoadImagesExplicit {
+			allowRemote = opts.LoadImages
+		} else {
+			allowRemote = opts.AllowAllRemoteImages || senderMatchesTrusted(msg.From, opts.TrustedImageSenders)
+		}
+	}
 	htmlBody := msg.HTML
 	hasRemoteImages := false
 	if bypassPolicy && strings.TrimSpace(htmlBody) != "" {
 		cidRewriter := buildInlineCIDRewriter(ctx, client, folder, uid, msg.Attachments)
-		inlined := webmail.InlineCSS(htmlBody, webmail.UAClassMobile, colorScheme)
-		safe, notes := webmail.SanitizeHTMLOpts(inlined, webmail.SanitizeOptions{
-			AllowRemoteImages: loadImages,
+		inlined := webmail.InlineCSS(htmlBody, webmail.UAClassMobile, opts.ColorScheme)
+		sanitizeOpts := webmail.SanitizeOptions{
+			AllowRemoteImages: allowRemote,
 			CIDRewriter:       cidRewriter,
-		})
+		}
+		if allowRemote {
+			sanitizeOpts.RemoteImageProxy = m.imageProxyRewriter(b.MailboxID, msg.UID)
+		}
+		safe, notes := webmail.SanitizeHTMLOpts(inlined, sanitizeOpts)
 		hasRemoteImages = slices.Contains(notes, webmail.NoteRemoteImagesBlocked)
 		htmlBody = webmail.AdaptHTMLForViewport(safe, webmail.Viewport{
 			UAClass:     webmail.UAClassMobile,
 			Width:       390,
-			ColorScheme: colorScheme,
+			ColorScheme: opts.ColorScheme,
 		})
 	}
 	return &MailReadResult{
-		TenantID:        b.TenantID,
-		MailboxID:       b.MailboxID,
-		Folder:          folder,
-		UID:             msg.UID,
-		UIDValidity:     msg.UIDValidity,
-		Subject:         msg.Subject,
-		From:            msg.From,
-		To:              msg.To,
-		Cc:              msg.Cc,
-		ReplyTo:         msg.ReplyTo,
-		Date:            resolveMessageDate(msg),
-		MessageID:       msg.MessageID,
-		Text:            msg.Text,
-		HTML:            htmlBody,
-		HasRemoteImages: hasRemoteImages,
-		Unread:          unread,
-		Flagged:         hasIMAPFlag(msg.Flags, `\Flagged`),
-		Attachments:     atts,
+		TenantID:           b.TenantID,
+		MailboxID:          b.MailboxID,
+		Folder:             folder,
+		UID:                msg.UID,
+		UIDValidity:        msg.UIDValidity,
+		Subject:            msg.Subject,
+		From:               msg.From,
+		To:                 msg.To,
+		Cc:                 msg.Cc,
+		ReplyTo:            msg.ReplyTo,
+		Date:               resolveMessageDate(msg),
+		MessageID:          msg.MessageID,
+		Text:               msg.Text,
+		HTML:               htmlBody,
+		HasRemoteImages:    hasRemoteImages,
+		RemoteImagesLoaded: allowRemote,
+		Unread:             unread,
+		Flagged:            hasIMAPFlag(msg.Flags, `\Flagged`),
+		Attachments:        atts,
 	}, nil
 }
 
@@ -858,6 +967,35 @@ func (m *MailOps) resolveAIProvider(ctx context.Context, tenantID, mailboxID int
 	return cfg, p, err
 }
 
+// MoveMessage moves a single message UID to destFolder.
+func (m *MailOps) MoveMessage(ctx context.Context, chatID, tenantID, mailboxID int64, fromFolder string, uid uint32, destFolder string) error {
+	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
+	if err != nil {
+		return err
+	}
+	if !PolicyAllows(b.ContentPolicy, "action") {
+		return ErrPolicyDenied
+	}
+	from := strings.TrimSpace(fromFolder)
+	if from == "" {
+		from = "INBOX"
+	}
+	dest := strings.TrimSpace(destFolder)
+	if uid == 0 || dest == "" {
+		return ErrInvalidAction
+	}
+	if strings.EqualFold(from, dest) {
+		return nil
+	}
+	client, _, err := m.dialBinding(ctx, b)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
+	_, err = client.MoveMessages(ctx, from, []uint32{uid}, dest)
+	return err
+}
+
 // PerformAction executes read, unread, star, unstar, archive, spam, or delete on a bound mailbox message.
 func (m *MailOps) PerformAction(ctx context.Context, chatID, tenantID, mailboxID int64, folder string, uid uint32, action string) error {
 	return m.BatchAction(ctx, chatID, tenantID, mailboxID, folder, []uint32{uid}, action)
@@ -953,13 +1091,13 @@ func findSpecialFolder(ctx context.Context, client webmail.Client, flagName, fal
 
 // SendMessage submits an email via SMTP and saves a copy in Sent.
 func (m *MailOps) SendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) error {
-	_, err := m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, "", nil, false)
+	_, err := m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, nil, subject, text, inReplyTo, "", nil, false)
 	return err
 }
 
 // SendMessageWithID submits an email via SMTP, enforcing content_policy, and returns its Message-ID.
 func (m *MailOps) SendMessageWithID(ctx context.Context, chatID, tenantID, mailboxID int64, to []string, subject, text, inReplyTo string) (string, error) {
-	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, subject, text, inReplyTo, "", nil, false)
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, nil, nil, subject, text, inReplyTo, "", nil, false)
 }
 
 // SendMessageForMiniApp submits an email from the direct HTTPS Mini App (bypasses Telegram chat content_policy).
@@ -969,10 +1107,15 @@ func (m *MailOps) SendMessageForMiniApp(ctx context.Context, chatID, tenantID, m
 
 // SendMessageForMiniAppFull submits an email with optional references and attachments from the Mini App.
 func (m *MailOps) SendMessageForMiniAppFull(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment) (string, error) {
-	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, cc, subject, text, inReplyTo, references, attachments, true)
+	return m.SendMessageForMiniAppWithBcc(ctx, chatID, tenantID, mailboxID, to, cc, nil, subject, text, inReplyTo, references, attachments)
 }
 
-func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment, bypassPolicy bool) (string, error) {
+// SendMessageForMiniAppWithBcc submits an email with optional Cc, Bcc, references, and attachments from the Mini App.
+func (m *MailOps) SendMessageForMiniAppWithBcc(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc, bcc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment) (string, error) {
+	return m.sendMessage(ctx, chatID, tenantID, mailboxID, to, cc, bcc, subject, text, inReplyTo, references, attachments, true)
+}
+
+func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID int64, to, cc, bcc []string, subject, text, inReplyTo, references string, attachments []webmail.OutgoingAttachment, bypassPolicy bool) (string, error) {
 	b, err := m.Store.GetMailboxBindingForChat(ctx, chatID, tenantID, mailboxID)
 	if err != nil {
 		return "", err
@@ -1005,6 +1148,7 @@ func (m *MailOps) sendMessage(ctx context.Context, chatID, tenantID, mailboxID i
 		From:        b.MailboxAddress,
 		To:          to,
 		Cc:          cc,
+		Bcc:         bcc,
 		Subject:     subject,
 		Text:        text,
 		InReplyTo:   strings.TrimSpace(inReplyTo),

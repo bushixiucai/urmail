@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { confirmTelegramAction, hapticImpact, hapticSelection } from "./telegram-sdk";
 import type { TgFolder, TgMailAction, TgMailboxBinding, TgMessageItem } from "./tg-app-api";
+import type { LeftSwipeAction } from "./tg-app-prefs";
 import {
   formatRelativeMailTime,
   getFolderUnread,
@@ -40,6 +41,9 @@ export interface TgInboxViewProps {
   onSelectFolder: (folderName: string) => void;
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
+  starredOnly: boolean;
+  onToggleStarredOnly: () => void;
+  leftSwipeAction: LeftSwipeAction;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   onSearchSubmit: (overrideQuery?: string) => void;
@@ -67,11 +71,12 @@ interface SwipeRowProps {
   unified: boolean;
   showRecipient: boolean;
   canArchive: boolean;
+  leftSwipeAction: LeftSwipeAction;
   selectMode: boolean;
   selected: boolean;
   onToggleSelect: () => void;
   onOpen: () => void;
-  onSwipeArchive: () => void;
+  onSwipeLeft: () => void;
   onSwipeToggleRead: () => void;
 }
 
@@ -80,11 +85,12 @@ function SwipeMessageRow({
   unified,
   showRecipient,
   canArchive,
+  leftSwipeAction,
   selectMode,
   selected,
   onToggleSelect,
   onOpen,
-  onSwipeArchive,
+  onSwipeLeft,
   onSwipeToggleRead,
 }: SwipeRowProps) {
   const { t } = useTranslation();
@@ -109,6 +115,8 @@ function SwipeMessageRow({
     };
   };
 
+  const canSwipeLeft = leftSwipeAction === "delete" || canArchive;
+
   const onTouchMove = (e: TouchEvent<HTMLDivElement>) => {
     if (selectMode || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - startRef.current.x;
@@ -118,7 +126,7 @@ function SwipeMessageRow({
       startRef.current.locked = Math.abs(dx) > Math.abs(dy) * 1.2 ? "h" : "v";
     }
     if (startRef.current.locked !== "h") return;
-    const minX = canArchive ? -104 : 0;
+    const minX = canSwipeLeft ? -104 : 0;
     const clamped = Math.max(minX, Math.min(104, dx));
     if (clamped === 0 && !swiping) return;
     setSwiping(true);
@@ -130,9 +138,9 @@ function SwipeMessageRow({
     const finalX = offsetX;
     setSwiping(false);
     setOffsetX(0);
-    if (canArchive && finalX <= -72) {
+    if (canSwipeLeft && finalX <= -72) {
       hapticImpact("medium");
-      onSwipeArchive();
+      onSwipeLeft();
     } else if (finalX >= 72) {
       hapticSelection();
       onSwipeToggleRead();
@@ -145,7 +153,11 @@ function SwipeMessageRow({
       {offsetX !== 0 && (
         <div
           className={`pointer-events-none absolute inset-0 flex items-center justify-between px-4 text-xs font-medium text-white ${
-            offsetX < 0 ? "bg-amber-600" : "bg-blue-600"
+            offsetX < 0
+              ? leftSwipeAction === "delete"
+                ? "bg-destructive"
+                : "bg-amber-600"
+              : "bg-blue-600"
           }`}
         >
           <span className={`flex items-center gap-1.5 ${offsetX > 0 ? "opacity-100" : "opacity-0"}`}>
@@ -155,8 +167,17 @@ function SwipeMessageRow({
               : t("tg_app.mark_unread", { defaultValue: "标为未读" })}
           </span>
           <span className={`flex items-center gap-1.5 ${offsetX < 0 ? "opacity-100" : "opacity-0"}`}>
-            {t("tg_app.archive", { defaultValue: "归档" })}
-            <Archive className="h-4 w-4" />
+            {leftSwipeAction === "delete" ? (
+              <>
+                {t("tg_app.delete", { defaultValue: "删除" })}
+                <Trash2 className="h-4 w-4" />
+              </>
+            ) : (
+              <>
+                {t("tg_app.archive", { defaultValue: "归档" })}
+                <Archive className="h-4 w-4" />
+              </>
+            )}
           </span>
         </div>
       )}
@@ -275,6 +296,9 @@ export function TgInboxView({
   onSelectFolder,
   unreadOnly,
   onToggleUnreadOnly,
+  starredOnly,
+  onToggleStarredOnly,
+  leftSwipeAction,
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
@@ -435,13 +459,26 @@ export function TgInboxView({
             type="button"
             size="sm"
             variant={unreadOnly ? "default" : "outline"}
-            className="h-8.5 shrink-0 rounded-xl px-3 text-xs"
+            className="h-8.5 shrink-0 rounded-xl px-2.5 text-xs"
             onClick={() => {
               hapticSelection();
               onToggleUnreadOnly();
             }}
           >
             {t("tg_app.unread_only", { defaultValue: "未读" })}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={starredOnly ? "default" : "outline"}
+            className="h-8.5 shrink-0 rounded-xl px-2.5 text-xs"
+            onClick={() => {
+              hapticSelection();
+              onToggleStarredOnly();
+            }}
+          >
+            <Star className={`mr-1 h-3 w-3 ${starredOnly ? "fill-current" : ""}`} />
+            {t("tg_app.starred_only", { defaultValue: "星标" })}
           </Button>
         </div>
 
@@ -578,11 +615,24 @@ export function TgInboxView({
                   unified={isUnified}
                   showRecipient={showRecipient}
                   canArchive={canArchive}
+                  leftSwipeAction={leftSwipeAction}
                   selectMode={selectMode}
                   selected={selectedKeys.has(key)}
                   onToggleSelect={() => toggleSelectItem(m)}
                   onOpen={() => onOpenMessage(m)}
-                  onSwipeArchive={() => void onQuickAction(m, "archive")}
+                  onSwipeLeft={() => {
+                    if (leftSwipeAction === "delete") {
+                      void confirmTelegramAction(
+                        t("tg_app.confirm_delete_msg", {
+                          defaultValue: "确定要删除这封邮件吗？",
+                        }),
+                      ).then((ok) => {
+                        if (ok) void onQuickAction(m, "delete");
+                      });
+                    } else {
+                      void onQuickAction(m, "archive");
+                    }
+                  }}
                   onSwipeToggleRead={() => void onQuickAction(m, m.unread ? "read" : "unread")}
                 />
               );

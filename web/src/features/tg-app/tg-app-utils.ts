@@ -134,6 +134,10 @@ export function isSentOrDraftsFolder(folderName: string, folders?: TgFolder[]): 
   return kind === "sent" || kind === "drafts";
 }
 
+export function isDraftsFolder(folderName: string, folders?: TgFolder[]): boolean {
+  return detectStandardFolder(findFolderMeta(folderName, folders)) === "drafts";
+}
+
 export function isArchiveFolder(folderName: string, folders?: TgFolder[]): boolean {
   return detectStandardFolder(findFolderMeta(folderName, folders)) === "archive";
 }
@@ -172,7 +176,7 @@ export function buildSandboxedEmailSrcDoc(
     linkColor?: string;
   },
 ): string {
-  const imgSrc = opts.allowRemoteImages ? "https: http: data:" : "data:";
+  const imgSrc = opts.allowRemoteImages ? "'self' https: http: data:" : "data:";
   const csp = [
     "default-src 'none'",
     `img-src ${imgSrc}`,
