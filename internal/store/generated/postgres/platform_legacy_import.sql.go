@@ -59,7 +59,7 @@ const platformCreateLegacyAlias = `-- name: PlatformCreateLegacyAlias :one
 INSERT INTO mailbox_aliases(tenant_id,domain_id,local_part,target,kind,active,sender_logins)
 VALUES($1::bigint,$2::bigint,$3::text,
  $4::text,'alias',true,$5::text[])
-RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins
+RETURNING id, tenant_id, domain_id, local_part, target, kind, active, created_at, sender_logins, version, updated_at
 `
 
 type PlatformCreateLegacyAliasParams struct {
@@ -89,6 +89,8 @@ func (q *Queries) PlatformCreateLegacyAlias(ctx context.Context, arg PlatformCre
 		&i.Active,
 		&i.CreatedAt,
 		&i.SenderLogins,
+		&i.Version,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

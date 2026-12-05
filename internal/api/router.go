@@ -269,6 +269,8 @@ func New(opts Options) *gin.Engine {
 	tenantHandler := handlers.NewTenantHandler(appQueries, platformQueries)
 	onboardingHandler := &handlers.OnboardingHandler{Store: appQueries}
 	dnsPlanHandler := &handlers.DNSPlanHandler{Store: appQueries, Service: opts.DNSPlans}
+	platformDNSCredHandler := &handlers.PlatformDNSCredentialHandler{Store: appQueries, Service: opts.DNSPlans}
+	deploymentPreflightHandler := &handlers.DeploymentPreflightHandler{Pool: opts.AppPool, Store: appQueries, Hostname: opts.MyHostname, Agent: opts.DNSAuthorityAgent}
 	domainHandler := handlers.NewDomainHandler(appQueries, opts.Reconcile)
 	domainHandler.DNS = opts.DNSProvider
 	domainHandler.DNSManagedZones = opts.DNSManagedZones
@@ -858,6 +860,11 @@ func New(opts Options) *gin.Engine {
 		probes := v1.Group("")
 		probes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF(), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey))
 		probes.POST("/domains/:id/verify", middleware.RequirePermission(rbac.PermDomainsWrite), domainHandler.Verify)
+		probes.GET("/domains/:id/dns/status", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), dnsPlanHandler.Status)
+		probes.POST("/domains/:id/dns/check", middleware.RequirePermission(rbac.PermDomainsWrite), dnsPlanHandler.Check)
+		probes.POST("/domains/:id/dns/discover", middleware.RequirePermission(rbac.PermDomainsWrite), dnsPlanHandler.Discover)
+		probes.POST("/dns/credentials/:cred_id/match-zone", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.MatchZone)
+		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 		probes.POST("/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Health)
 
 		aiProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.AIAppPool)
@@ -889,7 +896,11 @@ func New(opts Options) *gin.Engine {
 
 			// Domains
 			handlers.RegisterAdminCorporateDirectoryRoutes(protected.Group("", middleware.RequirePermission(rbac.PermMailboxesRead, rbac.PermMailboxesWrite)), &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
+			protected.GET("/dns/credentials", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), platformDNSCredHandler.List)
+			protected.POST("/dns/credentials", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.Save)
+			protected.DELETE("/dns/credentials/:cred_id", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.Delete)
 			protected.GET("/domains", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), domainHandler.List)
+			protected.GET("/domains/:id", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), domainHandler.Get)
 			protected.POST("/domains", middleware.RequirePermission(rbac.PermDomainsWrite), domainHandler.Create)
 			protected.POST("/domains/:id/challenge", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), domainHandler.ReissueChallenge)
 			protected.PATCH("/domains/:id", middleware.RequirePermission(rbac.PermDomainsWrite), domainHandler.Update)

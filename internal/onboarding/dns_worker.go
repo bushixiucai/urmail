@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -81,7 +82,7 @@ func (s *Service) applyDNS(ctx context.Context, p store.DnsChangePlans) error {
 	if err != nil {
 		return err
 	}
-	digest, desired, err := s.domainDigest(ctx, d)
+	digest, _, err := s.domainDigest(ctx, d)
 	if err != nil || digest != p.DomainDigest {
 		return errors.New("DNS_DOMAIN_CHANGED")
 	}
@@ -90,9 +91,8 @@ func (s *Service) applyDNS(ctx context.Context, p store.DnsChangePlans) error {
 	if json.Unmarshal(p.BeforeRecords, &before) != nil || json.Unmarshal(p.Changes, &changes) != nil || len(changes.Conflicts) > 0 {
 		return errors.New("DNS_PLAN_INVALID")
 	}
-	rebuilt, err := BuildChanges(d.Fqdn, before, desired)
-	if err != nil || Digest(rebuilt) != Digest(changes) {
-		return errors.New("DNS_PLAN_CHANGED")
+	if err := validatePlannedActions(d.Fqdn, changes.Actions); err != nil {
+		return err
 	}
 	if p.Kind != "provider" {
 		return s.applyLocalDNS(ctx, p, before, changes)
@@ -191,6 +191,41 @@ func (s *Service) applyDNS(ctx context.Context, p store.DnsChangePlans) error {
 	}
 	return s.completeDNS(ctx, p, "completed")
 }
+func validatePlannedActions(fqdn string, actions []Action) error {
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(fqdn), "."))
+	if domain == "" {
+		return errors.New("DNS_PLAN_INVALID")
+	}
+	for _, a := range actions {
+		switch a.Kind {
+		case "create":
+			if a.Before != nil {
+				return errors.New("DNS_PLAN_INVALID")
+			}
+		case "update":
+			if a.Before == nil {
+				return errors.New("DNS_PLAN_INVALID")
+			}
+		default:
+			return errors.New("DNS_PLAN_INVALID")
+		}
+		name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.After.Name), "."))
+		if name == "@" {
+			name = domain
+		}
+		if name != domain && !strings.HasSuffix(name, "."+domain) {
+			return errors.New("DNS_RECORD_OUTSIDE_OWNED_DOMAIN")
+		}
+		if strings.TrimSpace(a.After.Value) == "" {
+			return errors.New("DNS_RECORD_VALUE_REQUIRED")
+		}
+		if strings.HasPrefix(name, "_urmail-verify.") || strings.ContainsAny(name+a.After.Value, "\r\n") {
+			return errors.New("DNS_OWNERSHIP_CHALLENGE_NOT_MANAGED")
+		}
+	}
+	return nil
+}
+
 func (s *Service) submitDNS(ctx context.Context, p store.DnsChangePlans, a store.DnsRecordActions, rollback bool) error {
 	if config.RestoreQuarantined() {
 		return errors.New("RESTORE_QUARANTINED")

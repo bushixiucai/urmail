@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -56,6 +57,8 @@ type DomainHandler struct {
 	// Hostname is the MX target advertised in DNS guidance. It is injected
 	// from config so a non-default deployment does not publish box.urmail.cn.
 	Hostname string
+	// Nameservers are the authoritative NS records advertised for managed domains.
+	Nameservers []string
 	// DNSManagedZones lists the DNS zones the operator's provider credentials
 	// are allowed to maintain after independent tenant ownership proof.
 	// This list never authorizes writing an ownership challenge.
@@ -85,26 +88,61 @@ func NewDomainHandler(s DomainStore, r ReconcileTrigger) *DomainHandler {
 // certificates and the mail maps. DisplayFQDN is the U-label form for user
 // display only; no server-side input may be built from it (MAIL-004).
 type DomainResponse struct {
-	ID                int64     `json:"id"`
-	FQDN              string    `json:"fqdn"`
-	DisplayFQDN       string    `json:"display_fqdn"`
-	Mode              string    `json:"mode"`
-	Status            string    `json:"status"`
-	Selector          string    `json:"selector"`
-	CreatedAt         time.Time `json:"created_at"`
-	ProvisioningState string    `json:"provisioning_state"`
+	ID                int64           `json:"id"`
+	FQDN              string          `json:"fqdn"`
+	DisplayFQDN       string          `json:"display_fqdn"`
+	Mode              string          `json:"mode"`
+	Status            string          `json:"status"`
+	Selector          string          `json:"selector"`
+	DKIMSelector      string          `json:"dkim_selector"`
+	CreatedAt         time.Time       `json:"created_at"`
+	VerifiedAt        *time.Time      `json:"verified_at,omitempty"`
+	ProvisioningState string          `json:"provisioning_state"`
+	LifecycleState    string          `json:"lifecycle_state"`
+	DNSSetupMode      string          `json:"dns_setup_mode"`
+	DNSHealthStatus   string          `json:"dns_health_status"`
+	DNSLastCheckedAt  *time.Time      `json:"dns_last_checked_at,omitempty"`
+	DNSHealthDetail   json.RawMessage `json:"dns_health_detail,omitempty"`
 }
 
 // DNSGuidanceResponse is the copy-paste DNS record set returned when a domain
-// is created. Every value here is public; the DKIM entry is the published
-// public-key TXT record, never the private key.
+// is created or inspected. Every value here is public; the DKIM entry is the
+// published public-key TXT record, never the private key.
 type DNSGuidanceResponse struct {
-	MX                string `json:"mx"`
-	SPF               string `json:"spf"`
-	DKIM              string `json:"dkim"`
-	DMARC             string `json:"dmarc"`
-	VerificationName  string `json:"verification_name"`
-	VerificationValue string `json:"verification_value"`
+	MX                string   `json:"mx"`
+	SPF               string   `json:"spf"`
+	DKIM              string   `json:"dkim"`
+	DMARC             string   `json:"dmarc"`
+	Autoconfig        string   `json:"autoconfig"`
+	Autodiscover      string   `json:"autodiscover"`
+	Nameservers       []string `json:"nameservers,omitempty"`
+	VerificationName  string   `json:"verification_name,omitempty"`
+	VerificationValue string   `json:"verification_value,omitempty"`
+}
+
+// ComputeLifecycleState maps underlying status, provisioning_state, and DNS health
+// into the unified 5-state lifecycle presented in the console.
+func ComputeLifecycleState(status, provisioningState, dnsHealthStatus string) string {
+	switch status {
+	case "disabled":
+		return "disabled"
+	case "pending_dns":
+		return "pending_dns"
+	case "active":
+		switch provisioningState {
+		case "blocked":
+			return "attention"
+		case "ready":
+			if dnsHealthStatus == "drifted" {
+				return "attention"
+			}
+			return "ready"
+		default:
+			return "configuring"
+		}
+	default:
+		return "pending_dns"
+	}
 }
 
 func newDomainResponse(id int64, fqdn, mode, status, selector string, createdAt time.Time, provisioning ...string) DomainResponse {
@@ -112,16 +150,47 @@ func newDomainResponse(id int64, fqdn, mode, status, selector string, createdAt 
 	if len(provisioning) > 0 && provisioning[0] != "" {
 		state = provisioning[0]
 	}
+	setupMode := "manual"
+	if mode == "managed" {
+		setupMode = "managed"
+	}
 	return DomainResponse{
 		ProvisioningState: state,
+		LifecycleState:    ComputeLifecycleState(status, state, "unknown"),
+		DNSSetupMode:      setupMode,
+		DNSHealthStatus:   "unknown",
 		ID:                id,
 		FQDN:              fqdn,
 		DisplayFQDN:       displayFQDN(fqdn),
 		Mode:              mode,
 		Status:            status,
 		Selector:          selector,
+		DKIMSelector:      selector,
 		CreatedAt:         createdAt,
 	}
+}
+
+func enrichDomainResponse(resp *DomainResponse, verifiedAt int64, wf *store.DomainWorkflowFields) {
+	if verifiedAt > 0 {
+		t := timeutil.FromMicro(verifiedAt)
+		resp.VerifiedAt = &t
+	}
+	if wf != nil {
+		if wf.DnsSetupMode != "" {
+			resp.DNSSetupMode = wf.DnsSetupMode
+		}
+		if wf.DnsHealthStatus != "" {
+			resp.DNSHealthStatus = wf.DnsHealthStatus
+		}
+		if wf.DnsLastCheckedAt.Valid {
+			t := wf.DnsLastCheckedAt.Time
+			resp.DNSLastCheckedAt = &t
+		}
+		if len(wf.DnsHealthDetail) > 0 {
+			resp.DNSHealthDetail = wf.DnsHealthDetail
+		}
+	}
+	resp.LifecycleState = ComputeLifecycleState(resp.Status, resp.ProvisioningState, resp.DNSHealthStatus)
 }
 
 // displayFQDN renders a stored A-label as its U-label form. A row that no
@@ -133,6 +202,26 @@ func displayFQDN(fqdn string) string {
 		return fqdn
 	}
 	return display
+}
+
+func (h *DomainHandler) buildDNSGuidance(fqdn, dkimTXT, verifToken, status, mode string) DNSGuidanceResponse {
+	host := strings.TrimSuffix(h.mxHost(), ".")
+	g := DNSGuidanceResponse{
+		MX:           fmt.Sprintf("10 %s.", host),
+		SPF:          "v=spf1 mx -all",
+		DKIM:         dkimTXT,
+		DMARC:        fmt.Sprintf("v=DMARC1; p=quarantine; rua=mailto:postmaster@%s", fqdn),
+		Autoconfig:   host,
+		Autodiscover: host,
+	}
+	if mode == "managed" && len(h.Nameservers) > 0 {
+		g.Nameservers = append([]string(nil), h.Nameservers...)
+	}
+	if status != "active" && verifToken != "" {
+		g.VerificationName = "_urmail-verify." + fqdn
+		g.VerificationValue = verifToken
+	}
+	return g
 }
 
 // List serves the tenant management operation.
@@ -153,21 +242,86 @@ func (h *DomainHandler) List(c *gin.Context) {
 		return
 	}
 
+	var wfByID map[int64]store.DomainWorkflowFields
+	if sq, ok := q.(*store.Queries); ok {
+		if rows, wfErr := sq.ListDomainsWorkflowFields(c.Request.Context(), tenantID); wfErr == nil {
+			wfByID = make(map[int64]store.DomainWorkflowFields, len(rows))
+			for _, r := range rows {
+				wfByID[r.ID] = r
+			}
+		}
+	}
+
 	items := make([]DomainResponse, 0, len(domains))
 	for _, d := range domains {
 		if !domainAllowed(c, d.ID) {
 			continue
 		}
-		items = append(items, newDomainResponse(d.ID, d.Fqdn, d.Mode, d.Status, d.DkimSelector, timeutil.FromMicro(d.CreatedAt), d.ProvisioningState))
+		item := newDomainResponse(d.ID, d.Fqdn, d.Mode, d.Status, d.DkimSelector, timeutil.FromMicro(d.CreatedAt), d.ProvisioningState)
+		var wfPtr *store.DomainWorkflowFields
+		if wf, found := wfByID[d.ID]; found {
+			wfPtr = &wf
+		}
+		enrichDomainResponse(&item, d.VerifiedAt, wfPtr)
+		items = append(items, item)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"domains": items})
 }
 
+// Get returns a single domain along with dynamically computed DNS guidance.
+func (h *DomainHandler) Get(c *gin.Context) {
+	q := requestStore(c, h.Store)
+	tenantID, ok := middleware.GetTenantID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID"}})
+		return
+	}
+	if !requireDomainInScope(c, id) {
+		return
+	}
+	d, err := q.GetDomainByID(c.Request.Context(), store.GetDomainByIDParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		if respondConstraintError(c, err) {
+			return
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "DOMAIN_NOT_FOUND"}})
+		return
+	}
+	item := newDomainResponse(d.ID, d.Fqdn, d.Mode, d.Status, d.DkimSelector, timeutil.FromMicro(d.CreatedAt), d.ProvisioningState)
+	if sq, ok := q.(*store.Queries); ok {
+		if wf, wfErr := sq.GetDomainWorkflowFields(c.Request.Context(), tenantID, d.ID); wfErr == nil {
+			wfCopy := store.DomainWorkflowFields(wf)
+			enrichDomainResponse(&item, d.VerifiedAt, &wfCopy)
+		} else {
+			enrichDomainResponse(&item, d.VerifiedAt, nil)
+		}
+	} else {
+		enrichDomainResponse(&item, d.VerifiedAt, nil)
+	}
+
+	dkimTXT := ""
+	if d.DkimPrivateKey.Valid && d.DkimPrivateKey.String != "" {
+		if txt, keyErr := domainMail.PublicKeyTXT(d.DkimPrivateKey.String); keyErr == nil {
+			dkimTXT = txt
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"domain":       item,
+		"dns_guidance": h.buildDNSGuidance(d.Fqdn, dkimTXT, d.VerificationToken, d.Status, d.Mode),
+	})
+}
+
 // CreateDomainRequest defines the tenant management contract.
 type CreateDomainRequest struct {
-	FQDN string `json:"fqdn" binding:"required"`
-	Mode string `json:"mode"` // managed or delegated (default)
+	FQDN         string `json:"fqdn" binding:"required"`
+	Mode         string `json:"mode"`           // managed or delegated (default)
+	DNSSetupMode string `json:"dns_setup_mode"` // provider, manual, or managed
 }
 
 // Create serves the tenant management operation.
@@ -254,6 +408,20 @@ func (h *DomainHandler) Create(c *gin.Context) {
 		return
 	}
 
+	setupMode := req.DNSSetupMode
+	if mode == "managed" {
+		setupMode = "managed"
+	} else if setupMode != "provider" && setupMode != "manual" {
+		setupMode = "manual"
+	}
+	if sq, ok := q.(*store.Queries); ok && setupMode != "manual" {
+		_ = sq.UpdateDomainDNSSetupMode(c.Request.Context(), store.UpdateDomainDNSSetupModeParams{
+			TenantID:     tenantID,
+			ID:           domain.ID,
+			DnsSetupMode: setupMode,
+		})
+	}
+
 	// A platform DNS credential cannot prove the requesting tenant owns a
 	// domain. Never publish the ownership challenge on the tenant's behalf.
 	// Automatic record maintenance can begin only after independent proof.
@@ -264,19 +432,15 @@ func (h *DomainHandler) Create(c *gin.Context) {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
 
+	respDomain := newDomainResponse(
+		domain.ID, domain.Fqdn, domain.Mode, domain.Status, domain.DkimSelector, timeutil.FromMicro(domain.CreatedAt), domain.ProvisioningState,
+	)
+	respDomain.DNSSetupMode = setupMode
+
 	c.JSON(http.StatusCreated, gin.H{
-		"domain": newDomainResponse(
-			domain.ID, domain.Fqdn, domain.Mode, domain.Status, domain.DkimSelector, timeutil.FromMicro(domain.CreatedAt), domain.ProvisioningState,
-		),
-		"dns_auto": dnsAuto,
-		"dns_guidance": DNSGuidanceResponse{
-			MX:                fmt.Sprintf("10 %s.", h.mxHost()),
-			SPF:               "v=spf1 mx -all",
-			DKIM:              dkim.DNSTXT,
-			DMARC:             "v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r;",
-			VerificationName:  "_urmail-verify." + fqdn,
-			VerificationValue: verifToken,
-		},
+		"domain":       respDomain,
+		"dns_auto":     dnsAuto,
+		"dns_guidance": h.buildDNSGuidance(fqdn, dkim.DNSTXT, verifToken, domain.Status, domain.Mode),
 	})
 }
 
@@ -475,8 +639,9 @@ func (h *DomainHandler) Delete(c *gin.Context) {
 
 // UpdateDomainRequest defines the tenant management contract.
 type UpdateDomainRequest struct {
-	Mode   string `json:"mode"`
-	Status string `json:"status"`
+	Mode         string `json:"mode"`
+	Status       string `json:"status"`
+	DNSSetupMode string `json:"dns_setup_mode"`
 }
 
 // Update serves the tenant management operation.
@@ -541,10 +706,21 @@ func (h *DomainHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
+	if sq, ok := q.(*store.Queries); ok && (req.DNSSetupMode == "provider" || req.DNSSetupMode == "manual" || req.DNSSetupMode == "managed") {
+		_ = sq.UpdateDomainDNSSetupMode(c.Request.Context(), store.UpdateDomainDNSSetupModeParams{
+			TenantID:     tenantID,
+			ID:           id,
+			DnsSetupMode: req.DNSSetupMode,
+		})
+	}
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
-	c.JSON(http.StatusOK, gin.H{"domain": newDomainResponse(
+	resp := newDomainResponse(
 		updated.ID, updated.Fqdn, updated.Mode, updated.Status, updated.DkimSelector, timeutil.FromMicro(updated.CreatedAt), updated.ProvisioningState,
-	)})
+	)
+	if req.DNSSetupMode != "" {
+		resp.DNSSetupMode = req.DNSSetupMode
+	}
+	c.JSON(http.StatusOK, gin.H{"domain": resp})
 }

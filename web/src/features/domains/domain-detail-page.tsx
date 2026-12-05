@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle,
   Copy,
@@ -11,8 +17,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useAuth } from "@/app/auth-context";
-import { request } from "@/lib/api/client";
+import { useAuth, useOptionalAuth } from "@/app/auth-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -27,139 +32,229 @@ import {
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import {
+  checkDomainDNS,
+  deleteDomain,
+  fetchDomainDetail,
+  fetchDomainDNSStatus,
+  reissueDomainChallenge,
+  updateDomain,
+  verifyDomain,
+} from "./api";
+import { DNSRecordsTable } from "./dns-records-table";
 import { DomainAuthorityPanel } from "./domain-authority-panel";
 import { DomainDNSPanel } from "./domain-dns-panel";
 import { DomainTransportPanel } from "./domain-transport-panel";
+import {
+  domainLifecycleBadgeVariant,
+  type DNSCheckResult,
+  type DNSGuidance,
+  type DomainItem,
+} from "./types";
 
-export interface DomainItem {
-  id: number;
-  fqdn: string;
-  mode: string;
-  status: string;
-  dkim_selector?: string;
-  created_at: string;
-  provisioning_state?: string;
-}
+export type { DNSGuidance, DomainItem };
 
-export interface DNSGuidance {
-  mx: string;
-  spf: string;
-  dkim?: string;
-  dmarc: string;
-  verification_name?: string;
-  verification_value?: string;
-}
-
-const GUIDANCE_STORAGE_PREFIX = "urmail_domain_guidance_";
-
+/**
+ * Legacy no-op retained for compatibility with callers that previously cached
+ * DNS guidance client-side; guidance is now fetched from the API.
+ */
 export function saveDomainGuidance(
-  tenantId: number | undefined,
-  domainId: number,
-  guidance: DNSGuidance,
+  _tenantId: number | undefined,
+  _domainId: number,
+  _guidance: DNSGuidance,
 ) {
-  if (!tenantId || typeof window === "undefined" || !window.sessionStorage) {
-    return;
-  }
-  try {
-    window.sessionStorage.setItem(
-      `${GUIDANCE_STORAGE_PREFIX}${tenantId}_${domainId}`,
-      JSON.stringify(guidance),
-    );
-  } catch {
-    // ignore storage errors
-  }
+  // Guidance is now served directly by GET /api/v1/domains/:id.
 }
 
+/**
+ * Legacy no-op retained for compatibility with callers that previously read
+ * cached DNS guidance client-side.
+ */
 export function loadDomainGuidance(
-  tenantId: number | undefined,
-  domainId: number,
+  _tenantId: number | undefined,
+  _domainId: number,
 ): DNSGuidance | null {
-  if (!tenantId || typeof window === "undefined" || !window.sessionStorage) {
-    return null;
-  }
-  try {
-    const raw = window.sessionStorage.getItem(
-      `${GUIDANCE_STORAGE_PREFIX}${tenantId}_${domainId}`,
-    );
-    return raw ? (JSON.parse(raw) as DNSGuidance) : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function domainStatusBadgeVariant(
   status: string,
 ): "success" | "warning" | "secondary" | "outline" {
   if (status === "active") return "success";
-  if (status === "pending") return "warning";
+  if (status === "pending" || status === "pending_dns") return "warning";
   if (status === "disabled") return "secondary";
   return "outline";
 }
 
 type DetailTab = "overview" | "dns" | "authority" | "transport";
 
+const VALID_TABS: ReadonlySet<DetailTab> = new Set([
+  "overview",
+  "dns",
+  "authority",
+  "transport",
+]);
+
+function parseTabParam(raw: string | null): DetailTab {
+  if (raw && VALID_TABS.has(raw as DetailTab)) {
+    return raw as DetailTab;
+  }
+  return "overview";
+}
+
 export function DomainDetailPage() {
   const { id } = useParams<{ id: string }>();
   const domainId = Number(id);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
   const { currentTenant } = useAuth();
+  const auth = useOptionalAuth();
   const errorMessage = useApiErrorMessage();
 
-  const canManage =
-    currentTenant?.role === "owner" || currentTenant?.role === "admin";
+  const canManage = auth
+    ? auth.hasPermission("domains:write")
+    : currentTenant?.role === "owner" || currentTenant?.role === "admin";
+
+  const activeTab = parseTabParam(searchParams.get("tab"));
+
+  const handleTabChange = (tab: DetailTab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "overview") {
+      next.delete("tab");
+    } else {
+      next.set("tab", tab);
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const [domain, setDomain] = useState<DomainItem | null>(null);
   const [guidance, setGuidance] = useState<DNSGuidance | null>(null);
+  const [dnsCheck, setDnsCheck] = useState<DNSCheckResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [checkingDNS, setCheckingDNS] = useState(false);
+  const [autoPoll, setAutoPoll] = useState(false);
+  const autoPollInitialized = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [reissuing, setReissuing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const fetchDomain = useCallback(async () => {
-    if (!currentTenant?.id || !Number.isFinite(domainId)) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await request<{ domains: DomainItem[] }>("/api/v1/domains");
-      const found = (res.domains ?? []).find((d) => d.id === domainId) ?? null;
-      setDomain(found);
-      if (!found) {
+  const loadDomain = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!Number.isFinite(domainId) || domainId <= 0) {
+        setLoading(false);
         setError(t("error.NOT_FOUND"));
-      } else {
-        setGuidance(loadDomainGuidance(currentTenant.id, found.id));
+        return;
       }
-    } catch (err: unknown) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [currentTenant?.id, domainId, errorMessage, t]);
+      setLoading(true);
+      setError(null);
+      try {
+        const [detailRes, statusRes] = await Promise.allSettled([
+          fetchDomainDetail(domainId, signal),
+          fetchDomainDNSStatus(domainId, signal),
+        ]);
+        if (signal?.aborted) return;
+
+        if (detailRes.status === "rejected") {
+          setError(errorMessage(detailRes.reason));
+          setDomain(null);
+          return;
+        }
+
+        const fetchedDomain = detailRes.value.domain;
+        setDomain(fetchedDomain);
+        setGuidance(detailRes.value.dns_guidance ?? null);
+
+        if (statusRes.status === "fulfilled") {
+          setDnsCheck(statusRes.value);
+        } else if (
+          fetchedDomain.dns_health_detail &&
+          typeof fetchedDomain.dns_health_detail === "object" &&
+          "records" in fetchedDomain.dns_health_detail
+        ) {
+          setDnsCheck(fetchedDomain.dns_health_detail as DNSCheckResult);
+        }
+
+        if (!autoPollInitialized.current) {
+          autoPollInitialized.current = true;
+          const lc = fetchedDomain.lifecycle_state;
+          if (lc === "pending_dns" || lc === "configuring") {
+            setAutoPoll(true);
+          }
+        }
+      } catch (err: unknown) {
+        if (!signal?.aborted) {
+          setError(errorMessage(err));
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [domainId, errorMessage, t],
+  );
 
   useEffect(() => {
-    void fetchDomain();
-  }, [fetchDomain]);
+    autoPollInitialized.current = false;
+    const controller = new AbortController();
+    void loadDomain(controller.signal);
+    return () => controller.abort();
+  }, [loadDomain]);
+
+  const handleCheckDNS = useCallback(
+    async (silent = false) => {
+      if (!Number.isFinite(domainId) || domainId <= 0) return;
+      setCheckingDNS(true);
+      try {
+        const [result, detail] = await Promise.all([
+          checkDomainDNS(domainId),
+          fetchDomainDetail(domainId).catch(() => null),
+        ]);
+        setDnsCheck(result);
+        if (detail) {
+          setDomain(detail.domain);
+          setGuidance(detail.dns_guidance ?? null);
+          const lc = detail.domain.lifecycle_state;
+          if (lc && lc !== "pending_dns" && lc !== "configuring") {
+            setAutoPoll(false);
+          }
+        }
+      } catch (err: unknown) {
+        if (!silent) {
+          toast.error(errorMessage(err));
+        }
+      } finally {
+        setCheckingDNS(false);
+      }
+    },
+    [domainId, errorMessage],
+  );
+
+  useEffect(() => {
+    if (!autoPoll || !domain) return;
+    const timer = window.setInterval(() => {
+      void handleCheckDNS(true);
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [autoPoll, domain, handleCheckDNS]);
 
   const copyToClipboard = (text: string, key: string) => {
     void navigator.clipboard.writeText(text);
     setCopiedKey(key);
     toast.success(t("common.copied", { defaultValue: "已复制" }));
-    setTimeout(() => setCopiedKey(null), 2000);
+    window.setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleVerify = async () => {
     if (!domain) return;
     setVerifying(true);
     try {
-      await request(`/api/v1/domains/${domain.id}/verify`, { method: "POST" });
+      await verifyDomain(domain.id);
       toast.success(t("page.domains.verify_success"));
-      await fetchDomain();
+      await loadDomain();
     } catch (err: unknown) {
       toast.error(`${t("page.domains.verify_failed")}: ${errorMessage(err)}`);
     } finally {
@@ -171,27 +266,26 @@ export function DomainDetailPage() {
     if (!domain) return;
     setReissuing(true);
     try {
-      const res = await request<{
-        verification_name: string;
-        verification_value: string;
-      }>(`/api/v1/domains/${domain.id}/challenge`, { method: "POST" });
-      const next: DNSGuidance = {
-        mx: guidance?.mx ?? `10 ${window.location.hostname}`,
-        spf: guidance?.spf ?? "v=spf1 mx ~all",
+      const res = await reissueDomainChallenge(domain.id);
+      setGuidance((prev) => ({
+        mx: prev?.mx ?? `10 ${window.location.hostname}`,
+        spf: prev?.spf ?? "v=spf1 mx ~all",
         dmarc:
-          guidance?.dmarc ??
+          prev?.dmarc ??
           `v=DMARC1; p=quarantine; rua=mailto:postmaster@${domain.fqdn}`,
-        dkim: guidance?.dkim,
+        dkim: prev?.dkim,
+        autoconfig: prev?.autoconfig,
+        autodiscover: prev?.autodiscover,
+        nameservers: prev?.nameservers,
         verification_name: res.verification_name,
         verification_value: res.verification_value,
-      };
-      saveDomainGuidance(currentTenant?.id, domain.id, next);
-      setGuidance(next);
+      }));
       toast.success(
         t("page.domains.challenge_reissued", {
           defaultValue: "已重新生成验证 TXT 记录",
         }),
       );
+      await handleCheckDNS(true);
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -202,11 +296,10 @@ export function DomainDetailPage() {
   const handleToggleStatus = async () => {
     if (!domain) return;
     try {
-      await request(`/api/v1/domains/${domain.id}`, {
-        method: "PATCH",
-        body: { status: domain.status === "disabled" ? "active" : "disabled" },
+      await updateDomain(domain.id, {
+        status: domain.status === "disabled" ? "active" : "disabled",
       });
-      await fetchDomain();
+      await loadDomain();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     }
@@ -216,7 +309,7 @@ export function DomainDetailPage() {
     if (!domain) return;
     setDeleteOpen(false);
     try {
-      await request(`/api/v1/domains/${domain.id}`, { method: "DELETE" });
+      await deleteDomain(domain.id);
       toast.success(t("page.domains.deleted", { defaultValue: "域名已删除" }));
       navigate("/domains");
     } catch (err: unknown) {
@@ -252,13 +345,14 @@ export function DomainDetailPage() {
     );
   }
 
-  const dkimHost = `${domain.dkim_selector || "mail"}._domainkey.${domain.fqdn}`;
-  const defaultMx =
-    guidance?.mx || `10 ${window.location.hostname || "mail.example.com"}`;
-  const defaultSpf = guidance?.spf || "v=spf1 mx ~all";
-  const defaultDmarc =
-    guidance?.dmarc ||
-    `v=DMARC1; p=quarantine; rua=mailto:postmaster@${domain.fqdn}`;
+  const lifecycleState = domain.lifecycle_state ?? domain.status;
+  const setupMode =
+    domain.dns_setup_mode ??
+    (domain.mode === "managed" ? "managed" : "manual");
+  const isPendingDNS =
+    domain.lifecycle_state === "pending_dns" ||
+    domain.status === "pending_dns" ||
+    domain.status === "pending";
 
   const tabs: { id: DetailTab; label: string; hidden?: boolean }[] = [
     {
@@ -288,6 +382,9 @@ export function DomainDetailPage() {
     },
   ];
 
+  const effectiveTab =
+    tabs.find((tab) => tab.id === activeTab && !tab.hidden)?.id ?? "overview";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -308,10 +405,16 @@ export function DomainDetailPage() {
               <h2 className="text-2xl font-bold tracking-tight break-all">
                 {domain.fqdn}
               </h2>
-              <Badge variant={domainStatusBadgeVariant(domain.status)}>
-                {t(`status.${domain.status}`)}
+              <Badge variant={domainLifecycleBadgeVariant(lifecycleState)}>
+                {domain.lifecycle_state
+                  ? t(`domain.lifecycle.${domain.lifecycle_state}`)
+                  : t(`status.${domain.status}`)}
               </Badge>
-              <Badge variant="outline">{t(`status.${domain.mode}`)}</Badge>
+              <Badge variant="outline">
+                {domain.dns_setup_mode
+                  ? t(`domain.setup_mode.${domain.dns_setup_mode}`)
+                  : t(`status.${domain.mode}`)}
+              </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-1">
               {t(
@@ -323,7 +426,7 @@ export function DomainDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {domain.status !== "active" && (
+          {isPendingDNS && canManage && (
             <Button
               size="sm"
               variant="default"
@@ -334,18 +437,19 @@ export function DomainDetailPage() {
               {verifying ? t("state.loading") : t("page.domains.verify")}
             </Button>
           )}
-          {(domain.status === "active" || domain.status === "disabled") && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void handleToggleStatus()}
-            >
-              <Power className="h-3.5 w-3.5 mr-1.5" />
-              {domain.status === "active"
-                ? t("page.domains.disable")
-                : t("page.domains.enable")}
-            </Button>
-          )}
+          {(domain.status === "active" || domain.status === "disabled") &&
+            canManage && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleToggleStatus()}
+              >
+                <Power className="h-3.5 w-3.5 mr-1.5" />
+                {domain.status === "active"
+                  ? t("page.domains.disable")
+                  : t("page.domains.enable")}
+              </Button>
+            )}
           {canManage && (
             <Button
               size="sm"
@@ -368,44 +472,62 @@ export function DomainDetailPage() {
               key={tab.id}
               type="button"
               size="sm"
-              variant={activeTab === tab.id ? "default" : "ghost"}
-              onClick={() => setActiveTab(tab.id)}
+              variant={effectiveTab === tab.id ? "default" : "ghost"}
+              onClick={() => handleTabChange(tab.id)}
             >
               {tab.label}
             </Button>
           ))}
       </div>
 
-      {activeTab === "overview" && (
+      {effectiveTab === "overview" && (
         <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">
-                    {t("page.domains.dns_title")}
-                  </CardTitle>
-                  <CardDescription>
-                    {t("page.domains.dns_desc")}
-                  </CardDescription>
+          {isPendingDNS && (
+            <Card>
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base">
+                      {t("page.domains.verification_txt")}
+                    </CardTitle>
+                    <CardDescription>
+                      {t("page.domains.dns_desc")}
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canManage && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={reissuing}
+                        onClick={() => void handleReissueChallenge()}
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 mr-1.5 ${
+                            reissuing ? "animate-spin" : ""
+                          }`}
+                        />
+                        {t("page.domains.reissue_challenge", {
+                          defaultValue: "重新获取验证 TXT",
+                        })}
+                      </Button>
+                    )}
+                    {canManage && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleTabChange("dns")}
+                      >
+                        {t("page.domains.tab_dns_plans", {
+                          defaultValue: "自动化与变更计划",
+                        })}
+                        <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                {domain.status !== "active" && canManage && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={reissuing}
-                    onClick={() => void handleReissueChallenge()}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                    {t("page.domains.reissue_challenge", {
-                      defaultValue: "重新获取验证 TXT",
-                    })}
-                  </Button>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3 font-mono text-xs">
-              {domain.status !== "active" && (
+              </CardHeader>
+              <CardContent className="font-mono text-xs">
                 <div className="p-3 bg-muted/40 border rounded flex items-center justify-between gap-2">
                   <div className="min-w-0 overflow-hidden">
                     <span className="font-bold text-foreground">
@@ -445,59 +567,55 @@ export function DomainDetailPage() {
                     </Button>
                   )}
                 </div>
-              )}
+              </CardContent>
+            </Card>
+          )}
 
-              {[
-                { key: "mx", label: "MX", value: defaultMx },
-                { key: "spf", label: "SPF (TXT @)", value: defaultSpf },
-                {
-                  key: "dmarc",
-                  label: "DMARC (TXT _dmarc)",
-                  value: defaultDmarc,
-                },
-                ...(guidance?.dkim
-                  ? [
-                      {
-                        key: "dkim",
-                        label: `DKIM (TXT ${dkimHost})`,
-                        value: guidance.dkim,
-                      },
-                    ]
-                  : []),
-              ].map((rec) => (
-                <div
-                  key={rec.key}
-                  className="p-3 bg-card border rounded flex items-center justify-between gap-2"
+          {canManage &&
+            !isPendingDNS &&
+            dnsCheck?.health_status === "drifted" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                <span>{t("dns.check.advisory_banner")}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleTabChange("dns")}
                 >
-                  <div className="min-w-0 overflow-hidden">
-                    <span className="font-bold text-foreground">
-                      {rec.label}:{" "}
-                    </span>
-                    <span className="break-all">{rec.value}</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => copyToClipboard(rec.value, rec.key)}
-                  >
-                    {copiedKey === rec.key ? (
-                      <Check className="h-3.5 w-3.5" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
+                  {t("page.domains.tab_dns_plans", {
+                    defaultValue: "自动化与变更计划",
+                  })}
+                  <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                </Button>
+              </div>
+            )}
+
+          <DNSRecordsTable
+            check={dnsCheck}
+            checking={checkingDNS}
+            autoPoll={autoPoll}
+            onToggleAutoPoll={() => setAutoPoll((prev) => !prev)}
+            onCheckNow={() => void handleCheckDNS(false)}
+            onResync={
+              setupMode === "provider" && canManage
+                ? () => handleTabChange("dns")
+                : undefined
+            }
+            canManage={canManage}
+            setupMode={setupMode}
+          />
         </div>
       )}
 
-      {activeTab === "dns" && canManage && <DomainDNSPanel domain={domain} />}
-      {activeTab === "authority" && canManage && (
+      {effectiveTab === "dns" && canManage && (
+        <DomainDNSPanel
+          domain={domain}
+          onSwitchToOverview={() => handleTabChange("overview")}
+        />
+      )}
+      {effectiveTab === "authority" && canManage && (
         <DomainAuthorityPanel domain={domain} />
       )}
-      {activeTab === "transport" && canManage && (
+      {effectiveTab === "transport" && canManage && (
         <DomainTransportPanel domain={domain} />
       )}
 

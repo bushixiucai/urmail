@@ -14,6 +14,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/dnsprovider"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -24,6 +25,8 @@ const dnsPreparedKey = "urmail.dns.prepared"
 type preparedDNSCredential struct {
 	Tenant, Domain                 int64
 	Provider, Zone, ZoneID, Cipher string
+	PlatformCredentialID           pgtype.Int8
+	AutoVerify                     bool
 }
 type preparedDNSPlan struct {
 	Tenant, Domain int64
@@ -61,75 +64,152 @@ func (h *DNSPlanHandler) prepareDNS(c *gin.Context) bool {
 		return false
 	}
 	// This completed scalar query holds no transaction or advisory lock while
-	// calling the provider. RequireTenantTx checks the current role again later.
+	// calling the provider. RequireTenantTx checks permissions again later.
 	roleCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: tenant, ActorID: uid})
-	role, err := db.Queries(h.Service.Pool.Pool).GetUserRoleForTenant(roleCtx, store.GetUserRoleForTenantParams{UserID: uid, TenantID: tenant})
-	if err != nil || (role != "owner" && role != "admin") {
-		authError(c, http.StatusForbidden, "FORBIDDEN")
-		return false
+	if access := middleware.GetAdminAccess(c); access != nil {
+		if !rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermDomainsWrite) || !domainAllowed(c, domain) {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
+			return false
+		}
+	} else {
+		role, err := db.Queries(h.Service.Pool.Pool).GetUserRoleForTenant(roleCtx, store.GetUserRoleForTenantParams{UserID: uid, TenantID: tenant})
+		if err != nil || (role != "owner" && role != "admin") {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
+			return false
+		}
 	}
 	ctx, cancel := context.WithTimeout(roleCtx, 45*time.Second)
 	defer cancel()
 	switch {
 	case c.Request.Method == http.MethodPut && strings.HasSuffix(c.FullPath(), "/dns/credentials"):
 		var input struct {
-			Provider    string                  `json:"provider"`
-			Zone        string                  `json:"zone"`
-			Credentials dnsprovider.Credentials `json:"credentials"`
+			Provider             string                  `json:"provider"`
+			Zone                 string                  `json:"zone"`
+			Credentials          dnsprovider.Credentials `json:"credentials"`
+			PlatformCredentialID *int64                  `json:"platform_credential_id"`
+			AutoVerify           bool                    `json:"auto_verify"`
 		}
 		if c.ShouldBindJSON(&input) != nil || h.Service.Secrets == nil {
 			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
 			return false
 		}
-		input.Zone = strings.TrimSpace(input.Zone)
-		// MAIL-004: a provider zone may be typed in Unicode form. Normalize it
-		// to the same lowercase A-label used for domains.fqdn so the ownership
-		// comparison below cannot be bypassed or broken by an alias spelling.
-		zoneName, err := validation.NormalizeDomain(input.Zone)
-		if err != nil {
-			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
-			return false
-		}
-		input.Zone = zoneName
 		platCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: uid})
 		d, err := db.Queries(h.Service.Pool.Pool).PlatformDNSDomain(platCtx, store.PlatformDNSDomainParams{TenantID: tenant, ID: domain})
-		if err != nil || d.Status != "active" || d.VerifiedAt == 0 || (d.Fqdn != input.Zone && !strings.HasSuffix(d.Fqdn, "."+input.Zone)) {
+		if err != nil || d.Status == "disabled" {
 			authError(c, http.StatusForbidden, "DNS_ZONE_UNAUTHORIZED")
 			return false
 		}
-		manager, err := h.Service.NewManager(input.Provider, input.Credentials)
+		domainReady := d.Status == "active" && d.VerifiedAt != 0
+		pendingAutoVerify := d.Status == "pending_dns" && input.AutoVerify
+		if !domainReady && !pendingAutoVerify {
+			authError(c, http.StatusForbidden, "DNS_ZONE_UNAUTHORIZED")
+			return false
+		}
+
+		input.Zone = strings.TrimSpace(input.Zone)
+		var zoneName string
+		if input.Zone != "" {
+			// MAIL-004: a provider zone may be typed in Unicode form. Normalize it
+			// to the same lowercase A-label used for domains.fqdn so the ownership
+			// comparison below cannot be bypassed or broken by an alias spelling.
+			normalized, normErr := validation.NormalizeDomain(input.Zone)
+			if normErr != nil {
+				authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
+				return false
+			}
+			zoneName = normalized
+			if d.Fqdn != zoneName && !strings.HasSuffix(d.Fqdn, "."+zoneName) {
+				authError(c, http.StatusForbidden, "DNS_ZONE_UNAUTHORIZED")
+				return false
+			}
+		} else if input.PlatformCredentialID == nil {
+			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
+			return false
+		}
+
+		var (
+			provider       string
+			creds          dnsprovider.Credentials
+			cipher         string
+			platformCredID pgtype.Int8
+		)
+		if input.PlatformCredentialID != nil {
+			platCred, credErr := db.Queries(h.Service.Pool.Pool).PlatformGetPlatformDNSCredential(platCtx, tenant, *input.PlatformCredentialID)
+			if credErr != nil {
+				authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
+				return false
+			}
+			plain, decErr := h.Service.Secrets.DecryptString(platCred.EncryptedSecret)
+			if decErr != nil || json.Unmarshal([]byte(plain), &creds) != nil {
+				authError(c, http.StatusServiceUnavailable, "DNS_UNAVAILABLE")
+				return false
+			}
+			provider = platCred.Provider
+			cipher = platCred.EncryptedSecret
+			platformCredID = pgtype.Int8{Int64: platCred.ID, Valid: true}
+		} else {
+			provider = input.Provider
+			creds = input.Credentials
+			raw, marshalErr := json.Marshal(creds)
+			if marshalErr != nil {
+				authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
+				return false
+			}
+			enc, encErr := h.Service.Secrets.EncryptString(string(raw))
+			if encErr != nil {
+				authError(c, http.StatusServiceUnavailable, "DNS_UNAVAILABLE")
+				return false
+			}
+			cipher = enc
+		}
+
+		manager, err := h.Service.NewManager(provider, creds)
 		if err != nil {
 			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
 			return false
 		}
-		zone, err := manager.Probe(ctx, input.Zone)
-		if err != nil || zone.Name != input.Zone {
-			authError(c, http.StatusConflict, "DNS_ZONE_UNAVAILABLE")
-			return false
+		var zone dnsprovider.Zone
+		if zoneName != "" {
+			zone, err = manager.Probe(ctx, zoneName)
+			if err != nil || zone.Name != zoneName {
+				authError(c, http.StatusConflict, "DNS_ZONE_UNAVAILABLE")
+				return false
+			}
+		} else {
+			matchedZone, matched := probeMatchingZone(ctx, manager, d.Fqdn)
+			if !matched {
+				authError(c, http.StatusConflict, "DNS_ZONE_UNAVAILABLE")
+				return false
+			}
+			zone = matchedZone
 		}
-		raw, err := json.Marshal(input.Credentials)
-		if err != nil {
-			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
-			return false
-		}
-		cipher, err := h.Service.Secrets.EncryptString(string(raw))
-		if err != nil {
-			authError(c, http.StatusServiceUnavailable, "DNS_UNAVAILABLE")
-			return false
-		}
-		c.Set(dnsPreparedKey, preparedDNSCredential{tenant, domain, input.Provider, zone.Name, zone.ID, cipher})
+		c.Set(dnsPreparedKey, preparedDNSCredential{
+			Tenant:               tenant,
+			Domain:               domain,
+			Provider:             provider,
+			Zone:                 zone.Name,
+			ZoneID:               zone.ID,
+			Cipher:               cipher,
+			PlatformCredentialID: platformCredID,
+			AutoVerify:           input.AutoVerify,
+		})
 		return true
 	case c.Request.Method == http.MethodPost && strings.HasSuffix(c.FullPath(), "/dns/plans"):
 		var input struct {
-			Kind            string                     `json:"kind"`
-			Imported        []dnsprovider.RemoteRecord `json:"imported_records"`
-			ReviewedWebsite bool                       `json:"reviewed_website_records"`
+			Kind                string                     `json:"kind"`
+			Imported            []dnsprovider.RemoteRecord `json:"imported_records"`
+			ReviewedWebsite     bool                       `json:"reviewed_website_records"`
+			IncludeOptional     map[string]bool            `json:"include_optional"`
+			ConflictResolutions map[string]string          `json:"conflict_resolutions"`
 		}
 		if c.ShouldBindJSON(&input) != nil || len(input.Imported) > 1000 || (input.Kind == "managed" && !input.ReviewedWebsite) {
 			authError(c, http.StatusBadRequest, "DNS_IMPORT_REVIEW_REQUIRED")
 			return false
 		}
-		draft, err := h.Service.Prepare(ctx, tenant, domain, input.Kind, input.Imported)
+		draft, err := h.Service.PrepareWithOptions(ctx, tenant, domain, input.Kind, input.Imported, onboarding.PlanOptions{
+			IncludeOptional:     input.IncludeOptional,
+			ConflictResolutions: input.ConflictResolutions,
+		})
 		if err != nil {
 			dnsError(c, err)
 			return false

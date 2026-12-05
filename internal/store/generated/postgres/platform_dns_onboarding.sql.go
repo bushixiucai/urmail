@@ -404,7 +404,7 @@ func (q *Queries) PlatformFenceOnboarding(ctx context.Context, arg PlatformFence
 }
 
 const platformGetDNSCredential = `-- name: PlatformGetDNSCredential :one
-SELECT id, tenant_id, domain_id, provider, zone_name, zone_id, encrypted_secret, version, enabled, verified_at, revoked_at, created_at, updated_at FROM dns_credentials WHERE tenant_id=$1 AND domain_id=$2 AND enabled AND revoked_at IS NULL
+SELECT id, tenant_id, domain_id, provider, zone_name, zone_id, encrypted_secret, version, enabled, verified_at, revoked_at, created_at, updated_at, platform_credential_id FROM dns_credentials WHERE tenant_id=$1 AND domain_id=$2 AND enabled AND revoked_at IS NULL
 `
 
 type PlatformGetDNSCredentialParams struct {
@@ -430,6 +430,7 @@ func (q *Queries) PlatformGetDNSCredential(ctx context.Context, arg PlatformGetD
 		&i.RevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PlatformCredentialID,
 	)
 	return i, err
 }

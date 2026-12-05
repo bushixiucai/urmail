@@ -28,7 +28,19 @@ type CreateAliasParams struct {
 	Active    bool   `json:"active"`
 }
 
-func (q *Queries) CreateAlias(ctx context.Context, arg CreateAliasParams) (MailboxAliases, error) {
+type CreateAliasRow struct {
+	ID           int64              `json:"id"`
+	TenantID     int64              `json:"tenant_id"`
+	DomainID     int64              `json:"domain_id"`
+	LocalPart    string             `json:"local_part"`
+	Target       string             `json:"target"`
+	Kind         string             `json:"kind"`
+	Active       bool               `json:"active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SenderLogins []string           `json:"sender_logins"`
+}
+
+func (q *Queries) CreateAlias(ctx context.Context, arg CreateAliasParams) (CreateAliasRow, error) {
 	row := q.db.QueryRow(ctx, createAlias,
 		arg.TenantID,
 		arg.DomainID,
@@ -37,7 +49,7 @@ func (q *Queries) CreateAlias(ctx context.Context, arg CreateAliasParams) (Mailb
 		arg.Kind,
 		arg.Active,
 	)
-	var i MailboxAliases
+	var i CreateAliasRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -222,7 +234,19 @@ type UpdateAliasParams struct {
 	Active    bool   `json:"active"`
 }
 
-func (q *Queries) UpdateAlias(ctx context.Context, arg UpdateAliasParams) (MailboxAliases, error) {
+type UpdateAliasRow struct {
+	ID           int64              `json:"id"`
+	TenantID     int64              `json:"tenant_id"`
+	DomainID     int64              `json:"domain_id"`
+	LocalPart    string             `json:"local_part"`
+	Target       string             `json:"target"`
+	Kind         string             `json:"kind"`
+	Active       bool               `json:"active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SenderLogins []string           `json:"sender_logins"`
+}
+
+func (q *Queries) UpdateAlias(ctx context.Context, arg UpdateAliasParams) (UpdateAliasRow, error) {
 	row := q.db.QueryRow(ctx, updateAlias,
 		arg.TenantID,
 		arg.ID,
@@ -231,7 +255,7 @@ func (q *Queries) UpdateAlias(ctx context.Context, arg UpdateAliasParams) (Mailb
 		arg.Kind,
 		arg.Active,
 	)
-	var i MailboxAliases
+	var i UpdateAliasRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -259,9 +283,21 @@ type UpdateAliasSenderLoginsParams struct {
 	SenderLogins []string `json:"sender_logins"`
 }
 
-func (q *Queries) UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (MailboxAliases, error) {
+type UpdateAliasSenderLoginsRow struct {
+	ID           int64              `json:"id"`
+	TenantID     int64              `json:"tenant_id"`
+	DomainID     int64              `json:"domain_id"`
+	LocalPart    string             `json:"local_part"`
+	Target       string             `json:"target"`
+	Kind         string             `json:"kind"`
+	Active       bool               `json:"active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SenderLogins []string           `json:"sender_logins"`
+}
+
+func (q *Queries) UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (UpdateAliasSenderLoginsRow, error) {
 	row := q.db.QueryRow(ctx, updateAliasSenderLogins, arg.TenantID, arg.ID, arg.SenderLogins)
-	var i MailboxAliases
+	var i UpdateAliasSenderLoginsRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
