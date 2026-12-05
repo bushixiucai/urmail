@@ -79,6 +79,7 @@ func startDNSDriftPatrol(ctx context.Context, pool *db.Pool, hostname string, na
 		return
 	}
 	resolver := onboarding.NewFallbackResolver()
+	svc := &onboarding.Service{Pool: pool, Hostname: hostname}
 	go func() {
 		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
@@ -99,7 +100,7 @@ func startDNSDriftPatrol(ctx context.Context, pool *db.Pool, hostname string, na
 						return
 					}
 					wf := store.PlatformDNSDomainWorkflow(d)
-					res, checkErr := service.CheckDomainDNS(patrolCtx, resolver, wf, nameservers)
+					res, checkErr := svc.CheckDomainDNS(patrolCtx, resolver, wf, nameservers)
 					if checkErr != nil {
 						logger.Warn("dns drift patrol check failed", zap.String("domain", d.Fqdn), zap.Error(checkErr))
 						continue
