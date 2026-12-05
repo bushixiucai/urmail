@@ -16,7 +16,7 @@ const telegramBotManifestJSON = `{
   "id": "telegram-bot",
   "name": "Telegram Bot",
   "version": "2.0.0",
-  "description": "Official urMail.cn Telegram Bot plugin: real-time new email notifications, on-demand AI summaries, quick actions, reply/compose, Push 2FA approvals, tenant alerts, and platform ops status.",
+  "description": "Official urMail.cn Telegram Bot plugin: real-time new email notifications, on-demand AI summaries, quick actions, reply/compose, Push 2FA approvals, admin alerts, and platform ops status.",
   "author": "urMail.cn",
   "license": "AGPL-3.0",
   "runtime": {
@@ -88,7 +88,7 @@ const telegramBotManifestJSON = `{
   },
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "Telegram Bot Tenant Policy",
+    "title": "Telegram Bot Policy",
     "type": "object",
     "additionalProperties": false,
     "properties": {
@@ -106,8 +106,8 @@ const telegramBotManifestJSON = `{
       },
       "admin_chat_ids": {
         "type": "array",
-        "title": "Tenant Admin Group Chat IDs",
-        "description": "Optional Telegram group chat IDs for tenant admin alerts (DNS errors, quota warnings, bounce rate spikes).",
+        "title": "Admin Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for admin alerts (DNS errors, quota warnings, bounce rate spikes).",
         "items": {
           "type": "integer"
         },
@@ -139,7 +139,7 @@ const telegramBotManifestJSON = `{
       },
       "notify_tenant_alerts": {
         "type": "boolean",
-        "title": "Notify Tenant Admin Alerts",
+        "title": "Notify Admin Alerts",
         "default": true
       }
     }

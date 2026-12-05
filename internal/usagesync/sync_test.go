@@ -138,3 +138,77 @@ func TestDoveadmQuotaArgs(t *testing.T) {
 		t.Fatalf("host doveadmQuotaArgs = %v, want %v", gotHost, wantHost)
 	}
 }
+
+func TestReadMaildirStorageBytesFallback(t *testing.T) {
+	root := t.TempDir()
+
+	// Missing Maildir directory (newly provisioned or purged deleted mailbox) returns 0, nil.
+	gotMissing, err := ReadMaildirStorageBytes(root, "ghost@example.test")
+	if err != nil {
+		t.Fatalf("missing maildir returned err: %v", err)
+	}
+	if gotMissing != 0 {
+		t.Fatalf("missing maildir got %d bytes, want 0", gotMissing)
+	}
+
+	// Maildir without maildirsize sums cur/new and .Folder/cur/new, ignoring tmp/ and dovecot indexes.
+	maildir := filepath.Join(root, "mail", "mailboxes", "example.test", "noreply")
+	for _, dir := range []string{
+		filepath.Join(maildir, "cur"),
+		filepath.Join(maildir, "new"),
+		filepath.Join(maildir, "tmp"),
+		filepath.Join(maildir, ".Sent", "cur"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(maildir, "cur", "1700000001.M123,S=1200,W=1230:2,S"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(maildir, "new", "plainmsg"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(maildir, ".Sent", "cur", "1700000002.M456,S=800:2,S"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(maildir, "tmp", "ignored-tmp"), []byte("1234567890"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(maildir, "dovecot.index.cache"), []byte("1234567890"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	gotFallback, err := ReadMaildirStorageBytes(root, "noreply@example.test")
+	if err != nil {
+		t.Fatalf("fallback ReadMaildirStorageBytes: %v", err)
+	}
+	if gotFallback != 2005 {
+		t.Fatalf("fallback got %d bytes, want 2005", gotFallback)
+	}
+
+	// When maildirsize exists, ReadMaildirStorageBytes uses it.
+	ledger := "1048576S,1000C\n4096 1\n"
+	if err := os.WriteFile(filepath.Join(maildir, "maildirsize"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotLedger, err := ReadMaildirStorageBytes(root, "noreply@example.test")
+	if err != nil {
+		t.Fatalf("ledger ReadMaildirStorageBytes: %v", err)
+	}
+	if gotLedger != 4096 {
+		t.Fatalf("ledger got %d bytes, want 4096", gotLedger)
+	}
+
+	// Path traversal and symlink maildirs are rejected.
+	if _, err := ReadMaildirStorageBytes(root, "../evil@example.test"); err == nil {
+		t.Fatal("expected traversal identity to fail")
+	}
+	symMaildir := filepath.Join(root, "mail", "mailboxes", "example.test", "sym")
+	if err := os.Symlink(maildir, symMaildir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadMaildirStorageBytes(root, "sym@example.test"); err == nil {
+		t.Fatal("expected symlink maildir to fail")
+	}
+}

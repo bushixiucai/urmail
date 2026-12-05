@@ -1,6 +1,7 @@
 package telegrambridge
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -206,5 +208,68 @@ func TestBuildMessageReceivedPayloadMetadataOnly(t *testing.T) {
 	atts, ok := payload["attachments"].([]AttachmentMeta)
 	if !ok || len(atts) != 1 || atts[0].Filename != "invoice.pdf" || atts[0].SizeBytes != 48120 {
 		t.Fatalf("unexpected attachment metadata: %+v", payload["attachments"])
+	}
+}
+
+type stubQueueReader struct {
+	snap agentd.QueueSnapshot
+	err  error
+}
+
+func (s stubQueueReader) QueueSnapshot(context.Context) (agentd.QueueSnapshot, error) {
+	return s.snap, s.err
+}
+
+func TestEnrichOpsStatusWithQueue(t *testing.T) {
+	status := map[string]any{
+		"queue_depth":        0,
+		"deferred_count":     0,
+		"last_backup_status": "success (uploaded)",
+		"last_backup_at":     "2026-12-04T16:40:07Z",
+		"service_health": map[string]string{
+			"database":  "ok",
+			"domains":   "4 active",
+			"mailboxes": "47 active",
+			"outbox":    "ok",
+		},
+	}
+
+	enrichOpsStatusWithQueue(context.Background(), status, stubQueueReader{
+		snap: agentd.QueueSnapshot{
+			Entries: []agentd.QueueEntry{
+				{QueueID: "Q1", QueueName: "active"},
+				{QueueID: "Q2", QueueName: "deferred"},
+				{QueueID: "Q3", QueueName: "deferred"},
+			},
+		},
+	})
+
+	if status["queue_depth"] != 3 {
+		t.Fatalf("queue_depth = %v, want 3", status["queue_depth"])
+	}
+	if status["deferred_count"] != 2 {
+		t.Fatalf("deferred_count = %v, want 2", status["deferred_count"])
+	}
+	health := status["service_health"].(map[string]string)
+	if health["postfix_queue"] != "ok" {
+		t.Fatalf("postfix_queue = %q, want ok", health["postfix_queue"])
+	}
+
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		QueueDepth       int               `json:"queue_depth"`
+		DeferredCount    int               `json:"deferred_count"`
+		LastBackupStatus string            `json:"last_backup_status"`
+		LastBackupAt     time.Time         `json:"last_backup_at"`
+		ServiceHealth    map[string]string `json:"service_health"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal OpsStatus: %v", err)
+	}
+	if decoded.QueueDepth != 3 || decoded.DeferredCount != 2 || decoded.LastBackupStatus != "success (uploaded)" || decoded.LastBackupAt.IsZero() {
+		t.Fatalf("unexpected decoded OpsStatus: %+v", decoded)
 	}
 }

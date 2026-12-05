@@ -235,7 +235,9 @@ func (s *Service) EnableForTenant(ctx context.Context, tenantID int64, pluginID 
 	})
 }
 
-// ConfigureForTenant updates a tenant's configuration for an already-enabled plugin.
+// ConfigureForTenant updates a tenant's configuration for a plugin,
+// automatically creating the binding if the plugin is already approved and
+// enabled but not yet bound to the workspace.
 func (s *Service) ConfigureForTenant(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
 	if tenantID <= 0 {
 		return TenantPluginRecord{}, ErrInvalidTenantID
@@ -244,7 +246,11 @@ func (s *Service) ConfigureForTenant(ctx context.Context, tenantID int64, plugin
 	if err != nil {
 		return TenantPluginRecord{}, err
 	}
-	return s.store.UpdateTenantPluginConfig(ctx, tenantID, pluginID, normalizedCfg)
+	rec, err := s.store.UpdateTenantPluginConfig(ctx, tenantID, pluginID, normalizedCfg)
+	if errors.Is(err, ErrTenantNotEnabled) {
+		return s.EnableForTenant(ctx, tenantID, pluginID, normalizedCfg)
+	}
+	return rec, err
 }
 
 // DisableForTenant disables a plugin for a single tenant without affecting other tenants.

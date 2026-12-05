@@ -1,18 +1,27 @@
 package telegrambridge
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/agentd"
 )
+
+// QueueReader reads the bounded read-only Postfix queue snapshot from urmail-agent.
+type QueueReader interface {
+	QueueSnapshot(context.Context) (agentd.QueueSnapshot, error)
+}
 
 // Handler exposes the internal HTTP bridge for the Telegram Bot plugin.
 type Handler struct {
 	Store   *Store
 	MailOps *MailOps
+	Queue   QueueReader
 }
 
 // RegisterInternalRoutes mounts all /api/v1/internal/telegram/* routes on group.
@@ -318,5 +327,31 @@ func (h *Handler) OpsStatus(c *gin.Context) {
 		writeBridgeError(c, err)
 		return
 	}
+	enrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
 	c.JSON(http.StatusOK, status)
+}
+
+func enrichOpsStatusWithQueue(ctx context.Context, status map[string]any, queue QueueReader) {
+	if status == nil || queue == nil {
+		return
+	}
+	serviceHealth, _ := status["service_health"].(map[string]string)
+	if serviceHealth == nil {
+		serviceHealth = map[string]string{}
+		status["service_health"] = serviceHealth
+	}
+	snap, err := queue.QueueSnapshot(ctx)
+	if err != nil {
+		serviceHealth["postfix_queue"] = "degraded"
+		return
+	}
+	deferred := 0
+	for _, entry := range snap.Entries {
+		if strings.EqualFold(entry.QueueName, "deferred") {
+			deferred++
+		}
+	}
+	status["queue_depth"] = len(snap.Entries)
+	status["deferred_count"] = deferred
+	serviceHealth["postfix_queue"] = "ok"
 }

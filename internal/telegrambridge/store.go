@@ -1334,7 +1334,8 @@ func (s *Store) EmitOutboxEvent(ctx context.Context, tenantID int64, eventType s
 	return tx.Commit(ctx)
 }
 
-// GetOpsStatus returns a platform operational summary for /ops/status.
+// GetOpsStatus returns a platform operational summary for /ops/status matching
+// the Telegram Bot OpsStatus contract plus legacy diagnostic fields.
 func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	tx, err := s.platformTx(ctx)
 	if err != nil {
@@ -1342,20 +1343,53 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var tenants, domains, mailboxes, pendingOutbox, failedOutbox int64
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.tenants WHERE status = 'active'`).Scan(&tenants)
+	var domains, mailboxes, pendingOutbox, failedOutbox int64
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.domains`).Scan(&domains)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxes)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status IN ('pending', 'processing')`).Scan(&pendingOutbox)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&failedOutbox)
 
-	return map[string]any{
-		"status":         "ok",
-		"tenants":        tenants,
-		"domains":        domains,
-		"mailboxes":      mailboxes,
-		"outbox_pending": pendingOutbox,
-		"outbox_failed":  failedOutbox,
-		"checked_at":     s.now().Format(time.RFC3339),
-	}, nil
+	var backupState, offsiteState string
+	var backupAt pgtype.Timestamptz
+	lastBackupStatus := "none"
+	if scanErr := tx.QueryRow(ctx, `
+		SELECT COALESCE(state, ''), COALESCE(offsite_state, ''), COALESCE(finished_at, started_at)
+		FROM public.backup_runs
+		ORDER BY id DESC
+		LIMIT 1
+	`).Scan(&backupState, &offsiteState, &backupAt); scanErr == nil && strings.TrimSpace(backupState) != "" {
+		if strings.TrimSpace(offsiteState) != "" {
+			lastBackupStatus = fmt.Sprintf("%s (%s)", backupState, offsiteState)
+		} else {
+			lastBackupStatus = backupState
+		}
+	}
+
+	outboxHealth := "ok"
+	if failedOutbox > 0 {
+		outboxHealth = fmt.Sprintf("%d failed, %d pending", failedOutbox, pendingOutbox)
+	}
+	serviceHealth := map[string]string{
+		"database":  "ok",
+		"domains":   fmt.Sprintf("%d active", domains),
+		"mailboxes": fmt.Sprintf("%d active", mailboxes),
+		"outbox":    outboxHealth,
+	}
+
+	out := map[string]any{
+		"status":             "ok",
+		"queue_depth":        0,
+		"deferred_count":     0,
+		"last_backup_status": lastBackupStatus,
+		"service_health":     serviceHealth,
+		"domains":            domains,
+		"mailboxes":          mailboxes,
+		"outbox_pending":     pendingOutbox,
+		"outbox_failed":      failedOutbox,
+		"checked_at":         s.now().Format(time.RFC3339),
+	}
+	if backupAt.Valid && !backupAt.Time.IsZero() {
+		out["last_backup_at"] = backupAt.Time.UTC().Format(time.RFC3339)
+	}
+	return out, nil
 }
