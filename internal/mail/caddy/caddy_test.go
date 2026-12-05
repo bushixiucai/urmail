@@ -80,6 +80,9 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }") {
 		t.Fatalf("missing /api/open/v1/* gateway proxy:\n%s", out)
 	}
+	if !strings.Contains(out, "  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }") {
+		t.Fatalf("missing /hooks/telegram/webhook proxy:\n%s", out)
+	}
 	// The mail site stays a plain proxy.
 	if strings.Contains(strings.SplitN(out, "mail.example.test {", 2)[1], "dashboard") {
 		t.Fatalf("dashboard route leaked into a non-primary site:\n%s", out)
@@ -158,6 +161,7 @@ func TestTransportOnlyDomainPolicyOnly(t *testing.T) {
 		"forward_auth",
 		"/dashboard",
 		"/mail/",
+		"/hooks/telegram/webhook",
 	} {
 		if strings.Contains(block, forbidden) {
 			t.Fatalf("transport block must not carry web product plumbing %q:\n%s", forbidden, block)
@@ -295,6 +299,7 @@ func TestAdminIPPortHTTPSBlock(t *testing.T) {
 		":34567 {\n",
 		"  tls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
 		"  handle /api/v1/internal/* {\n    respond 404\n  }",
+		"  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }",
 		"  reverse_proxy 127.0.0.1:8080\n",
 	} {
 		if !strings.Contains(out, want) {

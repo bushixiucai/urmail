@@ -28,7 +28,8 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
 describe("IntegrationsSection", () => {
   beforeEach(() => {
     mockRequest.mockReset();
-    mockRequest.mockImplementation(async (path: string) => {
+    mockRequest.mockImplementation(
+      async (path: string, init?: { method?: string }) => {
       if (path === "/api/open/v1/webhooks") {
         return {
           webhooks: [
@@ -90,6 +91,28 @@ describe("IntegrationsSection", () => {
       if (path === "/api/open/v1/marketplace/indexes") {
         return { indexes: [] };
       }
+      if (path === "/api/open/v1/plugins/telegram-bot/platform-config") {
+        if (init?.method === "PUT") {
+          return { ok: true };
+        }
+        return {
+          bot_token_configured: true,
+          bot_token_masked: "1234***abcd",
+          bot_username: "urmail_test_bot",
+          mode: "webhook",
+          webhook_url: "https://mail.example.com/tg/webhook",
+          api_base_url: "https://api.telegram.org",
+          ops_chat_ids: [1001, -2002],
+        };
+      }
+      if (path === "/api/open/v1/plugins/telegram-bot/test") {
+        return {
+          ok: true,
+          bot_username: "urmail_test_bot",
+          mode: "webhook",
+          webhook_synced: true,
+        };
+      }
       return {};
     });
   });
@@ -133,6 +156,68 @@ describe("IntegrationsSection", () => {
       expect(mockRequest).toHaveBeenCalledWith(
         "/api/open/v1/plugins/telegram-bot/approve",
         { method: "POST", body: { enabled: true } },
+      );
+    });
+  });
+
+  it("opens platform config dialog for telegram-bot, saves config, and runs test & sync", async () => {
+    render(<IntegrationsSection mode="platform" />);
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.platform_config"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.platform_config"),
+    );
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/platform-config",
+        { cache: "no-store" },
+      );
+      expect(
+        screen.getByText(
+          "page.open_platform.plugins.telegram.token_configured (1234***abcd)",
+        ),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.telegram.test_and_sync"),
+    );
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/test",
+        { method: "POST" },
+      );
+      expect(
+        screen.getByText("page.open_platform.plugins.telegram.test_ok"),
+      ).toBeTruthy();
+    });
+
+    const opsInput = screen.getByLabelText(
+      "page.open_platform.plugins.telegram.ops_chat_ids",
+    ) as HTMLInputElement;
+    fireEvent.change(opsInput, { target: { value: "1001, -2002, 3003" } });
+
+    fireEvent.click(screen.getByText("action.save"));
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/platform-config",
+        {
+          method: "PUT",
+          body: {
+            bot_username: "urmail_test_bot",
+            mode: "webhook",
+            webhook_url: "https://mail.example.com/tg/webhook",
+            api_base_url: "https://api.telegram.org",
+            ops_chat_ids: [1001, -2002, 3003],
+          },
+        },
       );
     });
   });

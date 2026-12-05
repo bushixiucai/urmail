@@ -38,6 +38,13 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -56,6 +63,8 @@ import type {
   MarketplaceEntry,
   PluginRecord,
   RemoteIndexSubscription,
+  TelegramPlatformConfig,
+  TelegramPlatformTestResult,
   WebhookDelivery,
   WebhookEndpoint,
 } from "./types";
@@ -145,6 +154,27 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
   const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
   const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
   const [savingConfig, setSavingConfig] = useState(false);
+
+  // Platform plugin config dialog (e.g. telegram-bot)
+  const [platformConfigPlugin, setPlatformConfigPlugin] =
+    useState<PluginRecord | null>(null);
+  const [loadingPlatformConfig, setLoadingPlatformConfig] = useState(false);
+  const [savingPlatformConfig, setSavingPlatformConfig] = useState(false);
+  const [testingPlatformConfig, setTestingPlatformConfig] = useState(false);
+  const [platformTestResult, setPlatformTestResult] =
+    useState<TelegramPlatformTestResult | null>(null);
+  const [platformConfigError, setPlatformConfigError] = useState<string | null>(
+    null,
+  );
+  const [botTokenConfigured, setBotTokenConfigured] = useState(false);
+  const [botTokenMasked, setBotTokenMasked] = useState("");
+  const [botTokenInput, setBotTokenInput] = useState("");
+  const [clearBotToken, setClearBotToken] = useState(false);
+  const [botUsername, setBotUsername] = useState("");
+  const [botMode, setBotMode] = useState<"webhook" | "polling">("webhook");
+  const [webhookUrlInput, setWebhookUrlInput] = useState("");
+  const [apiBaseUrlInput, setApiBaseUrlInput] = useState("");
+  const [opsChatIdsInput, setOpsChatIdsInput] = useState("");
 
   // Step-up dialog state for privileged plugin install/uninstall
   const [stepUpAction, setStepUpAction] = useState<
@@ -393,6 +423,96 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
       setNotice({ variant: "error", message: errorMessage(err) });
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const openPlatformConfig = async (plugin: PluginRecord) => {
+    const pid = getPluginId(plugin);
+    setPlatformConfigPlugin(plugin);
+    setLoadingPlatformConfig(true);
+    setPlatformConfigError(null);
+    setPlatformTestResult(null);
+    setBotTokenInput("");
+    setClearBotToken(false);
+    try {
+      const res = await request<TelegramPlatformConfig>(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/platform-config`,
+        { cache: "no-store" },
+      );
+      setBotTokenConfigured(Boolean(res.bot_token_configured));
+      setBotTokenMasked(res.bot_token_masked ?? "");
+      setBotUsername(res.bot_username ?? "");
+      setBotMode(res.mode === "polling" ? "polling" : "webhook");
+      setWebhookUrlInput(res.webhook_url ?? "");
+      setApiBaseUrlInput(res.api_base_url ?? "");
+      setOpsChatIdsInput(
+        Array.isArray(res.ops_chat_ids) ? res.ops_chat_ids.join(", ") : "",
+      );
+    } catch (err: unknown) {
+      setPlatformConfigError(errorMessage(err));
+    } finally {
+      setLoadingPlatformConfig(false);
+    }
+  };
+
+  const handleSavePlatformConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!platformConfigPlugin) return;
+    const pid = getPluginId(platformConfigPlugin);
+    const parsedChatIds = opsChatIdsInput
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .map((s) => Number(s))
+      .filter((n) => Number.isInteger(n));
+
+    setSavingPlatformConfig(true);
+    setPlatformConfigError(null);
+    try {
+      const body: Record<string, unknown> = {
+        bot_username: botUsername.trim(),
+        mode: botMode,
+        webhook_url: webhookUrlInput.trim(),
+        api_base_url: apiBaseUrlInput.trim(),
+        ops_chat_ids: parsedChatIds,
+      };
+      if (clearBotToken) {
+        body.clear_bot_token = true;
+      } else if (botTokenInput.trim()) {
+        body.bot_token = botTokenInput.trim();
+      }
+      await request(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/platform-config`,
+        {
+          method: "PUT",
+          body,
+        },
+      );
+      setPlatformConfigPlugin(null);
+      await loadPlugins();
+    } catch (err: unknown) {
+      setPlatformConfigError(errorMessage(err));
+    } finally {
+      setSavingPlatformConfig(false);
+    }
+  };
+
+  const handleTestPlatformConfig = async () => {
+    if (!platformConfigPlugin) return;
+    const pid = getPluginId(platformConfigPlugin);
+    setTestingPlatformConfig(true);
+    setPlatformConfigError(null);
+    setPlatformTestResult(null);
+    try {
+      const res = await request<TelegramPlatformTestResult>(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/test`,
+        { method: "POST" },
+      );
+      setPlatformTestResult(res);
+    } catch (err: unknown) {
+      setPlatformConfigError(errorMessage(err));
+    } finally {
+      setTestingPlatformConfig(false);
     }
   };
 
@@ -932,6 +1052,19 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
                                 {t("page.open_platform.plugins.approve")}
                               </Button>
                             )}
+                          {mode === "platform" &&
+                            (Boolean(plugin.manifest?.platform_config_schema) ||
+                              pid === "telegram-bot") && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1"
+                                onClick={() => void openPlatformConfig(plugin)}
+                              >
+                                <Settings2 className="h-3.5 w-3.5" />
+                                {t("page.open_platform.plugins.platform_config")}
+                              </Button>
+                            )}
                           {mode === "tenant" && (
                             <Button
                               variant="outline"
@@ -1308,6 +1441,221 @@ export function IntegrationsSection({ mode }: IntegrationsSectionProps) {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Platform Plugin Config Dialog */}
+      <Dialog
+        open={Boolean(platformConfigPlugin)}
+        onOpenChange={(open) => {
+          if (!open) setPlatformConfigPlugin(null);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.platform_config_title", {
+                name: platformConfigPlugin
+                  ? getPluginName(platformConfigPlugin)
+                  : "",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.platform_config_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          {loadingPlatformConfig ? (
+            <Skeleton className="h-32 w-full" />
+          ) : (
+            <form
+              onSubmit={(e) => void handleSavePlatformConfig(e)}
+              className="space-y-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="platform-bot-token"
+                    className="text-xs font-medium"
+                  >
+                    {t("page.open_platform.plugins.telegram.bot_token")}
+                  </label>
+                  {botTokenConfigured && (
+                    <Badge variant="success" className="text-[11px]">
+                      {t("page.open_platform.plugins.telegram.token_configured")}
+                      {botTokenMasked ? ` (${botTokenMasked})` : ""}
+                    </Badge>
+                  )}
+                </div>
+                <Input
+                  id="platform-bot-token"
+                  type="password"
+                  autoComplete="new-password"
+                  value={botTokenInput}
+                  onChange={(e) => {
+                    setBotTokenInput(e.target.value);
+                    if (e.target.value) setClearBotToken(false);
+                  }}
+                  placeholder={
+                    botTokenConfigured
+                      ? t(
+                          "page.open_platform.plugins.telegram.bot_token_keep_placeholder",
+                        )
+                      : "123456:ABC-DEF..."
+                  }
+                />
+                {botTokenConfigured && (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={clearBotToken}
+                      onChange={(e) => {
+                        setClearBotToken(e.target.checked);
+                        if (e.target.checked) setBotTokenInput("");
+                      }}
+                    />
+                    {t("page.open_platform.plugins.telegram.clear_bot_token")}
+                  </label>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="platform-bot-username"
+                    className="text-xs font-medium"
+                  >
+                    {t("page.open_platform.plugins.telegram.bot_username")}
+                  </label>
+                  <Input
+                    id="platform-bot-username"
+                    value={botUsername}
+                    onChange={(e) => setBotUsername(e.target.value)}
+                    placeholder="urmail_bot"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">
+                    {t("page.open_platform.plugins.telegram.mode")}
+                  </label>
+                  <Select
+                    value={botMode}
+                    onValueChange={(v) =>
+                      setBotMode(v === "polling" ? "polling" : "webhook")
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="webhook">webhook</SelectItem>
+                      <SelectItem value="polling">polling</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="platform-webhook-url"
+                  className="text-xs font-medium"
+                >
+                  {t("page.open_platform.plugins.telegram.webhook_url")}
+                </label>
+                <Input
+                  id="platform-webhook-url"
+                  type="url"
+                  value={webhookUrlInput}
+                  onChange={(e) => setWebhookUrlInput(e.target.value)}
+                  placeholder="https://mail.example.com/api/open/v1/plugins/telegram-bot/webhook"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="platform-api-base-url"
+                  className="text-xs font-medium"
+                >
+                  {t("page.open_platform.plugins.telegram.api_base_url")}
+                </label>
+                <Input
+                  id="platform-api-base-url"
+                  type="url"
+                  value={apiBaseUrlInput}
+                  onChange={(e) => setApiBaseUrlInput(e.target.value)}
+                  placeholder="https://api.telegram.org"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="platform-ops-chat-ids"
+                  className="text-xs font-medium"
+                >
+                  {t("page.open_platform.plugins.telegram.ops_chat_ids")}
+                </label>
+                <Input
+                  id="platform-ops-chat-ids"
+                  value={opsChatIdsInput}
+                  onChange={(e) => setOpsChatIdsInput(e.target.value)}
+                  placeholder="123456789, -100987654321"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  {t("page.open_platform.plugins.telegram.ops_chat_ids_hint")}
+                </p>
+              </div>
+
+              {platformConfigError && (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
+                  {platformConfigError}
+                </div>
+              )}
+
+              {platformTestResult && (
+                <div
+                  className={`rounded-md border p-2.5 text-xs ${
+                    platformTestResult.ok
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-destructive/30 bg-destructive/10 text-destructive"
+                  }`}
+                >
+                  {platformTestResult.ok
+                    ? t("page.open_platform.plugins.telegram.test_ok", {
+                        username: platformTestResult.bot_username ?? "",
+                        mode: platformTestResult.mode ?? "",
+                        synced: platformTestResult.webhook_synced
+                          ? t("common.yes")
+                          : t("common.no"),
+                      })
+                    : t("page.open_platform.plugins.telegram.test_failed")}
+                </div>
+              )}
+
+              <DialogFooter className="flex flex-wrap gap-2 sm:justify-between">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleTestPlatformConfig()}
+                  disabled={testingPlatformConfig || savingPlatformConfig}
+                >
+                  {testingPlatformConfig
+                    ? t("state.loading")
+                    : t("page.open_platform.plugins.telegram.test_and_sync")}
+                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPlatformConfigPlugin(null)}
+                  >
+                    {t("action.cancel")}
+                  </Button>
+                  <Button type="submit" disabled={savingPlatformConfig}>
+                    {t("action.save")}
+                  </Button>
+                </div>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 

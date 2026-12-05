@@ -88,6 +88,13 @@ type Store interface {
 	ListEnabledHooksByStage(ctx context.Context, stage string) ([]HookRecord, error)
 }
 
+// PlatformConfigStore is an optional Store extension for persisting
+// encrypted platform-wide plugin configuration.
+type PlatformConfigStore interface {
+	GetPlatformConfig(ctx context.Context, pluginID string) (string, error)
+	SetPlatformConfig(ctx context.Context, pluginID, encrypted string) error
+}
+
 // Service manages operator plugin lifecycle and tenant enablement/configuration.
 type Service struct {
 	store  Store
@@ -156,6 +163,36 @@ func (s *Service) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 // ListPlugins returns all installed plugins.
 func (s *Service) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 	return s.store.ListPlugins(ctx)
+}
+
+// GetPlatformConfig returns the encrypted platform-wide configuration for a plugin.
+func (s *Service) GetPlatformConfig(ctx context.Context, pluginID string) (string, error) {
+	if s == nil || s.store == nil {
+		return "", ErrNilStore
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return "", fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	ps, ok := s.store.(PlatformConfigStore)
+	if !ok {
+		return "", errors.New("plugin: store does not support platform config")
+	}
+	return ps.GetPlatformConfig(ctx, pluginID)
+}
+
+// SavePlatformConfig persists the encrypted platform-wide configuration for a plugin.
+func (s *Service) SavePlatformConfig(ctx context.Context, pluginID, encrypted string) error {
+	if s == nil || s.store == nil {
+		return ErrNilStore
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	ps, ok := s.store.(PlatformConfigStore)
+	if !ok {
+		return errors.New("plugin: store does not support platform config")
+	}
+	return ps.SetPlatformConfig(ctx, pluginID, encrypted)
 }
 
 // EnableForTenant enables an operator-approved plugin for a specific tenant and

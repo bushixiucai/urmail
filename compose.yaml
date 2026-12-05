@@ -118,6 +118,8 @@ services:
       URMAIL_WRITER_NAME: ${URMAIL_WRITER_NAME:-}
       URMAIL_WEBMAIL_NATIVE: "true"
       URMAIL_ROUNDCUBE_ENABLED: "false"
+      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+      URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
     volumes:
       # 容器内挂载点为固定路径（与宿主 URMAIL_DATA_ROOT 无关，勿插值化）
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config
@@ -163,9 +165,39 @@ services:
       URMAIL_URMAILD_URL: http://127.0.0.1:8080
       URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
       URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
+      URMAIL_AGENT_SOCKET: /run/urmail/agent.sock
+      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+    volumes:
+      - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${URMAIL_GATEWAY_PORT:-8081}/healthz"]
       interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  urmail-plugin-telegram:
+    image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    entrypoint: ["/usr/local/bin/urmail-plugin-telegram"]
+    restart: unless-stopped
+    network_mode: host
+    user: "5000:5000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      urmaild:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: 127.0.0.1:18082
+      URMAIL_INTERNAL_BASE_URL: http://127.0.0.1:8080/api/v1/internal/telegram
+      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18082/healthz"]
+      interval: 15s
       timeout: 5s
       retries: 12
       start_period: 10s

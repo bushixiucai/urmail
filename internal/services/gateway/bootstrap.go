@@ -3,11 +3,14 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +22,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
+	"github.com/bushixiucai/urmail/internal/platform/webhooks"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
 	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
@@ -166,7 +170,8 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		return nil, nil, nil, nil, err
 	}
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
-		Store: marketplace.NewPGStore(pool),
+		LocalCatalog: plugin.BuiltInMarketplaceCatalog(),
+		Store:        marketplace.NewPGStore(pool),
 	})
 	if err != nil {
 		closePools()
@@ -178,10 +183,17 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		return nil, nil, nil, nil, err
 	}
 
+	pluginInternalSecret := derivePluginInternalSecret(opts.PrincipalSecret, pepper)
+	pluginEventClient := &http.Client{Timeout: 3 * time.Second}
+
 	relay, err := outbox.NewRelay(
 		outboxStore,
 		func(ctx context.Context, ev outbox.Event) error {
-			return webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload)
+			if err := webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
+				return err
+			}
+			forwardOutboxEventToTelegramPlugin(ctx, logger, pluginSvc, pluginEventClient, pluginInternalSecret, ev)
+			return nil
 		},
 		outbox.RelayConfig{
 			PollInterval: 5 * time.Second,
@@ -194,24 +206,26 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 	}
 
 	deps := &OpenAPIDeps{
-		APIKeys:          apiKeySvc,
-		PATs:             patSvc,
-		OAuth:            oauthSvc,
-		Admin:            adminSvc,
-		SSO:              ssoSvc,
-		Send:             sendSvc,
-		OpenMail:         openMailSvc,
-		Grants:           grantsSvc,
-		Webhooks:         webhookDispatcher,
-		Plugins:          pluginSvc,
-		Marketplace:      marketplaceSvc,
-		Ops:              opsSvc,
-		SessionResolver:  newUrmaildSessionResolver(opts.UrmaildBaseURL),
-		StepUpVerifier:   newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
-		PluginAuditor:    &pgPluginAuditor{pool: platformPool},
-		CosignVerifier:   &plugin.ExecCosignVerifier{PublicKey: opts.CosignPublicKey, Strict: opts.CosignStrict},
-		AgentExecutor:    &plugin.SocketAgentExecutor{SocketPath: opts.AgentSocket},
-		IdempotencyStore: &pgIdempotencyStore{pool: platformPool},
+		APIKeys:              apiKeySvc,
+		PATs:                 patSvc,
+		OAuth:                oauthSvc,
+		Admin:                adminSvc,
+		SSO:                  ssoSvc,
+		Send:                 sendSvc,
+		OpenMail:             openMailSvc,
+		Grants:               grantsSvc,
+		Webhooks:             webhookDispatcher,
+		Plugins:              pluginSvc,
+		Marketplace:          marketplaceSvc,
+		Ops:                  opsSvc,
+		SessionResolver:      newUrmaildSessionResolver(opts.UrmaildBaseURL),
+		StepUpVerifier:       newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
+		PluginAuditor:        &pgPluginAuditor{pool: platformPool},
+		CosignVerifier:       &plugin.ExecCosignVerifier{PublicKey: opts.CosignPublicKey, Strict: opts.CosignStrict},
+		AgentExecutor:        &plugin.SocketAgentExecutor{SocketPath: opts.AgentSocket},
+		PluginConfigCipher:   cipher,
+		PluginInternalSecret: pluginInternalSecret,
+		IdempotencyStore:     &pgIdempotencyStore{pool: platformPool},
 		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
 			CredentialLimit: 600,
 			TenantLimit:     6000,
@@ -219,6 +233,80 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		}),
 	}
 	return deps, pool, platformPool, relay, nil
+}
+
+func derivePluginInternalSecret(principalSecret, pepper string) string {
+	if env := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); env != "" {
+		return env
+	}
+	key := strings.TrimSpace(principalSecret)
+	if key == "" {
+		key = strings.TrimSpace(pepper)
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("urmail-plugin-internal-v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func forwardOutboxEventToTelegramPlugin(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service, client *http.Client, internalSecret string, ev outbox.Event) {
+	if pluginSvc == nil || client == nil {
+		return
+	}
+	pl, err := pluginSvc.GetPlugin(ctx, "telegram-bot")
+	if err != nil || !pl.ApprovedByOperator || !pl.Enabled {
+		return
+	}
+
+	var probe struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(ev.Payload, &probe)
+	body := ev.Payload
+	if probe.Type == "" {
+		wrapped, err := json.Marshal(map[string]any{
+			"id":          strconv.FormatInt(ev.ID, 10),
+			"type":        ev.EventType,
+			"tenant_id":   strconv.FormatInt(ev.TenantID, 10),
+			"occurred_at": ev.CreatedAt.UTC(),
+			"data":        ev.Payload,
+		})
+		if err != nil {
+			logger.Warn("telegram plugin event marshal failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+			return
+		}
+		body = wrapped
+	}
+
+	now := time.Now().UTC()
+	msgID := fmt.Sprintf("msg_%d_tg", ev.ID)
+	sig, err := webhooks.Sign([]byte(internalSecret), msgID, now, body)
+	if err != nil {
+		logger.Warn("telegram plugin event sign failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://127.0.0.1:18082/events", bytes.NewReader(body))
+	if err != nil {
+		logger.Warn("telegram plugin event request failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Plugin-Secret", internalSecret)
+	req.Header.Set("webhook-id", msgID)
+	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
+	req.Header.Set("webhook-signature", sig)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		logger.Warn("telegram plugin event forward failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		logger.Warn("telegram plugin event forward non-2xx", zap.Int("status", resp.StatusCode), zap.Int64("event_id", ev.ID))
+	}
 }
 
 type pgSSOProvisioner struct {

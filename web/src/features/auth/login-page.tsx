@@ -3,12 +3,19 @@ import {
   safeBrandURL,
   usePublicBrand,
 } from "@/components/brand/public-brand";
-import { useState, FormEvent } from "react";
+import { useState, useEffect, useRef, FormEvent } from "react";
 import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Mail, Lock, AlertCircle, ArrowRight, Info } from "lucide-react";
+import {
+  Mail,
+  Lock,
+  AlertCircle,
+  ArrowRight,
+  Info,
+  Send,
+} from "lucide-react";
 import { useAuth, User, TenantInfo } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, request } from "@/lib/api/client";
@@ -32,7 +39,17 @@ interface LoginResponse {
   current_tenant_id?: number | null;
   mfa_required?: boolean;
   mfa_token?: string;
+  telegram_push_available?: boolean;
 }
+
+interface PushChallengeStartResponse {
+  challenge_id: string;
+  expires_at: string;
+}
+
+type PushPollResponse =
+  | { status: "pending" | "denied" | "expired" }
+  | ({ status: "approved" } & LoginResponse);
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -53,6 +70,11 @@ export function LoginPage() {
   // Second MFA login leg: set once the first leg returns mfa_required.
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [telegramPushAvailable, setTelegramPushAvailable] = useState(false);
+  const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
+  const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
+  const [pushStarting, setPushStarting] = useState(false);
+  const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
   const finishLogin = (data: LoginResponse) => {
@@ -77,6 +99,78 @@ export function LoginPage() {
       navigate("/console");
     }
   };
+  finishLoginRef.current = finishLogin;
+
+  useEffect(() => {
+    if (!pushChallengeId) return;
+    let cancelled = false;
+
+    const countdownId = window.setInterval(() => {
+      setPushSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
+    const pollId = window.setInterval(() => {
+      void (async () => {
+        try {
+          const res = await request<PushPollResponse>(
+            `/api/v1/auth/mfa/push/${encodeURIComponent(pushChallengeId)}`,
+            { cache: "no-store" },
+          );
+          if (cancelled) return;
+          if (res.status === "approved") {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            finishLoginRef.current(res);
+          } else if (res.status === "denied") {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            setError(t("login.telegram_push_denied"));
+          } else if (res.status === "expired") {
+            setPushChallengeId(null);
+            setPushSecondsLeft(0);
+            setError(t("login.telegram_push_expired"));
+          }
+        } catch {
+          // Ignore transient poll errors; next tick or countdown will resolve.
+        }
+      })();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(countdownId);
+      window.clearInterval(pollId);
+    };
+  }, [pushChallengeId, t]);
+
+  const handleStartTelegramPush = async () => {
+    if (!mfaToken) return;
+    setError(null);
+    setPushStarting(true);
+    try {
+      const res = await request<PushChallengeStartResponse>(
+        "/api/v1/auth/mfa/push/start",
+        {
+          method: "POST",
+          body: { mfa_token: mfaToken },
+        },
+      );
+      setPushChallengeId(res.challenge_id);
+      setPushSecondsLeft(60);
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError) {
+        setError(
+          t(`error.${err.code}`, {
+            defaultValue: t("login.telegram_push_failed"),
+          }),
+        );
+      } else {
+        setError(t("login.telegram_push_failed"));
+      }
+    } finally {
+      setPushStarting(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,6 +186,9 @@ export function LoginPage() {
 
       if (data.mfa_required && data.mfa_token) {
         setMfaToken(data.mfa_token);
+        setTelegramPushAvailable(Boolean(data.telegram_push_available));
+        setPushChallengeId(null);
+        setPushSecondsLeft(0);
         return;
       }
 
@@ -221,6 +318,24 @@ export function LoginPage() {
                   {t("login.mfa_code_hint")}
                 </p>
               </div>
+              {telegramPushAvailable && (
+                <div className="rounded-md border bg-muted/30 p-3 space-y-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={isLoading || pushStarting || Boolean(pushChallengeId)}
+                    onClick={() => void handleStartTelegramPush()}
+                  >
+                    <Send className="h-4 w-4 mr-2" />
+                    {pushChallengeId
+                      ? t("login.telegram_push_waiting", {
+                          seconds: pushSecondsLeft,
+                        })
+                      : t("login.telegram_push_button")}
+                  </Button>
+                </div>
+              )}
               <div className="flex gap-2">
                 <Button
                   type="button"
@@ -230,6 +345,9 @@ export function LoginPage() {
                   onClick={() => {
                     setMfaToken(null);
                     setMfaCode("");
+                    setTelegramPushAvailable(false);
+                    setPushChallengeId(null);
+                    setPushSecondsLeft(0);
                     setError(null);
                   }}
                 >

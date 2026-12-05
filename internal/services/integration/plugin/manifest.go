@@ -54,6 +54,14 @@ var (
 	}
 )
 
+// RuntimeManifest declares how an out-of-process plugin container runs.
+type RuntimeManifest struct {
+	Type       string `json:"type"`
+	Port       int    `json:"port,omitempty"`
+	HealthPath string `json:"health_path,omitempty"`
+	EventsPath string `json:"events_path,omitempty"`
+}
+
 // HookManifest declares an SMTP synchronous hook in manifest.json.
 type HookManifest struct {
 	Stage      string `json:"stage"`
@@ -64,20 +72,30 @@ type HookManifest struct {
 
 // UISlotManifest declares a sandboxed iframe UI slot in manifest.json.
 type UISlotManifest struct {
-	Slot      string `json:"slot"`
-	LabelKey  string `json:"label_key"`
-	IframeURL string `json:"iframe_url"`
+	ID        string   `json:"id,omitempty"`
+	Slot      string   `json:"slot"`
+	LabelKey  string   `json:"label_key,omitempty"`
+	TitleKey  string   `json:"title_key,omitempty"`
+	IframeURL string   `json:"iframe_url,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Sandbox   []string `json:"sandbox,omitempty"`
 }
 
 // Manifest describes an out-of-process urMail.cn plugin.
 type Manifest struct {
-	ID           string           `json:"id"`
-	Version      string           `json:"version"`
-	Scopes       []string         `json:"scopes"`
-	Events       []string         `json:"events"`
-	Hooks        []HookManifest   `json:"hooks,omitempty"`
-	UISlots      []UISlotManifest `json:"ui_slots,omitempty"`
-	ConfigSchema json.RawMessage  `json:"config_schema"`
+	ID                   string           `json:"id"`
+	Name                 string           `json:"name,omitempty"`
+	Version              string           `json:"version"`
+	Description          string           `json:"description,omitempty"`
+	Author               string           `json:"author,omitempty"`
+	License              string           `json:"license,omitempty"`
+	Runtime              *RuntimeManifest `json:"runtime,omitempty"`
+	Scopes               []string         `json:"scopes"`
+	Events               []string         `json:"events"`
+	Hooks                []HookManifest   `json:"hooks,omitempty"`
+	UISlots              []UISlotManifest `json:"ui_slots,omitempty"`
+	PlatformConfigSchema json.RawMessage  `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage  `json:"config_schema"`
 }
 
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
@@ -134,16 +152,32 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		}
 	}
 
-	for i, slot := range m.UISlots {
+	for i := range m.UISlots {
+		slot := &m.UISlots[i]
 		if _, ok := validUISlots[slot.Slot]; !ok {
 			return Manifest{}, fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
+		}
+		if strings.TrimSpace(slot.LabelKey) == "" && strings.TrimSpace(slot.TitleKey) != "" {
+			slot.LabelKey = strings.TrimSpace(slot.TitleKey)
 		}
 		if strings.TrimSpace(slot.LabelKey) == "" {
 			return Manifest{}, fmt.Errorf("%w: ui_slots[%d] label_key is required", ErrInvalidManifest, i)
 		}
+		if strings.TrimSpace(slot.IframeURL) == "" && strings.TrimSpace(slot.Path) != "" {
+			slot.IframeURL = strings.TrimSpace(slot.Path)
+		}
 		if err := validateIframeURL(slot.IframeURL); err != nil {
 			return Manifest{}, fmt.Errorf("%w: ui_slots[%d]: %w", ErrInvalidManifest, i, err)
 		}
+	}
+
+	if len(bytes.TrimSpace(m.PlatformConfigSchema)) > 0 {
+		trimmedPlat := bytes.TrimSpace(m.PlatformConfigSchema)
+		var platObj map[string]any
+		if err := json.Unmarshal(trimmedPlat, &platObj); err != nil || platObj == nil {
+			return Manifest{}, fmt.Errorf("%w: platform_config_schema must be a valid JSON object", ErrInvalidManifest)
+		}
+		m.PlatformConfigSchema = trimmedPlat
 	}
 
 	schemaTrimmed := bytes.TrimSpace(m.ConfigSchema)

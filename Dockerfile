@@ -43,7 +43,8 @@ COPY --from=web /src/web/dist /src/internal/web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     make build-go VERSION="$VERSION" DIST=/out/bin \
-    && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/bin/urmail ./cmd/urmail
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/bin/urmail ./cmd/urmail \
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/bin/urmail-plugin-telegram ./plugins/telegram-bot
 
 # ------------------------------------------------------------- pg16 client tools
 FROM postgres:16-bookworm AS pg16
@@ -113,6 +114,8 @@ COPY --from=build /out/bin/urmail-milter /usr/local/bin/urmail-milter
 RUN chmod 0755 /usr/local/bin/urmail-milter
 COPY --from=build /out/bin/urmail-readproxy /usr/local/bin/urmail-readproxy
 RUN chmod 0755 /usr/local/bin/urmail-readproxy
+COPY --from=build /out/bin/urmail-plugin-telegram /usr/local/bin/urmail-plugin-telegram
+RUN chmod 0755 /usr/local/bin/urmail-plugin-telegram
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/urmaild \
     /usr/local/bin/urmail /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent \

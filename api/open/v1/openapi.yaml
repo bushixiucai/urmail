@@ -1153,6 +1153,49 @@ paths:
         "200":
           description: Plugin approved
 
+  /plugins/{id}/platform-config:
+    get:
+      operationId: getPluginPlatformConfig
+      summary: Get masked platform-wide plugin configuration (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Masked platform-wide plugin configuration
+    put:
+      operationId: updatePluginPlatformConfig
+      summary: Save encrypted platform-wide plugin configuration (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated masked platform-wide plugin configuration
+
+  /plugins/{id}/test:
+    post:
+      operationId: testPluginPlatformConfig
+      summary: Test platform-wide plugin connection and sync Telegram webhook (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin connection test result
+
   /marketplace/indexes:
     get:
       operationId: listMarketplaceIndexes
