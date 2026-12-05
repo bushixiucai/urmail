@@ -56,6 +56,8 @@ export interface TelegramWebApp {
   contentSafeAreaInset?: TelegramSafeAreaInset;
   ready: () => void;
   expand: () => void;
+  requestFullscreen?: () => void;
+  exitFullscreen?: () => void;
   close?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
@@ -173,6 +175,17 @@ export function subscribeTelegramEvents(
   };
 }
 
+function ensureMobileFullscreen(wa: TelegramWebApp): void {
+  const p = (wa.platform ?? "").toLowerCase();
+  if ((p === "android" || p === "android_x" || p === "ios") && !wa.isFullscreen) {
+    try {
+      wa.requestFullscreen?.();
+    } catch {
+      // Optional on Telegram clients before Bot API 8.0.
+    }
+  }
+}
+
 export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp | null> {
   const existing = getTelegramWebApp();
   if (existing) {
@@ -183,6 +196,7 @@ export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp 
     } catch {
       // Optional on older WebApp versions.
     }
+    ensureMobileFullscreen(existing);
     applyTelegramTheme(existing);
     return existing;
   }
@@ -212,6 +226,7 @@ export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp 
     } catch {
       // Optional on older WebApp versions.
     }
+    ensureMobileFullscreen(wa);
     applyTelegramTheme(wa);
   }
   return wa;
