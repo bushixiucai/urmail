@@ -77,6 +77,8 @@ export function TgAppPage() {
   const [folders, setFolders] = useState<TgFolder[]>([]);
   const [folder, setFolder] = useState("INBOX");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const unreadOnlyRef = useRef(unreadOnly);
+  unreadOnlyRef.current = unreadOnly;
   const [searchQuery, setSearchQuery] = useState("");
   const [messages, setMessages] = useState<TgMessageItem[]>([]);
   const [listLoading, setListLoading] = useState(false);
@@ -146,6 +148,28 @@ export function TgAppPage() {
       try {
         const res = await readTgMessage(mbId, uid, targetFolder);
         setDetail(res);
+        if (res.unread !== true) {
+          let wasUnread = false;
+          setMessages((prev) => {
+            const target = prev.find((m) => m.uid === uid);
+            if (target?.unread) {
+              wasUnread = true;
+            }
+            if (unreadOnlyRef.current) {
+              return prev.filter((m) => m.uid !== uid);
+            }
+            return prev.map((m) => (m.uid === uid ? { ...m, unread: false } : m));
+          });
+          if (wasUnread) {
+            setFolders((prev) =>
+              prev.map((f) =>
+                f.name === targetFolder && typeof f.unread === "number" && f.unread > 0
+                  ? { ...f, unread: f.unread - 1 }
+                  : f,
+              ),
+            );
+          }
+        }
       } catch (err: unknown) {
         setListError(errorMessageRef.current(err));
       } finally {
@@ -300,6 +324,18 @@ export function TgAppPage() {
       if (action === "archive" || action === "spam" || action === "delete") {
         setSelectedUID(null);
         setDetail(null);
+      } else if (action === "unread" || action === "read") {
+        const nextUnread = action === "unread";
+        setDetail((prev) => (prev ? { ...prev, unread: nextUnread } : prev));
+        setMessages((prev) =>
+          prev.map((m) => (m.uid === detail.uid ? { ...m, unread: nextUnread } : m)),
+        );
+      } else if (action === "star" || action === "unstar") {
+        const nextFlagged = action === "star";
+        setDetail((prev) => (prev ? { ...prev, flagged: nextFlagged } : prev));
+        setMessages((prev) =>
+          prev.map((m) => (m.uid === detail.uid ? { ...m, flagged: nextFlagged } : m)),
+        );
       }
       void loadInbox(activeBinding.mailbox_id, folder, unreadOnly, searchQuery);
     } catch (err: unknown) {
@@ -633,9 +669,27 @@ export function TgAppPage() {
                   <Sparkles className="h-3.5 w-3.5 mr-1" />
                   {t("tg_app.ai_summary", { defaultValue: "AI 摘要" })}
                 </Button>
-                <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void handleMailAction("star")}>
-                  <Star className="h-3.5 w-3.5 mr-1" />
-                  {t("tg_app.star", { defaultValue: "星标" })}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={actionBusy}
+                  onClick={() => void handleMailAction(detail.unread ? "read" : "unread")}
+                >
+                  <Mail className="h-3.5 w-3.5 mr-1" />
+                  {detail.unread
+                    ? t("tg_app.mark_read", { defaultValue: "标为已读" })
+                    : t("tg_app.mark_unread", { defaultValue: "标为未读" })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={actionBusy}
+                  onClick={() => void handleMailAction(detail.flagged ? "unstar" : "star")}
+                >
+                  <Star className={`h-3.5 w-3.5 mr-1 ${detail.flagged ? "text-amber-500 fill-amber-500" : ""}`} />
+                  {detail.flagged
+                    ? t("tg_app.unstar", { defaultValue: "取消星标" })
+                    : t("tg_app.star", { defaultValue: "星标" })}
                 </Button>
                 <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void handleMailAction("archive")}>
                   <Archive className="h-3.5 w-3.5 mr-1" />

@@ -140,4 +140,95 @@ describe("TgAppPage", () => {
       expect(screen.getByText("Welcome to urMail")).toBeTruthy();
     });
   });
+
+  it("marks an unread message as read when opened in Mini App", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_test_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "tiger" },
+            bindings: [
+              {
+                id: 10,
+                tenant_id: 1,
+                mailbox_id: 1,
+                mailbox_address: "tiger@urmail.cn",
+                telegram_chat_id: 5131924767,
+                locale: "zh-CN",
+                is_default: true,
+                notify_enabled: true,
+                auto_summary_on_match: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/messages/99")) {
+        return new Response(
+          JSON.stringify({
+            tenant_id: 1,
+            mailbox_id: 1,
+            folder: "INBOX",
+            uid: 99,
+            uid_validity: 1,
+            subject: "Unread Notice",
+            from: [{ email: "support@urmail.cn" }],
+            text: "Hello body",
+            unread: false,
+            flagged: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            mailbox_address: "tiger@urmail.cn",
+            folder: "INBOX",
+            total: 1,
+            has_more: false,
+            messages: [
+              {
+                uid: 99,
+                subject: "Unread Notice",
+                from: "support@urmail.cn",
+                unread: true,
+                flagged: false,
+                has_attachments: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ folders: [{ name: "INBOX", unread: 1 }] }), {
+        status: 200,
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+
+    const rowSubject = await screen.findByText("Unread Notice");
+    expect(rowSubject.className).toContain("font-semibold");
+
+    fireEvent.click(rowSubject);
+
+    await waitFor(() => {
+      expect(screen.getByText("Hello body")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "标为未读" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+
+    await waitFor(() => {
+      const updatedSubject = screen.getByText("Unread Notice");
+      expect(updatedSubject.className).not.toContain("font-semibold");
+    });
+  });
 });

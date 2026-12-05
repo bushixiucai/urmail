@@ -92,6 +92,8 @@ export interface TgMessageDetail {
   message_id?: string;
   text: string;
   html?: string;
+  unread?: boolean;
+  flagged?: boolean;
   attachments?: TgAttachmentMeta[];
 }
 
