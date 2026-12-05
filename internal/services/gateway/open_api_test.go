@@ -1042,3 +1042,29 @@ func (noopOAuthStore) RevokeTokenByHash(_ context.Context, _ string, _ time.Time
 func (noopOAuthStore) RevokeTokenFamily(_ context.Context, _ string, _ time.Time) error {
 	return nil
 }
+
+func TestSessionResolverPreservesHost(t *testing.T) {
+	var seenHost string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHost = r.Host
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"user":{"id":1},"is_admin":true,"current_tenant_id":null,"tenants":[]}`))
+	}))
+	defer srv.Close()
+
+	resolver := newUrmaildSessionResolver(srv.URL)
+	req := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	req.Host = "box.urmail.cn"
+	req.Header.Set("Authorization", "Bearer session-tok")
+
+	p, err := resolver(context.Background(), req)
+	if err != nil {
+		t.Fatalf("resolver failed: %v", err)
+	}
+	if seenHost != "box.urmail.cn" {
+		t.Fatalf("expected forwarded Host box.urmail.cn, got %q", seenHost)
+	}
+	if p.Role != "platform_admin" {
+		t.Fatalf("expected platform_admin, got %q", p.Role)
+	}
+}

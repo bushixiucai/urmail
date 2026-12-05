@@ -763,6 +763,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.Webhooks != nil {
 		authed.GET("/webhooks", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("webhooks:read") {
+				writeForbidden(c)
+				return
+			}
+			if p.Role == "platform_admin" && p.TenantID <= 0 && strings.TrimSpace(c.Query("tenant_id")) == "" {
+				c.JSON(http.StatusOK, gin.H{"webhooks": []any{}})
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:read")
 			if !ok {
 				return
@@ -861,6 +869,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.SSO != nil {
 		authed.GET("/sso/providers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("sso:read") {
+				writeForbidden(c)
+				return
+			}
+			if p.Role == "platform_admin" && p.TenantID <= 0 && strings.TrimSpace(c.Query("tenant_id")) == "" {
+				c.JSON(http.StatusOK, gin.H{"providers": []any{}})
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:read")
 			if !ok {
 				return
