@@ -21,7 +21,7 @@
 #                         (default: urmail-local:drill-new)
 set -euo pipefail
 
-DATA_ROOT=""; OUT=""; LABEL=""; SQLITE_BIN=""; MODE=""; HOLD_FILE=""
+DATA_ROOT=""; OUT=""; LABEL=""; SQLITE_BIN=""; MODE=""; HOLD_FILE=""; INCLUDE_SITES=0
 die()  { printf '[backup] FATAL: %s\n' "$*" >&2; exit 5; }
 log()  { printf '[backup] %s\n' "$*"; }
 usage(){ sed -n '2,15p' "$0"; exit 0; }
@@ -34,6 +34,7 @@ while [ $# -gt 0 ]; do
         --sqlite-bin) SQLITE_BIN=$2; shift 2 ;;
         --mode)      MODE=$2; shift 2 ;;
         --hold-file) HOLD_FILE=$2; shift 2 ;;
+        --include-sites) INCLUDE_SITES=1; shift ;;
         -h|--help)   usage ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -157,6 +158,11 @@ if [ -d "$DATA_ROOT/config" ]; then
 fi
 log "archive: copying $DATA_ROOT/archive"
 if [ -d "$DATA_ROOT/archive" ]; then cp -a "$DATA_ROOT/archive/." "$OUT/archive/"; fi
+if [ "$INCLUDE_SITES" -eq 1 ] && [ -d "$DATA_ROOT/sites" ]; then
+    log "sites: copying $DATA_ROOT/sites (--include-sites)"
+    mkdir -p "$OUT/sites"
+    cp -a "$DATA_ROOT/sites/." "$OUT/sites/"
+fi
 
 # ---- 3. metadata ---------------------------------------------------------
 REPO=$(cd "$(dirname "$0")" && pwd)

@@ -125,6 +125,12 @@ type Options struct {
 	PluginInternalSecret string
 	// PlatformConfigPepper decrypts integration.plugins.platform_config_encrypted.
 	PlatformConfigPepper string
+	// AgentSocket is the root agent unix socket path.
+	AgentSocket string
+	// PublicIPv4 and PublicIPv6 are the host public addresses used for web DNS generation/checks.
+	PublicIPv4      string
+	PublicIPv6      string
+	GrafanaHostname string
 }
 
 // workloadPoolDefaults keeps existing embedders working while production supplies
@@ -271,6 +277,25 @@ func New(opts Options) *gin.Engine {
 	dnsPlanHandler := &handlers.DNSPlanHandler{Store: appQueries, Service: opts.DNSPlans}
 	platformDNSCredHandler := &handlers.PlatformDNSCredentialHandler{Store: appQueries, Service: opts.DNSPlans}
 	deploymentPreflightHandler := &handlers.DeploymentPreflightHandler{Pool: opts.AppPool, Store: appQueries, Hostname: opts.MyHostname, Agent: opts.DNSAuthorityAgent}
+	systemCertHandler := &handlers.SystemCertificateHandler{
+		Store:       appQueries,
+		Secrets:     opts.Secrets,
+		AgentSocket: opts.AgentSocket,
+		Reconcile:   opts.Reconcile,
+		PrimaryHost: opts.MyHostname,
+	}
+	caddySitesHandler := &handlers.CaddySitesHandler{
+		Store:           appQueries,
+		PlatformPool:    opts.PlatformPool,
+		Secrets:         opts.Secrets,
+		AgentSocket:     opts.AgentSocket,
+		Reconcile:       opts.Reconcile,
+		MyHostname:      opts.MyHostname,
+		PrimaryDomain:   opts.PrimaryDomain,
+		GrafanaHostname: opts.GrafanaHostname,
+		PublicIPv4:      opts.PublicIPv4,
+		PublicIPv6:      opts.PublicIPv6,
+	}
 	domainHandler := handlers.NewDomainHandler(appQueries, opts.Reconcile)
 	domainHandler.DNS = opts.DNSProvider
 	domainHandler.DNSManagedZones = opts.DNSManagedZones
@@ -867,6 +892,23 @@ func New(opts Options) *gin.Engine {
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 		probes.POST("/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Health)
 
+		// Super-admin network/agent operations (no long-held DB transaction during external I/O)
+		superAdminProbes := v1.Group("")
+		if opts.Audit != nil {
+			superAdminProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
+		}
+		superAdminProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF(), middleware.RequireSuperAdmin())
+		superAdminProbes.POST("/system/certificates/issue", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
+		superAdminProbes.POST("/system/certificates/upload", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
+		superAdminProbes.POST("/system/certificates/:id/renew", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
+		superAdminProbes.POST("/system/caddy-sites/preview", caddySitesHandler.Preview)
+		superAdminProbes.POST("/system/caddy-sites/dns-probe", caddySitesHandler.DNSProbe)
+		superAdminProbes.POST("/system/caddy-sites/:id/dns-sync", caddySitesHandler.DNSSync)
+		superAdminProbes.POST("/system/caddy-sites/:id/dns-check", caddySitesHandler.DNSCheck)
+		superAdminProbes.POST("/system/caddy-sites/:id/files/deploy-zip", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.DeployZip)
+		superAdminProbes.GET("/system/caddy-sites/:id/files", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ListFiles)
+		superAdminProbes.DELETE("/system/caddy-sites/:id/files", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ClearFiles)
+
 		aiProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.MarketingAppPool)
 		protected := v1.Group("")
@@ -950,6 +992,18 @@ func New(opts Options) *gin.Engine {
 			marketingProtected.GET("/marketing/suppressions", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingSuppressionHandler.List)
 			marketingProtected.POST("/marketing/suppressions", middleware.RequirePermission(rbac.PermMarketingWrite), marketingSuppressionHandler.Add)
 			marketingProtected.DELETE("/marketing/suppressions", middleware.RequirePermission(rbac.PermMarketingWrite), marketingSuppressionHandler.Remove)
+
+			// Super-admin ACME, TLS certificates & Caddy custom sites
+			superAdmin := protected.Group("", middleware.RequireSuperAdmin())
+			superAdmin.GET("/system/acme-settings", systemCertHandler.GetACMESettings)
+			superAdmin.PUT("/system/acme-settings", systemCertHandler.UpdateACMESettings)
+			superAdmin.GET("/system/certificates", systemCertHandler.ListCertificates)
+			superAdmin.DELETE("/system/certificates/:id", systemCertHandler.DeleteCertificate)
+			superAdmin.GET("/system/caddy-sites", caddySitesHandler.List)
+			superAdmin.GET("/system/caddy-sites/:id", caddySitesHandler.Get)
+			superAdmin.POST("/system/caddy-sites", caddySitesHandler.Create)
+			superAdmin.PUT("/system/caddy-sites/:id", caddySitesHandler.Update)
+			superAdmin.DELETE("/system/caddy-sites/:id", caddySitesHandler.Delete)
 
 			// Archive / legal hold
 			protected.GET("/archive", middleware.RequirePermission(rbac.PermArchiveRead, rbac.PermArchiveContent, rbac.PermArchiveManage), archiveHandler.List)

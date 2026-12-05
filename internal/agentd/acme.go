@@ -9,6 +9,8 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -16,9 +18,19 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/acme"
+
+	"github.com/bushixiucai/urmail/internal/dnsprovider"
+	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+const (
+	letsEncryptStagingURL = "https://acme-staging-v02.api.letsencrypt.org/directory"
+	zeroSSLDirectoryURL   = "https://acme.zerossl.com/v2/DV90"
 )
 
 var acmeTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -92,20 +104,109 @@ func (m *ApplyManager) newACMEClient(accountKey crypto.Signer) (*acme.Client, er
 }
 
 func (m *ApplyManager) issueACMECertificate(ctx context.Context, domain string, csrDER []byte) ([]byte, error) {
-	accountKey, err := m.loadOrCreateACMEAccountKey()
-	if err != nil {
-		return nil, fmt.Errorf("load ACME account key: %w", err)
-	}
-	client, err := m.newACMEClient(accountKey)
-	if err != nil {
-		return nil, fmt.Errorf("configure ACME client: %w", err)
+	return m.issueACMEOrder(ctx, []string{domain}, csrDER, "acme_http01", pgtype.Int8{})
+}
+
+type resolvedACMEConfig struct {
+	DirectoryURL    string
+	ContactEmail    string
+	EABKid          string
+	EABHMACKey      []byte
+	RenewBeforeDays int
+}
+
+func (m *ApplyManager) loadACMEConfig(ctx context.Context) resolvedACMEConfig {
+	dirURL := acme.LetsEncryptURL
+	if m.cfg != nil && m.cfg.ACMEServer != "" {
+		dirURL = m.cfg.ACMEServer
 	}
 	primaryDomain := ""
 	if m.cfg != nil {
 		primaryDomain = m.cfg.PrimaryDomain
 	}
+	out := resolvedACMEConfig{
+		DirectoryURL:    dirURL,
+		ContactEmail:    "hostmaster@" + primaryDomain,
+		RenewBeforeDays: 30,
+	}
+	if m.pool == nil {
+		return out
+	}
+	q := store.New(m.pool.Pool)
+	row, err := q.PlatformGetACMESettings(ctx, 1)
+	if err != nil {
+		return out
+	}
+	if row.RenewBeforeDays > 0 {
+		out.RenewBeforeDays = int(row.RenewBeforeDays)
+	}
+	if strings.TrimSpace(row.ContactEmail) != "" {
+		out.ContactEmail = strings.TrimSpace(row.ContactEmail)
+	}
+	if m.cfg == nil || m.cfg.ACMEServer == "" {
+		switch row.CaPreset {
+		case "letsencrypt_staging":
+			out.DirectoryURL = letsEncryptStagingURL
+		case "zerossl":
+			out.DirectoryURL = zeroSSLDirectoryURL
+		case "custom":
+			if strings.TrimSpace(row.DirectoryUrl) != "" {
+				out.DirectoryURL = strings.TrimSpace(row.DirectoryUrl)
+			}
+		default:
+			out.DirectoryURL = acme.LetsEncryptURL
+		}
+	}
+	if strings.TrimSpace(row.EabKid) != "" && row.EabHmacEnc.Valid {
+		if box, boxErr := m.loadMasterBox(); boxErr == nil {
+			if dec, decErr := box.DecryptString(row.EabHmacEnc.String); decErr == nil {
+				if rawHMAC, bErr := decodeEABHMAC(dec); bErr == nil {
+					out.EABKid = strings.TrimSpace(row.EabKid)
+					out.EABHMACKey = rawHMAC
+				}
+			}
+		}
+	}
+	return out
+}
+
+func decodeEABHMAC(raw string) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if b, err := base64.RawURLEncoding.DecodeString(trimmed); err == nil && len(b) > 0 {
+		return b, nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(b) > 0 {
+		return b, nil
+	}
+	return []byte(trimmed), nil
+}
+
+func (m *ApplyManager) issueACMEOrder(
+	ctx context.Context,
+	domains []string,
+	csrDER []byte,
+	source string,
+	platformCredID pgtype.Int8,
+) ([]byte, error) {
+	accountKey, err := m.loadOrCreateACMEAccountKey()
+	if err != nil {
+		return nil, fmt.Errorf("load ACME account key: %w", err)
+	}
+	acmeCfg := m.loadACMEConfig(ctx)
+	client, err := m.newACMEClient(accountKey)
+	if err != nil {
+		return nil, fmt.Errorf("configure ACME client: %w", err)
+	}
+	client.DirectoryURL = acmeCfg.DirectoryURL
+
 	acct := &acme.Account{
-		Contact: []string{"mailto:hostmaster@" + primaryDomain},
+		Contact: []string{"mailto:" + strings.TrimPrefix(acmeCfg.ContactEmail, "mailto:")},
+	}
+	if acmeCfg.EABKid != "" && len(acmeCfg.EABHMACKey) > 0 {
+		acct.ExternalAccountBinding = &acme.ExternalAccountBinding{
+			KID: acmeCfg.EABKid,
+			Key: acmeCfg.EABHMACKey,
+		}
 	}
 	if _, err := client.Register(ctx, acct, acme.AcceptTOS); err != nil {
 		if !errors.Is(err, acme.ErrAccountAlreadyExists) {
@@ -115,15 +216,21 @@ func (m *ApplyManager) issueACMECertificate(ctx context.Context, domain string, 
 			return nil, fmt.Errorf("fetch existing ACME account: %w", err)
 		}
 	}
-	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domain))
+	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domains...))
 	if err != nil {
 		return nil, fmt.Errorf("authorize ACME order: %w", err)
 	}
 	webroot := m.acmeWebroot()
 	if order.Status != acme.StatusReady && order.Status != acme.StatusValid {
 		for _, authzURL := range order.AuthzURLs {
-			if err := fulfillHTTP01Authorization(ctx, client, authzURL, webroot); err != nil {
-				return nil, err
+			if source == "acme_dns01" {
+				if err := m.fulfillDNS01Authorization(ctx, client, authzURL, platformCredID); err != nil {
+					return nil, err
+				}
+			} else {
+				if err := fulfillHTTP01Authorization(ctx, client, authzURL, webroot); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -145,6 +252,105 @@ func (m *ApplyManager) issueACMECertificate(ctx context.Context, domain string, 
 		}
 	}
 	return fullchain.Bytes(), nil
+}
+
+func (m *ApplyManager) fulfillDNS01Authorization(
+	ctx context.Context,
+	client *acme.Client,
+	authzURL string,
+	platformCredID pgtype.Int8,
+) error {
+	if !platformCredID.Valid || m.pool == nil {
+		return fmt.Errorf("dns-01 requires a platform DNS credential")
+	}
+	authz, err := client.GetAuthorization(ctx, authzURL)
+	if err != nil {
+		return fmt.Errorf("get ACME authorization: %w", err)
+	}
+	if authz.Status == acme.StatusValid {
+		return nil
+	}
+	var challenge *acme.Challenge
+	for _, ch := range authz.Challenges {
+		if ch.Type == "dns-01" {
+			challenge = ch
+			break
+		}
+	}
+	if challenge == nil {
+		return fmt.Errorf("no dns-01 challenge offered for %s", authz.Identifier.Value)
+	}
+	txtValue, err := client.DNS01ChallengeRecord(challenge.Token)
+	if err != nil {
+		return fmt.Errorf("compute dns-01 record: %w", err)
+	}
+	q := store.New(m.pool.Pool)
+	credRow, err := q.PlatformGetPlatformDNSCredential(ctx, 1, platformCredID.Int64)
+	if err != nil {
+		return fmt.Errorf("load platform DNS credential: %w", err)
+	}
+	box, err := m.loadMasterBox()
+	if err != nil {
+		return fmt.Errorf("load master key: %w", err)
+	}
+	decSecret, err := box.DecryptString(credRow.EncryptedSecret)
+	if err != nil {
+		return fmt.Errorf("decrypt DNS credential: %w", err)
+	}
+	var creds dnsprovider.Credentials
+	if err := json.Unmarshal([]byte(decSecret), &creds); err != nil {
+		return fmt.Errorf("decode DNS credential: %w", err)
+	}
+	manager, err := dnsprovider.NewRecordManager(credRow.Provider, creds)
+	if err != nil {
+		return err
+	}
+	zone, ok := probeZoneForDomain(ctx, manager, authz.Identifier.Value)
+	if !ok {
+		return fmt.Errorf("no matching DNS zone found for %s", authz.Identifier.Value)
+	}
+	recordName := "_acme-challenge." + strings.TrimPrefix(strings.ToLower(authz.Identifier.Value), "*.")
+	rec := dnsprovider.Record{
+		Type:     dnsprovider.RecordTypeTXT,
+		Name:     recordName,
+		Value:    txtValue,
+		TTL:      60,
+		Category: dnsprovider.CategoryMail,
+	}
+	created, err := manager.Create(ctx, zone, rec)
+	if err != nil {
+		return fmt.Errorf("create dns-01 TXT record: %w", err)
+	}
+	defer func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = manager.Delete(cleanCtx, zone, created)
+	}()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+	}
+	if _, err := client.Accept(ctx, challenge); err != nil {
+		return fmt.Errorf("accept dns-01 challenge: %w", err)
+	}
+	if _, err := client.WaitAuthorization(ctx, authz.URI); err != nil {
+		return fmt.Errorf("wait for dns-01 authorization: %w", err)
+	}
+	return nil
+}
+
+func probeZoneForDomain(ctx context.Context, manager dnsprovider.RecordManager, domain string) (dnsprovider.Zone, bool) {
+	clean := strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), ".")), "*.")
+	labels := strings.Split(clean, ".")
+	for i := 0; i <= len(labels)-2; i++ {
+		candidate := strings.Join(labels[i:], ".")
+		if zone, err := manager.Probe(ctx, candidate); err == nil && zone.Name == candidate {
+			return zone, true
+		}
+	}
+	return dnsprovider.Zone{}, false
 }
 
 func fulfillHTTP01Authorization(ctx context.Context, client *acme.Client, authzURL, webroot string) error {

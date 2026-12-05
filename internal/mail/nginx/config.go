@@ -21,9 +21,43 @@ type DomainConfig struct {
 	EnableWebmail     bool   // whether /mail proxy is enabled for this domain
 }
 
+// CustomSiteRouteConfig describes an ordered path override rule for a Caddy custom site.
+type CustomSiteRouteConfig struct {
+	PathPattern        string
+	StripPrefix        bool
+	RouteType          string // reverse_proxy | static | redirect
+	Target             string
+	PreserveHost       bool
+	InsecureSkipVerify bool
+	RedirectCode       int
+}
+
+// CustomSiteConfig describes a super-admin-managed static or reverse-proxy site.
+type CustomSiteConfig struct {
+	SiteKey            string
+	Domain             string
+	Aliases            []string
+	RedirectAliases    bool
+	Mode               string // static | reverse_proxy
+	StaticSPAFallback  bool
+	StaticBrowse       bool
+	StaticIndexFiles   []string
+	UpstreamURL        string
+	PreserveHost       bool
+	InsecureSkipVerify bool
+	ExtraHeadersUp     map[string]string
+	ExtraHeadersDown   map[string]string
+	TLSMode            string // acme_auto | certificate | mail_cert | http_only
+	TLSCertFile        string
+	TLSKeyFile         string
+	CustomDirectives   string
+	Routes             []CustomSiteRouteConfig
+}
+
 // Snapshot represents the set of domains to be configured.
 type Snapshot struct {
-	Domains []DomainConfig
+	Domains     []DomainConfig
+	CustomSites []CustomSiteConfig
 	// GrafanaHostname and AuthProxyTarget are consumed only by the compose
 	// Caddy renderer: GrafanaHostname names the primary site host that
 	// carries the /dashboard monitoring route (user decision 2026-11-27

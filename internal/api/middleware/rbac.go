@@ -243,3 +243,16 @@ func RequirePermission(perms ...string) gin.HandlerFunc {
 		})
 	}
 }
+
+// RequireSuperAdmin allows the request only when the caller is an active super_admin.
+func RequireSuperAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if access := GetAdminAccess(c); access != nil && access.IsSuperAdmin {
+			c.Next()
+			return
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"error": gin.H{"code": "FORBIDDEN_SUPER_ADMIN_REQUIRED", "message": "error.FORBIDDEN_PERMISSION"},
+		})
+	}
+}

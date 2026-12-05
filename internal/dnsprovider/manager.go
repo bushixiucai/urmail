@@ -309,7 +309,7 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 					value = unquoteCloudflareTXT(value)
 				}
 
-				batch = append(batch, RemoteRecord{ID: row.ID, Record: Record{row.Type, strings.TrimSuffix(strings.ToLower(row.Name), "."), value, row.Priority, row.TTL}, Proxied: row.Proxied})
+				batch = append(batch, RemoteRecord{ID: row.ID, Record: Record{Type: row.Type, Name: strings.TrimSuffix(strings.ToLower(row.Name), "."), Value: value, Priority: row.Priority, TTL: row.TTL, Proxied: row.Proxied}, Proxied: row.Proxied})
 			}
 			info, e := decodeField[struct {
 				Total int `json:"total_count"`
@@ -354,7 +354,7 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 					return nil, e
 				}
 				for _, r := range rows.Rows {
-					batch = append(batch, RemoteRecord{ID: r.ID, Record: Record{r.Type, fullName(zone, r.Name), r.Value, r.Priority, r.TTL}, LineID: r.LineID, Disabled: strings.EqualFold(r.Status, "DISABLE")})
+					batch = append(batch, RemoteRecord{ID: r.ID, Record: Record{Type: r.Type, Name: fullName(zone, r.Name), Value: r.Value, Priority: r.Priority, TTL: r.TTL}, LineID: r.LineID, Disabled: strings.EqualFold(r.Status, "DISABLE")})
 				}
 				total, _ = decodeField[int](fields, "TotalCount")
 			case "dnspod":
@@ -374,7 +374,7 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 				for _, r := range rows {
 					priority, _ := strconv.Atoi(r.Priority)
 					ttl, _ := strconv.Atoi(r.TTL)
-					batch = append(batch, RemoteRecord{ID: r.ID, Record: Record{r.Type, fullName(zone, r.Name), r.Value, priority, ttl}, LineID: r.LineID, Disabled: r.Enabled == "0"})
+					batch = append(batch, RemoteRecord{ID: r.ID, Record: Record{Type: r.Type, Name: fullName(zone, r.Name), Value: r.Value, Priority: priority, TTL: ttl}, LineID: r.LineID, Disabled: r.Enabled == "0"})
 				}
 				info, e := decodeField[struct {
 					Total string `json:"record_total"`
@@ -398,7 +398,7 @@ func (m *APIManager) List(ctx context.Context, zone Zone) ([]RemoteRecord, error
 					return nil, e
 				}
 				for _, r := range rows {
-					batch = append(batch, RemoteRecord{ID: strconv.FormatUint(r.ID, 10), Record: Record{r.Type, fullName(zone, r.Name), r.Value, r.Priority, r.TTL}, LineID: r.LineID, Disabled: strings.EqualFold(r.Status, "DISABLE")})
+					batch = append(batch, RemoteRecord{ID: strconv.FormatUint(r.ID, 10), Record: Record{Type: r.Type, Name: fullName(zone, r.Name), Value: r.Value, Priority: r.Priority, TTL: r.TTL}, LineID: r.LineID, Disabled: strings.EqualFold(r.Status, "DISABLE")})
 				}
 				info, e := decodeField[struct {
 					Total int `json:"TotalCount"`
@@ -495,7 +495,8 @@ func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, re
 		if record.Type == RecordTypeTXT {
 			content = formatCloudflareTXT(content)
 		}
-		payload := map[string]any{"type": record.Type, "name": record.Name, "content": content, "ttl": max(record.TTL, 60), "proxied": false}
+		proxied := EffectiveProxied(record, nil)
+		payload := map[string]any{"type": record.Type, "name": record.Name, "content": content, "ttl": max(record.TTL, 60), "proxied": proxied}
 		if record.Type == RecordTypeMX {
 			payload["priority"] = record.Priority
 		}

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Archive, Globe, KeyRound, Settings, Stethoscope } from "lucide-react";
+import {
+  Archive,
+  Globe,
+  KeyRound,
+  Server,
+  Settings,
+  ShieldCheck,
+  Stethoscope,
+} from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -20,6 +28,8 @@ import { BackupOffsiteAdmin } from "@/features/platform/backup-offsite-admin";
 import { BrandHostLifecycle } from "@/features/platform/brand-host-lifecycle";
 import { SupportDiagnostics } from "@/features/support/support-diagnostics";
 import { PlatformDNSCredentialsDialog } from "@/features/domains/platform-dns-credentials-dialog";
+import { CaddySitesPanel } from "./caddy-sites-panel";
+import { CertificatesAcmePanel } from "./certificates-acme-panel";
 
 interface ManagedBrand {
   id: number;
@@ -51,7 +61,8 @@ interface Announcement {
   ends_at?: string | null;
 }
 
-type SystemTab = "branding" | "settings" | "backup" | "diagnostics";
+type SystemTab =
+  "branding" | "settings" | "sites" | "certificates" | "backup" | "diagnostics";
 
 const textAreaClass =
   "min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -59,7 +70,7 @@ const textAreaClass =
 export function SystemPage() {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { hasAnyPermission, hasPermission } = useAuth();
+  const { hasAnyPermission, hasPermission, isSuperAdmin } = useAuth();
   const errorMessage = useApiErrorMessage();
 
   const canViewSystem = hasAnyPermission("system:read", "system:manage");
@@ -83,6 +94,22 @@ export function SystemPage() {
             id: "settings" as const,
             label: t("system.tab_settings", { defaultValue: "系统配置与公告" }),
             icon: Settings,
+          },
+        ]
+      : []),
+    ...(isSuperAdmin
+      ? [
+          {
+            id: "sites" as const,
+            label: t("system.tab_sites", { defaultValue: "Web 站点 (Caddy)" }),
+            icon: Server,
+          },
+          {
+            id: "certificates" as const,
+            label: t("system.tab_certificates", {
+              defaultValue: "证书与 ACME",
+            }),
+            icon: ShieldCheck,
           },
         ]
       : []),
@@ -240,7 +267,8 @@ export function SystemPage() {
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
           {t("system.subtitle", {
-            defaultValue: "管理平台品牌外观、访问主机名、全局系统设置、公告、备份与诊断",
+            defaultValue:
+              "管理平台品牌外观、访问主机名、全局系统设置、公告、备份与诊断",
           })}
         </p>
       </div>
@@ -277,7 +305,8 @@ export function SystemPage() {
               </CardTitle>
               <CardDescription>
                 {t("system.brand_editor_desc", {
-                  defaultValue: "配置默认登录页、Webmail 与控制台展示的品牌名称、图标与主题色",
+                  defaultValue:
+                    "配置默认登录页、Webmail 与控制台展示的品牌名称、图标与主题色",
                 })}
               </CardDescription>
             </CardHeader>
@@ -551,7 +580,11 @@ export function SystemPage() {
                     <div key={lang} className="grid gap-3">
                       <label className="grid gap-1 text-sm">
                         {t(`support.announcement.title_${lang}`)}
-                        <Input required name={`title_${lang}`} maxLength={200} />
+                        <Input
+                          required
+                          name={`title_${lang}`}
+                          maxLength={200}
+                        />
                       </label>
                       <label className="grid gap-1 text-sm">
                         {t(`support.announcement.body_${lang}`)}
@@ -601,6 +634,11 @@ export function SystemPage() {
             setNotice({ variant: "success", message: receipt })
           }
         />
+      )}
+
+      {activeTab === "sites" && isSuperAdmin && <CaddySitesPanel />}
+      {activeTab === "certificates" && isSuperAdmin && (
+        <CertificatesAcmePanel />
       )}
 
       <ConfirmDialog

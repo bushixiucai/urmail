@@ -498,3 +498,35 @@ func TestDiffRecords(t *testing.T) {
 		}
 	})
 }
+
+func TestEffectiveProxied(t *testing.T) {
+	mailHosts := []string{"box.example.com", "mx.example.com"}
+
+	cases := []struct {
+		name string
+		rec  Record
+		want bool
+	}{
+		{"web A allowed", Record{Type: RecordTypeA, Name: "blog.example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: true}, true},
+		{"web apex allowed when not mail host", Record{Type: RecordTypeA, Name: "example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: true}, true},
+		{"web AAAA allowed", Record{Type: RecordTypeAAAA, Name: "www.example.com", Value: "2001:db8::1", Category: CategoryWeb, Proxied: true}, true},
+		{"web CNAME allowed", Record{Type: RecordTypeCNAME, Name: "app.example.com", Value: "box.example.com", Category: CategoryWeb, Proxied: true}, true},
+		{"web unrequested", Record{Type: RecordTypeA, Name: "blog.example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: false}, false},
+		{"empty category denied", Record{Type: RecordTypeA, Name: "blog.example.com", Value: "1.2.3.4", Proxied: true}, false},
+		{"mail category denied", Record{Type: RecordTypeA, Name: "blog.example.com", Value: "1.2.3.4", Category: CategoryMail, Proxied: true}, false},
+		{"MX denied", Record{Type: RecordTypeMX, Name: "example.com", Value: "mx.example.com", Category: CategoryWeb, Proxied: true}, false},
+		{"TXT denied", Record{Type: RecordTypeTXT, Name: "example.com", Value: "v=spf1", Category: CategoryWeb, Proxied: true}, false},
+		{"mail subdomain denied", Record{Type: RecordTypeA, Name: "mail.example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: true}, false},
+		{"autoconfig denied", Record{Type: RecordTypeCNAME, Name: "autoconfig.example.com", Value: "box.example.com", Category: CategoryWeb, Proxied: true}, false},
+		{"explicit mail host denied", Record{Type: RecordTypeA, Name: "mx.example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: true}, false},
+		{"primary box denied", Record{Type: RecordTypeA, Name: "box.example.com", Value: "1.2.3.4", Category: CategoryWeb, Proxied: true}, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EffectiveProxied(tc.rec, mailHosts); got != tc.want {
+				t.Fatalf("EffectiveProxied(%+v) = %v, want %v", tc.rec, got, tc.want)
+			}
+		})
+	}
+}

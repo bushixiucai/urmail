@@ -108,7 +108,8 @@ export function DomainDNSPanel({
 
   // Provider credential binding state
   const [credSource, setCredSource] = useState<CredentialSource>("platform");
-  const [selectedPlatformCredId, setSelectedPlatformCredId] = useState<string>("");
+  const [selectedPlatformCredId, setSelectedPlatformCredId] =
+    useState<string>("");
   const [zoneMatch, setZoneMatch] = useState<ZoneMatchResult | null>(null);
   const [matchingZone, setMatchingZone] = useState(false);
 
@@ -411,7 +412,9 @@ export function DomainDNSPanel({
     <section className="space-y-3" aria-label={t("page.dns.plans")}>
       <h4 className="text-sm font-semibold">{t("page.dns.plans")}</h4>
       {list.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("page.dns.no_plans")}</p>
+        <p className="text-sm text-muted-foreground">
+          {t("page.dns.no_plans")}
+        </p>
       ) : (
         list.map((plan) => {
           const isExpired = Date.parse(plan.expires_at) <= Date.now();
@@ -420,8 +423,8 @@ export function DomainDNSPanel({
             conflict.trim().split(/\s+/).slice(0, 2).join(" ");
           const allConflictsSelected =
             plan.changes.conflicts.length > 0 &&
-            plan.changes.conflicts.every(
-              (c) => Boolean(conflictResolutions[conflictKeyOf(c)]),
+            plan.changes.conflicts.every((c) =>
+              Boolean(conflictResolutions[conflictKeyOf(c)]),
             );
 
           const isHistorical = ["canceled", "failed", "rolled_back"].includes(
@@ -449,50 +452,49 @@ export function DomainDNSPanel({
                     {plan.changes.conflicts.map((conflict) => {
                       const cKey = conflictKeyOf(conflict);
                       return (
-                      <div
-                        key={conflict}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 p-2 text-xs"
-                      >
-                        <code className="break-all text-foreground">
-                          {conflict}
-                        </code>
-                        {plan.status === "draft" && (
-                          <div className="flex items-center gap-2">
-                            <span className="text-muted-foreground">
-                              {t("dns.conflict.action_label")}:
-                            </span>
-                            <select
-                              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                              value={conflictResolutions[cKey] ?? ""}
-                              onChange={(e) => {
-                                const val = e.target.value as
-                                  | DNSConflictAction
-                                  | "";
-                                setConflictResolutions((prev) => {
-                                  const next = { ...prev };
-                                  if (val) {
-                                    next[cKey] = val;
-                                  } else {
-                                    delete next[cKey];
-                                  }
-                                  return next;
-                                });
-                              }}
-                            >
-                              <option value="">--</option>
-                              <option value="overwrite">
-                                {t("dns.conflict.overwrite")}
-                              </option>
-                              <option value="merge">
-                                {t("dns.conflict.merge")}
-                              </option>
-                              <option value="skip">
-                                {t("dns.conflict.skip")}
-                              </option>
-                            </select>
-                          </div>
-                        )}
-                      </div>
+                        <div
+                          key={conflict}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 p-2 text-xs"
+                        >
+                          <code className="break-all text-foreground">
+                            {conflict}
+                          </code>
+                          {plan.status === "draft" && (
+                            <div className="flex items-center gap-2">
+                              <span className="text-muted-foreground">
+                                {t("dns.conflict.action_label")}:
+                              </span>
+                              <select
+                                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                                value={conflictResolutions[cKey] ?? ""}
+                                onChange={(e) => {
+                                  const val = e.target.value as
+                                    DNSConflictAction | "";
+                                  setConflictResolutions((prev) => {
+                                    const next = { ...prev };
+                                    if (val) {
+                                      next[cKey] = val;
+                                    } else {
+                                      delete next[cKey];
+                                    }
+                                    return next;
+                                  });
+                                }}
+                              >
+                                <option value="">--</option>
+                                <option value="overwrite">
+                                  {t("dns.conflict.overwrite")}
+                                </option>
+                                <option value="merge">
+                                  {t("dns.conflict.merge")}
+                                </option>
+                                <option value="skip">
+                                  {t("dns.conflict.skip")}
+                                </option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -584,9 +586,7 @@ export function DomainDNSPanel({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={
-                      busy || isExpired || hasUnresolvedConflicts
-                    }
+                    disabled={busy || isExpired || hasUnresolvedConflicts}
                     onClick={() => void handleOneClickConfirm(plan)}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
@@ -702,8 +702,16 @@ export function DomainDNSPanel({
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-base">{t("page.dns.progress")}</CardTitle>
+              <CardTitle className="text-base">
+                {t("page.dns.progress")}
+              </CardTitle>
               <CardDescription>{t("page.dns.endpoint_notice")}</CardDescription>
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                {t("page.dns.mail_proxy_forbidden_notice", {
+                  defaultValue:
+                    "邮箱类记录（MX / SPF / DKIM / DMARC / 邮件主机 / autoconfig / mta-sts）严禁开启 Cloudflare 代理（橙云），必须保持 DNS Only。",
+                })}
+              </p>
             </div>
             <Button
               type="button"
@@ -912,7 +920,9 @@ export function DomainDNSPanel({
                         </select>
                       </label>
                       <label className="text-xs space-y-1">
-                        <span className="font-medium">{t("page.dns.zone")}</span>
+                        <span className="font-medium">
+                          {t("page.dns.zone")}
+                        </span>
                         <div className="flex gap-2">
                           <Input
                             className="h-9"
@@ -942,7 +952,8 @@ export function DomainDNSPanel({
                               zone: zoneMatch.zone_name,
                             })
                           : t("dns.vault.unmatched_zone", {
-                              defaultValue: "未匹配到托管 Zone，请手动确认 Zone 名称。",
+                              defaultValue:
+                                "未匹配到托管 Zone，请手动确认 Zone 名称。",
                             })}
                       </p>
                     )}
@@ -985,7 +996,9 @@ export function DomainDNSPanel({
                         </select>
                       </label>
                       <label className="text-xs space-y-1">
-                        <span className="font-medium">{t("page.dns.zone")}</span>
+                        <span className="font-medium">
+                          {t("page.dns.zone")}
+                        </span>
                         <Input
                           className="h-9"
                           value={zone}
