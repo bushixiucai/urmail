@@ -194,12 +194,48 @@ export function subscribeTelegramEvents(
   };
 }
 
-function ensureMobileFullscreen(wa: TelegramWebApp): void {
+export function isMobileTelegramClient(wa: TelegramWebApp): boolean {
   const p = (wa.platform ?? "").toLowerCase();
+  if (p !== "android" && p !== "android_x" && p !== "ios") {
+    return false;
+  }
+  if (typeof navigator !== "undefined") {
+    const ua = navigator.userAgent ?? "";
+    if (
+      /Macintosh|Mac OS X|Windows NT|X11|CrOS/i.test(ua) &&
+      !/iPhone|iPod|Android/i.test(ua)
+    ) {
+      return false;
+    }
+    if (
+      typeof navigator.maxTouchPoints === "number" &&
+      navigator.maxTouchPoints === 0
+    ) {
+      return false;
+    }
+  }
   if (
-    (p === "android" || p === "android_x" || p === "ios") &&
-    !wa.isFullscreen
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover) and (pointer: fine)").matches
   ) {
+    return false;
+  }
+  return true;
+}
+
+function ensureMobileFullscreen(wa: TelegramWebApp): void {
+  if (!isMobileTelegramClient(wa)) {
+    if (wa.isFullscreen) {
+      try {
+        wa.exitFullscreen?.();
+      } catch {
+        // Optional on older Telegram clients.
+      }
+    }
+    return;
+  }
+  if (!wa.isFullscreen) {
     try {
       wa.requestFullscreen?.();
     } catch {
