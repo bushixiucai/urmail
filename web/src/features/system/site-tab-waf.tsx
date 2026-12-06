@@ -300,17 +300,17 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                 wafLogs.map((entry, idx) => (
                   <TableRow key={idx}>
                     <TableCell className="font-mono text-xs">
-                      {formatH23DateTime(entry.ts)}
+                      {formatH23DateTime(entry.timestamp)}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {entry.remote_ip}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
-                      {entry.method} {entry.uri}
+                      {entry.method} {entry.path}
                     </TableCell>
                     <TableCell className="text-xs">
                       {entry.rule_id ? `[${entry.rule_id}] ` : ""}
-                      {entry.rule_msg || "—"}
+                      {entry.message || "—"}
                     </TableCell>
                   </TableRow>
                 ))

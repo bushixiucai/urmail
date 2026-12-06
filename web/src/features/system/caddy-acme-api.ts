@@ -607,16 +607,17 @@ export function rollbackSiteRelease(id: number, release_id: string) {
 }
 
 export interface SiteLogEntry {
-  ts: string;
+  timestamp: string;
   method: string;
-  uri: string;
+  host?: string;
+  path: string;
   status: number;
   size: number;
-  duration_ms: number;
+  duration: number;
   remote_ip: string;
   user_agent?: string;
-  rule_id?: number;
-  rule_msg?: string;
+  rule_id?: string;
+  message?: string;
 }
 
 export interface SiteLogsResponse {
@@ -630,8 +631,8 @@ export interface SiteLogsResponse {
     status_5xx: number;
     waf_blocked: number;
     total_bytes: number;
-    top_paths: { key: string; count: number }[];
-    top_ips: { key: string; count: number }[];
+    top_paths: { path: string; count: number }[];
+    top_ips: { ip: string; count: number }[];
   };
 }
 

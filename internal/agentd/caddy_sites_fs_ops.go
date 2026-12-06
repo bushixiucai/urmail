@@ -201,13 +201,17 @@ func (m *ApplyManager) SiteFSList(raw json.RawMessage) (string, string, error) {
 		IsImage bool   `json:"is_image"`
 	}
 
+	displayRel := cleanRel
+	if displayRel == "." {
+		displayRel = ""
+	}
 	entries := make([]fsEntry, 0)
 	dirEntries, err := os.ReadDir(absDir)
 	if err != nil {
 		if os.IsNotExist(err) && cleanRel == "." {
 			out, _ := json.Marshal(map[string]any{
 				"site_key":         p.SiteKey,
-				"rel_dir":          cleanRel,
+				"rel_dir":          displayRel,
 				"entries":          entries,
 				"site_file_count":  0,
 				"site_total_bytes": 0,
@@ -267,7 +271,7 @@ func (m *ApplyManager) SiteFSList(raw json.RawMessage) (string, string, error) {
 
 	out, _ := json.Marshal(map[string]any{
 		"site_key":         p.SiteKey,
-		"rel_dir":          cleanRel,
+		"rel_dir":          displayRel,
 		"entries":          entries,
 		"site_file_count":  fileCount,
 		"site_total_bytes": totalBytes,

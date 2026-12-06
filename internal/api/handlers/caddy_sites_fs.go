@@ -101,19 +101,25 @@ func sanitizeDownloadFilename(name, fallback string) string {
 	return base
 }
 
+func trimRelPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	trimmed = strings.TrimPrefix(trimmed, "/")
+	if trimmed == "." {
+		return ""
+	}
+	return trimmed
+}
+
 // FSList lists directory entries inside a site's static root.
 func (h *CaddySitesHandler) FSList(c *gin.Context) {
 	site, client, ok := h.loadCaddySiteForAgent(c)
 	if !ok {
 		return
 	}
-	dir := strings.TrimSpace(c.DefaultQuery("dir", "/"))
-	if dir == "" {
-		dir = "/"
-	}
+	dir := trimRelPath(c.DefaultQuery("dir", ""))
 	callAgentJSON(c, client, 15*time.Second, opSiteFSList, map[string]any{
 		"site_key": site.SiteKey,
-		"dir":      dir,
+		"rel_dir":  dir,
 	}, "SITE_FS_LIST_FAILED")
 }
 
@@ -123,14 +129,16 @@ func (h *CaddySitesHandler) FSRead(c *gin.Context) {
 	if !ok {
 		return
 	}
-	filePath := strings.TrimSpace(c.Query("path"))
+	filePath := trimRelPath(c.Query("path"))
 	if filePath == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
+	asBase64 := c.Query("base64") == "1" || strings.EqualFold(c.Query("base64"), "true")
 	callAgentJSON(c, client, 15*time.Second, opSiteFSRead, map[string]any{
-		"site_key": site.SiteKey,
-		"path":     filePath,
+		"site_key":  site.SiteKey,
+		"rel_path":  filePath,
+		"as_base64": asBase64,
 	}, "SITE_FS_READ_FAILED")
 }
 
@@ -140,7 +148,7 @@ func (h *CaddySitesHandler) FSDownload(c *gin.Context) {
 	if !ok {
 		return
 	}
-	filePath := strings.TrimSpace(c.Query("path"))
+	filePath := trimRelPath(c.Query("path"))
 	if filePath == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
@@ -148,7 +156,7 @@ func (h *CaddySitesHandler) FSDownload(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	resp, agentErr := client.Do(ctx, opSiteFSRead, map[string]any{
 		"site_key":  site.SiteKey,
-		"path":      filePath,
+		"rel_path":  filePath,
 		"as_base64": true,
 	})
 	cancel()
@@ -157,17 +165,17 @@ func (h *CaddySitesHandler) FSDownload(c *gin.Context) {
 		return
 	}
 	var payload struct {
-		ContentBase64 string `json:"content_base64"`
-		Content       string `json:"content"`
-		Name          string `json:"name"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+		Path     string `json:"path"`
 	}
 	if err := json.Unmarshal([]byte(resp.Stdout), &payload); err != nil {
 		authError(c, http.StatusBadGateway, "SITE_FS_DOWNLOAD_FAILED")
 		return
 	}
 	var data []byte
-	if payload.ContentBase64 != "" {
-		decoded, err := base64.StdEncoding.DecodeString(payload.ContentBase64)
+	if payload.Encoding == "base64" {
+		decoded, err := base64.StdEncoding.DecodeString(payload.Content)
 		if err != nil {
 			authError(c, http.StatusBadGateway, "SITE_FS_DOWNLOAD_FAILED")
 			return
@@ -176,7 +184,7 @@ func (h *CaddySitesHandler) FSDownload(c *gin.Context) {
 	} else {
 		data = []byte(payload.Content)
 	}
-	filename := sanitizeDownloadFilename(payload.Name, sanitizeDownloadFilename(filePath, "download.bin"))
+	filename := sanitizeDownloadFilename(path.Base(filePath), "download.bin")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	c.Data(http.StatusOK, "application/octet-stream", data)
 }
@@ -209,10 +217,7 @@ func (h *CaddySitesHandler) FSUpload(c *gin.Context) {
 		return
 	}
 
-	dir := strings.TrimSpace(c.PostForm("dir"))
-	if dir == "" {
-		dir = "/"
-	}
+	dir := trimRelPath(c.PostForm("dir"))
 	var uploaded []string
 	var readSoFar int64
 	for _, fh := range files {
@@ -238,12 +243,16 @@ func (h *CaddySitesHandler) FSUpload(c *gin.Context) {
 			authError(c, http.StatusRequestEntityTooLarge, "SITE_UPLOAD_TOO_LARGE")
 			return
 		}
-		targetPath := path.Clean("/" + strings.TrimPrefix(dir, "/") + "/" + name)
+		targetPath := name
+		if dir != "" {
+			targetPath = path.Join(dir, name)
+		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		_, agentErr := client.Do(ctx, opSiteFSWrite, map[string]any{
-			"site_key":       site.SiteKey,
-			"path":           targetPath,
-			"content_base64": base64.StdEncoding.EncodeToString(raw),
+			"site_key": site.SiteKey,
+			"rel_path": targetPath,
+			"content":  base64.StdEncoding.EncodeToString(raw),
+			"encoding": "base64",
 		})
 		cancel()
 		if agentErr != nil {
@@ -252,7 +261,7 @@ func (h *CaddySitesHandler) FSUpload(c *gin.Context) {
 		}
 		uploaded = append(uploaded, targetPath)
 	}
-	c.JSON(http.StatusOK, gin.H{"uploaded": len(uploaded), "files": uploaded})
+	c.JSON(http.StatusOK, gin.H{"uploaded": len(uploaded), "paths": uploaded})
 }
 
 // FSWrite writes text content to a file inside a site's static root.
@@ -265,14 +274,19 @@ func (h *CaddySitesHandler) FSWrite(c *gin.Context) {
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
-	if c.ShouldBindJSON(&input) != nil || strings.TrimSpace(input.Path) == "" {
+	relPath := ""
+	if c.ShouldBindJSON(&input) == nil {
+		relPath = trimRelPath(input.Path)
+	}
+	if relPath == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
 	callAgentJSON(c, client, 15*time.Second, opSiteFSWrite, map[string]any{
 		"site_key": site.SiteKey,
-		"path":     strings.TrimSpace(input.Path),
+		"rel_path": relPath,
 		"content":  input.Content,
+		"encoding": "utf8",
 	}, "SITE_FS_WRITE_FAILED")
 }
 
@@ -285,13 +299,17 @@ func (h *CaddySitesHandler) FSMkdir(c *gin.Context) {
 	var input struct {
 		Path string `json:"path"`
 	}
-	if c.ShouldBindJSON(&input) != nil || strings.TrimSpace(input.Path) == "" {
+	relPath := ""
+	if c.ShouldBindJSON(&input) == nil {
+		relPath = trimRelPath(input.Path)
+	}
+	if relPath == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
 	callAgentJSON(c, client, 15*time.Second, opSiteFSMkdir, map[string]any{
 		"site_key": site.SiteKey,
-		"path":     strings.TrimSpace(input.Path),
+		"rel_path": relPath,
 	}, "SITE_FS_MKDIR_FAILED")
 }
 
@@ -305,14 +323,20 @@ func (h *CaddySitesHandler) FSRename(c *gin.Context) {
 		FromPath string `json:"from_path"`
 		ToPath   string `json:"to_path"`
 	}
-	if c.ShouldBindJSON(&input) != nil || strings.TrimSpace(input.FromPath) == "" || strings.TrimSpace(input.ToPath) == "" {
+	if c.ShouldBindJSON(&input) != nil {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	fromPath := trimRelPath(input.FromPath)
+	toPath := trimRelPath(input.ToPath)
+	if fromPath == "" || toPath == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
 	callAgentJSON(c, client, 15*time.Second, opSiteFSRename, map[string]any{
 		"site_key":  site.SiteKey,
-		"from_path": strings.TrimSpace(input.FromPath),
-		"to_path":   strings.TrimSpace(input.ToPath),
+		"from_path": fromPath,
+		"to_path":   toPath,
 	}, "SITE_FS_RENAME_FAILED")
 }
 
@@ -329,9 +353,19 @@ func (h *CaddySitesHandler) FSDelete(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
+	cleaned := make([]string, 0, len(input.Paths))
+	for _, p := range input.Paths {
+		if cp := trimRelPath(p); cp != "" {
+			cleaned = append(cleaned, cp)
+		}
+	}
+	if len(cleaned) == 0 {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
 	callAgentJSON(c, client, 30*time.Second, opSiteFSDelete, map[string]any{
 		"site_key": site.SiteKey,
-		"paths":    input.Paths,
+		"paths":    cleaned,
 	}, "SITE_FS_DELETE_FAILED")
 }
 
@@ -345,14 +379,24 @@ func (h *CaddySitesHandler) FSCopy(c *gin.Context) {
 		Sources []string `json:"sources"`
 		DestDir string   `json:"dest_dir"`
 	}
-	if c.ShouldBindJSON(&input) != nil || len(input.Sources) == 0 || strings.TrimSpace(input.DestDir) == "" {
+	if c.ShouldBindJSON(&input) != nil || len(input.Sources) == 0 {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	sources := make([]string, 0, len(input.Sources))
+	for _, s := range input.Sources {
+		if cs := trimRelPath(s); cs != "" {
+			sources = append(sources, cs)
+		}
+	}
+	if len(sources) == 0 {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
 	callAgentJSON(c, client, 30*time.Second, opSiteFSCopy, map[string]any{
 		"site_key": site.SiteKey,
-		"sources":  input.Sources,
-		"dest_dir": strings.TrimSpace(input.DestDir),
+		"sources":  sources,
+		"dest_dir": trimRelPath(input.DestDir),
 	}, "SITE_FS_COPY_FAILED")
 }
 
@@ -366,14 +410,24 @@ func (h *CaddySitesHandler) FSMove(c *gin.Context) {
 		Sources []string `json:"sources"`
 		DestDir string   `json:"dest_dir"`
 	}
-	if c.ShouldBindJSON(&input) != nil || len(input.Sources) == 0 || strings.TrimSpace(input.DestDir) == "" {
+	if c.ShouldBindJSON(&input) != nil || len(input.Sources) == 0 {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	sources := make([]string, 0, len(input.Sources))
+	for _, s := range input.Sources {
+		if cs := trimRelPath(s); cs != "" {
+			sources = append(sources, cs)
+		}
+	}
+	if len(sources) == 0 {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
 	callAgentJSON(c, client, 30*time.Second, opSiteFSMove, map[string]any{
 		"site_key": site.SiteKey,
-		"sources":  input.Sources,
-		"dest_dir": strings.TrimSpace(input.DestDir),
+		"sources":  sources,
+		"dest_dir": trimRelPath(input.DestDir),
 	}, "SITE_FS_MOVE_FAILED")
 }
 
@@ -387,14 +441,20 @@ func (h *CaddySitesHandler) FSCompress(c *gin.Context) {
 		Paths      []string `json:"paths"`
 		OutputPath string   `json:"output_path"`
 	}
-	if c.ShouldBindJSON(&input) != nil || len(input.Paths) == 0 || strings.TrimSpace(input.OutputPath) == "" {
+	if c.ShouldBindJSON(&input) != nil || trimRelPath(input.OutputPath) == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
+	paths := make([]string, 0, len(input.Paths))
+	for _, p := range input.Paths {
+		if cp := trimRelPath(p); cp != "" {
+			paths = append(paths, cp)
+		}
+	}
 	callAgentJSON(c, client, 60*time.Second, opSiteFSCompress, map[string]any{
 		"site_key":    site.SiteKey,
-		"paths":       input.Paths,
-		"output_path": strings.TrimSpace(input.OutputPath),
+		"paths":       paths,
+		"output_path": trimRelPath(input.OutputPath),
 	}, "SITE_FS_COMPRESS_FAILED")
 }
 
@@ -408,18 +468,14 @@ func (h *CaddySitesHandler) FSExtract(c *gin.Context) {
 		ArchivePath string `json:"archive_path"`
 		DestDir     string `json:"dest_dir"`
 	}
-	if c.ShouldBindJSON(&input) != nil || strings.TrimSpace(input.ArchivePath) == "" {
+	if c.ShouldBindJSON(&input) != nil || trimRelPath(input.ArchivePath) == "" {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
-	destDir := strings.TrimSpace(input.DestDir)
-	if destDir == "" {
-		destDir = "/"
-	}
 	callAgentJSON(c, client, 60*time.Second, opSiteFSExtract, map[string]any{
 		"site_key":     site.SiteKey,
-		"archive_path": strings.TrimSpace(input.ArchivePath),
-		"dest_dir":     destDir,
+		"archive_path": trimRelPath(input.ArchivePath),
+		"dest_dir":     trimRelPath(input.DestDir),
 	}, "SITE_FS_EXTRACT_FAILED")
 }
 
@@ -432,7 +488,7 @@ func (h *CaddySitesHandler) FSExportZip(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	resp, agentErr := client.Do(ctx, opSiteFSCompress, map[string]any{
 		"site_key":      site.SiteKey,
-		"paths":         []string{"/"},
+		"paths":         []string{},
 		"return_base64": true,
 	})
 	cancel()
@@ -532,10 +588,10 @@ func (h *CaddySitesHandler) QueryLogs(c *gin.Context) {
 		}
 	}
 	callAgentJSON(c, client, 15*time.Second, opSiteLogsQuery, map[string]any{
-		"site_key": site.SiteKey,
-		"type":     logType,
-		"status":   strings.TrimSpace(c.Query("status")),
-		"q":        strings.TrimSpace(c.Query("q")),
-		"limit":    limit,
+		"site_key":     site.SiteKey,
+		"log_type":     logType,
+		"status_class": strings.TrimSpace(c.Query("status")),
+		"q":            strings.TrimSpace(c.Query("q")),
+		"limit":        limit,
 	}, "SITE_LOGS_QUERY_FAILED")
 }

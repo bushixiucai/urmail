@@ -356,7 +356,10 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     }
   };
 
-  const crumbs = currentDir ? currentDir.split("/") : [];
+  const crumbs =
+    currentDir && currentDir !== "."
+      ? currentDir.split("/").filter((s) => s && s !== ".")
+      : [];
 
   return (
     <div className="space-y-4">

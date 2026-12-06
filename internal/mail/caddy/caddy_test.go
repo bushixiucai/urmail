@@ -475,3 +475,34 @@ func TestCustomSiteBaotaControls(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomSiteMergesNonTransportDomainWithoutAmbiguity(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "urmail.cn", TransportOnly: false, TLSCertFile: "/certs/urmail.cert", TLSKeyFile: "/certs/urmail.key"},
+		},
+		CustomSites: []nginx.CustomSiteConfig{
+			{
+				SiteKey:         "urmail-cn",
+				Domain:          "urmail.cn",
+				Aliases:         []string{"www.urmail.cn"},
+				RedirectAliases: true,
+				Enabled:         true,
+				Mode:            "static",
+				TLSMode:         "acme_auto",
+			},
+		},
+	}
+
+	files, err := Generate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+	if count := strings.Count(out, "\nurmail.cn {"); count != 1 {
+		t.Fatalf("expected exactly 1 urmail.cn site block, got %d:\n%s", count, out)
+	}
+	if !strings.Contains(out, "root * /srv/urmail/sites/urmail-cn") {
+		t.Fatalf("expected merged custom static root in:\n%s", out)
+	}
+}

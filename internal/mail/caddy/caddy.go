@@ -68,29 +68,32 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		fmt.Fprintf(&b, "    root * %s\n", nginx.ACMEWebroot)
 		fmt.Fprintf(&b, "    file_server\n")
 		fmt.Fprintf(&b, "  }\n")
+		if cs, ok := customByDomain[strings.ToLower(strings.TrimSpace(domain.FQDN))]; ok {
+			mergedCustom[strings.ToLower(strings.TrimSpace(domain.FQDN))] = true
+			if domain.TransportOnly {
+				fmt.Fprintf(&b, "  handle /.well-known/mta-sts.txt {\n")
+				fmt.Fprintf(&b, "    reverse_proxy 127.0.0.1:8080\n")
+				fmt.Fprintf(&b, "  }\n")
+			}
+			if !isSiteOffline(cs) {
+				writeCustomSiteBody(&b, cs, snapshot)
+			} else {
+				fmt.Fprintf(&b, "  handle {\n    respond 404\n  }\n")
+			}
+			b.WriteString("}\n\n")
+			if cs.RedirectAliases && len(cs.Aliases) > 0 && !isSiteOffline(cs) {
+				certFile, keyFile := customSiteCertPair(cs, domain)
+				writeAliasRedirectBlocks(&b, cs, certFile, keyFile, &httpHosts)
+			}
+			continue
+		}
 		if domain.TransportOnly {
 			// Transport-only domains (mail transport, no web product) serve
-			// the MTA-STS policy. If a custom web site is bound to this
-			// transport-only root domain, merge its routes and primary handler
-			// right after MTA-STS; otherwise refuse every other path.
+			// the MTA-STS policy and refuse every other path.
 			fmt.Fprintf(&b, "  handle /.well-known/mta-sts.txt {\n")
 			fmt.Fprintf(&b, "    reverse_proxy 127.0.0.1:8080\n")
 			fmt.Fprintf(&b, "  }\n")
-			if cs, ok := customByDomain[strings.ToLower(strings.TrimSpace(domain.FQDN))]; ok {
-				mergedCustom[strings.ToLower(strings.TrimSpace(domain.FQDN))] = true
-				if !isSiteOffline(cs) {
-					writeCustomSiteBody(&b, cs, snapshot)
-				} else {
-					fmt.Fprintf(&b, "  handle {\n    respond 404\n  }\n")
-				}
-				b.WriteString("}\n\n")
-				if cs.RedirectAliases && len(cs.Aliases) > 0 && !isSiteOffline(cs) {
-					certFile, keyFile := customSiteCertPair(cs, domain)
-					writeAliasRedirectBlocks(&b, cs, certFile, keyFile, &httpHosts)
-				}
-			} else {
-				fmt.Fprintf(&b, "  handle {\n    respond 404\n  }\n}\n\n")
-			}
+			fmt.Fprintf(&b, "  handle {\n    respond 404\n  }\n}\n\n")
 			continue
 		}
 		// User decision 2026-11-27: the monitoring plane lives at
@@ -162,11 +165,19 @@ func Generate(snapshot nginx.Snapshot) (map[string]string, error) {
 		writeStandaloneCustomSite(&b, cs, &httpHosts, snapshot)
 	}
 	if len(httpHosts) > 0 {
+		seenHTTP := make(map[string]struct{}, len(httpHosts))
+		uniqueHTTP := make([]string, 0, len(httpHosts))
+		for _, h := range httpHosts {
+			if _, ok := seenHTTP[h]; !ok {
+				seenHTTP[h] = struct{}{}
+				uniqueHTTP = append(uniqueHTTP, h)
+			}
+		}
 		// Site blocks with explicit `tls <cert> <key>` auto-redirect HTTP :80
 		// to HTTPS :443. Emit an explicit http:// block so ACME HTTP-01
 		// challenges are served directly on port 80 while all other HTTP
 		// requests redirect to HTTPS.
-		fmt.Fprintf(&b, "%s {\n", strings.Join(httpHosts, ", "))
+		fmt.Fprintf(&b, "%s {\n", strings.Join(uniqueHTTP, ", "))
 		fmt.Fprintf(&b, "  handle /.well-known/acme-challenge/* {\n")
 		fmt.Fprintf(&b, "    root * %s\n", nginx.ACMEWebroot)
 		fmt.Fprintf(&b, "    file_server\n")

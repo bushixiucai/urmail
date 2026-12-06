@@ -179,7 +179,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
                 (logs?.entries ?? []).map((e, i) => (
                   <TableRow key={i}>
                     <TableCell className="font-mono text-xs">
-                      {formatH23DateTime(e.ts)}
+                      {formatH23DateTime(e.timestamp)}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -195,13 +195,14 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
                       </Badge>
                     </TableCell>
                     <TableCell className="font-mono text-xs max-w-md truncate">
-                      {e.method} {e.uri}
+                      {e.method} {e.path}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {e.remote_ip}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs">
-                      {e.duration_ms.toFixed(1)} ms · {formatBytes(e.size)}
+                      {(e.duration * 1000).toFixed(1)} ms ·{" "}
+                      {formatBytes(e.size)}
                     </TableCell>
                   </TableRow>
                 ))
