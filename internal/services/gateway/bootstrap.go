@@ -247,8 +247,9 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginHostDeps := &PluginHostDeps{
 		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
 		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
+		Mail:          &pgPluginMailProxy{openMail: openMailSvc, send: sendSvc, pool: platformPool},
 		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
-		Ops:           &pgPluginOpsReader{ops: opsSvc},
+		Ops:           &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 	}
 
 	deps := &OpenAPIDeps{
@@ -591,18 +592,281 @@ func (r *pgPluginApprovalResponder) RespondChallenge(ctx context.Context, _ stri
 }
 
 type pgPluginOpsReader struct {
-	ops *opsopenapi.Service
+	ops  *opsopenapi.Service
+	pool *pgxpool.Pool
 }
 
 func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, error) {
-	if r.ops == nil {
-		return map[string]any{}, nil
+	status := map[string]any{
+		"queue_depth":        0,
+		"deferred_count":     0,
+		"last_backup_status": "unknown",
+		"service_health": map[string]string{
+			"database":    "ok",
+			"gateway":     "ok",
+			"plugin_host": "ok",
+		},
+		"domains":               0,
+		"mailboxes":             0,
+		"aliases":               0,
+		"admins":                0,
+		"tg_bindings":           0,
+		"mailbox_storage_bytes": int64(0),
+		"mailbox_quota_bytes":   int64(0),
+		"outbox_pending":        0,
+		"outbox_failed":         0,
+		"delivery_24h": map[string]int{
+			"sent":     0,
+			"deferred": 0,
+			"bounced":  0,
+		},
+		"tls_certs": map[string]any{
+			"total":         0,
+			"expiring_soon": 0,
+			"error_count":   0,
+		},
 	}
-	return map[string]any{"status": "ok"}, nil
+	if r.pool == nil {
+		return status, nil
+	}
+	var domains, mailboxes, aliases, admins, tgBindings, outboxPending, outboxFailed int
+	var storageBytes, quotaBytes int64
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.domains WHERE tenant_id = 1`).Scan(&domains)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*), COALESCE(SUM(quota_bytes), 0) FROM public.mailboxes WHERE tenant_id = 1`).Scan(&mailboxes, &quotaBytes)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.mailbox_aliases WHERE tenant_id = 1`).Scan(&aliases)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.users WHERE status = 'active'`).Scan(&admins)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.plugin_account_links WHERE tenant_id = 1 AND revoked_at IS NULL`).Scan(&tgBindings)
+	_ = r.pool.QueryRow(ctx, `SELECT COALESCE(SUM(used_bytes), 0) FROM public.mailbox_usage WHERE tenant_id = 1`).Scan(&storageBytes)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.outbox_events WHERE status = 'pending'`).Scan(&outboxPending)
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&outboxFailed)
+
+	status["domains"] = domains
+	status["mailboxes"] = mailboxes
+	status["aliases"] = aliases
+	status["admins"] = admins
+	status["tg_bindings"] = tgBindings
+	status["mailbox_storage_bytes"] = storageBytes
+	status["mailbox_quota_bytes"] = quotaBytes
+	status["outbox_pending"] = outboxPending
+	status["outbox_failed"] = outboxFailed
+
+	var sent24, deferred24, bounced24 int
+	_ = r.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(COUNT(*) FILTER (WHERE status = 'sent'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE status = 'deferred'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE status = 'bounced'), 0)
+		FROM messaging.delivery_events
+		WHERE created_at >= now() - interval '24 hours'
+	`).Scan(&sent24, &deferred24, &bounced24)
+	status["delivery_24h"] = map[string]int{
+		"sent":     sent24,
+		"deferred": deferred24,
+		"bounced":  bounced24,
+	}
+	status["deferred_count"] = deferred24
+
+	var backupStatus string
+	var backupAt time.Time
+	var backupBytes int64
+	if err := r.pool.QueryRow(ctx, `
+		SELECT status, created_at, COALESCE(size_bytes, 0)
+		FROM ops.backup_runs
+		ORDER BY created_at DESC
+		LIMIT 1
+	`).Scan(&backupStatus, &backupAt, &backupBytes); err == nil {
+		status["last_backup_status"] = backupStatus
+		status["last_backup_at"] = backupAt.UTC().Format(time.RFC3339)
+		status["last_backup_bytes"] = backupBytes
+	}
+
+	var certTotal, certExpiring, certErrors int
+	var nextExpiry *time.Time
+	if err := r.pool.QueryRow(ctx, `
+		SELECT
+			count(*),
+			COALESCE(COUNT(*) FILTER (WHERE expires_at IS NOT NULL AND expires_at < now() + interval '14 days'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE status = 'error'), 0),
+			MIN(expires_at)
+		FROM public.tls_certificates
+	`).Scan(&certTotal, &certExpiring, &certErrors, &nextExpiry); err == nil {
+		tc := map[string]any{
+			"total":         certTotal,
+			"expiring_soon": certExpiring,
+			"error_count":   certErrors,
+		}
+		if nextExpiry != nil {
+			tc["next_expiry_at"] = nextExpiry.UTC().Format(time.RFC3339)
+		}
+		status["tls_certs"] = tc
+	}
+	return status, nil
 }
 
 func (r *pgPluginOpsReader) ListAlerts(_ context.Context, _ int) ([]map[string]any, error) {
 	return []map[string]any{}, nil
+}
+
+type pgPluginMailProxy struct {
+	openMail *openmail.Service
+	send     *send.Service
+	pool     *pgxpool.Pool
+}
+
+func pluginMailboxPrincipal(mailboxID int64) principal.Principal {
+	return principal.Principal{
+		TenantID:  1,
+		MailboxID: mailboxID,
+		Scopes:    []string{"mail:read", "mail:send", "mail:write"},
+	}
+}
+
+func (p *pgPluginMailProxy) ListFolders(ctx context.Context, mailboxID int64) ([]PluginMailFolder, error) {
+	if p.openMail == nil {
+		return []PluginMailFolder{}, nil
+	}
+	folders, err := p.openMail.ListFolders(ctx, pluginMailboxPrincipal(mailboxID), mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginMailFolder, 0, len(folders))
+	for _, f := range folders {
+		out = append(out, PluginMailFolder{
+			Name:        f.Name,
+			UnreadCount: f.UnreadCount,
+			TotalCount:  f.TotalCount,
+		})
+	}
+	return out, nil
+}
+
+func (p *pgPluginMailProxy) ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) ([]PluginMailMessageSummary, error) {
+	if p.openMail == nil {
+		return []PluginMailMessageSummary{}, nil
+	}
+	folderName := strings.TrimSpace(opts.Folder)
+	if folderName == "" {
+		folderName = "INBOX"
+	}
+	var folderID int64
+	if folders, err := p.openMail.ListFolders(ctx, pluginMailboxPrincipal(mailboxID), mailboxID); err == nil {
+		for _, f := range folders {
+			if strings.EqualFold(f.Name, folderName) {
+				folderID = f.ID
+				break
+			}
+		}
+	}
+	msgs, err := p.openMail.ListMessages(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, openmail.ListOptions{
+		FolderID: folderID,
+		Limit:    opts.Limit,
+		Offset:   opts.Offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginMailMessageSummary, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, PluginMailMessageSummary{
+			UID:        m.ID,
+			Folder:     folderName,
+			Subject:    m.Subject,
+			From:       m.From,
+			To:         m.To,
+			Snippet:    m.Snippet,
+			Seen:       m.Read,
+			Flagged:    m.Starred,
+			ReceivedAt: m.ReceivedAt,
+		})
+	}
+	return out, nil
+}
+
+func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64) (PluginMailMessageDetail, error) {
+	if p.openMail == nil {
+		return PluginMailMessageDetail{}, ErrPluginNotFound
+	}
+	m, err := p.openMail.GetMessage(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, uid)
+	if err != nil || m == nil {
+		return PluginMailMessageDetail{}, err
+	}
+	return PluginMailMessageDetail{
+		PluginMailMessageSummary: PluginMailMessageSummary{
+			UID:        m.ID,
+			Subject:    m.Subject,
+			From:       m.From,
+			To:         m.To,
+			Snippet:    m.Snippet,
+			Seen:       m.Read,
+			Flagged:    m.Starred,
+			ReceivedAt: m.ReceivedAt,
+		},
+		TextBody: m.TextBody,
+		HTMLBody: m.HTMLBody,
+	}, nil
+}
+
+func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID, uid int64, actions []string) error {
+	if p.openMail == nil {
+		return nil
+	}
+	var upd openmail.FlagsUpdate
+	t := true
+	f := false
+	for _, a := range actions {
+		switch strings.ToLower(strings.TrimSpace(a)) {
+		case "read":
+			upd.Read = &t
+		case "unread":
+			upd.Read = &f
+		case "star":
+			upd.Starred = &t
+		case "unstar":
+			upd.Starred = &f
+		case "archive":
+			upd.Archive = &t
+		case "spam":
+			upd.Spam = &t
+		}
+	}
+	_, err := p.openMail.UpdateFlags(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, uid, upd)
+	return err
+}
+
+func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, targetFolder string) error {
+	if strings.EqualFold(strings.TrimSpace(targetFolder), "archive") {
+		return p.ApplyMessageActions(ctx, mailboxID, uid, []string{"archive"})
+	}
+	if strings.EqualFold(strings.TrimSpace(targetFolder), "junk") || strings.EqualFold(strings.TrimSpace(targetFolder), "spam") {
+		return p.ApplyMessageActions(ctx, mailboxID, uid, []string{"spam"})
+	}
+	return nil
+}
+
+func (p *pgPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, _ PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error) {
+	return []PluginAttachmentLink{}, nil
+}
+
+func (p *pgPluginMailProxy) SendMessage(ctx context.Context, mailboxID int64, req PluginSendRequest) (PluginSendResult, error) {
+	if p.send == nil {
+		return PluginSendResult{}, errors.New("send service unavailable")
+	}
+	var fromAddr string
+	if p.pool != nil {
+		_ = p.pool.QueryRow(ctx, `SELECT address FROM public.mailboxes WHERE id = $1 AND tenant_id = 1`, mailboxID).Scan(&fromAddr)
+	}
+	res, err := p.send.Send(ctx, pluginMailboxPrincipal(mailboxID), send.Request{
+		From:     fromAddr,
+		To:       req.To,
+		CC:       req.Cc,
+		Subject:  req.Subject,
+		TextBody: req.TextBody,
+		HTMLBody: req.HTMLBody,
+	})
+	if err != nil {
+		return PluginSendResult{}, err
+	}
+	return PluginSendResult{MessageID: res.MessageID, Status: "queued"}, nil
 }
 
 type pgPluginDeliveryStore struct {

@@ -355,6 +355,7 @@ func (h *MiniAppHandler) handleAuth(ctx context.Context, req PluginHTTPRequest) 
 	if err != nil || !rc.Configured || strings.TrimSpace(rc.BotToken) == "" {
 		return jsonResp(503, map[string]string{"error": "TELEGRAM_NOT_CONFIGURED"})
 	}
+	h.bot.ApplyRuntimeConfig(rc)
 	tgUser, err := VerifyInitData(body.InitData, rc.BotToken, h.now())
 	if err != nil {
 		return jsonResp(401, map[string]string{"error": "TELEGRAM_INIT_DATA_INVALID"})
@@ -391,7 +392,14 @@ func (h *MiniAppHandler) handleAuth(ctx context.Context, req PluginHTTPRequest) 
 	})
 }
 
+func (h *MiniAppHandler) ensureRuntimeConfig(ctx context.Context) {
+	if rc, err := h.backend.GetRuntimeConfig(ctx); err == nil {
+		h.bot.ApplyRuntimeConfig(rc)
+	}
+}
+
 func (h *MiniAppHandler) handleMe(ctx context.Context, claims *MiniAppClaims) PluginHTTPResponse {
+	h.ensureRuntimeConfig(ctx)
 	bindings, err := h.backend.ListMailboxes(ctx, claims.TelegramUserID)
 	if err != nil {
 		return jsonResp(500, map[string]string{"error": "BACKEND_ERROR"})
@@ -409,6 +417,7 @@ func (h *MiniAppHandler) handleMe(ctx context.Context, claims *MiniAppClaims) Pl
 }
 
 func (h *MiniAppHandler) handleOpsStatus(ctx context.Context, claims *MiniAppClaims) PluginHTTPResponse {
+	h.ensureRuntimeConfig(ctx)
 	if !h.bot.isOpsChat(claims.TelegramUserID) {
 		return jsonResp(403, map[string]string{"error": "UNAUTHORIZED_OPS"})
 	}
