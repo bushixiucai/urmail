@@ -395,12 +395,16 @@ services:
       - no-new-privileges:true
     networks:
       - urmail-plugins
+    ports:
+      - "127.0.0.1:${URMAIL_PLUGIN_HOST_PORT:-18082}:18082"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       pg:
         condition: service_healthy
     environment:
       URMAIL_PLUGIN_HOST_LISTEN: ${URMAIL_PLUGIN_HOST_LISTEN:-:18082}
-      URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-http://urmail-gateway:8081}
+      URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-http://host.docker.internal:8081}
       URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
       URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
