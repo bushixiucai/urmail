@@ -3,10 +3,12 @@ package caddysite
 import "testing"
 
 func TestValidateSiteKey(t *testing.T) {
-	if err := ValidateSiteKey("blog-example-com"); err != nil {
-		t.Fatalf("expected valid site key, got %v", err)
+	for _, ok := range []string{"blog-example-com", "home_urmail_cn", "a_b"} {
+		if err := ValidateSiteKey(ok); err != nil {
+			t.Fatalf("expected valid site key %q, got %v", ok, err)
+		}
 	}
-	for _, bad := range []string{"", "../etc", "Blog", "a_b", "-bad"} {
+	for _, bad := range []string{"", "../etc", "Blog", "_bad", "-bad", "a.b"} {
 		if err := ValidateSiteKey(bad); err == nil {
 			t.Fatalf("expected error for site key %q", bad)
 		}

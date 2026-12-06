@@ -4,7 +4,6 @@ package caddysite
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"path"
@@ -18,7 +17,7 @@ import (
 const SitesRoot = "/srv/urmail/sites"
 
 var (
-	siteKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	siteKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 	fqdnPattern    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 )
 
@@ -66,7 +65,7 @@ func NormalizeFQDN(raw string) string {
 func ValidateFQDN(raw string) error {
 	fqdn := NormalizeFQDN(raw)
 	if len(fqdn) > 253 || !fqdnPattern.MatchString(fqdn) {
-		return fmt.Errorf("CADDY_SITE_DOMAIN_INVALID: %s", raw)
+		return errors.New("CADDY_SITE_DOMAIN_INVALID")
 	}
 	return nil
 }

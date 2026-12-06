@@ -334,11 +334,15 @@ export async function request<T>(
   const timeout = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const composed = composeAbortSignal(timeout, signal);
 
+  const isFormData =
+    typeof FormData !== "undefined" && body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...(options.headers ?? {}),
   };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (body !== undefined && !isFormData) {
+    headers["Content-Type"] = "application/json";
+  }
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
   const token = getSessionToken();
@@ -359,7 +363,12 @@ export async function request<T>(
         credentials: "same-origin",
         signal: composed.signal,
         cache: options.cache,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body:
+          body === undefined
+            ? undefined
+            : isFormData
+              ? (body as unknown as BodyInit)
+              : JSON.stringify(body),
       },
       method,
       cacheKey,

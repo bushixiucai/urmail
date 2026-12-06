@@ -143,7 +143,7 @@ export function updateACMESettings(
 ) {
   return request<ACMESettings>("/api/v1/system/acme-settings", {
     method: "PUT",
-    body: JSON.stringify(body),
+    body,
   });
 }
 
@@ -167,7 +167,7 @@ export function issueCertificate(body: {
     "/api/v1/system/certificates/issue",
     {
       method: "POST",
-      body: JSON.stringify(body),
+      body,
     },
   );
 }
@@ -182,7 +182,7 @@ export function uploadCertificate(body: {
     "/api/v1/system/certificates/upload",
     {
       method: "POST",
-      body: JSON.stringify(body),
+      body,
     },
   );
 }
@@ -201,7 +201,7 @@ export function renewDomainCertificate(domain: string) {
     "/api/v1/system/certificates/renew-domain",
     {
       method: "POST",
-      body: JSON.stringify({ domain }),
+      body: { domain },
     },
   );
 }
@@ -219,14 +219,14 @@ export function listCaddySites() {
 export function createCaddySite(body: CaddySiteInput) {
   return request<{ site: CaddySite }>("/api/v1/system/caddy-sites", {
     method: "POST",
-    body: JSON.stringify(body),
+    body,
   });
 }
 
 export function updateCaddySite(id: number, body: CaddySiteInput) {
   return request<{ site: CaddySite }>(`/api/v1/system/caddy-sites/${id}`, {
     method: "PUT",
-    body: JSON.stringify(body),
+    body,
   });
 }
 
@@ -249,7 +249,7 @@ export function previewCaddySite(body: CaddySiteInput) {
     error?: string;
   }>("/api/v1/system/caddy-sites/preview", {
     method: "POST",
-    body: JSON.stringify(body),
+    body,
   });
 }
 
@@ -262,7 +262,7 @@ export function probeCaddySiteDNS(body: {
 }) {
   return request<DNSProbeResponse>("/api/v1/system/caddy-sites/dns-probe", {
     method: "POST",
-    body: JSON.stringify(body),
+    body,
   });
 }
 
