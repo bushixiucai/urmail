@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"go.uber.org/zap"
 
-	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -29,7 +28,6 @@ import (
 type MailboxBridgeHandler struct {
 	Pool  *db.Pool
 	Key   []byte
-	AI    *MailboxAIService
 	Sieve SieveActivator
 }
 
@@ -42,9 +40,8 @@ type mailboxBridgeRequest struct {
 	Folder              string            `json:"folder,omitempty"`
 	UID                 int64             `json:"uid,omitempty"`
 	UIDValidity         int64             `json:"uid_validity,omitempty"`
-	RequestKey          string            `json:"request_key,omitempty"`
-	Input               ai.OperationInput `json:"input,omitempty"`
-	Rules               *sieve.Rules      `json:"rules,omitempty"`
+	RequestKey          string       `json:"request_key,omitempty"`
+	Rules               *sieve.Rules `json:"rules,omitempty"`
 	Confirmed           bool              `json:"confirmed,omitempty"`
 	ConfigurationDigest string            `json:"configuration_digest,omitempty"`
 	OldPassword         string            `json:"old_password,omitempty"`
@@ -189,27 +186,6 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 			return
 		}
 		response = gin.H{"revoked": true}
-	case "ai_policy":
-		session, sessionErr := q.PlatformGetMailboxSession(c.Request.Context(), mailboxprincipal.HashToken(input.Session))
-		if sessionErr != nil {
-			mailboxAuthorizationError(c, sessionErr)
-			return
-		}
-		tid, mid = session.TenantID, session.MailboxID
-		cfg, cfgErr := q.PlatformGetAIProvider(c.Request.Context(), tid)
-		switch {
-		case errors.Is(cfgErr, pgx.ErrNoRows):
-			response = gin.H{"allowed": false, "scope_hash": AICloudScopeHash, "scope_key": "page.ai.cloud_scope"}
-		case cfgErr != nil:
-			authError(c, 503, "DB_ERROR")
-			return
-		default:
-			response, cfgErr = aiTargetPolicy(c.Request.Context(), q, cfg)
-			if cfgErr != nil {
-				authError(c, 503, "DB_ERROR")
-				return
-			}
-		}
 	case "authorize":
 		if !mailboxprincipal.ValidReference(input.Scope, input.Folder, input.UID, input.UIDValidity) {
 			authError(c, 400, "INVALID_PARAMS")
@@ -227,8 +203,8 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 		}
 		tid, mid = ticket.TenantID, ticket.MailboxID
 		response = gin.H{"ticket": token, "scope": ticket.Scope, "expires_at": microTime(ticket.ExpiresAt)}
-	case "consume", "ai", "get_sieve", "set_sieve":
-		if (input.Action == "ai" && input.Scope != "ai_context") || ((input.Action == "get_sieve" || input.Action == "set_sieve") && input.Scope != "sieve") {
+	case "consume", "get_sieve", "set_sieve":
+		if (input.Action == "get_sieve" || input.Action == "set_sieve") && input.Scope != "sieve" {
 			authError(c, 403, "MAILBOX_AUTHORIZATION_DENIED")
 			return
 		}
@@ -244,15 +220,6 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 		tid, mid = principal.TenantID, principal.MailboxID
 		response = gin.H{"principal": principal}
 		switch input.Action {
-		case "ai":
-			if h.AI == nil {
-				authError(c, 503, "AI_DISABLED")
-				return
-			}
-			afterCommit = func() (any, error) {
-				result, meta, runErr := h.AI.Run(c.Request.Context(), principal, input.RequestKey, input.Input, input.ConfigurationDigest)
-				return assistEnvelope(result, meta), runErr
-			}
 		case "get_sieve":
 			mailbox, getErr := q.PlatformGetMailboxSieve(c.Request.Context(), store.PlatformGetMailboxSieveParams{TenantID: tid, ID: mid})
 			if getErr != nil {
@@ -338,22 +305,7 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 	if afterCommit != nil {
 		response, err = afterCommit()
 		if err != nil {
-			switch {
-			case errors.Is(err, errAIBudget):
-				authError(c, 429, "AI_QUOTA_UNAVAILABLE")
-			case errors.Is(err, errAIIntent):
-				authError(c, 409, "AI_REQUEST_EXISTS")
-			case errors.Is(err, ai.ErrInvalidRequest):
-				authError(c, 400, "INVALID_PARAMS")
-			case errors.Is(err, errAIConsent):
-				authError(c, 403, "AI_CLOUD_CONSENT_REQUIRED")
-			case errors.Is(err, errAITargetChanged):
-				authError(c, 409, "AI_CLOUD_CONSENT_STALE")
-			case errors.Is(err, ai.ErrProviderDisabled) || errors.Is(err, ai.ErrLocalOnly) || errors.Is(err, ai.ErrUnauthorized):
-				authError(c, 403, "AI_DISABLED")
-			default:
-				authError(c, 502, "MAILBOX_OPERATION_FAILED")
-			}
+			authError(c, 502, "MAILBOX_OPERATION_FAILED")
 			return
 		}
 		if !recordSieveAudit(c, db.Queries(h.Pool), tid, mid, "mailbox."+input.Action+".completed") {

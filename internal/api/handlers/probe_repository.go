@@ -32,35 +32,12 @@ type DomainVerificationRepository interface {
 	CompleteVerification(context.Context, ProbeActor, store.GetDomainByIDRow) (store.VerifyDomainChallengeRow, error)
 }
 
-// AIHealthSnapshot pins provider configuration and current cloud authorization.
-type AIHealthSnapshot struct {
-	Configuration   store.AiProviderConfigs
-	Present         bool
-	CloudAuthorized bool
-}
-
-// AIHealthRepository is the complete database capability granted to Health.
-// It exposes neither PlatformPool nor a callback with unrestricted queries.
-type AIHealthRepository interface {
-	ReadHealth(context.Context, ProbeActor) (AIHealthSnapshot, error)
-	CompleteHealth(context.Context, ProbeActor, AIHealthSnapshot, bool, string) error
-}
-
 type probeRepository struct{ pool *db.Pool }
 type domainVerificationRepository struct{ probeRepository }
-type aiHealthRepository struct{ probeRepository }
 
 // NewDomainVerificationRepository grants only tenant domain verification operations.
 func NewDomainVerificationRepository(pool *db.Pool) DomainVerificationRepository {
 	return &domainVerificationRepository{probeRepository{pool: pool}}
-}
-
-// NewAIHealthRepository encapsulates platform-owned AI configuration reads.
-// AI configuration is not SELECT-granted to urmail_app.
-// The privileged pool is encapsulated here; all operations are tenant-filtered
-// and use UserTx (SET LOCAL tenant/user), never unscoped platform transactions.
-func NewAIHealthRepository(pool *db.Pool) AIHealthRepository {
-	return &aiHealthRepository{probeRepository{pool: pool}}
 }
 
 func (r probeRepository) transaction(ctx context.Context, actor ProbeActor, fn func(context.Context, *store.Queries) error) error {
@@ -128,46 +105,6 @@ func (r *domainVerificationRepository) CompleteVerification(ctx context.Context,
 		return q.RecordTenantAudit(ctx, store.RecordTenantAuditParams{TenantID: actor.TenantID, UserID: actor.UserID, Action: "POST /domains/:id/verify", Target: strconv.FormatInt(snapshot.ID, 10), Status: 200})
 	})
 	return
-}
-func healthSnapshot(ctx context.Context, q *store.Queries, actor ProbeActor) (AIHealthSnapshot, error) {
-	platCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: actor.UserID})
-	cfg, err := q.PlatformGetAIProvider(platCtx, actor.TenantID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return AIHealthSnapshot{}, nil
-	}
-	if err != nil {
-		return AIHealthSnapshot{}, err
-	}
-	s := AIHealthSnapshot{Configuration: cfg, Present: true}
-	if cfg.Provider != "ollama" {
-		s.CloudAuthorized, err = q.AICloudAuthorized(platCtx, store.AICloudAuthorizedParams{TenantID: actor.TenantID, ConfigurationDigest: cfg.ConfigurationDigest, ScopeHash: AICloudScopeHash})
-	}
-	return s, err
-}
-func (r *aiHealthRepository) ReadHealth(ctx context.Context, actor ProbeActor) (s AIHealthSnapshot, err error) {
-	err = r.transaction(ctx, actor, func(ctx context.Context, q *store.Queries) error {
-		var e error
-		s, e = healthSnapshot(ctx, q, actor)
-		return e
-	})
-	return
-}
-func (r *aiHealthRepository) CompleteHealth(ctx context.Context, actor ProbeActor, snapshot AIHealthSnapshot, candidate bool, outcome string) error {
-	return r.transaction(ctx, actor, func(ctx context.Context, q *store.Queries) error {
-		current, err := healthSnapshot(ctx, q, actor)
-		if err != nil {
-			return err
-		}
-		// Compare configuration version, all credential/governance inputs and current
-		// consent. A candidate using a reused key has the same protection.
-		if !reflect.DeepEqual(current, snapshot) {
-			return ErrProbeChanged
-		}
-		if !candidate && (!current.Present || !current.Configuration.Enabled || (current.Configuration.Provider != "ollama" && !current.CloudAuthorized)) {
-			return ErrProbeForbidden
-		}
-		return probeAudit(ctx, q, actor, "ai.health", "tenant", outcome)
-	})
 }
 func probeAudit(ctx context.Context, q *store.Queries, actor ProbeActor, action, target, outcome string) error {
 	detail, _ := json.Marshal(map[string]string{"outcome": outcome})

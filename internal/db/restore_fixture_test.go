@@ -49,7 +49,6 @@ func seedRestoreExternalWork(t *testing.T, dsn string, latest bool) {
  INSERT INTO marketing_campaigns(tenant_id,name,channel_id,template_id,list_id,status) VALUES(t,'restore',c,tpl,l,'running') RETURNING id INTO camp;
  INSERT INTO marketing_quota_windows(tenant_id,starts_at,ends_at,timezone,used_count) VALUES(t,now()-interval '1 hour',now()+interval '23 hours','Asia/Shanghai',3) RETURNING id INTO w;
  INSERT INTO marketing_recipients(tenant_id,campaign_id,email,status,lease_owner,lease_until,fence,window_id,reserved) VALUES(t,camp,'queued@example.test','queued',NULL,NULL,1,w,true),(t,camp,'leased@example.test','leased','old-source',now()+interval '1 hour',3,w,true),(t,camp,'sent@example.test','sent',NULL,NULL,5,w,true);
- INSERT INTO ai_usage_requests(tenant_id,mailbox_id,request_key,input_digest,period_start,period_end,mode,provider,model,cost_currency,input_rate,output_rate,reserved_tokens,reserved_cost_micros) VALUES(t,m,'stable-ai-request',repeat('a',64),now()-interval '1 hour',now()+interval '1 hour','platform','openai','fixture','CNY',1,1,100,75);
  INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,recipient,recipient_verified) VALUES(t,'restore','fixture','stable-notification','email','verified@example.test',true);
  INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel) VALUES(t,'restore','fixture','stable-inapp','in_app');
  INSERT INTO users(email,password_hash) VALUES('restore-user@example.test','unused') RETURNING id INTO u;

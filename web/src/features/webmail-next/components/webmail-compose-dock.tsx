@@ -23,6 +23,7 @@ import {
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
 import { WebmailComposeAICompanion } from "./ai/webmail-compose-ai-companion";
+import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 import {
   useScheduledDraft,
   useDirectDraftSend,
@@ -105,6 +106,7 @@ export function WebmailComposeDock({
   onTrashDraft,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
+  const aiCaps = useMailboxAICapabilities();
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [showCc, setShowCc] = useState(initialCc.length > 0);
@@ -1088,20 +1090,22 @@ export function WebmailComposeDock({
                   </label>
 
                   {/* AI Writing Assistant Toggle Button */}
-                  <button
-                    data-testid="compose-ai-button"
-                    type="button"
-                    onClick={() => setIsAICompanionOpen((p) => !p)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                      isAICompanionOpen
-                        ? "bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)]"
-                        : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]"
-                    }`}
-                    title={t("webmail_next.ai_companion_toggle")}
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--vellum-ai-accent)]" />
-                    <span>{t("webmail_next.ai_companion_btn")}</span>
-                  </button>
+                  {aiCaps.canWriteAssist && (
+                    <button
+                      data-testid="compose-ai-button"
+                      type="button"
+                      onClick={() => setIsAICompanionOpen((p) => !p)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                        isAICompanionOpen
+                          ? "bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)]"
+                          : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]"
+                      }`}
+                      title={t("webmail_next.ai_companion_toggle")}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--vellum-ai-accent)]" />
+                      <span>{t("webmail_next.ai_companion_btn")}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-[var(--vellum-ink-secondary)]">
@@ -1169,7 +1173,7 @@ export function WebmailComposeDock({
             </div>
 
             {/* Right Column: Side-by-Side AI Companion Panel */}
-            {isAICompanionOpen && (
+            {aiCaps.canWriteAssist && isAICompanionOpen && (
               <WebmailComposeAICompanion
                 currentSubject={draft.subject}
                 currentBody={draft.text || draft.html || ""}

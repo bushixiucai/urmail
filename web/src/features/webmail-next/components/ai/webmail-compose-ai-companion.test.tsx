@@ -20,10 +20,7 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
   return {
     ...actual,
     fetchMailboxAITarget: vi.fn(),
-    previewMailboxAI: vi.fn().mockResolvedValue({
-      content_digest: "test-content-digest",
-      messages: [],
-    }),
+    grantMailboxAIConsent: vi.fn().mockResolvedValue({ cloud_consented: true }),
     runMailboxAI: vi.fn(),
   };
 });
@@ -84,16 +81,14 @@ describe("WebmailComposeAICompanion", () => {
     fireEvent.click(formalChip);
 
     await waitFor(() => {
-      expect(mailboxApi.previewMailboxAI).toHaveBeenCalledTimes(1);
       expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(1);
     });
 
-    const previewCall = vi.mocked(mailboxApi.previewMailboxAI).mock
-      .calls[0]![1] as { request_key: string };
     expect(mailboxApi.runMailboxAI).toHaveBeenCalledWith(
       expect.objectContaining({
-        content_digest: "test-content-digest",
-        request_key: previewCall.request_key,
+        operation: "draft_new",
+        subject: "Contract Renewal",
+        body: "Initial draft body text",
       }),
     );
 
@@ -240,27 +235,23 @@ describe("WebmailComposeAICompanion", () => {
     expect(onOpenAISettings).toHaveBeenCalledTimes(1);
   });
 
-  it("silently retries preview and run on first 409 without showing error card", async () => {
+  it("handles cloud consent when consent_required is true", async () => {
     vi.mocked(mailboxApi.fetchMailboxAITarget).mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "test-digest",
+      consent_required: true,
     } as mailboxApi.MailboxAITarget);
 
-    vi.mocked(mailboxApi.runMailboxAI)
-      .mockRejectedValueOnce({
-        status: 409,
-        code: "AI_CONTENT_CONSENT_STALE",
-      })
-      .mockResolvedValueOnce({
-        result: {
-          subject: "Test Subject",
-          body: "Silently recovered draft after 409",
-          assumptions: [],
-        },
-        degraded: false,
-        cache_hit: false,
-      });
+    vi.mocked(mailboxApi.runMailboxAI).mockResolvedValueOnce({
+      result: {
+        subject: "Test Subject",
+        body: "Generated draft after consent",
+        assumptions: [],
+      },
+      degraded: false,
+      cache_hit: false,
+    });
 
     render(
       <WebmailComposeAICompanion
@@ -275,32 +266,25 @@ describe("WebmailComposeAICompanion", () => {
     fireEvent.click(screen.getByTestId("chip-formal"));
 
     await waitFor(() => {
-      // Must not show error card because silent retry succeeded
-      expect(screen.queryByTestId("companion-consent-stale-card")).toBeNull();
+      expect(mailboxApi.grantMailboxAIConsent).toHaveBeenCalledWith(true);
       expect(screen.getByTestId("compose-diff-view")).toBeTruthy();
       expect(screen.getByTestId("compose-diff-view").textContent).toContain(
-        "recovered draft",
+        "after consent",
       );
     });
 
-    // Both previewMailboxAI and runMailboxAI were called twice (initial + silent retry)
-    expect(mailboxApi.previewMailboxAI).toHaveBeenCalledTimes(2);
-    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(2);
+    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(1);
   });
 
-  it("renders actionable consent stale card when silent retry also fails on 409, and supports re-authorizing and retrying", async () => {
+  it("renders actionable consent stale card on 409, and supports re-authorizing and retrying", async () => {
     vi.mocked(mailboxApi.fetchMailboxAITarget).mockResolvedValue({
       enabled: true,
       allowed: true,
       configuration_digest: "test-digest",
     } as mailboxApi.MailboxAITarget);
 
-    // Initial run fails 409, silent retry fails 409, then user retry succeeds
+    // Initial run fails 409, then user retry succeeds
     vi.mocked(mailboxApi.runMailboxAI)
-      .mockRejectedValueOnce({
-        status: 409,
-        code: "AI_CONTENT_CONSENT_STALE",
-      })
       .mockRejectedValueOnce({
         status: 409,
         code: "AI_CONTENT_CONSENT_STALE",

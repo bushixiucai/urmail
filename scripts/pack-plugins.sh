@@ -51,3 +51,24 @@ if [[ -n "$SIGNING_KEY" ]]; then
 fi
 
 "$GO" "${PACK_ARGS[@]}"
+
+AI_STAGE="$STAGE_DIR/urmail-ai"
+mkdir -p "$AI_STAGE"
+cp "$REPO_ROOT/plugins/urmail-ai/manifest.json" "$AI_STAGE/manifest.json"
+GOOS=wasip1 GOARCH=wasm "$GO" build -buildmode=c-shared -trimpath \
+  -o "$AI_STAGE/plugin.wasm" ./plugins/urmail-ai
+if [[ -d "$REPO_ROOT/plugins/urmail-ai/i18n" ]]; then
+  mkdir -p "$AI_STAGE/i18n"
+  cp -a "$REPO_ROOT/plugins/urmail-ai/i18n/." "$AI_STAGE/i18n/"
+fi
+
+AI_PACK_ARGS=(
+  run ./cmd/urmailctl plugin pack
+  --dir "$AI_STAGE"
+  --out "$OUT_DIR/urmail-ai.urplug"
+)
+if [[ -n "$SIGNING_KEY" ]]; then
+  AI_PACK_ARGS+=(--key "$SIGNING_KEY")
+fi
+
+"$GO" "${AI_PACK_ARGS[@]}"

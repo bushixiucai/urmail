@@ -126,18 +126,9 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var env plugingo.EventEnvelope
-	if err := json.Unmarshal(body, &env); err != nil || strings.TrimSpace(env.EventType) == "" {
-		hdrType := strings.TrimSpace(r.Header.Get("webhook-event-type"))
-		if hdrType == "" || !json.Valid(body) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event JSON"})
-			return
-		}
-		env = plugingo.EventEnvelope{
-			DeliveryID: msgID,
-			EventType:  hdrType,
-			Timestamp:  tsUnix,
-			Payload:    append(json.RawMessage(nil), body...),
-		}
+	if err := json.Unmarshal(body, &env); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event JSON"})
+		return
 	}
 	if env.DeliveryID == "" {
 		env.DeliveryID = msgID

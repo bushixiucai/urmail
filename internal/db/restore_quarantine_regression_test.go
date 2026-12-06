@@ -109,7 +109,6 @@ func TestNativeDatabaseRestoreQuarantinesExternalReplay(t *testing.T) {
 		{"completed marketing untouched", `SELECT status='sent' AND fence=5 FROM marketing_recipients WHERE email='sent@example.test'`},
 		{"campaign paused", `SELECT status='paused' FROM marketing_campaigns`},
 		{"quota not released", `SELECT used_count=3 FROM marketing_quota_windows`},
-		{"AI budget retained", `SELECT status='uncertain' AND reserved_tokens=100 AND reserved_cost_micros=75 AND request_key='stable-ai-request' FROM ai_usage_requests`},
 		{"email uncertain", `SELECT state='uncertain' AND lease_until IS NULL AND fence=2 FROM notification_outbox WHERE channel='email'`},
 		{"in app not held", `SELECT state='pending' AND fence=0 FROM notification_outbox WHERE channel='in_app'`},
 		{"Roundcube SECURITY DEFINER owner stays limited", `SELECT roundcube.session_owner_probe()='urmail_roundcube'`},
@@ -171,7 +170,7 @@ func TestRestoreHoldFailureRollsBackClassificationAndApprovalGuard(t *testing.T)
 		t.Fatal("classification failure was ignored")
 	}
 	var ok bool
-	if err = conn.QueryRow(ctx, `SELECT (SELECT status='running' AND leased_by='old-source' FROM onboarding_tasks) AND (SELECT status='reserved' FROM ai_usage_requests) AND (SELECT status='queued' AND fence=1 FROM marketing_recipients WHERE email='queued@example.test') AND (SELECT count(*)=1 FROM roundcube.session)`).Scan(&ok); err != nil || !ok {
+	if err = conn.QueryRow(ctx, `SELECT (SELECT status='running' AND leased_by='old-source' FROM onboarding_tasks) AND (SELECT status='queued' AND fence=1 FROM marketing_recipients WHERE email='queued@example.test') AND (SELECT count(*)=1 FROM roundcube.session)`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("partial classification or disabled guard survived: %v %v", ok, err)
 	}
 }

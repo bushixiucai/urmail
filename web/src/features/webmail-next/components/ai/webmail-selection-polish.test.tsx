@@ -20,10 +20,7 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
   return {
     ...actual,
     fetchMailboxAITarget: vi.fn(),
-    previewMailboxAI: vi.fn().mockResolvedValue({
-      content_digest: "test-content-digest",
-      messages: [],
-    }),
+    grantMailboxAIConsent: vi.fn().mockResolvedValue({ cloud_consented: true }),
     runMailboxAI: vi.fn(),
   };
 });
@@ -83,18 +80,6 @@ describe("WebmailSelectionPolish", () => {
       );
     });
 
-    // The server rejects polish requests with an empty body, and the preview
-    // must carry exactly the same input as the confirmed run.
-    const previewInput = vi.mocked(mailboxApi.previewMailboxAI).mock
-      .calls[0][1] as {
-      body?: string;
-      draft?: string;
-      selection?: string;
-    };
-    expect(previewInput.body).toBe(defaultProps.draftBody);
-    expect(previewInput.draft).toBe("找对方退回了");
-    expect(previewInput.selection).toBe("找对方退回了");
-
     await waitFor(() => {
       expect(screen.getByTestId("selection-diff-popover")).toBeTruthy();
     });
@@ -150,24 +135,20 @@ describe("WebmailSelectionPolish", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("silently retries on first 409 error and recovers without error state", async () => {
+  it("grants consent when consent_required is true before polishing", async () => {
     vi.mocked(mailboxApi.fetchMailboxAITarget).mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "test-digest",
+      consent_required: true,
     } as mailboxApi.MailboxAITarget);
 
-    vi.mocked(mailboxApi.runMailboxAI)
-      .mockRejectedValueOnce({
-        status: 409,
-        code: "AI_CONTENT_CONSENT_STALE",
-      })
-      .mockResolvedValueOnce({
-        result: {
-          revised_text: "已获供货方全额对账冲销",
-          changes: [],
-        },
-      });
+    vi.mocked(mailboxApi.runMailboxAI).mockResolvedValueOnce({
+      result: {
+        revised_text: "已获供货方全额对账冲销",
+        changes: [],
+      },
+    });
 
     render(<WebmailSelectionPolish {...defaultProps} />);
 
@@ -178,8 +159,8 @@ describe("WebmailSelectionPolish", () => {
     });
 
     expect(screen.getByText("已获供货方全额对账冲销")).toBeTruthy();
-    expect(mailboxApi.previewMailboxAI).toHaveBeenCalledTimes(2);
-    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(2);
+    expect(mailboxApi.grantMailboxAIConsent).toHaveBeenCalledWith(true);
+    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the selection as body when the draft body is unavailable", async () => {
@@ -262,6 +243,6 @@ describe("WebmailSelectionPolish", () => {
     expect(staleCard).toBeTruthy();
     expect(screen.getByTestId("btn-polish-consent-retry")).toBeTruthy();
     expect(screen.queryByTestId("selection-polish-error")).toBeNull();
-    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(2);
+    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(1);
   });
 });

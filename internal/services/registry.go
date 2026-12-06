@@ -12,7 +12,6 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
-	"github.com/bushixiucai/urmail/internal/services/ai"
 	"github.com/bushixiucai/urmail/internal/services/compliance"
 	"github.com/bushixiucai/urmail/internal/services/gateway"
 	"github.com/bushixiucai/urmail/internal/services/identity"
@@ -62,7 +61,6 @@ var orderedNames = []string{
 	"provisioning",
 	"mailbox",
 	"messaging",
-	"ai",
 	"compliance",
 	"integration",
 	"ops",
@@ -110,15 +108,6 @@ var registry = map[string]Constructor{
 	},
 	"messaging": func(cfg Config) (Service, error) {
 		return messaging.New(messaging.Options{
-			ListenAddr:      cfg.ListenAddr,
-			GRPCListenAddr:  cfg.GRPCListenAddr,
-			DatabaseURL:     cfg.DatabaseURL,
-			PrincipalSecret: cfg.PrincipalSecret,
-			Logger:          cfg.Logger,
-		})
-	},
-	"ai": func(cfg Config) (Service, error) {
-		return ai.New(ai.Options{
 			ListenAddr:      cfg.ListenAddr,
 			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,

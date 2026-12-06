@@ -45,9 +45,8 @@ func timestamptzTime(v int64) time.Time {
 // It never consumes a panel session and does not require Roundcube HMAC.
 type MailboxNativeHandler struct {
 	// MailHost is operator-configured, never inferred from the request Host header.
-	AILocalEndpoints []string
-	MailHost         string
-	Enabled          bool
+	MailHost string
+	Enabled  bool
 	// Auth / Sessions / SelfSettings / ReadOnlyStore back the native webmail
 	// handler. In SQLite single-engine mode ReadOnlyStore serves folder and
 	// message-summary reads scoped strictly to (session.TenantID, session.MailboxID)

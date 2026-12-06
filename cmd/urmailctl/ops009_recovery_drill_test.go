@@ -211,10 +211,6 @@ func ops009Seed(t *testing.T, dsn, evidenceDigest string) {
 		" INSERT INTO compliance_grants(tenant_id,user_id,scope,expires_at,reason) VALUES(t,u2,'export',now()+interval '7 days','ops009 drill independent grant');\n" +
 		" PERFORM set_config('urmail.tenant_id','',true);\n" +
 		" PERFORM set_config('urmail.user_id','',true);\n" +
-		// 0093 AI draft + 0127 AI budget + 0044 reserved usage (held on restore).
-		" INSERT INTO mailbox_ai_drafts(tenant_id,mailbox_id,subject,body,version) VALUES(t,m,'ops009 draft','drill draft body',1);\n" +
-		" INSERT INTO ai_provider_configs(tenant_id,mode,provider,endpoint,model,daily_token_limit,monthly_cost_micros,enabled) VALUES(t,'platform','openai','https://ai.ops009.example.test','drill-model',123456,789,true);\n" +
-		" INSERT INTO ai_usage_requests(tenant_id,mailbox_id,request_key,input_digest,period_start,period_end,mode,provider,model,cost_currency,input_rate,output_rate,reserved_tokens,reserved_cost_micros) VALUES(t,m,'ops009-ai-request-0001','" + sourceDigest + "',now()-interval '1 hour',now()+interval '1 hour','platform','openai','drill-model','CNY',1,1,100,75);\n" +
 		// 0088/0100/0125 marketing flow with an uncertain delivery position.
 		" INSERT INTO marketing_flows(tenant_id,name,status) VALUES(t,'ops009 welcome','active') RETURNING id INTO flow;\n" +
 		" INSERT INTO marketing_flow_steps(tenant_id,flow_id,step_key,kind,next_key,position,wait_seconds) VALUES (t,flow,'s0','send','s1',0,0),(t,flow,'s1','wait','',1,3600);\n" +
@@ -429,12 +425,6 @@ func ops009AssertFacts(t *testing.T, dsn string, evidenceDigest, sourceDigest st
 		{"0090 pending request untouched by restore", `SELECT EXISTS(
 		 SELECT 1 FROM archive_approval_requests r JOIN tenants t ON t.id=r.tenant_id
 		 WHERE t.slug='` + ops009TenantSlug + `' AND r.source_digest='` + strings.Repeat("b", 64) + `' AND r.state='pending' AND r.approver_user_id IS NULL)`},
-		{"0093 AI draft survived", `SELECT EXISTS(
-		 SELECT 1 FROM mailbox_ai_drafts dr JOIN tenants t ON t.id=dr.tenant_id
-		 WHERE t.slug='` + ops009TenantSlug + `' AND dr.subject='ops009 draft' AND dr.version=1)`},
-		{"0127 AI budget limits survived", `SELECT EXISTS(
-		 SELECT 1 FROM ai_provider_configs c JOIN tenants t ON t.id=c.tenant_id
-		 WHERE t.slug='` + ops009TenantSlug + `' AND c.daily_token_limit=123456 AND c.monthly_cost_micros=789 AND c.enabled)`},
 		{"0088 marketing flow and steps survived", `SELECT EXISTS(
 		 SELECT 1 FROM marketing_flows f JOIN tenants t ON t.id=f.tenant_id
 		 WHERE t.slug='` + ops009TenantSlug + `' AND f.name='ops009 welcome' AND f.status='paused'
@@ -526,15 +516,11 @@ func ops009AssertHolds(t *testing.T, dsn string) {
 		{"leased marketing recipient cleared and held", `SELECT count(*)=1 AND bool_and(status='uncertain' AND lease_owner IS NULL AND lease_until IS NULL AND fence=5)
 		 FROM marketing_recipients WHERE email='ops009-leased@example.test'`},
 		{"completed marketing fact untouched", `SELECT status='sent' AND fence=5 FROM marketing_recipients WHERE email='ops009-sent@example.test'`},
-		{"AI reservation held with budget preserved", `SELECT status='uncertain' AND reserved_tokens=100 AND reserved_cost_micros=75
-		 AND review_reason LIKE '%RESTORE_RECONCILIATION_REQUIRED%' FROM ai_usage_requests WHERE request_key='ops009-ai-request-0001'`},
 		{"notification email held with lease invalidated", `SELECT state='uncertain' AND lease_until IS NULL AND fence=2
 		 AND last_error LIKE '%RESTORE_RECONCILIATION_REQUIRED%' FROM notification_outbox WHERE dedupe_key='ops009-email-1'`},
 		{"notification in-app not held", `SELECT state='pending' AND fence=0 FROM notification_outbox WHERE dedupe_key='ops009-inapp-1'`},
 		{"marketing hold provenance recorded", `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='restore.external_work_held'
 		 AND detail->>'source_table'='marketing_recipients' AND detail->>'previous_state'='queued')`},
-		{"AI hold provenance recorded", `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='restore.external_work_held'
-		 AND detail->>'source_table'='ai_usage_requests' AND detail->>'previous_state'='reserved')`},
 		{"notification hold provenance recorded", `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='restore.external_work_held'
 		 AND detail->>'source_table'='notification_outbox' AND detail->>'previous_state'='pending')`},
 		{"restore review recorded with this restore id", `SELECT EXISTS(SELECT 1 FROM settings WHERE scope='platform' AND key='restore_replay_review'
@@ -617,7 +603,6 @@ func ops009AssertRLSFailClosed(t *testing.T, dsn string) {
 		{"0129 spam feedback", "mailbox_spam_feedback"},
 		{"0129 spam senders", "mailbox_spam_senders"},
 		{"0129 spam tokens", "mailbox_spam_tokens"},
-		{"0093 AI drafts", "mailbox_ai_drafts"},
 		{"0088 marketing flows", "marketing_flows"},
 		{"0089 investigations", "archive_investigations"},
 		{"0045 notification outbox", "notification_outbox"},
@@ -687,7 +672,6 @@ func ops009MaintenanceTables() []string {
 		"mailbox_addressbooks", "mailbox_contacts", "mailbox_contact_groups", "mailbox_contact_group_members",
 		"mailbox_calendars", "mailbox_events", "mailbox_changes", "mailbox_sync_cursors",
 		"archive_investigations", "archive_investigation_members", "archive_investigation_sources", "archive_approval_requests",
-		"mailbox_ai_drafts", "ai_provider_configs", "ai_usage_requests",
 		"marketing_flows", "marketing_flow_steps", "marketing_flow_positions",
 		"marketing_channels", "marketing_campaigns", "marketing_recipients", "marketing_quota_windows",
 		"mailbox_import_jobs", "mailbox_import_items", "recall_requests", "domain_dns_security", "domain_tls_reports", "domain_transport_security", "brand_hosts", "brand_host_challenges",
@@ -714,7 +698,6 @@ func TestOPS009RecoveryDrill(t *testing.T) {
 	ops009Seed(t, source, ops009EvidenceDigest)
 	ops009SeedRecallTransport(t, source)
 	ops009SeedMailImports(t, source)
-	ops009SeedAIQuota(t, source)
 
 	// 1. Real pg_dump of the fully seeded database (custom format).
 	spool := t.TempDir()
@@ -759,9 +742,7 @@ func TestOPS009RecoveryDrill(t *testing.T) {
 	ops009AssertHolds(t, target)
 	ops009AssertIndependence(t, target, strings.Repeat("b", 64))
 	ops009AssertRLSFailClosed(t, target)
-	ops009AssertAIQuota(t, target, true)
 	ops009AssertConvergedMigrations(t, target, sourceVersion)
-	ops009AssertAIQuota(t, target, true)
 
 	// 6. Explicit release only after every step succeeded.
 	if !ops009Release(t, target) {

@@ -258,7 +258,7 @@ func (h *MailboxNativeHandler) GetSettings(c *gin.Context) {
 		"identity_profiles": json.RawMessage(defaultProfiles(settings.IdentityProfiles)),
 		"signature_text":    settings.SignatureText,
 		"signature_html":    settings.SignatureHTML,
-		"preferences":       publicMailboxPreferences(settings.Preferences),
+		"preferences":       settings.Preferences,
 		"version":           settings.Version,
 		"updated_at":        settings.UpdatedAt.UTC().Format(time.RFC3339),
 		"address":           session.Address,
@@ -312,15 +312,6 @@ func (h *MailboxNativeHandler) PutSettings(c *gin.Context) {
 	}
 	if previous.Version != req.ExpectedVersion {
 		authError(c, http.StatusConflict, "MAILBOX_SETTINGS_VERSION_CONFLICT")
-		return
-	}
-	prefs, err = h.protectMailboxAI(prefs, previous.Preferences)
-	if err != nil {
-		if errors.Is(err, mailboxsettings.ErrPreferences) || errors.Is(err, mailboxsettings.ErrAICredentialTarget) {
-			authError(c, http.StatusBadRequest, err.Error())
-		} else {
-			authError(c, http.StatusServiceUnavailable, "AI_UNAVAILABLE")
-		}
 		return
 	}
 	// Legacy clients omit keys they have never heard of: restore them from

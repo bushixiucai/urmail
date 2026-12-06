@@ -22,14 +22,13 @@ func TestRegistryAllFiveCategories(t *testing.T) {
 		name     string
 	}{
 		{CategoryDNS, "cloudflare"},
-		{CategoryAI, "openai"},
 		{CategoryStorage, "s3"},
 		{CategoryNotify, "webhook"},
 		{CategorySMS, "twilio"},
 	}
 
-	if got := ValidCategories(); len(got) != 5 {
-		t.Fatalf("ValidCategories() len = %d, want 5", len(got))
+	if got := ValidCategories(); len(got) != 4 {
+		t.Fatalf("ValidCategories() len = %d, want 4", len(got))
 	}
 
 	for _, tc := range cases {
@@ -75,7 +74,7 @@ func TestRegistryDuplicateRejection(t *testing.T) {
 	}
 
 	// Same name in a different category is allowed.
-	if err := reg.Register(CategoryAI, "cloudflare", dummyFactory("cf-ai")); err != nil {
+	if err := reg.Register(CategoryStorage, "cloudflare", dummyFactory("cf-storage")); err != nil {
 		t.Fatalf("Register same name in different category failed: %v", err)
 	}
 }
@@ -175,7 +174,7 @@ func TestDefaultRegistryAndConcurrency(t *testing.T) {
 			defer wg.Done()
 			_, _ = List(CategorySMS)
 			_, _ = Get(CategorySMS, "aliyun-sms")
-			_ = Register(CategoryAI, string(rune('a'+id)), dummyFactory("ai"))
+			_ = Register(CategoryStorage, string(rune('a'+id)), dummyFactory("storage"))
 		}(i)
 	}
 	wg.Wait()

@@ -1,10 +1,5 @@
-import { formatH23TimeShort } from "@/lib/format-h23";
-import { formatH23Date } from "@/lib/format-h23";
 import { useMailboxAIConsent } from "./mailbox-ai-consent";
-import {
-  MAILBOX_AI_CONFIGURATION_CHANGED,
-  previewMailboxAI,
-} from "./mailbox-api";
+import { MAILBOX_AI_CONFIGURATION_CHANGED } from "./mailbox-api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -12,7 +7,6 @@ import {
   X,
   Bot,
   FileText,
-  Search,
   Settings,
   Send,
   Copy,
@@ -22,8 +16,6 @@ import {
   ShieldCheck,
   Languages,
   ListTodo,
-  ExternalLink,
-  ChevronRight,
   AlertCircle,
   Loader2,
 } from "lucide-react";
@@ -31,23 +23,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   MailboxFolder,
-  MailboxAICitation,
   MessageDetail,
   MailboxAITarget,
   MailboxAIResult,
   MailboxAIOperation,
-  MailboxUserAIConfig,
+  MailboxPersonalAIConfig,
   fetchMailboxAITarget,
-  fetchMailboxAIContext,
+  fetchMailboxAISettings,
+  updateMailboxAISettings,
+  grantMailboxAIConsent,
   runMailboxAI,
-  askMailboxAI,
-  fetchMailboxAICitation,
   fetchMailboxAIModels,
-  getMailboxSettings,
-  saveMailboxSettings,
-  fetchMailboxAIBudget,
 } from "./mailbox-api";
-import type { AIBudgetStatus } from "@/features/ai/ai-budget";
 import { ApiRequestError } from "@/lib/api/client";
 
 interface MailboxAIDrawerProps {
@@ -56,7 +43,11 @@ interface MailboxAIDrawerProps {
   folders: MailboxFolder[];
   selectedFolderEnc?: string;
   detail: MessageDetail | null;
-  onCitation: (source: MailboxAICitation) => void;
+  onCitation?: (source: {
+    folder_enc: string;
+    uid: number;
+    uid_validity: number;
+  }) => void;
   onApplyAIProposal?: (proposal: {
     subject: string;
     body: string;
@@ -94,10 +85,10 @@ function getInitialTargetLang(
 export function MailboxAIDrawer({
   open,
   onClose,
-  folders,
+  folders: _folders,
   selectedFolderEnc,
   detail,
-  onCitation,
+  onCitation: _onCitation,
   onApplyAIProposal,
 }: MailboxAIDrawerProps) {
   const { t, i18n } = useTranslation();
@@ -106,13 +97,10 @@ export function MailboxAIDrawer({
     cancel: cancelConsent,
     dialog: consentDialog,
   } = useMailboxAIConsent();
-  const [activeTab, setActiveTab] = useState<"current" | "ask" | "settings">(
-    "current",
-  );
+  const [activeTab, setActiveTab] = useState<"current" | "settings">("current");
 
   // Global & User Target State
   const [target, setTarget] = useState<MailboxAITarget | null>(null);
-  const [budget, setBudget] = useState<AIBudgetStatus | null>(null);
 
   // Current Message Analysis State
   const [activeOp, setActiveOp] = useState<MailboxAIOperation>("summarize");
@@ -129,19 +117,8 @@ export function MailboxAIDrawer({
   const [applying, setApplying] = useState(false);
   const [selectionText, setSelectionText] = useState("");
 
-  // Ask / Q&A State
-  const [question, setQuestion] = useState("");
-  const [askFolder, setAskFolder] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [askAnswer, setAskAnswer] = useState<{
-    text: string;
-    grounded: boolean;
-    citations: MailboxAICitation[];
-  } | null>(null);
-  const [askError, setAskError] = useState<string | null>(null);
-
   // Settings / BYOK State
-  const [userAI, setUserAI] = useState<MailboxUserAIConfig>({
+  const [userAI, setUserAI] = useState<MailboxPersonalAIConfig>({
     use_custom: false,
     provider: "openai",
     endpoint: "https://api.deepseek.com/v1",
@@ -157,34 +134,22 @@ export function MailboxAIDrawer({
   const [savingSettings, setSavingSettings] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
-  const askControllerRef = useRef<AbortController | null>(null);
   const targetRevision = useRef(0);
   const visible = useRef(open);
   visible.current = open;
   const invalidateTargetResults = useCallback(() => {
     abortControllerRef.current?.abort();
-    askControllerRef.current?.abort();
     cancelConsent();
     confirmedScopes.current.clear();
     setGenerating(false);
-    setAsking(false);
     setResult(null);
-    setAskAnswer(null);
     setGenError(null);
-    setAskError(null);
     setApplied(false);
     setCopied(false);
   }, [cancelConsent]);
   useEffect(() => {
     invalidateTargetResults();
-  }, [target?.configuration_digest, invalidateTargetResults]);
-
-  useEffect(
-    () => () => {
-      askControllerRef.current?.abort();
-    },
-    [],
-  );
+  }, [target?.provider, target?.model, invalidateTargetResults]);
   useEffect(() => {
     if (!open) {
       targetRevision.current++;
@@ -205,10 +170,10 @@ export function MailboxAIDrawer({
           setTarget(null);
       });
 
-    void getMailboxSettings()
+    void fetchMailboxAISettings()
       .then((s) => {
         if (!visible.current || generation !== targetRevision.current) return;
-        const aiPref = s.preferences?.ai as MailboxUserAIConfig | undefined;
+        const aiPref = s.ai;
         if (aiPref) {
           setUserAI({
             use_custom: Boolean(aiPref.use_custom),
@@ -222,16 +187,6 @@ export function MailboxAIDrawer({
         }
       })
       .catch(() => {});
-
-    void fetchMailboxAIBudget()
-      .then((b) => {
-        if (visible.current && generation === targetRevision.current)
-          setBudget(b);
-      })
-      .catch(() => {
-        if (visible.current && generation === targetRevision.current)
-          setBudget(null);
-      });
   }, []);
 
   useEffect(() => {
@@ -260,36 +215,25 @@ export function MailboxAIDrawer({
     setResult(null);
     setGenError(null);
     setApplied(false);
-    setSelectionText("");
-    let active = true;
-    if (open && detail && selectedFolderEnc && detail.uid_validity) {
-      void fetchMailboxAIContext({
-        folder_enc: selectedFolderEnc,
-        uid: detail.uid,
-        uid_validity: detail.uid_validity,
-      })
-        .then((ctx) => {
-          if (active) setSelectionText(ctx.body);
-        })
-        .catch(() => {
-          if (active) setSelectionText(detail.text ?? "");
-        });
-    }
+    setSelectionText(detail?.text ?? "");
     return () => {
-      active = false;
       abortControllerRef.current?.abort();
       cancelConsent();
     };
   }, [detail, selectedFolderEnc, open, cancelConsent]);
 
-  if (!open) return null;
+  if (
+    !open ||
+    (target !== null && (!target.enabled || target.plugin_enabled === false))
+  )
+    return null;
 
   // Execute Analysis on Current Message
   const handleGenerate = async (
     op: MailboxAIOperation = activeOp,
     instruction: string = customPrompt,
   ) => {
-    if (!detail || !target?.configuration_digest) return;
+    if (!detail || !target?.enabled || target.plugin_enabled === false) return;
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -303,9 +247,6 @@ export function MailboxAIDrawer({
     try {
       const input = {
         operation: op,
-        configuration_digest: target.configuration_digest,
-        confirmed: true,
-        request_key: `native-${crypto.randomUUID()}`,
         body: detail.text ?? "",
         subject: detail.subject ?? "",
         instruction: instruction.trim(),
@@ -315,24 +256,12 @@ export function MailboxAIDrawer({
         uid_validity: detail.uid_validity,
         selection: selectionText || (detail.text ?? ""),
       };
-      const preview = await previewMailboxAI(
-        "assist",
-        input,
-        controller.signal,
-      );
-      const scopeKey = `assist:${target.configuration_digest}:${preview.content_digest}`;
-      if (!confirmedScopes.current.has(scopeKey)) {
-        const approved = await confirmConsent(
-          { ...target, ...preview },
-          controller.signal,
-        );
+      if (target.consent_required) {
+        const approved = await confirmConsent(target, controller.signal);
         if (!approved) return;
-        confirmedScopes.current.add(scopeKey);
+        await grantMailboxAIConsent(true, controller.signal);
       }
-      const response = await runMailboxAI(
-        { ...input, content_digest: preview.content_digest },
-        controller.signal,
-      );
+      const response = await runMailboxAI(input, controller.signal);
       if (!controller.signal.aborted) {
         setResult(response.result);
       }
@@ -350,69 +279,6 @@ export function MailboxAIDrawer({
       if (!controller.signal.aborted) {
         setGenerating(false);
       }
-    }
-  };
-
-  // Execute Mailbox Q&A Search
-  const handleAsk = async (q: string = question) => {
-    if (!q.trim() || !target?.configuration_digest) return;
-    askControllerRef.current?.abort();
-    const controller = new AbortController();
-    askControllerRef.current = controller;
-    setAsking(true);
-    setAskError(null);
-    setAskAnswer(null);
-
-    try {
-      const input = {
-        question: q.trim(),
-        configuration_digest: target.configuration_digest,
-        confirmed: true,
-        folder_enc: askFolder || undefined,
-      };
-      const preview = await previewMailboxAI(
-        "search-ask",
-        input,
-        controller.signal,
-      );
-      const scopeKey = `ask:${target.configuration_digest}:${preview.content_digest}`;
-      if (!confirmedScopes.current.has(scopeKey)) {
-        const approved = await confirmConsent(
-          { ...target, ...preview },
-          controller.signal,
-        );
-        if (!approved) return;
-        confirmedScopes.current.add(scopeKey);
-      }
-      const response = await askMailboxAI(
-        {
-          ...input,
-          content_digest: preview.content_digest,
-        },
-        controller.signal,
-      );
-      const citations = await Promise.all(
-        response.citations.map((id) =>
-          fetchMailboxAICitation(id, controller.signal),
-        ),
-      );
-      if (controller.signal.aborted) return;
-      setAskAnswer({
-        text: response.text,
-        grounded: response.grounded,
-        citations,
-      });
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setAskError(
-        err instanceof ApiRequestError
-          ? t(`error.${err.code}`, {
-              defaultValue: t("page.webmail.ai_failed"),
-            })
-          : t("page.webmail.ai_failed"),
-      );
-    } finally {
-      if (!controller.signal.aborted) setAsking(false);
     }
   };
 
@@ -450,19 +316,7 @@ export function MailboxAIDrawer({
     setSavingSettings(true);
     setSettingsNotice(null);
     try {
-      const current = await getMailboxSettings();
-      const updatedPrefs = {
-        ...current.preferences,
-        ai: userAI,
-      };
-      await saveMailboxSettings({
-        display_name: current.display_name,
-        signature_text: current.signature_text,
-        signature_html: current.signature_html,
-        identity_profiles: current.identity_profiles,
-        preferences: updatedPrefs,
-        expected_version: current.version,
-      });
+      await updateMailboxAISettings(userAI);
       invalidateTargetResults();
       setSettingsNotice({ text: t("page.webmail.ai_custom_saved") });
     } catch {
@@ -566,21 +420,6 @@ export function MailboxAIDrawer({
         <Button
           type="button"
           size="sm"
-          variant={activeTab === "ask" ? "secondary" : "ghost"}
-          className={
-            "h-8 text-xs gap-1.5 flex-1 " +
-            (activeTab === "ask"
-              ? "font-semibold bg-background shadow-xs text-foreground"
-              : "text-muted-foreground")
-          }
-          onClick={() => setActiveTab("ask")}
-        >
-          <Search className="h-3.5 w-3.5" />
-          {t("page.webmail.ai_tab_ask")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
           variant={activeTab === "settings" ? "secondary" : "ghost"}
           className={
             "h-8 text-xs px-2.5 " +
@@ -595,84 +434,38 @@ export function MailboxAIDrawer({
         </Button>
       </div>
 
-      {/* Service / Quota / Billing Attribution Banner */}
+      {/* Service / Quota Banner */}
       <div className="px-3.5 py-2 border-b bg-muted/15 text-xs space-y-1 shrink-0">
         {(() => {
+          const q = target?.quota;
           const isExhausted =
-            budget?.entitlement != null &&
-            (!budget.entitlement.available ||
-              (budget.entitlement.calls_remaining <= 0 &&
-                budget.entitlement.call_limit > 0));
-          const isEnterprise =
-            target?.provider === "ollama" || budget?.mode === "byo";
+            q != null &&
+            q.daily_call_limit > 0 &&
+            q.used_calls >= q.daily_call_limit;
 
           return (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-foreground flex items-center gap-1.5">
-                  <span
-                    className={
-                      "inline-block h-2 w-2 rounded-full " +
-                      (target?.is_custom
-                        ? "bg-amber-500"
-                        : isExhausted
-                          ? "bg-rose-500"
-                          : "bg-emerald-500")
-                    }
-                  />
-                  {target?.is_custom
-                    ? t("page.webmail.ai_service_personal")
-                    : isEnterprise
-                      ? t("page.webmail.ai_service_enterprise")
-                      : t("page.webmail.ai_service_platform")}
-                </span>
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-foreground flex items-center gap-1.5">
+                <span
+                  className={
+                    "inline-block h-2 w-2 rounded-full " +
+                    (target?.is_custom
+                      ? "bg-amber-500"
+                      : isExhausted
+                        ? "bg-rose-500"
+                        : "bg-emerald-500")
+                  }
+                />
+                {target?.is_custom
+                  ? t("page.webmail.ai_service_personal")
+                  : t("page.webmail.ai_service_platform")}
+              </span>
+              {q && q.daily_call_limit > 0 && (
                 <span className="text-[11px] text-muted-foreground">
-                  {target?.is_custom
-                    ? t("page.webmail.ai_billing_personal")
-                    : isEnterprise
-                      ? t("page.webmail.ai_billing_enterprise")
-                      : t("page.webmail.ai_billing_platform")}
+                  {q.used_calls}/{q.daily_call_limit}
                 </span>
-              </div>
-              {!target?.is_custom && isExhausted ? (
-                <div className="p-2 rounded bg-destructive/10 text-destructive text-[11px] flex flex-col gap-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">
-                      {t("page.webmail.ai_quota_exhausted")}
-                    </span>
-                    <button
-                      type="button"
-                      className="text-primary underline hover:no-underline font-medium cursor-pointer"
-                      onClick={() => setActiveTab("settings")}
-                    >
-                      {t("page.webmail.ai_switch_to_personal")}
-                    </button>
-                  </div>
-                  <p className="text-muted-foreground">
-                    {budget?.entitlement?.period_end
-                      ? t("page.webmail.ai_quota_recovery", {
-                          time: formatH23TimeShort(
-                            budget.entitlement.period_end,
-                          ),
-                        })
-                      : t("page.webmail.ai_quota_recovery_tomorrow")}
-                  </p>
-                </div>
-              ) : !target?.is_custom && budget ? (
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>{t("page.webmail.ai_quota_normal")}</span>
-                  {budget.entitlement?.period_start &&
-                  budget.entitlement?.period_end ? (
-                    <span>
-                      {t("page.webmail.ai_quota_period", {
-                        start: formatH23Date(budget.entitlement.period_start),
-                        end: formatH23Date(budget.entitlement.period_end),
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
+              )}
+            </div>
           );
         })()}
       </div>
@@ -999,169 +792,7 @@ export function MailboxAIDrawer({
           </>
         )}
 
-        {/* --- TAB 2: MAILBOX Q&A SEARCH --- */}
-        {activeTab === "ask" && (
-          <div className="space-y-3.5">
-            <div className="space-y-1.5">
-              <div className="relative">
-                <label className="block space-y-1">
-                  <span className="sr-only">
-                    {t("page.webmail.ai_question")}
-                  </span>
-                  <Input
-                    aria-label={t("page.webmail.ai_question")}
-                    value={question}
-                    disabled={asking}
-                    placeholder={t("page.webmail.ai_question_placeholder")}
-                    className="h-9 text-xs pr-8 bg-background"
-                    onChange={(e) => {
-                      askControllerRef.current?.abort();
-                      cancelConsent();
-                      setAsking(false);
-                      setAskAnswer(null);
-                      setQuestion(e.target.value);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && question.trim()) {
-                        e.preventDefault();
-                        void handleAsk();
-                      }
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  aria-label={t("page.webmail.ai_ask_submit")}
-                  disabled={asking || !question.trim()}
-                  className="absolute right-1 top-1 bottom-1 px-2 flex items-center justify-center text-primary disabled:text-muted-foreground cursor-pointer disabled:cursor-not-allowed hover:bg-primary/10 rounded"
-                  onClick={() => void handleAsk()}
-                >
-                  <Search className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Preset Query Bubbles */}
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {[
-                  t("page.webmail.ai_preset_invoices"),
-                  t("page.webmail.ai_preset_tasks"),
-                  t("page.webmail.ai_preset_meetings"),
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    disabled={asking}
-                    className="text-[11px] px-2 py-0.5 rounded-full border border-border/70 bg-muted/30 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-                    onClick={() => {
-                      setQuestion(preset);
-                      void handleAsk(preset);
-                    }}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Folder Scope Filter */}
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-muted-foreground shrink-0">
-                {t("page.webmail.ai_scope_label")}
-              </label>
-              <select
-                className="h-7 text-xs rounded border bg-background px-2 flex-1"
-                value={askFolder}
-                onChange={(e) => {
-                  askControllerRef.current?.abort();
-                  cancelConsent();
-                  setAsking(false);
-                  setAskAnswer(null);
-                  setAskFolder(e.target.value);
-                }}
-              >
-                <option value="">{t("page.webmail.ai_all_folders")}</option>
-                {folders.map((f) => (
-                  <option key={f.name_enc} value={f.name_enc}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Asking Loading */}
-            {asking && (
-              <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 flex items-center justify-center gap-2 text-primary text-xs font-medium">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{t("page.webmail.ai_searching")}</span>
-              </div>
-            )}
-
-            {/* Ask Error */}
-            {askError && (
-              <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/5 text-destructive text-xs">
-                {askError}
-              </div>
-            )}
-
-            {/* Answer Display */}
-            {askAnswer && !asking && (
-              <div className="p-3.5 rounded-xl border border-border/80 bg-card space-y-3 shadow-xs">
-                <p className="text-xs font-semibold text-foreground flex items-center gap-1.5 border-b pb-2">
-                  <Bot className="h-3.5 w-3.5 text-primary" />
-                  {t("page.webmail.ai_answer_title")}
-                </p>
-                <p className="text-xs text-foreground/90 leading-relaxed whitespace-pre-wrap break-words select-text">
-                  {askAnswer.grounded
-                    ? askAnswer.text
-                    : t("page.webmail.ai_no_support")}
-                </p>
-
-                {/* Citations List */}
-                {askAnswer.citations.length > 0 && (
-                  <div className="pt-2 border-t space-y-2">
-                    <p className="text-[11px] font-semibold text-muted-foreground">
-                      {t("page.webmail.ai_citation_count", {
-                        count: askAnswer.citations.length,
-                      })}
-                    </p>
-                    <ul className="space-y-1.5">
-                      {askAnswer.citations.map((cite, idx) => (
-                        <li
-                          key={cite.uid + "-" + idx}
-                          className="p-2 rounded-lg bg-muted/40 border border-border/50 text-xs space-y-1 hover:bg-muted/70 transition-colors cursor-pointer"
-                          onClick={() => {
-                            try {
-                              onCitation(cite);
-                            } catch {
-                              setAskError(
-                                t("page.webmail.ai_citation_invalid"),
-                              );
-                            }
-                          }}
-                        >
-                          <div className="flex items-center justify-between text-[11px] text-primary font-medium">
-                            <span className="flex items-center gap-1">
-                              <ExternalLink className="h-3 w-3" />
-                              {t("page.webmail.ai_source_number", {
-                                number: idx + 1,
-                              })}
-                            </span>
-                            <ChevronRight className="h-3 w-3 text-muted-foreground" />
-                          </div>
-                          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
-                            "{cite.quote}"
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* --- TAB 3: AI SETTINGS & BYOK --- */}
+        {/* --- TAB 2: AI SETTINGS & BYOK --- */}
         {activeTab === "settings" && (
           <div className="space-y-4 text-xs">
             <div>

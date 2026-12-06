@@ -9,15 +9,22 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import {
-  MAILBOX_AI_CONFIGURATION_CHANGED,
-  type MailboxAIPreview,
-} from "./mailbox-api";
+import { MAILBOX_AI_CONFIGURATION_CHANGED } from "./mailbox-api";
+
+export interface MailboxAIConsentPreview {
+  provider?: string;
+  model?: string;
+  endpoint?: string;
+  content_digest?: string;
+  messages?: Array<{ role: string; content: string }>;
+  question?: string;
+  sources?: Array<{ ID: string; Quote: string }>;
+}
 
 /** One confirmation authorizes only the immutable preview currently displayed. */
 export function useMailboxAIConsent() {
   const { t } = useTranslation();
-  const [preview, setPreview] = useState<MailboxAIPreview | null>(null);
+  const [preview, setPreview] = useState<MailboxAIConsentPreview | null>(null);
   const pending = useRef<((confirmed: boolean) => void) | null>(null);
   const settle = useCallback((confirmed: boolean) => {
     const resolve = pending.current;
@@ -39,7 +46,7 @@ export function useMailboxAIConsent() {
     [],
   );
   const confirm = useCallback(
-    (value: MailboxAIPreview, signal?: AbortSignal) => {
+    (value: MailboxAIConsentPreview, signal?: AbortSignal) => {
       settle(false);
       if (signal?.aborted) return Promise.resolve(false);
       setPreview(value);

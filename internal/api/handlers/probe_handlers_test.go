@@ -5,8 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -30,35 +27,6 @@ func (f domainStoreProbeFake) CompleteVerification(ctx context.Context, a ProbeA
 	return f.store.VerifyDomainChallenge(ctx, store.VerifyDomainChallengeParams{TenantID: a.TenantID, ID: s.ID, VerificationToken: s.VerificationToken})
 }
 
-type healthProbeFake struct {
-	mu         sync.Mutex
-	active     bool
-	version    int
-	authorized bool
-	writes     int
-}
-
-func (f *healthProbeFake) ReadHealth(context.Context, ProbeActor) (AIHealthSnapshot, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.active = true
-	defer func() { f.active = false }()
-	return AIHealthSnapshot{Present: true, Configuration: store.AiProviderConfigs{Provider: "ollama", Endpoint: "http://127.0.0.1:11434", Model: "test", Enabled: true, ConfigurationVersion: int64(f.version)}}, nil
-}
-func (f *healthProbeFake) CompleteHealth(_ context.Context, _ ProbeActor, s AIHealthSnapshot, _ bool, _ string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.active = true
-	defer func() { f.active = false }()
-	if !f.authorized {
-		return ErrProbeForbidden
-	}
-	if s.Configuration.ConfigurationVersion != int64(f.version) {
-		return ErrProbeChanged
-	}
-	f.writes++
-	return nil
-}
 func probeRouter(handler gin.HandlerFunc) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -70,65 +38,6 @@ func probeRouter(handler gin.HandlerFunc) *gin.Engine {
 	r.POST("/", handler)
 	return r
 }
-func TestAIHealthReleasesReadBeforeSlowNetworkAndRejectsStaleResult(t *testing.T) {
-	for _, change := range []string{"none", "version", "authorization"} {
-		t.Run(change, func(t *testing.T) {
-			repo := &healthProbeFake{version: 1, authorized: true}
-			entered, release := make(chan struct{}), make(chan struct{})
-			h := &AIConfigurationHandler{HealthRepository: repo, LocalEndpoints: []string{"http://127.0.0.1:11434"}}
-			h.FetchHealthModels = func(ctx context.Context, _ ai.Provider) ([]string, error) {
-				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > 10*time.Second {
-					t.Error("missing ten-second network budget")
-				}
-				repo.mu.Lock()
-				active := repo.active
-				repo.mu.Unlock()
-				if active {
-					t.Error("network invoked while repository transaction active")
-				}
-				close(entered)
-				<-release
-				return []string{"test"}, nil
-			}
-			r := probeRouter(h.Health)
-			done := make(chan *httptest.ResponseRecorder, 1)
-			go func() {
-				w := httptest.NewRecorder()
-				r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader("{}")))
-				done <- w
-			}()
-			<-entered
-			repo.mu.Lock()
-			if repo.active {
-				t.Error("transaction held during blocked network")
-			}
-			if change == "version" {
-				repo.version++
-			}
-			if change == "authorization" {
-				repo.authorized = false
-			}
-			repo.mu.Unlock()
-			close(release)
-			w := <-done
-			want := 200
-			if change == "version" {
-				want = 409
-			}
-			if change == "authorization" {
-				want = 403
-			}
-			if w.Code != want {
-				t.Fatalf("status=%d want=%d %s", w.Code, want, w.Body.String())
-			}
-			if change != "none" && repo.writes != 0 {
-				t.Fatal("stale result wrote state/audit")
-			}
-		})
-	}
-}
-
 type blockedDomainProbe struct {
 	domainStoreProbeFake
 	completeErr error
@@ -182,7 +91,7 @@ func TestDomainVerifyRejectsConcurrentVersionOrAuthorizationChange(t *testing.T)
 	}
 }
 func TestProbesFailClosedWithoutCapability(t *testing.T) {
-	for _, h := range []gin.HandlerFunc{(&DomainHandler{}).Verify, (&AIConfigurationHandler{}).Health} {
+	for _, h := range []gin.HandlerFunc{(&DomainHandler{}).Verify} {
 		r := probeRouter(h)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import {
   fetchMailboxAITarget,
-  previewMailboxAI,
+  grantMailboxAIConsent,
   runMailboxAI,
   type MailboxAIChange,
   type MailboxAIAssistResponse,
@@ -68,59 +68,29 @@ export function WebmailSelectionPolish({
 
     try {
       const target = await fetchMailboxAITarget();
-      if (!target.enabled || !target.allowed) {
+      if (
+        !target.enabled ||
+        !target.allowed ||
+        target.plugin_enabled === false
+      ) {
         setShowUnconfigured(true);
         setIsPopoverOpen(true);
         setIsLoading(false);
         return;
       }
+      if (target.consent_required) {
+        await grantMailboxAIConsent(true);
+      }
 
-      const requestKey = crypto.randomUUID();
       // The server validates that body is non-empty and refines `draft`; the
       // whole draft gives the model the surrounding context.
       const requestBody = draftBody?.trim() ? draftBody : selectedText;
-
-      const executePolish = async (
-        currentTarget: typeof target,
-      ): Promise<MailboxAIAssistResponse> => {
-        const input = {
-          operation: "polish" as const,
-          selection: selectedText,
-          draft: selectedText,
-          body: requestBody,
-          configuration_digest: currentTarget.configuration_digest || "",
-          confirmed: true,
-          request_key: requestKey,
-        };
-
-        const preview = await previewMailboxAI("assist", input);
-        return await runMailboxAI({
-          ...input,
-          content_digest: preview.content_digest,
-        });
-      };
-
-      let response: MailboxAIAssistResponse;
-      try {
-        response = await executePolish(target);
-      } catch (firstErr: unknown) {
-        const apiErr = firstErr as {
-          status?: number;
-          code?: string;
-          error?: { code?: string };
-        };
-        const isStale =
-          apiErr?.status === 409 ||
-          apiErr?.code === "AI_CONTENT_CONSENT_STALE" ||
-          apiErr?.error?.code === "AI_CONTENT_CONSENT_STALE";
-
-        if (isStale) {
-          const freshTarget = await fetchMailboxAITarget();
-          response = await executePolish(freshTarget);
-        } else {
-          throw firstErr;
-        }
-      }
+      const response: MailboxAIAssistResponse = await runMailboxAI({
+        operation: "polish",
+        selection: selectedText,
+        draft: selectedText,
+        body: requestBody,
+      });
 
       const revised =
         response.result.revised_text || response.result.text || selectedText;

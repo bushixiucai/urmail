@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"flag"
 	"log/slog"
@@ -18,7 +17,6 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/pluginhost"
-	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -162,15 +160,5 @@ type pepperConfigDecryptor struct {
 }
 
 func (d pepperConfigDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
-	plain, err := plugin.DecryptPluginConfig(d.pepper, string(ciphertext))
-	if err == nil {
-		return plain, nil
-	}
-	key := sha256.Sum256([]byte(d.pepper))
-	if c, cErr := sso.NewAESGCMCipher(key[:]); cErr == nil {
-		if dec, dErr := c.Decrypt(strings.TrimSpace(string(ciphertext))); dErr == nil {
-			return dec, nil
-		}
-	}
-	return nil, err
+	return plugin.DecryptPluginConfig(d.pepper, string(ciphertext))
 }

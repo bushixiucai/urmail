@@ -14,42 +14,18 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: translate }) }));
 vi.mock("./mailbox-api", async (original) => ({
   ...(await original<typeof import("./mailbox-api")>()),
   fetchMailboxAITarget: vi.fn(),
-  fetchMailboxAIContext: vi.fn(),
-  fetchMailboxAIBudget: vi.fn(),
+  grantMailboxAIConsent: vi.fn(),
   runMailboxAI: vi.fn(),
-  previewMailboxAI: vi.fn(),
 }));
 beforeEach(() => {
-  vi.mocked(api.previewMailboxAI).mockResolvedValue({
-    content_digest: "preview-hash",
-    messages: [{ role: "user", content: "Original" }],
-  });
   vi.mocked(api.fetchMailboxAITarget).mockResolvedValue({
     enabled: true,
+    plugin_enabled: true,
     allowed: true,
     provider: "openai",
-    configuration_digest: "a".repeat(64),
   });
-  vi.mocked(api.fetchMailboxAIContext).mockResolvedValue({
-    subject: "Invoice",
-    body: "Original invoice text",
-    truncated: false,
-  });
-  vi.mocked(api.fetchMailboxAIBudget).mockResolvedValue({
-    enabled: true,
-    cost_currency: "CNY",
-    monthly: {
-      tokens_used: 10,
-      tokens_limit: 1000,
-      cost_micros_used: 10,
-      cost_micros_limit: 1000,
-    },
-    daily: {
-      tokens_used: 10,
-      tokens_limit: 100,
-      cost_micros_used: 10,
-      cost_micros_limit: 100,
-    },
+  vi.mocked(api.grantMailboxAIConsent).mockResolvedValue({
+    cloud_consented: true,
   });
 });
 afterEach(() => {
@@ -191,23 +167,22 @@ describe("native mailbox AI review boundaries", () => {
     ).toBe(true);
     expect(api.runMailboxAI).not.toHaveBeenCalled();
   });
-  it("a disabled provider leaves the draft editable and performs no generation", async () => {
+  it("hides AI panel when plugin is disabled and performs no generation", async () => {
     vi.mocked(api.fetchMailboxAITarget).mockResolvedValue({
       enabled: false,
+      plugin_enabled: false,
       allowed: false,
     });
     render(<MailboxAIPanel mode="compose" subject="Invoice" body="Original" />);
     fireEvent.click(
       screen.getByRole("button", { name: "page.webmail.ai_assistance" }),
     );
-    await screen.findByText("page.webmail.ai_unavailable");
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "page.webmail.ai_generate",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    await waitFor(() => expect(api.fetchMailboxAITarget).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "page.webmail.ai_assistance" }),
+      ).toBeNull(),
+    );
     expect(api.runMailboxAI).not.toHaveBeenCalled();
   });
 });

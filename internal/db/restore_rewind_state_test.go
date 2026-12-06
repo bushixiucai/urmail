@@ -23,7 +23,6 @@ func TestRestoreRewindHoldsNewSideEffectsAndInvalidatesDerivedState(t *testing.T
  INSERT INTO mailbox_eas_folder_state(tenant_id,mailbox_id,device_id,folder_id,display_name,folder_type,change_seq) VALUES(t,m,'phone','e:INBOX','Inbox',2,70);
  INSERT INTO mailbox_eas_collection_state(tenant_id,mailbox_id,device_id,folder_id,sync_epoch,change_seq,uid_validity) VALUES(t,m,'phone','e:INBOX',3,70,9);
  INSERT INTO mailbox_eas_item_state(tenant_id,mailbox_id,device_id,folder_id,item_id,fingerprint) VALUES(t,m,'phone','e:INBOX','item-1','old');
- INSERT INTO mailbox_ai_chunks(tenant_id,mailbox_id,folder,folder_uidvalidity,message_uid,chunk_index,content_version,content,content_digest) VALUES(t,m,'INBOX',9,1,0,1,'revoked after snapshot',repeat('a',64));
  INSERT INTO mailbox_jobs(tenant_id,mailbox_id,kind,idempotency_key,status) VALUES(t,m,'calendar_invite','invite-pending','pending'),(t,m,'calendar_invite','invite-done','done');
  INSERT INTO marketing_flows(tenant_id,name,status) VALUES(t,'restore flow','active') RETURNING id INTO f;
  INSERT INTO marketing_flow_steps(tenant_id,flow_id,step_key,kind,next_key,position) VALUES(t,f,'send','send','stop',0),(t,f,'stop','stop','',1);
@@ -52,7 +51,6 @@ func TestRestoreRewindHoldsNewSideEffectsAndInvalidatesDerivedState(t *testing.T
 		"flow position remains held on flow reactivation": `SELECT stopped_at IS NOT NULL AND last_error='RESTORE_RECONCILIATION_REQUIRED' FROM marketing_flow_positions`,
 		"pending invitation held":                         `SELECT status='uncertain' FROM mailbox_jobs WHERE idempotency_key='invite-pending'`,
 		"completed invitation preserved":                  `SELECT status='done' FROM mailbox_jobs WHERE idempotency_key='invite-done'`,
-		"old AI plaintext purged":                         `SELECT NOT EXISTS(SELECT 1 FROM mailbox_ai_chunks)`,
 		"old EAS snapshots purged":                        `SELECT NOT EXISTS(SELECT 1 FROM mailbox_eas_item_state) AND NOT EXISTS(SELECT 1 FROM mailbox_eas_folder_state)`,
 		"device reprovision required":                     `SELECT NOT provisioned AND policy_key=0 AND ping_heartbeat=0 AND ping_folders='[]'::jsonb FROM mailbox_eas_devices`,
 		"collection epoch reset":                          `SELECT sync_epoch=urmail_restore_sync_epoch() AND change_seq=0 AND uid_validity=0 FROM mailbox_eas_collection_state`,

@@ -20,10 +20,10 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {
     ...actual,
-    getMailboxSettings: vi.fn(),
-    saveMailboxSettings: vi.fn(),
+    fetchMailboxAISettings: vi.fn(),
+    updateMailboxAISettings: vi.fn(),
+    grantMailboxAIConsent: vi.fn(),
     fetchMailboxAIModels: vi.fn(),
-    fetchMailboxAIBudget: vi.fn(),
   };
 });
 
@@ -33,63 +33,35 @@ describe("AiSettingsSection", () => {
     vi.clearAllMocks();
   });
 
-  const baseSettings: mailboxApi.MailboxSettingsView = {
-    display_name: "Alex Example",
-    signature_text: "Best regards",
-    signature_html: "<p>Best regards</p>",
-    preferences: {
-      density: "comfortable",
-      ai: {
-        use_custom: false,
-        provider: "openai",
-        endpoint: "",
-        model: "",
-        key_configured: false,
-      },
+  const baseAISettings: mailboxApi.MailboxAISettingsResponse = {
+    ai: {
+      use_custom: false,
+      provider: "openai",
+      endpoint: "",
+      model: "",
+      key_configured: false,
     },
-    version: 3,
-    updated_at: "2026-11-08T00:00:00Z",
-    address: "alex@example.test",
-  };
-
-  const mockBudget: mailboxApi.AIBudgetStatus = {
-    enabled: true,
-    cost_currency: "USD",
-    daily: {
-      tokens_used: 1200,
-      tokens_limit: 100000,
-      cost_micros_used: 50000,
-      cost_micros_limit: 5000000,
-    },
-    monthly: {
-      tokens_used: 35000,
-      tokens_limit: 2000000,
-      cost_micros_used: 1200000,
-      cost_micros_limit: 50000000,
-    },
-    entitlement: {
-      source: "plan",
-      available: true,
-      call_limit: 500,
-      mailbox_call_limit: 100,
-      concurrency_limit: 3,
-      period_start: "2026-11-01T00:00:00Z",
-      period_end: "2026-11-30T23:59:59Z",
-      timezone: "UTC",
-      calls_used: 42,
-      mailbox_calls_used: 15,
-      calls_remaining: 458,
-      mailbox_calls_remaining: 85,
-      concurrent_reserved: 0,
+    personal_byok_mode: "public",
+    approved_endpoints: [],
+    cloud_consented: false,
+    quota: {
+      daily_call_limit: 100,
+      used_calls: 15,
+      daily_token_limit: 100000,
+      used_tokens: 1200,
     },
   };
 
   beforeEach(() => {
-    vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValue(baseSettings);
-    vi.mocked(mailboxApi.fetchMailboxAIBudget).mockResolvedValue(mockBudget);
-    vi.mocked(mailboxApi.saveMailboxSettings).mockResolvedValue({
+    vi.mocked(mailboxApi.fetchMailboxAISettings).mockResolvedValue(
+      baseAISettings,
+    );
+    vi.mocked(mailboxApi.updateMailboxAISettings).mockResolvedValue({
       saved: true,
-      version: 4,
+      ai: baseAISettings.ai,
+    });
+    vi.mocked(mailboxApi.grantMailboxAIConsent).mockResolvedValue({
+      cloud_consented: true,
     });
     vi.mocked(mailboxApi.fetchMailboxAIModels).mockResolvedValue({
       status: "ok",
@@ -117,17 +89,14 @@ describe("AiSettingsSection", () => {
   });
 
   it("expands BYOK configuration and handles write-only API key state", async () => {
-    vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValueOnce({
-      ...baseSettings,
-      preferences: {
-        ...baseSettings.preferences,
-        ai: {
-          use_custom: true,
-          provider: "openai",
-          endpoint: "https://api.openai.com/v1",
-          model: "gpt-4o",
-          key_configured: true,
-        },
+    vi.mocked(mailboxApi.fetchMailboxAISettings).mockResolvedValueOnce({
+      ...baseAISettings,
+      ai: {
+        use_custom: true,
+        provider: "openai",
+        endpoint: "https://api.openai.com/v1",
+        model: "gpt-4o",
+        key_configured: true,
       },
     });
 
@@ -164,15 +133,10 @@ describe("AiSettingsSection", () => {
     fireEvent.click(screen.getByTestId("btn-save-ai-settings"));
 
     await waitFor(() => {
-      expect(mailboxApi.saveMailboxSettings).toHaveBeenCalledWith(
+      expect(mailboxApi.updateMailboxAISettings).toHaveBeenCalledWith(
         expect.objectContaining({
-          expected_version: 3,
-          preferences: expect.objectContaining({
-            ai: expect.objectContaining({
-              use_custom: true,
-              clear_api_key: true,
-            }),
-          }),
+          use_custom: true,
+          clear_api_key: true,
         }),
       );
     });
@@ -280,28 +244,23 @@ describe("AiSettingsSection", () => {
     });
   });
 
-  it("handles 409 conflict and refreshes settings", async () => {
-    const conflictError = Object.assign(new Error("Conflict"), { status: 409 });
-    vi.mocked(mailboxApi.saveMailboxSettings).mockRejectedValueOnce(
-      conflictError,
-    );
+  it("hides BYOK toggle when personal_byok_mode is disabled", async () => {
+    vi.mocked(mailboxApi.fetchMailboxAISettings).mockResolvedValueOnce({
+      ...baseAISettings,
+      personal_byok_mode: "disabled",
+    });
 
     render(<AiSettingsSection />);
 
     await waitFor(() => {
-      expect(screen.getByTestId("btn-save-ai-settings")).toBeTruthy();
+      expect(screen.getByTestId("ai-settings-section")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByTestId("btn-save-ai-settings"));
-
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          "Settings were modified by another client (version conflict). Please refresh and retry.",
-        ),
-      ).toBeTruthy();
-      // Refreshed getMailboxSettings
-      expect(mailboxApi.getMailboxSettings).toHaveBeenCalledTimes(2);
-    });
+    expect(screen.queryByTestId("checkbox-use-custom-ai")).toBeNull();
+    expect(
+      screen.getByText(
+        "Personal BYOK is disabled by the administrator. System-configured AI service is used.",
+      ),
+    ).toBeTruthy();
   });
 });

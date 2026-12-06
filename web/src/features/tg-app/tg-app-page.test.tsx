@@ -62,7 +62,7 @@ describe("TgAppPage", () => {
   it("walks unbound user through bind preview and explicit confirmation into inbox", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -74,7 +74,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/bind/preview") {
+      if (url === "/tg-app/api/bind/preview") {
         return new Response(
           JSON.stringify({
             mode: "credentials",
@@ -87,7 +87,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/bind/confirm") {
+      if (url === "/tg-app/api/bind/confirm") {
         return new Response(
           JSON.stringify({
             kind: "mailbox",
@@ -166,7 +166,7 @@ describe("TgAppPage", () => {
   it("marks an unread message as read when opened in Mini App", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -261,7 +261,7 @@ describe("TgAppPage", () => {
   it("lands ops-authorized panel-only admin directly on read-only Ops view", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_ops_token",
@@ -273,7 +273,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/ops/status") {
+      if (url === "/tg-app/api/ops/status") {
         return new Response(
           JSON.stringify({
             queue_depth: 3,
@@ -326,7 +326,7 @@ describe("TgAppPage", () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url === "/api/v1/tg-app/auth") {
+        if (url === "/tg-app/api/auth") {
           return new Response(
             JSON.stringify({
               token: "urmt_multi_token",
@@ -361,7 +361,7 @@ describe("TgAppPage", () => {
             { status: 200 },
           );
         }
-        if (url.startsWith("/api/v1/tg-app/messages/unified")) {
+        if (url.startsWith("/tg-app/api/messages/unified")) {
           return new Response(
             JSON.stringify({
               folder: "INBOX",
@@ -470,7 +470,7 @@ describe("TgAppPage", () => {
       expect(batchCalls.length).toBe(1);
     });
     expect(batchCalls[0].url).toBe(
-      "/api/v1/tg-app/mailboxes/1/messages/batch-action",
+      "/tg-app/api/mailboxes/1/messages/batch-action",
     );
     expect(batchCalls[0].body).toEqual({
       folder: "INBOX",
@@ -484,7 +484,7 @@ describe("TgAppPage", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       requestedUrls.push(url);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -660,7 +660,7 @@ describe("TgAppPage", () => {
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         requestedUrls.push(url);
-        if (url === "/api/v1/tg-app/auth") {
+        if (url === "/tg-app/api/auth") {
           return new Response(
             JSON.stringify({
               token: "urmt_test_token",
@@ -684,7 +684,7 @@ describe("TgAppPage", () => {
             { status: 200 },
           );
         }
-        if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+        if (url === "/tg-app/api/mailboxes/1/preferences") {
           if (init?.method === "PATCH") {
             const patch = JSON.parse(String(init.body)) as {
               allow_all_remote_images?: boolean;
@@ -795,7 +795,7 @@ describe("TgAppPage", () => {
             { status: 200 },
           );
         }
-        if (url === "/api/v1/tg-app/mailboxes/1/send") {
+        if (url === "/tg-app/api/mailboxes/1/send") {
           sendCalls.push(JSON.parse(String(init?.body)));
           return new Response(JSON.stringify({ status: "ok" }), {
             status: 200,
@@ -919,7 +919,7 @@ describe("TgAppPage", () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -940,7 +940,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages?")) {
+      if (url.startsWith("/tg-app/api/mailboxes/1/messages?")) {
         return new Response(
           JSON.stringify({
             mailbox_id: 1,
@@ -962,7 +962,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages/99")) {
+      if (url.startsWith("/tg-app/api/mailboxes/1/messages/99")) {
         return new Response(
           JSON.stringify({
             mailbox_id: 1,
@@ -980,7 +980,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+      if (url === "/tg-app/api/mailboxes/1/preferences") {
         return new Response(JSON.stringify({}), { status: 200 });
       }
       return new Response(
@@ -1057,7 +1057,7 @@ describe("TgAppPage", () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -1078,7 +1078,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages?")) {
+      if (url.startsWith("/tg-app/api/mailboxes/1/messages?")) {
         return new Response(
           JSON.stringify({
             mailbox_id: 1,
@@ -1090,7 +1090,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+      if (url === "/tg-app/api/mailboxes/1/preferences") {
         return new Response(JSON.stringify({}), { status: 200 });
       }
       return new Response(
@@ -1115,7 +1115,7 @@ describe("TgAppPage", () => {
   it("expands HTML email iframe height from contentDocument even before onLoad fires", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/v1/tg-app/auth") {
+      if (url === "/tg-app/api/auth") {
         return new Response(
           JSON.stringify({
             token: "urmt_test_token",
@@ -1136,7 +1136,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages?")) {
+      if (url.startsWith("/tg-app/api/mailboxes/1/messages?")) {
         return new Response(
           JSON.stringify({
             mailbox_id: 1,
@@ -1158,7 +1158,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages/77")) {
+      if (url.startsWith("/tg-app/api/mailboxes/1/messages/77")) {
         return new Response(
           JSON.stringify({
             mailbox_id: 1,
@@ -1176,7 +1176,7 @@ describe("TgAppPage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+      if (url === "/tg-app/api/mailboxes/1/preferences") {
         return new Response(JSON.stringify({}), { status: 200 });
       }
       return new Response(

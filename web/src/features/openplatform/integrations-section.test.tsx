@@ -218,9 +218,7 @@ describe("IntegrationsSection", () => {
       screen.getByText("page.open_platform.plugins.approval_proceed"),
     );
     await waitFor(() => {
-      expect(
-        screen.getByText("page.open_platform.step_up.title"),
-      ).toBeTruthy();
+      expect(screen.getByText("page.open_platform.step_up.title")).toBeTruthy();
     });
   });
 

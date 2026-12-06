@@ -6,8 +6,9 @@ import {
   cleanup,
   waitFor,
 } from "@testing-library/react";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailReadingPane } from "./webmail-reading-pane";
+import * as mailboxApi from "@/features/webmail/mailbox-api";
 import type { MessageDetail } from "@/features/webmail/mailbox-api";
 import { resetSanitizeWorkerForTests } from "@/features/webmail/sanitize-html-mail-async";
 
@@ -18,8 +19,17 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+beforeEach(() => {
+  vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
+    enabled: true,
+    plugin_enabled: true,
+    allowed: true,
+  });
+});
+
 afterEach(() => {
   resetSanitizeWorkerForTests(null);
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -731,7 +741,7 @@ describe("SanitizedHtmlFrame auto height", () => {
     expect(frame.style.height).toBe("420px");
   });
 
-  it("renders ai-cue-strip on long messages (>1500 chars), but not on short messages", () => {
+  it("renders ai-cue-strip on long messages (>1500 chars), but not on short messages", async () => {
     // Short message: no cue strip
     const { rerender } = render(
       <WebmailReadingPane
@@ -749,7 +759,7 @@ describe("SanitizedHtmlFrame auto height", () => {
         folderEnc="INBOX"
       />,
     );
-    expect(screen.getByTestId("ai-cue-strip")).toBeTruthy();
+    expect(await screen.findByTestId("ai-cue-strip")).toBeTruthy();
     expect(screen.getByTestId("btn-trigger-summary")).toBeTruthy();
     expect(screen.getByText("webmail_next.ai_cue_long_mail")).toBeTruthy();
     rerender(
@@ -770,14 +780,11 @@ describe("SanitizedHtmlFrame auto height", () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "cfg-digest-123",
       endpoint: "https://api.openai.com/v1",
       model: "gpt-4o",
       provider: "openai",
-    });
-    vi.spyOn(mailboxApi, "previewMailboxAI").mockResolvedValue({
-      content_digest: "content-digest-456",
     });
     vi.spyOn(mailboxApi, "runMailboxAI").mockResolvedValue({
       template_version: 2,
@@ -797,7 +804,7 @@ describe("SanitizedHtmlFrame auto height", () => {
       />,
     );
 
-    const triggerBtn = screen.getByTestId("btn-trigger-summary");
+    const triggerBtn = await screen.findByTestId("btn-trigger-summary");
     fireEvent.click(triggerBtn);
 
     const summaryCard = await screen.findByTestId("structured-summary-card");
@@ -806,32 +813,22 @@ describe("SanitizedHtmlFrame auto height", () => {
     expect(screen.getByText("Sign contract")).toBeTruthy();
     expect(screen.getByTestId("ai-cache-hit")).toBeTruthy();
 
-    // Reading operations act on the whole message: the server derives the body
-    // from the live message and rejects any selection that is not an exact
-    // substring of its own plain-text rendering (409 AI_SOURCE_CHANGED).
-    const previewInput = vi.mocked(mailboxApi.previewMailboxAI).mock
-      .calls[0][1] as Record<string, unknown>;
-    expect(previewInput).not.toHaveProperty("selection");
-    expect(previewInput.uid).toBe(mockMessage.uid);
     const runInput = vi.mocked(mailboxApi.runMailboxAI).mock
       .calls[0][0] as Record<string, unknown>;
     expect(runInput).not.toHaveProperty("selection");
-    expect(runInput.content_digest).toBe("content-digest-456");
+    expect(runInput.uid).toBe(mockMessage.uid);
   });
 
   it("omits selection for HTML-only long messages so the summary chain is accepted", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockClear().mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "cfg-digest-123",
       endpoint: "https://api.openai.com/v1",
       model: "gpt-4o",
       provider: "openai",
     });
-    vi.spyOn(mailboxApi, "previewMailboxAI")
-      .mockClear()
-      .mockResolvedValue({ content_digest: "content-digest-789" });
     vi.spyOn(mailboxApi, "runMailboxAI")
       .mockClear()
       .mockResolvedValue({
@@ -849,19 +846,16 @@ describe("SanitizedHtmlFrame auto height", () => {
 
     render(<WebmailReadingPane message={htmlOnlyMessage} folderEnc="INBOX" />);
 
-    fireEvent.click(screen.getByTestId("btn-trigger-summary"));
+    fireEvent.click(await screen.findByTestId("btn-trigger-summary"));
 
     await screen.findByTestId("structured-summary-card");
 
-    const previewInput = vi.mocked(mailboxApi.previewMailboxAI).mock
-      .calls[0][1] as Record<string, unknown>;
-    expect(previewInput).not.toHaveProperty("selection");
     const runInput = vi.mocked(mailboxApi.runMailboxAI).mock
       .calls[0][0] as Record<string, unknown>;
     expect(runInput).not.toHaveProperty("selection");
   });
 
-  it("displays phishing warning banner with indicators when risk_level is high", () => {
+  it("displays phishing warning banner with indicators when risk_level is high", async () => {
     const phishingMessage: MessageDetail = {
       ...mockMessage,
       risk_level: "high",
@@ -879,7 +873,7 @@ describe("SanitizedHtmlFrame auto height", () => {
 
     render(<WebmailReadingPane message={phishingMessage} folderEnc="INBOX" />);
 
-    expect(screen.getByTestId("phishing-warning-banner")).toBeTruthy();
+    expect(await screen.findByTestId("phishing-warning-banner")).toBeTruthy();
     expect(screen.getByText("webmail_next.ai_phishing_high_risk")).toBeTruthy();
     expect(screen.getByText("spoofed_domain")).toBeTruthy();
     expect(
@@ -887,7 +881,7 @@ describe("SanitizedHtmlFrame auto height", () => {
     ).toBeTruthy();
   });
 
-  it("renders the red banner from message.phishing with score >= 0.6 (Backend #87 shape)", () => {
+  it("renders the red banner from message.phishing with score >= 0.6 (Backend #87 shape)", async () => {
     const scored: MessageDetail = {
       ...mockMessage,
       phishing: {
@@ -906,7 +900,7 @@ describe("SanitizedHtmlFrame auto height", () => {
 
     render(<WebmailReadingPane message={scored} folderEnc="INBOX" />);
 
-    expect(screen.getByTestId("phishing-warning-banner")).toBeTruthy();
+    expect(await screen.findByTestId("phishing-warning-banner")).toBeTruthy();
     expect(screen.getByTestId("phishing-risk-score").textContent).toBe(
       "webmail_next.ai_phishing_score",
     );
@@ -916,7 +910,7 @@ describe("SanitizedHtmlFrame auto height", () => {
     ).toBeTruthy();
   });
 
-  it("falls back to reasons when the verdict carries no indicators", () => {
+  it("falls back to reasons when the verdict carries no indicators", async () => {
     const reasonsOnly: MessageDetail = {
       ...mockMessage,
       phishing: {
@@ -933,7 +927,7 @@ describe("SanitizedHtmlFrame auto height", () => {
 
     render(<WebmailReadingPane message={reasonsOnly} folderEnc="INBOX" />);
 
-    expect(screen.getByTestId("phishing-warning-banner")).toBeTruthy();
+    expect(await screen.findByTestId("phishing-warning-banner")).toBeTruthy();
     expect(
       screen.getByText("Requests credentials within 24 hours"),
     ).toBeTruthy();
@@ -958,26 +952,23 @@ describe("SanitizedHtmlFrame auto height", () => {
     expect(screen.queryByTestId("phishing-warning-banner")).toBeNull();
   });
 
-  it("renders nothing for mail without any risk keys (un-analysed = silent)", () => {
+  it("renders nothing for mail without any risk keys (un-analysed = silent)", async () => {
     render(<WebmailReadingPane message={mockMessage} folderEnc="INBOX" />);
 
     expect(screen.queryByTestId("phishing-warning-banner")).toBeNull();
     // The on-demand check entry stays available for an explicit check.
-    expect(screen.getByTestId("btn-security-check")).toBeTruthy();
+    expect(await screen.findByTestId("btn-security-check")).toBeTruthy();
   });
 
   it("runs the on-demand phishing check and renders the red banner on high score", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "cfg-digest-sec",
       endpoint: "https://api.openai.com/v1",
       model: "gpt-4o",
       provider: "openai",
-    });
-    vi.spyOn(mailboxApi, "previewMailboxAI").mockResolvedValue({
-      content_digest: "content-digest-sec",
     });
     const runSpy = vi.spyOn(mailboxApi, "runMailboxAI").mockResolvedValue({
       result: {
@@ -999,34 +990,25 @@ describe("SanitizedHtmlFrame auto height", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("btn-security-check"));
+    fireEvent.click(await screen.findByTestId("btn-security-check"));
 
     const banner = await screen.findByTestId("phishing-warning-banner");
     expect(banner).toBeTruthy();
     expect(screen.getByText("credential_request")).toBeTruthy();
     expect(screen.queryByTestId("security-check-note")).toBeNull();
 
-    // Contract: two-step assist call without selection, same intent key.
-    const previewInput = vi.mocked(mailboxApi.previewMailboxAI).mock
-      .calls[0][1] as Record<string, unknown>;
-    expect(previewInput.operation).toBe("phishing");
-    expect(previewInput).not.toHaveProperty("selection");
-    expect(previewInput.uid).toBe(37931);
     const runInput = runSpy.mock.calls[0][0] as Record<string, unknown>;
-    expect(runInput.confirmed).toBe(true);
-    expect(runInput.content_digest).toBe("content-digest-sec");
-    expect(runInput.request_key).toBe(previewInput.request_key);
+    expect(runInput.operation).toBe("phishing");
+    expect(runInput).not.toHaveProperty("selection");
+    expect(runInput.uid).toBe(37931);
   });
 
   it("keeps silent with a quiet note when the on-demand check scores low", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
       enabled: true,
+      plugin_enabled: true,
       allowed: true,
-      configuration_digest: "cfg-digest-sec",
-    });
-    vi.spyOn(mailboxApi, "previewMailboxAI").mockResolvedValue({
-      content_digest: "content-digest-sec",
     });
     vi.spyOn(mailboxApi, "runMailboxAI").mockResolvedValue({
       result: { score: 0.21, risk_level: "low" },
@@ -1039,7 +1021,7 @@ describe("SanitizedHtmlFrame auto height", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("btn-security-check"));
+    fireEvent.click(await screen.findByTestId("btn-security-check"));
 
     const note = await screen.findByTestId("security-check-note");
     expect(note.textContent).toBe("webmail_next.security_check_clear");
@@ -1049,9 +1031,9 @@ describe("SanitizedHtmlFrame auto height", () => {
   it("shows the unconfigured modal when the on-demand check runs without AI setup", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
-      enabled: false,
+      enabled: true,
+      plugin_enabled: true,
       allowed: false,
-      configuration_digest: "",
     });
 
     const onOpenAISettings = vi.fn();
@@ -1063,52 +1045,42 @@ describe("SanitizedHtmlFrame auto height", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("btn-security-check"));
+    fireEvent.click(await screen.findByTestId("btn-security-check"));
 
     const modal = await screen.findByTestId("ai-unconfigured-modal");
     expect(modal).toBeTruthy();
   });
 
-  it("silently retries a stale 409 once during the on-demand check", async () => {
+  it("hides AI cue strip, phishing banner, and security check when urmail-ai plugin is disabled", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
-      enabled: true,
-      allowed: true,
-      configuration_digest: "cfg-digest-sec",
+      enabled: false,
+      plugin_enabled: false,
+      allowed: false,
     });
-    vi.spyOn(mailboxApi, "previewMailboxAI").mockResolvedValue({
-      content_digest: "content-digest-sec",
-    });
-    vi.spyOn(mailboxApi, "runMailboxAI")
-      .mockRejectedValueOnce({
-        status: 409,
-        code: "AI_CONTENT_CONSENT_STALE",
-      })
-      .mockResolvedValueOnce({
-        result: { score: 0.99, risk_level: "high" },
-      });
 
+    const longText = "A".repeat(1600);
     render(
       <WebmailReadingPane
-        message={{ ...mockMessage, uid: 37933 }}
+        message={{ ...mockMessage, text: longText, risk_level: "high" }}
         folderEnc="INBOX"
       />,
     );
 
-    fireEvent.click(screen.getByTestId("btn-security-check"));
-
-    await screen.findByTestId("phishing-warning-banner");
-    expect(mailboxApi.previewMailboxAI).toHaveBeenCalledTimes(2);
-    expect(mailboxApi.runMailboxAI).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId("security-check-note")).toBeNull();
+    await waitFor(() => {
+      expect(mailboxApi.fetchMailboxAITarget).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("ai-cue-strip")).toBeNull();
+    expect(screen.queryByTestId("btn-security-check")).toBeNull();
+    expect(screen.queryByTestId("phishing-warning-banner")).toBeNull();
   });
 
   it("shows unconfigured modal when AI is not configured", async () => {
     const mailboxApi = await import("@/features/webmail/mailbox-api");
     vi.spyOn(mailboxApi, "fetchMailboxAITarget").mockResolvedValue({
-      enabled: false,
+      enabled: true,
+      plugin_enabled: true,
       allowed: false,
-      configuration_digest: "",
       endpoint: "",
       model: "",
       provider: "",
@@ -1124,7 +1096,7 @@ describe("SanitizedHtmlFrame auto height", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("btn-trigger-summary"));
+    fireEvent.click(await screen.findByTestId("btn-trigger-summary"));
 
     const modal = await screen.findByTestId("ai-unconfigured-modal");
     expect(modal).toBeTruthy();

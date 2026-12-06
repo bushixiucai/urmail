@@ -10,6 +10,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { ApiRequestError, getCSRFToken, request } from "@/lib/api/client";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -346,7 +347,7 @@ export function MailboxConnectedAppsSection() {
                     {link.created_at && (
                       <span>
                         {t("page.webmail.connected_apps.linked_at")}:{" "}
-                        {new Date(link.created_at).toLocaleString()}
+                        {formatH23DateTime(link.created_at)}
                       </span>
                     )}
                   </div>
@@ -403,10 +404,7 @@ export function MailboxConnectedAppsSection() {
               const copyValue = bindToken?.command || bindToken?.token || "";
 
               return (
-                <div
-                  key={pluginId}
-                  className="rounded-md border p-3 space-y-3"
-                >
+                <div key={pluginId} className="rounded-md border p-3 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -509,7 +507,7 @@ export function MailboxConnectedAppsSection() {
                       {bindToken.expires_at && (
                         <p className="text-[11px] text-muted-foreground">
                           {t("page.webmail.connected_apps.expires_at")}:{" "}
-                          {new Date(bindToken.expires_at).toLocaleString()}
+                          {formatH23DateTime(bindToken.expires_at)}
                         </p>
                       )}
                     </div>

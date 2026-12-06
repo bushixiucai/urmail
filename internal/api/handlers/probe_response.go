@@ -1,12 +1,9 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/bushixiucai/urmail/internal/ai"
 )
 
 func respondProbeError(c *gin.Context, err error) {
@@ -18,10 +15,4 @@ func respondProbeError(c *gin.Context, err error) {
 	default:
 		authError(c, 503, "DB_ERROR")
 	}
-}
-func (h *AIHealthHandler) fetchHealth(ctx context.Context, provider ai.Provider) ([]string, error) {
-	if h.FetchHealthModels != nil {
-		return h.FetchHealthModels(ctx, provider)
-	}
-	return ai.FetchModels(ctx, provider)
 }

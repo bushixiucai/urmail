@@ -468,13 +468,10 @@ export function performTgMailAction(
   folder: string,
   action: TgMailAction,
 ): Promise<{ status: string }> {
-  return tgFetch(
-    `/tg-app/api/mailboxes/${mailboxId}/messages/${uid}/action`,
-    {
-      method: "POST",
-      body: { folder, action },
-    },
-  );
+  return tgFetch(`/tg-app/api/mailboxes/${mailboxId}/messages/${uid}/action`, {
+    method: "POST",
+    body: { folder, action },
+  });
 }
 
 export function batchTgMailAction(
@@ -483,13 +480,10 @@ export function batchTgMailAction(
   uids: number[],
   action: TgMailAction,
 ): Promise<{ status: string; count: number }> {
-  return tgFetch(
-    `/tg-app/api/mailboxes/${mailboxId}/messages/batch-action`,
-    {
-      method: "POST",
-      body: { folder, uids, action },
-    },
-  );
+  return tgFetch(`/tg-app/api/mailboxes/${mailboxId}/messages/batch-action`, {
+    method: "POST",
+    body: { folder, uids, action },
+  });
 }
 
 export function createTgAttachmentLink(

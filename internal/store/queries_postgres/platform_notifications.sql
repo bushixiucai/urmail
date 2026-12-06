@@ -48,27 +48,10 @@ WHERE id>sqlc.arg(after_id) GROUP BY channel,kind;
 SELECT channel,kind,state,count(*)::bigint AS count FROM notification_outbox GROUP BY channel,kind,state;
 
 -- name: PlatformOperationalStateCounts :many
-SELECT 'ai'::text AS kind,status,count(*)::bigint AS count FROM ai_usage_requests GROUP BY status
-UNION ALL SELECT 'notification',state,count(*) FROM notification_outbox GROUP BY state
+SELECT 'notification'::text AS kind,state AS status,count(*)::bigint AS count FROM notification_outbox GROUP BY state
 UNION ALL SELECT 'marketing_recipient',status,count(*) FROM marketing_recipients GROUP BY status
 UNION ALL SELECT 'dns',status,count(*) FROM dns_change_plans GROUP BY status
 UNION ALL SELECT 'onboarding',status,count(*) FROM onboarding_tasks GROUP BY status;
-
--- name: PlatformRefreshAIAlerts :exec
-WITH sources AS (
- SELECT 'ai-uncertain:'||id AS key,tenant_id,'ai_requires_review'::text AS kind FROM ai_usage_requests WHERE status='uncertain' OR (status='reserved' AND updated_at<now()-interval '5 minutes')
-), firing AS (
- INSERT INTO operational_alerts(alert_key,tenant_id,kind,state) SELECT key,tenant_id,kind,'firing' FROM sources
- ON CONFLICT(alert_key) DO UPDATE SET state='firing',last_seen_at=now(),resolved_at=NULL RETURNING alert_key
-)
-UPDATE operational_alerts a SET state='resolved',resolved_at=now(),last_seen_at=now()
-WHERE a.kind IN('ai_requires_review','ai_budget_exhausted') AND a.state='firing' AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.key=a.alert_key);
-
--- name: PlatformEnqueueAIAlerts :exec
-INSERT INTO notification_outbox(tenant_id,kind,message_key,params,dedupe_key,channel,state)
-SELECT a.tenant_id,a.kind,'notification.'||a.kind,'{}'::jsonb,a.alert_key||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD'),'in_app','delivered'
-FROM operational_alerts a WHERE a.kind IN('ai_requires_review','ai_budget_exhausted') AND a.state='firing'
-ON CONFLICT(dedupe_key) DO NOTHING;
 
 -- name: PlatformGetSubscriptionNoticeDays :one
 SELECT value FROM settings WHERE scope='platform' AND scope_id=0 AND key='subscription_notice_days';

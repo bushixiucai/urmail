@@ -1,20 +1,14 @@
 import { useMailboxAIConsent } from "./mailbox-ai-consent";
-import {
-  MAILBOX_AI_CONFIGURATION_CHANGED,
-  previewMailboxAI,
-} from "./mailbox-api";
+import { MAILBOX_AI_CONFIGURATION_CHANGED } from "./mailbox-api";
 import { useEffect, useId, useRef, useState } from "react";
-import { AIBudgetSummary } from "@/features/ai/ai-budget-summary";
-import type { AIBudgetStatus } from "@/features/ai/ai-budget";
 import { useTranslation } from "react-i18next";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError } from "@/lib/api/client";
 import {
-  fetchMailboxAIContext,
   fetchMailboxAITarget,
-  fetchMailboxAIBudget,
+  grantMailboxAIConsent,
   MailboxAIOperation,
   MailboxAIResult,
   MailboxAISource,
@@ -52,7 +46,12 @@ export function MailboxAIPanel({
   const [operation, setOperation] = useState<MailboxAIOperation>(
     mode === "read" ? "summarize" : "polish",
   );
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(mode === "read" ? body : "");
+  useEffect(() => {
+    if (mode === "read" && body) {
+      setSelection(body);
+    }
+  }, [mode, body]);
   const [goal, setGoal] = useState("");
   const [language, setLanguage] = useState("en");
   const [includeContext, setIncludeContext] = useState(mode === "read");
@@ -73,7 +72,6 @@ export function MailboxAIPanel({
       setConfirmed(false);
     }
   }, [subject, body, mode]);
-  const [budget, setBudget] = useState<AIBudgetStatus | null>(null);
   const [configurationRevision, setConfigurationRevision] = useState(0);
   const targetGeneration = useRef(0);
   const [applied, setApplied] = useState(false);
@@ -128,7 +126,7 @@ export function MailboxAIPanel({
     cancelConsent();
     setResult(null);
     setConfirmed(false);
-    setSelection("");
+    setSelection(mode === "read" ? body : "");
     setError(null);
     setApplied(false);
   }, [sourceKey, cancelConsent]);
@@ -153,33 +151,6 @@ export function MailboxAIPanel({
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    void fetchMailboxAIBudget(controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted) setBudget(value);
-      })
-      .catch(() => setBudget(null));
-    if (
-      sourceFolder &&
-      sourceUid &&
-      sourceValidity &&
-      (mode === "read" || includeContext || operation === "draft_reply")
-    ) {
-      void fetchMailboxAIContext(
-        {
-          folder_enc: sourceFolder,
-          uid: sourceUid,
-          uid_validity: sourceValidity,
-        },
-        controller.signal,
-      )
-        .then((value) => {
-          if (!controller.signal.aborted) setSelection(value.body);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted)
-            setError(t("page.webmail.ai_source_changed"));
-        });
-    }
     return () => controller.abort();
   }, [
     open,
@@ -216,7 +187,8 @@ export function MailboxAIPanel({
       : []),
   ];
   async function generate() {
-    if (!target?.configuration_digest || !confirmed) return;
+    if (!target?.enabled || target.plugin_enabled === false || !confirmed)
+      return;
     cancel();
     const controller = new AbortController();
     request.current.controller = controller;
@@ -233,26 +205,17 @@ export function MailboxAIPanel({
         (mode === "read" || includeContext || operation === "draft_reply");
       const input = {
         operation,
-        configuration_digest: target.configuration_digest,
-        confirmed: true,
-        request_key: `native-${crypto.randomUUID()}`,
         body: body || goal,
         subject,
         instruction: goal,
         target_language: language,
         ...(useSource ? { ...source, selection } : {}),
       };
-      const preview = await previewMailboxAI(
-        "assist",
-        input,
-        controller.signal,
-      );
-      if (!(await confirmConsent({ ...target, ...preview }, controller.signal)))
-        return;
-      const response = await runMailboxAI(
-        { ...input, content_digest: preview.content_digest },
-        controller.signal,
-      );
+      if (!(await confirmConsent(target, controller.signal))) return;
+      if (target.consent_required) {
+        await grantMailboxAIConsent(true, controller.signal);
+      }
+      const response = await runMailboxAI(input, controller.signal);
       if (
         generation === request.current.generation &&
         !controller.signal.aborted
@@ -273,6 +236,9 @@ export function MailboxAIPanel({
     } finally {
       if (generation === request.current.generation) setBusy(false);
     }
+  }
+  if (target && (!target.enabled || target.plugin_enabled === false)) {
+    return null;
   }
   return (
     <div
@@ -441,7 +407,6 @@ export function MailboxAIPanel({
             />
             <span>{t("page.webmail.ai_confirm_content")}</span>
           </label>
-          <AIBudgetSummary budget={budget} />
           {error && (
             <p role="alert" className="text-destructive">
               {error}

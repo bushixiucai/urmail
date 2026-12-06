@@ -112,11 +112,6 @@ const OpenPlatformPage = lazy(() =>
     default: m.OpenPlatformPage,
   })),
 );
-const AISettingsPage = lazy(() =>
-  import("@/features/ai/ai-settings-page").then((m) => ({
-    default: m.AISettingsPage,
-  })),
-);
 const TgAppPage = lazy(() =>
   import("@/features/tg-app/tg-app-page").then((m) => ({
     default: m.TgAppPage,
@@ -585,16 +580,6 @@ export function App() {
                     <PermissionGate anyOf={["system:read", "system:manage"]}>
                       <LazyPage>
                         <SystemPage />
-                      </LazyPage>
-                    </PermissionGate>
-                  }
-                />
-                <Route
-                  path="ai"
-                  element={
-                    <PermissionGate anyOf={["ai:read", "ai:manage"]}>
-                      <LazyPage>
-                        <AISettingsPage />
                       </LazyPage>
                     </PermissionGate>
                   }

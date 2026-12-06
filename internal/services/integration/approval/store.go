@@ -31,20 +31,20 @@ var (
 
 // Challenge represents a row in identity.approval_challenges.
 type Challenge struct {
-	ID              string    `json:"id"`
-	TenantID        int64     `json:"tenant_id"`
-	UserID          int64     `json:"user_id"`
-	PluginID        string    `json:"plugin_id"`
-	ExternalSubject string    `json:"external_subject"`
-	Purpose         string    `json:"purpose"`
-	MFAPendingToken string    `json:"-"`
-	OriginHost      string    `json:"origin_host"`
-	RequestIP       string    `json:"request_ip"`
-	UserAgent       string    `json:"user_agent"`
-	Status          string    `json:"status"`
-	ExpiresAt       time.Time `json:"expires_at"`
+	ID              string     `json:"id"`
+	TenantID        int64      `json:"tenant_id"`
+	UserID          int64      `json:"user_id"`
+	PluginID        string     `json:"plugin_id"`
+	ExternalSubject string     `json:"external_subject"`
+	Purpose         string     `json:"purpose"`
+	MFAPendingToken string     `json:"-"`
+	OriginHost      string     `json:"origin_host"`
+	RequestIP       string     `json:"request_ip"`
+	UserAgent       string     `json:"user_agent"`
+	Status          string     `json:"status"`
+	ExpiresAt       time.Time  `json:"expires_at"`
 	RespondedAt     *time.Time `json:"responded_at,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 // Store manages generic approval challenges and plugin approval bindings.

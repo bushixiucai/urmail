@@ -7,6 +7,7 @@ import {
   useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useMailboxAICapabilities } from "../../hooks/use-mailbox-ai-capabilities";
 import {
   X,
   KeyRound,
@@ -119,11 +120,18 @@ export function WebmailSettingsDrawer({
   onRemoteImagesPreferenceChanged,
 }: WebmailSettingsDrawerProps) {
   const { t } = useTranslation();
+  const aiCaps = useMailboxAICapabilities(isOpen);
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!aiCaps.loading && !aiCaps.pluginEnabled && activeTab === "ai") {
+      setActiveTab("account");
+    }
+  }, [aiCaps.loading, aiCaps.pluginEnabled, activeTab]);
 
   const openerRef = useRef<HTMLElement | null>(null);
   const openerRecordedRef = useRef(false);
@@ -216,11 +224,15 @@ export function WebmailSettingsDrawer({
         label: t("settings.nav.import", "Import & Export"),
         icon: Upload,
       },
-      {
-        key: "ai",
-        label: t("settings.nav.ai", "AI Control"),
-        icon: Sparkles,
-      },
+      ...(aiCaps.pluginEnabled
+        ? [
+            {
+              key: "ai" as const,
+              label: t("settings.nav.ai", "AI Control"),
+              icon: Sparkles,
+            },
+          ]
+        : []),
       {
         key: "appearance",
         label: t("settings.nav.appearance", "Appearance"),
@@ -338,7 +350,9 @@ export function WebmailSettingsDrawer({
               )}
               {activeTab === "forwarding" && <ForwardingSection />}
               {activeTab === "import" && <ImportMigrationSection />}
-              {activeTab === "ai" && <AiSettingsSection />}
+              {activeTab === "ai" && aiCaps.pluginEnabled && (
+                <AiSettingsSection />
+              )}
               {activeTab === "appearance" && (
                 <section
                   data-testid="settings-appearance-section"

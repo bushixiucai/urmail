@@ -18,35 +18,40 @@ vi.mock("react-i18next", () => {
 vi.mock("./mailbox-api", async (original) => ({
   ...(await original<typeof import("./mailbox-api")>()),
   fetchMailboxAITarget: vi.fn(),
-  getMailboxSettings: vi.fn(),
-  fetchMailboxAIContext: vi.fn(),
-  previewMailboxAI: vi.fn(),
+  fetchMailboxAISettings: vi.fn(),
+  grantMailboxAIConsent: vi.fn(),
   runMailboxAI: vi.fn(),
-  fetchMailboxAIBudget: vi.fn(),
 }));
 beforeEach(() => {
   vi.mocked(api.fetchMailboxAITarget).mockResolvedValue({
     enabled: true,
+    plugin_enabled: true,
     allowed: true,
-    configuration_digest: "cfg",
     provider: "openai",
     model: "test",
+    consent_required: true,
   });
-  vi.mocked(api.getMailboxSettings).mockResolvedValue({
-    preferences: {},
-  } as api.MailboxSettingsView);
-  vi.mocked(api.fetchMailboxAIContext).mockResolvedValue({
-    body: "selected content",
-    subject: "A",
-    truncated: false,
+  vi.mocked(api.fetchMailboxAISettings).mockResolvedValue({
+    ai: {
+      use_custom: false,
+      provider: "openai",
+      endpoint: "",
+      model: "",
+      key_configured: false,
+    },
+    personal_byok_mode: "public",
+    approved_endpoints: [],
+    cloud_consented: false,
+    quota: {
+      daily_call_limit: 0,
+      used_calls: 0,
+      daily_token_limit: 0,
+      used_tokens: 0,
+    },
   });
-  vi.mocked(api.previewMailboxAI).mockResolvedValue({
-    content_digest: "content-hash",
-    messages: [{ role: "user", content: "Exactly selected content" }],
+  vi.mocked(api.grantMailboxAIConsent).mockResolvedValue({
+    cloud_consented: true,
   });
-  // resetAllMocks strips implementations; default the budget probe to the
-  // offline path the real module took before this factory entry existed.
-  vi.mocked(api.fetchMailboxAIBudget).mockRejectedValue(new Error("offline"));
 });
 afterEach(() => {
   cleanup();
@@ -71,25 +76,31 @@ const props = () => ({
   onCitation: vi.fn(),
   onApplyAIProposal: vi.fn(),
 });
-async function preview() {
+async function startConsent() {
   await waitFor(() => expect(api.fetchMailboxAITarget).toHaveBeenCalled());
+  await act(async () => {
+    await Promise.resolve();
+  });
   fireEvent.click(screen.getByText("page.webmail.ai_quick_reply"));
-  await screen.findByText(/Exactly selected content/);
+  await screen.findByText("page.webmail.ai_confirm_execute");
   expect(api.runMailboxAI).not.toHaveBeenCalled();
 }
-it("exports only after the exact server preview is explicitly confirmed", async () => {
+it("executes only after consent is confirmed when consent_required is true", async () => {
   vi.mocked(api.runMailboxAI).mockResolvedValue({
     result: { body: "Reply A" },
   });
   render(<MailboxAIDrawer {...props()} detail={message(1, "A")} />);
-  await preview();
+  await startConsent();
   fireEvent.click(screen.getByText("page.webmail.ai_confirm_execute"));
   await screen.findByText("Reply A");
+  expect(api.grantMailboxAIConsent).toHaveBeenCalledWith(
+    true,
+    expect.any(AbortSignal),
+  );
   expect(api.runMailboxAI).toHaveBeenCalledWith(
     expect.objectContaining({
       uid: 1,
       operation: "draft_reply",
-      content_digest: "content-hash",
     }),
     expect.any(AbortSignal),
   );
@@ -97,7 +108,7 @@ it("exports only after the exact server preview is explicitly confirmed", async 
 it("cancels the pending confirmation when its message changes", async () => {
   const p = props();
   const view = render(<MailboxAIDrawer {...p} detail={message(1, "A")} />);
-  await preview();
+  await startConsent();
   view.rerender(<MailboxAIDrawer {...p} detail={message(2, "B")} />);
   expect(screen.queryByText("page.webmail.ai_confirm_execute")).toBeNull();
   expect(api.runMailboxAI).not.toHaveBeenCalled();
@@ -112,7 +123,7 @@ it("never displays or applies a late proposal from another message", async () =>
   );
   const p = props();
   const view = render(<MailboxAIDrawer {...p} detail={message(1, "A")} />);
-  await preview();
+  await startConsent();
   fireEvent.click(screen.getByText("page.webmail.ai_confirm_execute"));
   await waitFor(() => expect(api.runMailboxAI).toHaveBeenCalledTimes(1));
   view.rerender(<MailboxAIDrawer {...p} detail={message(2, "B")} />);
@@ -122,20 +133,13 @@ it("never displays or applies a late proposal from another message", async () =>
   expect(screen.queryByText("Confidential reply for A")).toBeNull();
   expect(p.onApplyAIProposal).not.toHaveBeenCalled();
 });
-
-it("shows the exhausted-quota recovery time in h23 shape (QA P3-3)", async () => {
-  const { waitFor } = await import("@testing-library/react");
-  vi.mocked(api.fetchMailboxAIBudget).mockResolvedValue({
-    entitlement: {
-      available: false,
-      calls_remaining: 0,
-      call_limit: 100,
-      period_end: "2026-11-28T15:04:00",
-    },
-  } as never);
-  render(<MailboxAIDrawer {...props()} detail={message(1, "A")} />);
-  await waitFor(() => {
-    expect(screen.getByText(/ai_quota_recovery \[15:04\]/)).toBeTruthy();
+it("hides drawer when plugin_enabled is false", async () => {
+  vi.mocked(api.fetchMailboxAITarget).mockResolvedValueOnce({
+    enabled: false,
+    plugin_enabled: false,
+    allowed: false,
   });
-  expect(screen.queryByText(/AM|PM/)).toBeNull();
+  render(<MailboxAIDrawer {...props()} detail={message(1, "A")} />);
+  await waitFor(() => expect(api.fetchMailboxAITarget).toHaveBeenCalled());
+  expect(screen.queryByText("page.webmail.ai_quick_reply")).toBeNull();
 });

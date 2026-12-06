@@ -7,8 +7,8 @@ import (
 
 func TestAllPermissionsAndPresets(t *testing.T) {
 	all := AllPermissions()
-	if len(all) != 32 {
-		t.Fatalf("expected 32 permissions, got %d", len(all))
+	if len(all) != 30 {
+		t.Fatalf("expected 30 permissions, got %d", len(all))
 	}
 	clean, err := ValidatePermissions([]string{PermDomainsWrite, PermDomainsRead, PermDomainsRead})
 	if err != nil {

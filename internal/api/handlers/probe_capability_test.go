@@ -11,10 +11,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/store"
 )
 
 func TestProbeCapabilitiesCannotExposePoolOrUnrestrictedTransactions(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeFor[DomainVerificationRepository](), reflect.TypeFor[AIHealthRepository]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[DomainVerificationRepository]()} {
 		for i := 0; i < typ.NumMethod(); i++ {
 			method := typ.Method(i)
 			for j := 0; j < method.Type.NumOut(); j++ {
@@ -25,7 +26,7 @@ func TestProbeCapabilitiesCannotExposePoolOrUnrestrictedTransactions(t *testing.
 			}
 		}
 	}
-	for _, typ := range []reflect.Type{reflect.TypeFor[DomainVerificationHandler](), reflect.TypeFor[AIHealthHandler]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[DomainVerificationHandler]()} {
 		if _, ok := typ.FieldByName("Pool"); ok {
 			t.Fatalf("%s exposes pool", typ)
 		}
@@ -35,8 +36,7 @@ func TestProbeCapabilitiesCannotExposePoolOrUnrestrictedTransactions(t *testing.
 	}
 }
 func TestProbesRefuseWholeRequestTransactionMiddleware(t *testing.T) {
-	repo := &healthProbeFake{version: 1, authorized: true}
-	for _, h := range []gin.HandlerFunc{(&DomainHandler{Verification: domainStoreProbeFake{&shapeFakeDomainStore{}}}).Verify, (&AIConfigurationHandler{HealthRepository: repo}).Health} {
+	for _, h := range []gin.HandlerFunc{(&DomainHandler{Verification: domainStoreProbeFake{&shapeFakeDomainStore{}}}).Verify} {
 		r := probeRouter(func(c *gin.Context) { c.Set(middleware.ContextQueries, struct{}{}); h(c) })
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))
@@ -49,7 +49,7 @@ func TestProbeRepositoryRejectsMissingScope(t *testing.T) {
 	if _, err := NewDomainVerificationRepository(nil).ReadVerification(context.Background(), ProbeActor{}, 1); !errors.Is(err, ErrProbeForbidden) {
 		t.Fatalf("unscoped domain: %v", err)
 	}
-	if _, err := NewAIHealthRepository(nil).ReadHealth(context.Background(), ProbeActor{}); !errors.Is(err, ErrProbeForbidden) {
-		t.Fatalf("unscoped AI: %v", err)
+	if _, err := NewDomainVerificationRepository(nil).CompleteVerification(context.Background(), ProbeActor{}, store.GetDomainByIDRow{}); !errors.Is(err, ErrProbeForbidden) {
+		t.Fatalf("unscoped complete: %v", err)
 	}
 }

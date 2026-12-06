@@ -22,6 +22,7 @@ import { FontColorMark } from "@/features/webmail/mailbox-editor";
 import type { MailboxSnippet } from "@/features/webmail/mailbox-api";
 import { useDismissable } from "../hooks/use-dismissable";
 import { WebmailSelectionPolish } from "./ai/webmail-selection-polish";
+import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 
 export interface WebmailEditorApi {
   insertContent: (text: string) => void;
@@ -81,6 +82,7 @@ export function WebmailEditorTiptap({
   editorApiRef,
 }: WebmailEditorTiptapProps) {
   const { t } = useTranslation();
+  const aiCaps = useMailboxAICapabilities();
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const snippetsRef = useRef(snippets);
@@ -317,7 +319,7 @@ export function WebmailEditorTiptap({
           </button>
         </div>
 
-        {polishSelection && (
+        {aiCaps.canWriteAssist && polishSelection && (
           <WebmailSelectionPolish
             selectedText={polishSelection.text}
             draftBody={draftPlainText}
@@ -622,7 +624,7 @@ export function WebmailEditorTiptap({
         </div>
       </div>
 
-      {polishSelection && (
+      {aiCaps.canWriteAssist && polishSelection && (
         <WebmailSelectionPolish
           selectedText={polishSelection.text}
           draftBody={draftPlainText}

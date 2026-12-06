@@ -11,7 +11,6 @@ import (
 )
 
 type Querier interface {
-	AICloudAuthorized(ctx context.Context, arg AICloudAuthorizedParams) (bool, error)
 	AbandonDNSPlan(ctx context.Context, arg AbandonDNSPlanParams) error
 	ActivateArchiveRetention(ctx context.Context, arg ActivateArchiveRetentionParams) error
 	// Tenant-scoped marketing suppression operations.
@@ -139,8 +138,6 @@ type Querier interface {
 	DeleteDomain(ctx context.Context, arg DeleteDomainParams) error
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) error
-	DeleteMailboxAIChunkFolder(ctx context.Context, arg DeleteMailboxAIChunkFolderParams) (int64, error)
-	DeleteMailboxAIChunkMessages(ctx context.Context, arg DeleteMailboxAIChunkMessagesParams) (int64, error)
 	DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error
 	DeletePlatformDNSCredential(ctx context.Context, arg DeletePlatformDNSCredentialParams) error
 	DeleteSession(ctx context.Context, id string) error
@@ -187,7 +184,6 @@ type Querier interface {
 	GetDomainTransportSecurity(ctx context.Context, arg GetDomainTransportSecurityParams) (DomainTransportSecurity, error)
 	GetDomainWorkflowFields(ctx context.Context, arg GetDomainWorkflowFieldsParams) (GetDomainWorkflowFieldsRow, error)
 	GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error)
-	GetMailboxAIChunk(ctx context.Context, arg GetMailboxAIChunkParams) (GetMailboxAIChunkRow, error)
 	GetMailboxByAddress(ctx context.Context, arg GetMailboxByAddressParams) (GetMailboxByAddressRow, error)
 	GetMailboxByID(ctx context.Context, arg GetMailboxByIDParams) (GetMailboxByIDRow, error)
 	// Platform-side daily-sent usage queries used by the SMTP policy service
@@ -245,7 +241,6 @@ type Querier interface {
 	// without any queries; writes are wired by the platform side later.
 	InsertArchiveEntry(ctx context.Context, arg InsertArchiveEntryParams) (ArchiveEntries, error)
 	InsertCaddySiteRoute(ctx context.Context, arg InsertCaddySiteRouteParams) (CaddySiteRoutes, error)
-	InsertMailboxAIChunk(ctx context.Context, arg InsertMailboxAIChunkParams) (int64, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
 	ListArchiveEntriesByTenant(ctx context.Context, arg ListArchiveEntriesByTenantParams) ([]ArchiveEntries, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
@@ -303,11 +298,6 @@ type Querier interface {
 	LockMailboxImportOwner(ctx context.Context, arg LockMailboxImportOwnerParams) (LockMailboxImportOwnerRow, error)
 	LockMailboxImportTenantBudget(ctx context.Context, tenantID int64) error
 	MailServiceAllowed(ctx context.Context, dollar_1 int64) (bool, error)
-	// Mailbox-scoped retrieval index queries for cross-mail AI Q&A.
-	// Every statement repeats the tenant and mailbox predicates; RLS on
-	// mailbox_ai_chunks is the authoritative boundary fail-closing without a
-	// mailbox principal context.
-	MailboxAIChunkMessageStates(ctx context.Context, arg MailboxAIChunkMessageStatesParams) ([]MailboxAIChunkMessageStatesRow, error)
 	MailboxEASPingCollectionChanged(ctx context.Context, arg MailboxEASPingCollectionChangedParams) (bool, error)
 	MailboxImportItemViews(ctx context.Context, arg MailboxImportItemViewsParams) ([]byte, error)
 	MailboxImportRecoverExpiredLeases(ctx context.Context, arg MailboxImportRecoverExpiredLeasesParams) error
@@ -332,8 +322,6 @@ type Querier interface {
 	ObserveDomainTransportSecurity(ctx context.Context, arg ObserveDomainTransportSecurityParams) (int64, error)
 	PauseMarketingFlowDefinition(ctx context.Context, arg PauseMarketingFlowDefinitionParams) error
 	PauseMarketingRuntimeFlows(ctx context.Context, arg PauseMarketingRuntimeFlowsParams) error
-	PlatformAIQuotaUsage(ctx context.Context, arg PlatformAIQuotaUsageParams) (PlatformAIQuotaUsageRow, error)
-	PlatformAIUsage(ctx context.Context, tenantID int64) ([]PlatformAIUsageRow, error)
 	PlatformAcceptMailboxScheduledSend(ctx context.Context, arg PlatformAcceptMailboxScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformAckMailboxPasswordRevocation(ctx context.Context, arg PlatformAckMailboxPasswordRevocationParams) (int64, error)
 	PlatformAcknowledgeCalendarReminder(ctx context.Context, arg PlatformAcknowledgeCalendarReminderParams) (int64, error)
@@ -428,8 +416,6 @@ type Querier interface {
 	PlatformCompleteRecall(ctx context.Context, arg PlatformCompleteRecallParams) (PlatformCompleteRecallRow, error)
 	PlatformCompleteScheduledSentCopy(ctx context.Context, arg PlatformCompleteScheduledSentCopyParams) (MailboxScheduledSends, error)
 	PlatformCompleteSendCopy(ctx context.Context, arg PlatformCompleteSendCopyParams) (MailboxSendReceipts, error)
-	PlatformConfigureTenantAI(ctx context.Context, arg PlatformConfigureTenantAIParams) error
-	PlatformConfigureTenantAIGovernance(ctx context.Context, arg PlatformConfigureTenantAIGovernanceParams) error
 	PlatformConfirmDomainRecovery(ctx context.Context, arg PlatformConfirmDomainRecoveryParams) (int64, error)
 	PlatformConsumeBrandHostChallenge(ctx context.Context, hostname string) (int64, error)
 	PlatformConsumeMailboxTicket(ctx context.Context, arg PlatformConsumeMailboxTicketParams) (PlatformConsumeMailboxTicketRow, error)
@@ -483,7 +469,6 @@ type Querier interface {
 	PlatformDraftReplacementPending(ctx context.Context, arg PlatformDraftReplacementPendingParams) (bool, error)
 	PlatformDraftSendLocked(ctx context.Context, arg PlatformDraftSendLockedParams) (pgtype.Bool, error)
 	PlatformEncryptLegacyMFASecret(ctx context.Context, arg PlatformEncryptLegacyMFASecretParams) (int64, error)
-	PlatformEnqueueAIAlerts(ctx context.Context) error
 	PlatformEnqueueDNSOnboardingAlerts(ctx context.Context) error
 	PlatformEnqueueNotification(ctx context.Context, arg PlatformEnqueueNotificationParams) error
 	PlatformEnqueueObservabilityAlerts(ctx context.Context) error
@@ -495,7 +480,6 @@ type Querier interface {
 	// Platform mutations share the request's audited transaction.
 	PlatformEnsureManagedBrand(ctx context.Context, arg PlatformEnsureManagedBrandParams) (int64, error)
 	PlatformEvidenceVisible(ctx context.Context, arg PlatformEvidenceVisibleParams) (bool, error)
-	PlatformExpireAIReservations(ctx context.Context, tenantID int64) error
 	PlatformExpireArchiveApprovals(ctx context.Context) (int64, error)
 	PlatformExpireDNSClaims(ctx context.Context) (int64, error)
 	PlatformExpireOnboarding(ctx context.Context) (int64, error)
@@ -507,7 +491,6 @@ type Querier interface {
 	PlatformFindManagedUser(ctx context.Context, email string) (int64, error)
 	PlatformFindSchedulingEvent(ctx context.Context, arg PlatformFindSchedulingEventParams) (MailboxEvents, error)
 	PlatformFindTLSReportFingerprint(ctx context.Context, arg PlatformFindTLSReportFingerprintParams) (string, error)
-	PlatformFinishAIRequest(ctx context.Context, arg PlatformFinishAIRequestParams) (int64, error)
 	PlatformFinishArchivePurge(ctx context.Context, arg PlatformFinishArchivePurgeParams) error
 	PlatformFinishCalendarInvitation(ctx context.Context, arg PlatformFinishCalendarInvitationParams) (int64, error)
 	PlatformFinishCalendarResponse(ctx context.Context, arg PlatformFinishCalendarResponseParams) (int64, error)
@@ -521,9 +504,6 @@ type Querier interface {
 	PlatformFinishSendReceipt(ctx context.Context, arg PlatformFinishSendReceiptParams) (MailboxSendReceipts, error)
 	PlatformFreezeScheduledSend(ctx context.Context, arg PlatformFreezeScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformGetACMESettings(ctx context.Context, tenantID int64) (AcmeSettings, error)
-	PlatformGetAIDraft(ctx context.Context, arg PlatformGetAIDraftParams) (PlatformGetAIDraftRow, error)
-	PlatformGetAIProvider(ctx context.Context, tenantID int64) (AiProviderConfigs, error)
-	PlatformGetAIRequest(ctx context.Context, arg PlatformGetAIRequestParams) (AiUsageRequests, error)
 	PlatformGetActiveMarketingChannel(ctx context.Context, tenantID int64) (PlatformGetActiveMarketingChannelRow, error)
 	PlatformGetAddressbookByName(ctx context.Context, arg PlatformGetAddressbookByNameParams) (MailboxAddressbooks, error)
 	PlatformGetBrandHostChallenge(ctx context.Context, hostname string) (BrandHostChallenges, error)
@@ -556,7 +536,6 @@ type Querier interface {
 	// transaction, so these queries live in a platform_*.sql file.
 	PlatformGetMailboxByAddress(ctx context.Context, address string) (PlatformGetMailboxByAddressRow, error)
 	PlatformGetMailboxMFAState(ctx context.Context, arg PlatformGetMailboxMFAStateParams) (PlatformGetMailboxMFAStateRow, error)
-	PlatformGetMailboxPhishingFinding(ctx context.Context, arg PlatformGetMailboxPhishingFindingParams) (PlatformGetMailboxPhishingFindingRow, error)
 	PlatformGetMailboxQuota(ctx context.Context, arg PlatformGetMailboxQuotaParams) (PlatformGetMailboxQuotaRow, error)
 	PlatformGetMailboxScheduledSend(ctx context.Context, arg PlatformGetMailboxScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformGetMailboxScheduledSendAddress(ctx context.Context, arg PlatformGetMailboxScheduledSendAddressParams) (string, error)
@@ -601,7 +580,6 @@ type Querier interface {
 	PlatformInboundAllowed(ctx context.Context, splitPart string) (bool, error)
 	PlatformIndexArchiveContent(ctx context.Context, arg PlatformIndexArchiveContentParams) error
 	PlatformIndexArchiveCopy(ctx context.Context, arg PlatformIndexArchiveCopyParams) (PlatformIndexArchiveCopyRow, error)
-	PlatformInsertAIDraft(ctx context.Context, arg PlatformInsertAIDraftParams) (PlatformInsertAIDraftRow, error)
 	PlatformInsertArchiveEntry(ctx context.Context, arg PlatformInsertArchiveEntryParams) error
 	// Platform queries for brand-host ownership verification (OPS-101).
 	// Host lifecycle rows are not tenant-scoped data (platform_*.sql exemption).
@@ -690,7 +668,6 @@ type Querier interface {
 	PlatformListTenantDirectoryContacts(ctx context.Context, tenantID int64) ([]TenantDirectoryContacts, error)
 	PlatformListTenants(ctx context.Context) ([]PlatformListTenantsRow, error)
 	PlatformListTransportSecurity(ctx context.Context) ([]PlatformListTransportSecurityRow, error)
-	PlatformLockAIQuotaTenantReader(ctx context.Context, arg PlatformLockAIQuotaTenantReaderParams) (int64, error)
 	PlatformLockAliasSenderMailboxes(ctx context.Context, arg PlatformLockAliasSenderMailboxesParams) ([]string, error)
 	// Privileged, audited maintenance of explicit sender identities; no content access.
 	PlatformLockAliasSenderTarget(ctx context.Context, arg PlatformLockAliasSenderTargetParams) (PlatformLockAliasSenderTargetRow, error)
@@ -706,7 +683,6 @@ type Querier interface {
 	PlatformLockLegacyImportTarget(ctx context.Context, arg PlatformLockLegacyImportTargetParams) (int64, error)
 	PlatformLockLegacyMFASecrets(ctx context.Context, limit int32) ([]PlatformLockLegacyMFASecretsRow, error)
 	PlatformLockMailboxForwardingRules(ctx context.Context, arg PlatformLockMailboxForwardingRulesParams) (PlatformLockMailboxForwardingRulesRow, error)
-	PlatformLockPlatformAdmin(ctx context.Context, id int64) (int64, error)
 	PlatformLockRecallAuthority(ctx context.Context, arg PlatformLockRecallAuthorityParams) (int64, error)
 	PlatformLockRecallForExpunge(ctx context.Context, arg PlatformLockRecallForExpungeParams) (PlatformLockRecallForExpungeRow, error)
 	PlatformLockRecallMailbox(ctx context.Context, arg PlatformLockRecallMailboxParams) (string, error)
@@ -746,7 +722,6 @@ type Querier interface {
 	PlatformOperationalStateCounts(ctx context.Context) ([]PlatformOperationalStateCountsRow, error)
 	// Platform administration queries (no tenant scope; platform role only).
 	PlatformOverview(ctx context.Context) (PlatformOverviewRow, error)
-	PlatformPendingAIUsage(ctx context.Context, tenantID int64) ([]PlatformPendingAIUsageRow, error)
 	PlatformPrepareOnboardingTenant(ctx context.Context, id int64) error
 	PlatformProvisioningCertificateAllowed(ctx context.Context, fqdn string) (bool, error)
 	PlatformPruneMailboxSessions(ctx context.Context) error
@@ -789,7 +764,6 @@ type Querier interface {
 	PlatformRecoverMarketingSubmissions(ctx context.Context) (int64, error)
 	PlatformRecoverSendReceipts(ctx context.Context) (int64, error)
 	PlatformRecoverStaleMailboxScheduledSends(ctx context.Context) (int64, error)
-	PlatformRefreshAIAlerts(ctx context.Context) error
 	PlatformRefreshDNSOnboardingAlerts(ctx context.Context) error
 	PlatformRehashPanelPassword(ctx context.Context, arg PlatformRehashPanelPasswordParams) (int64, error)
 	PlatformReleaseDraftSessionLock(ctx context.Context, arg PlatformReleaseDraftSessionLockParams) (bool, error)
@@ -805,11 +779,8 @@ type Querier interface {
 	PlatformReplySupportTicket(ctx context.Context, arg PlatformReplySupportTicketParams) (TicketMessages, error)
 	PlatformRequeueMailboxScheduledSend(ctx context.Context, arg PlatformRequeueMailboxScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformRescheduleMailboxScheduledSend(ctx context.Context, arg PlatformRescheduleMailboxScheduledSendParams) (MailboxScheduledSends, error)
-	PlatformReserveAIRequest(ctx context.Context, arg PlatformReserveAIRequestParams) (AiUsageRequests, error)
-	PlatformReserveMailboxAIRequest(ctx context.Context, arg PlatformReserveMailboxAIRequestParams) (AiUsageRequests, error)
 	PlatformResetBrandTheme(ctx context.Context, id int64) (int64, error)
 	PlatformResetDeliveryQueueContexts(ctx context.Context, stream string) error
-	PlatformResolveAIUsage(ctx context.Context, arg PlatformResolveAIUsageParams) (PlatformResolveAIUsageRow, error)
 	// Platform resource IDs and tenant IDs are different namespaces.
 	PlatformResolveAuditTargetTenant(ctx context.Context, arg PlatformResolveAuditTargetTenantParams) (int64, error)
 	PlatformResolveDeliveryMailboxTenant(ctx context.Context, address string) (int64, error)
@@ -831,9 +802,6 @@ type Querier interface {
 	PlatformSearchContacts(ctx context.Context, arg PlatformSearchContactsParams) ([]MailboxContacts, error)
 	PlatformSearchContactsRich(ctx context.Context, arg PlatformSearchContactsRichParams) ([]MailboxContacts, error)
 	PlatformSearchPublishedCorporateContacts(ctx context.Context, arg PlatformSearchPublishedCorporateContactsParams) ([]TenantDirectoryContacts, error)
-	PlatformSetAIBudget(ctx context.Context, arg PlatformSetAIBudgetParams) error
-	PlatformSetAIProvider(ctx context.Context, arg PlatformSetAIProviderParams) (AiProviderConfigs, error)
-	PlatformSetActiveAIService(ctx context.Context, arg PlatformSetActiveAIServiceParams) error
 	PlatformSetAliasSenderLogins(ctx context.Context, arg PlatformSetAliasSenderLoginsParams) (int64, error)
 	PlatformSetArchiveOriginalHash(ctx context.Context, arg PlatformSetArchiveOriginalHashParams) error
 	PlatformSetBrandHostLifecycle(ctx context.Context, arg PlatformSetBrandHostLifecycleParams) (int64, error)
@@ -844,7 +812,6 @@ type Querier interface {
 	PlatformSetLegacyDKIM(ctx context.Context, arg PlatformSetLegacyDKIMParams) (int64, error)
 	PlatformSetMailboxMFAConfig(ctx context.Context, arg PlatformSetMailboxMFAConfigParams) (int64, error)
 	PlatformSetMailboxSieve(ctx context.Context, arg PlatformSetMailboxSieveParams) (int64, error)
-	PlatformSetNonplatformAIQuota(ctx context.Context, arg PlatformSetNonplatformAIQuotaParams) error
 	PlatformSetOperationalCondition(ctx context.Context, arg PlatformSetOperationalConditionParams) error
 	PlatformSetTenantDirectorySettings(ctx context.Context, arg PlatformSetTenantDirectorySettingsParams) (TenantDirectorySettings, error)
 	PlatformSetTenantOwner(ctx context.Context, arg PlatformSetTenantOwnerParams) (int64, error)
@@ -857,7 +824,6 @@ type Querier interface {
 	PlatformSoftDeleteEventsByCalendar(ctx context.Context, arg PlatformSoftDeleteEventsByCalendarParams) error
 	PlatformSubmitDNSAction(ctx context.Context, arg PlatformSubmitDNSActionParams) (int64, error)
 	PlatformSubmitDNSRollback(ctx context.Context, arg PlatformSubmitDNSRollbackParams) (int64, error)
-	PlatformSumAIUsageBetween(ctx context.Context, arg PlatformSumAIUsageBetweenParams) (PlatformSumAIUsageBetweenRow, error)
 	PlatformTakeMailboxDailyQuota(ctx context.Context, arg PlatformTakeMailboxDailyQuotaParams) (bool, error)
 	PlatformTakeReminderScan(ctx context.Context) ([]MailboxEvents, error)
 	PlatformTakeoverLegacySieve(ctx context.Context, arg PlatformTakeoverLegacySieveParams) (int64, error)
@@ -865,7 +831,6 @@ type Querier interface {
 	PlatformTouchMailboxAppPasswordLastUsed(ctx context.Context, arg PlatformTouchMailboxAppPasswordLastUsedParams) error
 	PlatformTransportCertificateAllowed(ctx context.Context, fqdn string) (bool, error)
 	PlatformUnbindBrandHost(ctx context.Context, hostname string) (int64, error)
-	PlatformUpdateAIDraft(ctx context.Context, arg PlatformUpdateAIDraftParams) (int64, error)
 	PlatformUpdateAnnouncement(ctx context.Context, arg PlatformUpdateAnnouncementParams) (Announcements, error)
 	PlatformUpdateCalendar(ctx context.Context, arg PlatformUpdateCalendarParams) (MailboxCalendars, error)
 	PlatformUpdateContact(ctx context.Context, arg PlatformUpdateContactParams) (PlatformUpdateContactRow, error)
@@ -885,7 +850,6 @@ type Querier interface {
 	PlatformUpsertBrandSetting(ctx context.Context, arg PlatformUpsertBrandSettingParams) error
 	PlatformUpsertChannel(ctx context.Context, arg PlatformUpsertChannelParams) (Channels, error)
 	PlatformUpsertMailboxForwardingTarget(ctx context.Context, arg PlatformUpsertMailboxForwardingTargetParams) (PlatformUpsertMailboxForwardingTargetRow, error)
-	PlatformUpsertMailboxPhishingFinding(ctx context.Context, arg PlatformUpsertMailboxPhishingFindingParams) error
 	PlatformUpsertMailboxSnooze(ctx context.Context, arg PlatformUpsertMailboxSnoozeParams) (Snoozes, error)
 	PlatformUpsertRecentRecipient(ctx context.Context, arg PlatformUpsertRecentRecipientParams) error
 	PlatformUpsertSetting(ctx context.Context, arg PlatformUpsertSettingParams) error
@@ -899,7 +863,6 @@ type Querier interface {
 	PublicBrandBySlug(ctx context.Context, slug string) (PublicBrandBySlugRow, error)
 	PublishDomainTransportSecurity(ctx context.Context, arg PublishDomainTransportSecurityParams) (DomainTransportSecurity, error)
 	PublishMarketingFlowDefinition(ctx context.Context, arg PublishMarketingFlowDefinitionParams) error
-	PurgeMailboxAIChunks(ctx context.Context, arg PurgeMailboxAIChunksParams) (int64, error)
 	RecallMessageCopies(ctx context.Context, arg RecallMessageCopiesParams) ([]RecallMessageCopiesRow, error)
 	// A conflict returns zero rows so the collector can recognize a safe replay.
 	// Compatibility writes hash the typed canonical payload; unknown tenant IDs
@@ -923,8 +886,6 @@ type Querier interface {
 	SavePlatformDNSCredential(ctx context.Context, arg SavePlatformDNSCredentialParams) (int64, error)
 	ScheduleMarketingCampaign(ctx context.Context, arg ScheduleMarketingCampaignParams) (string, error)
 	SearchArchiveContent(ctx context.Context, arg SearchArchiveContentParams) ([]SearchArchiveContentRow, error)
-	SearchMailboxAIChunks(ctx context.Context, arg SearchMailboxAIChunksParams) ([]SearchMailboxAIChunksRow, error)
-	SearchMailboxAIChunksInScope(ctx context.Context, arg SearchMailboxAIChunksInScopeParams) ([]SearchMailboxAIChunksInScopeRow, error)
 	SetArchiveEntryLegalHold(ctx context.Context, arg SetArchiveEntryLegalHoldParams) (ArchiveEntries, error)
 	SetMFASecret(ctx context.Context, arg SetMFASecretParams) error
 	SetMailboxEASPingConfig(ctx context.Context, arg SetMailboxEASPingConfigParams) (int64, error)
@@ -937,7 +898,6 @@ type Querier interface {
 	StopMarketingFlowInstance(ctx context.Context, arg StopMarketingFlowInstanceParams) (int64, error)
 	StoreRecallReviewPreview(ctx context.Context, arg StoreRecallReviewPreviewParams) (StoreRecallReviewPreviewRow, error)
 	SupportDiagnosticMailboxCounts(ctx context.Context, tenantID int64) (SupportDiagnosticMailboxCountsRow, error)
-	TenantConsentAICloud(ctx context.Context, arg TenantConsentAICloudParams) error
 	// Tenant outcomes use the last observation per queue lifecycle/recipient,
 	// not the number of log lines or deferred retries.
 	TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDeliveryOutcomeCountsParams) ([]TenantDeliveryOutcomeCountsRow, error)

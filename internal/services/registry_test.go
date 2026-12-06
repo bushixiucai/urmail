@@ -24,7 +24,6 @@ func TestRegistryAllServices(t *testing.T) {
 		"provisioning",
 		"mailbox",
 		"messaging",
-		"ai",
 		"compliance",
 		"integration",
 		"ops",
@@ -195,7 +194,6 @@ func TestAllInOneBufconnAndHealth(t *testing.T) {
 	}{
 		{"provisioning", "urmail.v2.ProvisioningService"},
 		{"messaging", "urmail.v2.MessagingService"},
-		{"ai", "urmail.v2.AIService"},
 		{"compliance", "urmail.v2.ComplianceService"},
 		{"integration", "urmail.v2.IntegrationService"},
 		{"ops", "urmail.v2.OpsService"},

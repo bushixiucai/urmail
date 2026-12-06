@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,28 +11,39 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
 func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
-	p, principal := mailboxAIFixture(t, 100)
-	seatAIPlatformBudget(t, p, principal.TenantID)
 	ctx := context.Background()
-	var uid int64
-	if err := p.QueryRow(ctx, "SELECT user_id FROM user_tenant_roles WHERE tenant_id=$1 AND role='owner'", principal.TenantID).Scan(&uid); err != nil {
+	p, err := db.OpenPlatform(ctx, testdb.New(t))
+	if err != nil {
 		t.Fatal(err)
 	}
-	actor := ProbeActor{TenantID: principal.TenantID, UserID: uid}
+	defer p.Close()
+	var brandID, tenantID, uid int64
+	if err = p.QueryRow(ctx, "INSERT INTO brands(slug,name) VALUES('probe-brand','Probe Brand') RETURNING id").Scan(&brandID); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.QueryRow(ctx, "INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'Probe Tenant','probe-tenant','active') RETURNING id", brandID).Scan(&tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.QueryRow(ctx, "INSERT INTO users(email,password_hash,status) VALUES('probe-owner@example.test','hash','active') RETURNING id").Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Exec(ctx, "INSERT INTO user_tenant_roles(tenant_id,user_id,role) VALUES($1,$2,'owner')", tenantID, uid); err != nil {
+		t.Fatal(err)
+	}
+	actor := ProbeActor{TenantID: tenantID, UserID: uid}
 	app, err := db.OpenApp(ctx, p.Config().ConnString())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 	domainRepo := NewDomainVerificationRepository(app)
-	aiRepo := NewAIHealthRepository(p)
 	var domainID int64
 	if err = p.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,status,verification_token) VALUES($1,'probe.example.test','pending_dns','proof') RETURNING id", actor.TenantID).Scan(&domainID); err != nil {
 		t.Fatal(err)
@@ -67,7 +77,7 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 			t.Fatal("probe retained tenant lock across network")
 		}
 	}
-	for _, kind := range []string{"domain", "ai"} {
+	for _, kind := range []string{"domain"} {
 		for _, change := range []string{"none", "version", "authorization"} {
 			t.Run(kind+"/"+change, func(t *testing.T) {
 				if _, e := p.Exec(ctx, "UPDATE user_tenant_roles SET role='owner' WHERE tenant_id=$1 AND user_id=$2", actor.TenantID, actor.UserID); e != nil {
@@ -86,18 +96,13 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 					<-release
 				}
 				var handler gin.HandlerFunc
-				if kind == "domain" {
-					if _, e := p.Exec(ctx, "UPDATE domains SET status='pending_dns',verified_at=NULL,verification_token='proof' WHERE tenant_id=$1 AND id=$2", actor.TenantID, domainID); e != nil {
-						t.Fatal(e)
-					}
-					h := &DomainHandler{Verification: domainRepo, LookupTXT: func(c context.Context, _ string) ([]string, error) { network(c); return []string{"proof"}, nil }}
-					handler = func(c *gin.Context) {
-						c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(domainID, 10)}}
-						h.Verify(c)
-					}
-				} else {
-					h := &AIConfigurationHandler{HealthRepository: aiRepo, LocalEndpoints: []string{"http://127.0.0.1:11434"}, FetchHealthModels: func(c context.Context, _ ai.Provider) ([]string, error) { network(c); return []string{"test"}, nil }}
-					handler = h.Health
+				if _, e := p.Exec(ctx, "UPDATE domains SET status='pending_dns',verified_at=NULL,verification_token='proof' WHERE tenant_id=$1 AND id=$2", actor.TenantID, domainID); e != nil {
+					t.Fatal(e)
+				}
+				h := &DomainHandler{Verification: domainRepo, LookupTXT: func(c context.Context, _ string) ([]string, error) { network(c); return []string{"proof"}, nil }}
+				handler = func(c *gin.Context) {
+					c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(domainID, 10)}}
+					h.Verify(c)
 				}
 				r := gin.New()
 				r.Use(func(c *gin.Context) {
@@ -117,11 +122,7 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 				switch change {
 				case "version":
 					var e error
-					if kind == "domain" {
-						_, e = p.Exec(ctx, "UPDATE domains SET verification_token='rotated' WHERE tenant_id=$1 AND id=$2", actor.TenantID, domainID)
-					} else {
-						_, e = p.Exec(ctx, "UPDATE ai_provider_configs SET updated_at=clock_timestamp() WHERE tenant_id=$1", actor.TenantID)
-					}
+					_, e = p.Exec(ctx, "UPDATE domains SET verification_token='rotated' WHERE tenant_id=$1 AND id=$2", actor.TenantID, domainID)
 					if e != nil {
 						t.Fatal(e)
 					}
@@ -153,7 +154,7 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 				if auditAfter != wantAudit {
 					t.Fatalf("audit count=%d want=%d", auditAfter, wantAudit)
 				}
-				if kind == "domain" && change != "none" {
+				if change != "none" {
 					row, e := store.New(p).GetDomainByID(ctx, store.GetDomainByIDParams{TenantID: actor.TenantID, ID: domainID})
 					if e != nil {
 						t.Fatal(e)
@@ -165,24 +166,9 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 			})
 		}
 	}
-	if _, e := p.Exec(ctx, "UPDATE user_tenant_roles SET role='owner' WHERE tenant_id=$1 AND user_id=$2", actor.TenantID, actor.UserID); e != nil {
-		t.Fatal(e)
-	}
-	approveMailboxAICloud(t, p, actor.TenantID, true)
-	snapshot, e := aiRepo.ReadHealth(ctx, actor)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if !snapshot.CloudAuthorized {
-		t.Fatal("fixture has no cloud consent")
-	}
-	approveMailboxAICloud(t, p, actor.TenantID, false)
-	if e = aiRepo.CompleteHealth(ctx, actor, snapshot, false, "reachable"); !errors.Is(e, ErrProbeChanged) && !errors.Is(e, ErrProbeForbidden) {
-		t.Fatalf("revoked consent accepted: %v", e)
-	}
 	// The callback receives the same bounded context as begin/role/commit,
 	// rather than accidentally capturing the unbounded request context.
-	if e = (probeRepository{pool: p}).transaction(ctx, actor, func(boundedCtx context.Context, _ *store.Queries) error {
+	if e := (probeRepository{pool: p}).transaction(ctx, actor, func(boundedCtx context.Context, _ *store.Queries) error {
 		deadline, ok := boundedCtx.Deadline()
 		if !ok || time.Until(deadline) > 3*time.Second {
 			t.Error("query phase did not receive three-second transaction budget")
@@ -190,9 +176,5 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 		return nil
 	}); e != nil {
 		t.Fatal(e)
-	}
-	// The concrete repository rejects missing tenant/user before opening a tx.
-	if _, e := aiRepo.ReadHealth(ctx, ProbeActor{}); !errors.Is(e, ErrProbeForbidden) {
-		t.Fatalf("unscoped read: %v", e)
 	}
 }

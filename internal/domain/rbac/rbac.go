@@ -30,9 +30,6 @@ const (
 	PermAuditRead   = "audit:read"
 	PermAuditExport = "audit:export"
 
-	PermAIRead   = "ai:read"
-	PermAIManage = "ai:manage"
-
 	PermOpenAPIRead  = "open_api:read"
 	PermOpenAPIWrite = "open_api:write"
 
@@ -89,8 +86,6 @@ var allPermissions = []string{
 	PermMarketingWrite,
 	PermAuditRead,
 	PermAuditExport,
-	PermAIRead,
-	PermAIManage,
 	PermOpenAPIRead,
 	PermOpenAPIWrite,
 	PermPluginsRead,
@@ -128,7 +123,6 @@ var presetPermissionsMap = map[string][]string{
 	PresetOpsAdmin: {
 		PermDomainsRead,
 		PermDeliveryRead, PermDeliveryManage,
-		PermAIRead, PermAIManage,
 		PermOpenAPIRead, PermOpenAPIWrite,
 		PermPluginsRead, PermPluginsWrite,
 		PermSSORead, PermSSOWrite,

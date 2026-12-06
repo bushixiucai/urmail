@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import {
   fetchMailboxAITarget,
-  previewMailboxAI,
+  grantMailboxAIConsent,
   runMailboxAI,
   type MailboxAIAssistResponse,
 } from "@/features/webmail/mailbox-api";
@@ -89,60 +89,25 @@ export function WebmailComposeAICompanion({
 
     try {
       const target = await fetchMailboxAITarget();
-      if (!target.enabled || !target.allowed) {
+      if (
+        !target.enabled ||
+        !target.allowed ||
+        target.plugin_enabled === false
+      ) {
         setShowUnconfigured(true);
         setIsLoading(false);
         return;
       }
-
-      const requestKey = crypto.randomUUID();
-
-      const executeTwoStepGeneration = async (currentTarget: {
-        configuration_digest?: string;
-      }): Promise<MailboxAIAssistResponse> => {
-        const input = {
-          operation: (isReply ? "draft_reply" : "draft_new") as
-            "draft_reply" | "draft_new",
-          configuration_digest: currentTarget.configuration_digest || "",
-          confirmed: true,
-          request_key: requestKey,
-          subject: activeVersion.subject || currentSubject,
-          body: activeVersion.body || currentBody,
-          instruction: textInstruction,
-        };
-
-        // Step 1: preview_only=true to obtain fresh content_digest
-        const preview = await previewMailboxAI("assist", input);
-
-        // Step 2: confirmed=true formal run with matching parameters, same request_key, and content_digest
-        return await runMailboxAI({
-          ...input,
-          content_digest: preview.content_digest,
-        });
-      };
-
-      let response: MailboxAIAssistResponse;
-      try {
-        response = await executeTwoStepGeneration(target);
-      } catch (firstErr: unknown) {
-        const apiErr = firstErr as {
-          status?: number;
-          code?: string;
-          error?: { code?: string };
-        };
-        const isStale =
-          apiErr?.status === 409 ||
-          apiErr?.code === "AI_CONTENT_CONSENT_STALE" ||
-          apiErr?.error?.code === "AI_CONTENT_CONSENT_STALE";
-
-        if (isStale) {
-          // Recovery path: silently re-run preview -> run once before showing error
-          const freshTarget = await fetchMailboxAITarget();
-          response = await executeTwoStepGeneration(freshTarget);
-        } else {
-          throw firstErr;
-        }
+      if (target.consent_required) {
+        await grantMailboxAIConsent(true);
       }
+
+      const response: MailboxAIAssistResponse = await runMailboxAI({
+        operation: isReply ? "draft_reply" : "draft_new",
+        subject: activeVersion.subject || currentSubject,
+        body: activeVersion.body || currentBody,
+        instruction: textInstruction,
+      });
 
       const nextVerNum = versions.length + 1;
       const newVer: ComposeAIVersion = {

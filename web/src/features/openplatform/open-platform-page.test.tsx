@@ -160,7 +160,9 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
       if (path === "/api/open/v1/marketplace/indexes") {
         return { indexes: [] };
       }
-      if (path === "/api/open/v1/plugins/acme-notifier/actions/test_connection") {
+      if (
+        path === "/api/open/v1/plugins/acme-notifier/actions/test_connection"
+      ) {
         return { ok: true, message: "Connection verified" };
       }
       if (path === "/api/open/v1/plugins/acme-notifier/packages") {
@@ -246,9 +248,9 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
     });
 
     expect(screen.getByText("api.risky.example")).toBeTruthy();
-    expect(screen.getAllByText("auth:challenge:respond").length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      screen.getAllByText("auth:challenge:respond").length,
+    ).toBeGreaterThan(0);
 
     const proceedBtn = screen.getByText(
       "page.open_platform.plugins.approval_proceed",
@@ -263,9 +265,7 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
 
     fireEvent.click(proceedBtn);
     await waitFor(() => {
-      expect(
-        screen.getByText("page.open_platform.step_up.title"),
-      ).toBeTruthy();
+      expect(screen.getByText("page.open_platform.step_up.title")).toBeTruthy();
     });
   });
 

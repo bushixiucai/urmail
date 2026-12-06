@@ -11,9 +11,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/sieve"
+	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
+
+type identityFakeSieve struct{}
+
+func (identityFakeSieve) ActivateSieve(context.Context, int64, int64, string) error { return nil }
+
+func newIdentityHTTPFixture(t *testing.T) nativeAIHTTPFixture {
+	t.Helper()
+	f := newNativeAIHTTPFixture(t)
+	f.native.Sieve = identityFakeSieve{}
+	auth := f.router.Group("/api/v1/mailbox")
+	auth.Use(middleware.RequireMailboxAuth(StoreMailboxNative{Q: store.New(f.pool)}, f.native.Vault))
+	auth.GET("/settings", f.native.GetSettings)
+	auth.PUT("/settings", f.native.PutSettings)
+	auth.GET("/rules", f.native.GetRules)
+	auth.PUT("/rules", f.native.PutRules)
+	return f
+}
 
 type identityFixtureSubmitter struct {
 	auth     []string
@@ -62,7 +81,7 @@ func identityJSON(t *testing.T, f nativeAIHTTPFixture, token, method, path strin
 	return rec
 }
 func TestMailboxIdentityProfilesAndDraftRevocationPG(t *testing.T) {
-	f := newNativeAIHTTPFixture(t)
+	f := newIdentityHTTPFixture(t)
 	alias, submit := seedIdentityFixture(t, f)
 	token := loginNative(t, f.router, f.principal.Address, f.password)
 	request := map[string]any{"display_name": "Primary Owner", "signature_text": "Primary sign", "signature_html": "<b>Primary sign</b>", "identity_profiles": map[string]any{alias: map[string]string{"display_name": "Team Desk", "signature_text": "Team sign", "signature_html": `<b>Team sign</b><script>alert(1)</script><img src=x onerror="alert(1)">`}}, "preferences": map[string]any{"default_from": alias, "reply_identity": "recipient", "timezone": "America/New_York", "date_format": "iso", "quote_original": false}, "expected_version": 0}
@@ -122,7 +141,7 @@ func TestMailboxIdentityProfilesAndDraftRevocationPG(t *testing.T) {
 }
 
 func TestMailboxManagedRuleEditorPersistencePG(t *testing.T) {
-	f := newNativeAIHTTPFixture(t)
+	f := newIdentityHTTPFixture(t)
 	token := loginNative(t, f.router, f.principal.Address, f.password)
 	initial := identityJSON(t, f, token, "GET", "/api/v1/mailbox/rules", nil)
 	var view struct {

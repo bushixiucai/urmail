@@ -23,8 +23,8 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/app/auth-context", () => ({
-  useAuth: () => ({
+vi.mock("@/app/auth-context", () => {
+  const value = {
     user: {
       id: 1,
       email: "mail@example.test",
@@ -42,8 +42,12 @@ vi.mock("@/app/auth-context", () => ({
       authState.admin.is_super_admin ||
       perms.some((p) => authState.admin.permissions.includes(p)),
     logout: vi.fn(),
-  }),
-}));
+  };
+  return {
+    useAuth: () => value,
+    useOptionalAuth: () => value,
+  };
+});
 
 vi.mock("@/app/providers", () => ({
   useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),

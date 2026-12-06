@@ -16,7 +16,6 @@ type Category string
 
 const (
 	CategoryDNS     Category = "dns"
-	CategoryAI      Category = "ai"
 	CategoryStorage Category = "storage"
 	CategoryNotify  Category = "notify"
 	CategorySMS     Category = "sms"
@@ -42,17 +41,16 @@ type Factory func(ctx context.Context, rawConfig []byte) (any, error)
 func ValidCategories() []Category {
 	return []Category{
 		CategoryDNS,
-		CategoryAI,
 		CategoryStorage,
 		CategoryNotify,
 		CategorySMS,
 	}
 }
 
-// IsValidCategory reports whether category is one of the five supported provider categories.
+// IsValidCategory reports whether category is one of the supported provider categories.
 func IsValidCategory(category Category) bool {
 	switch category {
-	case CategoryDNS, CategoryAI, CategoryStorage, CategoryNotify, CategorySMS:
+	case CategoryDNS, CategoryStorage, CategoryNotify, CategorySMS:
 		return true
 	default:
 		return false

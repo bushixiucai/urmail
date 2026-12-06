@@ -24,7 +24,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	archiveStore "github.com/bushixiucai/urmail/internal/archive"
-	"github.com/bushixiucai/urmail/internal/certs"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
@@ -220,16 +219,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		return fail(fmt.Errorf("open background database pool: %w", err))
 	}
 	closers = append(closers, backgroundPool.Close)
-	aiAppPool, err := db.OpenTenantBudgeted(ctx, cfg.DatabaseURL, "ai-app", cfg.DatabaseBudgets.AI)
-	if err != nil {
-		return fail(fmt.Errorf("open AI tenant pool: %w", err))
-	}
-	closers = append(closers, aiAppPool.Close)
-	aiPlatformPool, err := db.OpenPlatformBudgeted(ctx, cfg.DatabaseURLPlatform, "ai-platform", cfg.DatabaseBudgets.AI)
-	if err != nil {
-		return fail(fmt.Errorf("open AI platform pool: %w", err))
-	}
-	closers = append(closers, aiPlatformPool.Close)
 	marketingAppPool, err := db.OpenTenantBudgeted(ctx, cfg.DatabaseURL, "marketing-app", cfg.DatabaseBudgets.Marketing)
 	if err != nil {
 		return fail(fmt.Errorf("open marketing tenant pool: %w", err))
@@ -455,15 +444,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		PlatformPool: platformPool,
 	}
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() {
-		var watcherLoopback *certs.LoopbackCertificatePolicy
-		if strings.TrimSpace(cfg.MyHostname) != "" {
-			watcherLoopback = &certs.LoopbackCertificatePolicy{ServerName: cfg.MyHostname, SkipVerification: true}
-		}
 		inboundWatcher := &watcher.Watcher{
 			AppPool:      appPool,
 			PlatformPool: backgroundPool,
-			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr, AuthenticationSecrets: secretBox, LoopbackPolicy: watcherLoopback},
-			Secrets:      secretBox,
+			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr},
 			MasterUser:   strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")),
 			MasterSecret: strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")),
 			Logger:       logger,
@@ -496,8 +480,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MetricsToken:          cfg.MetricsToken,
 		SieveActivator:        sieveActivator,
 		StorageRoot:           cfg.StorageRoot,
-		AICloudEndpoints:      cfg.AICloudEndpoints,
-		AILocalEndpoints:      cfg.AILocalEndpoints,
 		Quarantined:           cfg.Quarantined,
 		WorkersHeld:           cfg.WorkersHeld,
 		SieveGateReady:        sieveGateReady,
@@ -512,8 +494,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		Logger:                logger,
 		AppPool:               appPool,
 		PlatformPool:          platformPool,
-		AIAppPool:             aiAppPool,
-		AIPlatformPool:        aiPlatformPool,
 		MarketingAppPool:      marketingAppPool,
 		MarketingPlatformPool: marketingPool,
 		Messages:              messages,

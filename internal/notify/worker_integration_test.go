@@ -127,54 +127,6 @@ func TestDurableNotificationDedupAndUnknownDelivery(t *testing.T) {
 	}
 }
 
-func TestAIUnknownUsageAlertsPersistAndResolveWithoutDuplicateNotifications(t *testing.T) {
-	p := notificationDatabase(t)
-	ctx := context.Background()
-	var brand, tenant, domain, mailbox int64
-	for _, step := range []struct {
-		sql    string
-		args   []any
-		target *int64
-	}{
-		{"INSERT INTO brands(slug,name) VALUES('ai-notice','AI Notice') RETURNING id", nil, &brand},
-		{"INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'AI Notice','ai-notice','active') RETURNING id", []any{&brand}, &tenant},
-		{"INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'ai-notice.test','active',now(),'fixture') RETURNING id", []any{&tenant}, &domain},
-		{"INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,'owner','owner@ai-notice.test','unused',1024,'active') RETURNING id", []any{&tenant, &domain}, &mailbox},
-	} {
-		args := make([]any, 0, len(step.args))
-		for _, arg := range step.args {
-			args = append(args, *(arg.(*int64)))
-		}
-		if err := p.QueryRow(ctx, step.sql, args...).Scan(step.target); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := p.Exec(ctx, "INSERT INTO ai_usage_requests(tenant_id,mailbox_id,request_key,input_digest,period_start,period_end,mode,provider,model,cost_currency,input_rate,output_rate,status,reserved_tokens,reserved_cost_micros) VALUES($1,$2,'notification-unknown-request',repeat('a',64),now()-interval '1 day',now()+interval '1 day','platform','fixture','fixture','CNY',1,1,'uncertain',100,100)", tenant, mailbox); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := Evaluate(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var firing, notices int
-	if err := p.QueryRow(ctx, "SELECT count(*) FROM operational_alerts WHERE tenant_id=$1 AND kind='ai_requires_review' AND state='firing'", tenant).Scan(&firing); err != nil || firing != 1 {
-		t.Fatalf("firing=%d err=%v", firing, err)
-	}
-	if err := p.QueryRow(ctx, "SELECT count(*) FROM notification_outbox WHERE tenant_id=$1 AND kind='ai_requires_review'", tenant).Scan(&notices); err != nil || notices != 1 {
-		t.Fatalf("notices=%d err=%v", notices, err)
-	}
-	if _, err := p.Exec(ctx, "UPDATE ai_usage_requests SET status='resolved',actual_tokens=100,actual_cost_micros=100 WHERE tenant_id=$1", tenant); err != nil {
-		t.Fatal(err)
-	}
-	if err := Evaluate(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.QueryRow(ctx, "SELECT count(*) FROM operational_alerts WHERE tenant_id=$1 AND kind='ai_requires_review' AND state='resolved'", tenant).Scan(&firing); err != nil || firing != 1 {
-		t.Fatalf("resolved=%d err=%v", firing, err)
-	}
-}
-
 func TestNotificationWorkerUsesSMTPFactsWithoutBlindReplay(t *testing.T) {
 	for _, ambiguous := range []bool{false, true} {
 		t.Run(fmt.Sprint(ambiguous), func(t *testing.T) {

@@ -82,18 +82,6 @@ func (q *Queries) PlatformCountNewNotifications(ctx context.Context, afterID int
 	return items, nil
 }
 
-const platformEnqueueAIAlerts = `-- name: PlatformEnqueueAIAlerts :exec
-INSERT INTO notification_outbox(tenant_id,kind,message_key,params,dedupe_key,channel,state)
-SELECT a.tenant_id,a.kind,'notification.'||a.kind,'{}'::jsonb,a.alert_key||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD'),'in_app','delivered'
-FROM operational_alerts a WHERE a.kind IN('ai_requires_review','ai_budget_exhausted') AND a.state='firing'
-ON CONFLICT(dedupe_key) DO NOTHING
-`
-
-func (q *Queries) PlatformEnqueueAIAlerts(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, platformEnqueueAIAlerts)
-	return err
-}
-
 const platformEnqueueNotification = `-- name: PlatformEnqueueNotification :exec
 INSERT INTO notification_outbox(tenant_id,user_id,kind,message_key,params,dedupe_key,channel,state,recipient,recipient_verified)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(dedupe_key) DO NOTHING
@@ -263,8 +251,7 @@ func (q *Queries) PlatformNotificationOutboxCounts(ctx context.Context) ([]Platf
 }
 
 const platformOperationalStateCounts = `-- name: PlatformOperationalStateCounts :many
-SELECT 'ai'::text AS kind,status,count(*)::bigint AS count FROM ai_usage_requests GROUP BY status
-UNION ALL SELECT 'notification',state,count(*) FROM notification_outbox GROUP BY state
+SELECT 'notification'::text AS kind,state AS status,count(*)::bigint AS count FROM notification_outbox GROUP BY state
 UNION ALL SELECT 'marketing_recipient',status,count(*) FROM marketing_recipients GROUP BY status
 UNION ALL SELECT 'dns',status,count(*) FROM dns_change_plans GROUP BY status
 UNION ALL SELECT 'onboarding',status,count(*) FROM onboarding_tasks GROUP BY status
@@ -309,20 +296,4 @@ func (q *Queries) PlatformQuarantinePoisonEmailNotifications(ctx context.Context
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const platformRefreshAIAlerts = `-- name: PlatformRefreshAIAlerts :exec
-WITH sources AS (
- SELECT 'ai-uncertain:'||id AS key,tenant_id,'ai_requires_review'::text AS kind FROM ai_usage_requests WHERE status='uncertain' OR (status='reserved' AND updated_at<now()-interval '5 minutes')
-), firing AS (
- INSERT INTO operational_alerts(alert_key,tenant_id,kind,state) SELECT key,tenant_id,kind,'firing' FROM sources
- ON CONFLICT(alert_key) DO UPDATE SET state='firing',last_seen_at=now(),resolved_at=NULL RETURNING alert_key
-)
-UPDATE operational_alerts a SET state='resolved',resolved_at=now(),last_seen_at=now()
-WHERE a.kind IN('ai_requires_review','ai_budget_exhausted') AND a.state='firing' AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.key=a.alert_key)
-`
-
-func (q *Queries) PlatformRefreshAIAlerts(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, platformRefreshAIAlerts)
-	return err
 }

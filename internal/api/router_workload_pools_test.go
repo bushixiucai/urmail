@@ -12,21 +12,20 @@ import (
 
 func TestWorkloadPoolDefaults(t *testing.T) {
 	app, platform := &db.Pool{}, &db.Pool{}
-	aiApp, aiPlatform := &db.Pool{}, &db.Pool{}
 	marketingApp, marketingPlatform := &db.Pool{}, &db.Pool{}
 	legacy := workloadPoolDefaults(Options{AppPool: app, PlatformPool: platform})
-	if legacy.AIAppPool != app || legacy.MarketingAppPool != app || legacy.AIPlatformPool != platform || legacy.MarketingPlatformPool != platform {
+	if legacy.MarketingAppPool != app || legacy.MarketingPlatformPool != platform {
 		t.Fatal("legacy callers must inherit their existing pools")
 	}
-	explicit := workloadPoolDefaults(Options{AppPool: app, PlatformPool: platform, AIAppPool: aiApp, AIPlatformPool: aiPlatform, MarketingAppPool: marketingApp, MarketingPlatformPool: marketingPlatform})
-	if explicit.AIAppPool != aiApp || explicit.AIPlatformPool != aiPlatform || explicit.MarketingAppPool != marketingApp || explicit.MarketingPlatformPool != marketingPlatform {
+	explicit := workloadPoolDefaults(Options{AppPool: app, PlatformPool: platform, MarketingAppPool: marketingApp, MarketingPlatformPool: marketingPlatform})
+	if explicit.MarketingAppPool != marketingApp || explicit.MarketingPlatformPool != marketingPlatform {
 		t.Fatal("explicit isolated pools must never be replaced")
 	}
 	if explicit.AppPool != app || explicit.PlatformPool != platform {
 		t.Fatal("core pools changed")
 	}
 	empty := workloadPoolDefaults(Options{})
-	if empty.AIAppPool != nil || empty.AIPlatformPool != nil || empty.MarketingAppPool != nil || empty.MarketingPlatformPool != nil {
+	if empty.MarketingAppPool != nil || empty.MarketingPlatformPool != nil {
 		t.Fatal("nil options must remain usable")
 	}
 }
@@ -37,12 +36,6 @@ func TestWorkloadAndProbeRoutesRemainAuthenticated(t *testing.T) {
 	engine := New(Options{Logger: zap.NewNop()})
 	routes := []struct{ method, path string }{
 		{"POST", "/api/v1/domains/1/verify"},
-		{"POST", "/api/v1/ai/health"},
-		{"GET", "/api/v1/ai/configuration"},
-		{"PUT", "/api/v1/ai/configuration"},
-		{"GET", "/api/v1/ai/usage"},
-		{"POST", "/api/v1/ai/consent"},
-		{"GET", "/api/v1/ai/budget"},
 		{"GET", "/api/v1/marketing/channels"},
 		{"POST", "/api/v1/marketing/templates"},
 		{"GET", "/api/v1/marketing/campaigns/1/preview"},
@@ -50,7 +43,6 @@ func TestWorkloadAndProbeRoutesRemainAuthenticated(t *testing.T) {
 		{"POST", "/api/v1/marketing/suppressions"},
 		{"GET", "/api/v1/mailbox/ai/target"},
 		{"POST", "/api/v1/mailbox/ai/assist"},
-		{"POST", "/api/v1/mailbox/ai/search-ask"},
 		{"GET", "/api/v1/mailbox/folders"},
 	}
 	for _, route := range routes {

@@ -69,10 +69,7 @@ import type {
   RemoteIndexSubscription,
 } from "./types";
 
-const KNOWN_HIGH_RISK_SCOPES = new Set([
-  "auth:challenge:respond",
-  "mail:send",
-]);
+const KNOWN_HIGH_RISK_SCOPES = new Set(["auth:challenge:respond", "mail:send"]);
 
 function getPluginId(p: PluginRecord): string {
   return String(p.plugin_id ?? p.manifest?.id ?? p.id);
@@ -1311,16 +1308,33 @@ export function PluginsSection() {
                   {t("page.open_platform.plugins.allowed_hosts")}
                 </div>
                 {approvalMeta.allowedHosts.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {approvalMeta.allowedHosts.map((host) => (
-                      <Badge
-                        key={host}
-                        variant="outline"
-                        className="font-mono text-[10px]"
-                      >
-                        {host}
-                      </Badge>
-                    ))}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap gap-1">
+                      {approvalMeta.allowedHosts.map((host) => (
+                        <Badge
+                          key={host}
+                          variant={host === "*" ? "secondary" : "outline"}
+                          className="font-mono text-[10px]"
+                        >
+                          {host === "*"
+                            ? t(
+                                "page.open_platform.plugins.wildcard_host_badge",
+                                {
+                                  defaultValue: "* (Public HTTPS)",
+                                },
+                              )
+                            : host}
+                        </Badge>
+                      ))}
+                    </div>
+                    {approvalMeta.allowedHosts.includes("*") && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                        {t("page.open_platform.plugins.wildcard_host_hint", {
+                          defaultValue:
+                            "Allows outbound HTTPS requests to public endpoints only; private networks and core services require explicit plugin configuration.",
+                        })}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
@@ -1492,10 +1506,7 @@ export function PluginsSection() {
               >
                 {t("action.cancel")}
               </Button>
-              <Button
-                type="submit"
-                disabled={!uploadFile || uploadingPackage}
-              >
+              <Button type="submit" disabled={!uploadFile || uploadingPackage}>
                 {t("page.open_platform.plugins.upload_submit")}
               </Button>
             </DialogFooter>

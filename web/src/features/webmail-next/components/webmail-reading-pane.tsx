@@ -62,7 +62,7 @@ const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 import {
   fetchAttachmentBlob,
   fetchMailboxAITarget,
-  previewMailboxAI,
+  grantMailboxAIConsent,
   runMailboxAI,
   unsubscribeMessage,
   type MailboxAIAssistResponse,
@@ -72,6 +72,7 @@ import {
   type MessageDetail,
   type MessageSummary,
 } from "@/features/webmail/mailbox-api";
+import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 import {
   peopleContacts,
   savePeopleContact,
@@ -433,6 +434,7 @@ export function WebmailReadingPane({
   inlineReplySlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const aiCaps = useMailboxAICapabilities();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
   const navContext = useContext(UNSAFE_NavigationContext);
@@ -601,37 +603,33 @@ export function WebmailReadingPane({
 
     try {
       const target = await fetchMailboxAITarget(controller.signal);
-      if (!target.configuration_digest) {
+      if (
+        !target.enabled ||
+        !target.allowed ||
+        target.plugin_enabled === false
+      ) {
         setShowUnconfiguredModal(true);
         return;
+      }
+      if (target.consent_required) {
+        await grantMailboxAIConsent(true, controller.signal);
       }
       // selection means "the text the user actually selected": the server
       // requires it to be a literal substring of its own plain-text rendering
       // of the message, otherwise it rejects the call with AI_SOURCE_CHANGED.
       // Reading-pane operations act on the whole message, so selection stays
       // unset and the server derives the body from the live message itself.
-      const input = {
-        operation: op,
-        configuration_digest: target.configuration_digest,
-        confirmed: true,
-        request_key: `summary-${crypto.randomUUID()}`,
-        folder_enc: folderEnc,
-        uid: message.uid,
-        uid_validity: message.uid_validity,
-        body: plainText,
-        subject: message.subject || "",
-        length_limit: options?.lengthLimit,
-        target_language: options?.targetLang || "zh-CN",
-      };
-
-      const preview = await previewMailboxAI(
-        "assist",
-        input,
-        controller.signal,
-      );
-
       const resp = await runMailboxAI(
-        { ...input, content_digest: preview.content_digest },
+        {
+          operation: op,
+          folder_enc: folderEnc,
+          uid: message.uid,
+          uid_validity: message.uid_validity,
+          body: plainText,
+          subject: message.subject || "",
+          length_limit: options?.lengthLimit,
+          target_language: options?.targetLang || "zh-CN",
+        },
         controller.signal,
       );
 
@@ -1017,20 +1015,6 @@ export function WebmailReadingPane({
     }
   };
 
-  const isConsentStaleError = (err: unknown): boolean => {
-    const apiErr = err as {
-      status?: number;
-      code?: string;
-      error?: { code?: string };
-    };
-    const code = apiErr?.code || apiErr?.error?.code || "";
-    return (
-      apiErr?.status === 409 ||
-      code === "AI_CONTENT_CONSENT_STALE" ||
-      code === "AI_CLOUD_CONSENT_STALE"
-    );
-  };
-
   // On-demand phishing/safety check for mails the server has not analysed.
   // Same two-step contract as every other assist call: preview_only first to
   // obtain content_digest, then one confirmed run with the same request_key;
@@ -1050,51 +1034,29 @@ export function WebmailReadingPane({
 
     try {
       const target = await fetchMailboxAITarget(controller.signal);
-      if (!target.configuration_digest) {
+      if (
+        !target.enabled ||
+        !target.allowed ||
+        target.plugin_enabled === false
+      ) {
         setShowUnconfiguredModal(true);
         return;
       }
-
-      const input = {
-        operation: "phishing" as const,
-        configuration_digest: target.configuration_digest,
-        confirmed: true,
-        request_key: `security-${crypto.randomUUID()}`,
-        folder_enc: folderEnc,
-        uid: message.uid,
-        uid_validity: message.uid_validity,
-        body: plainText,
-        subject: message.subject || "",
-      };
-
-      const executeCheck = async (digest: string) => {
-        const preview = await previewMailboxAI(
-          "assist",
-          { ...input, configuration_digest: digest },
-          controller.signal,
-        );
-        return await runMailboxAI(
-          {
-            ...input,
-            configuration_digest: digest,
-            content_digest: preview.content_digest,
-          },
-          controller.signal,
-        );
-      };
-
-      let resp: MailboxAIAssistResponse;
-      try {
-        resp = await executeCheck(target.configuration_digest);
-      } catch (firstErr: unknown) {
-        if (!isConsentStaleError(firstErr)) throw firstErr;
-        const fresh = await fetchMailboxAITarget(controller.signal);
-        if (!fresh.configuration_digest) {
-          setShowUnconfiguredModal(true);
-          return;
-        }
-        resp = await executeCheck(fresh.configuration_digest);
+      if (target.consent_required) {
+        await grantMailboxAIConsent(true, controller.signal);
       }
+
+      const resp: MailboxAIAssistResponse = await runMailboxAI(
+        {
+          operation: "phishing",
+          folder_enc: folderEnc,
+          uid: message.uid,
+          uid_validity: message.uid_validity,
+          body: plainText,
+          subject: message.subject || "",
+        },
+        controller.signal,
+      );
 
       if (controller.signal.aborted) return;
       const checkScore = resp.result.score;
@@ -1211,6 +1173,7 @@ export function WebmailReadingPane({
     (message.html ? message.html.replace(/<[^>]+>/g, " ").length : 0);
   const isLongMail = messageTextLength > 1500;
   const shouldShowCueStrip =
+    aiCaps.canReadAssist &&
     !isSummaryDismissed &&
     !summaryResponse &&
     !isGeneratingSummary &&
@@ -1219,7 +1182,7 @@ export function WebmailReadingPane({
 
   const aiSlot = (
     <>
-      {isHighRisk && (
+      {aiCaps.canPhishingCheck && isHighRisk && (
         // Decision ①b: v1 is light-only, so the banner has no dark variants —
         // it must read var(--vellum-danger-fill)/var(--vellum-danger-border)/var(--vellum-danger-text) in every state.
         <div
@@ -1267,7 +1230,8 @@ export function WebmailReadingPane({
           isLoading={isGeneratingSummary}
         />
       )}
-      {(summaryResponse || isGeneratingSummary || summaryError) &&
+      {aiCaps.canReadAssist &&
+        (summaryResponse || isGeneratingSummary || summaryError) &&
         !isSummaryDismissed && (
           <WebmailStructuredSummary
             response={summaryResponse}
@@ -2004,28 +1968,27 @@ export function WebmailReadingPane({
                 )}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {securityDetails}
-                  {/* On-demand phishing/safety check entry: the button is
-                      always visible on every message (verified or already
-                      analysed too) as a user-triggered action; only the
-                      results (banner / notes) render after a check has run. */}
-                  <button
-                    data-testid="btn-security-check"
-                    type="button"
-                    onClick={() => void handleRunSecurityCheck()}
-                    disabled={isRunningSecurityCheck}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] transition-colors disabled:opacity-50 select-none"
-                    title={t("page.webmail.ai_quick_security")}
-                    aria-label={t("page.webmail.ai_quick_security")}
-                  >
-                    {isRunningSecurityCheck ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {t("page.webmail.ai_quick_security")}
-                    </span>
-                  </button>
+                  {/* On-demand phishing/safety check entry: shown when urmail-ai phishing check is enabled */}
+                  {aiCaps.canPhishingCheck && (
+                    <button
+                      data-testid="btn-security-check"
+                      type="button"
+                      onClick={() => void handleRunSecurityCheck()}
+                      disabled={isRunningSecurityCheck}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] transition-colors disabled:opacity-50 select-none"
+                      title={t("page.webmail.ai_quick_security")}
+                      aria-label={t("page.webmail.ai_quick_security")}
+                    >
+                      {isRunningSecurityCheck ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {t("page.webmail.ai_quick_security")}
+                      </span>
+                    </button>
+                  )}
                   {securityCheckNote && (
                     <span
                       role="status"

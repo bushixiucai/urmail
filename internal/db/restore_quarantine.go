@@ -30,7 +30,6 @@ var restoredWorkSpecs = []restoredWorkSpec{
 	{"refunds", "status", "uncertain", []string{"pending", "approved", "processing", "uncertain"}},
 	{"marketing_recipients", "status", "uncertain", []string{"queued", "claimed", "leased", "submitting", "uncertain"}},
 	{"marketing_campaigns", "status", "paused", []string{"scheduled", "running"}},
-	{"ai_usage_requests", "status", "uncertain", []string{"reserved", "inflight", "uncertain"}},
 	{"payment_checkout_intents", "state", "uncertain", []string{"creating", "ready", "cancel_requested", "uncertain"}},
 	{"payment_webhook_inbox", "state", "uncertain", []string{"received", "processing", "uncertain"}},
 	{"notification_outbox", "state", "uncertain", []string{"pending", "uncertain"}},
@@ -356,7 +355,6 @@ func resetRestoredSyncAndDerivedState(ctx context.Context, tx pgx.Tx, restoreID 
 		{"mailbox_eas_devices", "ping_heartbeat", `UPDATE mailbox_eas_devices SET ping_heartbeat=0, ping_folders='[]'::jsonb`, nil},
 		{"mailbox_eas_item_state", "item_id", `DELETE FROM mailbox_eas_item_state`, nil},
 		{"mailbox_eas_folder_state", "folder_id", `DELETE FROM mailbox_eas_folder_state`, nil},
-		{"mailbox_ai_chunks", "content", `DELETE FROM mailbox_ai_chunks`, nil},
 	}
 	for _, op := range operations {
 		columns, err := restoreColumns(ctx, tx, op.table)

@@ -52,12 +52,6 @@ func Evaluate(ctx context.Context, pool *db.Pool) error {
 	if err = q.PlatformEnqueueDNSOnboardingAlerts(ctx); err != nil {
 		return err
 	}
-	if err = q.PlatformRefreshAIAlerts(ctx); err != nil {
-		return err
-	}
-	if err = q.PlatformEnqueueAIAlerts(ctx); err != nil {
-		return err
-	}
 	states, err := q.PlatformOperationalStateCounts(ctx)
 	if err != nil {
 		return err

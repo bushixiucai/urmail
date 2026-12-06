@@ -138,8 +138,7 @@ func TestMailboxSettingsPutConflictKeepsRemoteImages(t *testing.T) {
 	}
 }
 
-// Unknown keys stay scalar-bounded and the ai preference survives a legacy PUT
-// that omits it, exactly as before this key existed.
+// Unknown keys stay scalar-bounded and allow_all_remote_images survives a legacy PUT.
 func TestMailboxSettingsPutKeepsUnknownKeysAndAI(t *testing.T) {
 	box, err := secrets.New([]byte(strings.Repeat("k", 32)))
 	if err != nil {
@@ -149,15 +148,11 @@ func TestMailboxSettingsPutKeepsUnknownKeysAndAI(t *testing.T) {
 	token := "remote-images-ai-token-001"
 	hash := mailboxprincipal.HashToken(token)
 	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
-	stored, err := mailboxsettings.Preferences(json.RawMessage(`{"ai":{"use_custom":true,"provider":"openai","endpoint":"https://api.example.test/v1","model":"example","api_key":"private-provider-key"},"allow_all_remote_images":true,"weird":"ok"}`))
+	stored, err := mailboxsettings.Preferences(json.RawMessage(`{"allow_all_remote_images":true,"weird":"ok"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	protected, err := (&MailboxNativeHandler{Secrets: box}).protectMailboxAI(stored, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := &fakeSelfSettings{settings: MailboxSettings{Version: 5, Preferences: protected}}
+	store := &fakeSelfSettings{settings: MailboxSettings{Version: 5, Preferences: stored}}
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, SelfSettings: store, Secrets: box}
 	r := newSettingsTestRouter(h, sessions)
 
@@ -166,21 +161,11 @@ func TestMailboxSettingsPutKeepsUnknownKeysAndAI(t *testing.T) {
 		"preferences": map[string]any{"thread": true},
 	})
 	if w.Code != http.StatusOK {
-		t.Fatalf("legacy put with ai %d %s", w.Code, w.Body.String())
+		t.Fatalf("legacy put %d %s", w.Code, w.Body.String())
 	}
 	prefs := savedPreferencesOf(t, store)
 	if raw, ok := prefs["weird"]; !ok || string(raw) != `"ok"` {
 		t.Fatalf("unknown scalar key lost: %s", store.saves[0].Preferences)
-	}
-	var saved struct {
-		AI mailboxsettings.AIConfig `json:"ai"`
-	}
-	if json.Unmarshal(store.saves[0].Preferences, &saved) != nil || saved.AI.Provider != "openai" {
-		t.Fatalf("ai preference lost or mangled: %s", store.saves[0].Preferences)
-	}
-	kept, err := box.DecryptString(saved.AI.APIKey)
-	if err != nil || kept != "private-provider-key" {
-		t.Fatalf("ai credential not preserved: %q %v", kept, err)
 	}
 	enabled, ok := boolPref(prefs["allow_all_remote_images"])
 	if !ok || !enabled {

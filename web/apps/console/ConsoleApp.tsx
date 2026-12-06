@@ -109,11 +109,6 @@ const OpenPlatformPage = lazy(() =>
     default: m.OpenPlatformPage,
   })),
 );
-const AISettingsPage = lazy(() =>
-  import("@/features/ai/ai-settings-page").then((m) => ({
-    default: m.AISettingsPage,
-  })),
-);
 const ConsoleOAuthAuthorizePage = lazy(() =>
   import("@/features/oauth/console-oauth-authorize-page").then((m) => ({
     default: m.ConsoleOAuthAuthorizePage,
@@ -406,16 +401,6 @@ export function ConsoleApp() {
                     <PermissionGate anyOf={["system:read", "system:manage"]}>
                       <LazyPage>
                         <SystemPage />
-                      </LazyPage>
-                    </PermissionGate>
-                  }
-                />
-                <Route
-                  path="ai"
-                  element={
-                    <PermissionGate anyOf={["ai:read", "ai:manage"]}>
-                      <LazyPage>
-                        <AISettingsPage />
                       </LazyPage>
                     </PermissionGate>
                   }

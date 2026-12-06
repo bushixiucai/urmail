@@ -108,7 +108,6 @@ func TestRemediationBrowserWithRealRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := api.Options{Logger: zap.NewNop(), Messages: messages, AppPool: app, PlatformPool: platform, Version: "browser-test", Audit: q, BaseURL: "https://panel.example.test", QuoteHMACKey: "test-quote-signing-key-at-least-32-bytes", Secrets: box, MarketingTokens: tokens}
-	options.AICloudEndpoints = []string{"https://models.example.test/v1"}
 	service, dnsFixture := browserDNSService(t, platform, box)
 	options.DNSPlans = service
 	server := httptest.NewServer(api.New(options))
@@ -200,11 +199,6 @@ func holdRemediationBrowser(t *testing.T, platform *db.Pool, options api.Options
 		t.Fatal(workerErr)
 	}
 	go worker.Run(workerContext)
-	browserMailbox := scalar("SELECT id FROM mailboxes WHERE tenant_id=$1 AND address='sender@marketing-browser.example.test'", browserTenant)
-	aiUsageID := scalar("INSERT INTO ai_usage_requests(tenant_id,mailbox_id,request_key,input_digest,period_start,period_end,mode,provider,model,cost_currency,input_rate,output_rate,status,reserved_tokens,reserved_cost_micros,updated_at) VALUES($1,$2,'browser-uncertain-usage',repeat('a',64),now(),now()+interval '1 month','platform','openai','browser-model','USD',1000000,2000000,'uncertain',100,300,now()-interval '10 minutes') RETURNING id", browserTenant, browserMailbox)
-	browserFixture["ai_api_key"] = "browser-local-only-api-fixture-key"
-	browserFixture["ai_usage_id"] = aiUsageID
-	dnsBrowserFixture["domain_id"] = browserDNSSeed(t, platform, browserTenant)
 	browserFixture["dns"] = dnsBrowserFixture
 	browserFixture["marketing"] = map[string]any{"channel_id": channel.ID, "mail_capture_url": captureURL, "feedback_key": cfg.FeedbackKey}
 	browserFixture["quarantine_url"] = quarantineServer.URL
@@ -238,7 +232,6 @@ waitBrowser:
 		}
 	}
 	facts := map[string]int64{
-		"ai_explicit_zero_release":         scalar("SELECT count(*) FROM ai_usage_requests WHERE tenant_id=$1 AND status='released' AND actual_tokens=0 AND actual_cost_micros=0 AND reviewed_by=$2", browserTenant, userA),
 		"support_staff_replies":            scalar("SELECT count(*) FROM ticket_messages WHERE tenant_id=$1 AND is_staff", browserTenant),
 		"support_reply_notices":            scalar("SELECT count(*) FROM notification_outbox WHERE tenant_id=$1 AND kind='support_reply' AND state='delivered'", browserTenant),
 		"marketing_feedback_events":        scalar("SELECT count(*) FROM marketing_feedback WHERE tenant_id=$1", browserTenant),

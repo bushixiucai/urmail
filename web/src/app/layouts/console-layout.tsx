@@ -32,7 +32,6 @@ import {
   Server,
   ServerCog,
   ShieldCheck,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
@@ -257,12 +256,6 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
       {
         title: t("nav.group_capabilities", { defaultValue: "能力与权限" }),
         items: [
-          {
-            name: t("nav.ai", { defaultValue: "AI 模型与治理" }),
-            href: "/console/ai",
-            icon: Sparkles,
-            permissions: ["ai:read", "ai:manage"],
-          },
           {
             name: t("nav.open_platform_plugins", {
               defaultValue: "开放平台与插件",

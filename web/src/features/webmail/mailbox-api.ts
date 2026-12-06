@@ -1,5 +1,3 @@
-import type { AIBudgetStatus } from "@/features/ai/ai-budget";
-export type { AIBudgetStatus };
 import {
   ApiRequestError,
   composeAbortSignal,
@@ -1579,14 +1577,27 @@ export interface MailboxUserAIConfig {
 
 export interface MailboxAITarget {
   enabled: boolean;
+  plugin_enabled?: boolean;
   allowed: boolean;
   is_custom?: boolean;
   provider?: string;
   model?: string;
   endpoint?: string;
-  configuration_digest?: string;
-  scope_hash?: string;
-  requires_confirmation?: boolean;
+  is_cloud?: boolean;
+  consent_required?: boolean;
+  personal_byok_mode?: "disabled" | "approved" | "public";
+  approved_endpoints?: string[];
+  features?: {
+    reading_assist?: boolean;
+    writing_assist?: boolean;
+    phishing_check?: boolean;
+  };
+  quota?: {
+    daily_call_limit: number;
+    used_calls: number;
+    daily_token_limit: number;
+    used_tokens: number;
+  };
 }
 export interface MailboxAISource {
   folder_enc: string;
@@ -1685,33 +1696,12 @@ export interface MailboxAIAssistResponse {
   cache_hit?: boolean;
 }
 
-export interface MailboxAICitation extends MailboxAISource {
-  id: string;
-  quote: string;
-}
 export const fetchMailboxAITarget = (signal?: AbortSignal) =>
   mailboxRequest<MailboxAITarget>("/api/v1/mailbox/ai/target", { signal });
-export function fetchMailboxAIContext(
-  source: MailboxAISource,
-  signal?: AbortSignal,
-) {
-  const params = new URLSearchParams({
-    folder_enc: source.folder_enc,
-    uid: String(source.uid),
-    uid_validity: String(source.uid_validity),
-  });
-  return mailboxRequest<{ subject: string; body: string; truncated: boolean }>(
-    `/api/v1/mailbox/ai/context?${params}`,
-    { signal },
-  );
-}
+
 export function runMailboxAI(
   body: {
     operation: MailboxAIOperation;
-    configuration_digest: string;
-    confirmed: boolean;
-    content_digest?: string;
-    request_key: string;
     body?: string;
     subject?: string;
     instruction?: string;
@@ -1733,53 +1723,66 @@ export function runMailboxAI(
     signal,
   });
 }
-export function askMailboxAI(
-  body: {
-    question: string;
-    configuration_digest: string;
-    confirmed: boolean;
-    content_digest?: string;
-    folder_enc?: string;
-    after?: string;
-    before?: string;
-  },
-  signal?: AbortSignal,
-) {
-  return mailboxRequest<{
-    text: string;
-    grounded: boolean;
-    citations: string[];
-  }>("/api/v1/mailbox/ai/search-ask", { method: "POST", body, signal });
+
+export interface MailboxPersonalAIConfig {
+  use_custom: boolean;
+  provider: "openai" | "anthropic" | "azure" | "ollama";
+  endpoint: string;
+  model: string;
+  key_configured?: boolean;
+  api_key?: string;
+  clear_api_key?: boolean;
 }
 
-export interface MailboxAIPreview {
-  content_digest: string;
-  provider?: string;
-  model?: string;
-  endpoint?: string;
-  messages?: Array<{ role: string; content: string }>;
-  question?: string;
-  sources?: Array<{ ID: string; Quote: string }>;
+export interface MailboxAISettingsResponse {
+  ai: MailboxPersonalAIConfig;
+  personal_byok_mode: "disabled" | "approved" | "public";
+  approved_endpoints: string[];
+  cloud_consented: boolean;
+  quota: {
+    daily_call_limit: number;
+    used_calls: number;
+    daily_token_limit: number;
+    used_tokens: number;
+  };
 }
 
-export function previewMailboxAI(
-  kind: "assist" | "search-ask",
-  body: object,
-  signal?: AbortSignal,
-) {
-  return mailboxRequest<MailboxAIPreview>(`/api/v1/mailbox/ai/${kind}`, {
-    method: "POST",
-    body: { ...body, confirmed: false, preview_only: true },
+export const fetchMailboxAISettings = (signal?: AbortSignal) =>
+  mailboxRequest<MailboxAISettingsResponse>("/api/v1/mailbox/ai/settings", {
     signal,
   });
+
+export function updateMailboxAISettings(
+  body: MailboxPersonalAIConfig,
+  signal?: AbortSignal,
+) {
+  return mailboxRequest<{ saved: boolean; ai: MailboxPersonalAIConfig }>(
+    "/api/v1/mailbox/ai/settings",
+    { method: "PUT", body, signal },
+  );
 }
-export const fetchMailboxAICitation = (id: string, signal?: AbortSignal) =>
-  mailboxRequest<MailboxAICitation>(
-    `/api/v1/mailbox/ai/citations/${encodeURIComponent(id)}`,
+
+export function grantMailboxAIConsent(consented = true, signal?: AbortSignal) {
+  return mailboxRequest<{ cloud_consented: boolean }>(
+    "/api/v1/mailbox/ai/consent",
+    { method: "POST", body: { consented }, signal },
+  );
+}
+
+export function fetchMailboxAIPhishing(
+  source: MailboxAISource,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    folder_enc: source.folder_enc,
+    uid: String(source.uid),
+    uid_validity: String(source.uid_validity),
+  });
+  return mailboxRequest<{ phishing?: MailboxPhishingFinding }>(
+    `/api/v1/mailbox/ai/phishing?${params}`,
     { signal },
   );
-export const fetchMailboxAIBudget = (signal?: AbortSignal) =>
-  mailboxRequest<AIBudgetStatus>("/api/v1/mailbox/ai/budget", { signal });
+}
 
 export function fetchMailboxAIModels(
   body?: {

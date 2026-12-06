@@ -85,12 +85,6 @@ func Preferences(raw json.RawMessage) (json.RawMessage, error) {
 		if key == "" || len(key) > 64 || strings.ContainsFunc(key, unicode.IsControl) {
 			return nil, ErrPreferences
 		}
-		if key == "ai" {
-			if _, err := ParseAI(value); err != nil {
-				return nil, err
-			}
-			continue
-		}
 		if key == PreferenceAllowAllRemoteImages {
 			// Strict boolean: null and every non-boolean type are rejected,
 			// so json.Unmarshal(null, &bool)'s silent no-op cannot slip in.

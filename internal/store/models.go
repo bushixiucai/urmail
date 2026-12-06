@@ -10,80 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type AiProviderConfigs struct {
-	TenantID                    int64       `json:"tenant_id"`
-	Mode                        string      `json:"mode"`
-	Provider                    string      `json:"provider"`
-	Endpoint                    string      `json:"endpoint"`
-	Model                       string      `json:"model"`
-	EncryptedKey                string      `json:"encrypted_key"`
-	Enabled                     bool        `json:"enabled"`
-	LocalOnly                   bool        `json:"local_only"`
-	InputMicrosPerMillion       int64       `json:"input_micros_per_million"`
-	OutputMicrosPerMillion      int64       `json:"output_micros_per_million"`
-	CostCurrency                string      `json:"cost_currency"`
-	UpdatedAt                   int64       `json:"updated_at"`
-	ConfigurationVersion        int64       `json:"configuration_version"`
-	CloudScopeHash              string      `json:"cloud_scope_hash"`
-	ConfigurationDigest         string      `json:"configuration_digest"`
-	TenantLocalOnly             bool        `json:"tenant_local_only"`
-	CloudConsentDigest          string      `json:"cloud_consent_digest"`
-	CloudConsentScopeHash       string      `json:"cloud_consent_scope_hash"`
-	CloudConsentBy              pgtype.Int8 `json:"cloud_consent_by"`
-	CloudConsentAt              int64       `json:"cloud_consent_at"`
-	CloudConsentRevokedAt       int64       `json:"cloud_consent_revoked_at"`
-	DailyTokenLimit             int64       `json:"daily_token_limit"`
-	DailyCostMicros             int64       `json:"daily_cost_micros"`
-	MonthlyTokenLimit           int64       `json:"monthly_token_limit"`
-	MonthlyCostMicros           int64       `json:"monthly_cost_micros"`
-	NonplatformCallLimit        int64       `json:"nonplatform_call_limit"`
-	NonplatformMailboxCallLimit int64       `json:"nonplatform_mailbox_call_limit"`
-	NonplatformConcurrencyLimit int64       `json:"nonplatform_concurrency_limit"`
-	QuotaTimezone               string      `json:"quota_timezone"`
-	PlatformProvider            string      `json:"platform_provider"`
-	PlatformEndpoint            string      `json:"platform_endpoint"`
-	PlatformModel               string      `json:"platform_model"`
-	PlatformEncryptedKey        string      `json:"platform_encrypted_key"`
-	PlatformEnabled             bool        `json:"platform_enabled"`
-	EnterpriseMode              string      `json:"enterprise_mode"`
-	EnterpriseProvider          string      `json:"enterprise_provider"`
-	EnterpriseEndpoint          string      `json:"enterprise_endpoint"`
-	EnterpriseModel             string      `json:"enterprise_model"`
-	EnterpriseEncryptedKey      string      `json:"enterprise_encrypted_key"`
-	EnterpriseEnabled           bool        `json:"enterprise_enabled"`
-	EnterpriseLocalOnly         bool        `json:"enterprise_local_only"`
-	PersonalMode                string      `json:"personal_mode"`
-	ApprovedEndpoints           []string    `json:"approved_endpoints"`
-	ActiveService               string      `json:"active_service"`
-}
-
-type AiUsageRequests struct {
-	ID                 int64       `json:"id"`
-	TenantID           int64       `json:"tenant_id"`
-	MailboxID          int64       `json:"mailbox_id"`
-	RequestKey         string      `json:"request_key"`
-	InputDigest        string      `json:"input_digest"`
-	PeriodStart        int64       `json:"period_start"`
-	PeriodEnd          int64       `json:"period_end"`
-	Mode               string      `json:"mode"`
-	Provider           string      `json:"provider"`
-	Model              string      `json:"model"`
-	CostCurrency       string      `json:"cost_currency"`
-	InputRate          int64       `json:"input_rate"`
-	OutputRate         int64       `json:"output_rate"`
-	Status             string      `json:"status"`
-	ReservedTokens     int64       `json:"reserved_tokens"`
-	ReservedCostMicros int64       `json:"reserved_cost_micros"`
-	ActualTokens       pgtype.Int8 `json:"actual_tokens"`
-	ActualCostMicros   pgtype.Int8 `json:"actual_cost_micros"`
-	Result             []byte      `json:"result"`
-	ReviewReason       pgtype.Text `json:"review_reason"`
-	ReviewedBy         pgtype.Int8 `json:"reviewed_by"`
-	ReviewedAt         int64       `json:"reviewed_at"`
-	CreatedAt          int64       `json:"created_at"`
-	UpdatedAt          int64       `json:"updated_at"`
-}
-
 type Announcements struct {
 	ID          int64       `json:"id"`
 	BrandID     pgtype.Int8 `json:"brand_id"`
@@ -510,43 +436,6 @@ type MailboxAddressbooks struct {
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
 	DeletedAt int64  `json:"deleted_at"`
-}
-
-type MailboxAiChunks struct {
-	ID                int64  `json:"id"`
-	TenantID          int64  `json:"tenant_id"`
-	MailboxID         int64  `json:"mailbox_id"`
-	Folder            string `json:"folder"`
-	FolderUidvalidity int64  `json:"folder_uidvalidity"`
-	MessageUid        int64  `json:"message_uid"`
-	ChunkIndex        int32  `json:"chunk_index"`
-	ContentVersion    int32  `json:"content_version"`
-	Content           string `json:"content"`
-	ContentDigest     string `json:"content_digest"`
-	CreatedAt         int64  `json:"created_at"`
-}
-
-type MailboxAiDrafts struct {
-	ID        int64  `json:"id"`
-	TenantID  int64  `json:"tenant_id"`
-	MailboxID int64  `json:"mailbox_id"`
-	Subject   string `json:"subject"`
-	Body      string `json:"body"`
-	Version   int64  `json:"version"`
-	UpdatedAt int64  `json:"updated_at"`
-}
-
-type MailboxAiPhishingFindings struct {
-	ID          int64  `json:"id"`
-	TenantID    int64  `json:"tenant_id"`
-	MailboxID   int64  `json:"mailbox_id"`
-	Folder      string `json:"folder"`
-	UidValidity int64  `json:"uid_validity"`
-	Uid         int64  `json:"uid"`
-	InputDigest string `json:"input_digest"`
-	Result      []byte `json:"result"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
 }
 
 type MailboxAliases struct {
