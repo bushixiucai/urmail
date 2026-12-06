@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MonitoringAccessPage } from "./monitoring-access";
 import { grafanaEntry, monitoringTarget } from "./monitoring-target";
+import { setSessionToken } from "@/lib/api/client";
+import { setMailboxSession } from "@/features/webmail/mailbox-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -46,7 +48,7 @@ describe("MonitoringAccessPage", () => {
     expect(await screen.findByText(target)).toBeTruthy();
     expect(fetcher).toHaveBeenCalledWith(
       "/api/v1/auth/dashboard",
-      expect.objectContaining({ credentials: "same-origin", headers: {} }),
+      expect.objectContaining({ credentials: "include", headers: {} }),
     );
   });
 
@@ -62,8 +64,15 @@ describe("MonitoringAccessPage", () => {
   });
 
   it("recognizes a validated mailbox separately when the panel session expired", async () => {
-    localStorage.setItem("urmail.session-token", "stale-panel");
-    sessionStorage.setItem("urmail.mailbox-token", "mailbox-fixture");
+    setSessionToken("stale-panel");
+    setMailboxSession(
+      {
+        token: "mailbox-fixture",
+        address: "user@example.test",
+        expires_at: "2099-01-01T00:00:00Z",
+      },
+      false,
+    );
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(response(401))
@@ -83,7 +92,11 @@ describe("MonitoringAccessPage", () => {
   });
 
   it("sends expired mailbox credentials to platform login", async () => {
-    localStorage.setItem("urmail.mailbox-token", "expired");
+    setMailboxSession({
+      token: "expired",
+      address: "user@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(401)));
     visit();
     expect(await screen.findByText("/dashboard/")).toBeTruthy();
@@ -115,7 +128,7 @@ describe("MonitoringAccessPage", () => {
   });
 
   it("recovers from an unavailable role check without losing the panel token", async () => {
-    sessionStorage.setItem("urmail.session-token", "panel-fixture");
+    setSessionToken("panel-fixture", false);
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(response(503, { error: { code: "DB_ERROR" } }))

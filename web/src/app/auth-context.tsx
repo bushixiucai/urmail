@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   ReactNode,
 } from "react";
@@ -82,14 +83,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentTenant, setCurrentTenant] = useState<TenantInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [admin, setAdmin] = useState<AdminAccess | null>(null);
+  const authEpochRef = useRef(0);
 
   useEffect(() => {
-    const token = getSessionToken();
-    if (!token) {
-      setIsLoading(false);
-      return;
-    }
-
+    const epoch = authEpochRef.current;
     let active = true;
     request<{
       user: User;
@@ -99,7 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       current_tenant_id?: number | null;
     }>("/api/v1/auth/me")
       .then((data) => {
-        if (!active || getSessionToken() !== token) return;
+        if (!active || authEpochRef.current !== epoch) return;
         setUser(data.user);
         setTenants(data.tenants);
         const current =
@@ -112,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(true);
       })
       .catch((error: unknown) => {
-        if (!active || getSessionToken() !== token) return;
+        if (!active || authEpochRef.current !== epoch) return;
         if (
           error instanceof ApiRequestError &&
           (error.status === 401 || error.status === 403)
@@ -124,7 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(false);
       })
       .finally(() => {
-        if (active) setIsLoading(false);
+        if (active && authEpochRef.current === epoch) setIsLoading(false);
       });
     return () => {
       active = false;
@@ -141,9 +138,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     remember = true,
     adminData?: AdminAccess | null,
   ) => {
+    authEpochRef.current += 1;
     setSessionToken(token, remember);
     setCSRFToken(csrfToken, remember);
     setSessionUnavailable(false);
+    setIsLoading(false);
     setUser(u);
     setTenants(t);
     const current =

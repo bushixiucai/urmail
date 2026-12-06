@@ -31,7 +31,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/external"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
@@ -50,21 +52,23 @@ type PluginAuditor interface {
 
 // OpenAPIDeps holds the domain services mounted under /api/open/v1.
 type OpenAPIDeps struct {
-	APIKeys          *apikey.Service
-	PATs             *pat.Service
-	OAuth            *oauth.Service
-	Admin            *admin.Service
-	SSO              *sso.Service
-	Send             *send.Service
-	OpenMail         *openmail.Service
-	Grants           *grants.Service
-	Webhooks         *webhook.Dispatcher
-	Plugins          *plugin.Service
-	Marketplace      *marketplace.Service
-	Ops              *opsopenapi.Service
-	RateLimiter      *ratelimit.DualLimiter
-	SessionResolver  func(ctx context.Context, r *http.Request) (*principal.Principal, error)
-	StepUpVerifier   func(ctx context.Context, r *http.Request, stepUpToken string) (authMethod string, err error)
+	APIKeys              *apikey.Service
+	PATs                 *pat.Service
+	OAuth                *oauth.Service
+	Admin                *admin.Service
+	SSO                  *sso.Service
+	Send                 *send.Service
+	OpenMail             *openmail.Service
+	Profiles             *profile.Service
+	ExternalOAuth        *external.BYOOAuthManager
+	Grants               *grants.Service
+	Webhooks             *webhook.Dispatcher
+	Plugins              *plugin.Service
+	Marketplace          *marketplace.Service
+	Ops                  *opsopenapi.Service
+	RateLimiter          *ratelimit.DualLimiter
+	SessionResolver      func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	StepUpVerifier       func(ctx context.Context, r *http.Request, stepUpToken string) (authMethod string, err error)
 	PluginAuditor        PluginAuditor
 	CosignVerifier       plugin.CosignVerifier
 	AgentExecutor        plugin.AgentPluginExecutor
@@ -172,17 +176,19 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		oauthPub.POST("/token", func(c *gin.Context) {
 			var req struct {
-				GrantType    string   `json:"grant_type"`
-				Code         string   `json:"code"`
-				RedirectURI  string   `json:"redirect_uri"`
-				ClientID     string   `json:"client_id"`
-				ClientSecret string   `json:"client_secret"`
-				CodeVerifier string   `json:"code_verifier"`
-				RefreshToken string   `json:"refresh_token"`
-				TenantID     int64    `json:"tenant_id"`
+				GrantType    string   `json:"grant_type" form:"grant_type"`
+				Code         string   `json:"code" form:"code"`
+				RedirectURI  string   `json:"redirect_uri" form:"redirect_uri"`
+				ClientID     string   `json:"client_id" form:"client_id"`
+				ClientSecret string   `json:"client_secret" form:"client_secret"`
+				CodeVerifier string   `json:"code_verifier" form:"code_verifier"`
+				RefreshToken string   `json:"refresh_token" form:"refresh_token"`
+				DeviceCode   string   `json:"device_code" form:"device_code"`
+				DeviceID     string   `json:"device_id" form:"device_id"`
+				TenantID     int64    `json:"tenant_id" form:"tenant_id"`
 				Scopes       []string `json:"scopes"`
 			}
-			if err := c.ShouldBindJSON(&req); err != nil {
+			if err := c.ShouldBind(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
@@ -210,11 +216,29 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					ClientID:     req.ClientID,
 					RefreshToken: req.RefreshToken,
 				})
+			case oauth.GrantDeviceCode:
+				pair, err = deps.OAuth.PollDeviceToken(c.Request.Context(), oauth.DeviceTokenRequest{
+					ClientID:     req.ClientID,
+					ClientSecret: req.ClientSecret,
+					DeviceCode:   req.DeviceCode,
+					DeviceID:     req.DeviceID,
+				})
 			default:
 				problem.Write(c, problem.BadRequest("UNSUPPORTED_GRANT_TYPE", "Bad Request", "unsupported grant_type"))
 				return
 			}
 			if err != nil {
+				switch {
+				case errors.Is(err, oauth.ErrAuthorizationPending),
+					errors.Is(err, oauth.ErrSlowDown),
+					errors.Is(err, oauth.ErrAccessDenied),
+					errors.Is(err, oauth.ErrExpiredToken):
+					c.JSON(http.StatusBadRequest, gin.H{
+						"error":             err.Error(),
+						"error_description": err.Error(),
+					})
+					return
+				}
 				writeDomainError(c, err)
 				return
 			}
@@ -233,6 +257,47 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			c.Status(http.StatusNoContent)
+		})
+		oauthPub.POST("/device/code", func(c *gin.Context) {
+			if deps.OAuth != nil {
+				var req struct {
+					ClientID string   `json:"client_id" form:"client_id"`
+					Scope    string   `json:"scope" form:"scope"`
+					Scopes   []string `json:"scopes"`
+					SubType  string   `json:"sub_type" form:"sub_type"`
+					DeviceID string   `json:"device_id" form:"device_id"`
+				}
+				if err := c.ShouldBind(&req); err != nil {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+					return
+				}
+				scopes := req.Scopes
+				if len(scopes) == 0 && strings.TrimSpace(req.Scope) != "" {
+					scopes = strings.Fields(req.Scope)
+				}
+				verificationURI := "/oauth/device"
+				if s.oauthBrowser != nil {
+					verificationURI = s.oauthBrowser.resolveIssuer(c) + "/oauth/device"
+				}
+				resp, err := deps.OAuth.StartDeviceAuthorization(c.Request.Context(), oauth.DeviceAuthorizationRequest{
+					ClientID:        strings.TrimSpace(req.ClientID),
+					Scopes:          scopes,
+					SubType:         strings.TrimSpace(req.SubType),
+					DeviceID:        strings.TrimSpace(req.DeviceID),
+					VerificationURI: verificationURI,
+				})
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				c.JSON(http.StatusOK, resp)
+				return
+			}
+			if s.oauthBrowser != nil {
+				s.oauthBrowser.HandleDeviceCode(c)
+				return
+			}
+			problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "device flow unavailable"))
 		})
 	}
 
@@ -1147,7 +1212,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/oauth/authorize", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if p.TenantID <= 0 || p.MailboxID <= 0 {
+			if p.TenantID <= 0 {
 				writeForbidden(c)
 				return
 			}
@@ -1157,14 +1222,207 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			req.TenantID = p.TenantID
-			req.UserID = p.UserID
-			req.MailboxID = p.MailboxID
+			if strings.TrimSpace(req.SubType) == "" {
+				if p.SubType != "" {
+					req.SubType = p.SubType
+				} else if isAdminRole(p) && p.UserID > 0 && p.MailboxID <= 0 {
+					req.SubType = oauth.SubTypeAdmin
+				} else {
+					req.SubType = oauth.SubTypeMailbox
+				}
+			}
+			if req.SubType == oauth.SubTypeAdmin {
+				if !isAdminRole(p) || p.UserID <= 0 {
+					writeForbidden(c)
+					return
+				}
+				req.UserID = p.UserID
+				req.MailboxID = 0
+				req.AdminPermissions = p.Scopes
+				req.IsSuperAdmin = p.IsSuperAdmin
+				req.DomainScope = p.DomainScope
+				req.AllowedDomainIDs = p.AllowedDomainIDs
+			} else {
+				if p.MailboxID <= 0 && p.AccountProfileID <= 0 {
+					writeForbidden(c)
+					return
+				}
+				req.MailboxID = p.MailboxID
+				req.AccountProfileID = p.AccountProfileID
+				req.UserID = 0
+			}
 			res, err := deps.OAuth.Authorize(c.Request.Context(), req)
 			if err != nil {
 				writeDomainError(c, err)
 				return
 			}
 			c.JSON(http.StatusOK, res)
+		})
+		authed.POST("/oauth/device/approve", func(c *gin.Context) {
+			if deps.OAuth != nil {
+				p, _ := principal.FromContext(c.Request.Context())
+				var req struct {
+					UserCode string `json:"user_code"`
+					Approved *bool  `json:"approved"`
+					Deny     bool   `json:"deny"`
+					DeviceID string `json:"device_id"`
+				}
+				if err := c.ShouldBindJSON(&req); err != nil {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+					return
+				}
+				userCode := strings.ToUpper(strings.TrimSpace(req.UserCode))
+				if userCode == "" {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "user_code is required"))
+					return
+				}
+				deny := req.Deny || (req.Approved != nil && !*req.Approved)
+				subType := p.SubType
+				if subType == "" {
+					if p.MailboxID > 0 {
+						subType = oauth.SubTypeMailbox
+					} else {
+						subType = oauth.SubTypeAdmin
+					}
+				}
+				err := deps.OAuth.ApproveDeviceCode(c.Request.Context(), oauth.ApproveDeviceCodeRequest{
+					UserCode:         userCode,
+					TenantID:         effectiveTenantID(p),
+					SubType:          subType,
+					UserID:           p.UserID,
+					MailboxID:        p.MailboxID,
+					AccountProfileID: p.AccountProfileID,
+					DeviceID:         strings.TrimSpace(req.DeviceID),
+					IsSuperAdmin:     p.IsSuperAdmin,
+					DomainScope:      p.DomainScope,
+					AllowedDomainIDs: p.AllowedDomainIDs,
+					AdminPermissions: p.Scopes,
+					Deny:             deny,
+				})
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				status := "approved"
+				if deny {
+					status = "denied"
+				}
+				c.JSON(http.StatusOK, gin.H{
+					"status":    status,
+					"user_code": userCode,
+				})
+				return
+			}
+			if s.oauthBrowser != nil {
+				s.oauthBrowser.HandleDeviceApprove(c)
+				return
+			}
+			problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "device flow unavailable"))
+		})
+		authed.DELETE("/oauth/devices/:device_id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.TenantID <= 0 {
+				writeForbidden(c)
+				return
+			}
+			deviceID := strings.TrimSpace(c.Param("device_id"))
+			if deviceID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "device_id is required"))
+				return
+			}
+			revoked, err := deps.OAuth.RevokeDeviceTokens(c.Request.Context(), p.TenantID, deviceID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"device_id": deviceID, "revoked": revoked})
+		})
+		authed.GET("/profile/linked-accounts", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			profileID := p.AccountProfileID
+			if profileID <= 0 {
+				profileID = p.MailboxID
+			}
+			if p.TenantID <= 0 || profileID <= 0 {
+				writeForbidden(c)
+				return
+			}
+			if deps.Profiles == nil {
+				c.JSON(http.StatusOK, gin.H{"linked_accounts": []any{}})
+				return
+			}
+			items, err := deps.Profiles.ListLinkedAccountsForProfile(c.Request.Context(), p, profileID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"linked_accounts": items})
+		})
+		authed.POST("/profile/linked-accounts", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			profileID := p.AccountProfileID
+			if profileID <= 0 {
+				profileID = p.MailboxID
+			}
+			if p.TenantID <= 0 || profileID <= 0 {
+				writeForbidden(c)
+				return
+			}
+			if deps.Profiles == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "profile service unavailable"))
+				return
+			}
+			var req profile.LinkExternalAccountInput
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			req.AccountProfileID = profileID
+			acc, err := deps.Profiles.LinkExternalAccount(c.Request.Context(), p, req)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{"linked_account": acc})
+		})
+		authed.GET("/admin/external-oauth-apps", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("oauth:read") {
+				writeForbidden(c)
+				return
+			}
+			if deps.ExternalOAuth == nil {
+				c.JSON(http.StatusOK, gin.H{"apps": []any{}})
+				return
+			}
+			apps, err := deps.ExternalOAuth.ListApps(c.Request.Context(), p.TenantID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"apps": apps})
+		})
+		authed.PUT("/admin/external-oauth-apps", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("oauth:write") {
+				writeForbidden(c)
+				return
+			}
+			if deps.ExternalOAuth == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "external oauth manager unavailable"))
+				return
+			}
+			var req external.SaveOAuthAppRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			app, err := deps.ExternalOAuth.SaveApp(c.Request.Context(), p.TenantID, req)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"app": app})
 		})
 		authed.GET("/oauth/authorizations", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -2075,13 +2333,18 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 				info, err := deps.OAuth.VerifyAccessToken(c.Request.Context(), rawToken)
 				if err == nil {
 					p = principal.Principal{
-						TenantID:  info.TenantID,
-						UserID:    info.UserID,
-						MailboxID: info.MailboxID,
-						Role:      "oauth_app",
-						Scopes:    info.Scopes,
-						AuthType:  "oauth",
-						JTI:       "oauth:" + info.ClientID,
+						TenantID:         info.TenantID,
+						UserID:           info.UserID,
+						MailboxID:        info.MailboxID,
+						SubType:          info.SubType,
+						AccountProfileID: info.AccountProfileID,
+						IsSuperAdmin:     info.IsSuperAdmin,
+						DomainScope:      info.DomainScope,
+						AllowedDomainIDs: info.AllowedDomainIDs,
+						Role:             "oauth_app",
+						Scopes:           info.Scopes,
+						AuthType:         "oauth",
+						JTI:              "oauth:" + info.ClientID,
 					}
 					break
 				}
@@ -2192,7 +2455,20 @@ func (s *Service) tryResolvePrincipal(c *gin.Context) (principal.Principal, bool
 	default:
 		if s.openAPI.OAuth != nil {
 			if info, err := s.openAPI.OAuth.VerifyAccessToken(c.Request.Context(), rawToken); err == nil {
-				return principal.Principal{TenantID: info.TenantID, UserID: info.UserID, MailboxID: info.MailboxID, Role: "oauth_app", AuthType: "oauth"}, true
+				return principal.Principal{
+					TenantID:         info.TenantID,
+					UserID:           info.UserID,
+					MailboxID:        info.MailboxID,
+					SubType:          info.SubType,
+					AccountProfileID: info.AccountProfileID,
+					IsSuperAdmin:     info.IsSuperAdmin,
+					DomainScope:      info.DomainScope,
+					AllowedDomainIDs: info.AllowedDomainIDs,
+					Scopes:           info.Scopes,
+					Role:             "oauth_app",
+					AuthType:         "oauth",
+					JTI:              "oauth:" + info.ClientID,
+				}, true
 			}
 		}
 		if s.openAPI.SessionResolver != nil {
@@ -2316,6 +2592,10 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, oauth.ErrUnsupportedGrantType),
 		errors.Is(err, oauth.ErrPKCERequired),
 		errors.Is(err, oauth.ErrUnsupportedChallengeMethod),
+		errors.Is(err, oauth.ErrAuthorizationPending),
+		errors.Is(err, oauth.ErrSlowDown),
+		errors.Is(err, oauth.ErrAccessDenied),
+		errors.Is(err, oauth.ErrExpiredToken),
 		errors.Is(err, grants.ErrInvalidInput),
 		errors.Is(err, openmail.ErrInvalidInput),
 		errors.Is(err, send.ErrInvalidRequest),

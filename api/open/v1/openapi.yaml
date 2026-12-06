@@ -842,6 +842,184 @@ paths:
         "204":
           description: Authorization revoked
 
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: getOAuthAuthorizationServerMetadata
+      summary: OAuth 2.0 Authorization Server Metadata (RFC 8414)
+      tags: [OAuth]
+      servers:
+        - url: /
+          description: Root well-known metadata endpoint
+      security: []
+      responses:
+        "200":
+          description: Authorization server metadata document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthAuthorizationServerMetadata"
+
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: getOAuthProtectedResourceMetadata
+      summary: OAuth 2.0 Protected Resource Metadata (RFC 9728)
+      tags: [OAuth]
+      servers:
+        - url: /
+          description: Root well-known metadata endpoint
+      security: []
+      responses:
+        "200":
+          description: Protected resource metadata document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthProtectedResourceMetadata"
+
+  /oauth/device/code:
+    post:
+      operationId: requestOAuthDeviceCode
+      summary: Request an OAuth 2.0 Device Authorization code pair (RFC 8628)
+      tags: [OAuth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthDeviceCodeRequest"
+      responses:
+        "200":
+          description: Device and user verification codes issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthDeviceCodeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /oauth/device/approve:
+    post:
+      operationId: approveOAuthDeviceCode
+      summary: Approve or deny an OAuth 2.0 Device Authorization user code
+      tags: [OAuth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthDeviceApproveRequest"
+      responses:
+        "200":
+          description: Device authorization decision recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthDeviceApproveResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /oauth/devices/{device_id}:
+    delete:
+      operationId: revokeOAuthDevice
+      summary: Revoke an authorized OAuth device registration
+      tags: [OAuth]
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Device revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /profile/linked-accounts:
+    get:
+      operationId: listProfileLinkedAccounts
+      summary: List local and external mail accounts linked to the caller profile
+      tags: [Profile]
+      responses:
+        "200":
+          description: Linked mail accounts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkedAccountListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createProfileLinkedAccount
+      summary: Link a new external mail account to the caller profile
+      tags: [Profile]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLinkedAccountRequest"
+      responses:
+        "201":
+          description: Linked mail account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkedAccount"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/external-oauth-apps:
+    get:
+      operationId: listAdminExternalOAuthApps
+      summary: List BYO external provider OAuth apps configured by platform admins
+      tags: [Admin]
+      responses:
+        "200":
+          description: Configured external OAuth apps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalOAuthAppListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: upsertAdminExternalOAuthApp
+      summary: Create or update a BYO external provider OAuth app
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertExternalOAuthAppRequest"
+      responses:
+        "200":
+          description: External OAuth app saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalOAuthApp"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /webhooks:
     get:
       operationId: listWebhookEndpoints
@@ -1902,6 +2080,268 @@ components:
         completed_at:
           type: string
           format: date-time
+
+    OAuthAuthorizationServerMetadata:
+      type: object
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - device_authorization_endpoint
+        - response_types_supported
+        - grant_types_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        revocation_endpoint:
+          type: string
+          format: uri
+        registration_endpoint:
+          type: string
+          format: uri
+        device_authorization_endpoint:
+          type: string
+          format: uri
+        response_types_supported:
+          type: array
+          items:
+            type: string
+        grant_types_supported:
+          type: array
+          items:
+            type: string
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
+        token_endpoint_auth_methods_supported:
+          type: array
+          items:
+            type: string
+        scopes_supported:
+          type: array
+          items:
+            type: string
+
+    OAuthProtectedResourceMetadata:
+      type: object
+      required: [resource, authorization_servers, bearer_methods_supported]
+      properties:
+        resource:
+          type: string
+          format: uri
+        authorization_servers:
+          type: array
+          items:
+            type: string
+            format: uri
+        bearer_methods_supported:
+          type: array
+          items:
+            type: string
+        scopes_supported:
+          type: array
+          items:
+            type: string
+
+    OAuthDeviceCodeRequest:
+      type: object
+      required: [client_id]
+      properties:
+        client_id:
+          type: string
+        scope:
+          type: string
+
+    OAuthDeviceCodeResponse:
+      type: object
+      required: [device_code, user_code, verification_uri, expires_in, interval]
+      properties:
+        device_code:
+          type: string
+        user_code:
+          type: string
+        verification_uri:
+          type: string
+          format: uri
+        verification_uri_complete:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+        interval:
+          type: integer
+
+    OAuthDeviceApproveRequest:
+      type: object
+      required: [user_code]
+      properties:
+        user_code:
+          type: string
+        approved:
+          type: boolean
+          default: true
+
+    OAuthDeviceApproveResponse:
+      type: object
+      required: [status, user_code, client_id]
+      properties:
+        status:
+          type: string
+          enum: [pending, approved, denied, expired]
+        user_code:
+          type: string
+        client_id:
+          type: string
+
+    LinkedAccount:
+      type: object
+      required: [id, account_profile_id, provider, email_address, sync_window_days, ai_consent_granted, status, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        account_profile_id:
+          type: integer
+          format: int64
+        provider:
+          type: string
+          enum: [local_dovecot, gmail, msgraph, generic_imap_smtp]
+        email_address:
+          type: string
+          format: email
+        local_mailbox_id:
+          type: integer
+          format: int64
+        imap_host:
+          type: string
+        imap_port:
+          type: integer
+        smtp_host:
+          type: string
+        smtp_port:
+          type: integer
+        sync_window_days:
+          type: integer
+          default: 90
+        ai_consent_granted:
+          type: boolean
+        admin_disabled:
+          type: boolean
+        status:
+          type: string
+          enum: [active, disabled, error, revoked]
+        last_sync_at:
+          type: string
+          format: date-time
+        last_error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    LinkedAccountListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LinkedAccount"
+
+    CreateLinkedAccountRequest:
+      type: object
+      required: [provider, email_address]
+      properties:
+        provider:
+          type: string
+          enum: [gmail, msgraph, generic_imap_smtp]
+        email_address:
+          type: string
+          format: email
+        imap_host:
+          type: string
+        imap_port:
+          type: integer
+        smtp_host:
+          type: string
+        smtp_port:
+          type: integer
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        oauth_authorization_code:
+          type: string
+        sync_window_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          default: 90
+        ai_consent_granted:
+          type: boolean
+          default: false
+
+    ExternalOAuthApp:
+      type: object
+      required: [id, provider, client_id, enabled, redirect_uri, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        provider:
+          type: string
+          enum: [gmail, msgraph]
+        client_id:
+          type: string
+        enabled:
+          type: boolean
+        redirect_uri:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ExternalOAuthAppListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalOAuthApp"
+
+    UpsertExternalOAuthAppRequest:
+      type: object
+      required: [provider, client_id, client_secret]
+      properties:
+        provider:
+          type: string
+          enum: [gmail, msgraph]
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          format: password
+        enabled:
+          type: boolean
+          default: true
+        redirect_uri:
+          type: string
 
   parameters:
     CursorParam:

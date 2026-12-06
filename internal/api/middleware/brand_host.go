@@ -155,7 +155,10 @@ func legacyOriginAllowed(c *gin.Context) bool {
 // SessionOriginAllowed checks a stored browser session against the request origin.
 func SessionOriginAllowed(c *gin.Context, origin string) bool {
 	if origin != "" {
-		return origin == OriginHost(c.Request.Host)
+		if origin == OriginHost(c.Request.Host) {
+			return true
+		}
+		return IsCORSAllowed(c)
 	}
 	if _, branded := c.Get(ContextBrandID); branded {
 		return false

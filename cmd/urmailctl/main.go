@@ -53,6 +53,7 @@ Usage:
   urmailctl recover-pending        recover a private pending agent journal while fenced (no service restart)
   urmailctl upgrade fence|hold|release|status|resume|rollback|run-installer|check-installer-lease [OPTIONS]
   urmailctl apikey create|list|revoke [OPTIONS]
+  urmailctl auth|login|logout|profile [OPTIONS]
 `
 
 func main() {
@@ -141,6 +142,14 @@ func run(args []string) error {
 		return runPlugin(ctx, args[1:])
 	case "apikey":
 		return runAPIKey(ctx, args[1:])
+	case "auth":
+		return runAuth(ctx, args[1:])
+	case "login":
+		return runLogin(ctx, args[1:])
+	case "logout":
+		return runLogout(ctx, args[1:])
+	case "profile":
+		return runProfile(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

@@ -133,7 +133,75 @@ func TestDialContextAndHTTPClient(t *testing.T) {
 	if err := client.CheckRedirect(&http.Request{}, nil); !errors.Is(err, http.ErrUseLastResponse) {
 		t.Fatalf("expected CheckRedirect to return http.ErrUseLastResponse, got %v", err)
 	}
-	if _, err := client.Get("http://127.0.0.1:18080/hook"); !errors.Is(err, ErrBlockedIP) {
-		t.Fatalf("expected client.Get to fail with ErrBlockedIP, got %v", err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:18080/hook", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := client.Do(req)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, ErrBlockedIP) {
+		t.Fatalf("expected client.Do to fail with ErrBlockedIP, got %v", err)
+	}
+}
+
+func TestValidateMailPort(t *testing.T) {
+	for _, p := range []int{993, 143, 465, 587} {
+		if err := ValidateMailPort(p, nil); err != nil {
+			t.Errorf("expected default mail port %d to be allowed, got %v", p, err)
+		}
+	}
+
+	for _, p := range []int{0, -1, 22, 25, 80, 443, 3306, 6379, 65536} {
+		if err := ValidateMailPort(p, nil); !errors.Is(err, ErrBlockedPort) {
+			t.Errorf("expected port %d to be blocked with ErrBlockedPort, got %v", p, err)
+		}
+	}
+
+	if err := ValidateMailPort(2525, []int{2525, 1143}); err != nil {
+		t.Fatalf("expected exception port 2525 to be allowed, got %v", err)
+	}
+	if err := ValidateMailPort(8080, []int{2525, 1143}); !errors.Is(err, ErrBlockedPort) {
+		t.Fatalf("expected non-exception port 8080 to be blocked, got %v", err)
+	}
+}
+
+func TestNewSafeDialer_PortAndIPRejection(t *testing.T) {
+	ctx := context.Background()
+	dialer := NewSafeDialer(DialerConfig{
+		AllowedPorts: []int{2525},
+		Timeout:      time.Second,
+	})
+
+	// Port rejection via Control hook before connect.
+	for _, addr := range []string{"93.184.216.34:22", "93.184.216.34:80", "93.184.216.34:6379"} {
+		if _, err := dialer.DialContext(ctx, "tcp", addr); !errors.Is(err, ErrBlockedPort) {
+			t.Errorf("expected ErrBlockedPort for %s, got %v", addr, err)
+		}
+	}
+
+	// IP rejection for RFC 1918, RFC 4193, loopback, link-local, and cloud metadata.
+	blockedAddrs := []string{
+		"127.0.0.1:993",
+		"10.0.0.1:993",
+		"172.16.0.1:587",
+		"192.168.1.1:465",
+		"169.254.169.254:993",
+		"[::1]:993",
+		"[fc00::1]:143",
+		"[fd00::1]:993",
+		"[fe80::1]:993",
+		"10.0.0.1:2525",
+	}
+	for _, addr := range blockedAddrs {
+		if _, err := dialer.DialContext(ctx, "tcp", addr); !errors.Is(err, ErrBlockedIP) {
+			t.Errorf("expected ErrBlockedIP for %s, got %v", addr, err)
+		}
+	}
+
+	// Verify Control directly for an allowed public IP + exception port.
+	if err := dialer.Control("tcp4", "93.184.216.34:2525", nil); err != nil {
+		t.Fatalf("expected Control to allow 93.184.216.34:2525, got %v", err)
 	}
 }

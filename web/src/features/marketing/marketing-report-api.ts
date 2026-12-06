@@ -72,7 +72,7 @@ export async function exportMarketingReport(
     reportBase(report.kind, report.resource_id) + "/export",
     {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       redirect: "error",
       cache: "no-store",
       headers,

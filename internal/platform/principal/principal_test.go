@@ -208,3 +208,65 @@ func TestPrincipal_ContextAndAuthorization(t *testing.T) {
 		t.Fatalf("expected platform:* scope to pass: %v", err)
 	}
 }
+
+func TestHMACSigner_ExtendedPrincipalFieldsAndBackwardCompat(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
+	signer, err := NewHMACSigner("kid-1", []byte("super-secret-key"), WithClock(func() time.Time {
+		return fixedNow
+	}))
+	if err != nil {
+		t.Fatalf("NewHMACSigner: %v", err)
+	}
+
+	in := Principal{
+		TenantID:          1,
+		UserID:            10,
+		MailboxID:         200,
+		SubType:           SubTypeMailbox,
+		AccountProfileID:  55,
+		IsSuperAdmin:      false,
+		DomainScope:       "selected",
+		AllowedDomainIDs:  []int64{3, 7, 9},
+		Role:              "member",
+		Scopes:            []string{"mailboxes:read"},
+		AuthType:          AuthTypeSession,
+		CredentialVersion: 2,
+	}
+
+	token, err := signer.Sign(in)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	got, err := signer.Verify(token, fixedNow.Add(10*time.Second))
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if got.SubType != SubTypeMailbox || got.AccountProfileID != 55 || got.IsSuperAdmin {
+		t.Fatalf("unexpected extended fields: %+v", got)
+	}
+	if got.DomainScope != "selected" || len(got.AllowedDomainIDs) != 3 ||
+		got.AllowedDomainIDs[0] != 3 || got.AllowedDomainIDs[1] != 7 || got.AllowedDomainIDs[2] != 9 {
+		t.Fatalf("unexpected domain scope fields: %+v", got)
+	}
+
+	adminIn := Principal{
+		TenantID:     1,
+		UserID:       1,
+		SubType:      SubTypeAdmin,
+		IsSuperAdmin: true,
+		DomainScope:  "all",
+		Role:         RolePlatformAdmin,
+		Scopes:       []string{"*"},
+	}
+	adminTok, err := signer.Sign(adminIn)
+	if err != nil {
+		t.Fatalf("Sign admin: %v", err)
+	}
+	adminGot, err := signer.Verify(adminTok, fixedNow.Add(10*time.Second))
+	if err != nil {
+		t.Fatalf("Verify admin: %v", err)
+	}
+	if adminGot.SubType != SubTypeAdmin || !adminGot.IsSuperAdmin || adminGot.DomainScope != "all" {
+		t.Fatalf("unexpected admin extended fields: %+v", adminGot)
+	}
+}

@@ -4,6 +4,7 @@ import {
   ApiRequestError,
   composeAbortSignal,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  getCSRFToken,
   parseApiErrorPayload,
 } from "@/lib/api/client";
 import {
@@ -175,17 +176,29 @@ function removeStoredMailboxSession(storage: Storage): void {
 
 type ExpiredMailboxSession = { address: string; remembered: boolean };
 let expiredSession: ExpiredMailboxSession | null = null;
-let rejectedSharedToken: string | null = null;
+let rejectedSharedAddress: string | null = null;
+let inMemoryMailboxToken: string | null = null;
+let inMemoryMailboxAddress: string | null = null;
+let inMemoryMailboxExpiresAt: string | null = null;
+let inMemoryPrivateTab = false;
 // Remember which shared account owns this mounted workbench. An unrelated
-// sign-in in another tab must never attach its bearer to the old account's UI.
+// sign-in in another tab must never attach its session to the old account's UI.
 let sharedOwner: string | null = null;
 let sessionSubscribers = 0;
 
 function getMailboxStorageItem(key: string): string | null {
   if (typeof window === "undefined" || expiredSession) return null;
+  if (key === MAILBOX_TOKEN_KEY) return inMemoryMailboxToken;
   try {
-    if (window.sessionStorage.getItem(MAILBOX_TOKEN_KEY))
+    if (inMemoryPrivateTab && key === MAILBOX_ADDRESS_KEY) {
+      return inMemoryMailboxAddress;
+    }
+    if (inMemoryPrivateTab && key === MAILBOX_EXPIRES_KEY) {
+      return inMemoryMailboxExpiresAt;
+    }
+    if (window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY)) {
       return window.sessionStorage.getItem(key);
+    }
     if (window.sessionStorage.getItem(MAILBOX_PRIVATE_KEY)) return null;
     const shared = window.localStorage;
     if (
@@ -195,45 +208,60 @@ function getMailboxStorageItem(key: string): string | null {
       return null;
     return shared.getItem(key);
   } catch {
+    if (key === MAILBOX_ADDRESS_KEY) return inMemoryMailboxAddress;
+    if (key === MAILBOX_EXPIRES_KEY) return inMemoryMailboxExpiresAt;
     return null;
   }
 }
 
 export function getMailboxToken(): string | null {
-  return getMailboxStorageItem(MAILBOX_TOKEN_KEY);
+  if (expiredSession) return null;
+  return inMemoryMailboxToken;
 }
 
 export function getMailboxAddress(): string | null {
-  return getMailboxStorageItem(MAILBOX_ADDRESS_KEY);
+  if (expiredSession) return null;
+  return getMailboxStorageItem(MAILBOX_ADDRESS_KEY) ?? inMemoryMailboxAddress;
 }
 
 export function getMailboxExpiresAt(): string | null {
-  return getMailboxStorageItem(MAILBOX_EXPIRES_KEY);
+  if (expiredSession) return null;
+  return getMailboxStorageItem(MAILBOX_EXPIRES_KEY) ?? inMemoryMailboxExpiresAt;
 }
 
 export function setMailboxSession(
   session: MailboxSession,
   remember = true,
 ): void {
+  inMemoryMailboxToken = session.token || null;
+  inMemoryMailboxAddress = session.address || null;
+  inMemoryMailboxExpiresAt = session.expires_at || null;
+  inMemoryPrivateTab = !remember;
   if (typeof window === "undefined") return;
   const tab = window.sessionStorage;
   const target = remember ? window.localStorage : tab;
   const previousPrivate = tab.getItem(MAILBOX_PRIVATE_KEY);
-  const previous = mailboxSessionKeys.map((key) => target.getItem(key));
+  const previous = [
+    target.getItem(MAILBOX_ADDRESS_KEY),
+    target.getItem(MAILBOX_EXPIRES_KEY),
+  ];
   try {
-    // Publish the token last so peers process a complete identity.
+    // Never persist bearer tokens to localStorage or sessionStorage (O-06).
+    window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
+    window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
     target.setItem(MAILBOX_ADDRESS_KEY, session.address);
     target.setItem(MAILBOX_EXPIRES_KEY, session.expires_at);
     if (!remember) tab.setItem(MAILBOX_PRIVATE_KEY, "1");
-    target.setItem(MAILBOX_TOKEN_KEY, session.token);
     if (remember) {
       removeStoredMailboxSession(tab);
       tab.removeItem(MAILBOX_PRIVATE_KEY);
     }
   } catch (error) {
-    // A quota error may leave the new address paired with the old bearer.
-    // Restore the last complete identity before reporting a failed unlock.
-    for (const [i, key] of mailboxSessionKeys.entries()) {
+    inMemoryMailboxToken = null;
+    inMemoryMailboxAddress = null;
+    inMemoryMailboxExpiresAt = null;
+    const metaKeys = [MAILBOX_ADDRESS_KEY, MAILBOX_EXPIRES_KEY] as const;
+    for (const [i, key] of metaKeys.entries()) {
       if (target.getItem(key) === previous[i]) continue;
       if (previous[i] === null) target.removeItem(key);
       else target.setItem(key, previous[i]);
@@ -262,17 +290,24 @@ export function setMailboxSession(
 }
 
 export function clearMailboxSession(): void {
+  inMemoryMailboxToken = null;
+  inMemoryMailboxAddress = null;
+  inMemoryMailboxExpiresAt = null;
   if (typeof window === "undefined") return;
   try {
     const tab = window.sessionStorage;
     const privateAddress =
       tab.getItem(MAILBOX_ADDRESS_KEY) || expiredSession?.address;
-    const privateTab = !!(
-      tab.getItem(MAILBOX_PRIVATE_KEY) || tab.getItem(MAILBOX_TOKEN_KEY)
+    const privateTab = Boolean(
+      inMemoryPrivateTab ||
+      tab.getItem(MAILBOX_PRIVATE_KEY) ||
+      tab.getItem(MAILBOX_ADDRESS_KEY),
     );
+    inMemoryPrivateTab = false;
     if (privateTab) tab.setItem(MAILBOX_PRIVATE_KEY, "1");
     removeStoredMailboxSession(tab);
     const shared = window.localStorage;
+    shared.removeItem(MAILBOX_TOKEN_KEY);
     const sharedAddress = shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase();
     if (
       !sharedAddress ||
@@ -288,12 +323,13 @@ export function clearMailboxSession(): void {
 
 /**
  * True only when a session exists AND its expires_at is still in the future.
- * A dead token is cleared here so pages fail fast to the login screen instead
+ * A dead session is cleared here so pages fail fast to the login screen instead
  * of firing a burst of doomed requests.
  */
 export function hasMailboxSession(): boolean {
   const token = getMailboxToken();
-  if (!token) return false;
+  const address = getMailboxAddress();
+  if (!token && !address) return false;
   const expiresAt = getMailboxExpiresAt();
   if (!expiresAt) return true;
   const expiresMs = Date.parse(expiresAt);
@@ -385,7 +421,7 @@ export function getExpiredMailboxSession() {
 
 function restoreMailboxSession(): void {
   expiredSession = null;
-  rejectedSharedToken = null;
+  rejectedSharedAddress = null;
   lastSessionReturnTo = null;
   try {
     window.sessionStorage.removeItem(SESSION_RETURN_TO_KEY);
@@ -398,6 +434,7 @@ function restoreMailboxSession(): void {
 function expireMailboxSession(address: string, remembered: boolean): void {
   if (expiredSession) return;
   expiredSession = { address, remembered };
+  inMemoryMailboxToken = null;
   const returnTo = currentRoutePath();
   if (returnTo === "/webmail/login") return;
   lastSessionReturnTo = returnTo;
@@ -405,20 +442,24 @@ function expireMailboxSession(address: string, remembered: boolean): void {
 }
 
 function notifyMailboxSessionExpired(requestToken: string | null): void {
-  if (!requestToken || requestToken !== getMailboxToken() || expiredSession)
-    return;
+  if (expiredSession) return;
+  if (requestToken && requestToken !== getMailboxToken()) return;
+  if (!requestToken && !getMailboxToken() && !getMailboxAddress()) return;
   const address = getMailboxAddress() || "";
   const remembered =
-    window.sessionStorage.getItem(MAILBOX_TOKEN_KEY) !== requestToken;
-  if (remembered) rejectedSharedToken = requestToken;
-  // Lock the workbench even if the browser refuses to remove the dead token.
+    !inMemoryPrivateTab && !window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY);
+  if (remembered && address) rejectedSharedAddress = address.toLowerCase();
+  inMemoryMailboxToken = null;
+  inMemoryMailboxAddress = null;
+  inMemoryMailboxExpiresAt = null;
+  // Lock the workbench even if the browser refuses to remove the dead session.
   try {
     if (!remembered) window.sessionStorage.setItem(MAILBOX_PRIVATE_KEY, "1");
     removeStoredMailboxSession(
       remembered ? window.localStorage : window.sessionStorage,
     );
   } catch {
-    // The in-memory lock also blocks a bearer that could not be removed.
+    // The in-memory lock also blocks a session that could not be removed.
   }
   expireMailboxSession(address, remembered);
 }
@@ -426,28 +467,28 @@ function notifyMailboxSessionExpired(requestToken: string | null): void {
 function reconcileSharedSession(): void {
   try {
     if (
-      window.sessionStorage.getItem(MAILBOX_TOKEN_KEY) ||
+      inMemoryPrivateTab ||
+      window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY) ||
       window.sessionStorage.getItem(MAILBOX_PRIVATE_KEY)
     )
       return;
     const shared = window.localStorage;
     const address = shared.getItem(MAILBOX_ADDRESS_KEY)?.toLowerCase();
-    const token = shared.getItem(MAILBOX_TOKEN_KEY);
     if (expiredSession) {
       const expires = Date.parse(shared.getItem(MAILBOX_EXPIRES_KEY) ?? "");
       if (
         expiredSession.remembered &&
         expiredSession.address.toLowerCase() === address &&
-        token &&
-        token !== rejectedSharedToken &&
+        address &&
+        address !== rejectedSharedAddress &&
         expires > Date.now()
       ) {
-        sharedOwner = address ?? null;
+        sharedOwner = address;
         restoreMailboxSession();
       }
-    } else if (sharedOwner && (!token || address !== sharedOwner)) {
+    } else if (sharedOwner && (!address || address !== sharedOwner)) {
       expireMailboxSession(sharedOwner, true);
-    } else if (address && token) {
+    } else if (address) {
       sharedOwner = address;
     }
   } catch {
@@ -458,7 +499,9 @@ function reconcileSharedSession(): void {
 function onMailboxStorage(event: StorageEvent): void {
   if (
     event.storageArea === window.localStorage &&
-    (event.key == null || event.key === MAILBOX_TOKEN_KEY)
+    (event.key == null ||
+      event.key === MAILBOX_ADDRESS_KEY ||
+      event.key === MAILBOX_EXPIRES_KEY)
   )
     reconcileSharedSession();
 }
@@ -519,6 +562,10 @@ export async function mailboxRequest<T>(
     headers["Idempotency-Key"] = options.idempotencyKey;
   const token = auth ? getMailboxToken() : null;
   if (token) headers.Authorization = `Bearer ${token}`;
+  const csrf = getCSRFToken();
+  if (csrf && method !== "GET") {
+    headers["X-CSRF-Token"] = csrf;
+  }
 
   const cacheKey = etagCacheKey(method, path, token);
   try {
@@ -527,7 +574,7 @@ export async function mailboxRequest<T>(
       {
         method,
         headers,
-        credentials: "same-origin",
+        credentials: "include",
         signal: composed.signal,
         body: body === undefined ? undefined : JSON.stringify(body),
       },
@@ -1078,7 +1125,7 @@ export async function fetchAttachmentAsOutgoing(
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${uid}/attachments/${encodeURIComponent(partId)}${uidValidity ? `?uid_validity=${uidValidity}` : ""}`,
-    { method: "GET", headers, credentials: "same-origin", signal },
+    { method: "GET", headers, credentials: "include", signal },
   );
   if (!response.ok) {
     let parsed;
@@ -1126,7 +1173,7 @@ export async function fetchAttachmentBlob(
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${uid}/attachments/${encodeURIComponent(partId)}${uidValidity ? `?uid_validity=${uidValidity}` : ""}`,
-    { method: "GET", headers, credentials: "same-origin" },
+    { method: "GET", headers, credentials: "include" },
   );
   if (!response.ok) {
     let parsed;
@@ -1847,14 +1894,15 @@ export async function fetchMessageAsOutgoing(
   signal?: AbortSignal,
 ): Promise<OutgoingAttachment> {
   const token = getMailboxToken();
+  const headers: Record<string, string> = {
+    ...viewportHeaders(),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${uid}/raw?uid_validity=${uidValidity}`,
     {
-      headers: {
-        Authorization: `Bearer ${token ?? ""}`,
-        ...viewportHeaders(),
-      },
-      credentials: "same-origin",
+      headers,
+      credentials: "include",
       cache: "no-store",
       signal,
     },

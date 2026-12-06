@@ -28,7 +28,12 @@ fail() {
 	exit 1
 }
 
-# 1. Presence: the placeholder .gitkeep alone cannot be embedded.
+# 1. Presence: if only the .gitkeep placeholder is present (Caddy-delivered
+# frontend mode) and URMAIL_REQUIRE_EMBED_DIST is not set, skip the embed check.
+if [ ! -f "$EMBED_DIR/index.html" ] && [ -f "$EMBED_DIR/.gitkeep" ] && [ "${URMAIL_REQUIRE_EMBED_DIST:-0}" != "1" ]; then
+	printf 'frontend-dist guard: skipped (no embedded frontend; static assets served by Caddy)\n'
+	exit 0
+fi
 [ -f "$EMBED_DIR/index.html" ] || fail "internal/web/dist/index.html is missing (no frontend build output found)"
 # POSIX portable extraction: grep the module script src, strip the prefix.
 BUNDLE="$(grep -o 'src="[^"]*assets/index-[^"]*\.js"' "$EMBED_DIR/index.html" | head -n1 | sed 's/^src="//; s/"$//')"

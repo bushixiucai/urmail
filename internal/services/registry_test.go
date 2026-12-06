@@ -153,3 +153,107 @@ func TestGatewayRoutes(t *testing.T) {
 		t.Fatalf("GET /unknown status = %d, want 404", notFoundRec.Code)
 	}
 }
+
+func TestAllInOneBufconnAndHealth(t *testing.T) {
+	const secret = "test-allinone-secret"
+	aio, err := services.NewAllInOne(services.AllInOneConfig{
+		ListenAddr:      "127.0.0.1:0",
+		PrincipalSecret: secret,
+		Logger:          zap.NewNop(),
+	})
+	if err != nil {
+		t.Fatalf("NewAllInOne: %v", err)
+	}
+
+	if err := aio.Health(context.Background()); err != nil {
+		t.Fatalf("AllInOne.Health: %v", err)
+	}
+
+	// Verify gateway router is ready.
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	aio.Gateway().Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz status = %d, want 200", rec.Code)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- aio.Run(ctx)
+	}()
+
+	conn, err := aio.Dial()
+	if err != nil {
+		cancel()
+		t.Fatalf("AllInOne.Dial: %v", err)
+	}
+
+	rpcServices := []struct {
+		serviceName string
+		grpcService string
+	}{
+		{"provisioning", "urmail.v2.ProvisioningService"},
+		{"messaging", "urmail.v2.MessagingService"},
+		{"ai", "urmail.v2.AIService"},
+		{"compliance", "urmail.v2.ComplianceService"},
+		{"integration", "urmail.v2.IntegrationService"},
+		{"ops", "urmail.v2.OpsService"},
+	}
+
+	callCtx, callCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer callCancel()
+
+	for _, tc := range rpcServices {
+		var pingResp struct {
+			Status  string `json:"status"`
+			Service string `json:"service"`
+		}
+		if err := conn.Invoke(callCtx, "/"+tc.grpcService+"/Ping", &struct{}{}, &pingResp); err != nil {
+			cancel()
+			t.Fatalf("%s Ping error: %v", tc.grpcService, err)
+		}
+		if pingResp.Status != "ok" || pingResp.Service != tc.serviceName {
+			cancel()
+			t.Fatalf("%s Ping = %+v, want status=ok service=%s", tc.grpcService, pingResp, tc.serviceName)
+		}
+
+		var healthResp struct {
+			Status  string `json:"status"`
+			Service string `json:"service"`
+		}
+		if err := conn.Invoke(callCtx, "/"+tc.grpcService+"/HealthCheck", &struct{}{}, &healthResp); err != nil {
+			cancel()
+			t.Fatalf("%s HealthCheck error: %v", tc.grpcService, err)
+		}
+		if healthResp.Status != "ok" || healthResp.Service != tc.serviceName {
+			cancel()
+			t.Fatalf("%s HealthCheck = %+v, want status=ok service=%s", tc.grpcService, healthResp, tc.serviceName)
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("AllInOne.Run error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("AllInOne.Run did not exit on cancel")
+	}
+}
+
+func TestDatabaseURLForService(t *testing.T) {
+	t.Setenv("URMAIL_DATABASE_URL", "postgres://default")
+	t.Setenv("URMAIL_DATABASE_URL_PROVISIONING", "postgres://provisioning")
+
+	if got := services.DatabaseURLForService("provisioning", "postgres://fallback"); got != "postgres://provisioning" {
+		t.Fatalf("DatabaseURLForService(provisioning) = %q, want postgres://provisioning", got)
+	}
+	if got := services.DatabaseURLForService("messaging", "postgres://fallback"); got != "postgres://fallback" {
+		t.Fatalf("DatabaseURLForService(messaging, fallback) = %q, want postgres://fallback", got)
+	}
+	if got := services.DatabaseURLForService("messaging", ""); got != "postgres://default" {
+		t.Fatalf("DatabaseURLForService(messaging, empty) = %q, want postgres://default", got)
+	}
+}

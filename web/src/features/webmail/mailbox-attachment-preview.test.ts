@@ -6,7 +6,7 @@ import {
   PREVIEW_LIMIT,
   rasterDimensions,
 } from "./mailbox-attachment-preview";
-import { setMailboxSession } from "./mailbox-api";
+import { clearMailboxSession, setMailboxSession } from "./mailbox-api";
 const source = { folderEnc: "5bel5L2c", uid: 9, uidValidity: 42 };
 const png = Uint8Array.from(
   atob(
@@ -16,6 +16,7 @@ const png = Uint8Array.from(
 );
 afterEach(() => {
   vi.unstubAllGlobals();
+  clearMailboxSession();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -112,7 +113,7 @@ describe("bounded attachment previews", () => {
     expect(fetcher.mock.calls[0][1]).toMatchObject({
       headers: { Authorization: "Bearer test-preview-token" },
       redirect: "error",
-      credentials: "omit",
+      credentials: "include",
     });
   });
   it("rejects stale/missing authorization rather than rendering an error body", async () => {

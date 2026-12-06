@@ -39,6 +39,7 @@ type ConfigContext struct {
 	AdminIPPort     int
 	PanelCertFile   string
 	PanelKeyFile    string
+	CaddyRender     caddy.RenderConfig
 }
 
 // RenderAll renders configuration files for Postfix, Dovecot, NSD, and Nginx.
@@ -144,7 +145,15 @@ func RenderAll(ctx ConfigContext) (map[string]string, error) {
 		if ctx.PanelKeyFile != "" {
 			caddySnap.PanelKeyFile = ctx.PanelKeyFile
 		}
-		caddyFiles, caddyErr := caddy.Generate(caddySnap)
+		var (
+			caddyFiles map[string]string
+			caddyErr   error
+		)
+		if ctx.CaddyRender.StaticFrontend {
+			caddyFiles, caddyErr = caddy.GenerateWithConfig(caddySnap, ctx.CaddyRender)
+		} else {
+			caddyFiles, caddyErr = caddy.Generate(caddySnap)
+		}
 		if caddyErr != nil {
 			return nil, fmt.Errorf("render caddy: %w", caddyErr)
 		}

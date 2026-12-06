@@ -134,65 +134,59 @@ export function getApiErrorKey(
 const SESSION_TOKEN_KEY = "urmail.session-token";
 const CSRF_TOKEN_KEY = "urmail.csrf-token";
 const MAILBOX_TOKEN_KEY = "urmail.mailbox-token";
+const CSRF_COOKIE_NAME = "urmail_csrf";
 
-function getStorageItem(key: string): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return (
-      window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key)
-    );
-  } catch {
-    return null;
+let inMemorySessionToken: string | null = null;
+let inMemoryCsrfToken: string | null = null;
+
+export function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const cookies = document.cookie ? document.cookie.split(";") : [];
+  for (const raw of cookies) {
+    const idx = raw.indexOf("=");
+    if (idx < 0) continue;
+    const key = raw.slice(0, idx).trim();
+    if (key === name) {
+      const value = raw.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
   }
+  return null;
 }
 
 export function getSessionToken(): string | null {
-  return getStorageItem(SESSION_TOKEN_KEY);
+  return inMemorySessionToken;
 }
 
-export function setSessionToken(token: string, remember = true): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (remember) {
-      window.localStorage.setItem(SESSION_TOKEN_KEY, token);
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    } else {
-      window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-      window.localStorage.removeItem(SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export function setSessionToken(token: string, _remember = true): void {
+  inMemorySessionToken = token || null;
 }
 
 export function getCSRFToken(): string | null {
-  return getStorageItem(CSRF_TOKEN_KEY);
+  return readCookie(CSRF_COOKIE_NAME) || inMemoryCsrfToken;
 }
 
-export function setCSRFToken(csrf: string, remember = true): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (remember) {
-      window.localStorage.setItem(CSRF_TOKEN_KEY, csrf);
-      window.sessionStorage.removeItem(CSRF_TOKEN_KEY);
-    } else {
-      window.sessionStorage.setItem(CSRF_TOKEN_KEY, csrf);
-      window.localStorage.removeItem(CSRF_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export function setCSRFToken(csrf: string, _remember = true): void {
+  inMemoryCsrfToken = csrf || null;
 }
 
 export function clearAuth({ keepMailbox = false } = {}): void {
+  inMemorySessionToken = null;
+  inMemoryCsrfToken = null;
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
     window.localStorage.removeItem(CSRF_TOKEN_KEY);
-    if (!keepMailbox) window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
     window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
     window.sessionStorage.removeItem(CSRF_TOKEN_KEY);
-    if (!keepMailbox) window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
+    if (!keepMailbox) {
+      window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
+      window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
+    }
   } catch {
     // Ignore storage errors
   }
@@ -360,7 +354,7 @@ export async function request<T>(
       {
         method,
         headers,
-        credentials: "same-origin",
+        credentials: "include",
         signal: composed.signal,
         cache: options.cache,
         body:

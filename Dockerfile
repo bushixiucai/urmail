@@ -1,32 +1,15 @@
 # syntax=docker/dockerfile:1.7
 # urMail compose skeleton image (Phase 2, ARCH-PLAN §1.1).
-# Multi-stage: web build -> Go build -> runtime (debian + postfix + dovecot).
+# Multi-stage: Go build -> runtime (debian + postfix + dovecot).
+# Static frontend assets are built and served independently by Dockerfile.caddy.
 # Single image, multiple commands: urmaild / urmailctl / urmaild-agent /
 # postfix / dovecot are all provided by this image (plan §5: split services,
 # same image).
 #
 # Build溯源边界 (plan §1.8): when the build context carries a real .git
-# directory, both stages embed the true HEAD stamp / VCS metadata. In a git
-# worktree checkout .git is a pointer file, git calls fail, the frontend stamp
-# falls back to "compose-skeleton" and Go omits VCS stamps. upgrade.sh gate
+# directory, the Go stage embeds VCS metadata. In a git worktree checkout .git
+# is a pointer file, git calls fail, and Go omits VCS stamps. upgrade.sh gate
 # work (Phase 2 continuation) must build from a real clone.
-
-# ---------------------------------------------------------------- web build
-FROM node:22-alpine AS web
-ARG https_proxy=""
-ARG http_proxy=""
-ARG NODE_OPTIONS=""
-ENV https_proxy=$https_proxy http_proxy=$http_proxy NODE_OPTIONS=$NODE_OPTIONS
-WORKDIR /src
-COPY .git /src/.git
-COPY web/package.json web/package-lock.json /src/web/
-RUN apk add --no-cache git \
-    && cd web && npm ci --no-audit --no-fund
-COPY web/ /src/web/
-# npm run build ends with `git rev-parse HEAD > dist/.build-stamp`; when the
-# context carries only a worktree .git pointer file that chain fails, so fall
-# back to an explicit tsc+vite run with a static stamp (see header note).
-RUN cd web && (npm run build || (npx tsc -b && npx vite build && echo "compose-skeleton" > dist/.build-stamp))
 
 # ------------------------------------------------------------- go build
 FROM golang:1.27-alpine AS build
@@ -37,8 +20,6 @@ ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto GOMAXPROCS=$GOMAXPROCS
 RUN apk add --no-cache git bash make
 WORKDIR /src
 COPY . /src
-COPY --from=web /src/web/dist /src/internal/web/dist
-# build-go = frontend-check + compile; the frontend stamp comes from stage 1.
 # Cache mounts keep the module and build caches across retries (cold networks).
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
@@ -101,7 +82,6 @@ RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
 
 COPY --from=build /out/bin/urmaild /usr/local/bin/urmaild
 COPY --from=build /out/bin/urmail /usr/local/bin/urmail
-COPY --from=web /src/web/dist /srv/urmail/web
 # The cluster bootstrap SQL is read by the PostgreSQL process (uid 70) from a
 # bind mount or /usr/share/urmail; a restrictive checkout umask must not make it
 # unreadable, so pin the mode in the image and assert it here.

@@ -1,4 +1,8 @@
-import { getMailboxToken, type AttachmentMeta } from "./mailbox-api";
+import {
+  getMailboxToken,
+  hasMailboxSession,
+  type AttachmentMeta,
+} from "./mailbox-api";
 
 export interface AttachmentSource {
   folderEnc: string;
@@ -57,12 +61,14 @@ export async function boundedAttachment(
   part: string,
   signal: AbortSignal,
 ): Promise<Uint8Array> {
+  if (!hasMailboxSession()) throw new Error("AUTH_REQUIRED");
   const token = getMailboxToken();
-  if (!token) throw new Error("AUTH_REQUIRED");
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(attachmentURL(source, part), {
-    headers: { Authorization: `Bearer ${token}` },
+    headers,
     signal,
-    credentials: "omit",
+    credentials: "include",
     redirect: "error",
   });
   if (!response.ok) throw new Error("ATTACHMENT_UNAVAILABLE");

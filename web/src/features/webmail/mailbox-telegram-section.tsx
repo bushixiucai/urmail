@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, ExternalLink, RefreshCw, Send, Unlink } from "lucide-react";
-import { ApiRequestError, request } from "@/lib/api/client";
+import { ApiRequestError, getCSRFToken, request } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,10 +47,14 @@ async function mailboxTelegramRequest<T>(
       cache: "no-store",
     });
   }
+  const method = options.method ?? "GET";
+  const csrf = getCSRFToken();
   const res = await fetch(path, {
-    method: options.method ?? "GET",
+    method,
+    credentials: "include",
     headers: {
       Authorization: `Bearer ${token}`,
+      ...(csrf && method !== "GET" ? { "X-CSRF-Token": csrf } : {}),
       ...(options.body !== undefined
         ? { "Content-Type": "application/json" }
         : {}),

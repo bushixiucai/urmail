@@ -1,5 +1,38 @@
-import { ApiRequestError } from "@/lib/api/client";
+import { ApiRequestError, getCSRFToken } from "@/lib/api/client";
 import { getTelegramWebApp } from "./telegram-sdk";
+
+export type TgContentPolicy =
+  "notify_only" | "summary" | "full_body" | "allow_send";
+
+export type TgPolicyOp = "action" | "summarize" | "read" | "send";
+
+export function tgPolicyAllows(
+  policy: TgContentPolicy | string | undefined,
+  op: TgPolicyOp,
+): boolean {
+  if (!policy) return true;
+  switch (op) {
+    case "action":
+      return (
+        policy === "notify_only" ||
+        policy === "summary" ||
+        policy === "full_body" ||
+        policy === "allow_send"
+      );
+    case "summarize":
+      return (
+        policy === "summary" ||
+        policy === "full_body" ||
+        policy === "allow_send"
+      );
+    case "read":
+      return policy === "full_body" || policy === "allow_send";
+    case "send":
+      return policy === "allow_send";
+    default:
+      return false;
+  }
+}
 
 export interface TgMailboxBinding {
   id: number;
@@ -12,6 +45,7 @@ export interface TgMailboxBinding {
   is_default: boolean;
   notify_enabled: boolean;
   auto_summary_on_match: boolean;
+  content_policy?: TgContentPolicy;
   filters?: {
     senders: string[];
     folders: string[];
@@ -23,6 +57,7 @@ export interface TgAuthResponse {
   expires_at: string;
   bot_username?: string;
   ops_authorized?: boolean;
+  content_policy?: TgContentPolicy;
   telegram_user: {
     id: number;
     username?: string;
@@ -217,18 +252,24 @@ async function tgFetch<T>(
     _retried?: boolean;
   } = {},
 ): Promise<T> {
+  const method = options.method ?? "GET";
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
+  const csrf = getCSRFToken();
+  if (csrf && method !== "GET") {
+    headers["X-CSRF-Token"] = csrf;
+  }
   if (options.auth !== false && tgToken) {
     headers.Authorization = `Bearer ${tgToken}`;
   }
   const res = await fetch(path, {
-    method: options.method ?? "GET",
+    method,
     headers,
+    credentials: "include",
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: "no-store",
   });

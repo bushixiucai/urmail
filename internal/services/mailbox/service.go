@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/bushixiucai/urmail/internal/services/mailbox/provider"
 )
 
 // Options configures a mailbox Service instance.
@@ -17,6 +19,7 @@ type Options struct {
 	DatabaseURL     string
 	PrincipalSecret string
 	Logger          *zap.Logger
+	Provider        provider.MailProvider
 }
 
 // Service implements the mailbox service lifecycle.
@@ -25,6 +28,7 @@ type Service struct {
 	databaseURL     string
 	principalSecret string
 	logger          *zap.Logger
+	provider        provider.MailProvider
 }
 
 // New constructs a mailbox Service.
@@ -38,7 +42,13 @@ func New(opts Options) (*Service, error) {
 		databaseURL:     opts.DatabaseURL,
 		principalSecret: opts.PrincipalSecret,
 		logger:          logger,
+		provider:        opts.Provider,
 	}, nil
+}
+
+// Provider returns the configured MailProvider, if any.
+func (s *Service) Provider() provider.MailProvider {
+	return s.provider
 }
 
 // Name returns the service identifier.

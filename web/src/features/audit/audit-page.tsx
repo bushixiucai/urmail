@@ -97,7 +97,7 @@ export function AuditPage() {
     try {
       const token = getSessionToken();
       const response = await fetch(`/api/v1/audit/export?${query}`, {
-        credentials: "same-origin",
+        credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!response.ok) {

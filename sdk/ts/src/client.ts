@@ -1,3 +1,7 @@
+import { UrMailV2Client } from "./v2";
+
+export * from "./v2";
+
 export interface ProblemDetails {
   type: string;
   title: string;
@@ -74,6 +78,7 @@ export class UrMailClient {
   private bearerToken: string;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly defaultHeaders: Record<string, string>;
+  public readonly v2: UrMailV2Client;
 
   constructor(options: ClientOptions) {
     const trimmed = options.baseUrl.trim().replace(/\/+$/, "");
@@ -84,6 +89,7 @@ export class UrMailClient {
     this.bearerToken = (options.bearerToken ?? "").trim();
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.defaultHeaders = { ...(options.defaultHeaders ?? {}) };
+    this.v2 = new UrMailV2Client(this);
   }
 
   public setBearerToken(token: string): void {
@@ -106,6 +112,17 @@ export class UrMailClient {
     return this.request<T>("DELETE", path, undefined, options);
   }
 
+  public async requestOrigin<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
+    const origin = new URL(this.baseUrl).origin;
+    const normalizedPath = path.replace(/^\/+/, "");
+    return this.requestAbsolute<T>(method, `${origin}/${normalizedPath}`, body, options);
+  }
+
   public async request<T>(
     method: string,
     path: string,
@@ -113,7 +130,16 @@ export class UrMailClient {
     options?: RequestOptions,
   ): Promise<T> {
     const normalizedPath = path.replace(/^\/+/, "");
-    let url = `${this.baseUrl}/${normalizedPath}`;
+    return this.requestAbsolute<T>(method, `${this.baseUrl}/${normalizedPath}`, body, options);
+  }
+
+  private async requestAbsolute<T>(
+    method: string,
+    baseTargetUrl: string,
+    body?: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
+    let url = baseTargetUrl;
 
     if (options?.query) {
       const params = new URLSearchParams();

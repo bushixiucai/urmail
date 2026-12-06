@@ -1,0 +1,627 @@
+openapi: 3.1.0
+info:
+  title: urMail.cn Client BFF API
+  version: 1.0.0
+  description: >
+    Offline-First Mobile & Desktop Client BFF API (/api/client/v1) for urMail.cn.
+    Provides opaque composite-cursor incremental sync across local Dovecot and
+    linked external accounts (Gmail, MS Graph, Generic IMAP/SMTP), idempotent
+    offline batch mutations, Origin-bound one-time SSE/WS event tickets, and
+    privacy-preserving wake push device registration.
+servers:
+  - url: /api/client/v1
+    description: Client BFF v1 base path
+security:
+  - OAuth2PKCE: []
+  - BearerAuth: []
+
+paths:
+  /sync/delta:
+    get:
+      operationId: getSyncDelta
+      summary: Fetch incremental message metadata changes using an opaque composite cursor
+      tags: [Sync]
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
+        - name: cursor
+          in: query
+          required: false
+          description: >
+            Opaque HMAC-SHA256 signed composite cursor returned by a previous
+            /sync/delta or /sync/batch response. Omit for initial full sync.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of change items to return in this page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: account_id
+          in: query
+          required: false
+          description: Optional linked_account_id filter within the caller's profile.
+          schema:
+            type: integer
+            format: int64
+        - name: folder
+          in: query
+          required: false
+          description: Optional normalized folder name filter (e.g. INBOX, Sent, Archive).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Incremental delta page with next composite cursor
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncDeltaResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /sync/batch:
+    post:
+      operationId: postSyncBatch
+      summary: Apply an idempotent batch of offline client mutations
+      tags: [Sync]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncBatchRequest"
+      responses:
+        "200":
+          description: Batch mutation results with server-authoritative state and updated cursor
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+            X-Idempotency-Replayed:
+              description: '"true" when the response was replayed from the idempotency cache.'
+              schema:
+                type: string
+                enum: ["true", "false"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncBatchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /events/ticket:
+    post:
+      operationId: issueEventsTicket
+      summary: Issue a one-time Origin-bound stream ticket for SSE or WebSocket events
+      tags: [Events]
+      parameters:
+        - $ref: "#/components/parameters/OriginHeader"
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventsTicketRequest"
+      responses:
+        "201":
+          description: One-time stream ticket issued
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventsTicketResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+
+  /events:
+    get:
+      operationId: subscribeEvents
+      summary: Open a real-time SSE or WebSocket event stream using a one-time ticket
+      tags: [Events]
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          description: One-time stream ticket obtained from POST /events/ticket.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/OriginHeader"
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      responses:
+        "200":
+          description: Server-Sent Events stream of profile sync and wake events
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "101":
+          description: WebSocket protocol upgrade established
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+
+  /devices:
+    post:
+      operationId: registerDevice
+      summary: Register or update a client device and optional wake-only push target
+      tags: [Devices]
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDeviceRequest"
+      responses:
+        "201":
+          description: Device registered
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceRegistration"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+
+  /devices/{device_id}:
+    delete:
+      operationId: unregisterDevice
+      summary: Unregister a client device and revoke its push token
+      tags: [Devices]
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      responses:
+        "204":
+          description: Device unregistered
+          headers:
+            X-Min-Client-Version:
+              $ref: "#/components/headers/MinClientVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/UpgradeRequired"
+
+components:
+  securitySchemes:
+    OAuth2PKCE:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: /oauth/authorize
+          tokenUrl: /api/open/v1/oauth/token
+          scopes:
+            mail:read: Read mailbox messages and delta metadata
+            mail:write: Mutate message flags, folders, and device registrations
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: OAuth2 Access Token
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated unique key (1-128 chars) for safe offline batch retries.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    OriginHeader:
+      name: Origin
+      in: header
+      required: true
+      description: Caller origin bound to the one-time stream ticket.
+      schema:
+        type: string
+        format: uri
+    ClientVersionHeader:
+      name: X-Client-Version
+      in: header
+      required: false
+      description: Semantic version of the calling client (e.g. 1.2.0) for minimum-version negotiation.
+      schema:
+        type: string
+
+  headers:
+    MinClientVersion:
+      description: Minimum client semantic version accepted by the server.
+      schema:
+        type: string
+        example: "1.0.0"
+
+  responses:
+    BadRequest:
+      description: Bad Request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: Forbidden
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Not Found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: Conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnprocessableEntity:
+      description: Unprocessable Entity
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UpgradeRequired:
+      description: Client version below X-Min-Client-Version
+      headers:
+        X-Min-Client-Version:
+          $ref: "#/components/headers/MinClientVersion"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyRequests:
+      description: Too Many Requests
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details with urMail i18n and tracing extensions.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://urmail.cn/errors/validation-failed
+        title:
+          type: string
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        i18n_key:
+          type: string
+        i18n_params:
+          type: object
+          additionalProperties: true
+        request_id:
+          type: string
+
+    AccountProvider:
+      type: string
+      enum: [local_dovecot, gmail, msgraph, generic_imap_smtp]
+
+    AccountSyncState:
+      type: object
+      required: [linked_account_id, provider, reset_required]
+      properties:
+        linked_account_id:
+          type: integer
+          format: int64
+        provider:
+          $ref: "#/components/schemas/AccountProvider"
+        display_address:
+          type: string
+          format: email
+        reset_required:
+          type: boolean
+        reset_reason:
+          type: string
+
+    SyncChangeItem:
+      type: object
+      required: [linked_account_id, provider, message_id, folder, modseq, deleted, received_at]
+      properties:
+        linked_account_id:
+          type: integer
+          format: int64
+        provider:
+          $ref: "#/components/schemas/AccountProvider"
+        message_id:
+          type: string
+        folder:
+          type: string
+        uid:
+          type: integer
+          format: int64
+        modseq:
+          type: integer
+          format: int64
+        subject:
+          type: string
+        from:
+          type: string
+        snippet:
+          type: string
+        flags:
+          type: array
+          items:
+            type: string
+        deleted:
+          type: boolean
+        received_at:
+          type: string
+          format: date-time
+
+    SyncDeltaResponse:
+      type: object
+      required: [account_profile_id, next_cursor, has_more, reset_required, accounts, changes, server_time]
+      properties:
+        account_profile_id:
+          type: integer
+          format: int64
+        cursor:
+          type: string
+        next_cursor:
+          type: string
+        has_more:
+          type: boolean
+        reset_required:
+          type: boolean
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountSyncState"
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncChangeItem"
+        server_time:
+          type: string
+          format: date-time
+
+    BatchAction:
+      type: string
+      enum: [mark_read, mark_unread, flag, unflag, move, delete, archive]
+
+    SyncBatchOperation:
+      type: object
+      required: [op_id, linked_account_id, message_id, action]
+      properties:
+        op_id:
+          type: string
+        linked_account_id:
+          type: integer
+          format: int64
+        message_id:
+          type: string
+        action:
+          $ref: "#/components/schemas/BatchAction"
+        target_folder:
+          type: string
+        expected_modseq:
+          type: integer
+          format: int64
+        client_ts:
+          type: string
+          format: date-time
+
+    SyncBatchRequest:
+      type: object
+      required: [operations]
+      properties:
+        account_profile_id:
+          type: integer
+          format: int64
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/SyncBatchOperation"
+
+    BatchOperationStatus:
+      type: string
+      enum: [applied, conflict, rejected, not_found]
+
+    SyncBatchOperationResult:
+      type: object
+      required: [op_id, status]
+      properties:
+        op_id:
+          type: string
+        status:
+          $ref: "#/components/schemas/BatchOperationStatus"
+        server_modseq:
+          type: integer
+          format: int64
+        server_folder:
+          type: string
+        server_flags:
+          type: array
+          items:
+            type: string
+        error_code:
+          type: string
+        detail:
+          type: string
+
+    SyncBatchResponse:
+      type: object
+      required: [account_profile_id, applied, results]
+      properties:
+        account_profile_id:
+          type: integer
+          format: int64
+        applied:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncBatchOperationResult"
+        next_cursor:
+          type: string
+
+    EventsTicketRequest:
+      type: object
+      properties:
+        transport:
+          type: string
+          enum: [sse, ws]
+          default: sse
+        account_profile_id:
+          type: integer
+          format: int64
+
+    EventsTicketResponse:
+      type: object
+      required: [ticket, expires_in, expires_at, transport, origin]
+      properties:
+        ticket:
+          type: string
+        expires_in:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+        transport:
+          type: string
+          enum: [sse, ws]
+        origin:
+          type: string
+
+    DevicePlatform:
+      type: string
+      enum: [ios, android, macos, windows, linux]
+
+    PushProvider:
+      type: string
+      enum: [none, relay, unifiedpush, apns, fcm]
+
+    RegisterDeviceRequest:
+      type: object
+      required: [device_id, platform, push_provider]
+      properties:
+        account_profile_id:
+          type: integer
+          format: int64
+        device_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        platform:
+          $ref: "#/components/schemas/DevicePlatform"
+        device_name:
+          type: string
+        app_version:
+          type: string
+        push_provider:
+          $ref: "#/components/schemas/PushProvider"
+        push_token:
+          type: string
+        endpoint_url:
+          type: string
+          format: uri
+
+    DeviceRegistration:
+      type: object
+      required: [account_profile_id, device_id, platform, push_provider, registered_at]
+      properties:
+        account_profile_id:
+          type: integer
+          format: int64
+        device_id:
+          type: string
+        platform:
+          $ref: "#/components/schemas/DevicePlatform"
+        device_name:
+          type: string
+        app_version:
+          type: string
+        push_provider:
+          $ref: "#/components/schemas/PushProvider"
+        registered_at:
+          type: string
+          format: date-time

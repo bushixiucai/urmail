@@ -21,8 +21,8 @@ import (
 
 // ProtocolAuth accepts standard client credentials over TLS (or the local
 // TLS-terminating proxy). A Basic request gets a request-scoped, verified
-// mailbox session; neither panel credentials nor an arbitrary mailbox ID can
-// establish a protocol principal. Bearer clients keep the existing contract.
+// mailbox session; web session cookies, web bearer tokens, and panel
+// credentials are never accepted.
 func (h *MailboxNativeHandler) ProtocolAuth() gin.HandlerFunc {
 	return h.protocolAuth("dav")
 }
@@ -43,8 +43,8 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 			return
 		}
 		if !strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
-			c.Header("WWW-Authenticate", `Basic realm="urMail", charset="UTF-8"`)
-			middleware.RequireMailboxAuth(protocolSessionLookup{h}, h.Vault)(c)
+			// CardDAV / CalDAV / EAS must never reuse Web Session Cookies or Web Bearer sessions.
+			protocolUnauthorized(c)
 			return
 		}
 		address, password, ok := c.Request.BasicAuth()
@@ -67,40 +67,36 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 		if lookupErr != nil {
 			verifyHash = dummyMailboxPasswordHash
 		} else if h.Pool != nil && mailboxID > 0 {
-			if prefix, _, ok := strings.Cut(strings.TrimPrefix(password, "urma_"), "_"); strings.HasPrefix(password, "urma_") && ok {
-				var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
-				err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-					var lookupErr error
-					row, lookupErr = storepg.New(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
-						TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
-					})
-					return lookupErr
-				})
-				switch {
-				case err == nil:
-					if !strings.Contains(","+row.Scopes+",", ","+scope+",") {
-						reservation.RecordFailure()
-						protocolUnauthorized(c)
-						return
-					}
-					verifyHash = row.PasswordHash
-					usedAppPasswordID = row.ID
-				case !errors.Is(err, pgx.ErrNoRows):
-					c.AbortWithStatus(http.StatusServiceUnavailable)
-					return
-				}
+			prefix, _, hasAppPrefix := strings.Cut(strings.TrimPrefix(password, "urma_"), "_")
+			if !strings.HasPrefix(password, "urma_") || !hasAppPrefix || prefix == "" {
+				reservation.RecordFailure()
+				protocolUnauthorized(c)
+				return
 			}
-			if usedAppPasswordID == 0 {
-				state, err := h.mailboxMFAState(c.Request.Context(), tenantID, mailboxID)
-				if err != nil {
-					c.AbortWithStatus(http.StatusServiceUnavailable)
-					return
-				}
-				if state.MfaEnabled {
+			var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
+			err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+				var lookupErr error
+				row, lookupErr = storepg.New(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
+					TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
+				})
+				return lookupErr
+			})
+			switch {
+			case err == nil:
+				if !strings.Contains(","+row.Scopes+",", ","+scope+",") {
 					reservation.RecordFailure()
 					protocolUnauthorized(c)
 					return
 				}
+				verifyHash = row.PasswordHash
+				usedAppPasswordID = row.ID
+			case errors.Is(err, pgx.ErrNoRows):
+				reservation.RecordFailure()
+				protocolUnauthorized(c)
+				return
+			default:
+				c.AbortWithStatus(http.StatusServiceUnavailable)
+				return
 			}
 		}
 		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, verifyHash)

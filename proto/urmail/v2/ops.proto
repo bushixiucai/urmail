@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package urmail.v2;
+
+option go_package = "github.com/bushixiucai/urmail/internal/gen/proto/urmail/v2;urmailv2";
+
+import "google/protobuf/timestamp.proto";
+import "urmail/v2/common.proto";
+
+// OpsService handles backup orchestration, configuration reconciliation via
+// urmaild-agent, system status probes, and operational alerts.
+service OpsService {
+  rpc GetSystemStatus(GetSystemStatusRequest) returns (GetSystemStatusResponse);
+  rpc TriggerReconcile(TriggerReconcileRequest) returns (TriggerReconcileResponse);
+  rpc StartBackup(StartBackupRequest) returns (BackupJob);
+  rpc ListBackups(ListBackupsRequest) returns (ListBackupsResponse);
+}
+
+message GetSystemStatusRequest {}
+
+message GetSystemStatusResponse {
+  int64 desired_generation = 1;
+  int64 applied_generation = 2;
+  bool converged = 3;
+  google.protobuf.Timestamp checked_at = 4;
+}
+
+message TriggerReconcileRequest {
+  string reason = 1;
+}
+
+message TriggerReconcileResponse {
+  int64 target_generation = 1;
+  bool accepted = 2;
+}
+
+message StartBackupRequest {
+  bool full = 1;
+}
+
+message BackupJob {
+  string job_id = 1;
+  string status = 2;
+  int64 size_bytes = 3;
+  google.protobuf.Timestamp started_at = 4;
+  google.protobuf.Timestamp finished_at = 5;
+}
+
+message ListBackupsRequest {
+  PageRequest page = 1;
+}
+
+message ListBackupsResponse {
+  repeated BackupJob jobs = 1;
+  PageInfo page_info = 2;
+}

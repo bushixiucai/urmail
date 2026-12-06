@@ -2,6 +2,7 @@ package dovecot
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 )
@@ -26,5 +27,29 @@ func Validate(node NodeConfig) error {
 	if err := validation.ValidateDatabaseURL(node.DatabaseURL); err != nil {
 		return fmt.Errorf("%w: database URL: %w", ErrInvalidConfig, err)
 	}
+	if err := validateMasterUser(node); err != nil {
+		return err
+	}
 	return validateSpamPolicies(node.SpamPolicies)
+}
+
+func validateMasterUser(node NodeConfig) error {
+	if !node.MasterUserEnabled {
+		return nil
+	}
+	if node.MasterUserFile != "" {
+		if err := validation.ValidateAbsolutePath(node.MasterUserFile); err != nil {
+			return fmt.Errorf("%w: master user file: %w", ErrInvalidConfig, err)
+		}
+		if strings.ContainsAny(node.MasterUserFile, "\r\n\t ") {
+			return fmt.Errorf("%w: master user file contains whitespace", ErrInvalidConfig)
+		}
+	}
+	if strings.ContainsAny(node.MasterUserName, "*:\r\n\t ") {
+		return fmt.Errorf("%w: invalid master user name %q", ErrInvalidConfig, node.MasterUserName)
+	}
+	if strings.ContainsAny(node.MasterUserPasswordHash, ":\r\n") {
+		return fmt.Errorf("%w: master user password hash contains invalid characters", ErrInvalidConfig)
+	}
+	return nil
 }

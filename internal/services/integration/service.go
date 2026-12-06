@@ -9,11 +9,15 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 )
 
 // Options configures an integration Service instance.
 type Options struct {
 	ListenAddr      string
+	GRPCListenAddr  string
 	DatabaseURL     string
 	PrincipalSecret string
 	Logger          *zap.Logger
@@ -22,8 +26,10 @@ type Options struct {
 // Service implements the integration service lifecycle.
 type Service struct {
 	listenAddr      string
+	grpcListenAddr  string
 	databaseURL     string
 	principalSecret string
+	signer          principal.Signer
 	logger          *zap.Logger
 }
 
@@ -33,10 +39,20 @@ func New(opts Options) (*Service, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	var signer principal.Signer
+	if opts.PrincipalSecret != "" {
+		var err error
+		signer, err = principal.NewHMACSigner("v1", []byte(opts.PrincipalSecret))
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &Service{
 		listenAddr:      strings.TrimSpace(opts.ListenAddr),
+		grpcListenAddr:  strings.TrimSpace(opts.GRPCListenAddr),
 		databaseURL:     opts.DatabaseURL,
 		principalSecret: opts.PrincipalSecret,
+		signer:          signer,
 		logger:          logger,
 	}, nil
 }
@@ -53,10 +69,13 @@ func (s *Service) Health(ctx context.Context) error {
 
 // Run starts the service and blocks until ctx is cancelled.
 func (s *Service) Run(ctx context.Context) error {
-	if s.listenAddr == "" {
+	if s.listenAddr == "" && s.grpcListenAddr == "" {
 		s.logger.Info("service started", zap.String("service", s.Name()))
 		<-ctx.Done()
 		return nil
+	}
+	if s.listenAddr == "" {
+		return s.serveGRPC(ctx)
 	}
 
 	mux := http.NewServeMux()
@@ -72,7 +91,7 @@ func (s *Service) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		s.logger.Info("service listening", zap.String("service", s.Name()), zap.String("addr", s.listenAddr))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -81,6 +100,11 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		errCh <- nil
 	}()
+	if s.grpcListenAddr != "" {
+		go func() {
+			errCh <- s.serveGRPC(ctx)
+		}()
+	}
 
 	select {
 	case err := <-errCh:
@@ -93,4 +117,9 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		return <-errCh
 	}
+}
+
+// RegisterGRPC registers the integration gRPC service descriptor on s.
+func (s *Service) RegisterGRPC(srv *grpc.Server) {
+	RegisterGRPC(srv, s)
 }

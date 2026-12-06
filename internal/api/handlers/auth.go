@@ -398,6 +398,13 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 		resp.CurrentTenantID = &tenantID
 	}
 
+	maxAge := int((session.ExpiresAt - timeutil.NowMicro()) / 1_000_000)
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	middleware.SetAdminSessionCookie(c, token, maxAge)
+	middleware.SetCSRFCookie(c, session.CsrfToken, maxAge)
+
 	// GRAFANA-DESIGN §4 option 1: issue the parent-domain HttpOnly session
 	// cookie for the Caddy forward_auth → /api/v1/auth/check chain. The
 	// JavaScript-readable bearer token in the response body stays unchanged;
@@ -405,10 +412,6 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 	// grow. SameSite=Lax keeps the cookie attached to same-site navigations
 	// (the Grafana entry) without cross-site exposure.
 	if h.PanelDomain != "" {
-		maxAge := int((session.ExpiresAt - timeutil.NowMicro()) / 1_000_000)
-		if maxAge < 0 {
-			maxAge = 0
-		}
 		secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
 		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie(authProxyCookie, token, maxAge, "/", "."+h.PanelDomain, secure, true)
@@ -524,6 +527,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 			}
 		}
 	}
+	middleware.ClearAdminSessionCookie(c)
+	middleware.ClearCSRFCookie(c)
 	if h.PanelDomain != "" {
 		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie(authProxyCookie, "", -1, "/", "."+h.PanelDomain, true, true)

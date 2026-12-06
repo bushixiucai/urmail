@@ -40,26 +40,32 @@ func HashSessionToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// RequireAuth validates the Bearer token in Authorization header.
+// RequireAuth validates the Bearer token in Authorization header or the admin session cookie.
 func RequireAuth(store SessionStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": gin.H{"code": "UNAUTHORIZED", "message": "auth.unauthorized"},
-			})
-			return
+		var token string
+		var authSource string
+		if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+			parts := strings.SplitN(authHeader, " ", 2)
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": gin.H{"code": "INVALID_TOKEN", "message": "auth.invalid_token"},
+				})
+				return
+			}
+			token = strings.TrimSpace(parts[1])
+			authSource = "bearer"
+		} else {
+			cookieToken, ok := ReadAdminSessionCookie(c)
+			if !ok {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": gin.H{"code": "UNAUTHORIZED", "message": "auth.unauthorized"},
+				})
+				return
+			}
+			token = cookieToken
+			authSource = "cookie"
 		}
-
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": gin.H{"code": "INVALID_TOKEN", "message": "auth.invalid_token"},
-			})
-			return
-		}
-
-		token := strings.TrimSpace(parts[1])
 		if store == nil || (reflect.ValueOf(store).Kind() == reflect.Pointer && reflect.ValueOf(store).IsNil()) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{"code": "SESSION_EXPIRED", "message": "auth.session_expired"},
@@ -104,6 +110,7 @@ func RequireAuth(store SessionStore) gin.HandlerFunc {
 		}
 		// Inject user and tenant context
 		c.Set(ContextSession, session)
+		c.Set(ContextAuthSource, authSource)
 		c.Set(ContextUserID, session.UserID)
 		if session.TenantID.Valid {
 			c.Set(ContextTenantID, session.TenantID.Int64)

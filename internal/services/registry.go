@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 
 	"github.com/bushixiucai/urmail/internal/services/ai"
 	"github.com/bushixiucai/urmail/internal/services/compliance"
@@ -32,10 +33,18 @@ type Service interface {
 	Health(ctx context.Context) error
 }
 
+// GRPCService is an optional interface implemented by services that register
+// internal gRPC handlers on a shared or standalone gRPC server.
+type GRPCService interface {
+	Service
+	RegisterGRPC(s *grpc.Server)
+}
+
 // Config holds runtime configuration passed to a service constructor.
 type Config struct {
 	ServiceName         string
 	ListenAddr          string
+	GRPCListenAddr      string
 	DatabaseURL         string
 	PlatformDatabaseURL string
 	UrmaildBaseURL      string
@@ -85,6 +94,7 @@ var registry = map[string]Constructor{
 	"provisioning": func(cfg Config) (Service, error) {
 		return provisioning.New(provisioning.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,
@@ -101,6 +111,7 @@ var registry = map[string]Constructor{
 	"messaging": func(cfg Config) (Service, error) {
 		return messaging.New(messaging.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,
@@ -109,6 +120,7 @@ var registry = map[string]Constructor{
 	"ai": func(cfg Config) (Service, error) {
 		return ai.New(ai.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,
@@ -117,6 +129,7 @@ var registry = map[string]Constructor{
 	"compliance": func(cfg Config) (Service, error) {
 		return compliance.New(compliance.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,
@@ -125,6 +138,7 @@ var registry = map[string]Constructor{
 	"integration": func(cfg Config) (Service, error) {
 		return integration.New(integration.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,
@@ -133,6 +147,7 @@ var registry = map[string]Constructor{
 	"ops": func(cfg Config) (Service, error) {
 		return ops.New(ops.Options{
 			ListenAddr:      cfg.ListenAddr,
+			GRPCListenAddr:  cfg.GRPCListenAddr,
 			DatabaseURL:     cfg.DatabaseURL,
 			PrincipalSecret: cfg.PrincipalSecret,
 			Logger:          cfg.Logger,

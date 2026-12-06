@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+package urmail.v2;
+
+option go_package = "github.com/bushixiucai/urmail/internal/gen/proto/urmail/v2;urmailv2";
+
+import "google/protobuf/timestamp.proto";
+import "urmail/v2/common.proto";
+
+// MailboxService handles Webmail Vellum v2 operations, message reading/sending,
+// Sieve rules, contacts, calendars, and CalDAV/CardDAV/EAS adapters.
+service MailboxService {
+  rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse);
+  rpc ListMessages(ListMessagesRequest) returns (ListMessagesResponse);
+  rpc GetMessage(GetMessageRequest) returns (MessageDetail);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc UpdateMessageFlags(UpdateMessageFlagsRequest) returns (UpdateMessageFlagsResponse);
+}
+
+message Folder {
+  string id = 1;
+  string name = 2;
+  string special_use = 3;
+  int64 unread_count = 4;
+  int64 total_count = 5;
+}
+
+message ListFoldersRequest {
+  int64 mailbox_id = 1;
+  int64 account_profile_id = 2;
+}
+
+message ListFoldersResponse {
+  repeated Folder folders = 1;
+}
+
+message MessageSummary {
+  string id = 1;
+  string folder_id = 2;
+  string subject = 3;
+  string from = 4;
+  repeated string to = 5;
+  bool seen = 6;
+  bool flagged = 7;
+  bool has_attachments = 8;
+  google.protobuf.Timestamp received_at = 9;
+}
+
+message ListMessagesRequest {
+  int64 mailbox_id = 1;
+  string folder_id = 2;
+  PageRequest page = 3;
+}
+
+message ListMessagesResponse {
+  repeated MessageSummary messages = 1;
+  PageInfo page_info = 2;
+}
+
+message GetMessageRequest {
+  int64 mailbox_id = 1;
+  string message_id = 2;
+}
+
+message MessageDetail {
+  MessageSummary summary = 1;
+  string text_body = 2;
+  string html_body = 3;
+}
+
+message SendMessageRequest {
+  int64 mailbox_id = 1;
+  repeated string to = 2;
+  repeated string cc = 3;
+  string subject = 4;
+  string text_body = 5;
+  string html_body = 6;
+}
+
+message SendMessageResponse {
+  string message_id = 1;
+  string queue_id = 2;
+}
+
+message UpdateMessageFlagsRequest {
+  int64 mailbox_id = 1;
+  repeated string message_ids = 2;
+  repeated string add_flags = 3;
+  repeated string remove_flags = 4;
+}
+
+message UpdateMessageFlagsResponse {
+  int64 updated_count = 1;
+}

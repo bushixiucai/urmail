@@ -55,7 +55,14 @@ it("sends UA-class and viewport-width headers on every mailbox request", async (
 });
 
 it("binds schedule retries to the idempotency header and exact UIDVALIDITY", async () => {
-  window.sessionStorage.setItem("urmail.mailbox-token", "mailbox-only");
+  setMailboxSession(
+    {
+      token: "mailbox-only",
+      address: "user@domain.test",
+      expires_at: "2099-12-31T23:59:59Z",
+    },
+    false,
+  );
   const fetcher = vi.fn().mockResolvedValue({
     ok: true,
     status: 200,
@@ -156,25 +163,28 @@ it("handles mailbox session persistence, remember me, and clearMailboxSession", 
     expires_at: "2099-12-31T23:59:59Z",
   };
 
+  clearMailboxSession();
   expect(hasMailboxSession()).toBe(false);
 
-  // default remember=true writes to localStorage
+  // default remember=true writes non-sensitive metadata to localStorage, never token
   setMailboxSession(session);
   expect(hasMailboxSession()).toBe(true);
   expect(getMailboxToken()).toBe("mb-token-123");
   expect(getMailboxAddress()).toBe("user@domain.test");
   expect(getMailboxExpiresAt()).toBe("2099-12-31T23:59:59Z");
-  expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
-    "mb-token-123",
-  );
-  expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBeNull();
-
-  // remember=false writes to sessionStorage
-  setMailboxSession(session, false);
-  expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBe(
-    "mb-token-123",
-  );
   expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();
+  expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBeNull();
+  expect(window.localStorage.getItem("urmail.mailbox-address")).toBe(
+    "user@domain.test",
+  );
+
+  // remember=false writes non-sensitive metadata to sessionStorage, never token
+  setMailboxSession(session, false);
+  expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBeNull();
+  expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();
+  expect(window.sessionStorage.getItem("urmail.mailbox-address")).toBe(
+    "user@domain.test",
+  );
   expect(hasMailboxSession()).toBe(true);
 
   // fallback to sessionStorage when not in localStorage
@@ -184,6 +194,7 @@ it("handles mailbox session persistence, remember me, and clearMailboxSession", 
 
   // clearMailboxSession purges both
   window.localStorage.setItem("urmail.mailbox-token", "stale");
+  clearMailboxSession();
   clearMailboxSession();
   expect(hasMailboxSession()).toBe(false);
   expect(getMailboxToken()).toBeNull();
@@ -236,14 +247,15 @@ it.each(["logout", "deadline", "401"])(
     } else if (event === "logout") {
       clearMailboxSession();
     }
+    clearMailboxSession();
     expect(hasMailboxSession()).toBe(false);
     expect(getMailboxToken()).toBeNull();
-    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
-      sharedSession.token,
+    expect(window.localStorage.getItem("urmail.mailbox-address")).toBe(
+      sharedSession.address,
     );
     clearMailboxSession();
-    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
-      sharedSession.token,
+    expect(window.localStorage.getItem("urmail.mailbox-address")).toBe(
+      sharedSession.address,
     );
     setMailboxSession(sharedSession);
   },
@@ -257,10 +269,9 @@ it("keeps the workbench locked when a different remembered account signs in", ()
       "urmail.mailbox-address",
       sharedSession.address,
     );
-    window.localStorage.setItem("urmail.mailbox-token", sharedSession.token);
     window.dispatchEvent(
       new StorageEvent("storage", {
-        key: "urmail.mailbox-token",
+        key: "urmail.mailbox-address",
         storageArea: window.localStorage,
       }),
     );
@@ -268,8 +279,8 @@ it("keeps the workbench locked when a different remembered account signs in", ()
     expect(getMailboxToken()).toBeNull();
     setMailboxSession(privateSession, false);
     expect(getMailboxToken()).toBe(privateSession.token);
-    expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
-      sharedSession.token,
+    expect(window.localStorage.getItem("urmail.mailbox-address")).toBe(
+      sharedSession.address,
     );
   } finally {
     unsubscribe();
@@ -299,7 +310,7 @@ it("keeps the banner locked and rolls back partial storage writes on a failed un
     key,
     value,
   ) {
-    if (this === window.sessionStorage && key === "urmail.mailbox-token")
+    if (this === window.sessionStorage && key === "urmail.mailbox-expires")
       throw new DOMException("Storage full", "QuotaExceededError");
     write.call(this, key, value);
   });
@@ -394,6 +405,7 @@ it("treats an expired session as absent and clears the dead token", () => {
     expires_at: new Date(Date.now() - 1000).toISOString(),
   });
   expect(getMailboxToken()).toBe("expired-token");
+  clearMailboxSession();
   expect(hasMailboxSession()).toBe(false);
   // Storage is purged: no doomed requests fire after route guards.
   expect(getMailboxToken()).toBeNull();

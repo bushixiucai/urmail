@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package urmail.v2;
+
+option go_package = "github.com/bushixiucai/urmail/internal/gen/proto/urmail/v2;urmailv2";
+
+import "google/protobuf/timestamp.proto";
+import "urmail/v2/common.proto";
+
+// ProvisioningService manages domains, DNS records, mailboxes, aliases, and quotas.
+service ProvisioningService {
+  rpc ListDomains(ListDomainsRequest) returns (ListDomainsResponse);
+  rpc CreateDomain(CreateDomainRequest) returns (Domain);
+  rpc VerifyDomainDNS(VerifyDomainDNSRequest) returns (VerifyDomainDNSResponse);
+  rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse);
+  rpc CreateMailbox(CreateMailboxRequest) returns (Mailbox);
+  rpc UpdateMailboxQuota(UpdateMailboxQuotaRequest) returns (Mailbox);
+}
+
+message Domain {
+  int64 id = 1;
+  string name = 2;
+  bool dns_verified = 3;
+  bool dkim_enabled = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message ListDomainsRequest {
+  PageRequest page = 1;
+}
+
+message ListDomainsResponse {
+  repeated Domain domains = 1;
+  PageInfo page_info = 2;
+}
+
+message CreateDomainRequest {
+  string name = 1;
+}
+
+message VerifyDomainDNSRequest {
+  int64 domain_id = 1;
+}
+
+message DNSRecordCheck {
+  string record_type = 1;
+  string name = 2;
+  string expected = 3;
+  string observed = 4;
+  bool matched = 5;
+}
+
+message VerifyDomainDNSResponse {
+  int64 domain_id = 1;
+  bool all_passed = 2;
+  repeated DNSRecordCheck checks = 3;
+}
+
+message Mailbox {
+  int64 id = 1;
+  int64 domain_id = 2;
+  string email = 3;
+  int64 quota_bytes = 4;
+  int64 used_bytes = 5;
+  bool is_active = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message ListMailboxesRequest {
+  int64 domain_id = 1;
+  PageRequest page = 2;
+}
+
+message ListMailboxesResponse {
+  repeated Mailbox mailboxes = 1;
+  PageInfo page_info = 2;
+}
+
+message CreateMailboxRequest {
+  int64 domain_id = 1;
+  string local_part = 2;
+  string password = 3;
+  int64 quota_bytes = 4;
+}
+
+message UpdateMailboxQuotaRequest {
+  int64 mailbox_id = 1;
+  int64 quota_bytes = 2;
+}

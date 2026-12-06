@@ -201,10 +201,14 @@ export function ArchiveInvestigations({
       downloadController.current = controller;
       setDownloading(true);
       try {
+        const token = getSessionToken();
+        const headers: Record<string, string> = {};
+        if (token) headers.Authorization = `Bearer ${token}`;
         const response = await fetch(
           `${endpoint}/${selected}/approvals/${approval.id}/package`,
           {
-            headers: { Authorization: `Bearer ${getSessionToken() ?? ""}` },
+            headers,
+            credentials: "include",
             signal: controller.signal,
           },
         );

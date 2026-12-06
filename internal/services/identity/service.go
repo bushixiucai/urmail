@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 )
 
 // Options configures an identity Service instance.
@@ -16,6 +19,8 @@ type Options struct {
 	ListenAddr      string
 	DatabaseURL     string
 	PrincipalSecret string
+	OAuth           *oauth.Service
+	Signer          principal.Signer
 	Logger          *zap.Logger
 }
 
@@ -24,6 +29,8 @@ type Service struct {
 	listenAddr      string
 	databaseURL     string
 	principalSecret string
+	oauth           *oauth.Service
+	signer          principal.Signer
 	logger          *zap.Logger
 }
 
@@ -33,10 +40,20 @@ func New(opts Options) (*Service, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	signer := opts.Signer
+	if signer == nil && strings.TrimSpace(opts.PrincipalSecret) != "" {
+		var err error
+		signer, err = principal.NewHMACSigner("identity", []byte(opts.PrincipalSecret))
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &Service{
 		listenAddr:      strings.TrimSpace(opts.ListenAddr),
 		databaseURL:     opts.DatabaseURL,
 		principalSecret: opts.PrincipalSecret,
+		oauth:           opts.OAuth,
+		signer:          signer,
 		logger:          logger,
 	}, nil
 }

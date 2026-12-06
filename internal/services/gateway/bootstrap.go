@@ -33,13 +33,15 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/external"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
 )
 
-func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {
+func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.Signer, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {
 	if strings.TrimSpace(opts.DatabaseURL) == "" {
 		return opts.OpenAPI, nil, nil, nil, nil
 	}
@@ -148,6 +150,25 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		closePools()
 		return nil, nil, nil, nil, err
 	}
+	profileSvc, err := profile.NewService(profile.NewPGStore(pool), &profile.GovernancePolicy{})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	extCipher, err := external.NewEnvelopeCipher(cipherKey[:])
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
+	extOAuthMgr, err := external.NewBYOOAuthManager(external.BYOOAuthConfig{
+		Store:       external.NewMemoryOAuthAppStore(),
+		Cipher:      extCipher,
+		StateSecret: cipherKey[:],
+	})
+	if err != nil {
+		closePools()
+		return nil, nil, nil, nil, err
+	}
 
 	webhookDispatcher, err := webhook.NewDispatcher(webhook.NewPGStore(pool), webhook.Config{
 		SecretEncryptor: func(_ context.Context, plaintext string) (string, error) {
@@ -206,6 +227,11 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		relay = nil
 	}
 
+	sessionResolver := newUrmaildSessionResolver(opts.UrmaildBaseURL)
+	if signer != nil && platformPool != nil {
+		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer).Resolve
+	}
+
 	deps := &OpenAPIDeps{
 		APIKeys:              apiKeySvc,
 		PATs:                 patSvc,
@@ -214,12 +240,14 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, logger *zap.Logger
 		SSO:                  ssoSvc,
 		Send:                 sendSvc,
 		OpenMail:             openMailSvc,
+		Profiles:             profileSvc,
+		ExternalOAuth:        extOAuthMgr,
 		Grants:               grantsSvc,
 		Webhooks:             webhookDispatcher,
 		Plugins:              pluginSvc,
 		Marketplace:          marketplaceSvc,
 		Ops:                  opsSvc,
-		SessionResolver:      newUrmaildSessionResolver(opts.UrmaildBaseURL),
+		SessionResolver:      sessionResolver,
 		StepUpVerifier:       newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
 		PluginAuditor:        &pgPluginAuditor{pool: platformPool},
 		CosignVerifier:       &plugin.ExecCosignVerifier{PublicKey: opts.CosignPublicKey, Strict: opts.CosignStrict},
@@ -834,4 +862,115 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 			return nil, errors.New("session user is not authorized for active tenant")
 		}
 	}
+}
+
+type pgLocalSessionLookup struct {
+	pool *pgxpool.Pool
+}
+
+func (l *pgLocalSessionLookup) LookupAdminSession(ctx context.Context, tokenHash string) (*AdminSessionRecord, error) {
+	if l == nil || l.pool == nil {
+		return nil, ErrSessionNotFound
+	}
+	var (
+		rec         AdminSessionRecord
+		permissions []string
+	)
+	err := l.pool.QueryRow(ctx, `
+		SELECT COALESCE(s.tenant_id, 1),
+		       s.user_id,
+		       ap.is_super_admin,
+		       ap.permissions,
+		       ap.domain_scope,
+		       COALESCE(s.origin_host, ''),
+		       s.expires_at
+		FROM public.sessions s
+		JOIN public.users u ON u.id = s.user_id AND u.status = 'active'
+		JOIN identity.admin_profiles ap ON ap.user_id = u.id
+		LEFT JOIN public.tenants t ON t.id = s.tenant_id
+		WHERE s.id = $1
+		  AND s.kind = 'panel'
+		  AND s.credential_version = u.credential_version
+		  AND (s.tenant_id IS NULL OR t.status IN ('active', 'pending'))
+	`, tokenHash).Scan(
+		&rec.TenantID,
+		&rec.UserID,
+		&rec.IsSuperAdmin,
+		&permissions,
+		&rec.DomainScope,
+		&rec.OriginHost,
+		&rec.ExpiresAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrSessionNotFound
+		}
+		return nil, err
+	}
+	rec.Permissions = permissions
+
+	if strings.EqualFold(rec.DomainScope, "selected") {
+		rows, err := l.pool.Query(ctx, `
+			SELECT domain_id
+			FROM identity.admin_domain_scopes
+			WHERE user_id = $1
+			ORDER BY domain_id ASC
+		`, rec.UserID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var domainID int64
+			if err := rows.Scan(&domainID); err != nil {
+				return nil, err
+			}
+			rec.AllowedDomainIDs = append(rec.AllowedDomainIDs, domainID)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return &rec, nil
+}
+
+func (l *pgLocalSessionLookup) LookupMailboxSession(ctx context.Context, tokenHash string) (*MailboxSessionRecord, error) {
+	if l == nil || l.pool == nil {
+		return nil, ErrSessionNotFound
+	}
+	var rec MailboxSessionRecord
+	err := l.pool.QueryRow(ctx, `
+		SELECT s.tenant_id,
+		       s.mailbox_id,
+		       m.address,
+		       COALESCE(ap.id, 0),
+		       COALESCE(s.origin_host, ''),
+		       s.expires_at,
+		       (s.revoked_at IS NOT NULL)
+		FROM public.mailbox_sessions s
+		JOIN public.mailboxes m ON m.tenant_id = s.tenant_id AND m.id = s.mailbox_id
+		JOIN public.tenants t ON t.id = m.tenant_id
+		JOIN public.domains d ON d.tenant_id = m.tenant_id AND d.id = m.domain_id
+		LEFT JOIN mailbox.account_profiles ap ON ap.tenant_id = s.tenant_id AND ap.primary_mailbox_id = s.mailbox_id
+		WHERE s.token_hash = $1
+		  AND s.password_version = md5(m.password_hash)
+		  AND m.status = 'active'
+		  AND t.status = 'active'
+		  AND d.status = 'active'
+	`, tokenHash).Scan(
+		&rec.TenantID,
+		&rec.MailboxID,
+		&rec.Address,
+		&rec.AccountProfileID,
+		&rec.OriginHost,
+		&rec.ExpiresAt,
+		&rec.Revoked,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrSessionNotFound
+		}
+		return nil, err
+	}
+	return &rec, nil
 }

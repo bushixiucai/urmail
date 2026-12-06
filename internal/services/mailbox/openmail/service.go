@@ -12,6 +12,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
+	"github.com/bushixiucai/urmail/internal/services/mailbox/provider"
 )
 
 var (
@@ -135,24 +136,54 @@ type Store interface {
 
 // Options configures an OpenMail Service.
 type Options struct {
-	Store      Store
-	Authorizer grants.Authorizer
+	Store           Store
+	Authorizer      grants.Authorizer
+	Provider        provider.MailProvider
+	AddressResolver func(ctx context.Context, p principal.Principal, mailboxID int64) (string, error)
+}
+
+// ServiceOption applies optional configuration to OpenMail Service construction.
+type ServiceOption func(*Options)
+
+// WithProvider configures a unified MailProvider for real mail read/write/send operations.
+func WithProvider(p provider.MailProvider) ServiceOption {
+	return func(o *Options) {
+		o.Provider = p
+	}
+}
+
+// WithProviderAddressResolver configures address resolution when using MailProvider.
+func WithProviderAddressResolver(fn func(ctx context.Context, p principal.Principal, mailboxID int64) (string, error)) ServiceOption {
+	return func(o *Options) {
+		o.AddressResolver = fn
+	}
 }
 
 // Service implements OpenMail API operations with strict access control.
 type Service struct {
 	store      Store
 	authorizer grants.Authorizer
+	bridge     *ProviderBridge
 }
 
 // New constructs an OpenMail Service.
-func New(opts Options) (*Service, error) {
-	if opts.Store == nil {
+func New(opts Options, serviceOpts ...ServiceOption) (*Service, error) {
+	for _, opt := range serviceOpts {
+		if opt != nil {
+			opt(&opts)
+		}
+	}
+	if opts.Store == nil && opts.Provider == nil {
 		return nil, ErrMissingStore
+	}
+	var bridge *ProviderBridge
+	if opts.Provider != nil {
+		bridge = NewProviderBridge(opts.Provider, WithAddressResolver(opts.AddressResolver))
 	}
 	return &Service{
 		store:      opts.Store,
 		authorizer: opts.Authorizer,
+		bridge:     bridge,
 	}, nil
 }
 
@@ -209,12 +240,18 @@ func (s *Service) ListFolders(ctx context.Context, p principal.Principal, mailbo
 	if err := s.authorizeRead(ctx, p, mailboxID, "folders:list"); err != nil {
 		return nil, err
 	}
+	if s.bridge != nil {
+		return s.bridge.ListFolders(ctx, p, mailboxID)
+	}
 	return s.store.ListFolders(ctx, p.TenantID, mailboxID)
 }
 
 func (s *Service) ListThreads(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Thread, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "threads:list"); err != nil {
 		return nil, err
+	}
+	if s.store == nil {
+		return nil, ErrMissingStore
 	}
 	return s.store.ListThreads(ctx, p.TenantID, mailboxID, opts)
 }
@@ -226,12 +263,18 @@ func (s *Service) GetThread(ctx context.Context, p principal.Principal, mailboxI
 	if threadID <= 0 {
 		return nil, ErrInvalidInput
 	}
+	if s.store == nil {
+		return nil, ErrMissingStore
+	}
 	return s.store.GetThread(ctx, p.TenantID, mailboxID, threadID)
 }
 
 func (s *Service) ListMessages(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Message, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "messages:list"); err != nil {
 		return nil, err
+	}
+	if s.bridge != nil {
+		return s.bridge.ListMessages(ctx, p, mailboxID, opts)
 	}
 	return s.store.ListMessages(ctx, p.TenantID, mailboxID, opts)
 }
@@ -243,6 +286,9 @@ func (s *Service) GetMessage(ctx context.Context, p principal.Principal, mailbox
 	if messageID <= 0 {
 		return nil, ErrInvalidInput
 	}
+	if s.bridge != nil {
+		return s.bridge.GetMessage(ctx, p, mailboxID, messageID)
+	}
 	return s.store.GetMessage(ctx, p.TenantID, mailboxID, messageID)
 }
 
@@ -252,6 +298,9 @@ func (s *Service) GetAttachment(ctx context.Context, p principal.Principal, mail
 	}
 	if messageID <= 0 || attachmentID <= 0 {
 		return nil, ErrInvalidInput
+	}
+	if s.bridge != nil {
+		return s.bridge.GetAttachment(ctx, p, mailboxID, messageID, attachmentID)
 	}
 	return s.store.GetAttachment(ctx, p.TenantID, mailboxID, messageID, attachmentID)
 }
@@ -263,12 +312,32 @@ func (s *Service) UpdateFlags(ctx context.Context, p principal.Principal, mailbo
 	if messageID <= 0 || (flags.Read == nil && flags.Starred == nil && flags.Archive == nil && flags.Spam == nil) {
 		return nil, ErrInvalidInput
 	}
+	if s.bridge != nil {
+		return s.bridge.UpdateMessageFlags(ctx, p, mailboxID, messageID, flags)
+	}
 	return s.store.UpdateMessageFlags(ctx, p.TenantID, mailboxID, messageID, flags)
+}
+
+// SendMessage submits an outgoing email when a MailProvider is configured.
+func (s *Service) SendMessage(ctx context.Context, p principal.Principal, mailboxID int64, req SendMessageRequest) (*SendMessageResult, error) {
+	if err := s.authorizeWrite(p, mailboxID); err != nil {
+		return nil, err
+	}
+	if s.bridge == nil {
+		return nil, provider.ErrUnsupported
+	}
+	if len(req.To) == 0 && len(req.Cc) == 0 && len(req.Bcc) == 0 {
+		return nil, ErrInvalidInput
+	}
+	return s.bridge.SendMessage(ctx, p, mailboxID, req)
 }
 
 func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Contact, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "contacts:list"); err != nil {
 		return nil, err
+	}
+	if s.store == nil {
+		return nil, ErrMissingStore
 	}
 	return s.store.ListContacts(ctx, p.TenantID, mailboxID, opts)
 }
@@ -276,6 +345,9 @@ func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailb
 func (s *Service) CreateContact(ctx context.Context, p principal.Principal, mailboxID int64, c Contact) (Contact, error) {
 	if err := s.authorizeWrite(p, mailboxID); err != nil {
 		return Contact{}, err
+	}
+	if s.store == nil {
+		return Contact{}, ErrMissingStore
 	}
 	c.Email = strings.TrimSpace(strings.ToLower(c.Email))
 	c.Name = strings.TrimSpace(c.Name)
@@ -291,12 +363,18 @@ func (s *Service) ListCalendarEvents(ctx context.Context, p principal.Principal,
 	if err := s.authorizeRead(ctx, p, mailboxID, "calendar:list"); err != nil {
 		return nil, err
 	}
+	if s.store == nil {
+		return nil, ErrMissingStore
+	}
 	return s.store.ListCalendarEvents(ctx, p.TenantID, mailboxID, opts)
 }
 
 func (s *Service) CreateCalendarEvent(ctx context.Context, p principal.Principal, mailboxID int64, ev CalendarEvent) (CalendarEvent, error) {
 	if err := s.authorizeWrite(p, mailboxID); err != nil {
 		return CalendarEvent{}, err
+	}
+	if s.store == nil {
+		return CalendarEvent{}, ErrMissingStore
 	}
 	ev.Title = strings.TrimSpace(ev.Title)
 	if ev.Title == "" || ev.StartAt.IsZero() || ev.EndAt.Before(ev.StartAt) {

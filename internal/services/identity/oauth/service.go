@@ -10,19 +10,27 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 )
 
+// OAuth 2.1 grant types, PKCE methods, token auth methods, trust tiers, and device flow statuses.
 const (
 	GrantAuthorizationCode = "authorization_code"
 	GrantRefreshToken      = "refresh_token"
 	GrantClientCredentials = "client_credentials"
+	GrantDeviceCode        = "urn:ietf:params:oauth:grant-type:device_code"
 
 	CodeChallengeMethodS256 = "S256"
 
@@ -30,32 +38,56 @@ const (
 	TokenAuthMethodClientSecretBasic = "client_secret_basic"
 	TokenAuthMethodClientSecretPost  = "client_secret_post"
 
+	SubTypeMailbox = principal.SubTypeMailbox
+	SubTypeAdmin   = principal.SubTypeAdmin
+
+	TrustTierOfficialPublic = "official_public"
+	TrustTierApproved       = "approved"
+	TrustTierUnverified     = "unverified"
+
+	OfficialPublicClientID = "urmail-official-app"
+
+	DeviceStatusPending    = "pending"
+	DeviceStatusAuthorized = "authorized"
+	DeviceStatusDenied     = "denied"
+	DeviceStatusExpired    = "expired"
+	DeviceStatusConsumed   = "consumed"
+
 	defaultAuthCodeTTL     = 10 * time.Minute
 	defaultAccessTokenTTL  = 1 * time.Hour
 	defaultRefreshTokenTTL = 30 * 24 * time.Hour
+	defaultDeviceCodeTTL   = 10 * time.Minute
+	defaultDeviceInterval  = 5
 
-	tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	tokenAlphabet    = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	userCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 )
 
+// Sentinel errors returned by the OAuth 2.1 service.
 var (
-	ErrNilStore                      = errors.New("store must not be nil")
-	ErrMissingPepper                 = errors.New("server pepper must not be empty")
-	ErrInvalidInput                  = errors.New("invalid oauth input")
-	ErrInvalidClient                 = errors.New("invalid oauth client")
-	ErrClientNotApproved             = errors.New("oauth client is not approved")
-	ErrClientRevoked                 = errors.New("oauth client is revoked")
-	ErrUnsupportedGrantType          = errors.New("unsupported grant type")
-	ErrInvalidRedirectURI            = errors.New("invalid redirect_uri")
-	ErrInvalidScope                  = errors.New("invalid or unauthorized scope")
-	ErrPKCERequired                   = errors.New("pkce code_challenge is required")
-	ErrUnsupportedChallengeMethod    = errors.New("unsupported code_challenge_method; only S256 is permitted")
-	ErrInvalidGrant                  = errors.New("invalid, expired, or already-used authorization grant")
-	ErrRefreshTokenReuse             = errors.New("refresh token reuse detected; token family revoked")
-	ErrTokenRevoked                  = errors.New("token has been revoked")
-	ErrTokenExpired                  = errors.New("token has expired")
-	ErrInvalidToken                  = errors.New("invalid token")
-	ErrNotFound                      = errors.New("oauth record not found")
-	ErrDynamicRegistrationDisabled   = errors.New("dynamic client registration is disabled")
+	ErrNilStore                    = errors.New("store must not be nil")
+	ErrMissingPepper               = errors.New("server pepper must not be empty")
+	ErrInvalidInput                = errors.New("invalid oauth input")
+	ErrInvalidClient               = errors.New("invalid oauth client")
+	ErrClientNotApproved           = errors.New("oauth client is not approved")
+	ErrClientRevoked               = errors.New("oauth client is revoked")
+	ErrUnsupportedGrantType        = errors.New("unsupported grant type")
+	ErrInvalidRedirectURI          = errors.New("invalid redirect_uri")
+	ErrInvalidScope                = errors.New("invalid or unauthorized scope")
+	ErrPKCERequired                = errors.New("pkce code_challenge is required")
+	ErrUnsupportedChallengeMethod  = errors.New("unsupported code_challenge_method; only S256 is permitted")
+	ErrInvalidGrant                = errors.New("invalid, expired, or already-used authorization grant")
+	ErrRefreshTokenReuse           = errors.New("refresh token reuse detected; token family revoked")
+	ErrTokenRevoked                = errors.New("token has been revoked")
+	ErrTokenExpired                = errors.New("token has expired")
+	ErrInvalidToken                = errors.New("invalid token")
+	ErrNotFound                    = errors.New("oauth record not found")
+	ErrDynamicRegistrationDisabled = errors.New("dynamic client registration is disabled")
+	ErrScopeRequiresApproval       = fmt.Errorf("%w: requested scope requires an admin-approved client", ErrClientNotApproved)
+	ErrAuthorizationPending        = errors.New("authorization_pending")
+	ErrSlowDown                    = errors.New("slow_down")
+	ErrExpiredToken                = errors.New("expired_token")
+	ErrAccessDenied                = errors.New("access_denied")
 )
 
 // Policy controls operator-level OAuth 2.1 behavior.
@@ -65,6 +97,8 @@ type Policy struct {
 	AuthCodeTTL                time.Duration
 	AccessTokenTTL             time.Duration
 	RefreshTokenTTL            time.Duration
+	DeviceCodeTTL              time.Duration
+	DeviceIntervalSeconds      int
 }
 
 // ClientRecord is the persisted representation of an OAuth 2.1 client.
@@ -79,6 +113,9 @@ type ClientRecord struct {
 	AllowedScopes     []string
 	DynamicRegistered bool
 	Approved          bool
+	TrustTier         string
+	IsOfficialPublic  bool
+	ClientMetadataURL string
 	RevokedAt         *time.Time
 	CreatedAt         time.Time
 }
@@ -94,6 +131,9 @@ type Client struct {
 	AllowedScopes     []string   `json:"allowed_scopes"`
 	DynamicRegistered bool       `json:"dynamic_registered"`
 	Approved          bool       `json:"approved"`
+	TrustTier         string     `json:"trust_tier"`
+	IsOfficialPublic  bool       `json:"is_official_public"`
+	ClientMetadataURL string     `json:"client_metadata_url,omitempty"`
 	Confidential      bool       `json:"confidential"`
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
@@ -104,8 +144,14 @@ type AuthCodeRecord struct {
 	CodeHash            string
 	ClientID            string
 	TenantID            int64
+	SubType             string
 	UserID              int64
 	MailboxID           int64
+	AccountProfileID    int64
+	DeviceID            string
+	IsSuperAdmin        bool
+	DomainScope         string
+	AllowedDomainIDs    []int64
 	RedirectURI         string
 	Scopes              []string
 	CodeChallenge       string
@@ -120,8 +166,14 @@ type TokenRecord struct {
 	ID               int64
 	ClientID         string
 	TenantID         int64
+	SubType          string
 	UserID           int64
 	MailboxID        int64
+	AccountProfileID int64
+	DeviceID         string
+	IsSuperAdmin     bool
+	DomainScope      string
+	AllowedDomainIDs []int64
 	AccessTokenHash  string
 	RefreshTokenHash string
 	FamilyID         string
@@ -135,24 +187,36 @@ type TokenRecord struct {
 
 // TokenPair represents an OAuth 2.1 token endpoint response.
 type TokenPair struct {
-	TokenType    string   `json:"token_type"`
-	AccessToken  string   `json:"access_token"`
-	RefreshToken string   `json:"refresh_token,omitempty"`
-	ExpiresIn    int64    `json:"expires_in"`
-	Scopes       []string `json:"scopes"`
-	TenantID     int64    `json:"tenant_id"`
-	UserID       int64    `json:"user_id"`
-	MailboxID    int64    `json:"mailbox_id"`
+	TokenType        string   `json:"token_type"`
+	AccessToken      string   `json:"access_token"`
+	RefreshToken     string   `json:"refresh_token,omitempty"`
+	ExpiresIn        int64    `json:"expires_in"`
+	Scopes           []string `json:"scopes"`
+	TenantID         int64    `json:"tenant_id"`
+	SubType          string   `json:"sub_type"`
+	UserID           int64    `json:"user_id,omitempty"`
+	MailboxID        int64    `json:"mailbox_id,omitempty"`
+	AccountProfileID int64    `json:"account_profile_id,omitempty"`
+	DeviceID         string   `json:"device_id,omitempty"`
+	IsSuperAdmin     bool     `json:"is_super_admin,omitempty"`
+	DomainScope      string   `json:"domain_scope,omitempty"`
+	AllowedDomainIDs []int64  `json:"allowed_domain_ids,omitempty"`
 }
 
 // AccessTokenInfo holds verified metadata for a bearer access token.
 type AccessTokenInfo struct {
-	ClientID  string    `json:"client_id"`
-	TenantID  int64     `json:"tenant_id"`
-	UserID    int64     `json:"user_id"`
-	MailboxID int64     `json:"mailbox_id"`
-	Scopes    []string  `json:"scopes"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ClientID         string    `json:"client_id"`
+	TenantID         int64     `json:"tenant_id"`
+	SubType          string    `json:"sub_type"`
+	UserID           int64     `json:"user_id,omitempty"`
+	MailboxID        int64     `json:"mailbox_id,omitempty"`
+	AccountProfileID int64     `json:"account_profile_id,omitempty"`
+	DeviceID         string    `json:"device_id,omitempty"`
+	IsSuperAdmin     bool      `json:"is_super_admin,omitempty"`
+	DomainScope      string    `json:"domain_scope,omitempty"`
+	AllowedDomainIDs []int64   `json:"allowed_domain_ids,omitempty"`
+	Scopes           []string  `json:"scopes"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
 
 // DynamicClientRegistrationRequest represents an RFC 7591 client registration request.
@@ -163,6 +227,25 @@ type DynamicClientRegistrationRequest struct {
 	GrantTypes              []string `json:"grant_types,omitempty"`
 	Scopes                  []string `json:"scopes,omitempty"`
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
+	ClientMetadataURL       string   `json:"client_metadata_url,omitempty"`
+}
+
+// ClientMetadataDocument represents an OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document).
+type ClientMetadataDocument struct {
+	ClientID                string   `json:"client_id,omitempty"`
+	ClientName              string   `json:"client_name"`
+	RedirectURIs            []string `json:"redirect_uris,omitempty"`
+	GrantTypes              []string `json:"grant_types,omitempty"`
+	Scope                   string   `json:"scope,omitempty"`
+	Scopes                  []string `json:"scopes,omitempty"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
+}
+
+// MetadataDocumentRegistrationRequest registers a client from a metadata document URL and/or payload.
+type MetadataDocumentRegistrationRequest struct {
+	TenantID          *int64                  `json:"tenant_id,omitempty"`
+	ClientMetadataURL string                  `json:"client_metadata_url"`
+	Document          *ClientMetadataDocument `json:"document,omitempty"`
 }
 
 // DynamicClientRegistrationResponse contains the registered client and optional one-time secret.
@@ -175,8 +258,15 @@ type DynamicClientRegistrationResponse struct {
 type AuthorizeRequest struct {
 	ClientID            string   `json:"client_id"`
 	TenantID            int64    `json:"tenant_id"`
-	UserID              int64    `json:"user_id"`
-	MailboxID           int64    `json:"mailbox_id"`
+	SubType             string   `json:"sub_type,omitempty"`
+	UserID              int64    `json:"user_id,omitempty"`
+	MailboxID           int64    `json:"mailbox_id,omitempty"`
+	AccountProfileID    int64    `json:"account_profile_id,omitempty"`
+	DeviceID            string   `json:"device_id,omitempty"`
+	IsSuperAdmin        bool     `json:"is_super_admin,omitempty"`
+	DomainScope         string   `json:"domain_scope,omitempty"`
+	AllowedDomainIDs    []int64  `json:"allowed_domain_ids,omitempty"`
+	AdminPermissions    []string `json:"admin_permissions,omitempty"`
 	RedirectURI         string   `json:"redirect_uri"`
 	Scopes              []string `json:"scopes"`
 	CodeChallenge       string   `json:"code_challenge"`
@@ -230,12 +320,16 @@ type Store interface {
 	RevokeTokenFamily(ctx context.Context, familyID string, revokedAt time.Time) error
 }
 
+// MetadataFetcher fetches a Client ID Metadata Document from an HTTPS URL.
+type MetadataFetcher func(ctx context.Context, metadataURL string) (*ClientMetadataDocument, error)
+
 // Service implements OAuth 2.1 authorization, token issuance, rotation, registration, and revocation.
 type Service struct {
-	store  Store
-	pepper string
-	policy Policy
-	now    func() time.Time
+	store           Store
+	pepper          string
+	policy          Policy
+	now             func() time.Time
+	metadataFetcher MetadataFetcher
 }
 
 // Option configures optional Service behavior.
@@ -257,6 +351,15 @@ func WithPolicy(policy Policy) Option {
 	}
 }
 
+// WithMetadataFetcher overrides the HTTP fetcher used by RegisterFromMetadataDocument.
+func WithMetadataFetcher(fetcher MetadataFetcher) Option {
+	return func(s *Service) {
+		if fetcher != nil {
+			s.metadataFetcher = fetcher
+		}
+	}
+}
+
 // NewService constructs an OAuth 2.1 Service.
 func NewService(store Store, serverPepper string, opts ...Option) (*Service, error) {
 	if store == nil {
@@ -269,11 +372,14 @@ func NewService(store Store, serverPepper string, opts ...Option) (*Service, err
 		store:  store,
 		pepper: serverPepper,
 		policy: Policy{
-			AuthCodeTTL:     defaultAuthCodeTTL,
-			AccessTokenTTL:  defaultAccessTokenTTL,
-			RefreshTokenTTL: defaultRefreshTokenTTL,
+			AuthCodeTTL:           defaultAuthCodeTTL,
+			AccessTokenTTL:        defaultAccessTokenTTL,
+			RefreshTokenTTL:       defaultRefreshTokenTTL,
+			DeviceCodeTTL:         defaultDeviceCodeTTL,
+			DeviceIntervalSeconds: defaultDeviceInterval,
 		},
-		now: func() time.Time { return time.Now().UTC() },
+		now:             func() time.Time { return time.Now().UTC() },
+		metadataFetcher: defaultMetadataFetcher,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -289,31 +395,143 @@ func NewService(store Store, serverPepper string, opts ...Option) (*Service, err
 	if svc.policy.RefreshTokenTTL <= 0 {
 		svc.policy.RefreshTokenTTL = defaultRefreshTokenTTL
 	}
+	if svc.policy.DeviceCodeTTL <= 0 {
+		svc.policy.DeviceCodeTTL = defaultDeviceCodeTTL
+	}
+	if svc.policy.DeviceIntervalSeconds <= 0 {
+		svc.policy.DeviceIntervalSeconds = defaultDeviceInterval
+	}
 	return svc, nil
 }
 
 // RegisterDynamicClient implements RFC 7591 Dynamic Client Registration gated by operator policy.
 func (s *Service) RegisterDynamicClient(ctx context.Context, req DynamicClientRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
-	dynEnabled := s.policy.DynamicRegistrationEnabled
-	requireApproval := s.policy.RequireApproval
+	dynEnabled, requireApproval := s.effectiveRegistrationPolicy(ctx)
+	if !dynEnabled {
+		return nil, ErrDynamicRegistrationDisabled
+	}
+	tier := TrustTierApproved
+	if requireApproval {
+		tier = TrustTierUnverified
+	}
+	return s.registerClient(ctx, req, true, !requireApproval, tier, false)
+}
+
+// RegisterInternalClient creates an approved internal/plugin OAuth client even when public dynamic registration is disabled.
+func (s *Service) RegisterInternalClient(ctx context.Context, req DynamicClientRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
+	return s.registerClient(ctx, req, false, true, TrustTierApproved, false)
+}
+
+// RegisterFromMetadataDocument registers a self-service client from a Client ID Metadata Document.
+// Unverified clients are restricted to low-risk scopes (mail:read, mail:draft, offline_access)
+// until an administrator approves them.
+func (s *Service) RegisterFromMetadataDocument(ctx context.Context, req MetadataDocumentRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
+	dynEnabled, _ := s.effectiveRegistrationPolicy(ctx)
+	if !dynEnabled {
+		return nil, ErrDynamicRegistrationDisabled
+	}
+	metaURL := strings.TrimSpace(req.ClientMetadataURL)
+	if !isValidMetadataURL(metaURL) {
+		return nil, fmt.Errorf("%w: client_metadata_url must be a valid https URL", ErrInvalidInput)
+	}
+
+	doc := req.Document
+	if doc == nil {
+		fetched, err := s.metadataFetcher(ctx, metaURL)
+		if err != nil {
+			return nil, fmt.Errorf("%w: fetch metadata document: %w", ErrInvalidInput, err)
+		}
+		doc = fetched
+	}
+	if doc == nil {
+		return nil, fmt.Errorf("%w: metadata document is required", ErrInvalidInput)
+	}
+
+	scopes := normalizeList(doc.Scopes)
+	if len(scopes) == 0 && strings.TrimSpace(doc.Scope) != "" {
+		scopes = normalizeList(strings.Fields(doc.Scope))
+	}
+	if err := validateUnverifiedClientScopes(scopes); err != nil {
+		return nil, err
+	}
+
+	regReq := DynamicClientRegistrationRequest{
+		TenantID:                req.TenantID,
+		ClientName:              doc.ClientName,
+		RedirectURIs:            doc.RedirectURIs,
+		GrantTypes:              doc.GrantTypes,
+		Scopes:                  scopes,
+		TokenEndpointAuthMethod: doc.TokenEndpointAuthMethod,
+		ClientMetadataURL:       metaURL,
+	}
+	return s.registerClient(ctx, regReq, true, true, TrustTierUnverified, false)
+}
+
+// OfficialPublicClientRecord returns the canonical record for the built-in urmail-official-app public client.
+func OfficialPublicClientRecord(now time.Time) *ClientRecord {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return &ClientRecord{
+		ClientID: OfficialPublicClientID,
+		Name:     "urMail Official App",
+		RedirectURIs: []string{
+			"urmail://oauth/callback",
+			"http://127.0.0.1/callback",
+		},
+		GrantTypes: []string{
+			GrantAuthorizationCode,
+			GrantRefreshToken,
+			GrantDeviceCode,
+		},
+		AllowedScopes: []string{
+			"mail:read",
+			"mail:draft",
+			"mail:send",
+			"mail:delete",
+			"contacts:read",
+			"contacts:write",
+			"calendar:read",
+			"calendar:write",
+			"offline_access",
+		},
+		DynamicRegistered: false,
+		Approved:          true,
+		TrustTier:         TrustTierOfficialPublic,
+		IsOfficialPublic:  true,
+		CreatedAt:         now,
+	}
+}
+
+// EnsureOfficialPublicClient ensures the built-in official public client exists in the store.
+func (s *Service) EnsureOfficialPublicClient(ctx context.Context) (*Client, error) {
+	existing, err := s.store.GetClientByID(ctx, OfficialPublicClientID)
+	if err == nil {
+		return toClient(existing), nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	created, err := s.store.CreateClient(ctx, OfficialPublicClientRecord(s.now()))
+	if err != nil {
+		return nil, err
+	}
+	return toClient(created), nil
+}
+
+func (s *Service) effectiveRegistrationPolicy(ctx context.Context) (dynEnabled bool, requireApproval bool) {
+	dynEnabled = s.policy.DynamicRegistrationEnabled
+	requireApproval = s.policy.RequireApproval
 	if ss, ok := s.store.(settingsStore); ok {
 		if cfg, err := ss.GetSettings(ctx); err == nil {
 			dynEnabled = cfg.DynamicRegistrationEnabled
 			requireApproval = cfg.RequireOperatorApproval
 		}
 	}
-	if !dynEnabled {
-		return nil, ErrDynamicRegistrationDisabled
-	}
-	return s.registerClient(ctx, req, true, !requireApproval)
+	return dynEnabled, requireApproval
 }
 
-// RegisterInternalClient creates an approved internal/plugin OAuth client even when public dynamic registration is disabled.
-func (s *Service) RegisterInternalClient(ctx context.Context, req DynamicClientRegistrationRequest) (*DynamicClientRegistrationResponse, error) {
-	return s.registerClient(ctx, req, false, true)
-}
-
-func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrationRequest, dynamicRegistered, approved bool) (*DynamicClientRegistrationResponse, error) {
+func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrationRequest, dynamicRegistered, approved bool, trustTier string, isOfficialPublic bool) (*DynamicClientRegistrationResponse, error) {
 	name := strings.TrimSpace(req.ClientName)
 	if name == "" {
 		return nil, fmt.Errorf("%w: client_name is required", ErrInvalidInput)
@@ -327,7 +545,7 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 		grants = []string{GrantAuthorizationCode, GrantRefreshToken}
 	}
 	for _, g := range grants {
-		if g != GrantAuthorizationCode && g != GrantRefreshToken && g != GrantClientCredentials {
+		if g != GrantAuthorizationCode && g != GrantRefreshToken && g != GrantClientCredentials && g != GrantDeviceCode {
 			return nil, fmt.Errorf("%w: %s", ErrUnsupportedGrantType, g)
 		}
 	}
@@ -377,6 +595,17 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 		secretHash = hashValue(secretPlaintext, s.pepper)
 	}
 
+	if trustTier == "" {
+		switch {
+		case isOfficialPublic:
+			trustTier = TrustTierOfficialPublic
+		case approved:
+			trustTier = TrustTierApproved
+		default:
+			trustTier = TrustTierUnverified
+		}
+	}
+
 	rec := &ClientRecord{
 		ClientID:          clientID,
 		ClientSecretHash:  secretHash,
@@ -387,6 +616,9 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 		AllowedScopes:     scopes,
 		DynamicRegistered: dynamicRegistered,
 		Approved:          approved,
+		TrustTier:         trustTier,
+		IsOfficialPublic:  isOfficialPublic,
+		ClientMetadataURL: strings.TrimSpace(req.ClientMetadataURL),
 		CreatedAt:         s.now(),
 	}
 
@@ -404,8 +636,15 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 // Authorize validates an OAuth 2.1 authorization request with mandatory S256 PKCE
 // and exact redirect_uri matching, returning a single-use authorization code.
 func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*AuthorizeResponse, error) {
-	if req.ClientID == "" || req.TenantID <= 0 || req.UserID <= 0 || req.MailboxID <= 0 {
+	subType, err := normalizeSubType(req.SubType)
+	if err != nil {
+		return nil, err
+	}
+	if req.ClientID == "" || req.TenantID <= 0 {
 		return nil, ErrInvalidInput
+	}
+	if err := validateSubjectIdentity(subType, req.UserID, req.MailboxID, req.AccountProfileID); err != nil {
+		return nil, err
 	}
 
 	client, err := s.loadActiveClient(ctx, req.ClientID)
@@ -434,6 +673,9 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*Authori
 	if err != nil {
 		return nil, err
 	}
+	if err := enforceTierAndSubjectScopes(client, subType, scopes, req.IsSuperAdmin, req.AdminPermissions); err != nil {
+		return nil, err
+	}
 
 	rawCode, err := randomAlnum(40)
 	if err != nil {
@@ -447,8 +689,14 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*Authori
 		CodeHash:            hashValue(code, s.pepper),
 		ClientID:            client.ClientID,
 		TenantID:            req.TenantID,
+		SubType:             subType,
 		UserID:              req.UserID,
 		MailboxID:           req.MailboxID,
+		AccountProfileID:    req.AccountProfileID,
+		DeviceID:            strings.TrimSpace(req.DeviceID),
+		IsSuperAdmin:        subType == SubTypeAdmin && req.IsSuperAdmin,
+		DomainScope:         normalizeAdminDomainScope(subType, req.IsSuperAdmin, req.DomainScope),
+		AllowedDomainIDs:    append([]int64(nil), req.AllowedDomainIDs...),
 		RedirectURI:         req.RedirectURI,
 		Scopes:              scopes,
 		CodeChallenge:       req.CodeChallenge,
@@ -506,7 +754,21 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req Authorizati
 	}
 
 	issueRefresh := slices.Contains(client.GrantTypes, GrantRefreshToken)
-	return s.issueTokenPair(ctx, client.ClientID, codeRec.TenantID, codeRec.UserID, codeRec.MailboxID, codeRec.Scopes, "", issueRefresh)
+	subType, _ := normalizeSubType(codeRec.SubType)
+	return s.issueTokenPair(ctx, tokenIssueParams{
+		ClientID:         client.ClientID,
+		TenantID:         codeRec.TenantID,
+		SubType:          subType,
+		UserID:           codeRec.UserID,
+		MailboxID:        codeRec.MailboxID,
+		AccountProfileID: codeRec.AccountProfileID,
+		DeviceID:         codeRec.DeviceID,
+		IsSuperAdmin:     codeRec.IsSuperAdmin,
+		DomainScope:      codeRec.DomainScope,
+		AllowedDomainIDs: codeRec.AllowedDomainIDs,
+		Scopes:           codeRec.Scopes,
+		WithRefresh:      issueRefresh,
+	})
 }
 
 // ClientCredentials issues an access token for confidential plugin × tenant bindings.
@@ -538,7 +800,12 @@ func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRe
 	}
 
 	// OAuth 2.1: client_credentials MUST NOT issue a refresh token.
-	return s.issueTokenPair(ctx, client.ClientID, req.TenantID, 0, 0, scopes, "", false)
+	return s.issueTokenPair(ctx, tokenIssueParams{
+		ClientID: client.ClientID,
+		TenantID: req.TenantID,
+		SubType:  SubTypeAdmin,
+		Scopes:   scopes,
+	})
 }
 
 // RefreshToken rotates a refresh token for a new token pair.
@@ -597,7 +864,22 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 		return nil, err
 	}
 
-	return s.issueTokenPair(ctx, client.ClientID, tok.TenantID, tok.UserID, tok.MailboxID, scopes, tok.FamilyID, true)
+	subType, _ := normalizeSubType(tok.SubType)
+	return s.issueTokenPair(ctx, tokenIssueParams{
+		ClientID:         client.ClientID,
+		TenantID:         tok.TenantID,
+		SubType:          subType,
+		UserID:           tok.UserID,
+		MailboxID:        tok.MailboxID,
+		AccountProfileID: tok.AccountProfileID,
+		DeviceID:         tok.DeviceID,
+		IsSuperAdmin:     tok.IsSuperAdmin,
+		DomainScope:      tok.DomainScope,
+		AllowedDomainIDs: tok.AllowedDomainIDs,
+		Scopes:           scopes,
+		FamilyID:         tok.FamilyID,
+		WithRefresh:      true,
+	})
 }
 
 // VerifyAccessToken validates a bearer access token and returns its metadata.
@@ -622,13 +904,20 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 		return nil, ErrTokenExpired
 	}
 
+	subType, _ := normalizeSubType(rec.SubType)
 	return &AccessTokenInfo{
-		ClientID:  rec.ClientID,
-		TenantID:  rec.TenantID,
-		UserID:    rec.UserID,
-		MailboxID: rec.MailboxID,
-		Scopes:    append([]string(nil), rec.Scopes...),
-		ExpiresAt: rec.ExpiresAt,
+		ClientID:         rec.ClientID,
+		TenantID:         rec.TenantID,
+		SubType:          subType,
+		UserID:           rec.UserID,
+		MailboxID:        rec.MailboxID,
+		AccountProfileID: rec.AccountProfileID,
+		DeviceID:         rec.DeviceID,
+		IsSuperAdmin:     rec.IsSuperAdmin,
+		DomainScope:      rec.DomainScope,
+		AllowedDomainIDs: append([]int64(nil), rec.AllowedDomainIDs...),
+		Scopes:           append([]string(nil), rec.Scopes...),
+		ExpiresAt:        rec.ExpiresAt,
 	}, nil
 }
 
@@ -653,6 +942,9 @@ func (s *Service) RevokeToken(ctx context.Context, rawToken string) error {
 func (s *Service) loadActiveClient(ctx context.Context, clientID string) (*ClientRecord, error) {
 	client, err := s.store.GetClientByID(ctx, clientID)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) && clientID == OfficialPublicClientID {
+			return OfficialPublicClientRecord(s.now()), nil
+		}
 		if errors.Is(err, ErrNotFound) {
 			return nil, ErrInvalidClient
 		}
@@ -667,14 +959,27 @@ func (s *Service) loadActiveClient(ctx context.Context, clientID string) (*Clien
 	return client, nil
 }
 
-func (s *Service) issueTokenPair(
-	ctx context.Context,
-	clientID string,
-	tenantID, userID, mailboxID int64,
-	scopes []string,
-	familyID string,
-	withRefresh bool,
-) (*TokenPair, error) {
+type tokenIssueParams struct {
+	ClientID         string
+	TenantID         int64
+	SubType          string
+	UserID           int64
+	MailboxID        int64
+	AccountProfileID int64
+	DeviceID         string
+	IsSuperAdmin     bool
+	DomainScope      string
+	AllowedDomainIDs []int64
+	Scopes           []string
+	FamilyID         string
+	WithRefresh      bool
+}
+
+func (s *Service) issueTokenPair(ctx context.Context, params tokenIssueParams) (*TokenPair, error) {
+	subType, err := normalizeSubType(params.SubType)
+	if err != nil {
+		return nil, err
+	}
 	accessRaw, err := randomAlnum(40)
 	if err != nil {
 		return nil, fmt.Errorf("generate access token: %w", err)
@@ -685,7 +990,8 @@ func (s *Service) issueTokenPair(
 	var refreshHash string
 	var refreshExp *time.Time
 	now := s.now()
-	if withRefresh {
+	familyID := params.FamilyID
+	if params.WithRefresh {
 		refreshRaw, err := randomAlnum(48)
 		if err != nil {
 			return nil, fmt.Errorf("generate refresh token: %w", err)
@@ -705,14 +1011,20 @@ func (s *Service) issueTokenPair(
 
 	expiresAt := now.Add(s.policy.AccessTokenTTL)
 	rec := &TokenRecord{
-		ClientID:         clientID,
-		TenantID:         tenantID,
-		UserID:           userID,
-		MailboxID:        mailboxID,
+		ClientID:         params.ClientID,
+		TenantID:         params.TenantID,
+		SubType:          subType,
+		UserID:           params.UserID,
+		MailboxID:        params.MailboxID,
+		AccountProfileID: params.AccountProfileID,
+		DeviceID:         strings.TrimSpace(params.DeviceID),
+		IsSuperAdmin:     params.IsSuperAdmin,
+		DomainScope:      params.DomainScope,
+		AllowedDomainIDs: append([]int64(nil), params.AllowedDomainIDs...),
 		AccessTokenHash:  hashValue(accessToken, s.pepper),
 		RefreshTokenHash: refreshHash,
 		FamilyID:         familyID,
-		Scopes:           append([]string(nil), scopes...),
+		Scopes:           append([]string(nil), params.Scopes...),
 		ExpiresAt:        expiresAt,
 		RefreshExpiresAt: refreshExp,
 		CreatedAt:        now,
@@ -723,14 +1035,20 @@ func (s *Service) issueTokenPair(
 	}
 
 	return &TokenPair{
-		TokenType:    "Bearer",
-		AccessToken:  accessToken,
-		RefreshToken: refreshToken,
-		ExpiresIn:    int64(s.policy.AccessTokenTTL.Seconds()),
-		Scopes:       append([]string(nil), scopes...),
-		TenantID:     tenantID,
-		UserID:       userID,
-		MailboxID:    mailboxID,
+		TokenType:        "Bearer",
+		AccessToken:      accessToken,
+		RefreshToken:     refreshToken,
+		ExpiresIn:        int64(s.policy.AccessTokenTTL.Seconds()),
+		Scopes:           append([]string(nil), params.Scopes...),
+		TenantID:         params.TenantID,
+		SubType:          subType,
+		UserID:           params.UserID,
+		MailboxID:        params.MailboxID,
+		AccountProfileID: params.AccountProfileID,
+		DeviceID:         rec.DeviceID,
+		IsSuperAdmin:     params.IsSuperAdmin,
+		DomainScope:      params.DomainScope,
+		AllowedDomainIDs: append([]int64(nil), params.AllowedDomainIDs...),
 	}, nil
 }
 
@@ -765,10 +1083,17 @@ func validateRequestedScopes(requested, allowed []string) ([]string, error) {
 
 func isValidRedirectURI(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || !u.IsAbs() || u.Host == "" || u.Fragment != "" {
+	if err != nil || !u.IsAbs() || u.Fragment != "" {
 		return false
 	}
-	return u.Scheme == "https" || u.Scheme == "http"
+	switch u.Scheme {
+	case "https", "http":
+		return u.Host != ""
+	case "urmail":
+		return u.Host != "" || u.Path != ""
+	default:
+		return false
+	}
 }
 
 func isValidCodeVerifier(verifier string) bool {
@@ -802,9 +1127,9 @@ func hashValue(value, pepper string) string {
 func randomAlnum(length int) (string, error) {
 	var b strings.Builder
 	b.Grow(length)
-	max := big.NewInt(int64(len(tokenAlphabet)))
+	maxVal := big.NewInt(int64(len(tokenAlphabet)))
 	for i := 0; i < length; i++ {
-		n, err := rand.Int(rand.Reader, max)
+		n, err := rand.Int(rand.Reader, maxVal)
 		if err != nil {
 			return "", err
 		}
@@ -837,6 +1162,17 @@ func toClient(rec *ClientRecord) *Client {
 	if rec == nil {
 		return nil
 	}
+	trustTier := rec.TrustTier
+	if trustTier == "" || trustTier == "standard" {
+		switch {
+		case rec.IsOfficialPublic:
+			trustTier = TrustTierOfficialPublic
+		case rec.Approved:
+			trustTier = TrustTierApproved
+		default:
+			trustTier = TrustTierUnverified
+		}
+	}
 	return &Client{
 		ID:                rec.ID,
 		ClientID:          rec.ClientID,
@@ -847,6 +1183,9 @@ func toClient(rec *ClientRecord) *Client {
 		AllowedScopes:     append([]string(nil), rec.AllowedScopes...),
 		DynamicRegistered: rec.DynamicRegistered,
 		Approved:          rec.Approved,
+		TrustTier:         trustTier,
+		IsOfficialPublic:  rec.IsOfficialPublic,
+		ClientMetadataURL: rec.ClientMetadataURL,
 		Confidential:      rec.ClientSecretHash != "",
 		RevokedAt:         cloneTimePtr(rec.RevokedAt),
 		CreatedAt:         rec.CreatedAt,
@@ -862,7 +1201,7 @@ func cloneInt64Ptr(p *int64) *int64 {
 }
 
 // OAuthSettings represents platform-level OAuth 2.1 dynamic registration policy.
-type OAuthSettings struct {
+type OAuthSettings struct { //nolint:revive // exported: OAuthSettings is part of the existing oauth package API
 	DynamicRegistrationEnabled bool      `json:"dynamic_registration_enabled"`
 	RequireOperatorApproval    bool      `json:"require_operator_approval"`
 	UpdatedAt                  time.Time `json:"updated_at"`
@@ -985,4 +1324,621 @@ func cloneTimePtr(p *time.Time) *time.Time {
 	}
 	v := *p
 	return &v
+}
+
+// --- O-13 Dual-subject & O-21 Tiered scope helpers ---
+
+func normalizeSubType(subType string) (string, error) {
+	st := strings.TrimSpace(subType)
+	if st == "" {
+		return SubTypeMailbox, nil
+	}
+	if st != SubTypeMailbox && st != SubTypeAdmin {
+		return "", fmt.Errorf("%w: unsupported sub_type %q", ErrInvalidInput, subType)
+	}
+	return st, nil
+}
+
+func validateSubjectIdentity(subType string, userID, mailboxID, accountProfileID int64) error {
+	switch subType {
+	case SubTypeMailbox:
+		if mailboxID <= 0 && accountProfileID <= 0 {
+			return fmt.Errorf("%w: mailbox_id or account_profile_id is required for mailbox subject", ErrInvalidInput)
+		}
+		return nil
+	case SubTypeAdmin:
+		if userID <= 0 {
+			return fmt.Errorf("%w: user_id is required for admin subject", ErrInvalidInput)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported sub_type %q", ErrInvalidInput, subType)
+	}
+}
+
+func normalizeAdminDomainScope(subType string, isSuperAdmin bool, domainScope string) string {
+	if subType != SubTypeAdmin {
+		return ""
+	}
+	if isSuperAdmin || strings.TrimSpace(domainScope) == "" {
+		return rbac.DomainScopeAll
+	}
+	return strings.TrimSpace(domainScope)
+}
+
+var unverifiedAllowedScopes = []string{
+	"mail:read",
+	"mail:draft",
+	"offline_access",
+}
+
+func validateUnverifiedClientScopes(scopes []string) error {
+	for _, sc := range scopes {
+		if !slices.Contains(unverifiedAllowedScopes, sc) {
+			return fmt.Errorf("%w: %s", ErrScopeRequiresApproval, sc)
+		}
+	}
+	return nil
+}
+
+func enforceTierAndSubjectScopes(client *ClientRecord, subType string, scopes []string, isSuperAdmin bool, adminPerms []string) error {
+	tier := client.TrustTier
+	if tier == "" || tier == "standard" {
+		switch {
+		case client.IsOfficialPublic:
+			tier = TrustTierOfficialPublic
+		case client.Approved:
+			tier = TrustTierApproved
+		default:
+			tier = TrustTierUnverified
+		}
+	}
+	if tier == TrustTierUnverified {
+		if err := validateUnverifiedClientScopes(scopes); err != nil {
+			return err
+		}
+	}
+
+	switch subType {
+	case SubTypeMailbox:
+		for _, sc := range scopes {
+			if isAdminScope(sc) {
+				return fmt.Errorf("%w: admin scope %q is not permitted for mailbox subject", ErrInvalidScope, sc)
+			}
+		}
+	case SubTypeAdmin:
+		allowedSet := allowedAdminScopeSet(isSuperAdmin, adminPerms)
+		for _, sc := range scopes {
+			if sc == "offline_access" || sc == "openid" || sc == "profile" || sc == "email" {
+				continue
+			}
+			if _, ok := allowedSet[sc]; !ok {
+				return fmt.Errorf("%w: admin lacks RBAC permission for scope %q", ErrInvalidScope, sc)
+			}
+		}
+	}
+	return nil
+}
+
+func allowedAdminScopeSet(isSuperAdmin bool, adminPerms []string) map[string]struct{} {
+	effective := rbac.EffectivePermissions(isSuperAdmin, adminPerms)
+	openAPIScopes := rbac.AllowedOpenAPIScopes(isSuperAdmin, adminPerms)
+	set := make(map[string]struct{}, len(effective)+len(openAPIScopes))
+	for _, p := range effective {
+		set[p] = struct{}{}
+	}
+	for _, s := range openAPIScopes {
+		set[s] = struct{}{}
+	}
+	return set
+}
+
+func isAdminScope(scope string) bool {
+	if scope == "*" || scope == "admin" {
+		return true
+	}
+	adminPrefixes := []string{
+		"admin:",
+		"admins:",
+		"domains:",
+		"system:",
+		"mailboxes:",
+		"aliases:",
+		"delivery:",
+		"archive:",
+		"marketing:",
+		"audit:",
+		"open_api:",
+		"api_keys:",
+		"webhooks:",
+		"pats:",
+		"oauth:",
+		"plugins:",
+		"sso:",
+		"notifications:",
+		"backup:",
+		"monitoring:",
+		"compliance:",
+		"ops:",
+		"directory:",
+		"platform:",
+	}
+	for _, p := range adminPrefixes {
+		if strings.HasPrefix(scope, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidMetadataURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !u.IsAbs() || u.Host == "" || u.Fragment != "" {
+		return false
+	}
+	return u.Scheme == "https"
+}
+
+func defaultMetadataFetcher(ctx context.Context, metadataURL string) (*ClientMetadataDocument, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return nil, err
+	}
+	var doc ClientMetadataDocument
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+// --- RFC 8414 & RFC 9728 Metadata ---
+
+// ASMetadata represents RFC 8414 OAuth 2.0 Authorization Server Metadata.
+type ASMetadata struct {
+	Issuer                            string   `json:"issuer"`
+	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
+	TokenEndpoint                     string   `json:"token_endpoint"`
+	DeviceAuthorizationEndpoint       string   `json:"device_authorization_endpoint"`
+	RevocationEndpoint                string   `json:"revocation_endpoint"`
+	IntrospectionEndpoint             string   `json:"introspection_endpoint,omitempty"`
+	RegistrationEndpoint              string   `json:"registration_endpoint,omitempty"`
+	ResponseTypesSupported            []string `json:"response_types_supported"`
+	GrantTypesSupported               []string `json:"grant_types_supported"`
+	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported"`
+	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
+	ScopesSupported                   []string `json:"scopes_supported"`
+	ClientIDMetadataDocumentSupported bool     `json:"client_id_metadata_document_supported"`
+}
+
+// PRMetadata represents RFC 9728 OAuth 2.0 Protected Resource Metadata.
+type PRMetadata struct {
+	Resource               string   `json:"resource"`
+	AuthorizationServers   []string `json:"authorization_servers"`
+	BearerMethodsSupported []string `json:"bearer_methods_supported"`
+	ScopesSupported        []string `json:"scopes_supported"`
+}
+
+var defaultSupportedScopes = []string{
+	"mail:read",
+	"mail:draft",
+	"mail:send",
+	"mail:delete",
+	"contacts:read",
+	"contacts:write",
+	"calendar:read",
+	"calendar:write",
+	"offline_access",
+}
+
+// AuthorizationServerMetadata constructs RFC 8414 metadata for the given issuer URL.
+func AuthorizationServerMetadata(issuer string) *ASMetadata {
+	base := strings.TrimRight(strings.TrimSpace(issuer), "/")
+	return &ASMetadata{
+		Issuer:                            base,
+		AuthorizationEndpoint:             base + "/oauth/authorize",
+		TokenEndpoint:                     base + "/oauth/token",
+		DeviceAuthorizationEndpoint:       base + "/oauth/device_authorization",
+		RevocationEndpoint:                base + "/oauth/revoke",
+		IntrospectionEndpoint:             base + "/oauth/introspect",
+		RegistrationEndpoint:              base + "/oauth/register",
+		ResponseTypesSupported:            []string{"code"},
+		GrantTypesSupported:               []string{GrantAuthorizationCode, GrantRefreshToken, GrantClientCredentials, GrantDeviceCode},
+		CodeChallengeMethodsSupported:     []string{CodeChallengeMethodS256},
+		TokenEndpointAuthMethodsSupported: []string{TokenAuthMethodNone, TokenAuthMethodClientSecretBasic, TokenAuthMethodClientSecretPost},
+		ScopesSupported:                   append([]string(nil), defaultSupportedScopes...),
+		ClientIDMetadataDocumentSupported: true,
+	}
+}
+
+// ProtectedResourceMetadata constructs RFC 9728 metadata for the given resource and authorization server URLs.
+func ProtectedResourceMetadata(resourceURL, authServerURL string) *PRMetadata {
+	res := strings.TrimRight(strings.TrimSpace(resourceURL), "/")
+	auth := strings.TrimRight(strings.TrimSpace(authServerURL), "/")
+	return &PRMetadata{
+		Resource:               res,
+		AuthorizationServers:   []string{auth},
+		BearerMethodsSupported: []string{"header"},
+		ScopesSupported:        append([]string(nil), defaultSupportedScopes...),
+	}
+}
+
+// --- RFC 8628 Device Authorization Grant ---
+
+// DeviceCodeRecord is the persisted representation of an RFC 8628 device authorization code.
+type DeviceCodeRecord struct {
+	DeviceCodeHash   string
+	UserCode         string
+	ClientID         string
+	SubType          string
+	Scopes           []string
+	Status           string
+	TenantID         int64
+	UserID           int64
+	MailboxID        int64
+	AccountProfileID int64
+	DeviceID         string
+	IsSuperAdmin     bool
+	DomainScope      string
+	AllowedDomainIDs []int64
+	ExpiresAt        time.Time
+	IntervalSeconds  int
+	LastPolledAt     *time.Time
+	CreatedAt        time.Time
+}
+
+// DeviceAuthorizationRequest initiates an RFC 8628 device authorization flow.
+type DeviceAuthorizationRequest struct {
+	ClientID        string   `json:"client_id"`
+	Scopes          []string `json:"scopes"`
+	SubType         string   `json:"sub_type,omitempty"`
+	DeviceID        string   `json:"device_id,omitempty"`
+	VerificationURI string   `json:"verification_uri,omitempty"`
+}
+
+// DeviceAuthorizationResponse is returned to the device client from StartDeviceAuthorization.
+type DeviceAuthorizationResponse struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete,omitempty"`
+	ExpiresIn               int64  `json:"expires_in"`
+	Interval                int    `json:"interval"`
+}
+
+// ApproveDeviceCodeRequest approves or denies a pending device authorization by user_code.
+type ApproveDeviceCodeRequest struct {
+	UserCode         string   `json:"user_code"`
+	TenantID         int64    `json:"tenant_id"`
+	SubType          string   `json:"sub_type,omitempty"`
+	UserID           int64    `json:"user_id,omitempty"`
+	MailboxID        int64    `json:"mailbox_id,omitempty"`
+	AccountProfileID int64    `json:"account_profile_id,omitempty"`
+	DeviceID         string   `json:"device_id,omitempty"`
+	IsSuperAdmin     bool     `json:"is_super_admin,omitempty"`
+	DomainScope      string   `json:"domain_scope,omitempty"`
+	AllowedDomainIDs []int64  `json:"allowed_domain_ids,omitempty"`
+	AdminPermissions []string `json:"admin_permissions,omitempty"`
+	Deny             bool     `json:"deny,omitempty"`
+}
+
+// DeviceTokenRequest polls the token endpoint using a device_code.
+type DeviceTokenRequest struct {
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	DeviceCode   string `json:"device_code"`
+	DeviceID     string `json:"device_id,omitempty"`
+}
+
+type deviceFlowStore interface {
+	CreateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) error
+	GetDeviceCodeByHash(ctx context.Context, deviceCodeHash string) (*DeviceCodeRecord, error)
+	GetDeviceCodeByUserCode(ctx context.Context, userCode string) (*DeviceCodeRecord, error)
+	UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) error
+	ConsumeDeviceCode(ctx context.Context, deviceCodeHash string) (*DeviceCodeRecord, error)
+}
+
+// StartDeviceAuthorization creates a pending RFC 8628 device authorization challenge.
+func (s *Service) StartDeviceAuthorization(ctx context.Context, req DeviceAuthorizationRequest) (*DeviceAuthorizationResponse, error) {
+	ds, ok := s.store.(deviceFlowStore)
+	if !ok {
+		return nil, errors.New("oauth: device flow unsupported by store")
+	}
+	if strings.TrimSpace(req.ClientID) == "" {
+		return nil, ErrInvalidInput
+	}
+	subType, err := normalizeSubType(req.SubType)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := s.loadActiveClient(ctx, req.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(client.GrantTypes, GrantDeviceCode) {
+		return nil, ErrUnsupportedGrantType
+	}
+	scopes, err := validateRequestedScopes(req.Scopes, client.AllowedScopes)
+	if err != nil {
+		return nil, err
+	}
+	// Check client tier & mailbox admin-scope restriction up front.
+	if client.TrustTier == TrustTierUnverified {
+		if err := validateUnverifiedClientScopes(scopes); err != nil {
+			return nil, err
+		}
+	}
+	if subType == SubTypeMailbox {
+		for _, sc := range scopes {
+			if isAdminScope(sc) {
+				return nil, fmt.Errorf("%w: admin scope %q is not permitted for mailbox subject", ErrInvalidScope, sc)
+			}
+		}
+	}
+
+	rawDeviceCode, err := randomAlnum(40)
+	if err != nil {
+		return nil, fmt.Errorf("generate device code: %w", err)
+	}
+	deviceCode := "uro_dc_" + rawDeviceCode
+	userCode, err := generateUserCode()
+	if err != nil {
+		return nil, fmt.Errorf("generate user code: %w", err)
+	}
+
+	now := s.now()
+	expiresAt := now.Add(s.policy.DeviceCodeTTL)
+	rec := &DeviceCodeRecord{
+		DeviceCodeHash:  hashValue(deviceCode, s.pepper),
+		UserCode:        userCode,
+		ClientID:        client.ClientID,
+		SubType:         subType,
+		Scopes:          scopes,
+		Status:          DeviceStatusPending,
+		TenantID:        1,
+		DeviceID:        strings.TrimSpace(req.DeviceID),
+		ExpiresAt:       expiresAt,
+		IntervalSeconds: s.policy.DeviceIntervalSeconds,
+		CreatedAt:       now,
+	}
+	if err := ds.CreateDeviceCode(ctx, rec); err != nil {
+		return nil, err
+	}
+
+	verURI := strings.TrimSpace(req.VerificationURI)
+	if verURI == "" {
+		verURI = "/oauth/device"
+	}
+	verComplete := verURI + "?user_code=" + url.QueryEscape(userCode)
+
+	return &DeviceAuthorizationResponse{
+		DeviceCode:              deviceCode,
+		UserCode:                userCode,
+		VerificationURI:         verURI,
+		VerificationURIComplete: verComplete,
+		ExpiresIn:               int64(s.policy.DeviceCodeTTL.Seconds()),
+		Interval:                s.policy.DeviceIntervalSeconds,
+	}, nil
+}
+
+// ApproveDeviceCode approves or denies a pending device authorization request.
+func (s *Service) ApproveDeviceCode(ctx context.Context, req ApproveDeviceCodeRequest) error {
+	ds, ok := s.store.(deviceFlowStore)
+	if !ok {
+		return errors.New("oauth: device flow unsupported by store")
+	}
+	userCode := strings.ToUpper(strings.TrimSpace(req.UserCode))
+	if userCode == "" {
+		return ErrInvalidInput
+	}
+	rec, err := ds.GetDeviceCodeByUserCode(ctx, userCode)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	if !now.Before(rec.ExpiresAt) {
+		rec.Status = DeviceStatusExpired
+		_ = ds.UpdateDeviceCode(ctx, rec)
+		return ErrExpiredToken
+	}
+	if rec.Status != DeviceStatusPending {
+		return ErrInvalidGrant
+	}
+	if req.Deny {
+		rec.Status = DeviceStatusDenied
+		return ds.UpdateDeviceCode(ctx, rec)
+	}
+
+	tenantID := req.TenantID
+	if tenantID <= 0 {
+		tenantID = 1
+	}
+	subType := rec.SubType
+	if strings.TrimSpace(req.SubType) != "" {
+		subType, err = normalizeSubType(req.SubType)
+		if err != nil {
+			return err
+		}
+	}
+	if err := validateSubjectIdentity(subType, req.UserID, req.MailboxID, req.AccountProfileID); err != nil {
+		return err
+	}
+
+	client, err := s.loadActiveClient(ctx, rec.ClientID)
+	if err != nil {
+		return err
+	}
+	if err := enforceTierAndSubjectScopes(client, subType, rec.Scopes, req.IsSuperAdmin, req.AdminPermissions); err != nil {
+		return err
+	}
+
+	rec.Status = DeviceStatusAuthorized
+	rec.TenantID = tenantID
+	rec.SubType = subType
+	rec.UserID = req.UserID
+	rec.MailboxID = req.MailboxID
+	rec.AccountProfileID = req.AccountProfileID
+	if strings.TrimSpace(req.DeviceID) != "" {
+		rec.DeviceID = strings.TrimSpace(req.DeviceID)
+	}
+	rec.IsSuperAdmin = subType == SubTypeAdmin && req.IsSuperAdmin
+	rec.DomainScope = normalizeAdminDomainScope(subType, req.IsSuperAdmin, req.DomainScope)
+	rec.AllowedDomainIDs = append([]int64(nil), req.AllowedDomainIDs...)
+
+	return ds.UpdateDeviceCode(ctx, rec)
+}
+
+// PollDeviceToken exchanges an authorized device_code for a TokenPair or returns RFC 8628 polling errors.
+func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (*TokenPair, error) {
+	ds, ok := s.store.(deviceFlowStore)
+	if !ok {
+		return nil, errors.New("oauth: device flow unsupported by store")
+	}
+	if req.ClientID == "" || req.DeviceCode == "" {
+		return nil, ErrInvalidInput
+	}
+	client, err := s.loadActiveClient(ctx, req.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(client.GrantTypes, GrantDeviceCode) {
+		return nil, ErrUnsupportedGrantType
+	}
+	if err := verifyClientSecret(client, req.ClientSecret, s.pepper); err != nil {
+		return nil, err
+	}
+
+	codeHash := hashValue(req.DeviceCode, s.pepper)
+	rec, err := ds.GetDeviceCodeByHash(ctx, codeHash)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrInvalidGrant
+		}
+		return nil, err
+	}
+	if rec.ClientID != client.ClientID {
+		return nil, ErrInvalidGrant
+	}
+
+	now := s.now()
+	if !now.Before(rec.ExpiresAt) || rec.Status == DeviceStatusExpired {
+		if rec.Status != DeviceStatusExpired {
+			rec.Status = DeviceStatusExpired
+			_ = ds.UpdateDeviceCode(ctx, rec)
+		}
+		return nil, ErrExpiredToken
+	}
+
+	switch rec.Status {
+	case DeviceStatusDenied:
+		return nil, ErrAccessDenied
+	case DeviceStatusConsumed:
+		return nil, ErrInvalidGrant
+	case DeviceStatusPending:
+		interval := time.Duration(rec.IntervalSeconds) * time.Second
+		if interval <= 0 {
+			interval = defaultDeviceInterval * time.Second
+		}
+		if rec.LastPolledAt != nil && now.Sub(*rec.LastPolledAt) < interval {
+			t := now
+			rec.LastPolledAt = &t
+			rec.IntervalSeconds += 5
+			_ = ds.UpdateDeviceCode(ctx, rec)
+			return nil, ErrSlowDown
+		}
+		t := now
+		rec.LastPolledAt = &t
+		_ = ds.UpdateDeviceCode(ctx, rec)
+		return nil, ErrAuthorizationPending
+	case DeviceStatusAuthorized:
+		consumed, err := ds.ConsumeDeviceCode(ctx, codeHash)
+		if err != nil {
+			return nil, err
+		}
+		deviceID := strings.TrimSpace(req.DeviceID)
+		if deviceID == "" {
+			deviceID = consumed.DeviceID
+		}
+		issueRefresh := slices.Contains(client.GrantTypes, GrantRefreshToken)
+		return s.issueTokenPair(ctx, tokenIssueParams{
+			ClientID:         client.ClientID,
+			TenantID:         consumed.TenantID,
+			SubType:          consumed.SubType,
+			UserID:           consumed.UserID,
+			MailboxID:        consumed.MailboxID,
+			AccountProfileID: consumed.AccountProfileID,
+			DeviceID:         deviceID,
+			IsSuperAdmin:     consumed.IsSuperAdmin,
+			DomainScope:      consumed.DomainScope,
+			AllowedDomainIDs: consumed.AllowedDomainIDs,
+			Scopes:           consumed.Scopes,
+			WithRefresh:      issueRefresh,
+		})
+	default:
+		return nil, ErrInvalidGrant
+	}
+}
+
+func generateUserCode() (string, error) {
+	var b strings.Builder
+	b.Grow(9)
+	maxVal := big.NewInt(int64(len(userCodeAlphabet)))
+	for i := 0; i < 8; i++ {
+		if i == 4 {
+			b.WriteByte('-')
+		}
+		n, err := rand.Int(rand.Reader, maxVal)
+		if err != nil {
+			return "", err
+		}
+		b.WriteByte(userCodeAlphabet[n.Int64()])
+	}
+	return b.String(), nil
+}
+
+// --- Device Token Listing & Family Revocation ---
+
+type deviceTokenStore interface {
+	ListTokensByDevice(ctx context.Context, tenantID int64, deviceID string) ([]*TokenRecord, error)
+	RevokeTokensByDevice(ctx context.Context, tenantID int64, deviceID string, revokedAt time.Time) (int64, error)
+}
+
+// ListDeviceTokens returns active (non-revoked, non-expired) tokens bound to deviceID.
+func (s *Service) ListDeviceTokens(ctx context.Context, tenantID int64, deviceID string) ([]*TokenRecord, error) {
+	ds, ok := s.store.(deviceTokenStore)
+	if !ok {
+		return nil, errors.New("oauth: device token management unsupported by store")
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return nil, ErrInvalidInput
+	}
+	return ds.ListTokensByDevice(ctx, tenantID, deviceID)
+}
+
+// RevokeDeviceTokens revokes all tokens and their refresh token families bound to deviceID.
+func (s *Service) RevokeDeviceTokens(ctx context.Context, tenantID int64, deviceID string) (int64, error) {
+	ds, ok := s.store.(deviceTokenStore)
+	if !ok {
+		return 0, errors.New("oauth: device token management unsupported by store")
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return 0, ErrInvalidInput
+	}
+	return ds.RevokeTokensByDevice(ctx, tenantID, deviceID, s.now())
 }

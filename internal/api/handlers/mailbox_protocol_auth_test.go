@@ -97,3 +97,89 @@ func TestMailboxProtocolBearerCannotBypassTLS(t *testing.T) {
 		t.Fatalf("remote plaintext bearer status=%d", w.Code)
 	}
 }
+
+func TestMailboxProtocolRejectsWebSessionCookiesAndWebBearer(t *testing.T) {
+	hash, err := domainMail.HashPassword("protocol-client-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeMailboxSessions{}
+	token := "web-session-token"
+	tokenHash := middleware.HashSessionToken(token)
+	_, _ = sessions.Create(context.Background(), tokenHash, "user@example.com", hash, false)
+	h := &MailboxNativeHandler{
+		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "user@example.com", hash: hash},
+		Sessions: sessions,
+		Vault:    webmail.NewMemoryVault(),
+	}
+
+	r := gin.New()
+	r.Handle("PROPFIND", "/dav/", h.ProtocolAuth(), func(c *gin.Context) { c.Status(http.StatusMultiStatus) })
+	r.POST("/eas", h.EASProtocolAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		setup  func(req *http.Request)
+	}{
+		{
+			name:   "DAV rejects web bearer token",
+			method: "PROPFIND",
+			path:   "/dav/",
+			setup:  func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+token) },
+		},
+		{
+			name:   "DAV rejects __Host- webmail session cookie",
+			method: "PROPFIND",
+			path:   "/dav/",
+			setup: func(req *http.Request) {
+				req.AddCookie(&http.Cookie{Name: middleware.MailboxSessionCookieHost, Value: token})
+			},
+		},
+		{
+			name:   "DAV rejects fallback webmail session cookie",
+			method: "PROPFIND",
+			path:   "/dav/",
+			setup: func(req *http.Request) {
+				req.AddCookie(&http.Cookie{Name: middleware.MailboxSessionCookieFallback, Value: token})
+			},
+		},
+		{
+			name:   "EAS rejects web bearer token",
+			method: http.MethodPost,
+			path:   "/eas",
+			setup:  func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+token) },
+		},
+		{
+			name:   "EAS rejects __Host- webmail session cookie",
+			method: http.MethodPost,
+			path:   "/eas",
+			setup: func(req *http.Request) {
+				req.AddCookie(&http.Cookie{Name: middleware.MailboxSessionCookieHost, Value: token})
+			},
+		},
+		{
+			name:   "EAS rejects admin session cookie",
+			method: http.MethodPost,
+			path:   "/eas",
+			setup: func(req *http.Request) {
+				req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieHost, Value: token})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			tc.setup(req)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401, got %d: %s", w.Code, w.Body.String())
+			}
+			if w.Header().Get("WWW-Authenticate") == "" {
+				t.Fatal("expected WWW-Authenticate Basic challenge header")
+			}
+		})
+	}
+}

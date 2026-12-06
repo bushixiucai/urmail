@@ -232,7 +232,7 @@ function ArchiveWorkspace() {
       const token = getSessionToken();
       const response = await fetch(path, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: "same-origin",
+        credentials: "include",
         signal,
       });
       if (!response.ok) {

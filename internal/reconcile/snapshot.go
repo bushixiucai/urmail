@@ -18,6 +18,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mail"
+	"github.com/bushixiucai/urmail/internal/mail/caddy"
 	"github.com/bushixiucai/urmail/internal/mail/dovecot"
 	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
@@ -408,6 +409,14 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		NginxSnap: nginx.Snapshot{Domains: nginxDomains},
 
 		DKIM: opendkim.Snapshot{Domains: dkimDomains},
+	}
+	if cfg.RenderedConfigDir != "" && !strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_STATIC_FRONTEND")), "false") {
+		result.CaddyRender = caddy.RenderConfig{
+			StaticFrontend: true,
+			DefaultLanding: strings.TrimSpace(os.Getenv("URMAIL_DEFAULT_LANDING")),
+			ConsoleHost:    strings.TrimSpace(os.Getenv("URMAIL_CONSOLE_HOST")),
+			WebmailHost:    strings.TrimSpace(os.Getenv("URMAIL_WEBMAIL_HOST")),
+		}
 	}
 	if customSites, err := loadCustomSites(ctx, q); err != nil {
 		return nil, err

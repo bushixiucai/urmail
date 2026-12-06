@@ -22,7 +22,7 @@ async function checkAccess(signal: AbortSignal): Promise<Access> {
       method,
       signal,
       cache: "no-store",
-      credentials: "same-origin",
+      credentials: "include",
       redirect: "error",
       headers: token ? { Authorization: "Bearer " + token } : {},
     });

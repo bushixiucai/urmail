@@ -430,11 +430,28 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 			h.Vault.Put(tokenHash, password)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	maxAge := int(time.Until(session.ExpiresAt).Seconds())
+	if maxAge <= 0 {
+		if req.Remember {
+			maxAge = 30 * 24 * 3600
+		} else {
+			maxAge = 30 * 60
+		}
+	}
+	middleware.SetMailboxSessionCookie(c, token, maxAge)
+	csrfToken, csrfErr := randomHexToken()
+	if csrfErr == nil {
+		middleware.SetCSRFCookie(c, csrfToken, maxAge)
+	}
+	resp := gin.H{
 		"token":      token,
 		"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
 		"address":    session.Address,
-	})
+	}
+	if csrfToken != "" {
+		resp["csrf_token"] = csrfToken
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // ListFolders returns IMAP folders for the authenticated mailbox principal.
@@ -611,6 +628,8 @@ func (h *MailboxNativeHandler) DeleteSession(c *gin.Context) {
 			return
 		}
 	}
+	middleware.ClearMailboxSessionCookie(c)
+	middleware.ClearCSRFCookie(c)
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
 }
 

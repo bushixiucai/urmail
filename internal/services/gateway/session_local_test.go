@@ -1,0 +1,152 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
+)
+
+type stubSessionLookup struct {
+	admins    map[string]*AdminSessionRecord
+	mailboxes map[string]*MailboxSessionRecord
+}
+
+func (s *stubSessionLookup) LookupAdminSession(_ context.Context, tokenHash string) (*AdminSessionRecord, error) {
+	rec, ok := s.admins[tokenHash]
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return rec, nil
+}
+
+func (s *stubSessionLookup) LookupMailboxSession(_ context.Context, tokenHash string) (*MailboxSessionRecord, error) {
+	rec, ok := s.mailboxes[tokenHash]
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return rec, nil
+}
+
+func TestLocalSessionResolver_AdminCookieAndSign(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	signer, err := principal.NewHMACSigner("v1", []byte("local-session-secret"), principal.WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("NewHMACSigner: %v", err)
+	}
+
+	rawToken := "admin-secret-token"
+	lookup := &stubSessionLookup{
+		admins: map[string]*AdminSessionRecord{
+			HashSessionToken(rawToken): {
+				TenantID:         1,
+				UserID:           42,
+				AccountProfileID: 9001,
+				IsSuperAdmin:     true,
+				DomainScope:      "all",
+				OriginHost:       "mail.example.com",
+				ExpiresAt:        now.Add(time.Hour),
+			},
+		},
+	}
+	resolver := NewLocalSessionResolver(lookup, signer, WithSessionClock(func() time.Time { return now }))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	req.Host = "mail.example.com"
+	req.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: rawToken})
+
+	p, signed, err := resolver.ResolveAndSign(context.Background(), req)
+	if err != nil {
+		t.Fatalf("ResolveAndSign: %v", err)
+	}
+	if p.SubType != principal.SubTypeAdmin || p.UserID != 42 || p.AccountProfileID != 9001 || !p.IsSuperAdmin || p.DomainScope != "all" {
+		t.Fatalf("unexpected principal: %+v", p)
+	}
+
+	verified, err := signer.Verify(signed, now)
+	if err != nil {
+		t.Fatalf("Verify signed token: %v", err)
+	}
+	if verified.AccountProfileID != 9001 || !verified.IsSuperAdmin || verified.SubType != principal.SubTypeAdmin {
+		t.Fatalf("unexpected verified principal: %+v", verified)
+	}
+}
+
+func TestLocalSessionResolver_MailboxCookieAndBearer(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	rawMailToken := "mail-secret-token"
+	lookup := &stubSessionLookup{
+		admins: map[string]*AdminSessionRecord{},
+		mailboxes: map[string]*MailboxSessionRecord{
+			HashSessionToken(rawMailToken): {
+				TenantID:         1,
+				MailboxID:        77,
+				Address:          "alice@example.com",
+				AccountProfileID: 3003,
+				ExpiresAt:        now.Add(time.Hour),
+			},
+		},
+	}
+	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
+
+	// Via __Host-urmail_mail_sid cookie
+	reqCookie := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	reqCookie.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: rawMailToken})
+	p, err := resolver.Resolve(context.Background(), reqCookie)
+	if err != nil {
+		t.Fatalf("Resolve cookie: %v", err)
+	}
+	if p.SubType != principal.SubTypeMailbox || p.MailboxID != 77 || p.AccountProfileID != 3003 || p.Role != "mailbox_user" {
+		t.Fatalf("unexpected mailbox principal: %+v", p)
+	}
+
+	// Via Bearer fallback
+	reqBearer := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	reqBearer.Header.Set("Authorization", "Bearer "+rawMailToken)
+	p2, err := resolver.Resolve(context.Background(), reqBearer)
+	if err != nil {
+		t.Fatalf("Resolve bearer: %v", err)
+	}
+	if p2.MailboxID != 77 || p2.SubType != principal.SubTypeMailbox {
+		t.Fatalf("unexpected bearer principal: %+v", p2)
+	}
+}
+
+func TestLocalSessionResolver_ExpiredAndOriginMismatch(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	expiredToken := "expired-token"
+	boundToken := "bound-token"
+	lookup := &stubSessionLookup{
+		admins: map[string]*AdminSessionRecord{
+			HashSessionToken(expiredToken): {
+				TenantID:  1,
+				UserID:    10,
+				ExpiresAt: now.Add(-time.Minute),
+			},
+			HashSessionToken(boundToken): {
+				TenantID:   1,
+				UserID:     11,
+				OriginHost: "admin.example.com",
+				ExpiresAt:  now.Add(time.Hour),
+			},
+		},
+	}
+	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
+
+	reqExpired := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqExpired.AddCookie(&http.Cookie{Name: CookieAdminSID, Value: expiredToken})
+	if _, err := resolver.Resolve(context.Background(), reqExpired); !errors.Is(err, ErrSessionExpired) {
+		t.Fatalf("expired error = %v, want ErrSessionExpired", err)
+	}
+
+	reqMismatch := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqMismatch.Host = "evil.example.com"
+	reqMismatch.AddCookie(&http.Cookie{Name: CookieAdminSID, Value: boundToken})
+	if _, err := resolver.Resolve(context.Background(), reqMismatch); !errors.Is(err, ErrSessionOriginMismatch) {
+		t.Fatalf("origin mismatch error = %v, want ErrSessionOriginMismatch", err)
+	}
+}

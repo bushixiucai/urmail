@@ -1,10 +1,37 @@
-# Custom Caddy image with OWASP Coraza WAF and per-IP rate limiting.
-# Built via xcaddy on top of official caddy:2-builder.
+# syntax=docker/dockerfile:1.7
+# Custom Caddy image with OWASP Coraza WAF, per-IP rate limiting,
+# and static frontend assets for console, webmail, and tg.
+
+# ---------------------------------------------------------------- web build
+FROM node:22-alpine AS web
+ARG https_proxy=""
+ARG http_proxy=""
+ARG NODE_OPTIONS=""
+ENV https_proxy=$https_proxy http_proxy=$http_proxy NODE_OPTIONS=$NODE_OPTIONS
+WORKDIR /src
+COPY web/package.json web/package-lock.json /src/web/
+RUN cd web && npm ci --no-audit --no-fund
+COPY web/ /src/web/
+# Support both unified web/dist and split web/dist/{console,webmail,tg}.
+RUN cd web \
+    && (npm run build || (npx tsc -b && npx vite build)) \
+    && mkdir -p /out/web/console /out/web/webmail /out/web/tg \
+    && for app in console webmail tg; do \
+         if [ -d "dist/$app" ]; then \
+           cp -a "dist/$app/." "/out/web/$app/"; \
+         elif [ -f "dist/index.html" ]; then \
+           cp -a dist/. "/out/web/$app/"; \
+         fi; \
+       done
+
+# ------------------------------------------------------------- caddy build
 FROM caddy:2-builder AS builder
 
 RUN xcaddy build \
     --with github.com/corazawaf/coraza-caddy/v2 \
     --with github.com/mholt/caddy-ratelimit
 
+# ---------------------------------------------------------------- runtime
 FROM caddy:2
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+COPY --from=web /out/web /srv/urmail/web

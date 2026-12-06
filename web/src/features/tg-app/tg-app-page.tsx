@@ -38,12 +38,14 @@ import {
   sendTgMail,
   setTgToken,
   summarizeTgMessage,
+  TgContentPolicy,
   TgFolder,
   TgMailAction,
   TgMailboxBinding,
   TgMailboxPreferences,
   TgMessageDetail,
   TgMessageItem,
+  tgPolicyAllows,
   updateTgBinding,
   updateTgMailboxPreferences,
 } from "./tg-app-api";
@@ -81,6 +83,9 @@ export function TgAppPage() {
   const [dark, setDark] = useState<boolean>(false);
   const [tgUsername, setTgUsername] = useState("");
   const [opsAuthorized, setOpsAuthorized] = useState(false);
+  const [contentPolicy, setContentPolicy] = useState<
+    TgContentPolicy | undefined
+  >(undefined);
   const [bindings, setBindings] = useState<TgMailboxBinding[]>([]);
   const [activeMailboxId, setActiveMailboxId] = useState<number>(0);
 
@@ -373,6 +378,9 @@ export function TgAppPage() {
         const isOps = Boolean(auth.ops_authorized);
         setOpsAuthorized(isOps);
         const list = auth.bindings ?? [];
+        const resolvedPolicy =
+          auth.content_policy ?? list[0]?.content_policy ?? undefined;
+        setContentPolicy(resolvedPolicy);
         setBindings(list);
 
         const def = list.find((b) => b.is_default) ?? list[0];
@@ -384,7 +392,11 @@ export function TgAppPage() {
         }
 
         const tabParam = sp.get("tab");
-        if (tabParam === "compose" && list.length > 0) {
+        if (
+          tabParam === "compose" &&
+          list.length > 0 &&
+          tgPolicyAllows(resolvedPolicy, "send")
+        ) {
           setActiveTab("compose");
         } else if (tabParam === "ops" && isOps) {
           setActiveTab("ops");
@@ -731,8 +743,13 @@ export function TgAppPage() {
     }
   };
 
+  const effectivePolicy = activeBinding?.content_policy ?? contentPolicy;
+  const canReadBody = tgPolicyAllows(effectivePolicy, "read");
+  const canSummarize = tgPolicyAllows(effectivePolicy, "summarize");
+  const canSendMail = tgPolicyAllows(effectivePolicy, "send");
+
   const handleSummarize = async () => {
-    if (!detail) return;
+    if (!detail || !canSummarize) return;
     setSummaryLoading(true);
     try {
       const res = await summarizeTgMessage(
@@ -1162,51 +1179,127 @@ export function TgAppPage() {
       {activeTab === "inbox" &&
         hasMailboxes &&
         (selectedRef !== null ? (
-          <TgMessageDetailView
-            detail={detail}
-            loading={detailLoading}
-            dark={dark}
-            lightPaperInDark={appPrefs.lightEmailPaperInDark}
-            imagesLoaded={imagesLoaded}
-            hideBackButton={hasNativeBackButton}
-            canArchive={
-              !isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)
-            }
-            canSpam={
-              !isSpamFolder(detail?.folder ?? selectedRef.folder, folders)
-            }
-            isDraft={isDraftsFolder(
-              detail?.folder ?? selectedRef.folder,
-              folders,
-            )}
-            folders={folders}
-            onLoadRemoteImages={() => {
-              if (selectedRef) {
-                void openMessage(
-                  selectedRef.mailboxId,
-                  selectedRef.folder,
-                  selectedRef.uid,
-                  true,
-                );
+          !canReadBody ? (
+            <div
+              className="mx-auto max-w-xl p-4 space-y-4"
+              data-testid="tg-policy-restricted"
+            >
+              <button
+                type="button"
+                className="text-sm text-primary underline"
+                onClick={() => {
+                  detailReqRef.current += 1;
+                  setSelectedRef(null);
+                  setDetail(null);
+                  setSummaryText(null);
+                }}
+              >
+                {t("tg_app.back", { defaultValue: "返回" })}
+              </button>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    {detail?.subject ||
+                      t("tg_app.policy_restricted_title", {
+                        defaultValue: "受策略限制的邮件视图",
+                      })}
+                  </CardTitle>
+                  <CardDescription>
+                    {t("tg_app.policy_restricted_desc", {
+                      defaultValue:
+                        "当前管理员内容策略不允许在 Telegram Mini App 中查看邮件全文。",
+                    })}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {canSummarize && (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={summaryLoading}
+                        onClick={() => {
+                          setSummaryLoading(true);
+                          void summarizeTgMessage(
+                            selectedRef.mailboxId,
+                            selectedRef.uid,
+                            selectedRef.folder,
+                          )
+                            .then((res) => {
+                              setSummaryText(
+                                res.summary_text ||
+                                  JSON.stringify(res.summary ?? ""),
+                              );
+                            })
+                            .catch((err) => setSummaryText(errorMessage(err)))
+                            .finally(() => setSummaryLoading(false));
+                        }}
+                        className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
+                      >
+                        {summaryLoading
+                          ? t("tg_app.summarizing", {
+                              defaultValue: "生成摘要中...",
+                            })
+                          : t("tg_app.ai_summary", {
+                              defaultValue: "生成 AI 摘要",
+                            })}
+                      </button>
+                      {summaryText && (
+                        <p className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+                          {summaryText}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          ) : (
+            <TgMessageDetailView
+              detail={detail}
+              loading={detailLoading}
+              dark={dark}
+              lightPaperInDark={appPrefs.lightEmailPaperInDark}
+              imagesLoaded={imagesLoaded}
+              hideBackButton={hasNativeBackButton}
+              canArchive={
+                !isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)
               }
-            }}
-            onTrustSender={handleTrustSender}
-            onMoveToFolder={handleMoveMessage}
-            onContinueDraft={handleContinueDraft}
-            summaryText={summaryText}
-            summaryLoading={summaryLoading}
-            actionBusy={actionBusy}
-            onBack={() => {
-              detailReqRef.current += 1;
-              setSelectedRef(null);
-              setDetail(null);
-              setSummaryText(null);
-            }}
-            onSummarize={() => void handleSummarize()}
-            onAction={handleDetailAction}
-            onReply={handleReplyFromDetail}
-            onError={(err) => setListError(errorMessage(err))}
-          />
+              canSpam={
+                !isSpamFolder(detail?.folder ?? selectedRef.folder, folders)
+              }
+              isDraft={isDraftsFolder(
+                detail?.folder ?? selectedRef.folder,
+                folders,
+              )}
+              folders={folders}
+              onLoadRemoteImages={() => {
+                if (selectedRef) {
+                  void openMessage(
+                    selectedRef.mailboxId,
+                    selectedRef.folder,
+                    selectedRef.uid,
+                    true,
+                  );
+                }
+              }}
+              onTrustSender={handleTrustSender}
+              onMoveToFolder={handleMoveMessage}
+              onContinueDraft={handleContinueDraft}
+              summaryText={summaryText}
+              summaryLoading={summaryLoading}
+              actionBusy={actionBusy}
+              onBack={() => {
+                detailReqRef.current += 1;
+                setSelectedRef(null);
+                setDetail(null);
+                setSummaryText(null);
+              }}
+              onSummarize={() => void handleSummarize()}
+              onAction={handleDetailAction}
+              onReply={handleReplyFromDetail}
+              onError={(err) => setListError(errorMessage(err))}
+            />
+          )
         ) : (
           <TgInboxView
             bindings={bindings}
@@ -1303,7 +1396,7 @@ export function TgAppPage() {
           />
         ))}
 
-      {activeTab === "compose" && hasMailboxes && (
+      {activeTab === "compose" && hasMailboxes && canSendMail && (
         <TgComposeView
           bindings={bindings}
           defaultMailboxId={activeBinding?.mailbox_id ?? 0}
@@ -1372,7 +1465,7 @@ export function TgAppPage() {
               <span>{t("tg_app.tab_inbox", { defaultValue: "收件箱" })}</span>
             </button>
           )}
-          {hasMailboxes && (
+          {hasMailboxes && canSendMail && (
             <button
               type="button"
               onClick={() => {

@@ -3,9 +3,14 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +20,10 @@ import (
 	openapiv1 "github.com/bushixiucai/urmail/api/open/v1"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	mailsync "github.com/bushixiucai/urmail/internal/services/mailbox/sync"
+	"github.com/bushixiucai/urmail/internal/services/mcp"
 )
 
 const defaultListenAddr = ":8080"
@@ -33,19 +41,32 @@ type Options struct {
 	CosignStrict        bool
 	Logger              *zap.Logger
 	OpenAPI             *OpenAPIDeps
+	OAuthBrowser        *OAuthBrowserHandler
+	ClientBFF           *ClientBFFHandler
+	MCP                 *mcp.Server
+	MCPResourceBaseURL  string
+	Shadow              *ShadowComparator
+	UrmaildTransport    http.RoundTripper
 }
 
 // Service implements the gateway HTTP entrypoint.
 type Service struct {
-	listenAddr   string
-	databaseURL  string
-	signer       principal.Signer
-	logger       *zap.Logger
-	openAPI      *OpenAPIDeps
-	pool         *pgxpool.Pool
-	platformPool *pgxpool.Pool
-	relay        *outbox.Relay
-	router       *gin.Engine
+	listenAddr         string
+	databaseURL        string
+	urmaildBaseURL     string
+	urmaildTransport   http.RoundTripper
+	signer             principal.Signer
+	logger             *zap.Logger
+	openAPI            *OpenAPIDeps
+	oauthBrowser       *OAuthBrowserHandler
+	clientBFF          *ClientBFFHandler
+	mcpServer          *mcp.Server
+	mcpResourceBaseURL string
+	shadow             *ShadowComparator
+	pool               *pgxpool.Pool
+	platformPool       *pgxpool.Pool
+	relay              *outbox.Relay
+	router             *gin.Engine
 }
 
 // New constructs a gateway Service with /healthz, /readyz, and /api/open/v1/meta routes.
@@ -79,21 +100,55 @@ func New(opts Options) (*Service, error) {
 		bootCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var err error
-		openAPI, pool, platformPool, relay, err = bootstrapFromDatabase(bootCtx, opts, logger)
+		openAPI, pool, platformPool, relay, err = bootstrapFromDatabase(bootCtx, opts, signer, logger)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	oauthBrowser := opts.OAuthBrowser
+	if oauthBrowser == nil {
+		var resolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+		if openAPI != nil {
+			resolver = openAPI.SessionResolver
+		}
+		oauthBrowser = NewOAuthBrowserHandler(OAuthBrowserOptions{
+			SessionResolver: resolver,
+		})
+	}
+
+	clientBFF := opts.ClientBFF
+	if clientBFF == nil {
+		var err error
+		clientBFF, err = newDefaultClientBFFHandler(opts.PrincipalSecret)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	mcpServer := opts.MCP
+	if mcpServer == nil {
+		mcpServer = mcp.NewServer(mcp.ServerConfig{
+			ServerName: "urmail-mcp",
+		})
+	}
+
 	s := &Service{
-		listenAddr:   addr,
-		databaseURL:  opts.DatabaseURL,
-		signer:       signer,
-		logger:       logger,
-		openAPI:      openAPI,
-		pool:         pool,
-		platformPool: platformPool,
-		relay:        relay,
+		listenAddr:         addr,
+		databaseURL:        opts.DatabaseURL,
+		urmaildBaseURL:     strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"),
+		signer:             signer,
+		logger:             logger,
+		openAPI:            openAPI,
+		oauthBrowser:       oauthBrowser,
+		clientBFF:          clientBFF,
+		mcpServer:          mcpServer,
+		mcpResourceBaseURL: opts.MCPResourceBaseURL,
+		shadow:             opts.Shadow,
+		urmaildTransport:   opts.UrmaildTransport,
+		pool:               pool,
+		platformPool:       platformPool,
+		relay:              relay,
 	}
 	s.router = s.buildRouter()
 	return s, nil
@@ -193,6 +248,82 @@ func (s *Service) buildRouter() *gin.Engine {
 		})
 	})
 
+	if s.oauthBrowser != nil {
+		r.GET("/oauth/authorize", s.oauthBrowser.HandleAuthorize)
+		r.GET("/.well-known/oauth-authorization-server", s.oauthBrowser.HandleAuthorizationServerMetadata)
+		r.GET("/.well-known/oauth-protected-resource", s.oauthBrowser.HandleProtectedResourceMetadata)
+	}
+
+	if s.clientBFF != nil {
+		clientV1 := r.Group("/api/client/v1")
+		clientV1.Use(func(c *gin.Context) {
+			if _, ok := principal.FromContext(c.Request.Context()); !ok && s.openAPI != nil {
+				if p, ok := s.tryResolvePrincipal(c); ok {
+					c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
+				}
+			}
+			c.Next()
+		})
+		s.clientBFF.RegisterRoutes(clientV1)
+	}
+
+	if s.urmaildBaseURL != "" {
+		if targetURL, err := url.Parse(s.urmaildBaseURL); err == nil {
+			proxy := httputil.NewSingleHostReverseProxy(targetURL)
+			if s.urmaildTransport != nil {
+				proxy.Transport = s.urmaildTransport
+			}
+			origDirector := proxy.Director
+			proxy.Director = func(req *http.Request) {
+				origHost := req.Host
+				origDirector(req)
+				if origHost != "" && req.Header.Get("X-Forwarded-Host") == "" {
+					req.Header.Set("X-Forwarded-Host", origHost)
+				}
+			}
+			proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, proxyErr error) {
+				s.logger.Warn("urmaild proxy error", zap.Error(proxyErr))
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"type":"about:blank","title":"Bad Gateway","status":502,"code":"BAD_GATEWAY","detail":"upstream urmaild unavailable"}`))
+			}
+
+			v1 := r.Group("/api/v1")
+			if s.shadow != nil {
+				v1.Use(s.shadow.Middleware())
+			}
+			v1.Any("/*path", func(c *gin.Context) {
+				if s.openAPI != nil && s.signer != nil && strings.TrimSpace(c.GetHeader("X-UrMail-Principal")) == "" {
+					if p, ok := s.tryResolvePrincipal(c); ok {
+						if tok, signErr := s.signer.Sign(p); signErr == nil {
+							c.Request.Header.Set("X-UrMail-Principal", tok)
+						}
+					}
+				}
+				proxy.ServeHTTP(&proxyResponseWriter{w: c.Writer}, c.Request)
+			})
+		} else {
+			s.logger.Warn("invalid UrmaildBaseURL, /api/v1 proxy disabled", zap.String("url", s.urmaildBaseURL), zap.Error(err))
+		}
+	}
+
+	if s.mcpServer != nil {
+		r.POST("/mcp", s.mcpServer.HandleHTTP(mcp.HTTPTransportConfig{
+			ResourceBaseURL: s.mcpResourceBaseURL,
+			Authenticator: func(_ context.Context, req *http.Request) (principal.Principal, error) {
+				if s.openAPI == nil {
+					return principal.Principal{}, errors.New("gateway: auth unavailable")
+				}
+				gc := &gin.Context{Request: req}
+				p, ok := s.tryResolvePrincipal(gc)
+				if !ok {
+					return principal.Principal{}, errors.New("gateway: unauthorized")
+				}
+				return p, nil
+			},
+		}))
+	}
+
 	openV1 := r.Group("/api/open/v1")
 	openV1.GET("/meta", s.handleOpenMeta)
 	openV1.GET("/openapi.yaml", func(c *gin.Context) {
@@ -249,3 +380,99 @@ func (s *Service) handleOpenMeta(c *gin.Context) {
 
 	c.JSON(http.StatusOK, resp)
 }
+
+func newDefaultClientBFFHandler(principalSecret string) (*ClientBFFHandler, error) {
+	var cursorKey, ticketKey [32]byte
+	if strings.TrimSpace(principalSecret) != "" {
+		cursorKey = sha256.Sum256([]byte("urmail-client-cursor:" + principalSecret))
+		ticketKey = sha256.Sum256([]byte("urmail-client-ticket:" + principalSecret))
+	} else {
+		_, _ = rand.Read(cursorKey[:])
+		_, _ = rand.Read(ticketKey[:])
+	}
+	codec, err := mailsync.NewCodec(cursorKey[:])
+	if err != nil {
+		return nil, err
+	}
+	ticketSigner, err := resourcetoken.NewSigner(ticketKey[:])
+	if err != nil {
+		return nil, err
+	}
+	return NewClientBFFHandler(ClientBFFDeps{
+		CursorCodec:  codec,
+		TicketSigner: ticketSigner,
+		SyncBackend:  &defaultClientSyncBackend{},
+		DeviceStore:  &defaultClientDeviceStore{devices: make(map[int64]map[string]DeviceRegistration)},
+	})
+}
+
+type defaultClientSyncBackend struct{}
+
+func (b *defaultClientSyncBackend) Delta(_ context.Context, query DeltaQuery) (DeltaResult, error) {
+	return DeltaResult{
+		NextCursor: mailsync.NewCompositeCursor(query.ProfileID, time.Now().UTC()),
+		Changes:    []SyncChangeItem{},
+	}, nil
+}
+
+func (b *defaultClientSyncBackend) ApplyBatch(_ context.Context, profileID int64, ops []SyncBatchOperation) (BatchResult, error) {
+	results := make([]SyncBatchOperationResult, 0, len(ops))
+	for _, op := range ops {
+		results = append(results, SyncBatchOperationResult{
+			OpID:      op.OpID,
+			Status:    "not_found",
+			ErrorCode: "MESSAGE_NOT_FOUND",
+		})
+	}
+	return BatchResult{
+		Results:    results,
+		NextCursor: mailsync.NewCompositeCursor(profileID, time.Now().UTC()),
+	}, nil
+}
+
+type defaultClientDeviceStore struct {
+	mu      sync.Mutex
+	devices map[int64]map[string]DeviceRegistration
+}
+
+func (s *defaultClientDeviceStore) RegisterDevice(_ context.Context, profileID int64, req RegisterDeviceRequest) (DeviceRegistration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.devices[profileID] == nil {
+		s.devices[profileID] = make(map[string]DeviceRegistration)
+	}
+	reg := DeviceRegistration{
+		AccountProfileID: profileID,
+		DeviceID:         req.DeviceID,
+		Platform:         req.Platform,
+		DeviceName:       req.DeviceName,
+		AppVersion:       req.AppVersion,
+		PushProvider:     req.PushProvider,
+		RegisteredAt:     time.Now().UTC(),
+	}
+	s.devices[profileID][req.DeviceID] = reg
+	return reg, nil
+}
+
+func (s *defaultClientDeviceStore) DeleteDevice(_ context.Context, profileID int64, deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.devices[profileID] != nil {
+		if _, ok := s.devices[profileID][deviceID]; ok {
+			delete(s.devices[profileID], deviceID)
+			return nil
+		}
+	}
+	return ErrDeviceNotFound
+}
+
+// proxyResponseWriter adapts gin.ResponseWriter for httputil.ReverseProxy without
+// exposing gin's panicking CloseNotify wrapper when backed by httptest.ResponseRecorder.
+type proxyResponseWriter struct {
+	w gin.ResponseWriter
+}
+
+func (p *proxyResponseWriter) Header() http.Header         { return p.w.Header() }
+func (p *proxyResponseWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
+func (p *proxyResponseWriter) WriteHeader(statusCode int)  { p.w.WriteHeader(statusCode) }
+func (p *proxyResponseWriter) Flush()                      { p.w.Flush() }

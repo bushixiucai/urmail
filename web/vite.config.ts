@@ -3,14 +3,25 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
+const webRoot = import.meta.dirname;
+const appName = process.env.URMAIL_APP;
+const validApp =
+  appName === "console" || appName === "webmail" || appName === "tg"
+    ? appName
+    : undefined;
+
 // The dev server proxies the API to a locally running urmaild so that the
 // frontend and the backend share an origin during development, which keeps
 // cookies and CSRF behaving the same way as in production.
 export default defineConfig({
+  root: validApp ? path.resolve(webRoot, "apps", validApp) : webRoot,
+  base: validApp ? "./" : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(import.meta.dirname, "./src"),
+      "@": path.resolve(webRoot, "./src"),
+      "@urmail/ui": path.resolve(webRoot, "./packages/ui/index.ts"),
+      "@urmail/i18n": path.resolve(webRoot, "./packages/i18n/index.ts"),
     },
   },
   server: {
@@ -33,7 +44,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "dist",
+    outDir: validApp ? path.resolve(webRoot, "dist", validApp) : "dist",
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
@@ -73,7 +84,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "apps/**/*.test.{ts,tsx}"],
     testTimeout: 20000,
     setupFiles: ["src/test-setup.ts"],
   },

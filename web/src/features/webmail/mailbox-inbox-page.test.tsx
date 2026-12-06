@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter as Router } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setMailboxSession } from "./mailbox-api";
 import type { ReactNode } from "react";
 function MemoryRouter({ children }: { children: ReactNode }) {
   return (
@@ -42,8 +43,14 @@ vi.mock("./use-mailbox-native", () => ({
 }));
 
 function sessionStorageReady() {
-  window.sessionStorage.setItem("urmail.mailbox-token", "mbox-token");
-  window.sessionStorage.setItem("urmail.mailbox-address", "user@example.test");
+  setMailboxSession(
+    {
+      token: "mbox-token",
+      address: "user@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    },
+    false,
+  );
 }
 
 function mockMailboxApi(

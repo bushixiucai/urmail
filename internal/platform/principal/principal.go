@@ -26,6 +26,10 @@ const (
 	AuthTypePAT     = "pat"
 	AuthTypeOAuth   = "oauth"
 
+	// SubType values carried in Principal.SubType.
+	SubTypeAdmin   = "admin"
+	SubTypeMailbox = "mailbox"
+
 	// RolePlatformAdmin identifies a platform-level administrator principal.
 	RolePlatformAdmin = "platform_admin"
 )
@@ -47,6 +51,11 @@ type Principal struct {
 	TenantID          int64    `json:"tenant_id,omitempty"`
 	UserID            int64    `json:"user_id,omitempty"`
 	MailboxID         int64    `json:"mailbox_id,omitempty"`
+	SubType           string   `json:"sub_type,omitempty"`
+	AccountProfileID  int64    `json:"account_profile_id,omitempty"`
+	IsSuperAdmin      bool     `json:"is_super_admin,omitempty"`
+	DomainScope       string   `json:"domain_scope,omitempty"`
+	AllowedDomainIDs  []int64  `json:"allowed_domain_ids,omitempty"`
 	Role              string   `json:"role,omitempty"`
 	Scopes            []string `json:"scopes,omitempty"`
 	AuthType          string   `json:"auth_type,omitempty"`

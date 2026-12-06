@@ -177,7 +177,7 @@ export function SsoSection() {
       if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch(
         `/api/open/v1/sso/saml/metadata?provider_id=${providerId}`,
-        { headers, credentials: "same-origin" },
+        { headers, credentials: "include" },
       );
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);

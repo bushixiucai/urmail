@@ -19,6 +19,11 @@ message Principal {
   string jti = 8;
   google.protobuf.Timestamp issued_at = 9;
   google.protobuf.Timestamp expires_at = 10;
+  string sub_type = 11;
+  int64 account_profile_id = 12;
+  bool is_super_admin = 13;
+  string domain_scope = 14;
+  repeated int64 allowed_domain_ids = 15;
 }
 
 // PageRequest specifies cursor-based pagination parameters.

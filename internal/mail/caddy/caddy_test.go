@@ -506,3 +506,150 @@ func TestCustomSiteMergesNonTransportDomainWithoutAmbiguity(t *testing.T) {
 		t.Fatalf("expected merged custom static root in:\n%s", out)
 	}
 }
+
+func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+		},
+		GrafanaHostname: "box.example.test",
+	}
+
+	files, err := GenerateWithConfig(snap, RenderConfig{
+		StaticFrontend: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	for _, want := range []string{
+		// Three-app static directories
+		"  handle_path /console/* {\n    root * /srv/urmail/web/console\n",
+		"  handle_path /webmail/* {\n    root * /srv/urmail/web/webmail\n",
+		"  handle_path /tg/* {\n    root * /srv/urmail/web/tg\n",
+		"  redir /console /console/ 301\n",
+		"  redir /webmail /webmail/ 301\n",
+		"  redir /tg /tg/ 301\n",
+		// Default root landing page
+		"  redir / /webmail/ 302\n",
+		// Legacy console 301 redirects
+		"  redir /login /console{uri} 301\n",
+		"  redir /login/* /console{uri} 301\n",
+		"  redir /admins /console{uri} 301\n",
+		"  redir /admins/* /console{uri} 301\n",
+		"  redir /system /console{uri} 301\n",
+		"  redir /system/* /console{uri} 301\n",
+		"  redir /open-api /console{uri} 301\n",
+		"  redir /open-api/* /console{uri} 301\n",
+		// FE-001 cache contract
+		`path_regexp ^/assets/.*-[A-Za-z0-9_-]{8}\.[^/]+$`,
+		`header Cache-Control "public, max-age=31536000, immutable"`,
+		`header Cache-Control "no-cache"`,
+		"respond 404",
+		"try_files {path} /index.html",
+		// Explicit protocol & API routes
+		"  handle /.well-known/acme-challenge/* {\n    root * /var/lib/urmail-acme\n    file_server\n  }\n",
+		"  handle /.well-known/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /.well-known/oauth-authorization-server {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /.well-known/oauth-protected-resource {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /api/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /api/client/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  @mcp path /mcp /mcp/*\n  handle @mcp {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /oauth/authorize {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /Microsoft-Server-ActiveSync {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /mail/config-v1.1.xml {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /Autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }\n",
+		"  handle /dashboard/* {",
+		"    forward_auth 127.0.0.1:8080 {",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("static frontend output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Custom DefaultLanding overrides "/" redirect target.
+	customFiles, err := GenerateWithConfig(snap, RenderConfig{
+		StaticFrontend: true,
+		DefaultLanding: "/console/",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(customFiles[FileName], "  redir / /console/ 302\n") {
+		t.Fatalf("custom DefaultLanding not applied:\n%s", customFiles[FileName])
+	}
+}
+
+func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "console.example.test", TLSCertFile: "/certs/console.cert", TLSKeyFile: "/certs/console.key"},
+			{FQDN: "mail.example.test", TLSCertFile: "/certs/mail.cert", TLSKeyFile: "/certs/mail.key"},
+		},
+		GrafanaHostname: "console.example.test",
+	}
+
+	files, err := GenerateWithConfig(snap, RenderConfig{
+		StaticFrontend: true,
+		ConsoleHost:    "console.example.test",
+		WebmailHost:    "mail.example.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	// Each isolated subdomain appears exactly once (no duplicate site blocks).
+	if count := strings.Count(out, "\nconsole.example.test {"); count != 1 {
+		t.Fatalf("expected 1 console.example.test site block, got %d:\n%s", count, out)
+	}
+	if count := strings.Count(out, "\nmail.example.test {"); count != 1 {
+		t.Fatalf("expected 1 mail.example.test site block, got %d:\n%s", count, out)
+	}
+
+	// Extract console block and verify isolation + TLS + dashboard.
+	consoleStart := strings.Index(out, "console.example.test {")
+	mailStart := strings.Index(out, "mail.example.test {")
+	if consoleStart < 0 || mailStart < 0 || mailStart <= consoleStart {
+		t.Fatalf("unexpected site block ordering:\n%s", out)
+	}
+	consoleBlock := out[consoleStart:mailStart]
+	for _, want := range []string{
+		"  tls /certs/console.cert /certs/console.key\n",
+		"  handle /dashboard/* {",
+		"  handle /webmail/* {\n    respond 404\n  }\n",
+		"  handle /tg/* {\n    respond 404\n  }\n",
+		"    root * /srv/urmail/web/console\n",
+	} {
+		if !strings.Contains(consoleBlock, want) {
+			t.Fatalf("console isolated block missing %q:\n%s", want, consoleBlock)
+		}
+	}
+
+	// Extract mail block and verify isolation + TLS + no dashboard.
+	httpStart := strings.Index(out, "http://console.example.test")
+	if httpStart < 0 || httpStart <= mailStart {
+		t.Fatalf("missing http:// ACME redirect block for isolated hosts:\n%s", out)
+	}
+	mailBlock := out[mailStart:httpStart]
+	for _, want := range []string{
+		"  tls /certs/mail.cert /certs/mail.key\n",
+		"  handle /console/* {\n    respond 404\n  }\n",
+		"  handle /tg/* {\n    respond 404\n  }\n",
+		"    root * /srv/urmail/web/webmail\n",
+		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+	} {
+		if !strings.Contains(mailBlock, want) {
+			t.Fatalf("mail isolated block missing %q:\n%s", want, mailBlock)
+		}
+	}
+	if strings.Contains(mailBlock, "forward_auth") {
+		t.Fatalf("mail isolated block must not expose dashboard forward_auth:\n%s", mailBlock)
+	}
+}

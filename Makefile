@@ -37,7 +37,7 @@ help: ## 显示可用命令
 build: frontend build-go ## 构建前端并打包进 Go 二进制
 
 .PHONY: build-go
-build-go: frontend-check ## 只构建 Go 二进制（前端资源需已存在且新鲜）
+build-go: ## 只构建 Go 二进制（静态前端由 Caddy 镜像独立交付）
 	@mkdir -p $(DIST)
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/urmaild ./cmd/urmaild
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/urmaild-agent ./cmd/urmaild-agent

@@ -11,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/platform/grpcx"
 	"github.com/bushixiucai/urmail/internal/services"
 )
 
@@ -18,18 +19,23 @@ import (
 var version = "dev"
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage(os.Stderr)
-		os.Exit(2)
+	cmd := grpcx.ModeAllInOne
+	if len(os.Args) >= 2 {
+		cmd = strings.TrimSpace(os.Args[1])
 	}
 
-	cmd := strings.TrimSpace(os.Args[1])
 	switch cmd {
 	case "-h", "--help", "help":
 		printUsage(os.Stdout)
 		return
 	case "-v", "--version", "version":
 		fmt.Printf("urmail %s\n", version)
+		return
+	case "mcp":
+		if err := runMCP(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "urmail mcp: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -40,6 +46,37 @@ func main() {
 }
 
 func run(cmd string) error {
+	logger, err := zap.NewProduction()
+	if err != nil {
+		return fmt.Errorf("init logger: %w", err)
+	}
+	defer func() { _ = logger.Sync() }()
+
+	if cmd == grpcx.ModeAllInOne {
+		aio, err := services.NewAllInOne(services.AllInOneConfig{
+			ListenAddr:          os.Getenv("URMAIL_LISTEN_ADDR"),
+			DatabaseURL:         os.Getenv("URMAIL_DATABASE_URL"),
+			PlatformDatabaseURL: os.Getenv("URMAIL_DATABASE_URL_PLATFORM"),
+			UrmaildBaseURL:      os.Getenv("URMAIL_URMAILD_URL"),
+			PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
+			APIKeyPepper:        os.Getenv("URMAIL_API_KEY_PEPPER"),
+			Logger:              logger.Named("all-in-one"),
+		})
+		if err != nil {
+			return err
+		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+
+		logger.Info("starting urmail in all-in-one mode", zap.String("version", version))
+		if err := aio.Run(ctx); err != nil {
+			return err
+		}
+		logger.Info("all-in-one stopped")
+		return nil
+	}
+
 	serviceName := cmd
 	monolithCompat := false
 	if cmd == "monolith-compat" {
@@ -52,12 +89,6 @@ func run(cmd string) error {
 		return fmt.Errorf("unknown service %q", cmd)
 	}
 
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return fmt.Errorf("init logger: %w", err)
-	}
-	defer func() { _ = logger.Sync() }()
-
 	if monolithCompat {
 		logger.Warn("starting urmail in monolith-compat mode", zap.String("delegate_service", serviceName))
 	}
@@ -65,7 +96,8 @@ func run(cmd string) error {
 	cfg := services.Config{
 		ServiceName:         serviceName,
 		ListenAddr:          os.Getenv("URMAIL_LISTEN_ADDR"),
-		DatabaseURL:         os.Getenv("URMAIL_DATABASE_URL"),
+		GRPCListenAddr:      os.Getenv("URMAIL_GRPC_LISTEN"),
+		DatabaseURL:         services.DatabaseURLForService(serviceName, os.Getenv("URMAIL_DATABASE_URL")),
 		PlatformDatabaseURL: os.Getenv("URMAIL_DATABASE_URL_PLATFORM"),
 		UrmaildBaseURL:      os.Getenv("URMAIL_URMAILD_URL"),
 		PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
@@ -84,7 +116,9 @@ func run(cmd string) error {
 	logger.Info("starting service",
 		zap.String("service", svc.Name()),
 		zap.String("version", version),
+		zap.String("mode", grpcx.ModeSplit),
 		zap.String("listen_addr", cfg.ListenAddr),
+		zap.String("grpc_listen_addr", cfg.GRPCListenAddr),
 	)
 
 	if err := svc.Run(ctx); err != nil {
@@ -96,6 +130,7 @@ func run(cmd string) error {
 }
 
 func printUsage(w *os.File) {
-	all := append(services.Names(), "monolith-compat")
-	fmt.Fprintf(w, "Usage: urmail <service>\n\nServices:\n  %s\n", strings.Join(all, ", "))
+	all := append([]string{grpcx.ModeAllInOne}, services.Names()...)
+	all = append(all, "monolith-compat")
+	fmt.Fprintf(w, "Usage: urmail [all-in-one|<service>]\n\nModes & Services:\n  %s\n", strings.Join(all, ", "))
 }

@@ -218,7 +218,7 @@ export function OpenApiExplorer() {
       const res = await fetch(`/api/open/v1${tryPath}`, {
         method: selected.method,
         headers,
-        credentials: "same-origin",
+        credentials: "include",
         body: hasBody ? tryBody : undefined,
       });
       const text = await res.text();

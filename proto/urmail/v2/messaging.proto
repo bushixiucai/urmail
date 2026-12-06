@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package urmail.v2;
+
+option go_package = "github.com/bushixiucai/urmail/internal/gen/proto/urmail/v2;urmailv2";
+
+import "google/protobuf/timestamp.proto";
+import "urmail/v2/common.proto";
+
+// MessagingService handles transactional email channels, inbound routing,
+// delivery events, suppression lists, and campaign dispatch.
+service MessagingService {
+  rpc SendTransactional(SendTransactionalRequest) returns (SendTransactionalResponse);
+  rpc ListDeliveryEvents(ListDeliveryEventsRequest) returns (ListDeliveryEventsResponse);
+  rpc AddSuppression(AddSuppressionRequest) returns (SuppressionEntry);
+  rpc CheckSuppression(CheckSuppressionRequest) returns (CheckSuppressionResponse);
+}
+
+message SendTransactionalRequest {
+  string from = 1;
+  repeated string to = 2;
+  string subject = 3;
+  string text_body = 4;
+  string html_body = 5;
+  string idempotency_key = 6;
+}
+
+message SendTransactionalResponse {
+  string message_id = 1;
+  string status = 2;
+}
+
+message DeliveryEvent {
+  int64 id = 1;
+  string message_id = 2;
+  string recipient = 3;
+  string event_type = 4;
+  string reason = 5;
+  google.protobuf.Timestamp occurred_at = 6;
+}
+
+message ListDeliveryEventsRequest {
+  int64 domain_id = 1;
+  PageRequest page = 2;
+}
+
+message ListDeliveryEventsResponse {
+  repeated DeliveryEvent events = 1;
+  PageInfo page_info = 2;
+}
+
+message AddSuppressionRequest {
+  string email = 1;
+  string reason = 2;
+}
+
+message SuppressionEntry {
+  int64 id = 1;
+  string email = 2;
+  string reason = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message CheckSuppressionRequest {
+  string email = 1;
+}
+
+message CheckSuppressionResponse {
+  bool suppressed = 1;
+  string reason = 2;
+}

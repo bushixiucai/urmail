@@ -11,6 +11,7 @@ const (
 	FileDBConf           = "conf.d/urmail/db.conf"
 	FileDovecotMailboxes = "conf.d/urmail/dovecot-mailboxes.conf.ext"
 	FileDovecotQuota     = "conf.d/urmail/dovecot-quota.conf.ext"
+	FileMasterUsers      = "conf.d/urmail/master-users"
 	// FileSpamSieve is the global before-script referenced by the
 	// sieve_before line rendered into dovecot.conf (MAIL-002). It lives
 	// under /etc/dovecot/conf.d, which is already an agent write root.
@@ -38,6 +39,9 @@ func Generate(node NodeConfig) (map[string]string, error) {
 	result[FileSpamSieve] = renderSpamSieve(node.SpamPolicies)
 	result[FileSpamAfterSieve] = renderSpamAfterSieve()
 	result[FileSieveGateHelper] = sievegate.HelperScript
+	if node.MasterUserEnabled && node.MasterUserPasswordHash != "" {
+		result[FileMasterUsers] = renderMasterUsers(node)
+	}
 
 	return result, nil
 }

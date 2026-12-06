@@ -26,8 +26,8 @@ type MailboxSessionLookup interface {
 	GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error)
 }
 
-// RequireMailboxAuth validates a Bearer mailbox token. It never accepts a
-// panel session and does not require Roundcube HMAC.
+// RequireMailboxAuth validates a Bearer mailbox token or webmail session cookie.
+// It never accepts a panel session and does not require Roundcube HMAC.
 func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.CredentialVault) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -37,15 +37,29 @@ func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.Credentia
 			})
 			return
 		}
-		authHeader := c.GetHeader("Authorization")
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": gin.H{"code": "UNAUTHORIZED", "message": "error.UNAUTHORIZED"},
-			})
-			return
+		var token string
+		var authSource string
+		if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+			parts := strings.SplitN(authHeader, " ", 2)
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": gin.H{"code": "UNAUTHORIZED", "message": "error.UNAUTHORIZED"},
+				})
+				return
+			}
+			token = strings.TrimSpace(parts[1])
+			authSource = "bearer"
+		} else {
+			cookieToken, ok := ReadMailboxSessionCookie(c)
+			if !ok {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": gin.H{"code": "UNAUTHORIZED", "message": "error.UNAUTHORIZED"},
+				})
+				return
+			}
+			token = cookieToken
+			authSource = "cookie"
 		}
-		token := strings.TrimSpace(parts[1])
 		hash := mailboxprincipal.HashToken(token)
 		session, err := lookup.GetMailboxSession(c.Request.Context(), hash)
 		// An aborted HTTP request or temporary database failure does not revoke
@@ -81,6 +95,7 @@ func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.Credentia
 			}
 		}
 		c.Set(ContextMailboxSession, session)
+		c.Set(ContextAuthSource, authSource)
 		c.Set(ContextMailboxAddress, session.Address)
 		c.Set(ContextMailboxTokenHash, hash)
 		c.Set(ContextTenantID, session.TenantID)

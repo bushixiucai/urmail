@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MemoryRouter, Routes, Route, Navigate } from "react-router-dom";
 import {
+  clearMailboxSession,
   hasMailboxSession,
   setMailboxSession,
 } from "@/features/webmail/mailbox-api";
@@ -23,6 +24,7 @@ function WebmailRoute() {
 
 describe("App Route Shunting", () => {
   beforeEach(() => {
+    clearMailboxSession();
     window.sessionStorage.clear();
     window.localStorage.clear();
   });

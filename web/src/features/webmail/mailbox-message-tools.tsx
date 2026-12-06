@@ -22,7 +22,7 @@ async function rawResponse(
     {
       headers: { Authorization: `Bearer ${token ?? ""}` },
       signal,
-      credentials: "same-origin",
+      credentials: "include",
       cache: "no-store",
     },
   );

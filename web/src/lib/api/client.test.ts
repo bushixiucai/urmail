@@ -152,53 +152,58 @@ describe("API error contracts", () => {
     });
   });
   describe("credential storage and unified logout", () => {
-    it("stores tokens in localStorage by default and prefers localStorage over sessionStorage", () => {
+    it("keeps tokens in memory without persisting bearer tokens to localStorage or sessionStorage", () => {
       setSessionToken("tok-local");
       setCSRFToken("csrf-local");
-      expect(window.localStorage.getItem("urmail.session-token")).toBe(
-        "tok-local",
-      );
-      expect(window.localStorage.getItem("urmail.csrf-token")).toBe(
-        "csrf-local",
-      );
+      expect(window.localStorage.getItem("urmail.session-token")).toBeNull();
+      expect(window.localStorage.getItem("urmail.csrf-token")).toBeNull();
+      expect(window.sessionStorage.getItem("urmail.session-token")).toBeNull();
+      expect(window.sessionStorage.getItem("urmail.csrf-token")).toBeNull();
       expect(getSessionToken()).toBe("tok-local");
       expect(getCSRFToken()).toBe("csrf-local");
 
-      // fallback to sessionStorage when not in localStorage
-      window.localStorage.clear();
-      window.sessionStorage.setItem("urmail.session-token", "tok-session");
-      window.sessionStorage.setItem("urmail.csrf-token", "csrf-session");
-      expect(getSessionToken()).toBe("tok-session");
-      expect(getCSRFToken()).toBe("csrf-session");
-
-      // localStorage takes priority
-      window.localStorage.setItem("urmail.session-token", "tok-local-priority");
-      expect(getSessionToken()).toBe("tok-local-priority");
-    });
-
-    it("supports remember=false to store exclusively in sessionStorage", () => {
       setSessionToken("tok-temp", false);
       setCSRFToken("csrf-temp", false);
-      expect(window.sessionStorage.getItem("urmail.session-token")).toBe(
-        "tok-temp",
-      );
-      expect(window.sessionStorage.getItem("urmail.csrf-token")).toBe(
-        "csrf-temp",
-      );
+      expect(getSessionToken()).toBe("tok-temp");
+      expect(getCSRFToken()).toBe("csrf-temp");
       expect(window.localStorage.getItem("urmail.session-token")).toBeNull();
-      expect(window.localStorage.getItem("urmail.csrf-token")).toBeNull();
+      expect(window.sessionStorage.getItem("urmail.session-token")).toBeNull();
+    });
+
+    it("reads urmail_csrf cookie, injects X-CSRF-Token on non-GET, and uses credentials: include", async () => {
+      document.cookie = "urmail_csrf=cookie-csrf-token; path=/";
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await request("/api/v1/thing", { method: "POST", body: { a: 1 } });
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      expect(init.credentials).toBe("include");
+      expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe(
+        "cookie-csrf-token",
+      );
+
+      document.cookie =
+        "urmail_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     });
 
     it("keeps the independent mailbox session when panel validation expires", () => {
       setSessionToken("expired");
       setCSRFToken("csrf");
-      sessionStorage.setItem("urmail.mailbox-token", "mailbox");
+      sessionStorage.setItem("urmail.mailbox-address", "user@example.test");
       clearAuth({ keepMailbox: true });
       expect(getSessionToken()).toBeNull();
-      expect(sessionStorage.getItem("urmail.mailbox-token")).toBe("mailbox");
+      expect(sessionStorage.getItem("urmail.mailbox-address")).toBe(
+        "user@example.test",
+      );
     });
 
-    it("clearAuth cleans both localStorage, sessionStorage and mailbox token", () => {
+    it("clearAuth cleans in-memory tokens and any legacy storage keys", () => {
+      setSessionToken("tok1");
+      setCSRFToken("csrf1");
       window.localStorage.setItem("urmail.session-token", "tok1");
       window.localStorage.setItem("urmail.csrf-token", "csrf1");
       window.localStorage.setItem("urmail.mailbox-token", "mbox1");
@@ -208,6 +213,8 @@ describe("API error contracts", () => {
 
       clearAuth();
 
+      expect(getSessionToken()).toBeNull();
+      expect(getCSRFToken()).toBeNull();
       expect(window.localStorage.getItem("urmail.session-token")).toBeNull();
       expect(window.localStorage.getItem("urmail.csrf-token")).toBeNull();
       expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();

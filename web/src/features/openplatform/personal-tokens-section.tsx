@@ -1,7 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
-import { request } from "@/lib/api/client";
+import { getCSRFToken, request } from "@/lib/api/client";
+import { getMailboxToken } from "@/features/webmail/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -49,18 +50,6 @@ import type {
   PatRecord,
 } from "./types";
 
-function getMailboxBearerToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return (
-      window.localStorage.getItem("urmail.mailbox-token") ??
-      window.sessionStorage.getItem("urmail.mailbox-token")
-    );
-  } catch {
-    return null;
-  }
-}
-
 async function personalApiRequest<T>(
   authMode: "panel" | "mailbox",
   path: string,
@@ -73,7 +62,7 @@ async function personalApiRequest<T>(
       cache: "no-store",
     });
   }
-  const mbTok = getMailboxBearerToken();
+  const mbTok = getMailboxToken();
   if (!mbTok) {
     return request<T>(path, {
       method: (options.method as "GET" | "POST" | "DELETE") ?? "GET",
@@ -81,10 +70,14 @@ async function personalApiRequest<T>(
       cache: "no-store",
     });
   }
+  const method = options.method ?? "GET";
+  const csrf = getCSRFToken();
   const res = await fetch(path, {
-    method: options.method ?? "GET",
+    method,
+    credentials: "include",
     headers: {
       Authorization: `Bearer ${mbTok}`,
+      ...(csrf && method !== "GET" ? { "X-CSRF-Token": csrf } : {}),
       ...(options.body !== undefined
         ? { "Content-Type": "application/json" }
         : {}),

@@ -8,6 +8,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MailboxLoginPage } from "./mailbox-login-page";
+import {
+  clearMailboxSession,
+  getMailboxToken,
+  setMailboxSession,
+} from "./mailbox-api";
 
 // Probe route exposing the exact query the login hop landed with, so the
 // #174 O1 brand-carry tests can assert the merged target precisely.
@@ -32,6 +37,8 @@ vi.mock("./use-mailbox-native", () => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  clearMailboxSession();
+  window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
@@ -69,7 +76,7 @@ describe("mailbox login", () => {
         "/api/v1/mailbox/session",
         expect.objectContaining({
           method: "POST",
-          credentials: "same-origin",
+          credentials: "include",
         }),
       ),
     );
@@ -86,9 +93,9 @@ describe("mailbox login", () => {
       password: "secret-pass",
       remember: false,
     });
-    expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBe(
-      "mbox-token",
-    );
+    expect(getMailboxToken()).toBe("mbox-token");
+    expect(window.sessionStorage.getItem("urmail.mailbox-token")).toBeNull();
+    expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();
     expect(window.sessionStorage.getItem("urmail.mailbox-address")).toBe(
       "user@example.test",
     );
@@ -132,10 +139,12 @@ describe("mailbox login", () => {
     );
 
     await waitFor(() => {
-      expect(window.localStorage.getItem("urmail.mailbox-token")).toBe(
-        "mbox-token-remembered",
-      );
+      expect(getMailboxToken()).toBe("mbox-token-remembered");
     });
+    expect(window.localStorage.getItem("urmail.mailbox-token")).toBeNull();
+    expect(window.localStorage.getItem("urmail.mailbox-address")).toBe(
+      "user@example.test",
+    );
     // Remember also reaches the API so the backend can extend the TTL.
     // Same method+target selection: the branding GET owns calls[0].
     const loginCall = fetcher.mock.calls.find(
@@ -399,7 +408,11 @@ describe("mailbox login", () => {
       json: async () => ({ brand: null }),
     });
     vi.stubGlobal("fetch", fetcher);
-    window.sessionStorage.setItem("urmail.mailbox-token", "pre-existing");
+    setMailboxSession({
+      token: "pre-existing",
+      address: "existing@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
     window.sessionStorage.setItem(
       "urmail.mailbox-address",
       "user@example.test",

@@ -348,10 +348,13 @@ export const peopleImportHistory = () =>
   }>(`${root}/data/imports`);
 
 export async function downloadPeopleFile(path: string, filename: string) {
+  const token = getMailboxToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(root + path, {
-    headers: { Authorization: "Bearer " + (getMailboxToken() ?? "") },
+    headers,
     cache: "no-store",
-    credentials: "same-origin",
+    credentials: "include",
   });
   if (!response.ok) {
     const parsed = parseApiErrorPayload(

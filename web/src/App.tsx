@@ -122,6 +122,16 @@ const TgAppPage = lazy(() =>
     default: m.TgAppPage,
   })),
 );
+const ConsoleOAuthAuthorizePage = lazy(() =>
+  import("@/features/oauth/console-oauth-authorize-page").then((m) => ({
+    default: m.ConsoleOAuthAuthorizePage,
+  })),
+);
+const WebmailOAuthAuthorizePage = lazy(() =>
+  import("@/features/oauth/webmail-oauth-authorize-page").then((m) => ({
+    default: m.WebmailOAuthAuthorizePage,
+  })),
+);
 
 const MailboxStandaloneRead = lazy(() =>
   import("@/features/webmail/mailbox-standalone-read").then((m) => ({
@@ -385,6 +395,14 @@ export function App() {
                 }
               />
               <Route
+                path="/webmail/oauth/authorize"
+                element={
+                  <LazyPage>
+                    <WebmailOAuthAuthorizePage />
+                  </LazyPage>
+                }
+              />
+              <Route
                 path="/guides/clients"
                 element={
                   <LazyPage>
@@ -598,6 +616,14 @@ export function App() {
                         <OpenPlatformPage />
                       </LazyPage>
                     </PermissionGate>
+                  }
+                />
+                <Route
+                  path="oauth/authorize"
+                  element={
+                    <LazyPage>
+                      <ConsoleOAuthAuthorizePage />
+                    </LazyPage>
                   }
                 />
                 <Route

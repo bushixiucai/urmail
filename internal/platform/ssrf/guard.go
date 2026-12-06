@@ -9,16 +9,23 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
+// Sentinel errors returned by Guard and ValidateMailPort.
 var (
 	ErrBlockedIP     = errors.New("ssrf: target IP is blocked")
+	ErrBlockedPort   = errors.New("ssrf: target port is not allowed")
 	ErrInvalidURL    = errors.New("ssrf: invalid URL")
 	ErrBlockedScheme = errors.New("ssrf: URL scheme is not allowed")
 	ErrResolveFailed = errors.New("ssrf: failed to resolve host")
 )
+
+// DefaultMailPorts are the standard IMAP/SMTP submission ports allowed by default.
+var DefaultMailPorts = []int{993, 143, 465, 587}
 
 var cgnatNet = func() *net.IPNet {
 	_, ipNet, _ := net.ParseCIDR("100.64.0.0/10")
@@ -76,7 +83,7 @@ func (g *Guard) IsBlockedIP(ip net.IP) bool {
 func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 	}
 
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
@@ -138,7 +145,7 @@ func (g *Guard) ValidateURL(ctx context.Context, rawURL string) error {
 	}
 
 	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && !(g != nil && g.AllowHTTP && scheme == "http") {
+	if scheme != "https" && (g == nil || !g.AllowHTTP || scheme != "http") {
 		return fmt.Errorf("%w: %s", ErrBlockedScheme, u.Scheme)
 	}
 
@@ -183,4 +190,80 @@ func (g *Guard) lookupIPs(ctx context.Context, host string) ([]net.IP, error) {
 		return g.LookupIP(ctx, "ip", host)
 	}
 	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
+// ValidateMailPort checks whether port is in DefaultMailPorts (993, 143, 465, 587)
+// or in the administrator-supplied extraAllowed exception list.
+func ValidateMailPort(port int, extraAllowed []int) error {
+	if port <= 0 || port > 65535 {
+		return fmt.Errorf("%w: %d", ErrBlockedPort, port)
+	}
+	for _, p := range DefaultMailPorts {
+		if port == p {
+			return nil
+		}
+	}
+	for _, p := range extraAllowed {
+		if port == p {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %d", ErrBlockedPort, port)
+}
+
+// DialerConfig configures a SafeDialer created by NewSafeDialer.
+type DialerConfig struct {
+	Guard        *Guard
+	AllowedPorts []int
+	AllowAnyPort bool
+	Timeout      time.Duration
+	KeepAlive    time.Duration
+}
+
+// NewSafeDialer returns a *net.Dialer whose Control hook validates the resolved
+// destination IP and port right before the OS connect syscall, preventing DNS
+// rebinding and SSRF against RFC 1918, RFC 4193, loopback, link-local, and
+// cloud metadata addresses.
+func NewSafeDialer(cfg DialerConfig) *net.Dialer {
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	keepAlive := cfg.KeepAlive
+	if keepAlive <= 0 {
+		keepAlive = 30 * time.Second
+	}
+	guard := cfg.Guard
+	if guard == nil {
+		guard = &Guard{}
+	}
+	extraPorts := append([]int(nil), cfg.AllowedPorts...)
+
+	return &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: keepAlive,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, portStr, err := net.SplitHostPort(address)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalidURL, err)
+			}
+			if !cfg.AllowAnyPort {
+				port, err := strconv.Atoi(portStr)
+				if err != nil {
+					return fmt.Errorf("%w: %s", ErrBlockedPort, portStr)
+				}
+				if err := ValidateMailPort(port, extraPorts); err != nil {
+					return err
+				}
+			}
+			if guard.isAllowedHost(host) {
+				return nil
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || guard.IsBlockedIP(ip) {
+				return fmt.Errorf("%w: %s", ErrBlockedIP, host)
+			}
+			return nil
+		},
+	}
 }

@@ -129,9 +129,10 @@ type Options struct {
 	// AgentSocket is the root agent unix socket path.
 	AgentSocket string
 	// PublicIPv4 and PublicIPv6 are the host public addresses used for web DNS generation/checks.
-	PublicIPv4      string
-	PublicIPv6      string
-	GrafanaHostname string
+	PublicIPv4         string
+	PublicIPv6         string
+	GrafanaHostname    string
+	CORSAllowedOrigins []string
 }
 
 // workloadPoolDefaults keeps existing embedders working while production supplies
@@ -199,6 +200,9 @@ func New(opts Options) *gin.Engine {
 	engine.Use(middleware.HTTPMetrics())
 	engine.Use(middleware.Recover(opts.Logger))
 	engine.Use(middleware.AccessLog(opts.Logger))
+	if len(opts.CORSAllowedOrigins) > 0 {
+		engine.Use(middleware.CORSAllowlist(opts.CORSAllowedOrigins))
+	}
 	if opts.Quarantined {
 		engine.Use(func(c *gin.Context) {
 			readOnly := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions

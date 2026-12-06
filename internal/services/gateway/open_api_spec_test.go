@@ -100,7 +100,7 @@ func TestOpenAPISpecParityWithRouter(t *testing.T) {
 
 	routerOps := make(map[string]struct{})
 	for _, rt := range svc.Router().Routes() {
-		if !strings.HasPrefix(rt.Path, "/api/open/v1") {
+		if !strings.HasPrefix(rt.Path, "/api/open/v1") && !strings.HasPrefix(rt.Path, "/.well-known/oauth-") {
 			continue
 		}
 		norm := normalizeGinPathToOpenAPI(rt.Path)

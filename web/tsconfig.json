@@ -22,9 +22,11 @@
     "types": ["vite/client", "node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@urmail/ui": ["./packages/ui/index.ts"],
+      "@urmail/i18n": ["./packages/i18n/index.ts"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "apps", "packages"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

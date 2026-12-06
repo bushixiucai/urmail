@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api/client";
+import { clearMailboxSession, setMailboxSession } from "./mailbox-api";
 import {
   downloadMailboxMbox,
   MAX_MAIL_IMPORT_BYTES,
@@ -7,13 +8,21 @@ import {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  sessionStorage.setItem("urmail.mailbox-token", "fixture-mailbox-token");
+  setMailboxSession(
+    {
+      token: "fixture-mailbox-token",
+      address: "fixture@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    },
+    false,
+  );
 });
 afterEach(() => {
   vi.runOnlyPendingTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  clearMailboxSession();
   sessionStorage.clear();
 });
 describe("bounded native MBOX export", () => {

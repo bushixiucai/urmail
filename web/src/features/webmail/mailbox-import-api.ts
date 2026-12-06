@@ -96,11 +96,14 @@ export async function downloadMailboxMbox(
     uid_validity: String(validity),
     uids: uids.join(","),
   });
+  const token = getMailboxToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `/api/v1/mailbox/folders/${encodeURIComponent(folder)}/export.mbox?${params}`,
     {
-      headers: { Authorization: `Bearer ${getMailboxToken() ?? ""}` },
-      credentials: "same-origin",
+      headers,
+      credentials: "include",
       redirect: "error",
       cache: "no-store",
       signal,
