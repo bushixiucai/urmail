@@ -10,4 +10,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "urmaild scrape target down (compose v2iso/production contract)"
+          summary: "urmaild 服务失联"
+          description: "Prometheus 已连续 2 分钟无法抓取 urmaild 指标，核心服务可能宕机或重启中。"
+          action: "执行 docker compose ps / logs urmaild 检查容器状态与最近错误日志。"
+          dashboard_path: "/d/urmail-overview"

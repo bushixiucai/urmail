@@ -1,0 +1,33 @@
+{{ define "urmail.telegram.message" -}}
+{{- $first := index .Alerts 0 -}}
+{{- $title := $first.Annotations.summary -}}
+{{- if not $title }}{{ $title = .CommonLabels.alertname }}{{ end -}}
+{{- if eq .Status "resolved" -}}
+🟢 <b>[已恢复] {{ $title | html }}</b>
+{{- else if eq .CommonLabels.severity "critical" -}}
+🔴 <b>[严重告警] {{ $title | html }}</b>
+{{- else if eq .CommonLabels.severity "warning" -}}
+🟡 <b>[预警] {{ $title | html }}</b>
+{{- else -}}
+🔵 <b>[通知] {{ $title | html }}</b>
+{{- end }}
+{{ range $i, $a := .Alerts }}
+{{- if gt $i 0 }}
+---
+{{ end }}
+{{- if $a.Annotations.description }}
+<b>说明：</b>{{ $a.Annotations.description | html }}
+{{- end }}
+{{- if and (ne $.Status "resolved") $a.Annotations.action }}
+<b>排查：</b>{{ $a.Annotations.action | html }}
+{{- end }}
+<b>触发：</b>{{ $a.StartsAt.Local.Format "2006-01-02 15:04:05" }}
+{{- if eq $.Status "resolved" }}
+<b>恢复：</b>{{ $a.EndsAt.Local.Format "2006-01-02 15:04:05" }}
+{{- end }}
+{{- $path := "/d/urmail-overview" -}}
+{{- if $a.Annotations.dashboard_path }}{{ $path = $a.Annotations.dashboard_path }}{{ end }}
+🔗 <a href="{{ template "urmail.dashboard_base" $ }}{{ $path | html }}">打开对应看板</a> · <a href="{{ template "urmail.dashboard_base" $ }}/alerting/list">全部告警</a>
+<code>{{ $a.Labels.alertname | html }}{{ if $a.Labels.kind }} · {{ $a.Labels.kind | html }}{{ end }}</code>
+{{- end }}
+{{- end }}

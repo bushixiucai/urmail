@@ -1,10 +1,46 @@
 route:
   receiver: blackhole
-  group_by: ["alertname"]
+  group_by: ["alertname", "kind", "severity"]
   group_wait: 30s
   group_interval: 5m
-  repeat_interval: 4h
+  repeat_interval: 12h
+  routes:
+    - matchers:
+        - 'severity="info"'
+      receiver: blackhole
+    - matchers:
+        - 'category="backup"'
+      receiver: blackhole
+      repeat_interval: 12h
+    - matchers:
+        - 'severity="critical"'
+      receiver: blackhole
+      repeat_interval: 2h
+    - matchers:
+        - 'severity="warning"'
+      receiver: blackhole
+      repeat_interval: 12h
+
+inhibit_rules:
+  - source_matchers:
+      - 'alertname="UrmaildTargetDown"'
+    target_matchers:
+      - 'job="urmaild"'
+      - 'alertname!="UrmaildTargetDown"'
+  - source_matchers:
+      - 'alertname="UrmailDatabaseUnreachable"'
+    target_matchers:
+      - 'alertname=~"UrmailReconcileNotReady|UrmailBackupFailed|UrmailBackupStale|UrmailActiveAlert|UrmailAuditWriteFailed|UrmailDovecotAuthSnapshotStale"'
+  - source_matchers:
+      - 'alertname="UrmailCertificateExpiringCritical"'
+    target_matchers:
+      - 'alertname="UrmailCertificateExpiringSoon"'
+  - source_matchers:
+      - 'alertname="NodeExporterDown"'
+    target_matchers:
+      - 'alertname=~"HostRootDiskLow|HostMemoryLow"'
+
 receivers:
   # Truly discarding receiver: no integrations at all — alerts are stored and
-  # visible in the Alertmanager UI but nothing is sent (no SMTP, no webhook).
+  # visible in the Alertmanager UI / Grafana alerting list without external push.
   - name: blackhole

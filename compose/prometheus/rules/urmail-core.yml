@@ -7,8 +7,10 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "node_exporter scrape target is down"
-          description: "Prometheus cannot scrape node_exporter on {{ $labels.instance }} for 2 minutes."
+          summary: "主机监控采集器失联"
+          description: "Prometheus 已连续 2 分钟无法抓取 {{ $labels.instance }} 的 node_exporter 指标。"
+          action: "检查 node_exporter 容器状态与 9100 端口监听情况。"
+          dashboard_path: "/d/urmail-system-disk"
 
       - alert: HostRootDiskLow
         expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.15
@@ -16,8 +18,10 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Host root filesystem available space below 15%"
-          description: "Root filesystem on {{ $labels.instance }} has less than 15% free space (current: {{ $value | humanizePercentage }})."
+          summary: "主机根分区磁盘空间不足"
+          description: "{{ $labels.instance }} 根分区可用空间低于 15%（当前：{{ $value | humanizePercentage }}）。"
+          action: "执行 df -h 与 docker system df 排查大日志、旧备份或镜像占用。"
+          dashboard_path: "/d/urmail-system-disk"
 
       - alert: HostMemoryLow
         expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.10
@@ -25,8 +29,10 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Host available memory below 10%"
-          description: "Available memory on {{ $labels.instance }} is below 10% (current: {{ $value | humanizePercentage }})."
+          summary: "主机可用内存不足"
+          description: "{{ $labels.instance }} 可用内存低于 10%（当前：{{ $value | humanizePercentage }}）。"
+          action: "检查 free -h 与高内存占用容器，确认是否存在内存泄漏或突发队列堆积。"
+          dashboard_path: "/d/urmail-system-disk"
 
       - alert: UrmailDatabaseUnreachable
         expr: urmail_database_reachable == 0
@@ -34,68 +40,172 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "urmaild database is unreachable"
-          description: "urmaild reports urmail_database_reachable == 0 for 1 minute."
+          summary: "PostgreSQL 数据库不可达"
+          description: "urmaild 连续 1 分钟报告 urmail_database_reachable == 0，控制面与邮件配置同步已受影响。"
+          action: "检查 pg 容器健康状态、连接池与 PostgreSQL 日志。"
+          dashboard_path: "/d/urmail-overview"
 
       - alert: UrmailReconcileNotReady
-        expr: urmail_reconcile_ready == 0
+        expr: max by (instance, job) (urmail_reconcile_ready == 0) or max by (instance, job) (urmail_alert_active{kind="telemetry_config_unready"} > 0)
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "urmaild reconcile loop is not ready"
-          description: "urmaild reports urmail_reconcile_ready == 0 for 5 minutes."
-
-      - alert: UrmailSpamMilterUnavailable
-        expr: urmail_spam_milter_available == 0
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "urmaild spam milter is unavailable"
-          description: "urmaild reports urmail_spam_milter_available == 0 for 5 minutes."
-
-      - alert: UrmailActiveAlert
-        expr: urmail_alert_active > 0
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "urmaild operational alert firing: {{ $labels.kind }}"
-          description: "urmaild reports urmail_alert_active{kind=\"{{ $labels.kind }}\"} > 0 for 5 minutes."
+          summary: "邮件配置同步未就绪"
+          description: "urmaild 配置收敛或运行时状态持续 5 分钟未就绪（desired/applied 未对齐或应用失败）。"
+          action: "执行 urmailctl status 与检查 urmaild / urmaild-agent 日志确认失败原因。"
+          dashboard_path: "/d/urmail-overview"
 
       - alert: UrmailSMTPProbeDown
-        expr: urmail_probe_smtp_success == 0
+        expr: max by (instance, job) (urmail_probe_smtp_success == 0) or max by (instance, job) (urmail_alert_active{kind="telemetry_daemon_postfix_down"} > 0)
         for: 3m
         labels:
           severity: critical
         annotations:
-          summary: "SMTP protocol probe failed"
-          description: "urmaild synthetic SMTP handshake probe has failed for 3 minutes."
+          summary: "SMTP 协议探活失败"
+          description: "urmaild 合成 SMTP 握手探活连续 3 分钟失败，发信/收信链路可能已中断。"
+          action: "检查 postfix 容器状态、587/25 端口连通性与 postfix 日志。"
+          dashboard_path: "/d/urmail-mail-flow"
 
       - alert: UrmailIMAPSProbeDown
-        expr: urmail_probe_imaps_success == 0
+        expr: max by (instance, job) (urmail_probe_imaps_success == 0) or max by (instance, job) (urmail_alert_active{kind="telemetry_daemon_dovecot_down"} > 0)
         for: 3m
         labels:
           severity: critical
         annotations:
-          summary: "IMAPS protocol probe failed"
-          description: "urmaild synthetic IMAPS TLS handshake probe has failed for 3 minutes."
+          summary: "IMAPS 协议探活失败"
+          description: "urmaild 合成 IMAPS TLS 握手探活连续 3 分钟失败，客户端收信与认证可能不可用。"
+          action: "检查 dovecot 容器状态、993 端口 TLS 证书与 dovecot 日志。"
+          dashboard_path: "/d/urmail-imaps-auth"
+
+      - alert: UrmailSpamMilterUnavailable
+        expr: max by (instance, job) (urmail_spam_milter_available == 0) or max by (instance, job) (urmail_alert_active{kind="spam_milter_unavailable"} > 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "反垃圾 Milter 服务不可用"
+          description: "urmaild 连续 5 分钟报告反垃圾 Milter 不可用，入站邮件过滤可能处于降级或旁路状态。"
+          action: "检查 rspamd / milter 服务状态及 urmaild 与其通信端口。"
+          dashboard_path: "/d/urmail-mail-flow"
 
       - alert: UrmailPostfixQueueHigh
-        expr: urmail_postfix_queue_depth > 20
+        expr: max by (instance, job) (urmail_postfix_queue_depth > 20) or max by (instance, job) (urmail_alert_active{kind="telemetry_queue_pressure"} > 0)
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Postfix queue depth above threshold"
-          description: "Postfix queue depth has remained above 20 messages for 15 minutes (current: {{ $value }})."
+          summary: "Postfix 邮件队列积压"
+          description: "Postfix 投递队列连续 15 分钟处于高负载或积压状态，可能存在退信风暴或目标域拒收。"
+          action: "在控制台或运行 postqueue -p 检查积压邮件来源与延滞原因。"
+          dashboard_path: "/d/urmail-mail-flow"
+
+      - alert: UrmailCertificateExpiringCritical
+        expr: (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) < 3
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TLS 证书即将在 3 天内过期"
+          description: "主域名/面板 TLS 证书剩余有效期不足 3 天，请立即续期以避免 HTTPS 与邮件 TLS 中断。"
+          action: "在控制台 TLS 页面触发自动续签，并检查 Caddy/ACME 验证日志。"
+          dashboard_path: "/d/urmail-overview"
 
       - alert: UrmailCertificateExpiringSoon
-        expr: urmail_observation_value{measurement="certificate_remaining_seconds"} < 14 * 86400
+        expr: (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) < 14 and (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) >= 3
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "TLS certificate expires within 14 days"
-          description: "Primary mail/panel TLS certificate has less than 14 days remaining."
+          summary: "TLS 证书将在 14 天内过期"
+          description: "主域名/面板 TLS 证书剩余有效期不足 14 天，自动续期可能尚未成功。"
+          action: "检查 DNS 解析与 80/443 端口可达性，确认 ACME 续期任务状态。"
+          dashboard_path: "/d/urmail-overview"
+
+      - alert: UrmailBackupFailed
+        expr: urmail_alert_active{kind="telemetry_backup_failed"} > 0
+        for: 5m
+        labels:
+          severity: warning
+          category: backup
+        annotations:
+          summary: "最近一次自动备份失败"
+          description: "urmaild 报告最近一次自动备份任务执行失败，请及时排查存储空间或远端凭据。"
+          action: "前往控制台备份页面或查看 urmaild 备份任务日志确认失败原因。"
+          dashboard_path: "/d/urmail-backup"
+
+      - alert: UrmailBackupStale
+        expr: urmail_alert_active{kind="telemetry_backup_stale"} > 0
+        for: 15m
+        labels:
+          severity: warning
+          category: backup
+        annotations:
+          summary: "备份长时间未成功完成"
+          description: "距离上次成功备份已超过预设周期阈值，当前存在数据保护窗口缺口。"
+          action: "检查自动备份调度器是否正常运行及目标存储可用性。"
+          dashboard_path: "/d/urmail-backup"
+
+      - alert: UrmailAuditWriteFailed
+        expr: sum(increase(urmail_audit_write_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "审计日志写入失败"
+          description: "最近 5 分钟内发生审计日志落库失败，存在合规与安全追踪缺口。"
+          action: "检查 PostgreSQL 状态、磁盘空间与 urmaild 审计中间件报错日志。"
+          dashboard_path: "/d/urmail-imaps-auth"
+
+      - alert: UrmailHTTP5xxRateHigh
+        expr: sum(increase(urmail_http_requests_total{status_class="5xx"}[5m])) >= 5 and (sum(rate(urmail_http_requests_total{status_class="5xx"}[5m])) / clamp_min(sum(rate(urmail_http_requests_total[5m])), 0.001)) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "控制面 / API 5xx 错误率偏高"
+          description: "最近 5 分钟 HTTP 5xx 错误占比超过 5% 且累计不少于 5 次。"
+          action: "打开 IMAPS 与认证看板定位具体报错路由，并检查 urmaild 日志。"
+          dashboard_path: "/d/urmail-imaps-auth"
+
+      - alert: UrmailDeliveryFailureRateHigh
+        expr: sum(increase(urmail_delivery_events_total{status=~"bounced|deferred|expired"}[15m])) >= 5 and (sum(increase(urmail_delivery_events_total{status=~"bounced|deferred|expired"}[15m])) / clamp_min(sum(increase(urmail_delivery_events_total{status=~"sent|bounced|deferred|expired"}[15m])), 1)) > 0.25
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "邮件投递退信/延迟比例偏高"
+          description: "最近 15 分钟内退信、延迟或过期邮件占比超过 25%（至少 5 封），可能存在发信信誉或对端拒收问题。"
+          action: "打开邮件收发与队列看板排查退信原因、SPF/DKIM/DMARC 与目标域状态。"
+          dashboard_path: "/d/urmail-mail-flow"
+
+      - alert: UrmailDovecotAuthSnapshotStale
+        expr: max by (instance, job) (urmail_alert_active{kind=~"telemetry_auth_snapshot_dirty|telemetry_auth_snapshot_stale"} > 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dovecot 认证快照未同步或陈旧"
+          description: "Dovecot 本地认证快照持续 5 分钟处于脏状态或超过刷新阈值，新改密码/新建邮箱可能延迟生效。"
+          action: "检查 urmaild 认证快照同步日志与 dovecot 容器状态。"
+          dashboard_path: "/d/urmail-imaps-auth"
+
+      - alert: UrmailAuthCapacityRejected
+        expr: (sum(increase(urmail_auth_mfa_capacity_rejections_total[5m])) or vector(0)) + (sum(increase(urmail_webmail_vault_capacity_rejections_total[5m])) or vector(0)) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "认证 / Webmail 会话触发容量保护拒绝"
+          description: "最近 5 分钟内 MFA 或 Webmail 会话池出现容量拒绝，可能存在异常登录洪峰或暴力尝试。"
+          action: "检查登录审计日志与来源 IP，确认是否需要限流或封禁异常请求。"
+          dashboard_path: "/d/urmail-imaps-auth"
+
+      - alert: UrmailActiveAlert
+        expr: urmail_alert_active{kind!~"telemetry_config_unready|spam_milter_unavailable|telemetry_queue_pressure|telemetry_certificate_expiring|telemetry_daemon_postfix_down|telemetry_daemon_dovecot_down|telemetry_backup_failed|telemetry_backup_stale|telemetry_auth_snapshot_dirty|telemetry_auth_snapshot_stale"} > 0
+        for: 5m
+        annotations:
+          summary: "运行时异常：{{ $labels.kind }}"
+          description: "urmaild 内部运行指标 urmail_alert_active{kind=\"{{ $labels.kind }}\"} 持续异常超过 5 分钟。"
+          action: "点击下方看板链接或查看 urmaild 日志定位具体异常项。"
+          dashboard_path: "/d/urmail-overview"
