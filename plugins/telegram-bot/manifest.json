@@ -1,22 +1,26 @@
 {
   "id": "telegram-bot",
   "name": "Telegram Bot",
-  "version": "2.0.0",
+  "version": "2.1.0",
+  "publisher": "urmail-official",
   "description": "Official urMail.cn Telegram Bot plugin: real-time new email notifications, on-demand AI summaries, quick actions, reply/compose, Push 2FA approvals, admin alerts, and platform ops status.",
-  "author": "urMail.cn",
   "license": "AGPL-3.0",
-  "runtime": {
-    "type": "container",
-    "port": 18082,
-    "health_path": "/healthz",
-    "events_path": "/events"
+  "min_host_version": "1.0.0",
+  "wasm": {
+    "memory_max_mb": 64,
+    "call_timeout_ms": 5000,
+    "tick_timeout_ms": 35000,
+    "max_instances": 8
   },
   "scopes": [
+    "ops:read",
+    "alerts:read"
+  ],
+  "delegated_scopes": [
     "mail:read",
     "mail:send",
     "ai:summarize",
-    "alerts:read",
-    "ops:read"
+    "auth:challenge:respond"
   ],
   "events": [
     "message.received.v1",
@@ -27,11 +31,44 @@
     "bounce_rate.high.v1",
     "backup.failed.v1"
   ],
+  "routes": [
+    {
+      "path_prefix": "/hooks/telegram/webhook",
+      "kind": "http",
+      "auth": "public"
+    },
+    {
+      "path_prefix": "/tg-app",
+      "kind": "static",
+      "auth": "public"
+    },
+    {
+      "path_prefix": "/tg-app/api",
+      "kind": "http",
+      "auth": "plugin_session"
+    }
+  ],
+  "allowed_hosts": [
+    "api.telegram.org"
+  ],
+  "ticks": [
+    {
+      "name": "poll_updates",
+      "interval": "1s"
+    }
+  ],
+  "actions": [
+    {
+      "id": "test",
+      "label_key": "plugin.telegram.action.test",
+      "kind": "primary"
+    }
+  ],
   "hooks": [],
   "ui_slots": [],
-  "platform_config_schema": {
+  "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "Platform Telegram Bot Configuration",
+    "title": "Telegram Bot Configuration",
     "type": "object",
     "additionalProperties": false,
     "properties": {
@@ -66,7 +103,7 @@
       "mini_app_url": {
         "type": "string",
         "title": "Mini App URL",
-        "description": "Public HTTPS URL for the Telegram Mini App (defaults to https://<host>/tg-app)."
+        "description": "Public HTTPS URL for the Telegram Mini App (defaults to https://<host>/tg)."
       },
       "ops_chat_ids": {
         "type": "array",
@@ -74,15 +111,14 @@
         "description": "Optional Telegram group chat IDs for platform ops alerts and /ops queries.",
         "items": { "type": "integer" },
         "default": []
-      }
-    }
-  },
-  "config_schema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "Telegram Bot Policy",
-    "type": "object",
-    "additionalProperties": false,
-    "properties": {
+      },
+      "admin_chat_ids": {
+        "type": "array",
+        "title": "Admin Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for admin alerts (DNS errors, quota warnings, bounce rate spikes).",
+        "items": { "type": "integer" },
+        "default": []
+      },
       "content_policy": {
         "type": "string",
         "title": "Content Delivery Policy",
@@ -94,15 +130,6 @@
           "allow_send"
         ],
         "default": "notify_only"
-      },
-      "admin_chat_ids": {
-        "type": "array",
-        "title": "Admin Group Chat IDs",
-        "description": "Optional Telegram group chat IDs for admin alerts (DNS errors, quota warnings, bounce rate spikes).",
-        "items": {
-          "type": "integer"
-        },
-        "default": []
       },
       "default_filters": {
         "type": "object",
@@ -128,7 +155,7 @@
         "title": "Notify Anomalous Logins",
         "default": true
       },
-      "notify_tenant_alerts": {
+      "notify_alerts": {
         "type": "boolean",
         "title": "Notify Admin Alerts",
         "default": true

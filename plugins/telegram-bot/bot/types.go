@@ -511,6 +511,8 @@ type LoginAnomalyData struct {
 // LoginChallengeData is the payload for auth.login_challenge.v1.
 type LoginChallengeData struct {
 	ChallengeID string `json:"challenge_id"`
+	Token       string `json:"token,omitempty"`
+	MailboxID   int64  `json:"mailbox_id,omitempty"`
 	Email       string `json:"email"`
 	IP          string `json:"ip"`
 	Location    string `json:"location,omitempty"`

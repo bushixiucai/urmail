@@ -15,7 +15,7 @@ const validApp =
 // cookies and CSRF behaving the same way as in production.
 export default defineConfig({
   root: validApp ? path.resolve(webRoot, "apps", validApp) : webRoot,
-  base: validApp ? `/${validApp}/` : "/",
+  base: validApp ? (validApp === "tg" ? "/tg-app/" : `/${validApp}/`) : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

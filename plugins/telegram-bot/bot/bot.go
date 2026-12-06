@@ -488,6 +488,13 @@ func (b *Bot) handleLoginChallenge(ctx context.Context, botToken string, ev Even
 	if !dc.Tenant.Enabled {
 		return nil
 	}
+	if data.Token != "" {
+		if storer, ok := b.backend.(interface {
+			StoreApprovalToken(ctx context.Context, challengeID, token string) error
+		}); ok {
+			_ = storer.StoreApprovalToken(ctx, data.ChallengeID, data.Token)
+		}
+	}
 
 	approveCB := "mfa:y:" + data.ChallengeID
 	if len(approveCB) > maxCallbackDataBytes {

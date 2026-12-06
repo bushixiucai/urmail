@@ -38,6 +38,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+    networks:
+      - default
+      - urmail-plugins
 
   urmaild:
     build:
@@ -379,25 +382,29 @@ services:
       retries: 12
       start_period: 10s
 
-  urmail-plugin-telegram:
+  urmail-plugin-host:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
-    entrypoint: ["/usr/local/bin/urmail-plugin-telegram"]
+    profiles: ["plugins"]
+    entrypoint: ["/usr/local/bin/urmail-plugin-host"]
     restart: unless-stopped
-    network_mode: host
     user: "5000:5000"
     read_only: true
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    networks:
+      - urmail-plugins
     depends_on:
-      urmaild:
+      pg:
         condition: service_healthy
     environment:
-      LISTEN_ADDR: 127.0.0.1:18082
-      URMAIL_INTERNAL_BASE_URL: http://127.0.0.1:8080/api/v1/internal/telegram
-      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
+      URMAIL_PLUGIN_HOST_LISTEN: ${URMAIL_PLUGIN_HOST_LISTEN:-:18082}
+      URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-http://urmail-gateway:8081}
+      URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
+      URMAIL_PLUGIN_RECONCILE_INTERVAL: ${URMAIL_PLUGIN_RECONCILE_INTERVAL:-30s}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18082/healthz"]
       interval: 15s
@@ -512,7 +519,6 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites
-      - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -600,7 +606,6 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites:ro
-      - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:
