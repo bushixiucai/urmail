@@ -353,6 +353,9 @@ func (s *Service) buildRouter() *gin.Engine {
 	})
 	if s.openAPI != nil {
 		s.registerOpenAPI(openV1, s.openAPI)
+		if s.openAPI.PluginHost != nil {
+			RegisterPluginHostRoutes(r.Group("/api/plugin/v1"), *s.openAPI.PluginHost)
+		}
 	}
 
 	r.NoRoute(func(c *gin.Context) {
