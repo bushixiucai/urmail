@@ -714,6 +714,7 @@ type pgPluginCLIStore struct {
 }
 
 func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackage, allowUnsigned bool) error {
+	_ = allowUnsigned
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -721,27 +722,42 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
-		INSERT INTO integration.plugin_packages (plugin_id, version, digest, package_bytes, signature, publisher, allow_unsigned)
+		INSERT INTO integration.plugin_packages (plugin_id, version, digest, package_bytes, signature, publisher, manifest)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (plugin_id, version) DO UPDATE
 		SET digest = EXCLUDED.digest,
 		    package_bytes = EXCLUDED.package_bytes,
 		    signature = EXCLUDED.signature,
 		    publisher = EXCLUDED.publisher,
-		    allow_unsigned = EXCLUDED.allow_unsigned,
+		    manifest = EXCLUDED.manifest,
 		    installed_at = NOW()
-	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ArchiveBytes, pkg.SignatureB64, pkg.Manifest.Publisher, allowUnsigned)
+	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ArchiveBytes, pkg.SignatureB64, pkg.Manifest.Publisher, pkg.ManifestRaw)
 	if err != nil {
 		return err
 	}
 
+	scopes := pkg.Manifest.Scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	hosts := pkg.Manifest.AllowedHosts
+	if hosts == nil {
+		hosts = []string{}
+	}
+
 	_, err = tx.Exec(ctx, `
-		INSERT INTO integration.plugins (plugin_id, active_version, enabled, status)
-		VALUES ($1, $2, FALSE, 'stopped')
-		ON CONFLICT (plugin_id) DO UPDATE
-		SET active_version = EXCLUDED.active_version,
+		INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, updated_at)
+		VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'stopped', NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET version = EXCLUDED.version,
+		    active_version = EXCLUDED.active_version,
+		    image_digest = EXCLUDED.image_digest,
+		    manifest = EXCLUDED.manifest,
+		    publisher = EXCLUDED.publisher,
+		    approved_scopes = EXCLUDED.approved_scopes,
+		    approved_hosts = EXCLUDED.approved_hosts,
 		    updated_at = NOW()
-	`, pkg.Manifest.ID, pkg.Manifest.Version)
+	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts)
 	if err != nil {
 		return err
 	}
@@ -752,9 +768,9 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 
 func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT plugin_id, COALESCE(active_version, ''), enabled, COALESCE(status, 'stopped')
+		SELECT id, COALESCE(active_version, ''), enabled, COALESCE(status, 'stopped')
 		FROM integration.plugins
-		ORDER BY plugin_id
+		ORDER BY id
 	`)
 	if err != nil {
 		return nil, err
@@ -775,7 +791,7 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE integration.plugins
 		SET enabled = $2, updated_at = NOW()
-		WHERE plugin_id = $1
+		WHERE id = $1
 	`, pluginID, enabled)
 	if err != nil {
 		return err
@@ -792,7 +808,7 @@ func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version
 		err := s.pool.QueryRow(ctx, `
 			SELECT p.version
 			FROM integration.plugin_packages p
-			JOIN integration.plugins pl ON pl.plugin_id = p.plugin_id
+			JOIN integration.plugins pl ON pl.id = p.plugin_id
 			WHERE p.plugin_id = $1 AND p.version <> pl.active_version
 			ORDER BY p.installed_at DESC
 			LIMIT 1
@@ -806,8 +822,8 @@ func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE integration.plugins
-		SET active_version = $2, updated_at = NOW()
-		WHERE plugin_id = $1
+		SET active_version = $2, version = $2, updated_at = NOW()
+		WHERE id = $1
 		  AND EXISTS (SELECT 1 FROM integration.plugin_packages WHERE plugin_id = $1 AND version = $2)
 	`, pluginID, version)
 	if err != nil {
@@ -827,7 +843,7 @@ func (s *pgPluginCLIStore) RemovePlugin(ctx context.Context, pluginID string) er
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, `DELETE FROM integration.plugins WHERE plugin_id = $1`, pluginID)
+	tag, err := tx.Exec(ctx, `DELETE FROM integration.plugins WHERE id = $1`, pluginID)
 	if err != nil {
 		return err
 	}
