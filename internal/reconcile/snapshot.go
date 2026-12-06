@@ -428,7 +428,8 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		result.NginxSnap.CustomSites = customSites
 	}
 	if prq, ok := q.(pluginRouteQuerier); ok {
-		if pluginRoutes, err := prq.ListEnabledPluginRoutes(ctx); err != nil {
+		platformCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+		if pluginRoutes, err := prq.ListEnabledPluginRoutes(platformCtx); err != nil {
 			return nil, err
 		} else if len(pluginRoutes) > 0 {
 			result.NginxSnap.PluginRoutes = pluginRoutes

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/config"
+	"github.com/bushixiucai/urmail/internal/mail/caddy"
+	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -255,5 +257,71 @@ func TestReconcileAndWaitRequiresDomainAndApplier(t *testing.T) {
 	}
 	if len(appliedParams[0].SpamPolicies) != 1 || appliedParams[0].SpamPolicies[0].SenderDomain != "spam.test" {
 		t.Fatalf("SpamPolicies was not passed to applier: %+v", appliedParams[0].SpamPolicies)
+	}
+}
+
+type pluginRouteMockQuerier struct {
+	*mockQuerier
+	routes []nginx.PluginRoute
+}
+
+func (m *pluginRouteMockQuerier) ListEnabledPluginRoutes(_ context.Context) ([]nginx.PluginRoute, error) {
+	return m.routes, nil
+}
+
+func (m *pluginRouteMockQuerier) PlatformListEnabledCaddySites(_ context.Context) ([]store.PlatformListEnabledCaddySitesRow, error) {
+	return nil, nil
+}
+
+func (m *pluginRouteMockQuerier) PlatformListCaddySiteRoutesBySite(_ context.Context, _ int64) ([]store.PlatformListCaddySiteRoutesBySiteRow, error) {
+	return nil, nil
+}
+
+type testVersionedStore struct {
+	*reconcile.VersionedStore
+}
+
+func (testVersionedStore) ReserveZoneSerial(_ context.Context, _, _ string, seed uint32) (uint32, error) {
+	return seed, nil
+}
+
+func TestVersionedStorePreservesPluginRoutesInCaddy(t *testing.T) {
+	cfg := &config.Config{
+		MyHostname:    "box.urmail.cn",
+		PrimaryDomain: "urmail.cn",
+		StorageRoot:   "/var/mail",
+		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
+		ListenAddr:    "127.0.0.1:8080",
+	}
+	base := &pluginRouteMockQuerier{
+		mockQuerier: &mockQuerier{},
+		routes: []nginx.PluginRoute{
+			{PluginID: "telegram-bot", PathPrefix: "/hooks/telegram/webhook", Upstream: "127.0.0.1:18082"},
+			{PluginID: "telegram-bot", PathPrefix: "/tg-app", Upstream: "127.0.0.1:18082"},
+			{PluginID: "telegram-bot", PathPrefix: "/tg-app/api", Upstream: "127.0.0.1:18082"},
+		},
+	}
+	vs := testVersionedStore{VersionedStore: &reconcile.VersionedStore{StoreQuerier: base}}
+	snap, err := reconcile.AssembleConfigContext(context.Background(), cfg, vs, "192.0.2.1", []string{"ns1.urmail.cn"})
+	if err != nil {
+		t.Fatalf("AssembleConfigContext failed: %v", err)
+	}
+	if len(snap.NginxSnap.PluginRoutes) != 3 {
+		t.Fatalf("expected 3 plugin routes via VersionedStore, got %d", len(snap.NginxSnap.PluginRoutes))
+	}
+	snap.NginxSnap.Domains = []nginx.DomainConfig{{FQDN: "urmail.cn"}}
+	files, err := caddy.GenerateWithConfig(snap.NginxSnap, caddy.RenderConfig{StaticFrontend: true})
+	if err != nil {
+		t.Fatalf("caddy.GenerateWithConfig failed: %v", err)
+	}
+	caddyfile := files[caddy.FileName]
+	for _, want := range []string{
+		"handle /hooks/telegram/webhook*",
+		"handle /tg-app*",
+		"handle /tg-app/api*",
+	} {
+		if !strings.Contains(caddyfile, want) {
+			t.Fatalf("expected %q in rendered Caddyfile:\n%s", want, caddyfile)
+		}
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	archiveStore "github.com/bushixiucai/urmail/internal/archive"
+	"github.com/bushixiucai/urmail/internal/certs"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
@@ -444,10 +445,15 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		PlatformPool: platformPool,
 	}
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() {
+		var watcherLoopback *certs.LoopbackCertificatePolicy
+		if strings.TrimSpace(cfg.MyHostname) != "" {
+			watcherLoopback = &certs.LoopbackCertificatePolicy{ServerName: cfg.MyHostname, SkipVerification: true}
+		}
 		inboundWatcher := &watcher.Watcher{
 			AppPool:      appPool,
 			PlatformPool: backgroundPool,
-			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr},
+			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr, AuthenticationSecrets: secretBox, LoopbackPolicy: watcherLoopback},
+			Secrets:      secretBox,
 			MasterUser:   strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")),
 			MasterSecret: strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")),
 			Logger:       logger,

@@ -754,7 +754,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		hosts = []string{}
 	}
 
-	_, err = tx.Exec(ctx, `
+	var isEnabled bool
+	err = tx.QueryRow(ctx, `
 		INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, updated_at)
 		VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'stopped', NOW())
 		ON CONFLICT (id) DO UPDATE
@@ -767,13 +768,38 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		    approved_hosts = EXCLUDED.approved_hosts,
 		    approved_by_operator = TRUE,
 		    updated_at = NOW()
-	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts)
+		RETURNING enabled
+	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts).Scan(&isEnabled)
 	if err != nil {
+		return err
+	}
+	if err := syncPluginEventSubscriptionsTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Events, isEnabled); err != nil {
 		return err
 	}
 
 	_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pkg.Manifest.ID)
 	return tx.Commit(ctx)
+}
+
+func syncPluginEventSubscriptionsTx(ctx context.Context, tx pgx.Tx, pluginID string, events []string, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_event_subscriptions WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, ev := range events {
+		trimmed := strings.TrimSpace(ev)
+		if trimmed == "" {
+			continue
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_event_subscriptions (plugin_id, event_type, enabled)
+			 VALUES ($1, $2, $3)
+			 ON CONFLICT (plugin_id, event_type) DO UPDATE SET enabled = EXCLUDED.enabled`,
+			pluginID, trimmed, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary, error) {
@@ -798,21 +824,36 @@ func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary,
 }
 
 func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string, enabled bool) error {
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var eventsRaw []byte
+	err = tx.QueryRow(ctx, `
 		UPDATE integration.plugins
 		SET enabled = $2,
 		    approved_by_operator = CASE WHEN $2 THEN TRUE ELSE approved_by_operator END,
 		    updated_at = NOW()
 		WHERE id = $1
-	`, pluginID, enabled)
+		RETURNING COALESCE(manifest->'events', '[]'::jsonb)
+	`, pluginID, enabled).Scan(&eventsRaw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("plugin %q not found", pluginID)
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("plugin %q not found", pluginID)
+	var events []string
+	if len(eventsRaw) > 0 {
+		_ = json.Unmarshal(eventsRaw, &events)
 	}
-	_, _ = s.pool.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pluginID)
-	return nil
+	if err := syncPluginEventSubscriptionsTx(ctx, tx, pluginID, events, enabled); err != nil {
+		return err
+	}
+	_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pluginID)
+	return tx.Commit(ctx)
 }
 
 func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version string) error {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -21,6 +22,43 @@ type ZoneVersionStore interface {
 type VersionedStore struct {
 	StoreQuerier
 	DB store.DBTX
+}
+
+// ListEnabledPluginRoutes forwards plugin route queries under platform scope
+// so VersionedStore satisfies pluginRouteQuerier in BuildSnapshot.
+func (s *VersionedStore) ListEnabledPluginRoutes(ctx context.Context) ([]nginx.PluginRoute, error) {
+	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	if prq, ok := s.StoreQuerier.(pluginRouteQuerier); ok {
+		return prq.ListEnabledPluginRoutes(ctx)
+	}
+	if s.DB != nil {
+		return db.Queries(s.DB).ListEnabledPluginRoutes(ctx)
+	}
+	return nil, nil
+}
+
+// PlatformListEnabledCaddySites forwards custom Caddy site queries under platform scope.
+func (s *VersionedStore) PlatformListEnabledCaddySites(ctx context.Context) ([]store.PlatformListEnabledCaddySitesRow, error) {
+	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	if csq, ok := s.StoreQuerier.(customSiteQuerier); ok {
+		return csq.PlatformListEnabledCaddySites(ctx)
+	}
+	if s.DB != nil {
+		return db.Queries(s.DB).PlatformListEnabledCaddySites(ctx)
+	}
+	return nil, nil
+}
+
+// PlatformListCaddySiteRoutesBySite forwards custom Caddy site route queries under platform scope.
+func (s *VersionedStore) PlatformListCaddySiteRoutesBySite(ctx context.Context, siteID int64) ([]store.PlatformListCaddySiteRoutesBySiteRow, error) {
+	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	if csq, ok := s.StoreQuerier.(customSiteQuerier); ok {
+		return csq.PlatformListCaddySiteRoutesBySite(ctx, siteID)
+	}
+	if s.DB != nil {
+		return db.Queries(s.DB).PlatformListCaddySiteRoutesBySite(ctx, siteID)
+	}
+	return nil, nil
 }
 
 // ReserveZoneSerial advances only when normalized zone content changes.
