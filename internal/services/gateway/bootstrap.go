@@ -717,6 +717,7 @@ func pluginMailboxPrincipal(mailboxID int64) principal.Principal {
 	return principal.Principal{
 		TenantID:  1,
 		MailboxID: mailboxID,
+		AuthType:  principal.AuthTypeOAuth,
 		Scopes:    []string{"mail:read", "mail:send", "mail:write"},
 	}
 }

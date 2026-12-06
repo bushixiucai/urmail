@@ -736,9 +736,18 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		return err
 	}
 
-	scopes := pkg.Manifest.Scopes
-	if scopes == nil {
-		scopes = []string{}
+	seenScopes := make(map[string]struct{})
+	scopes := make([]string, 0, len(pkg.Manifest.Scopes)+len(pkg.Manifest.Delegated))
+	for _, sc := range append(append([]string{}, pkg.Manifest.Scopes...), pkg.Manifest.Delegated...) {
+		sc = strings.TrimSpace(sc)
+		if sc == "" {
+			continue
+		}
+		if _, ok := seenScopes[sc]; ok {
+			continue
+		}
+		seenScopes[sc] = struct{}{}
+		scopes = append(scopes, sc)
 	}
 	hosts := pkg.Manifest.AllowedHosts
 	if hosts == nil {
