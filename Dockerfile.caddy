@@ -14,7 +14,8 @@ RUN cd web && npm ci --no-audit --no-fund
 COPY web/ /src/web/
 # Support both unified web/dist and split web/dist/{console,webmail,tg}.
 RUN cd web \
-    && (npm run build || (npx tsc -b && npx vite build)) \
+    && npx tsc -b \
+    && node scripts/build-apps.mjs \
     && mkdir -p /out/web/console /out/web/webmail /out/web/tg \
     && for app in console webmail tg; do \
          if [ -d "dist/$app" ]; then \
