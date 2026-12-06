@@ -57,7 +57,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			pkg.package_bytes,
 			COALESCE(p.approved_hosts, '{}'),
 			COALESCE(p.oauth_client_id, ''),
-			COALESCE(p.config_encrypted, ''::bytea)
+			COALESCE(p.config_encrypted, '')::bytea
 		FROM integration.plugins p
 		JOIN integration.plugin_packages pkg
 		  ON pkg.plugin_id = p.id AND pkg.version = p.active_version
