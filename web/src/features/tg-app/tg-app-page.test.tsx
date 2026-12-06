@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -872,5 +873,141 @@ describe("TgAppPage", () => {
     expect(window.localStorage.getItem("urmail_tg_app_prefs_v1")).toContain(
       '"autoMarkRead":false',
     );
+  });
+
+  it("hides bottom nav and anchors opaque reply footer at bottom-0 in detail view, and hides duplicate back button when native BackButton exists", async () => {
+    let backCallback: (() => void) | undefined;
+    const backButton = {
+      show: vi.fn(),
+      hide: vi.fn(),
+      onClick: vi.fn((cb: () => void) => {
+        backCallback = cb;
+      }),
+      offClick: vi.fn(),
+    };
+    const nativeWa = {
+      initData:
+        "auth_date=1796459000&user=%7B%22id%22%3A5131924767%7D&hash=abc",
+      ready: vi.fn(),
+      expand: vi.fn(),
+      colorScheme: "light" as const,
+      BackButton: backButton,
+    };
+    sdkMocks.loadTelegramSDK.mockResolvedValue(nativeWa);
+    sdkMocks.getTelegramWebApp.mockReturnValue(nativeWa);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_test_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "tiger" },
+            bindings: [
+              {
+                id: 10,
+                tenant_id: 1,
+                mailbox_id: 1,
+                mailbox_address: "tiger@urmail.cn",
+                notify_enabled: true,
+                notify_filter: [],
+              },
+            ],
+            ops_authorized: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages?")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            folder: "INBOX",
+            total: 1,
+            has_more: false,
+            messages: [
+              {
+                uid: 99,
+                subject: "SMART Alert",
+                from: "root <root@pve.w>",
+                snippet: "Offline uncorrectable sectors",
+                date: "2026-12-05T10:00:00Z",
+                seen: false,
+                flagged: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages/99")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            folder: "INBOX",
+            uid: 99,
+            subject: "SMART Alert",
+            from: [{ name: "root", email: "root@pve.w" }],
+            to: [{ email: "tiger@urmail.cn" }],
+            date: "2026-12-05T10:00:00Z",
+            seen: true,
+            flagged: false,
+            text: "Device: /dev/sdg",
+            attachments: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ folders: [{ name: "INBOX", unseen: 1 }] }),
+        { status: 200 },
+      );
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+
+    const rowSubject = await screen.findByText("SMART Alert");
+    expect(
+      screen.getByRole("navigation", { name: "Mini App Navigation" }),
+    ).toBeTruthy();
+
+    fireEvent.click(rowSubject);
+
+    await waitFor(() => {
+      expect(screen.getByText("Device: /dev/sdg")).toBeTruthy();
+    });
+
+    // Bottom tab bar is hidden in detail view
+    expect(
+      screen.queryByRole("navigation", { name: "Mini App Navigation" }),
+    ).toBeNull();
+
+    // Duplicate in-page back button is hidden when Telegram BackButton is available
+    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
+    expect(backButton.show).toHaveBeenCalled();
+
+    // Reply footer is anchored at bottom-0 with opaque background (no /95)
+    const replyBtn = screen.getByRole("button", { name: "回复" });
+    const footer = replyBtn.parentElement;
+    expect(footer?.className).toContain("bottom-0");
+    expect(footer?.className).not.toContain("bottom-14");
+    expect(footer?.className).not.toContain("/95");
+
+    // Native BackButton returns to inbox and restores bottom navigation
+    expect(backCallback).toBeDefined();
+    act(() => {
+      backCallback?.();
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("navigation", { name: "Mini App Navigation" }),
+      ).toBeTruthy();
+    });
   });
 });

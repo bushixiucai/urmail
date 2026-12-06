@@ -60,6 +60,7 @@ import {
   isArchiveFolder,
   isDraftsFolder,
   isSpamFolder,
+  TG_SAFE_BOTTOM,
   TG_SAFE_TOP,
 } from "./tg-app-utils";
 
@@ -1099,6 +1100,9 @@ export function TgAppPage() {
   }
 
   const hasMailboxes = bindings.length > 0;
+  const inDetailView =
+    activeTab === "inbox" && hasMailboxes && selectedRef !== null;
+  const hasNativeBackButton = Boolean(getTelegramWebApp()?.BackButton);
   const navCols =
     hasMailboxes && opsAuthorized
       ? "grid-cols-4"
@@ -1111,14 +1115,15 @@ export function TgAppPage() {
       className="mx-auto flex min-h-screen max-w-xl flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]"
       style={{
         paddingTop: TG_SAFE_TOP,
-        paddingBottom:
-          "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
+        paddingBottom: inDetailView
+          ? undefined
+          : `calc(3.75rem + ${TG_SAFE_BOTTOM})`,
       }}
     >
       {/* Top safe-area backdrop in Telegram fullscreen mode */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed left-0 right-0 top-0 z-40 mx-auto max-w-xl bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 backdrop-blur"
+        className="pointer-events-none fixed left-0 right-0 top-0 z-40 mx-auto max-w-xl bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]"
         style={{ height: TG_SAFE_TOP }}
       />
 
@@ -1163,6 +1168,7 @@ export function TgAppPage() {
             dark={dark}
             lightPaperInDark={appPrefs.lightEmailPaperInDark}
             imagesLoaded={imagesLoaded}
+            hideBackButton={hasNativeBackButton}
             canArchive={
               !isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)
             }
@@ -1338,15 +1344,14 @@ export function TgAppPage() {
         />
       )}
 
-      {/* Bottom Tab Bar (hidden if panel-only ops admin has only 1 tab) */}
-      {(hasMailboxes || opsAuthorized) && (
+      {/* Bottom Tab Bar (hidden if panel-only ops admin has only 1 tab, or in detail view) */}
+      {(hasMailboxes || opsAuthorized) && !inDetailView && (
         <nav
           aria-label="Mini App Navigation"
           style={{
-            paddingBottom:
-              "max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))",
+            paddingBottom: TG_SAFE_BOTTOM,
           }}
-          className={`fixed bottom-0 left-0 right-0 z-30 mx-auto grid max-w-xl border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 backdrop-blur ${navCols}`}
+          className={`fixed bottom-0 left-0 right-0 z-30 mx-auto grid max-w-xl border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))] ${navCols}`}
         >
           {hasMailboxes && (
             <button

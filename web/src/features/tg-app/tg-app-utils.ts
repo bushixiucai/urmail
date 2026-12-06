@@ -5,6 +5,9 @@ import type { TgFolder } from "./tg-app-api";
 export const TG_SAFE_TOP =
   "max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px))";
 
+export const TG_SAFE_BOTTOM =
+  "max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))";
+
 export interface SenderVisual {
   name: string;
   email: string;

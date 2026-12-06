@@ -40,6 +40,7 @@ import {
   localizeFolderName,
   parseSenderVisual,
   sortFoldersForMobile,
+  TG_SAFE_BOTTOM,
   TG_SAFE_TOP,
 } from "./tg-app-utils";
 
@@ -49,6 +50,7 @@ export interface TgMessageDetailViewProps {
   dark: boolean;
   lightPaperInDark?: boolean;
   imagesLoaded: boolean;
+  hideBackButton?: boolean;
   canArchive?: boolean;
   canSpam?: boolean;
   isDraft?: boolean;
@@ -73,6 +75,7 @@ export function TgMessageDetailView({
   dark,
   lightPaperInDark = true,
   imagesLoaded,
+  hideBackButton = false,
   canArchive = true,
   canSpam = true,
   isDraft = false,
@@ -195,22 +198,28 @@ export function TgMessageDetailView({
   const canReplyAll = (detail?.to?.length ?? 0) + (detail?.cc?.length ?? 0) > 1;
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))]">
+    <div className="flex flex-1 flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))]">
       {/* Top bar */}
       <div
         style={{ top: TG_SAFE_TOP }}
-        className="sticky z-10 flex items-center justify-between border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2 backdrop-blur"
+        className="sticky z-10 flex min-h-12 items-center justify-between border-b border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))] px-3 py-2"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-8 rounded-lg px-2 text-xs"
-          onClick={onBack}
-        >
-          <ArrowLeft className="mr-1 h-4 w-4" />
-          {t("tg_app.back", { defaultValue: "返回" })}
-        </Button>
+        {!hideBackButton ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 rounded-lg px-2 text-xs"
+            onClick={onBack}
+          >
+            <ArrowLeft className="mr-1 h-4 w-4" />
+            {t("tg_app.back", { defaultValue: "返回" })}
+          </Button>
+        ) : (
+          <span className="truncate text-xs font-medium text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
+            {detail?.folder ? localizeFolderName(detail.folder, t) : ""}
+          </span>
+        )}
 
         {detail && (
           <div className="flex items-center gap-1">
@@ -274,7 +283,12 @@ export function TgMessageDetailView({
           <div className="h-44 w-full animate-pulse rounded-xl bg-muted/50" />
         </div>
       ) : (
-        <div className="flex-1 space-y-3 pb-24">
+        <div
+          className="flex-1 space-y-3"
+          style={{
+            paddingBottom: `calc(5rem + ${TG_SAFE_BOTTOM})`,
+          }}
+        >
           {/* Subject + Sender card */}
           <div className="space-y-3 px-4 pt-3">
             <h2 className="text-base font-semibold leading-snug">
@@ -560,7 +574,12 @@ export function TgMessageDetailView({
 
       {/* Sticky reply/forward footer */}
       {detail && !loading && (
-        <div className="fixed bottom-14 left-0 right-0 z-20 mx-auto flex max-w-xl gap-2 border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 px-3 py-2 backdrop-blur">
+        <div
+          style={{
+            paddingBottom: `calc(0.5rem + ${TG_SAFE_BOTTOM})`,
+          }}
+          className="fixed bottom-0 left-0 right-0 z-20 mx-auto flex max-w-xl gap-2 border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))] px-3 pt-2"
+        >
           {isDraft && onContinueDraft ? (
             <Button
               type="button"
