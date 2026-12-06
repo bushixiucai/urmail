@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -17,11 +18,17 @@ type QueueReader interface {
 	QueueSnapshot(context.Context) (agentd.QueueSnapshot, error)
 }
 
+// CertInventoryReader reads the read-only on-disk TLS certificate inventory from urmail-agent.
+type CertInventoryReader interface {
+	CertificateInventory(context.Context) ([]agentd.CertificateInventoryItem, error)
+}
+
 // Handler exposes the internal HTTP bridge for the Telegram Bot plugin.
 type Handler struct {
 	Store   *Store
 	MailOps *MailOps
 	Queue   QueueReader
+	Certs   CertInventoryReader
 }
 
 // RegisterInternalRoutes mounts all /api/v1/internal/telegram/* routes on group.
@@ -562,7 +569,93 @@ func (h *Handler) OpsStatus(c *gin.Context) {
 		return
 	}
 	EnrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
+	EnrichOpsStatusWithCerts(c.Request.Context(), status, h.Store, h.Certs)
 	c.JSON(http.StatusOK, status)
+}
+
+// EnrichOpsStatusWithCerts merges on-disk panel and mail-domain ACME certificates
+// into status["tls_certs"], deduplicating against DB-managed certificates.
+func EnrichOpsStatusWithCerts(ctx context.Context, status map[string]any, store *Store, certs CertInventoryReader) {
+	if status == nil || certs == nil {
+		return
+	}
+	invCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	diskCerts, err := certs.CertificateInventory(invCtx)
+	if err != nil || len(diskCerts) == 0 {
+		return
+	}
+
+	tlsCerts, _ := status["tls_certs"].(map[string]any)
+	if tlsCerts == nil {
+		tlsCerts = map[string]any{
+			"total":         int64(0),
+			"expiring_soon": int64(0),
+			"error_count":   int64(0),
+		}
+		status["tls_certs"] = tlsCerts
+	}
+
+	toInt64 := func(v any) int64 {
+		switch n := v.(type) {
+		case int64:
+			return n
+		case int:
+			return int64(n)
+		case float64:
+			return int64(n)
+		default:
+			return 0
+		}
+	}
+
+	total := toInt64(tlsCerts["total"])
+	expiringSoon := toInt64(tlsCerts["expiring_soon"])
+	errorCount := toInt64(tlsCerts["error_count"])
+
+	var nextExpiry time.Time
+	if raw, ok := tlsCerts["next_expiry_at"].(string); ok && raw != "" {
+		if parsed, parseErr := time.Parse(time.RFC3339, raw); parseErr == nil {
+			nextExpiry = parsed.UTC()
+		}
+	}
+
+	var dbKeys map[string]struct{}
+	if total > 0 && store != nil {
+		if keys, keyErr := store.TLSCertificateKeys(ctx); keyErr == nil {
+			dbKeys = keys
+		}
+	}
+
+	now := time.Now().UTC()
+	expiringCutoff := now.Add(14 * 24 * time.Hour)
+	for _, dc := range diskCerts {
+		if len(dbKeys) > 0 {
+			if _, dup := dbKeys[strings.ToLower(dc.PrimaryDomain)+"|"+dc.Usage]; dup {
+				continue
+			}
+		}
+		total++
+		if dc.NotAfter != nil && !dc.NotAfter.IsZero() {
+			na := dc.NotAfter.UTC()
+			if !na.After(expiringCutoff) {
+				expiringSoon++
+			}
+			if nextExpiry.IsZero() || na.Before(nextExpiry) {
+				nextExpiry = na
+			}
+		}
+		if dc.Status == "error" || dc.Status == "expired" {
+			errorCount++
+		}
+	}
+
+	tlsCerts["total"] = total
+	tlsCerts["expiring_soon"] = expiringSoon
+	tlsCerts["error_count"] = errorCount
+	if !nextExpiry.IsZero() {
+		tlsCerts["next_expiry_at"] = nextExpiry.UTC().Format(time.RFC3339)
+	}
 }
 
 // EnrichOpsStatusWithQueue enriches an ops status map with live Postfix queue counts.

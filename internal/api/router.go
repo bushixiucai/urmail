@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -738,11 +739,17 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/auth/step-up/verify", middleware.RequireAuth(authStore), authHandler.VerifyStepUp)
 
 		if telegramStore != nil {
+			certReader, _ := opts.Queue.(telegrambridge.CertInventoryReader)
+			if certReader == nil && strings.TrimSpace(opts.AgentSocket) != "" {
+				certReader = agent.NewClient(opts.AgentSocket)
+			}
+
 			internalTelegram := v1.Group("/internal/telegram")
 			internalTelegram.Use(telegrambridge.RequireInternalAuth(opts.PluginInternalSecret, opts.DevMode))
 			telegrambridge.RegisterInternalRoutes(internalTelegram, &telegrambridge.Handler{
 				Store: telegramStore,
 				Queue: opts.Queue,
+				Certs: certReader,
 				MailOps: &telegrambridge.MailOps{
 					Store:            telegramStore,
 					Dialer:           mailboxNative.Dialer,
@@ -760,6 +767,7 @@ func New(opts Options) *gin.Engine {
 				Secrets:       opts.Secrets,
 				Store:         telegramStore,
 				Queue:         opts.Queue,
+				Certs:         certReader,
 				SelfSettings:  mailboxNative.SelfSettings,
 				RenderKey:     opts.WebmailRenderKey,
 				MiniAppSecret: telegrambridge.DeriveMiniAppSecret(opts.PlatformConfigPepper),

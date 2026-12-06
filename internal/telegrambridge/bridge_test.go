@@ -274,6 +274,91 @@ func TestEnrichOpsStatusWithQueue(t *testing.T) {
 	}
 }
 
+type stubCertInventoryReader struct {
+	certs []agentd.CertificateInventoryItem
+	err   error
+}
+
+func (s stubCertInventoryReader) CertificateInventory(context.Context) ([]agentd.CertificateInventoryItem, error) {
+	return s.certs, s.err
+}
+
+func TestEnrichOpsStatusWithCerts(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	in5Days := now.Add(5 * 24 * time.Hour)
+	in60Days := now.Add(60 * 24 * time.Hour)
+	expiredAt := now.Add(-2 * 24 * time.Hour)
+
+	// 1. Empty DB tls_certs + on-disk certs (active, expiring within 14d, expired, pending)
+	status := map[string]any{
+		"tls_certs": map[string]any{
+			"total":         int64(0),
+			"expiring_soon": int64(0),
+			"error_count":   int64(0),
+		},
+	}
+	EnrichOpsStatusWithCerts(context.Background(), status, nil, stubCertInventoryReader{
+		certs: []agentd.CertificateInventoryItem{
+			{PrimaryDomain: "box.urmail.cn", Usage: "panel", Status: "active", NotAfter: &in60Days},
+			{PrimaryDomain: "urmail.cn", Usage: "mail", Status: "expiring", NotAfter: &in5Days},
+			{PrimaryDomain: "old.example.com", Usage: "mail", Status: "expired", NotAfter: &expiredAt},
+			{PrimaryDomain: "888646.xyz", Usage: "mail", Status: "pending", NotAfter: &in60Days},
+		},
+	})
+	tls := status["tls_certs"].(map[string]any)
+	if tls["total"] != int64(4) {
+		t.Fatalf("total = %v, want 4", tls["total"])
+	}
+	if tls["expiring_soon"] != int64(2) {
+		t.Fatalf("expiring_soon = %v, want 2", tls["expiring_soon"])
+	}
+	if tls["error_count"] != int64(1) {
+		t.Fatalf("error_count = %v, want 1", tls["error_count"])
+	}
+	if tls["next_expiry_at"] != expiredAt.Format(time.RFC3339) {
+		t.Fatalf("next_expiry_at = %v, want %s", tls["next_expiry_at"], expiredAt.Format(time.RFC3339))
+	}
+
+	// 2. Merging with pre-existing DB tls_certs counts and earlier DB next_expiry_at
+	in2Days := now.Add(2 * 24 * time.Hour)
+	mergedStatus := map[string]any{
+		"tls_certs": map[string]any{
+			"total":          int64(2),
+			"expiring_soon":  int64(1),
+			"error_count":    int64(1),
+			"next_expiry_at": in2Days.Format(time.RFC3339),
+		},
+	}
+	EnrichOpsStatusWithCerts(context.Background(), mergedStatus, nil, stubCertInventoryReader{
+		certs: []agentd.CertificateInventoryItem{
+			{PrimaryDomain: "box.urmail.cn", Usage: "panel", Status: "active", NotAfter: &in60Days},
+		},
+	})
+	mergedTLS := mergedStatus["tls_certs"].(map[string]any)
+	if mergedTLS["total"] != int64(3) || mergedTLS["expiring_soon"] != int64(1) || mergedTLS["error_count"] != int64(1) {
+		t.Fatalf("merged tls_certs = %+v", mergedTLS)
+	}
+	if mergedTLS["next_expiry_at"] != in2Days.Format(time.RFC3339) {
+		t.Fatalf("merged next_expiry_at = %v, want %s", mergedTLS["next_expiry_at"], in2Days.Format(time.RFC3339))
+	}
+
+	// 3. Graceful degradation when CertInventoryReader returns an error
+	errStatus := map[string]any{
+		"tls_certs": map[string]any{
+			"total":         int64(1),
+			"expiring_soon": int64(0),
+			"error_count":   int64(0),
+		},
+	}
+	EnrichOpsStatusWithCerts(context.Background(), errStatus, nil, stubCertInventoryReader{
+		err: context.DeadlineExceeded,
+	})
+	errTLS := errStatus["tls_certs"].(map[string]any)
+	if errTLS["total"] != int64(1) {
+		t.Fatalf("error fallback total = %v, want 1", errTLS["total"])
+	}
+}
+
 func TestOpsStatusRejectsMissingChatID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

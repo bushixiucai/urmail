@@ -898,22 +898,24 @@ func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefo
 	}
 }
 
+// CertificateInventoryItem describes an on-disk panel or mail-domain TLS certificate.
+type CertificateInventoryItem struct {
+	Name          string     `json:"name"`
+	Usage         string     `json:"usage"`
+	PrimaryDomain string     `json:"primary_domain"`
+	SANs          []string   `json:"sans"`
+	Source        string     `json:"source"`
+	Issuer        string     `json:"issuer"`
+	NotBefore     *time.Time `json:"not_before,omitempty"`
+	NotAfter      *time.Time `json:"not_after,omitempty"`
+	Status        string     `json:"status"`
+	CertPath      string     `json:"cert_path"`
+}
+
 // CertificateInventory scans on-disk panel and mail-domain certificates so
 // the unified Console certificate view surfaces all existing ACME certificates.
 func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, error) {
-	type diskCertItem struct {
-		Name          string     `json:"name"`
-		Usage         string     `json:"usage"`
-		PrimaryDomain string     `json:"primary_domain"`
-		SANs          []string   `json:"sans"`
-		Source        string     `json:"source"`
-		Issuer        string     `json:"issuer"`
-		NotBefore     *time.Time `json:"not_before,omitempty"`
-		NotAfter      *time.Time `json:"not_after,omitempty"`
-		Status        string     `json:"status"`
-		CertPath      string     `json:"cert_path"`
-	}
-	items := make([]diskCertItem, 0)
+	items := make([]CertificateInventoryItem, 0)
 	now := time.Now()
 	inspectFile := func(usage, fallbackDomain, canonicalPath string) {
 		raw, err := os.ReadFile(m.target(canonicalPath)) // #nosec G304 -- canonical agent cert path.
@@ -952,7 +954,7 @@ func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, 
 		if issuer == "" && len(leaf.Issuer.Organization) > 0 {
 			issuer = leaf.Issuer.Organization[0]
 		}
-		items = append(items, diskCertItem{
+		items = append(items, CertificateInventoryItem{
 			Name:          primary,
 			Usage:         usage,
 			PrimaryDomain: primary,

@@ -36,6 +36,7 @@ type TelegramMiniAppHandler struct {
 	Store         *telegrambridge.Store
 	MailOps       *telegrambridge.MailOps
 	Queue         telegrambridge.QueueReader
+	Certs         telegrambridge.CertInventoryReader
 	SelfSettings  MailboxSelfSettingsStore
 	RenderKey     []byte
 	MiniAppSecret string
@@ -193,6 +194,7 @@ func (h *TelegramMiniAppHandler) OpsStatus(c *gin.Context) {
 		return
 	}
 	telegrambridge.EnrichOpsStatusWithQueue(c.Request.Context(), status, h.Queue)
+	telegrambridge.EnrichOpsStatusWithCerts(c.Request.Context(), status, h.Store, h.Certs)
 	status["checked_at"] = time.Now().UTC().Format(time.RFC3339)
 	c.JSON(http.StatusOK, status)
 }

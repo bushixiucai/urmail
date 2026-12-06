@@ -1925,3 +1925,32 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 	return out, nil
 }
+
+// TLSCertificateKeys returns the set of lower(primary_domain)|usage keys
+// present in public.tls_certificates for deduplicating on-disk certificates.
+func (s *Store) TLSCertificateKeys(ctx context.Context) (map[string]struct{}, error) {
+	tx, err := s.platformTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `SELECT lower(primary_domain), usage FROM public.tls_certificates`)
+	if err != nil {
+		return nil, fmt.Errorf("tls certificate keys: %w", err)
+	}
+	defer rows.Close()
+
+	keys := make(map[string]struct{})
+	for rows.Next() {
+		var domain, usage string
+		if err := rows.Scan(&domain, &usage); err != nil {
+			return nil, fmt.Errorf("tls certificate keys scan: %w", err)
+		}
+		keys[domain+"|"+usage] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tls certificate keys rows: %w", err)
+	}
+	return keys, nil
+}
