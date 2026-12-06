@@ -62,6 +62,7 @@ type BindConfirmPayload struct {
 type AttachmentDownloadPayload struct {
 	TelegramUserID int64  `json:"tg_user_id"`
 	MailboxID      int64  `json:"mailbox_id"`
+	Folder         string `json:"folder,omitempty"`
 	UID            int64  `json:"uid"`
 	PartID         string `json:"part_id"`
 	SignedURL      string `json:"signed_url,omitempty"`
@@ -382,12 +383,14 @@ func (h *MiniAppHandler) handleAuth(ctx context.Context, req PluginHTTPRequest) 
 	if err != nil {
 		bindings = []MailboxBinding{}
 	}
+	policy := h.backend.GetSelfContentPolicy(ctx)
 	return jsonResp(200, map[string]any{
 		"token":          token,
 		"expires_at":     exp.Format(time.RFC3339),
 		"telegram_user":  tgUser,
 		"bot_username":   rc.BotUsername,
-		"bindings":       bindings,
+		"content_policy": policy,
+		"bindings":       formatMiniAppBindings(bindings, policy),
 		"ops_authorized": h.bot.isOpsChat(tgUser.ID),
 	})
 }
@@ -396,6 +399,50 @@ func (h *MiniAppHandler) ensureRuntimeConfig(ctx context.Context) {
 	if rc, err := h.backend.GetRuntimeConfig(ctx); err == nil {
 		h.bot.ApplyRuntimeConfig(rc)
 	}
+}
+
+func formatMiniAppBinding(b MailboxBinding, fallbackPolicy ContentPolicy) map[string]any {
+	tid, _ := strconv.ParseInt(strings.TrimSpace(string(b.TenantID)), 10, 64)
+	if tid <= 0 {
+		tid = 1
+	}
+	senders := b.Filters.Senders
+	if senders == nil {
+		senders = []string{}
+	}
+	folders := b.Filters.Folders
+	if folders == nil {
+		folders = []string{}
+	}
+	pol := b.ContentPolicy
+	if pol == "" {
+		pol = fallbackPolicy
+	}
+	return map[string]any{
+		"id":                    b.ID,
+		"tenant_id":             tid,
+		"mailbox_id":            b.MailboxID,
+		"mailbox_address":       b.MailboxAddress,
+		"telegram_chat_id":      b.TelegramChatID,
+		"telegram_username":     b.TelegramUsername,
+		"locale":                b.Locale,
+		"is_default":            b.IsDefault,
+		"notify_enabled":        b.NotifyEnabled,
+		"auto_summary_on_match": b.AutoSummaryOnMatch,
+		"content_policy":        pol,
+		"filters": map[string]any{
+			"senders": senders,
+			"folders": folders,
+		},
+	}
+}
+
+func formatMiniAppBindings(bindings []MailboxBinding, fallbackPolicy ContentPolicy) []map[string]any {
+	out := make([]map[string]any, 0, len(bindings))
+	for _, b := range bindings {
+		out = append(out, formatMiniAppBinding(b, fallbackPolicy))
+	}
+	return out
 }
 
 func (h *MiniAppHandler) handleMe(ctx context.Context, claims *MiniAppClaims) PluginHTTPResponse {
@@ -407,11 +454,13 @@ func (h *MiniAppHandler) handleMe(ctx context.Context, claims *MiniAppClaims) Pl
 	if bindings == nil {
 		bindings = []MailboxBinding{}
 	}
+	policy := h.backend.GetSelfContentPolicy(ctx)
 	return jsonResp(200, map[string]any{
 		"telegram_user_id":  claims.TelegramUserID,
 		"telegram_username": claims.TelegramUsername,
 		"locale":            claims.Locale,
-		"bindings":          bindings,
+		"content_policy":    policy,
+		"bindings":          formatMiniAppBindings(bindings, policy),
 		"ops_authorized":    h.bot.isOpsChat(claims.TelegramUserID),
 	})
 }
@@ -432,6 +481,42 @@ func (h *MiniAppHandler) handleOpsStatus(ctx context.Context, claims *MiniAppCla
 	return jsonResp(200, status)
 }
 
+func mapHostSummaryToMiniAppItem(mbID int64, mbAddr, fallbackFolder string, m HostMailSummary) map[string]any {
+	id := mbID
+	if m.MailboxID > 0 {
+		id = m.MailboxID
+	}
+	addr := mbAddr
+	if m.MailboxAddress != "" {
+		addr = m.MailboxAddress
+	}
+	fld := m.Folder
+	if fld == "" {
+		fld = fallbackFolder
+	}
+	var dateVal any
+	if m.Date != nil {
+		dateVal = m.Date.UTC().Format(time.RFC3339)
+	} else if !m.ReceivedAt.IsZero() {
+		dateVal = m.ReceivedAt.UTC().Format(time.RFC3339)
+	}
+	return map[string]any{
+		"mailbox_id":      id,
+		"mailbox_address": addr,
+		"folder":          fld,
+		"uid":             m.UID,
+		"uid_validity":    m.UIDValidity,
+		"subject":         m.Subject,
+		"from":            m.From,
+		"to":              strings.Join(m.To, ", "),
+		"snippet":         m.Snippet,
+		"unread":          !m.Seen,
+		"flagged":         m.Flagged,
+		"has_attachments": m.HasAttachments,
+		"date":            dateVal,
+	}
+}
+
 func (h *MiniAppHandler) handleUnifiedMessages(ctx context.Context, req PluginHTTPRequest, claims *MiniAppClaims) PluginHTTPResponse {
 	q, _ := url.ParseQuery(req.Query)
 	folder := strings.TrimSpace(q.Get("folder"))
@@ -439,48 +524,69 @@ func (h *MiniAppHandler) handleUnifiedMessages(ctx context.Context, req PluginHT
 		folder = "INBOX"
 	}
 	searchQ := strings.TrimSpace(q.Get("q"))
-	limit := parseIntQuery(q.Get("limit"), 20, 1, 50)
+	unreadOnly := q.Get("unread_only") == "true" || q.Get("unread_only") == "1"
+	starredOnly := q.Get("starred_only") == "true" || q.Get("starred_only") == "1"
+	limit := parseIntQuery(q.Get("limit"), 25, 1, 50)
 	offset := parseIntQuery(q.Get("offset"), 0, 0, 10000)
 
 	bindings, err := h.backend.ListMailboxes(ctx, claims.TelegramUserID)
 	if err != nil {
 		return mapBackendError(err)
 	}
-	type unifiedItem struct {
-		HostMailSummary
-		MailboxID      int64  `json:"mailbox_id"`
-		MailboxAddress string `json:"mailbox_address"`
+	type unifiedEntry struct {
+		item   map[string]any
+		sortAt time.Time
+		uid    int64
 	}
-	var all []unifiedItem
+	var all []unifiedEntry
+	total := 0
+	anyMore := false
 	for _, mb := range bindings {
-		msgs, err := h.backend.ListMessages(ctx, mb.MailboxID, folder, searchQ, limit+offset, 0)
+		res, err := h.backend.ListMessagesFull(ctx, mb.MailboxID, folder, searchQ, unreadOnly, starredOnly, limit+offset, 0)
 		if err != nil {
 			continue
 		}
-		for _, m := range msgs {
-			all = append(all, unifiedItem{
-				HostMailSummary: m,
-				MailboxID:       mb.MailboxID,
-				MailboxAddress:  mb.MailboxAddress,
+		total += res.Total
+		if res.HasMore {
+			anyMore = true
+		}
+		for _, m := range res.Messages {
+			sortAt := m.ReceivedAt
+			if m.Date != nil {
+				sortAt = *m.Date
+			}
+			all = append(all, unifiedEntry{
+				item:   mapHostSummaryToMiniAppItem(mb.MailboxID, mb.MailboxAddress, folder, m),
+				sortAt: sortAt,
+				uid:    m.UID,
 			})
 		}
 	}
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].ReceivedAt.After(all[j].ReceivedAt)
+	sort.SliceStable(all, func(i, j int) bool {
+		if !all[i].sortAt.Equal(all[j].sortAt) {
+			return all[i].sortAt.After(all[j].sortAt)
+		}
+		return all[i].uid > all[j].uid
 	})
-	total := len(all)
-	if offset >= total {
-		all = []unifiedItem{}
+	if offset >= len(all) {
+		all = nil
 	} else {
 		end := offset + limit
-		if end > total {
-			end = total
+		if end > len(all) {
+			anyMore = true
+			end = len(all)
 		}
 		all = all[offset:end]
 	}
+	items := make([]map[string]any, 0, len(all))
+	for _, e := range all {
+		items = append(items, e.item)
+	}
 	return jsonResp(200, map[string]any{
-		"messages": all,
-		"total":    total,
+		"total":           total,
+		"has_more":        anyMore || offset+len(items) < total,
+		"mailboxes_count": len(bindings),
+		"messages":        items,
 	})
 }
 
@@ -531,8 +637,10 @@ func (h *MiniAppHandler) handleUpdateBinding(ctx context.Context, req PluginHTTP
 		return jsonResp(400, map[string]string{"error": "INVALID_MAILBOX_ID"})
 	}
 	var body struct {
-		IsDefault     *bool `json:"is_default"`
-		NotifyEnabled *bool `json:"notify_enabled"`
+		IsDefault          *bool               `json:"is_default"`
+		NotifyEnabled      *bool               `json:"notify_enabled"`
+		AutoSummaryOnMatch *bool               `json:"auto_summary_on_match"`
+		Filters            *NotificationFilter `json:"filters"`
 	}
 	if err := decodeJSONBody(req.BodyB64, &body); err != nil {
 		return jsonResp(400, map[string]string{"error": "INVALID_PARAMS"})
@@ -547,16 +655,32 @@ func (h *MiniAppHandler) handleUpdateBinding(ctx context.Context, req PluginHTTP
 			if body.IsDefault != nil {
 				patch["is_active_selection"] = *body.IsDefault
 			}
+			prefs := cloneAnyMap(link.Preferences)
+			prefsChanged := false
 			if body.NotifyEnabled != nil {
-				prefs := cloneAnyMap(link.Preferences)
 				prefs["notify_enabled"] = *body.NotifyEnabled
+				prefsChanged = true
+			}
+			if body.AutoSummaryOnMatch != nil {
+				prefs["auto_summary_on_match"] = *body.AutoSummaryOnMatch
+				prefsChanged = true
+			}
+			if body.Filters != nil {
+				prefs["filters"] = body.Filters
+				prefsChanged = true
+			}
+			if prefsChanged {
 				patch["preferences"] = prefs
 			}
 			updated, err := h.backend.PatchLink(ctx, link.ID, patch)
 			if err != nil {
 				return mapBackendError(err)
 			}
-			return jsonResp(200, linkToMailboxBinding(updated))
+			mb := linkToMailboxBinding(updated)
+			policy := h.backend.GetSelfContentPolicy(ctx)
+			return jsonResp(200, map[string]any{
+				"binding": formatMiniAppBinding(mb, policy),
+			})
 		}
 	}
 	return jsonResp(404, map[string]string{"error": "BINDING_NOT_FOUND"})
@@ -577,7 +701,7 @@ func (h *MiniAppHandler) handleDeleteBinding(ctx context.Context, claims *MiniAp
 	if res.RemovedCount == 0 {
 		return jsonResp(404, map[string]string{"error": "BINDING_NOT_FOUND"})
 	}
-	return jsonResp(200, map[string]any{"ok": true})
+	return jsonResp(200, map[string]any{"status": "ok"})
 }
 
 func (h *MiniAppHandler) routeMailboxSubpath(ctx context.Context, req PluginHTTPRequest, claims *MiniAppClaims, sub string) PluginHTTPResponse {
@@ -609,30 +733,21 @@ func (h *MiniAppHandler) routeMailboxSubpath(ctx context.Context, req PluginHTTP
 
 	switch {
 	case req.Method == "GET" && rest == "preferences":
-		mb := linkToMailboxBinding(*activeLink)
-		return jsonResp(200, map[string]any{
-			"mailbox_id":            mb.MailboxID,
-			"notify_enabled":        mb.NotifyEnabled,
-			"auto_summary_on_match": mb.AutoSummaryOnMatch,
-			"filters":               mb.Filters,
-			"locale":                mb.Locale,
-		})
+		prefs, err := h.backend.GetMailboxPreferences(ctx, mbID)
+		if err != nil {
+			return mapBackendError(err)
+		}
+		return jsonResp(200, prefs)
 	case req.Method == "PATCH" && rest == "preferences":
 		var patch map[string]any
 		if err := decodeJSONBody(req.BodyB64, &patch); err != nil {
 			return jsonResp(400, map[string]string{"error": "INVALID_PARAMS"})
 		}
-		prefs := cloneAnyMap(activeLink.Preferences)
-		for _, k := range []string{"notify_enabled", "auto_summary_on_match", "filters", "locale"} {
-			if v, exists := patch[k]; exists {
-				prefs[k] = v
-			}
-		}
-		updated, err := h.backend.PatchLink(ctx, activeLink.ID, map[string]any{"preferences": prefs})
+		updated, err := h.backend.UpdateMailboxPreferences(ctx, mbID, patch)
 		if err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(200, linkToMailboxBinding(updated))
+		return jsonResp(200, updated)
 
 	case req.Method == "GET" && rest == "folders":
 		folders, err := h.backend.ListFolders(ctx, mbID)
@@ -647,16 +762,31 @@ func (h *MiniAppHandler) routeMailboxSubpath(ctx context.Context, req PluginHTTP
 		if folder == "" {
 			folder = "INBOX"
 		}
-		msgs, err := h.backend.ListMessages(ctx, mbID, folder, q.Get("q"), parseIntQuery(q.Get("limit"), 20, 1, 100), parseIntQuery(q.Get("offset"), 0, 0, 10000))
+		unreadOnly := q.Get("unread_only") == "true" || q.Get("unread_only") == "1"
+		starredOnly := q.Get("starred_only") == "true" || q.Get("starred_only") == "1"
+		res, err := h.backend.ListMessagesFull(ctx, mbID, folder, q.Get("q"), unreadOnly, starredOnly, parseIntQuery(q.Get("limit"), 25, 1, 100), parseIntQuery(q.Get("offset"), 0, 0, 10000))
 		if err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(200, map[string]any{"messages": msgs})
+		mb := linkToMailboxBinding(*activeLink)
+		items := make([]map[string]any, 0, len(res.Messages))
+		for _, m := range res.Messages {
+			items = append(items, mapHostSummaryToMiniAppItem(mb.MailboxID, mb.MailboxAddress, folder, m))
+		}
+		return jsonResp(200, map[string]any{
+			"mailbox_id":      mb.MailboxID,
+			"mailbox_address": mb.MailboxAddress,
+			"folder":          folder,
+			"total":           res.Total,
+			"has_more":        res.HasMore,
+			"messages":        items,
+		})
 
 	case req.Method == "POST" && rest == "messages/batch-action":
 		var body struct {
-			UIDs    []int64 `json:"uids"`
-			Action  string  `json:"action"`
+			Folder  string   `json:"folder"`
+			UIDs    []int64  `json:"uids"`
+			Action  string   `json:"action"`
 			Actions []string `json:"actions"`
 		}
 		if err := decodeJSONBody(req.BodyB64, &body); err != nil || len(body.UIDs) == 0 {
@@ -669,28 +799,19 @@ func (h *MiniAppHandler) routeMailboxSubpath(ctx context.Context, req PluginHTTP
 		if len(actions) == 0 {
 			return jsonResp(400, map[string]string{"error": "INVALID_PARAMS"})
 		}
-		for _, uid := range body.UIDs {
-			if err := h.backend.ApplyMessageActions(ctx, mbID, uid, actions); err != nil {
-				return mapBackendError(err)
-			}
+		if err := h.backend.ApplyMessageActionsWithFolder(ctx, mbID, body.Folder, body.UIDs, actions); err != nil {
+			return mapBackendError(err)
 		}
-		return jsonResp(200, map[string]any{"ok": true, "updated": len(body.UIDs)})
+		return jsonResp(200, map[string]any{"status": "ok", "count": len(body.UIDs)})
 
 	case req.Method == "GET" && rest == "contacts":
-		msgs, err := h.backend.ListMessages(ctx, mbID, "INBOX", "", 30, 0)
+		q, _ := url.ParseQuery(req.Query)
+		contacts, err := h.backend.ListContacts(ctx, mbID, q.Get("q"), parseIntQuery(q.Get("limit"), 20, 1, 50))
 		if err != nil {
 			return mapBackendError(err)
 		}
-		seen := make(map[string]struct{})
-		contacts := make([]string, 0)
-		for _, m := range msgs {
-			addr := strings.TrimSpace(m.From)
-			if addr != "" {
-				if _, exists := seen[addr]; !exists {
-					seen[addr] = struct{}{}
-					contacts = append(contacts, addr)
-				}
-			}
+		if contacts == nil {
+			contacts = []map[string]any{}
 		}
 		return jsonResp(200, map[string]any{"contacts": contacts})
 
@@ -703,7 +824,10 @@ func (h *MiniAppHandler) routeMailboxSubpath(ctx context.Context, req PluginHTTP
 		if err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(202, res)
+		return jsonResp(200, map[string]any{
+			"status":     "ok",
+			"message_id": res.MessageID,
+		})
 
 	case strings.HasPrefix(rest, "messages/"):
 		return h.routeMessageSubpath(ctx, req, claims, mbID, strings.TrimPrefix(rest, "messages/"))
@@ -720,17 +844,68 @@ func (h *MiniAppHandler) routeMessageSubpath(ctx context.Context, req PluginHTTP
 	}
 	if !hasTail {
 		if req.Method == "GET" {
-			detail, err := h.backend.GetMessage(ctx, mbID, uid)
+			q, _ := url.ParseQuery(req.Query)
+			folder := strings.TrimSpace(q.Get("folder"))
+			if folder == "" {
+				folder = "INBOX"
+			}
+			detail, err := h.backend.GetMessageWithOpts(ctx, mbID, uid, q)
 			if err != nil {
 				return mapBackendError(err)
 			}
-			return jsonResp(200, detail)
+			fromAddrs := detail.FromAddresses
+			if len(fromAddrs) == 0 && strings.TrimSpace(detail.From) != "" {
+				fromAddrs = []HostMailAddress{{Email: detail.From}}
+			}
+			toAddrs := detail.ToAddresses
+			if len(toAddrs) == 0 && len(detail.To) > 0 {
+				toAddrs = make([]HostMailAddress, 0, len(detail.To))
+				for _, addr := range detail.To {
+					toAddrs = append(toAddrs, HostMailAddress{Email: addr})
+				}
+			}
+			htmlOut := detail.SanitizedHTML
+			if htmlOut == "" {
+				htmlOut = detail.HTMLBody
+			}
+			var dateVal any
+			if detail.Date != nil {
+				dateVal = detail.Date.UTC().Format(time.RFC3339)
+			} else if !detail.ReceivedAt.IsZero() {
+				dateVal = detail.ReceivedAt.UTC().Format(time.RFC3339)
+			}
+			return jsonResp(200, map[string]any{
+				"tenant_id":            1,
+				"mailbox_id":           mbID,
+				"folder":               folder,
+				"uid":                  detail.UID,
+				"uid_validity":         detail.UIDValidity,
+				"subject":              detail.Subject,
+				"from":                 fromAddrs,
+				"to":                   toAddrs,
+				"cc":                   detail.CcAddresses,
+				"reply_to":             detail.ReplyToAddresses,
+				"date":                 dateVal,
+				"message_id":           detail.MessageID,
+				"text":                 detail.TextBody,
+				"html":                 htmlOut,
+				"has_remote_images":    detail.HasRemoteImages,
+				"remote_images_loaded": detail.RemoteImagesLoaded,
+				"unread":               !detail.Seen,
+				"flagged":              detail.Flagged,
+				"attachments":          detail.Attachments,
+			})
 		}
 		return jsonResp(404, map[string]string{"error": "NOT_FOUND"})
 	}
 
 	switch {
 	case req.Method == "POST" && tail == "summarize":
+		q, _ := url.ParseQuery(req.Query)
+		folder := strings.TrimSpace(q.Get("folder"))
+		if folder == "" {
+			folder = "INBOX"
+		}
 		var body struct {
 			Language string `json:"language"`
 			MaxWords int    `json:"max_words"`
@@ -739,14 +914,18 @@ func (h *MiniAppHandler) routeMessageSubpath(ctx context.Context, req PluginHTTP
 		if body.Language == "" {
 			body.Language = claims.Locale
 		}
-		res, err := h.backend.SummarizeMessage(ctx, mbID, uid, body.Language, body.MaxWords)
+		res, err := h.backend.SummarizeMessage(ctx, mbID, uid, folder, body.Language, body.MaxWords)
 		if err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(200, res)
+		return jsonResp(200, map[string]any{
+			"summary":      res.Summary,
+			"summary_text": res.Summary,
+		})
 
 	case req.Method == "POST" && tail == "action":
 		var body struct {
+			Folder  string   `json:"folder"`
 			Action  string   `json:"action"`
 			Actions []string `json:"actions"`
 		}
@@ -760,51 +939,50 @@ func (h *MiniAppHandler) routeMessageSubpath(ctx context.Context, req PluginHTTP
 		if len(actions) == 0 {
 			return jsonResp(400, map[string]string{"error": "INVALID_PARAMS"})
 		}
-		if err := h.backend.ApplyMessageActions(ctx, mbID, uid, actions); err != nil {
+		if err := h.backend.ApplyMessageActionsWithFolder(ctx, mbID, body.Folder, []int64{uid}, actions); err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(200, map[string]any{"ok": true})
+		return jsonResp(200, map[string]any{"status": "ok"})
 
 	case req.Method == "POST" && tail == "move":
 		var body struct {
+			Folder       string `json:"folder"`
 			TargetFolder string `json:"target_folder"`
 		}
 		if err := decodeJSONBody(req.BodyB64, &body); err != nil || strings.TrimSpace(body.TargetFolder) == "" {
 			return jsonResp(400, map[string]string{"error": "INVALID_PARAMS"})
 		}
-		if err := h.backend.MoveMessage(ctx, mbID, uid, strings.TrimSpace(body.TargetFolder)); err != nil {
+		if err := h.backend.MoveMessageWithFolder(ctx, mbID, uid, body.Folder, strings.TrimSpace(body.TargetFolder)); err != nil {
 			return mapBackendError(err)
 		}
-		return jsonResp(200, map[string]any{"ok": true})
+		return jsonResp(200, map[string]any{"status": "ok"})
 
 	case req.Method == "POST" && strings.HasPrefix(tail, "attachments/") && strings.HasSuffix(tail, "/link"):
+		q, _ := url.ParseQuery(req.Query)
+		folder := strings.TrimSpace(q.Get("folder"))
+		if folder == "" {
+			folder = "INBOX"
+		}
 		partID := strings.TrimSuffix(strings.TrimPrefix(tail, "attachments/"), "/link")
-		links, err := h.backend.CreateAttachmentLinks(ctx, mbID, uid, []string{partID})
-		if err != nil {
-			return mapBackendError(err)
-		}
-		if len(links) == 0 {
-			return jsonResp(404, map[string]string{"error": "ATTACHMENT_NOT_FOUND"})
-		}
 		secret, err := h.ensureSecret(ctx)
 		if err != nil {
 			return jsonResp(500, map[string]string{"error": "INTERNAL_ERROR"})
 		}
+		exp := h.now().Add(5 * time.Minute)
 		dlTok, err := SignAttachmentDownloadToken(secret, AttachmentDownloadPayload{
 			TelegramUserID: claims.TelegramUserID,
 			MailboxID:      mbID,
+			Folder:         folder,
 			UID:            uid,
 			PartID:         partID,
-			SignedURL:      links[0].URL,
-			ExpiresAt:      h.now().Add(5 * time.Minute).Unix(),
+			ExpiresAt:      exp.Unix(),
 		})
 		if err != nil {
 			return jsonResp(500, map[string]string{"error": "INTERNAL_ERROR"})
 		}
 		return jsonResp(200, map[string]any{
 			"url":        tgAppAPIPrefix + "/download/" + url.PathEscape(dlTok),
-			"direct_url": links[0].URL,
-			"expires_at": links[0].ExpiresAt,
+			"expires_at": exp.Format(time.RFC3339),
 		})
 	}
 
@@ -824,14 +1002,28 @@ func (h *MiniAppHandler) handleDownloadByToken(ctx context.Context, rawToken str
 	if err != nil {
 		return jsonResp(401, map[string]string{"error": "INVALID_TOKEN"})
 	}
-	if payload.SignedURL == "" {
+	att, err := h.backend.GetAttachmentData(ctx, payload.MailboxID, payload.UID, payload.Folder, payload.PartID)
+	if err != nil || att.DataB64 == "" {
 		return jsonResp(404, map[string]string{"error": "ATTACHMENT_NOT_FOUND"})
 	}
+	filename := strings.TrimSpace(att.Filename)
+	if filename == "" {
+		filename = "attachment.bin"
+	}
+	ct := strings.TrimSpace(att.ContentType)
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
 	return PluginHTTPResponse{
-		Status: 302,
+		Status: 200,
 		Headers: map[string]string{
-			"Location": payload.SignedURL,
+			"Content-Type":            ct,
+			"Content-Disposition":     `attachment; filename*=UTF-8''` + url.PathEscape(filename),
+			"Content-Security-Policy": "default-src 'none'; sandbox",
+			"X-Content-Type-Options":  "nosniff",
+			"Cache-Control":           "no-store",
 		},
+		BodyB64: att.DataB64,
 	}
 }
 

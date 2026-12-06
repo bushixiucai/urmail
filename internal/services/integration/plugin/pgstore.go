@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -852,13 +853,40 @@ func (s *PGStore) ListAccountLinks(ctx context.Context, tenantID int64, filter A
 func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
 	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if isActiveSelection != nil && *isActiveSelection {
+			var pluginID, extSubj string
+			err := tx.QueryRow(ctx,
+				`SELECT plugin_id, external_subject
+				 FROM integration.plugin_account_links
+				 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
+				tenantID, linkID,
+			).Scan(&pluginID, &extSubj)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrAccountLinkNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx,
+				`UPDATE integration.plugin_account_links
+				 SET is_active_selection = false
+				 WHERE tenant_id = $1 AND plugin_id = $2 AND external_subject = $3 AND id <> $4 AND revoked_at IS NULL`,
+				tenantID, pluginID, extSubj, linkID,
+			); err != nil {
+				return err
+			}
+		}
+
 		var prefsArg []byte
-		if len(preferences) > 0 {
-			prefsArg = []byte(preferences)
+		if trimmed := strings.TrimSpace(string(preferences)); trimmed != "" && trimmed != "null" {
+			prefsArg = []byte(trimmed)
 		}
 		err := tx.QueryRow(ctx,
 			`UPDATE integration.plugin_account_links
-			 SET preferences = COALESCE($3, preferences),
+			 SET preferences = CASE
+			         WHEN $3::jsonb IS NULL THEN preferences
+			         ELSE COALESCE(preferences, '{}'::jsonb) || ($3::jsonb - 'sealed_mail_secret' - 'app_password_id')
+			     END,
 			     is_active_selection = COALESCE($4, is_active_selection)
 			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
 			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,

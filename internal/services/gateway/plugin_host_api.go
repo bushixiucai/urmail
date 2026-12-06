@@ -100,38 +100,92 @@ type AccountLinkPatch struct {
 
 // PluginMailFolder describes an IMAP folder for a delegated mailbox.
 type PluginMailFolder struct {
-	Name        string `json:"name"`
-	UnreadCount int    `json:"unread_count"`
-	TotalCount  int    `json:"total_count"`
+	Name        string   `json:"name"`
+	Delimiter   string   `json:"delimiter,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	UnreadCount int      `json:"unread_count"`
+	TotalCount  int      `json:"total_count"`
+	Unread      int      `json:"unread"`
+	Unseen      int      `json:"unseen"`
+	Total       int      `json:"total"`
+	Messages    int      `json:"messages"`
 }
 
 // PluginListMessagesOpts configures GET /mailboxes/:id/messages.
 type PluginListMessagesOpts struct {
-	Folder string
-	Limit  int
-	Offset int
-	Query  string
+	Folder      string
+	Limit       int
+	Offset      int
+	Query       string
+	UnreadOnly  bool
+	StarredOnly bool
+}
+
+// PluginGetMessageOpts configures GET /mailboxes/:id/messages/:uid.
+type PluginGetMessageOpts struct {
+	Folder     string
+	LoadImages string
+	MarkSeen   string
+	Theme      string
+}
+
+// PluginMailListResult contains a paginated list of message summaries.
+type PluginMailListResult struct {
+	MailboxID      int64                      `json:"mailbox_id,omitempty"`
+	MailboxAddress string                     `json:"mailbox_address,omitempty"`
+	Folder         string                     `json:"folder,omitempty"`
+	Total          int                        `json:"total"`
+	HasMore        bool                       `json:"has_more"`
+	Messages       []PluginMailMessageSummary `json:"messages"`
 }
 
 // PluginMailMessageSummary contains metadata-only message fields.
 type PluginMailMessageSummary struct {
-	UID        int64     `json:"uid"`
-	Folder     string    `json:"folder"`
-	From       string    `json:"from"`
-	To         []string  `json:"to,omitempty"`
-	Subject    string    `json:"subject"`
-	Snippet    string    `json:"snippet,omitempty"`
-	Seen       bool      `json:"seen"`
-	Flagged    bool      `json:"flagged"`
-	ReceivedAt time.Time `json:"received_at"`
+	MailboxID      int64      `json:"mailbox_id,omitempty"`
+	MailboxAddress string     `json:"mailbox_address,omitempty"`
+	UID            int64      `json:"uid"`
+	UIDValidity    uint32     `json:"uid_validity,omitempty"`
+	Folder         string     `json:"folder"`
+	From           string     `json:"from"`
+	To             []string   `json:"to,omitempty"`
+	Subject        string     `json:"subject"`
+	Snippet        string     `json:"snippet,omitempty"`
+	Seen           bool       `json:"seen"`
+	Unread         bool       `json:"unread"`
+	Flagged        bool       `json:"flagged"`
+	HasAttachments bool       `json:"has_attachments"`
+	ReceivedAt     time.Time  `json:"received_at"`
+	Date           *time.Time `json:"date,omitempty"`
+}
+
+// PluginMailAddress represents a structured email address.
+type PluginMailAddress struct {
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email"`
 }
 
 // PluginMailMessageDetail contains full message details including body and attachments.
 type PluginMailMessageDetail struct {
 	PluginMailMessageSummary
-	TextBody    string                 `json:"text_body,omitempty"`
-	HTMLBody    string                 `json:"html_body,omitempty"`
-	Attachments []PluginAttachmentMeta `json:"attachments,omitempty"`
+	TenantID           int64                  `json:"tenant_id,omitempty"`
+	FromAddresses      []PluginMailAddress    `json:"from_addresses,omitempty"`
+	ToAddresses        []PluginMailAddress    `json:"to_addresses,omitempty"`
+	CcAddresses        []PluginMailAddress    `json:"cc_addresses,omitempty"`
+	ReplyToAddresses   []PluginMailAddress    `json:"reply_to_addresses,omitempty"`
+	MessageID          string                 `json:"message_id,omitempty"`
+	TextBody           string                 `json:"text_body,omitempty"`
+	HTMLBody           string                 `json:"html_body,omitempty"`
+	SanitizedHTML      string                 `json:"sanitized_html,omitempty"`
+	HasRemoteImages    bool                   `json:"has_remote_images,omitempty"`
+	RemoteImagesLoaded bool                   `json:"remote_images_loaded,omitempty"`
+	Attachments        []PluginAttachmentMeta `json:"attachments,omitempty"`
+}
+
+// PluginAttachmentData holds base64-encoded attachment bytes.
+type PluginAttachmentData struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	DataB64     string `json:"data_b64"`
 }
 
 // PluginAttachmentMeta describes a message attachment.
@@ -156,14 +210,25 @@ type PluginAttachmentLink struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// PluginSendAttachment describes an outbound email attachment.
+type PluginSendAttachment struct {
+	Filename      string `json:"filename"`
+	ContentType   string `json:"content_type"`
+	ContentBase64 string `json:"content_base64"`
+}
+
 // PluginSendRequest sends an email on behalf of a delegated mailbox.
 type PluginSendRequest struct {
-	To        []string `json:"to" binding:"required,min=1"`
-	Cc        []string `json:"cc,omitempty"`
-	Subject   string   `json:"subject" binding:"required"`
-	TextBody  string   `json:"text_body,omitempty"`
-	HTMLBody  string   `json:"html_body,omitempty"`
-	InReplyTo string   `json:"in_reply_to,omitempty"`
+	To          []string               `json:"to" binding:"required,min=1"`
+	Cc          []string               `json:"cc,omitempty"`
+	Bcc         []string               `json:"bcc,omitempty"`
+	Subject     string                 `json:"subject"`
+	Body        string                 `json:"body,omitempty"`
+	TextBody    string                 `json:"text_body,omitempty"`
+	HTMLBody    string                 `json:"html_body,omitempty"`
+	InReplyTo   string                 `json:"in_reply_to,omitempty"`
+	References  string                 `json:"references,omitempty"`
+	Attachments []PluginSendAttachment `json:"attachments,omitempty"`
 }
 
 // PluginSendResult reports the queued message identifier.
@@ -174,15 +239,17 @@ type PluginSendResult struct {
 
 // PluginSummarizeRequest requests an AI summary of a message.
 type PluginSummarizeRequest struct {
+	Folder   string `json:"folder,omitempty"`
 	Language string `json:"language,omitempty"`
 	MaxWords int    `json:"max_words,omitempty"`
 }
 
 // PluginSummarizeResult contains the generated AI summary.
 type PluginSummarizeResult struct {
-	Summary  string `json:"summary"`
-	Language string `json:"language,omitempty"`
-	Model    string `json:"model,omitempty"`
+	Summary     string `json:"summary"`
+	SummaryText string `json:"summary_text,omitempty"`
+	Language    string `json:"language,omitempty"`
+	Model       string `json:"model,omitempty"`
 }
 
 // PluginApprovalRespondRequest carries a user's approval decision for a login challenge.
@@ -233,11 +300,15 @@ type PluginHostStore interface {
 // PluginMailProxy abstracts delegated mailbox read/action/send operations.
 type PluginMailProxy interface {
 	ListFolders(ctx context.Context, mailboxID int64) ([]PluginMailFolder, error)
-	ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) ([]PluginMailMessageSummary, error)
-	GetMessage(ctx context.Context, mailboxID int64, uid int64) (PluginMailMessageDetail, error)
-	ApplyMessageActions(ctx context.Context, mailboxID int64, uid int64, actions []string) error
-	MoveMessage(ctx context.Context, mailboxID int64, uid int64, targetFolder string) error
+	ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) (PluginMailListResult, error)
+	GetMessage(ctx context.Context, mailboxID, uid int64, opts PluginGetMessageOpts) (PluginMailMessageDetail, error)
+	ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string) error
+	MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string) error
 	CreateAttachmentLinks(ctx context.Context, mailboxID int64, req PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error)
+	GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string) (PluginAttachmentData, error)
+	GetMailboxPreferences(ctx context.Context, mailboxID int64) (map[string]any, error)
+	UpdateMailboxPreferences(ctx context.Context, mailboxID int64, patch map[string]any) (map[string]any, error)
+	ListContacts(ctx context.Context, mailboxID int64, q string, limit int) ([]map[string]any, error)
 	SendMessage(ctx context.Context, mailboxID int64, req PluginSendRequest) (PluginSendResult, error)
 }
 
@@ -288,10 +359,15 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.GET("/mailboxes/:id/folders", h.listFolders)
 	rg.GET("/mailboxes/:id/messages", h.listMessages)
 	rg.GET("/mailboxes/:id/messages/:uid", h.getMessage)
+	rg.POST("/mailboxes/:id/messages/actions", h.batchMessageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/actions", h.messageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/move", h.moveMessage)
 	rg.POST("/mailboxes/:id/messages/:uid/summarize", h.summarizeMessage)
+	rg.GET("/mailboxes/:id/messages/:uid/attachments/:part_id", h.getAttachment)
 	rg.POST("/mailboxes/:id/attachments/links", h.attachmentLinks)
+	rg.GET("/mailboxes/:id/preferences", h.getMailboxPreferences)
+	rg.PATCH("/mailboxes/:id/preferences", h.updateMailboxPreferences)
+	rg.GET("/mailboxes/:id/contacts", h.listContacts)
 	rg.POST("/mailboxes/:id/send", h.sendMessage)
 
 	rg.POST("/approvals/:challenge_id/respond", h.respondApproval)
@@ -612,17 +688,22 @@ func (h *pluginHostHandler) listMessages(c *gin.Context) {
 		return
 	}
 	opts := PluginListMessagesOpts{
-		Folder: strings.TrimSpace(c.DefaultQuery("folder", "INBOX")),
-		Limit:  parseIntDefault(c.Query("limit"), 20),
-		Offset: parseIntDefault(c.Query("offset"), 0),
-		Query:  strings.TrimSpace(c.Query("q")),
+		Folder:      strings.TrimSpace(c.DefaultQuery("folder", "INBOX")),
+		Limit:       parseIntDefault(c.Query("limit"), 25),
+		Offset:      parseIntDefault(c.Query("offset"), 0),
+		Query:       strings.TrimSpace(c.Query("q")),
+		UnreadOnly:  c.Query("unread_only") == "true" || c.Query("unread_only") == "1",
+		StarredOnly: c.Query("starred_only") == "true" || c.Query("starred_only") == "1",
 	}
-	msgs, err := h.deps.Mail.ListMessages(c.Request.Context(), mailboxID, opts)
+	res, err := h.deps.Mail.ListMessages(c.Request.Context(), mailboxID, opts)
 	if err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"messages": msgs})
+	if res.Messages == nil {
+		res.Messages = []PluginMailMessageSummary{}
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 func (h *pluginHostHandler) getMessage(c *gin.Context) {
@@ -644,7 +725,13 @@ func (h *pluginHostHandler) getMessage(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	msg, err := h.deps.Mail.GetMessage(c.Request.Context(), mailboxID, uid)
+	opts := PluginGetMessageOpts{
+		Folder:     strings.TrimSpace(c.DefaultQuery("folder", "INBOX")),
+		LoadImages: strings.TrimSpace(c.Query("load_images")),
+		MarkSeen:   strings.TrimSpace(c.Query("mark_seen")),
+		Theme:      strings.TrimSpace(c.Query("theme")),
+	}
+	msg, err := h.deps.Mail.GetMessage(c.Request.Context(), mailboxID, uid, opts)
 	if err != nil {
 		writePluginStoreError(c, err)
 		return
@@ -665,6 +752,7 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		return
 	}
 	var req struct {
+		Folder  string   `json:"folder"`
 		Actions []string `json:"actions" binding:"required,min=1"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -678,11 +766,41 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, uid, req.Actions); err != nil {
+	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, []int64{uid}, req.Actions); err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (h *pluginHostHandler) batchMessageActions(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	var req struct {
+		Folder  string   `json:"folder"`
+		UIDs    []int64  `json:"uids" binding:"required,min=1"`
+		Actions []string `json:"actions" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+		return
+	}
+	if h.deps.Mail == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
+		return
+	}
+	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, req.UIDs, req.Actions); err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "count": len(req.UIDs)})
 }
 
 func (h *pluginHostHandler) moveMessage(c *gin.Context) {
@@ -698,6 +816,7 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 		return
 	}
 	var req struct {
+		Folder       string `json:"folder"`
 		TargetFolder string `json:"target_folder" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -711,7 +830,7 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	if err := h.deps.Mail.MoveMessage(c.Request.Context(), mailboxID, uid, req.TargetFolder); err != nil {
+	if err := h.deps.Mail.MoveMessage(c.Request.Context(), mailboxID, uid, req.Folder, req.TargetFolder); err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
@@ -737,6 +856,9 @@ func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
 			return
 		}
 	}
+	if strings.TrimSpace(req.Folder) == "" {
+		req.Folder = strings.TrimSpace(c.Query("folder"))
+	}
 	if !h.authorizeMailboxOperation(c, ident, mailboxID, "ai:summarize", ContentPolicySummary) {
 		return
 	}
@@ -750,6 +872,108 @@ func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+func (h *pluginHostHandler) getAttachment(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	uid, err := parsePositiveInt64(c.Param("uid"))
+	partID := strings.TrimSpace(c.Param("part_id"))
+	if err != nil || partID == "" {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid uid or part_id"))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyFullBody) {
+		return
+	}
+	if h.deps.Mail == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
+		return
+	}
+	att, err := h.deps.Mail.GetAttachment(c.Request.Context(), mailboxID, uid, c.DefaultQuery("folder", "INBOX"), partID)
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, att)
+}
+
+func (h *pluginHostHandler) getMailboxPreferences(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+		return
+	}
+	if h.deps.Mail == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
+		return
+	}
+	prefs, err := h.deps.Mail.GetMailboxPreferences(c.Request.Context(), mailboxID)
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, prefs)
+}
+
+func (h *pluginHostHandler) updateMailboxPreferences(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	var patch map[string]any
+	if err := c.ShouldBindJSON(&patch); err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+		return
+	}
+	if h.deps.Mail == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
+		return
+	}
+	prefs, err := h.deps.Mail.UpdateMailboxPreferences(c.Request.Context(), mailboxID, patch)
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, prefs)
+}
+
+func (h *pluginHostHandler) listContacts(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+		return
+	}
+	if h.deps.Mail == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
+		return
+	}
+	contacts, err := h.deps.Mail.ListContacts(c.Request.Context(), mailboxID, c.Query("q"), parseIntDefault(c.Query("limit"), 20))
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	if contacts == nil {
+		contacts = []map[string]any{}
+	}
+	c.JSON(http.StatusOK, gin.H{"contacts": contacts})
 }
 
 func (h *pluginHostHandler) attachmentLinks(c *gin.Context) {

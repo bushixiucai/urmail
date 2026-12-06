@@ -42,6 +42,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.Signer, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {
@@ -246,12 +247,19 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer).Resolve
 	}
 
+	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))}
 	pluginHostDeps := &PluginHostDeps{
 		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
 		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
-		Mail:          &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))},
-		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
-		Ops:           &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
+		Mail:          pluginMailProxy,
+		AI: &pluginHostAISummarizer{
+			plugins:           pluginSvc,
+			mail:              pluginMailProxy,
+			pluginHostBaseURL: pluginHostBaseURL,
+			internalSecret:    strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")),
+		},
+		Approvals: &pgPluginApprovalResponder{plugins: pluginSvc},
+		Ops:       &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 	}
 
 	deps := &OpenAPIDeps{
@@ -516,7 +524,10 @@ func (s *pgPluginHostStore) GetActiveMailboxLink(ctx context.Context, pluginID s
 }
 
 func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, _ string, linkID int64, patch AccountLinkPatch) (PluginAccountLink, error) {
-	prefsRaw, _ := json.Marshal(patch.Preferences)
+	var prefsRaw []byte
+	if patch.Preferences != nil {
+		prefsRaw, _ = json.Marshal(patch.Preferences)
+	}
 	rec, err := s.plugins.UpdateAccountLink(ctx, 1, linkID, prefsRaw, patch.IsActiveSelection)
 	if err != nil {
 		return PluginAccountLink{}, ErrPluginNotFound
@@ -579,6 +590,10 @@ func mapAccountLink(r plugin.AccountLinkRecord) PluginAccountLink {
 	var prefs map[string]any
 	if len(r.Preferences) > 0 {
 		_ = json.Unmarshal(r.Preferences, &prefs)
+		if prefs != nil {
+			delete(prefs, "sealed_mail_secret")
+			delete(prefs, "app_password_id")
+		}
 	}
 	var chatID string
 	if r.ExternalChatID != nil {
@@ -804,7 +819,7 @@ func (p *pgPluginMailProxy) ListFolders(ctx context.Context, mailboxID int64) ([
 	return res.Folders, nil
 }
 
-func (p *pgPluginMailProxy) ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) ([]PluginMailMessageSummary, error) {
+func (p *pgPluginMailProxy) ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) (PluginMailListResult, error) {
 	q := url.Values{}
 	if strings.TrimSpace(opts.Folder) != "" {
 		q.Set("folder", strings.TrimSpace(opts.Folder))
@@ -818,44 +833,124 @@ func (p *pgPluginMailProxy) ListMessages(ctx context.Context, mailboxID int64, o
 	if strings.TrimSpace(opts.Query) != "" {
 		q.Set("q", strings.TrimSpace(opts.Query))
 	}
+	if opts.UnreadOnly {
+		q.Set("unread_only", "true")
+	}
+	if opts.StarredOnly {
+		q.Set("starred_only", "true")
+	}
 	path := fmt.Sprintf("/mailboxes/%d/messages", mailboxID)
 	if enc := q.Encode(); enc != "" {
 		path += "?" + enc
 	}
-	var res struct {
-		Messages []PluginMailMessageSummary `json:"messages"`
-	}
+	var res PluginMailListResult
 	if err := p.doInternal(ctx, http.MethodGet, path, nil, &res); err != nil {
-		return nil, err
+		return PluginMailListResult{}, err
 	}
 	if res.Messages == nil {
-		return []PluginMailMessageSummary{}, nil
+		res.Messages = []PluginMailMessageSummary{}
 	}
-	return res.Messages, nil
+	return res, nil
 }
 
-func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64) (PluginMailMessageDetail, error) {
+func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64, opts PluginGetMessageOpts) (PluginMailMessageDetail, error) {
+	q := url.Values{}
+	if strings.TrimSpace(opts.Folder) != "" {
+		q.Set("folder", strings.TrimSpace(opts.Folder))
+	}
+	if strings.TrimSpace(opts.LoadImages) != "" {
+		q.Set("load_images", strings.TrimSpace(opts.LoadImages))
+	}
+	if strings.TrimSpace(opts.MarkSeen) != "" {
+		q.Set("mark_seen", strings.TrimSpace(opts.MarkSeen))
+	}
+	if strings.TrimSpace(opts.Theme) != "" {
+		q.Set("theme", strings.TrimSpace(opts.Theme))
+	}
+	path := fmt.Sprintf("/mailboxes/%d/messages/%d", mailboxID, uid)
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
 	var res PluginMailMessageDetail
-	if err := p.doInternal(ctx, http.MethodGet, fmt.Sprintf("/mailboxes/%d/messages/%d", mailboxID, uid), nil, &res); err != nil {
+	if err := p.doInternal(ctx, http.MethodGet, path, nil, &res); err != nil {
 		return PluginMailMessageDetail{}, err
 	}
 	return res, nil
 }
 
-func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID, uid int64, actions []string) error {
-	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/%d/actions", mailboxID, uid), map[string]any{
+func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string) error {
+	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/actions", mailboxID), map[string]any{
+		"folder":  folder,
+		"uids":    uids,
 		"actions": actions,
 	}, nil)
 }
 
-func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, targetFolder string) error {
+func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string) error {
 	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/%d/move", mailboxID, uid), map[string]any{
+		"folder":        folder,
 		"target_folder": targetFolder,
 	}, nil)
 }
 
 func (p *pgPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, _ PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error) {
 	return []PluginAttachmentLink{}, nil
+}
+
+func (p *pgPluginMailProxy) GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string) (PluginAttachmentData, error) {
+	q := url.Values{}
+	if strings.TrimSpace(folder) != "" {
+		q.Set("folder", strings.TrimSpace(folder))
+	}
+	path := fmt.Sprintf("/mailboxes/%d/messages/%d/attachments/%s", mailboxID, uid, url.PathEscape(partID))
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var out PluginAttachmentData
+	if err := p.doInternal(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return PluginAttachmentData{}, err
+	}
+	return out, nil
+}
+
+func (p *pgPluginMailProxy) GetMailboxPreferences(ctx context.Context, mailboxID int64) (map[string]any, error) {
+	var out map[string]any
+	if err := p.doInternal(ctx, http.MethodGet, fmt.Sprintf("/mailboxes/%d/preferences", mailboxID), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (p *pgPluginMailProxy) UpdateMailboxPreferences(ctx context.Context, mailboxID int64, patch map[string]any) (map[string]any, error) {
+	var out map[string]any
+	if err := p.doInternal(ctx, http.MethodPatch, fmt.Sprintf("/mailboxes/%d/preferences", mailboxID), patch, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (p *pgPluginMailProxy) ListContacts(ctx context.Context, mailboxID int64, query string, limit int) ([]map[string]any, error) {
+	q := url.Values{}
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", strings.TrimSpace(query))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/mailboxes/%d/contacts", mailboxID)
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var res struct {
+		Contacts []map[string]any `json:"contacts"`
+	}
+	if err := p.doInternal(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return nil, err
+	}
+	if res.Contacts == nil {
+		return []map[string]any{}, nil
+	}
+	return res.Contacts, nil
 }
 
 func (p *pgPluginMailProxy) SendMessage(ctx context.Context, mailboxID int64, req PluginSendRequest) (PluginSendResult, error) {
@@ -1586,4 +1681,96 @@ func (l *pgLocalSessionLookup) LookupMailboxSession(ctx context.Context, tokenHa
 		return nil, err
 	}
 	return &rec, nil
+}
+
+type pluginHostAISummarizer struct {
+	plugins           *plugin.Service
+	mail              PluginMailProxy
+	pluginHostBaseURL string
+	internalSecret    string
+	client            *http.Client
+}
+
+func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID int64, uid int64, req PluginSummarizeRequest) (PluginSummarizeResult, error) {
+	if s == nil || s.plugins == nil || s.mail == nil {
+		return PluginSummarizeResult{}, errors.New("ai summarizer unavailable")
+	}
+	pl, err := s.plugins.GetPlugin(ctx, "urmail-ai")
+	if err != nil || !pl.Enabled {
+		return PluginSummarizeResult{}, errors.New("urmail-ai plugin is disabled")
+	}
+	msg, err := s.mail.GetMessage(ctx, mailboxID, uid, PluginGetMessageOpts{
+		Folder:   req.Folder,
+		MarkSeen: "0",
+	})
+	if err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	bodyText := strings.TrimSpace(msg.TextBody)
+	if bodyText == "" {
+		bodyText = strings.TrimSpace(msg.Snippet)
+	}
+	if bodyText == "" {
+		bodyText = strings.TrimSpace(msg.HTMLBody)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"mailbox_id": mailboxID,
+		"subject":    msg.Subject,
+		"from":       msg.From,
+		"body":       bodyText,
+		"language":   req.Language,
+		"max_words":  req.MaxWords,
+	})
+	callReq, _ := json.Marshal(plugingo.HTTPRequest{
+		Method:  http.MethodPost,
+		Path:    "/v1/plugin/summarize",
+		Headers: map[string]string{"Content-Type": "application/json"},
+		BodyB64: base64.StdEncoding.EncodeToString(payload),
+	})
+
+	baseURL := strings.TrimRight(strings.TrimSpace(s.pluginHostBaseURL), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:18082"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/_internal/call/urmail-ai", bytes.NewReader(callReq))
+	if err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if s.internalSecret != "" {
+		httpReq.Header.Set("X-Internal-Secret", s.internalSecret)
+	}
+	client := s.client
+	if client == nil {
+		client = &http.Client{Timeout: 65 * time.Second}
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	defer resp.Body.Close()
+
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PluginSummarizeResult{}, fmt.Errorf("plugin host returned HTTP %d", resp.StatusCode)
+	}
+	var pluginResp plugingo.HTTPResponse
+	if err := json.Unmarshal(rawResp, &pluginResp); err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	if pluginResp.Status < 200 || pluginResp.Status >= 300 {
+		return PluginSummarizeResult{}, fmt.Errorf("urmail-ai returned HTTP %d", pluginResp.Status)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(pluginResp.BodyB64)
+	if err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	var out PluginSummarizeResult
+	if err := json.Unmarshal(decoded, &out); err != nil {
+		return PluginSummarizeResult{}, err
+	}
+	return out, nil
 }

@@ -160,30 +160,74 @@ type HostAccountLink struct {
 
 // HostMailFolder mirrors PluginMailFolder from /api/plugin/v1/mailboxes/:id/folders.
 type HostMailFolder struct {
-	Name        string `json:"name"`
-	UnreadCount int    `json:"unread_count"`
-	TotalCount  int    `json:"total_count"`
+	Name        string   `json:"name"`
+	Delimiter   string   `json:"delimiter,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	UnreadCount int      `json:"unread_count"`
+	TotalCount  int      `json:"total_count"`
+	Unread      int      `json:"unread"`
+	Unseen      int      `json:"unseen"`
+	Total       int      `json:"total"`
+	Messages    int      `json:"messages"`
+}
+
+// HostMailListResponse mirrors PluginMailListResult from /api/plugin/v1/mailboxes/:id/messages.
+type HostMailListResponse struct {
+	MailboxID      int64             `json:"mailbox_id,omitempty"`
+	MailboxAddress string            `json:"mailbox_address,omitempty"`
+	Folder         string            `json:"folder,omitempty"`
+	Total          int               `json:"total"`
+	HasMore        bool              `json:"has_more"`
+	Messages       []HostMailSummary `json:"messages"`
+}
+
+// HostMailAddress mirrors PluginMailAddress.
+type HostMailAddress struct {
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email"`
 }
 
 // HostMailSummary mirrors PluginMailMessageSummary.
 type HostMailSummary struct {
-	UID        int64     `json:"uid"`
-	Folder     string    `json:"folder"`
-	From       string    `json:"from"`
-	To         []string  `json:"to,omitempty"`
-	Subject    string    `json:"subject"`
-	Snippet    string    `json:"snippet,omitempty"`
-	Seen       bool      `json:"seen"`
-	Flagged    bool      `json:"flagged"`
-	ReceivedAt time.Time `json:"received_at"`
+	MailboxID      int64      `json:"mailbox_id,omitempty"`
+	MailboxAddress string     `json:"mailbox_address,omitempty"`
+	UID            int64      `json:"uid"`
+	UIDValidity    uint32     `json:"uid_validity,omitempty"`
+	Folder         string     `json:"folder"`
+	From           string     `json:"from"`
+	To             []string   `json:"to,omitempty"`
+	Subject        string     `json:"subject"`
+	Snippet        string     `json:"snippet,omitempty"`
+	Seen           bool       `json:"seen"`
+	Unread         bool       `json:"unread"`
+	Flagged        bool       `json:"flagged"`
+	HasAttachments bool       `json:"has_attachments"`
+	ReceivedAt     time.Time  `json:"received_at"`
+	Date           *time.Time `json:"date,omitempty"`
 }
 
 // HostMailDetail mirrors PluginMailMessageDetail.
 type HostMailDetail struct {
 	HostMailSummary
-	TextBody    string               `json:"text_body,omitempty"`
-	HTMLBody    string               `json:"html_body,omitempty"`
-	Attachments []HostAttachmentMeta `json:"attachments,omitempty"`
+	TenantID           int64                `json:"tenant_id,omitempty"`
+	FromAddresses      []HostMailAddress    `json:"from_addresses,omitempty"`
+	ToAddresses        []HostMailAddress    `json:"to_addresses,omitempty"`
+	CcAddresses        []HostMailAddress    `json:"cc_addresses,omitempty"`
+	ReplyToAddresses   []HostMailAddress    `json:"reply_to_addresses,omitempty"`
+	MessageID          string               `json:"message_id,omitempty"`
+	TextBody           string               `json:"text_body,omitempty"`
+	HTMLBody           string               `json:"html_body,omitempty"`
+	SanitizedHTML      string               `json:"sanitized_html,omitempty"`
+	HasRemoteImages    bool                 `json:"has_remote_images,omitempty"`
+	RemoteImagesLoaded bool                 `json:"remote_images_loaded,omitempty"`
+	Attachments        []HostAttachmentMeta `json:"attachments,omitempty"`
+}
+
+// HostAttachmentData mirrors PluginAttachmentData.
+type HostAttachmentData struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	DataB64     string `json:"data_b64"`
 }
 
 // HostAttachmentMeta mirrors PluginAttachmentMeta.
@@ -553,6 +597,17 @@ func (b *HostAPIBackend) SaveCachedConfig(ctx context.Context, cfg PluginConfigD
 	return b.platform.KVPut(ctx, kvConfigKey, raw, 0)
 }
 
+func (b *HostAPIBackend) GetSelfContentPolicy(ctx context.Context) ContentPolicy {
+	if cfg, err := b.LoadCachedConfig(ctx); err == nil && cfg.ContentPolicy != "" {
+		return cfg.ContentPolicy.Effective()
+	}
+	var self HostSelfConfigResponse
+	if _, err := b.doAPI(ctx, "GET", "/api/plugin/v1/self/config", nil, &self); err == nil && self.ContentPolicy != "" {
+		return ContentPolicy(self.ContentPolicy).Effective()
+	}
+	return PolicyNotifyOnly
+}
+
 func (b *HostAPIBackend) GetRuntimeConfig(ctx context.Context) (RuntimeConfig, error) {
 	cfg, err := b.LoadCachedConfig(ctx)
 	if err != nil {
@@ -880,7 +935,7 @@ func (b *HostAPIBackend) ReadMail(ctx context.Context, ref MailRef) (MailMessage
 }
 
 func (b *HostAPIBackend) SummarizeMail(ctx context.Context, ref MailRef) (SummarizeResult, error) {
-	return b.SummarizeMessage(ctx, ref.MailboxID, ref.UID, "", 0)
+	return b.SummarizeMessage(ctx, ref.MailboxID, ref.UID, ref.Folder, "", 0)
 }
 
 func (b *HostAPIBackend) SendMail(ctx context.Context, req SendMailRequest) (SendMailResult, error) {
@@ -893,7 +948,7 @@ func (b *HostAPIBackend) SendMail(ctx context.Context, req SendMailRequest) (Sen
 }
 
 func (b *HostAPIBackend) MailAction(ctx context.Context, action string, ref MailRef) error {
-	return b.ApplyMessageActions(ctx, ref.MailboxID, ref.UID, []string{action})
+	return b.ApplyMessageActionsWithFolder(ctx, ref.MailboxID, ref.Folder, []int64{ref.UID}, []string{action})
 }
 
 // StoreApprovalToken caches the one-time approval token from auth.login_challenge.v1 in KV.
@@ -951,6 +1006,14 @@ func (b *HostAPIBackend) ListFolders(ctx context.Context, mailboxID int64) ([]Ho
 }
 
 func (b *HostAPIBackend) ListMessages(ctx context.Context, mailboxID int64, folder, query string, limit, offset int) ([]HostMailSummary, error) {
+	res, err := b.ListMessagesFull(ctx, mailboxID, folder, query, false, false, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return res.Messages, nil
+}
+
+func (b *HostAPIBackend) ListMessagesFull(ctx context.Context, mailboxID int64, folder, query string, unreadOnly, starredOnly bool, limit, offset int) (HostMailListResponse, error) {
 	q := url.Values{}
 	if strings.TrimSpace(folder) != "" {
 		q.Set("folder", strings.TrimSpace(folder))
@@ -958,44 +1021,70 @@ func (b *HostAPIBackend) ListMessages(ctx context.Context, mailboxID int64, fold
 	if strings.TrimSpace(query) != "" {
 		q.Set("q", strings.TrimSpace(query))
 	}
+	if unreadOnly {
+		q.Set("unread_only", "true")
+	}
+	if starredOnly {
+		q.Set("starred_only", "true")
+	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
 	if offset > 0 {
 		q.Set("offset", strconv.Itoa(offset))
 	}
-	var res struct {
-		Messages []HostMailSummary `json:"messages"`
-	}
+	var res HostMailListResponse
 	path := fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages?%s", mailboxID, q.Encode())
 	if _, err := b.doAPI(ctx, "GET", path, nil, &res); err != nil {
-		return nil, err
+		return HostMailListResponse{}, err
 	}
-	return res.Messages, nil
+	return res, nil
 }
 
 func (b *HostAPIBackend) GetMessage(ctx context.Context, mailboxID, uid int64) (HostMailDetail, error) {
+	return b.GetMessageWithOpts(ctx, mailboxID, uid, nil)
+}
+
+func (b *HostAPIBackend) GetMessageWithOpts(ctx context.Context, mailboxID, uid int64, query url.Values) (HostMailDetail, error) {
 	var out HostMailDetail
-	_, err := b.doAPI(ctx, "GET", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d", mailboxID, uid), nil, &out)
+	path := fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d", mailboxID, uid)
+	if enc := query.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	_, err := b.doAPI(ctx, "GET", path, nil, &out)
 	return out, err
 }
 
 func (b *HostAPIBackend) ApplyMessageActions(ctx context.Context, mailboxID, uid int64, actions []string) error {
-	_, err := b.doAPI(ctx, "POST", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d/actions", mailboxID, uid), map[string]any{
+	return b.ApplyMessageActionsWithFolder(ctx, mailboxID, "", []int64{uid}, actions)
+}
+
+func (b *HostAPIBackend) ApplyMessageActionsWithFolder(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string) error {
+	_, err := b.doAPI(ctx, "POST", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/actions", mailboxID), map[string]any{
+		"folder":  folder,
+		"uids":    uids,
 		"actions": actions,
 	}, nil)
 	return err
 }
 
 func (b *HostAPIBackend) MoveMessage(ctx context.Context, mailboxID, uid int64, targetFolder string) error {
+	return b.MoveMessageWithFolder(ctx, mailboxID, uid, "", targetFolder)
+}
+
+func (b *HostAPIBackend) MoveMessageWithFolder(ctx context.Context, mailboxID, uid int64, folder, targetFolder string) error {
 	_, err := b.doAPI(ctx, "POST", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d/move", mailboxID, uid), map[string]any{
+		"folder":        folder,
 		"target_folder": targetFolder,
 	}, nil)
 	return err
 }
 
-func (b *HostAPIBackend) SummarizeMessage(ctx context.Context, mailboxID, uid int64, language string, maxWords int) (SummarizeResult, error) {
+func (b *HostAPIBackend) SummarizeMessage(ctx context.Context, mailboxID, uid int64, folder, language string, maxWords int) (SummarizeResult, error) {
 	req := map[string]any{}
+	if strings.TrimSpace(folder) != "" {
+		req["folder"] = strings.TrimSpace(folder)
+	}
 	if strings.TrimSpace(language) != "" {
 		req["language"] = strings.TrimSpace(language)
 	}
@@ -1003,8 +1092,57 @@ func (b *HostAPIBackend) SummarizeMessage(ctx context.Context, mailboxID, uid in
 		req["max_words"] = maxWords
 	}
 	var out SummarizeResult
-	_, err := b.doAPI(ctx, "POST", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d/summarize", mailboxID, uid), req, &out)
+	path := fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d/summarize", mailboxID, uid)
+	if strings.TrimSpace(folder) != "" {
+		path += "?folder=" + url.QueryEscape(strings.TrimSpace(folder))
+	}
+	_, err := b.doAPI(ctx, "POST", path, req, &out)
 	return out, err
+}
+
+func (b *HostAPIBackend) GetAttachmentData(ctx context.Context, mailboxID, uid int64, folder, partID string) (HostAttachmentData, error) {
+	q := url.Values{}
+	if strings.TrimSpace(folder) != "" {
+		q.Set("folder", strings.TrimSpace(folder))
+	}
+	path := fmt.Sprintf("/api/plugin/v1/mailboxes/%d/messages/%d/attachments/%s", mailboxID, uid, url.PathEscape(partID))
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var out HostAttachmentData
+	_, err := b.doAPI(ctx, "GET", path, nil, &out)
+	return out, err
+}
+
+func (b *HostAPIBackend) GetMailboxPreferences(ctx context.Context, mailboxID int64) (map[string]any, error) {
+	var out map[string]any
+	_, err := b.doAPI(ctx, "GET", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/preferences", mailboxID), nil, &out)
+	return out, err
+}
+
+func (b *HostAPIBackend) UpdateMailboxPreferences(ctx context.Context, mailboxID int64, patch map[string]any) (map[string]any, error) {
+	var out map[string]any
+	_, err := b.doAPI(ctx, "PATCH", fmt.Sprintf("/api/plugin/v1/mailboxes/%d/preferences", mailboxID), patch, &out)
+	return out, err
+}
+
+func (b *HostAPIBackend) ListContacts(ctx context.Context, mailboxID int64, query string, limit int) ([]map[string]any, error) {
+	q := url.Values{}
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", strings.TrimSpace(query))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/plugin/v1/mailboxes/%d/contacts", mailboxID)
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var res struct {
+		Contacts []map[string]any `json:"contacts"`
+	}
+	_, err := b.doAPI(ctx, "GET", path, nil, &res)
+	return res.Contacts, err
 }
 
 func (b *HostAPIBackend) CreateAttachmentLinks(ctx context.Context, mailboxID, uid int64, partIDs []string) ([]HostAttachmentLink, error) {

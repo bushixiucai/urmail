@@ -201,27 +201,46 @@ func (m *stubPluginMailProxy) ListFolders(_ context.Context, _ int64) ([]PluginM
 	return []PluginMailFolder{{Name: "INBOX", UnreadCount: 2, TotalCount: 10}}, nil
 }
 
-func (m *stubPluginMailProxy) ListMessages(_ context.Context, _ int64, _ PluginListMessagesOpts) ([]PluginMailMessageSummary, error) {
-	return []PluginMailMessageSummary{{UID: 42, Folder: "INBOX", From: "alice@example.com", Subject: "Hello"}}, nil
+func (m *stubPluginMailProxy) ListMessages(_ context.Context, _ int64, _ PluginListMessagesOpts) (PluginMailListResult, error) {
+	return PluginMailListResult{
+		Total:    1,
+		Messages: []PluginMailMessageSummary{{UID: 42, Folder: "INBOX", From: "alice@example.com", Subject: "Hello"}},
+	}, nil
 }
 
-func (m *stubPluginMailProxy) GetMessage(_ context.Context, _ int64, uid int64) (PluginMailMessageDetail, error) {
+func (m *stubPluginMailProxy) GetMessage(_ context.Context, _ int64, uid int64, _ PluginGetMessageOpts) (PluginMailMessageDetail, error) {
 	return PluginMailMessageDetail{
 		PluginMailMessageSummary: PluginMailMessageSummary{UID: uid, Folder: "INBOX", Subject: "Hello"},
 		TextBody:                 "Secret body",
 	}, nil
 }
 
-func (m *stubPluginMailProxy) ApplyMessageActions(_ context.Context, _ int64, _ int64, _ []string) error {
+func (m *stubPluginMailProxy) ApplyMessageActions(_ context.Context, _ int64, _ string, _ []int64, _ []string) error {
 	return nil
 }
 
-func (m *stubPluginMailProxy) MoveMessage(_ context.Context, _ int64, _ int64, _ string) error {
+func (m *stubPluginMailProxy) MoveMessage(_ context.Context, _ int64, _ int64, _, _ string) error {
 	return nil
 }
 
 func (m *stubPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, req PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error) {
 	return []PluginAttachmentLink{{PartID: "1", Filename: "doc.pdf", URL: "https://mail.example.com/att/1"}}, nil
+}
+
+func (m *stubPluginMailProxy) GetAttachment(_ context.Context, _ int64, _ int64, _, _ string) (PluginAttachmentData, error) {
+	return PluginAttachmentData{Filename: "doc.pdf", ContentType: "application/pdf", DataB64: "JVBERi0="}, nil
+}
+
+func (m *stubPluginMailProxy) GetMailboxPreferences(_ context.Context, _ int64) (map[string]any, error) {
+	return map[string]any{"allow_all_remote_images": false, "trusted_image_senders": []string{}}, nil
+}
+
+func (m *stubPluginMailProxy) UpdateMailboxPreferences(_ context.Context, _ int64, patch map[string]any) (map[string]any, error) {
+	return patch, nil
+}
+
+func (m *stubPluginMailProxy) ListContacts(_ context.Context, _ int64, _ string, _ int) ([]map[string]any, error) {
+	return []map[string]any{{"email": "bob@example.com", "use_count": 3}}, nil
 }
 
 func (m *stubPluginMailProxy) SendMessage(_ context.Context, _ int64, _ PluginSendRequest) (PluginSendResult, error) {

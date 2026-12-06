@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 
-	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/autoconfig"
@@ -55,8 +55,6 @@ type Options struct {
 	// PlatformPool is the platform-scoped pool.
 	PlatformPool *db.Pool
 	// Dedicated workload pools; nil preserves legacy embedders and tests.
-	AIAppPool             *db.Pool
-	AIPlatformPool        *db.Pool
 	MarketingAppPool      *db.Pool
 	MarketingPlatformPool *db.Pool
 	// Messages is the message catalog.
@@ -86,10 +84,8 @@ type Options struct {
 	IMAPAddr       string
 	// SMTPAddr is the loopback submission endpoint for native webmail send.
 	// Empty defaults to 127.0.0.1:587.
-	SMTPAddr         string
-	AICloudEndpoints []string
-	AILocalEndpoints []string
-	SieveActivator   handlers.SieveActivator
+	SMTPAddr       string
+	SieveActivator handlers.SieveActivator
 	StorageRoot      string
 	MetricsToken     string
 	// WebmailVault holds IMAP passwords for live native sessions (process memory).
@@ -134,12 +130,6 @@ type Options struct {
 // workloadPoolDefaults keeps existing embedders working while production supplies
 // explicit capacity-isolated pools.
 func workloadPoolDefaults(opts Options) Options {
-	if opts.AIAppPool == nil {
-		opts.AIAppPool = opts.AppPool
-	}
-	if opts.AIPlatformPool == nil {
-		opts.AIPlatformPool = opts.PlatformPool
-	}
 	if opts.MarketingAppPool == nil {
 		opts.MarketingAppPool = opts.AppPool
 	}
@@ -242,10 +232,7 @@ func New(opts Options) *gin.Engine {
 		appQueries = db.Queries(opts.AppPool)
 	}
 
-	var aiPlatformQueries, marketingAppQueries, marketingPlatformQueries *store.Queries
-	if opts.AIPlatformPool != nil {
-		aiPlatformQueries = db.Queries(opts.AIPlatformPool)
-	}
+	var marketingAppQueries, marketingPlatformQueries *store.Queries
 	if opts.MarketingAppPool != nil {
 		marketingAppQueries = db.Queries(opts.MarketingAppPool)
 	}
@@ -329,9 +316,7 @@ func New(opts Options) *gin.Engine {
 		bridgeKey = nil
 	}
 	sieveBridge := &handlers.SieveBridgeHandler{Pool: opts.PlatformPool, Key: bridgeKey, Activator: opts.SieveActivator}
-	mailboxAI := &handlers.MailboxAIService{Pool: opts.AIPlatformPool, Secrets: opts.Secrets, CloudEndpoints: opts.AICloudEndpoints, LocalEndpoints: opts.AILocalEndpoints, ResultCache: ai.NewResultCache()}
-	aiConfiguration := &handlers.AIConfigurationHandler{HealthRepository: handlers.NewAIHealthRepository(opts.AIPlatformPool), Pool: opts.AIPlatformPool, Secrets: opts.Secrets, CloudEndpoints: opts.AICloudEndpoints, LocalEndpoints: opts.AILocalEndpoints}
-	mailboxBridge := &handlers.MailboxBridgeHandler{Pool: opts.PlatformPool, Key: bridgeKey, AI: mailboxAI, Sieve: opts.SieveActivator}
+	mailboxBridge := &handlers.MailboxBridgeHandler{Pool: opts.PlatformPool, Key: bridgeKey, Sieve: opts.SieveActivator}
 	webmailVault := opts.WebmailVault
 	if webmailVault == nil {
 		webmailVault = webmail.NewMemoryVault()
@@ -359,10 +344,6 @@ func New(opts Options) *gin.Engine {
 	if strings.TrimSpace(opts.MyHostname) != "" {
 		loopbackPolicy = &certs.LoopbackCertificatePolicy{ServerName: opts.MyHostname, SkipVerification: true}
 	}
-	aiDrafts := handlers.AIDrafts{Q: aiPlatformQueries}
-	aiSearchAsk := &handlers.AISearchAsk{Pool: opts.AIPlatformPool, Dialer: webmail.NetDialer{Addr: opts.IMAPAddr, LoopbackPolicy: loopbackPolicy}, Vault: webmailVault, Secrets: opts.Secrets, ModelFor: handlers.TenantCitationModel(opts.AIPlatformPool, opts.Secrets, opts.AICloudEndpoints, opts.AILocalEndpoints)}
-	aiSearchAsk.Accounting = handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
-	aiBudgetStatus := &handlers.AISearchAskAccounting{Pool: opts.AIPlatformPool}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:            opts.MyHostname,
 		StorageRoot:         opts.StorageRoot,
@@ -374,7 +355,6 @@ func New(opts Options) *gin.Engine {
 		Dialer:              webmail.NetDialer{DateIndex: &webmail.DateIndex{}, Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
 		Submitter:           webmail.NetSubmitter{Addr: smtpAddr, LoopbackPolicy: loopbackPolicy},
 		Secrets:             opts.Secrets,
-		AILocalEndpoints:    opts.AILocalEndpoints,
 		Pool:                opts.PlatformPool,
 		ConversationPool:    opts.AppPool,
 		ConversationFilters: &handlers.ConversationFilters{},
@@ -401,9 +381,6 @@ func New(opts Options) *gin.Engine {
 		easServer.Mail = eas.MailSourceFromDialer(mailboxNative.Dialer, webmailVault)
 		mailboxNative.EAS = easServer
 	}
-	// AI methods get their own pool without moving core mailbox operations.
-	mailboxNativeAI := *mailboxNative
-	mailboxNativeAI.Pool = opts.AIPlatformPool
 	contactsHandler := handlers.MailboxContactsHandler{Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, GroupStore: platformQueries, Groups: platformQueries}
 	calendarHandler := handlers.MailboxCalendarHandler{Native: mailboxNative, Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, Submitter: mailboxNative.Submitter, Vault: webmailVault, MaySend: mailboxNative.MaySend}
 	deliveryHandler := &handlers.DeliveryHandler{Store: appQueries, Platform: platformQueries, Queue: opts.Queue, AgentSocket: opts.AgentSocket, Stream: opts.TelemetryStream}
@@ -611,19 +588,21 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/caldav/calendar", calendarHandler.CalDAVWrite)
 			mailboxAuthed.OPTIONS("/eas", mailboxNative.EASOptions)
 			mailboxAuthed.POST("/eas", mailboxNative.EASCommand)
-			mailboxAuthed.POST("/ai/drafts", aiDrafts.Create)
-			mailboxAuthed.GET("/ai/drafts/:id", aiDrafts.Get)
-			mailboxAuthed.PUT("/ai/drafts/:id", aiDrafts.Update)
-			mailboxAuthed.POST("/ai/search-ask", aiSearchAsk.Handle)
-			mailboxAuthed.GET("/ai/search-ask/status", aiSearchAsk.Status)
-			mailboxAuthed.POST("/ai/search-ask/clear", aiSearchAsk.Clear)
-			mailboxAuthed.DELETE("/ai/search-ask/index", aiSearchAsk.Clear)
-			mailboxAuthed.GET("/ai/index/status", aiSearchAsk.Status)
-			mailboxAuthed.POST("/ai/index/clear", aiSearchAsk.Clear)
-			mailboxAuthed.DELETE("/ai/index", aiSearchAsk.Clear)
-			handlers.RegisterNativeMailboxAI(mailboxAuthed, &mailboxNativeAI, mailboxAI, aiSearchAsk)
-			// AI-005 server-authoritative tenant budget visibility.
-			mailboxAuthed.GET("/ai/budget", aiBudgetStatus.BudgetStatus)
+			mailboxAIProxy := &handlers.MailboxAIPluginProxy{
+				PlatformPool:   opts.PlatformPool,
+				Native:         mailboxNative,
+				Secrets:        opts.Secrets,
+				PluginHostURL:  os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+				InternalSecret: []byte(opts.PluginInternalSecret),
+				ConfigPepper:   firstNonEmptyEnv("URMAIL_PLUGIN_CONFIG_PEPPER", "URMAIL_API_KEY_PEPPER", "URMAIL_PRINCIPAL_SECRET"),
+			}
+			if len(mailboxAIProxy.InternalSecret) == 0 {
+				mailboxAIProxy.InternalSecret = []byte(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+			}
+			if mailboxAIProxy.ConfigPepper == "" {
+				mailboxAIProxy.ConfigPepper = string(mailboxAIProxy.InternalSecret)
+			}
+			handlers.RegisterNativeMailboxAIPluginProxy(mailboxAuthed, mailboxAIProxy)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
 			mailboxAuthed.GET("/calendars", calendarHandler.ListCalendars)
@@ -750,13 +729,15 @@ func New(opts Options) *gin.Engine {
 		probes.POST("/domains/:id/dns/discover", middleware.RequirePermission(rbac.PermDomainsWrite), dnsPlanHandler.Discover)
 		probes.POST("/dns/credentials/:cred_id/match-zone", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.MatchZone)
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
-		probes.POST("/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Health)
 
 		pluginMailInternal := &handlers.PluginMailInternalHandler{
 			PlatformPool:   opts.PlatformPool,
 			Dialer:         mailboxNative.Dialer,
 			Submitter:      mailboxNative.Submitter,
+			MaySend:        mailboxNative.MaySend,
+			SelfSettings:   mailboxNative.SelfSettings,
 			Secrets:        opts.Secrets,
+			RenderKey:      opts.WebmailRenderKey,
 			InternalSecret: opts.PluginInternalSecret,
 		}
 		pluginMailGroup := v1.Group("/internal/plugin-mail")
@@ -766,7 +747,13 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.GET("/mailboxes/:id/messages", pluginMailInternal.ListMessages)
 			pluginMailGroup.GET("/mailboxes/:id/messages/:uid", pluginMailInternal.GetMessage)
 			pluginMailGroup.POST("/mailboxes/:id/messages/actions", pluginMailInternal.ApplyMessageActions)
+			pluginMailGroup.POST("/mailboxes/:id/messages/:uid/actions", pluginMailInternal.ApplyMessageActions)
 			pluginMailGroup.POST("/mailboxes/:id/messages/:uid/move", pluginMailInternal.MoveMessage)
+			pluginMailGroup.GET("/mailboxes/:id/messages/:uid/attachments/:part_id", pluginMailInternal.GetAttachment)
+			pluginMailGroup.GET("/mailboxes/:id/preferences", pluginMailInternal.GetMailboxPreferences)
+			pluginMailGroup.PATCH("/mailboxes/:id/preferences", pluginMailInternal.UpdateMailboxPreferences)
+			pluginMailGroup.GET("/mailboxes/:id/contacts", pluginMailInternal.ListRecentContacts)
+			pluginMailGroup.POST("/mailboxes/:id/send", pluginMailInternal.SendMessage)
 			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
 		}
 
@@ -808,7 +795,6 @@ func New(opts Options) *gin.Engine {
 		systemProbes.POST("/system/caddy-sites/:id/releases/rollback", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.RollbackRelease)
 		systemProbes.GET("/system/caddy-sites/:id/logs", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.QueryLogs)
 
-		aiProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.MarketingAppPool)
 		platformOps := v1.Group("")
 		if opts.Audit != nil {
@@ -930,14 +916,6 @@ func New(opts Options) *gin.Engine {
 			marketingProtected.GET("/marketing/campaigns/:campaign_id/preview", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.PreviewCampaign)
 			marketingProtected.GET("/marketing/campaigns/:campaign_id/report", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.CampaignReport)
 			protected.GET("/notifications", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), notificationHandler.List)
-			aiProtected.POST("/ai/consent", middleware.RequirePermission(rbac.PermAIManage), middleware.RateLimitWindow(10, time.Minute, middleware.TenantRateKey), aiConfiguration.Consent)
-			aiProtected.GET("/ai/budget", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.TenantBudgetGet)
-			platformOps.PUT("/ai/budget", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformBudgetPut)
-			aiProtected.GET("/ai/configuration", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Get)
-			aiProtected.PUT("/ai/configuration", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.Put)
-			platformOps.POST("/ai/platform-configuration", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformPut)
-			aiProtected.GET("/ai/usage", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Usage)
-			platformOps.POST("/ai/usage/:request_id/resolve", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.ResolveUsage)
 			marketingProtected.GET("/marketing/channels", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.Channels)
 			platformOps.POST("/marketing/channels", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
 			platformOps.PATCH("/marketing/channels/:channel_id", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
@@ -1106,4 +1084,13 @@ func collaborationProtocolGate(opts Options) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
