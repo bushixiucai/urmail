@@ -1775,25 +1775,46 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 
 	var domains, mailboxes, aliases, admins, tgBindings, pendingOutbox, failedOutbox int64
 	var mailboxStorageBytes, mailboxQuotaBytes int64
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.domains`).Scan(&domains)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxes)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.aliases`).Scan(&aliases)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.users WHERE status = 'active'`).Scan(&admins)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.telegram_mailbox_bindings`).Scan(&tgBindings)
-	_ = tx.QueryRow(ctx, `SELECT COALESCE(SUM(bytes_used), 0), COALESCE(SUM(quota_bytes), 0) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxStorageBytes, &mailboxQuotaBytes)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status IN ('pending', 'processing')`).Scan(&pendingOutbox)
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&failedOutbox)
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.domains`).Scan(&domains); err != nil {
+		return nil, fmt.Errorf("ops status domains: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxes); err != nil {
+		return nil, fmt.Errorf("ops status mailboxes: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.mailbox_aliases`).Scan(&aliases); err != nil {
+		return nil, fmt.Errorf("ops status mailbox_aliases: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.users WHERE status = 'active'`).Scan(&admins); err != nil {
+		return nil, fmt.Errorf("ops status admins: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.telegram_mailbox_bindings`).Scan(&tgBindings); err != nil {
+		return nil, fmt.Errorf("ops status tg_bindings: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(bytes_used), 0), COALESCE(SUM(CASE WHEN quota_bytes > 0 THEN quota_bytes ELSE 0 END), 0) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxStorageBytes, &mailboxQuotaBytes); err != nil {
+		return nil, fmt.Errorf("ops status mailbox_storage: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status IN ('pending', 'processing')`).Scan(&pendingOutbox); err != nil {
+		return nil, fmt.Errorf("ops status outbox_pending: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&failedOutbox); err != nil {
+		return nil, fmt.Errorf("ops status outbox_failed: %w", err)
+	}
 
 	var backupState, offsiteState, backupErr string
 	var backupBytes, backupDurationMs int64
 	var backupAt pgtype.Timestamptz
 	lastBackupStatus := "none"
-	if scanErr := tx.QueryRow(ctx, `
+	scanErr := tx.QueryRow(ctx, `
 		SELECT COALESCE(state, ''), COALESCE(offsite_state, ''), COALESCE(finished_at, started_at), COALESCE(bytes, 0), COALESCE(duration_ms, 0), COALESCE(error, '')
 		FROM public.backup_runs
 		ORDER BY id DESC
 		LIMIT 1
-	`).Scan(&backupState, &offsiteState, &backupAt, &backupBytes, &backupDurationMs, &backupErr); scanErr == nil && strings.TrimSpace(backupState) != "" {
+	`).Scan(&backupState, &offsiteState, &backupAt, &backupBytes, &backupDurationMs, &backupErr)
+	if scanErr != nil {
+		if !errors.Is(scanErr, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("ops status backup_runs: %w", scanErr)
+		}
+	} else if strings.TrimSpace(backupState) != "" {
 		if strings.TrimSpace(offsiteState) != "" {
 			lastBackupStatus = fmt.Sprintf("%s (%s)", backupState, offsiteState)
 		} else {
@@ -1802,7 +1823,7 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 
 	var sent24h, deferred24h, bounced24h int64
-	if rows, qErr := tx.Query(ctx, `
+	rows, qErr := tx.Query(ctx, `
 		SELECT status, count(*)::bigint
 		FROM (
 			SELECT DISTINCT ON (instance, lifecycle_id, recipient) status
@@ -1813,34 +1834,44 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 			ORDER BY instance, lifecycle_id, recipient, occurred_at DESC, id DESC
 		) AS latest
 		GROUP BY status
-	`); qErr == nil {
-		for rows.Next() {
-			var st string
-			var cnt int64
-			if rows.Scan(&st, &cnt) == nil {
-				switch st {
-				case "sent":
-					sent24h += cnt
-				case "deferred":
-					deferred24h += cnt
-				case "bounced", "expired":
-					bounced24h += cnt
-				}
-			}
-		}
-		rows.Close()
+	`)
+	if qErr != nil {
+		return nil, fmt.Errorf("ops status delivery_24h: %w", qErr)
 	}
+	for rows.Next() {
+		var st string
+		var cnt int64
+		if err := rows.Scan(&st, &cnt); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("ops status delivery_24h scan: %w", err)
+		}
+		switch st {
+		case "sent":
+			sent24h += cnt
+		case "deferred":
+			deferred24h += cnt
+		case "bounced", "expired":
+			bounced24h += cnt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("ops status delivery_24h rows: %w", err)
+	}
+	rows.Close()
 
 	var tlsTotal, tlsExpiringSoon, tlsErrorCount int64
 	var tlsNextExpiry pgtype.Timestamptz
-	_ = tx.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT
 			COUNT(*)::bigint,
 			COUNT(*) FILTER (WHERE not_after IS NOT NULL AND not_after <= now() + interval '14 days')::bigint,
 			COUNT(*) FILTER (WHERE COALESCE(last_error, '') <> '' OR status = 'error')::bigint,
 			MIN(not_after) FILTER (WHERE not_after IS NOT NULL)
 		FROM public.tls_certificates
-	`).Scan(&tlsTotal, &tlsExpiringSoon, &tlsErrorCount, &tlsNextExpiry)
+	`).Scan(&tlsTotal, &tlsExpiringSoon, &tlsErrorCount, &tlsNextExpiry); err != nil {
+		return nil, fmt.Errorf("ops status tls_certs: %w", err)
+	}
 	tlsCerts := map[string]any{
 		"total":         tlsTotal,
 		"expiring_soon": tlsExpiringSoon,
@@ -1862,20 +1893,20 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 
 	out := map[string]any{
-		"status":                "ok",
-		"queue_depth":           0,
-		"deferred_count":        0,
-		"last_backup_status":    lastBackupStatus,
-		"last_backup_bytes":     backupBytes,
+		"status":                  "ok",
+		"queue_depth":             0,
+		"deferred_count":          0,
+		"last_backup_status":      lastBackupStatus,
+		"last_backup_bytes":       backupBytes,
 		"last_backup_duration_ms": backupDurationMs,
-		"service_health":        serviceHealth,
-		"domains":               domains,
-		"mailboxes":             mailboxes,
-		"aliases":               aliases,
-		"admins":                admins,
-		"tg_bindings":           tgBindings,
-		"mailbox_storage_bytes": mailboxStorageBytes,
-		"mailbox_quota_bytes":   mailboxQuotaBytes,
+		"service_health":          serviceHealth,
+		"domains":                 domains,
+		"mailboxes":               mailboxes,
+		"aliases":                 aliases,
+		"admins":                  admins,
+		"tg_bindings":             tgBindings,
+		"mailbox_storage_bytes":   mailboxStorageBytes,
+		"mailbox_quota_bytes":     mailboxQuotaBytes,
 		"delivery_24h": map[string]int64{
 			"sent":     sent24h,
 			"deferred": deferred24h,
