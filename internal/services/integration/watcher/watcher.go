@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ type Watcher struct {
 	AppPool      *db.Pool
 	PlatformPool *db.Pool
 	Dialer       webmail.Dialer
+	Secrets      interface{ DecryptString(string) (string, error) }
 	MasterUser   string
 	MasterSecret string
 	DialMailbox  DialMailboxFunc
@@ -40,9 +42,10 @@ type Watcher struct {
 }
 
 type watchedMailbox struct {
-	TenantID  int64
-	MailboxID int64
-	Email     string
+	TenantID     int64
+	MailboxID    int64
+	Email        string
+	SealedSecret string
 }
 
 // Run starts the polling loop until ctx is cancelled.
@@ -73,7 +76,7 @@ func (w *Watcher) PollOnce(ctx context.Context) {
 	if w == nil || w.PlatformPool == nil || w.AppPool == nil {
 		return
 	}
-	if w.DialMailbox == nil && (w.Dialer == nil || strings.TrimSpace(w.MasterSecret) == "") {
+	if w.DialMailbox == nil && (w.Dialer == nil || (strings.TrimSpace(w.MasterSecret) == "" && w.Secrets == nil)) {
 		return
 	}
 
@@ -97,14 +100,16 @@ func (w *Watcher) PollOnce(ctx context.Context) {
 
 func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, error) {
 	rows, err := w.PlatformPool.Pool.Query(ctx,
-		`SELECT DISTINCT l.tenant_id, l.mailbox_id, m.address
+		`SELECT DISTINCT ON (l.tenant_id, l.mailbox_id)
+		        l.tenant_id, l.mailbox_id, m.address, COALESCE(l.preferences->>'sealed_mail_secret', '')
 		 FROM integration.plugin_account_links l
 		 JOIN integration.plugins p ON p.id = l.plugin_id
 		 JOIN public.mailboxes m ON m.id = l.mailbox_id AND m.tenant_id = l.tenant_id
 		 WHERE l.revoked_at IS NULL
 		   AND l.mailbox_id > 0
 		   AND p.enabled = true
-		   AND m.status = 'active'`,
+		   AND m.status = 'active'
+		 ORDER BY l.tenant_id, l.mailbox_id, l.is_active_selection DESC, l.id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -114,7 +119,7 @@ func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, e
 	var out []watchedMailbox
 	for rows.Next() {
 		var mb watchedMailbox
-		if err := rows.Scan(&mb.TenantID, &mb.MailboxID, &mb.Email); err != nil {
+		if err := rows.Scan(&mb.TenantID, &mb.MailboxID, &mb.Email, &mb.SealedSecret); err != nil {
 			return nil, err
 		}
 		out = append(out, mb)
@@ -126,11 +131,21 @@ func (w *Watcher) dial(ctx context.Context, mb watchedMailbox) (webmail.Client, 
 	if w.DialMailbox != nil {
 		return w.DialMailbox(ctx, mb.TenantID, mb.MailboxID, mb.Email)
 	}
-	masterUser := strings.TrimSpace(w.MasterUser)
-	if masterUser == "" {
-		masterUser = defaultMasterUser
+	if strings.TrimSpace(w.MasterSecret) != "" {
+		masterUser := strings.TrimSpace(w.MasterUser)
+		if masterUser == "" {
+			masterUser = defaultMasterUser
+		}
+		return w.Dialer.Dial(ctx, mb.Email+"*"+masterUser, w.MasterSecret)
 	}
-	return w.Dialer.Dial(ctx, mb.Email+"*"+masterUser, w.MasterSecret)
+	if w.Secrets != nil && strings.TrimSpace(mb.SealedSecret) != "" {
+		plainSecret, err := w.Secrets.DecryptString(mb.SealedSecret)
+		if err != nil {
+			return nil, err
+		}
+		return w.Dialer.Dial(ctx, mb.Email, plainSecret)
+	}
+	return nil, errors.New("watcher: missing mailbox credentials")
 }
 
 func (w *Watcher) checkMailbox(ctx context.Context, mb watchedMailbox) error {
@@ -167,28 +182,66 @@ func (w *Watcher) checkMailbox(ctx context.Context, mb watchedMailbox) error {
 		return nil
 	}
 
+	var fresh []webmail.MessageSummary
 	for _, m := range res.Messages {
-		if int64(m.UID) <= lastUID {
-			continue
+		if int64(m.UID) > lastUID {
+			fresh = append(fresh, m)
+		}
+	}
+	sort.Slice(fresh, func(i, j int) bool {
+		return fresh[i].UID < fresh[j].UID
+	})
+
+	emitted := false
+	for _, m := range fresh {
+		fromStr := ""
+		if len(m.From) > 0 {
+			if strings.TrimSpace(m.From[0].Name) != "" {
+				fromStr = m.From[0].Name + " <" + m.From[0].Email + ">"
+			} else {
+				fromStr = m.From[0].Email
+			}
+		}
+		toStrs := make([]string, 0, len(m.To))
+		for _, a := range m.To {
+			if strings.TrimSpace(a.Email) != "" {
+				toStrs = append(toStrs, a.Email)
+			}
+		}
+		dt := m.Date
+		if dt == nil {
+			dt = m.InternalDate
+		}
+		recAt := time.Now().UTC()
+		if dt != nil {
+			recAt = dt.UTC()
 		}
 		payload, err := json.Marshal(map[string]any{
-			"tenant_id":   mb.TenantID,
-			"mailbox_id":  mb.MailboxID,
-			"email":       mb.Email,
-			"folder":      defaultFolder,
-			"uid":         m.UID,
-			"from":        m.From,
-			"to":          m.To,
-			"subject":     m.Subject,
-			"received_at": m.Date.UTC().Format(time.RFC3339),
+			"tenant_id":       mb.TenantID,
+			"mailbox_id":      mb.MailboxID,
+			"mailbox_address": mb.Email,
+			"email":           mb.Email,
+			"folder":          defaultFolder,
+			"uid":             m.UID,
+			"uid_validity":    res.UIDValidity,
+			"message_id":      m.MessageID,
+			"from":            fromStr,
+			"to":              toStrs,
+			"subject":         m.Subject,
+			"received_at":     recAt.Format(time.RFC3339),
 		})
 		if err != nil {
 			continue
 		}
-		_, _ = w.PlatformPool.Pool.Exec(ctx,
+		if _, err := w.PlatformPool.Pool.Exec(ctx,
 			`INSERT INTO integration.outbox_events (tenant_id, event_type, payload) VALUES ($1, 'message.received.v1', $2)`,
 			mb.TenantID, payload,
-		)
+		); err == nil {
+			emitted = true
+		}
+	}
+	if emitted {
+		_, _ = w.PlatformPool.Pool.Exec(ctx, `NOTIFY urmail_outbox_wakeup`)
 	}
 
 	return w.upsertWatermark(ctx, mb.TenantID, mb.MailboxID, defaultFolder, int64(maxUID))

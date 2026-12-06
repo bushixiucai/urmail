@@ -211,7 +211,12 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 
 	pluginHostBaseURL := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_HOST_URL"))
-	pluginDispatcher, err := webhook.NewPluginDispatcher(&pgPluginDeliveryStore{pool: platformPool, baseURL: pluginHostBaseURL}, webhook.PluginDeliveryConfig{
+	pluginInternalSecret := []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))
+	pluginDispatcher, err := webhook.NewPluginDispatcher(&pgPluginDeliveryStore{
+		pool:           platformPool,
+		baseURL:        pluginHostBaseURL,
+		internalSecret: pluginInternalSecret,
+	}, webhook.PluginDeliveryConfig{
 		PluginHostBaseURL: pluginHostBaseURL,
 	})
 	if err != nil {
@@ -407,6 +412,17 @@ func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string
 	cfgMap := map[string]any{}
 	if len(plain) > 0 {
 		_ = json.Unmarshal(plain, &cfgMap)
+	}
+	if pl.ID == "telegram-bot" {
+		if rawMini, _ := cfgMap["mini_app_url"].(string); strings.TrimSpace(rawMini) == "" {
+			host := strings.TrimSpace(os.Getenv("URMAIL_GRAFANA_HOSTNAME"))
+			if host == "" {
+				host = strings.TrimSpace(os.Getenv("URMAIL_MYHOSTNAME"))
+			}
+			if host != "" && host != "urmail.local" {
+				cfgMap["mini_app_url"] = "https://" + host + "/tg-app"
+			}
+		}
 	}
 	policy, _ := cfgMap["content_policy"].(string)
 	if policy == "" {
@@ -962,8 +978,9 @@ func (p *pgPluginMailProxy) SendMessage(ctx context.Context, mailboxID int64, re
 }
 
 type pgPluginDeliveryStore struct {
-	pool    *pgxpool.Pool
-	baseURL string
+	pool           *pgxpool.Pool
+	baseURL        string
+	internalSecret []byte
 }
 
 func (s *pgPluginDeliveryStore) ListSubscribedPlugins(ctx context.Context, _ int64, eventType string) ([]webhook.PluginSubscription, error) {
@@ -991,11 +1008,12 @@ func (s *pgPluginDeliveryStore) ListSubscribedPlugins(ctx context.Context, _ int
 		if err := rows.Scan(&sub.PluginID, &sub.EventType, &sub.Enabled, &oauthClientID); err != nil {
 			return nil, err
 		}
-		if s.baseURL != "" {
-			sub.TargetURL = strings.TrimRight(s.baseURL, "/") + "/internal/plugins/" + sub.PluginID + "/events"
+		if len(s.internalSecret) > 0 {
+			sub.SigningSecret = append([]byte(nil), s.internalSecret...)
+		} else {
+			sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
+			sub.SigningSecret = sum[:]
 		}
-		sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
-		sub.SigningSecret = sum[:]
 		out = append(out, sub)
 	}
 	return out, rows.Err()
@@ -1017,8 +1035,12 @@ func (s *pgPluginDeliveryStore) GetPluginSubscription(ctx context.Context, plugi
 	if err != nil {
 		return webhook.PluginSubscription{}, webhook.ErrPluginDeliveryNotFound
 	}
-	sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
-	sub.SigningSecret = sum[:]
+	if len(s.internalSecret) > 0 {
+		sub.SigningSecret = append([]byte(nil), s.internalSecret...)
+	} else {
+		sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
+		sub.SigningSecret = sum[:]
+	}
 	return sub, nil
 }
 

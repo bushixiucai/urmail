@@ -236,6 +236,9 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 	req.Header.Set("webhook-id", msgID)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
 	req.Header.Set("webhook-signature", sig)
+	if del.EventType != "" {
+		req.Header.Set("webhook-event-type", del.EventType)
+	}
 
 	resp, err := d.client.Do(req)
 	if err != nil {
