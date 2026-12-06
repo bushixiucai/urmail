@@ -12,9 +12,14 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
-import { useAuth } from "@/app/auth-context";
+import { useOptionalAuth } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
+import {
+  clearMailboxSession,
+  deleteMailboxSession,
+  getMailboxAddress,
+} from "@/features/webmail/mailbox-api";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -36,6 +41,7 @@ export interface AccountMenuProps {
   compact?: boolean;
   currentSurface: "webmail" | "console" | "platform";
   className?: string;
+  onSignOut?: () => void | Promise<void>;
 }
 
 function getInitials(name?: string | null, email?: string | null): string {
@@ -52,16 +58,23 @@ export function AccountMenu({
   compact = false,
   currentSurface,
   className,
+  onSignOut,
 }: AccountMenuProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { user, isAdmin, admin, logout } = useAuth();
+  const auth = useOptionalAuth();
   const { locale, setLocale } = useI18nLocale();
   const { mode, setMode, resolvedTheme } = useThemeMode();
 
-  const displayName = user?.display_name || user?.email || "";
-  const email = user?.email || "";
-  const initials = getInitials(user?.display_name, user?.email);
+  const mailboxAddress =
+    currentSurface === "webmail" ? getMailboxAddress() : null;
+  const user = auth?.user ?? null;
+  const isAdmin = Boolean(auth?.isAdmin);
+  const admin = auth?.admin ?? null;
+
+  const displayName = user?.display_name || user?.email || mailboxAddress || "";
+  const email = user?.email || mailboxAddress || "";
+  const initials = getInitials(user?.display_name, email);
   const roleLabel = admin?.role_preset
     ? t(`admins.preset_${admin.role_preset}`, {
         defaultValue: admin.role_preset,
@@ -72,11 +85,24 @@ export function AccountMenu({
 
   const isConsoleSurface =
     currentSurface === "console" || currentSurface === "platform";
-  const showWorkspaces = Boolean(admin || isAdmin);
+  const showWorkspaces = Boolean(auth && (admin || isAdmin));
 
   const handleSignOut = async () => {
-    await logout();
-    navigate("/login");
+    if (onSignOut) {
+      await onSignOut();
+      return;
+    }
+    if (auth) {
+      await auth.logout();
+      navigate("/console/login");
+      return;
+    }
+    try {
+      await deleteMailboxSession();
+    } finally {
+      clearMailboxSession();
+      navigate("/webmail/login", { replace: true });
+    }
   };
 
   const ThemeIcon =
@@ -134,14 +160,30 @@ export function AccountMenu({
               {t("account_menu.workspace", { defaultValue: "Workspace" })}
             </DropdownMenuLabel>
             <DropdownMenuGroup>
-              <DropdownMenuItem onSelect={() => navigate("/webmail/inbox")}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (currentSurface === "webmail") {
+                    navigate("/webmail/inbox");
+                  } else {
+                    window.location.assign("/webmail/inbox");
+                  }
+                }}
+              >
                 <Inbox className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="flex-1">{t("nav.webmail")}</span>
                 {currentSurface === "webmail" && (
                   <Check className="h-3.5 w-3.5 text-primary" />
                 )}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate("/console")}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (isConsoleSurface) {
+                    navigate("/console");
+                  } else {
+                    window.location.assign("/console/");
+                  }
+                }}
+              >
                 <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="flex-1">
                   {t("account_menu.admin_console", {
@@ -214,22 +256,28 @@ export function AccountMenu({
 
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => navigate("/console/account")}>
-            <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>
-              {t("account_menu.security", { defaultValue: "Account Security" })}
-            </span>
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => navigate("/console/account?tab=tokens")}
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>
-              {t("account_menu.personal_tokens", {
-                defaultValue: "Personal Tokens & Apps",
-              })}
-            </span>
-          </DropdownMenuItem>
+          {auth && (
+            <>
+              <DropdownMenuItem onSelect={() => navigate("/console/account")}>
+                <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>
+                  {t("account_menu.security", {
+                    defaultValue: "Account Security",
+                  })}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => navigate("/console/account?tab=tokens")}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>
+                  {t("account_menu.personal_tokens", {
+                    defaultValue: "Personal Tokens & Apps",
+                  })}
+                </span>
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem
             onSelect={() => void handleSignOut()}
             className="text-destructive focus:text-destructive"

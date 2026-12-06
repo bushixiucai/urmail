@@ -111,7 +111,11 @@ export function WebmailAppRail({
             <LogOut className="w-[18px] h-[18px]" />
           </button>
           <div className="pt-1 border-t border-[var(--vellum-border)]">
-            <AccountMenu compact currentSurface="webmail" />
+            <AccountMenu
+              compact
+              currentSurface="webmail"
+              onSignOut={onLogout}
+            />
           </div>
         </div>
       </aside>
