@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -166,6 +167,17 @@ func (e *HostEnv) logger() *slog.Logger {
 func (e *HostEnv) gatewayClient() *http.Client {
 	if e.GatewayClient != nil {
 		return e.GatewayClient
+	}
+	if strings.HasPrefix(e.GatewayURL, "unix://") {
+		sockPath := strings.TrimPrefix(e.GatewayURL, "unix://")
+		return &http.Client{
+			Timeout: defaultGatewayTimeout,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+				},
+			},
+		}
 	}
 	return &http.Client{Timeout: defaultGatewayTimeout}
 }
@@ -348,7 +360,11 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 		return plugingo.HostAPICallResponse{Error: "acquire oauth token: " + err.Error()}
 	}
 
-	targetURL := strings.TrimRight(e.GatewayURL, "/") + cleanPath
+	baseURL := e.GatewayURL
+	if strings.HasPrefix(baseURL, "unix://") {
+		baseURL = "http://gateway"
+	}
+	targetURL := strings.TrimRight(baseURL, "/") + cleanPath
 	httpReq, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return plugingo.HostAPICallResponse{Error: "build gateway request: " + err.Error()}

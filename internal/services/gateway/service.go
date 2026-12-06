@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -197,7 +199,7 @@ func (s *Service) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		s.logger.Info("gateway listening", zap.String("addr", s.listenAddr))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -207,12 +209,32 @@ func (s *Service) Run(ctx context.Context) error {
 		errCh <- nil
 	}()
 
+	var unixSrv *http.Server
+	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
+		_ = os.Remove(sockPath)
+		ln, lerr := net.Listen("unix", sockPath)
+		if lerr != nil {
+			return lerr
+		}
+		_ = os.Chmod(sockPath, 0o660)
+		unixSrv = &http.Server{Handler: s.router, ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			s.logger.Info("gateway plugin unix socket listening", zap.String("path", sockPath))
+			if err := unixSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
 	select {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if unixSrv != nil {
+			_ = unixSrv.Shutdown(shutdownCtx)
+		}
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			return err
 		}

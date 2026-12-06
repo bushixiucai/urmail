@@ -2,10 +2,13 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -97,6 +100,11 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			}
 		}
 
+		var tp TokenProvider
+		if len(s.DefaultEventSec) > 0 {
+			tp = &hmacPluginTokenProvider{pluginID: id, secret: s.DefaultEventSec}
+		}
+
 		cfgSum := sha256.Sum256(configJSON)
 		specs = append(specs, PluginSpec{
 			PluginID:      id,
@@ -106,6 +114,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			PackageBytes:  pkgBytes,
 			ApprovedHosts: approvedHosts,
 			OAuthClientID: oauthClientID,
+			TokenProvider: tp,
 			GatewayURL:    s.GatewayURL,
 			ProxyURL:      s.ProxyURL,
 			AllowHTTP:     s.AllowHTTP,
@@ -115,6 +124,19 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 		})
 	}
 	return specs, rows.Err()
+}
+
+type hmacPluginTokenProvider struct {
+	pluginID string
+	secret   []byte
+}
+
+func (p *hmacPluginTokenProvider) Token(_ context.Context) (string, error) {
+	exp := strconv.FormatInt(time.Now().UTC().Add(5*time.Minute).Unix(), 10)
+	mac := hmac.New(sha256.New, p.secret)
+	mac.Write([]byte(p.pluginID + "|" + exp))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	return fmt.Sprintf("urp_host.%s.%s.%s", p.pluginID, exp, sig), nil
 }
 
 // ReportStatus updates integration.plugins.status and last_error in PostgreSQL.

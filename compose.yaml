@@ -171,6 +171,8 @@ services:
       URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
       URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
       URMAIL_AGENT_SOCKET: /run/urmail/agent.sock
+      URMAIL_GATEWAY_PLUGIN_SOCKET: /run/urmail/gateway-plugin.sock
+      URMAIL_PLUGIN_HOST_URL: http://127.0.0.1:18082
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
@@ -404,11 +406,13 @@ services:
         condition: service_healthy
     environment:
       URMAIL_PLUGIN_HOST_LISTEN: ${URMAIL_PLUGIN_HOST_LISTEN:-:18082}
-      URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-http://host.docker.internal:8081}
+      URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-unix:///run/urmail/gateway-plugin.sock}
       URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
       URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
       URMAIL_PLUGIN_RECONCILE_INTERVAL: ${URMAIL_PLUGIN_RECONCILE_INTERVAL:-30s}
+    volumes:
+      - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18082/healthz"]
       interval: 15s

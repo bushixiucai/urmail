@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -244,7 +245,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 
 	pluginHostDeps := &PluginHostDeps{
-		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc},
+		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
 		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper},
 		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:           &pgPluginOpsReader{ops: opsSvc},
@@ -314,12 +315,37 @@ func autoImportBundledPlugins(ctx context.Context, logger *zap.Logger, pluginSvc
 }
 
 type oauthPluginAuthenticator struct {
-	oauth   *oauth.Service
-	plugins *plugin.Service
+	oauth          *oauth.Service
+	plugins        *plugin.Service
+	internalSecret []byte
 }
 
 func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken string) (PluginIdentity, error) {
-	if a.oauth == nil || a.plugins == nil {
+	if a.plugins == nil {
+		return PluginIdentity{}, ErrPluginUnauthorized
+	}
+	if strings.HasPrefix(bearerToken, "urp_host.") && len(a.internalSecret) > 0 {
+		parts := strings.SplitN(bearerToken, ".", 4)
+		if len(parts) == 4 {
+			pluginID, expStr, sigHex := parts[1], parts[2], parts[3]
+			if expUnix, err := strconv.ParseInt(expStr, 10, 64); err == nil && time.Now().UTC().Unix() <= expUnix+30 {
+				mac := hmac.New(sha256.New, a.internalSecret)
+				mac.Write([]byte(pluginID + "|" + expStr))
+				expected := hex.EncodeToString(mac.Sum(nil))
+				if hmac.Equal([]byte(sigHex), []byte(expected)) {
+					pl, err := a.plugins.GetPlugin(ctx, pluginID)
+					if err == nil && pl.Enabled && pl.ApprovedByOperator {
+						return PluginIdentity{
+							PluginID:       pl.ID,
+							ApprovedScopes: pl.ApprovedScopes,
+						}, nil
+					}
+				}
+			}
+		}
+		return PluginIdentity{}, ErrPluginUnauthorized
+	}
+	if a.oauth == nil {
 		return PluginIdentity{}, ErrPluginUnauthorized
 	}
 	info, err := a.oauth.VerifyAccessToken(ctx, bearerToken)
