@@ -1,0 +1,274 @@
+package pluginhost
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	pluginNotifyChannel      = "urmail_plugin_changed"
+	defaultReconcileInterval = 30 * time.Second
+)
+
+// PluginSource abstracts loading enabled plugins and reporting status updates.
+type PluginSource interface {
+	ListEnabledPlugins(ctx context.Context) ([]PluginSpec, error)
+}
+
+// StatusReporter persists plugin runtime status transitions.
+type StatusReporter interface {
+	ReportStatus(ctx context.Context, pluginID, status, lastError string) error
+}
+
+// SecretDecryptor decrypts encrypted plugin config or OAuth client secrets.
+type SecretDecryptor interface {
+	Decrypt(ciphertext []byte) ([]byte, error)
+}
+
+// PGPluginSource reads enabled plugins and .urplug packages from PostgreSQL.
+type PGPluginSource struct {
+	Pool             *pgxpool.Pool
+	GatewayURL       string
+	ProxyURL         string
+	Decryptor        SecretDecryptor
+	DefaultEventSec  []byte
+	AllowHTTP        bool
+	Logger           *slog.Logger
+}
+
+// ListEnabledPlugins queries enabled plugins joined with their active .urplug package.
+func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, error) {
+	if s == nil || s.Pool == nil {
+		return nil, errors.New("pluginhost: nil pgx pool")
+	}
+
+	const q = `
+		SELECT
+			p.id,
+			p.active_version,
+			pkg.digest,
+			pkg.package_bytes,
+			COALESCE(p.approved_hosts, '{}'),
+			COALESCE(p.oauth_client_id, ''),
+			COALESCE(p.config_encrypted, ''::bytea)
+		FROM integration.plugins p
+		JOIN integration.plugin_packages pkg
+		  ON pkg.plugin_id = p.id AND pkg.version = p.active_version
+		WHERE p.enabled = true
+	`
+
+	rows, err := s.Pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var specs []PluginSpec
+	for rows.Next() {
+		var (
+			id            string
+			version       string
+			digest        string
+			pkgBytes      []byte
+			approvedHosts []string
+			oauthClientID string
+			configEnc     []byte
+		)
+		if err := rows.Scan(&id, &version, &digest, &pkgBytes, &approvedHosts, &oauthClientID, &configEnc); err != nil {
+			return nil, err
+		}
+
+		var configJSON []byte
+		if len(configEnc) > 0 && s.Decryptor != nil {
+			dec, decErr := s.Decryptor.Decrypt(configEnc)
+			if decErr != nil {
+				if s.Logger != nil {
+					s.Logger.Warn("failed to decrypt plugin config", "plugin_id", id, "error", decErr)
+				}
+			} else {
+				configJSON = dec
+			}
+		}
+
+		cfgSum := sha256.Sum256(configJSON)
+		specs = append(specs, PluginSpec{
+			PluginID:      id,
+			Version:       version,
+			Digest:        digest,
+			Enabled:       true,
+			PackageBytes:  pkgBytes,
+			ApprovedHosts: approvedHosts,
+			OAuthClientID: oauthClientID,
+			GatewayURL:    s.GatewayURL,
+			ProxyURL:      s.ProxyURL,
+			AllowHTTP:     s.AllowHTTP,
+			EventSecret:   s.DefaultEventSec,
+			ConfigJSON:    configJSON,
+			ConfigDigest:  hex.EncodeToString(cfgSum[:]),
+		})
+	}
+	return specs, rows.Err()
+}
+
+// ReportStatus updates integration.plugins.status and last_error in PostgreSQL.
+func (s *PGPluginSource) ReportStatus(ctx context.Context, pluginID, status, lastError string) error {
+	if s == nil || s.Pool == nil {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE integration.plugins SET status = $2, last_error = $3 WHERE id = $1`,
+		pluginID, status, lastError,
+	)
+	return err
+}
+
+// Watcher reconciles enabled plugins via PG LISTEN/NOTIFY and periodic fallback polling.
+type Watcher struct {
+	source            PluginSource
+	pool              *pgxpool.Pool
+	manager           *HostManager
+	scheduler         *Scheduler
+	reconcileInterval time.Duration
+	logger            *slog.Logger
+
+	reconcileMu sync.Mutex
+}
+
+// NewWatcher creates a Watcher. pool may be nil in tests using a custom PluginSource.
+func NewWatcher(source PluginSource, pool *pgxpool.Pool, manager *HostManager, scheduler *Scheduler, interval time.Duration, logger *slog.Logger) *Watcher {
+	if interval <= 0 {
+		interval = defaultReconcileInterval
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Watcher{
+		source:            source,
+		pool:              pool,
+		manager:           manager,
+		scheduler:         scheduler,
+		reconcileInterval: interval,
+		logger:            logger,
+	}
+}
+
+// Reconcile fetches enabled plugins from source and updates HostManager and Scheduler.
+func (w *Watcher) Reconcile(ctx context.Context) error {
+	if w.source == nil {
+		return nil
+	}
+	w.reconcileMu.Lock()
+	defer w.reconcileMu.Unlock()
+
+	specs, err := w.source.ListEnabledPlugins(ctx)
+	if err != nil {
+		return err
+	}
+
+	desired := make(map[string]struct{}, len(specs))
+	for _, spec := range specs {
+		if !spec.Enabled {
+			continue
+		}
+		desired[spec.PluginID] = struct{}{}
+		if loadErr := w.manager.LoadOrUpdate(ctx, spec); loadErr != nil {
+			w.logger.Error("failed to load plugin", "plugin_id", spec.PluginID, "version", spec.Version, "error", loadErr)
+		}
+	}
+
+	for _, id := range w.manager.ListIDs() {
+		if _, ok := desired[id]; !ok {
+			w.manager.Unload(ctx, id)
+		}
+	}
+
+	if w.scheduler != nil {
+		w.scheduler.Sync()
+	}
+	return nil
+}
+
+// Run performs an initial reconciliation and then watches for PG notifications and periodic ticks.
+func (w *Watcher) Run(ctx context.Context) {
+	if err := w.Reconcile(ctx); err != nil && ctx.Err() == nil {
+		w.logger.Warn("initial plugin reconciliation failed", "error", err)
+	}
+
+	notifyCh := make(chan struct{}, 1)
+	if w.pool != nil {
+		go w.listenLoop(ctx, notifyCh)
+	}
+
+	ticker := time.NewTicker(w.reconcileInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-notifyCh:
+			if err := w.Reconcile(ctx); err != nil && ctx.Err() == nil {
+				w.logger.Warn("notify-triggered plugin reconciliation failed", "error", err)
+			}
+		case <-ticker.C:
+			if err := w.Reconcile(ctx); err != nil && ctx.Err() == nil {
+				w.logger.Warn("periodic plugin reconciliation failed", "error", err)
+			}
+		}
+	}
+}
+
+func (w *Watcher) listenLoop(ctx context.Context, notifyCh chan<- struct{}) {
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := w.listenOnce(ctx, notifyCh)
+		if ctx.Err() != nil {
+			return
+		}
+		w.logger.Warn("pg LISTEN loop disconnected, retrying", "error", err, "backoff", backoff.String())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+func (w *Watcher) listenOnce(ctx context.Context, notifyCh chan<- struct{}) error {
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, "LISTEN "+pluginNotifyChannel); err != nil {
+		return err
+	}
+
+	// Trigger a reconcile after (re)subscribing so no events during reconnect are missed.
+	select {
+	case notifyCh <- struct{}{}:
+	default:
+	}
+
+	for {
+		if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
+			return err
+		}
+		select {
+		case notifyCh <- struct{}{}:
+		default:
+		}
+	}
+}

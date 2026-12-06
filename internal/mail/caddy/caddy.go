@@ -161,7 +161,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend)
 		}
 		writeInternalBlockRoutes(&b)
-		writeProtocolRoutes(&b, cfg.StaticFrontend)
+		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
 		if cfg.StaticFrontend {
 			writeSingleDomainStaticFrontend(&b, webRoot, defaultLanding)
 		}
@@ -213,7 +213,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend)
 		}
 		writeInternalBlockRoutes(&b)
-		writeProtocolRoutes(&b, cfg.StaticFrontend)
+		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
 		if cfg.StaticFrontend {
 			writeSingleDomainStaticFrontend(&b, webRoot, defaultLanding)
 		}
@@ -263,8 +263,8 @@ func writeInternalBlockRoutes(b *strings.Builder) {
 	fmt.Fprintf(b, "  handle /metrics {\n    respond 404\n  }\n")
 }
 
-func writeProtocolRoutes(b *strings.Builder, staticFrontend bool) {
-	fmt.Fprintf(b, "  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }\n")
+func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes []nginx.PluginRoute) {
+	writePluginRoutes(b, pluginRoutes)
 	fmt.Fprintf(b, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n")
 	if !staticFrontend {
 		return
@@ -290,6 +290,46 @@ func writeProtocolRoutes(b *strings.Builder, staticFrontend bool) {
 		"/Autodiscover/*",
 	} {
 		fmt.Fprintf(b, "  handle %s {\n    reverse_proxy 127.0.0.1:8080\n  }\n", prefix)
+	}
+}
+
+func writePluginRoutes(b *strings.Builder, routes []nginx.PluginRoute) {
+	if len(routes) == 0 {
+		return
+	}
+	normalized := make([]nginx.PluginRoute, 0, len(routes))
+	for _, r := range routes {
+		prefix := strings.TrimSpace(r.PathPrefix)
+		upstream := strings.TrimSpace(r.Upstream)
+		if prefix == "" || upstream == "" {
+			continue
+		}
+		if !strings.HasPrefix(prefix, "/") {
+			prefix = "/" + prefix
+		}
+		if !strings.HasSuffix(prefix, "*") {
+			prefix += "*"
+		}
+		normalized = append(normalized, nginx.PluginRoute{
+			PluginID:   strings.TrimSpace(r.PluginID),
+			PathPrefix: prefix,
+			Upstream:   upstream,
+		})
+	}
+	if len(normalized) == 0 {
+		return
+	}
+	sort.Slice(normalized, func(i, j int) bool {
+		if normalized[i].PathPrefix != normalized[j].PathPrefix {
+			return normalized[i].PathPrefix < normalized[j].PathPrefix
+		}
+		if normalized[i].PluginID != normalized[j].PluginID {
+			return normalized[i].PluginID < normalized[j].PluginID
+		}
+		return normalized[i].Upstream < normalized[j].Upstream
+	})
+	for _, r := range normalized {
+		fmt.Fprintf(b, "  handle %s {\n    reverse_proxy %s\n  }\n", r.PathPrefix, r.Upstream)
 	}
 }
 
@@ -337,7 +377,7 @@ func writeIsolatedSubdomainSite(
 		writeDashboardRoutes(b, authProxyTarget(snapshot), true)
 	}
 	writeInternalBlockRoutes(b)
-	writeProtocolRoutes(b, true)
+	writeProtocolRoutes(b, true, snapshot.PluginRoutes)
 	for _, blocked := range blockedApps {
 		fmt.Fprintf(b, "  handle /%s/* {\n    respond 404\n  }\n", blocked)
 		fmt.Fprintf(b, "  handle /%s {\n    respond 404\n  }\n", blocked)

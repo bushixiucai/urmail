@@ -5,58 +5,47 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// memoryStore is a thread-safe in-memory Store for unit tests.
+// memoryStore is a thread-safe in-memory Store + V2Store for unit tests.
 type memoryStore struct {
-	mu              sync.RWMutex
-	plugins         map[string]PluginRecord
-	platformConfigs map[string]string
-	tenantPlugins   map[string]TenantPluginRecord // key: "<tenantID>:<pluginID>"
-	hooks           []HookRecord
-	nextID          int64
+	mu                sync.RWMutex
+	plugins           map[string]PluginRecord
+	platformConfigs   map[string]string
+	configsEncrypted  map[string]string
+	packages          map[string][]PackageRecord
+	trustedPublishers map[string]TrustedPublisherRecord
+	accountLinks      map[int64]AccountLinkRecord
+	bindTokens        map[string]BindTokenRecord
+	kv                map[string]KVRecord
+	challenges        map[string]ApprovalChallengeRecord
+	notifications     []string
+	nextID            int64
 }
 
 func newMemoryStore() *memoryStore {
 	return &memoryStore{
-		plugins:         make(map[string]PluginRecord),
-		platformConfigs: make(map[string]string),
-		tenantPlugins:   make(map[string]TenantPluginRecord),
-		nextID:          1,
+		plugins:           make(map[string]PluginRecord),
+		platformConfigs:   make(map[string]string),
+		configsEncrypted:  make(map[string]string),
+		packages:          make(map[string][]PackageRecord),
+		trustedPublishers: make(map[string]TrustedPublisherRecord),
+		accountLinks:      make(map[int64]AccountLinkRecord),
+		bindTokens:        make(map[string]BindTokenRecord),
+		kv:                make(map[string]KVRecord),
+		challenges:        make(map[string]ApprovalChallengeRecord),
+		nextID:            1,
 	}
-}
-
-func tenantKey(tenantID int64, pluginID string) string {
-	return fmt.Sprintf("%d:%s", tenantID, pluginID)
 }
 
 func (m *memoryStore) UpsertPlugin(_ context.Context, rec PluginRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.plugins[rec.ID] = rec
-	// Replace hooks for this plugin.
-	filtered := m.hooks[:0]
-	for _, h := range m.hooks {
-		if h.PluginID != rec.ID {
-			filtered = append(filtered, h)
-		}
-	}
-	for _, hm := range rec.Manifest.Hooks {
-		filtered = append(filtered, HookRecord{
-			ID:         m.nextID,
-			PluginID:   rec.ID,
-			Stage:      hm.Stage,
-			Endpoint:   hm.Endpoint,
-			TimeoutMS:  hm.TimeoutMS,
-			FailPolicy: hm.FailPolicy,
-			Enabled:    rec.Enabled,
-		})
-		m.nextID++
-	}
-	m.hooks = filtered
 	return nil
 }
 
@@ -90,11 +79,6 @@ func (m *memoryStore) ApprovePlugin(_ context.Context, pluginID string, approved
 	p.ApprovedByOperator = approved
 	p.Enabled = enabled
 	m.plugins[pluginID] = p
-	for i := range m.hooks {
-		if m.hooks[i].PluginID == pluginID {
-			m.hooks[i].Enabled = enabled
-		}
-	}
 	return p, nil
 }
 
@@ -106,93 +90,7 @@ func (m *memoryStore) DeletePlugin(_ context.Context, pluginID string) error {
 	}
 	delete(m.plugins, pluginID)
 	delete(m.platformConfigs, pluginID)
-	for k, tp := range m.tenantPlugins {
-		if tp.PluginID == pluginID {
-			delete(m.tenantPlugins, k)
-		}
-	}
-	filtered := m.hooks[:0]
-	for _, h := range m.hooks {
-		if h.PluginID != pluginID {
-			filtered = append(filtered, h)
-		}
-	}
-	m.hooks = filtered
 	return nil
-}
-
-func (m *memoryStore) UpsertTenantPlugin(_ context.Context, rec TenantPluginRecord) (TenantPluginRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	k := tenantKey(rec.TenantID, rec.PluginID)
-	if existing, ok := m.tenantPlugins[k]; ok {
-		rec.ID = existing.ID
-	} else {
-		rec.ID = m.nextID
-		m.nextID++
-	}
-	m.tenantPlugins[k] = rec
-	return rec, nil
-}
-
-func (m *memoryStore) GetTenantPlugin(_ context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	tp, ok := m.tenantPlugins[tenantKey(tenantID, pluginID)]
-	if !ok {
-		return TenantPluginRecord{}, ErrTenantNotEnabled
-	}
-	return tp, nil
-}
-
-func (m *memoryStore) ListTenantPlugins(_ context.Context, tenantID int64) ([]TenantPluginRecord, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	var out []TenantPluginRecord
-	for _, tp := range m.tenantPlugins {
-		if tp.TenantID == tenantID {
-			out = append(out, tp)
-		}
-	}
-	return out, nil
-}
-
-func (m *memoryStore) SetTenantPluginEnabled(_ context.Context, tenantID int64, pluginID string, enabled bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	k := tenantKey(tenantID, pluginID)
-	tp, ok := m.tenantPlugins[k]
-	if !ok {
-		return ErrTenantNotEnabled
-	}
-	tp.Enabled = enabled
-	m.tenantPlugins[k] = tp
-	return nil
-}
-
-func (m *memoryStore) UpdateTenantPluginConfig(_ context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	k := tenantKey(tenantID, pluginID)
-	tp, ok := m.tenantPlugins[k]
-	if !ok {
-		return TenantPluginRecord{}, ErrTenantNotEnabled
-	}
-	tp.Config = config
-	m.tenantPlugins[k] = tp
-	return tp, nil
-}
-
-func (m *memoryStore) ListEnabledHooksByStage(_ context.Context, stage string) ([]HookRecord, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	var out []HookRecord
-	for _, h := range m.hooks {
-		if h.Stage == stage && h.Enabled {
-			out = append(out, h)
-		}
-	}
-	return out, nil
 }
 
 func (m *memoryStore) GetPlatformConfig(_ context.Context, pluginID string) (string, error) {
@@ -229,42 +127,20 @@ func (b *fakeBinder) BindClient(_ context.Context, tenantID int64, pluginID stri
 	return clientID, nil
 }
 
-type funcHookInvoker func(ctx context.Context, hook HookRecord, req HookRequest) (HookResponse, error)
-
-func (f funcHookInvoker) Invoke(ctx context.Context, hook HookRecord, req HookRequest) (HookResponse, error) {
-	return f(ctx, hook, req)
-}
-
 func validManifestJSON() []byte {
 	return []byte(`{
 		"id": "telegram-bot",
-		"version": "1.2.0",
-		"scopes": ["mail:read", "mail:send"],
-		"events": ["message.received"],
-		"hooks": [
-			{
-				"stage": "smtp.inbound",
-				"endpoint": "grpc://telegram-bot:9090",
-				"timeout_ms": 1500,
-				"fail_policy": "fail-open"
-			}
-		],
-		"ui_slots": [
-			{
-				"slot": "mail_sidebar",
-				"label_key": "plugin.telegram.sidebar",
-				"iframe_url": "https://plugins.example.com/telegram/sidebar"
-			},
-			{
-				"slot": "tenant_settings",
-				"label_key": "plugin.telegram.settings",
-				"iframe_url": "/plugins/telegram/settings"
-			}
-		],
+		"version": "2.1.0",
+		"publisher": "urmail-official",
+		"scopes": ["ops:read", "alerts:read"],
+		"delegated_scopes": ["mail:read", "mail:send"],
+		"events": ["message.received.v1"],
+		"hooks": [],
+		"ui_slots": [],
 		"config_schema": {
 			"type": "object",
 			"properties": {
-				"bot_token": {"type": "string"}
+				"bot_token": {"type": "string", "format": "password"}
 			}
 		}
 	}`)
@@ -275,14 +151,11 @@ func TestManifestParseValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest unexpected error: %v", err)
 	}
-	if m.ID != "telegram-bot" || m.Version != "1.2.0" {
+	if m.ID != "telegram-bot" || m.Version != "2.1.0" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
-	if len(m.Hooks) != 1 || m.Hooks[0].TimeoutMS != 1500 || m.Hooks[0].FailPolicy != FailPolicyOpen {
-		t.Fatalf("unexpected hooks: %+v", m.Hooks)
-	}
-	if len(m.UISlots) != 2 {
-		t.Fatalf("expected 2 UI slots, got %d", len(m.UISlots))
+	if len(m.Hooks) != 0 || len(m.UISlots) != 0 {
+		t.Fatalf("expected empty hooks and ui_slots")
 	}
 }
 
@@ -291,13 +164,8 @@ func TestManifestRejectsInvalidFields(t *testing.T) {
 		"uppercase id":       `{"id":"TelegramBot","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
 		"short id":           `{"id":"a","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
 		"bad version":        `{"id":"valid-id","version":"1.0 0","scopes":[],"events":[],"config_schema":{}}`,
-		"bad hook stage":     `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"imap.fetch","endpoint":"grpc://p:9000"}],"config_schema":{}}`,
-		"hook timeout > 3s":  `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"smtp.inbound","endpoint":"grpc://p:9000","timeout_ms":3001}],"config_schema":{}}`,
-		"hook timeout <= 0":  `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"smtp.inbound","endpoint":"grpc://p:9000","timeout_ms":-5}],"config_schema":{}}`,
-		"bad fail policy":    `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"smtp.inbound","endpoint":"grpc://p:9000","fail_policy":"ignore"}],"config_schema":{}}`,
-		"bad ui slot":        `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"admin_root","label_key":"k","iframe_url":"/x"}],"config_schema":{}}`,
-		"http iframe url":    `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"nav_menu","label_key":"k","iframe_url":"http://evil.example/x"}],"config_schema":{}}`,
-		"js iframe url":      `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"nav_menu","label_key":"k","iframe_url":"javascript:alert(1)"}],"config_schema":{}}`,
+		"non-empty hooks":    `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"smtp.inbound","endpoint":"grpc://p:9000"}],"config_schema":{}}`,
+		"non-empty ui_slots": `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"nav_menu","label_key":"k","iframe_url":"/x"}],"config_schema":{}}`,
 		"array configSchema": `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":[]}`,
 		"null configSchema":  `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":null}`,
 		"unknown field":      `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":{},"extra":1}`,
@@ -312,300 +180,12 @@ func TestManifestRejectsInvalidFields(t *testing.T) {
 	}
 }
 
-func TestHookGatewayTimeoutFailOpenAndFailClosed(t *testing.T) {
-	store := newMemoryStore()
-	store.hooks = []HookRecord{
-		{
-			ID:         1,
-			PluginID:   "slow-open-plugin",
-			Stage:      StageSMTPInbound,
-			Endpoint:   "grpc://slow-open:9000",
-			TimeoutMS:  25,
-			FailPolicy: FailPolicyOpen,
-			Enabled:    true,
-		},
-	}
-
-	gw, err := NewHookGateway(store, funcHookInvoker(func(ctx context.Context, _ HookRecord, _ HookRequest) (HookResponse, error) {
-		<-ctx.Done()
-		return HookResponse{}, ctx.Err()
-	}))
-	if err != nil {
-		t.Fatalf("NewHookGateway: %v", err)
-	}
-
-	verdict, err := gw.Evaluate(context.Background(), StageSMTPInbound, HookRequest{
-		TenantID: 1,
-		Stage:    StageSMTPInbound,
-		Sender:   "alice@example.com",
-	})
-	if err != nil {
-		t.Fatalf("fail-open hook must not return error: %v", err)
-	}
-	if verdict.Action != ActionAccept {
-		t.Fatalf("expected accept verdict on fail-open timeout, got %q", verdict.Action)
-	}
-	if len(verdict.AddedHeaders) != 1 || verdict.AddedHeaders[0].Name != BypassedHeaderName {
-		t.Fatalf("expected %s header, got %+v", BypassedHeaderName, verdict.AddedHeaders)
-	}
-
-	// Now switch to fail-closed and verify error + reject verdict.
-	store.hooks[0].FailPolicy = FailPolicyClosed
-	verdict, err = gw.Evaluate(context.Background(), StageSMTPInbound, HookRequest{
-		TenantID: 1,
-		Stage:    StageSMTPInbound,
-		Sender:   "alice@example.com",
-	})
-	if !errors.Is(err, ErrHookFailedClosed) {
-		t.Fatalf("expected ErrHookFailedClosed, got %v", err)
-	}
-	if verdict.Action != ActionReject {
-		t.Fatalf("expected reject verdict on fail-closed timeout, got %q", verdict.Action)
-	}
-}
-
-func TestHookGatewayRejectsBodyAndAttachmentMutation(t *testing.T) {
-	store := newMemoryStore()
-	store.hooks = []HookRecord{
-		{
-			ID:         1,
-			PluginID:   "mutator-plugin",
-			Stage:      StageSMTPSubmission,
-			Endpoint:   "grpc://mutator:9000",
-			TimeoutMS:  500,
-			FailPolicy: FailPolicyOpen,
-			Enabled:    true,
-		},
-	}
-
-	bodyText := "tampered body"
-	cases := map[string]HookResponse{
-		"body field":        {Action: ActionAccept, Body: &bodyText},
-		"raw_body field":    {Action: ActionAccept, RawBody: &bodyText},
-		"mutate_body field": {Action: ActionAccept, MutateBody: &bodyText},
-		"attachments field": {Action: ActionAccept, Attachments: json.RawMessage(`[{"name":"evil.exe"}]`)},
-		"body action":       {Action: "modify_body"},
-		"attachment action": {Action: "strip_attachment"},
-	}
-
-	for name, resp := range cases {
-		t.Run(name, func(t *testing.T) {
-			gw, err := NewHookGateway(store, funcHookInvoker(func(_ context.Context, _ HookRecord, _ HookRequest) (HookResponse, error) {
-				return resp, nil
-			}))
-			if err != nil {
-				t.Fatalf("NewHookGateway: %v", err)
-			}
-			_, evalErr := gw.Evaluate(context.Background(), StageSMTPSubmission, HookRequest{
-				TenantID: 1,
-				Stage:    StageSMTPSubmission,
-			})
-			if !errors.Is(evalErr, ErrBodyMutationForbidden) {
-				t.Fatalf("%s: expected ErrBodyMutationForbidden, got %v", name, evalErr)
-			}
-		})
-	}
-}
-
-func TestHookGatewayWhitelistActions(t *testing.T) {
-	store := newMemoryStore()
-	store.hooks = []HookRecord{
-		{ID: 1, PluginID: "header-plugin", Stage: StageSMTPInbound, Endpoint: "grpc://h:9000", TimeoutMS: 500, FailPolicy: FailPolicyOpen, Enabled: true},
-		{ID: 2, PluginID: "route-plugin", Stage: StageSMTPInbound, Endpoint: "grpc://r:9000", TimeoutMS: 500, FailPolicy: FailPolicyOpen, Enabled: true},
-	}
-
-	gw, err := NewHookGateway(store, funcHookInvoker(func(_ context.Context, hook HookRecord, _ HookRequest) (HookResponse, error) {
-		switch hook.PluginID {
-		case "header-plugin":
-			return HookResponse{
-				Action:     ActionAddHeader,
-				AddHeaders: []HookHeader{{Name: "X-Plugin-Tag", Value: "scanned"}},
-			}, nil
-		case "route-plugin":
-			return HookResponse{
-				Action:            ActionRewriteRecipientRoute,
-				RewriteRecipients: []string{"archive+bob@example.com"},
-			}, nil
-		default:
-			return HookResponse{Action: ActionAccept}, nil
-		}
-	}))
-	if err != nil {
-		t.Fatalf("NewHookGateway: %v", err)
-	}
-
-	verdict, err := gw.Evaluate(context.Background(), StageSMTPInbound, HookRequest{
-		TenantID:   1,
-		Stage:      StageSMTPInbound,
-		Sender:     "alice@example.com",
-		Recipients: []string{"bob@example.com"},
-	})
-	if err != nil {
-		t.Fatalf("Evaluate unexpected error: %v", err)
-	}
-	if verdict.Action != ActionAccept {
-		t.Fatalf("expected accept, got %q", verdict.Action)
-	}
-	if len(verdict.AddedHeaders) != 1 || verdict.AddedHeaders[0].Name != "X-Plugin-Tag" {
-		t.Fatalf("unexpected added headers: %+v", verdict.AddedHeaders)
-	}
-	if len(verdict.RewrittenRecipients) != 1 || verdict.RewrittenRecipients[0] != "archive+bob@example.com" {
-		t.Fatalf("unexpected rewritten recipients: %+v", verdict.RewrittenRecipients)
-	}
-}
-
-func TestPluginOperatorApprovalGate(t *testing.T) {
-	store := newMemoryStore()
-	binder := &fakeBinder{}
-	svc, err := NewService(store, binder)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-
-	m, err := ParseManifest(validManifestJSON())
-	if err != nil {
-		t.Fatalf("ParseManifest: %v", err)
-	}
-
-	digest := "ghcr.io/urmail/telegram-bot@sha256:" + repeatChar('a', 64)
-	rec, err := svc.InstallPlugin(context.Background(), m, digest)
-	if err != nil {
-		t.Fatalf("InstallPlugin: %v", err)
-	}
-	if rec.ApprovedByOperator || rec.Enabled {
-		t.Fatalf("newly installed plugin must start unapproved and disabled: %+v", rec)
-	}
-
-	// Tenant cannot enable before operator approval.
-	if _, err := svc.EnableForTenant(context.Background(), 10, m.ID, nil); !errors.Is(err, ErrPluginNotApproved) {
-		t.Fatalf("expected ErrPluginNotApproved, got %v", err)
-	}
-
-	// Approved but not yet enabled by operator.
-	if _, err := svc.ApprovePlugin(context.Background(), m.ID, false); err != nil {
-		t.Fatalf("ApprovePlugin(enable=false): %v", err)
-	}
-	if _, err := svc.EnableForTenant(context.Background(), 10, m.ID, nil); !errors.Is(err, ErrPluginNotEnabled) {
-		t.Fatalf("expected ErrPluginNotEnabled, got %v", err)
-	}
-
-	// Approved and enabled -> tenant enablement succeeds and mints OAuth binding.
-	if _, err := svc.ApprovePlugin(context.Background(), m.ID, true); err != nil {
-		t.Fatalf("ApprovePlugin(enable=true): %v", err)
-	}
-	tp, err := svc.EnableForTenant(context.Background(), 10, m.ID, json.RawMessage(`{"bot_token":"tok-10"}`))
-	if err != nil {
-		t.Fatalf("EnableForTenant: %v", err)
-	}
-	if tp.OAuthClientID == "" || !tp.Enabled {
-		t.Fatalf("expected minted oauth client and enabled binding, got %+v", tp)
-	}
-}
-
-func TestPluginCrossTenantIsolation(t *testing.T) {
-	store := newMemoryStore()
-	binder := &fakeBinder{}
-	svc, err := NewService(store, binder)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-
-	m, err := ParseManifest(validManifestJSON())
-	if err != nil {
-		t.Fatalf("ParseManifest: %v", err)
-	}
-	digest := "sha256:" + repeatChar('b', 64)
-	if _, err := svc.InstallPlugin(context.Background(), m, digest); err != nil {
-		t.Fatalf("InstallPlugin: %v", err)
-	}
-	if _, err := svc.ApprovePlugin(context.Background(), m.ID, true); err != nil {
-		t.Fatalf("ApprovePlugin: %v", err)
-	}
-
-	// Invalid tenant ID must fail closed.
-	if _, err := svc.EnableForTenant(context.Background(), 0, m.ID, nil); !errors.Is(err, ErrInvalidTenantID) {
-		t.Fatalf("expected ErrInvalidTenantID, got %v", err)
-	}
-
-	tp1, err := svc.EnableForTenant(context.Background(), 1, m.ID, json.RawMessage(`{"channel":"t1"}`))
-	if err != nil {
-		t.Fatalf("EnableForTenant(1): %v", err)
-	}
-	tp2, err := svc.EnableForTenant(context.Background(), 2, m.ID, json.RawMessage(`{"channel":"t2"}`))
-	if err != nil {
-		t.Fatalf("EnableForTenant(2): %v", err)
-	}
-
-	if tp1.OAuthClientID == tp2.OAuthClientID {
-		t.Fatalf("each (plugin x tenant) must receive a distinct OAuth client_id, got %q", tp1.OAuthClientID)
-	}
-
-	// Disabling for tenant 1 must not affect tenant 2.
-	if err := svc.DisableForTenant(context.Background(), 1, m.ID); err != nil {
-		t.Fatalf("DisableForTenant(1): %v", err)
-	}
-	got1, err := svc.GetTenantPlugin(context.Background(), 1, m.ID)
-	if err != nil || got1.Enabled {
-		t.Fatalf("tenant 1 should be disabled, got %+v err=%v", got1, err)
-	}
-	got2, err := svc.GetTenantPlugin(context.Background(), 2, m.ID)
-	if err != nil || !got2.Enabled {
-		t.Fatalf("tenant 2 must remain enabled, got %+v err=%v", got2, err)
-	}
-	list1, err := svc.ListTenantPlugins(context.Background(), 1)
-	if err != nil || len(list1) != 1 || list1[0].TenantID != 1 {
-		t.Fatalf("tenant 1 list leaked or mismatched: %+v err=%v", list1, err)
-	}
-
-	// Uninstall cascades.
-	if err := svc.UninstallPlugin(context.Background(), m.ID); err != nil {
-		t.Fatalf("UninstallPlugin: %v", err)
-	}
-	if _, err := svc.GetTenantPlugin(context.Background(), 2, m.ID); !errors.Is(err, ErrTenantNotEnabled) {
-		t.Fatalf("expected cascaded deletion for tenant 2, got %v", err)
-	}
-}
-
 func repeatChar(ch byte, n int) string {
 	b := make([]byte, n)
 	for i := range b {
 		b[i] = ch
 	}
 	return string(b)
-}
-
-func TestHookGatewayClampsExcessiveTimeout(t *testing.T) {
-	store := newMemoryStore()
-	store.hooks = []HookRecord{
-		{
-			ID:         1,
-			PluginID:   "oversized-timeout",
-			Stage:      StageSMTPInbound,
-			Endpoint:   "grpc://p:9000",
-			TimeoutMS:  30000, // exceeds 3s cap
-			FailPolicy: FailPolicyOpen,
-			Enabled:    true,
-		},
-	}
-
-	var deadlineDelta time.Duration
-	gw, err := NewHookGateway(store, funcHookInvoker(func(ctx context.Context, _ HookRecord, _ HookRequest) (HookResponse, error) {
-		dl, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("expected context deadline to be set")
-		}
-		deadlineDelta = time.Until(dl)
-		return HookResponse{Action: ActionAccept}, nil
-	}))
-	if err != nil {
-		t.Fatalf("NewHookGateway: %v", err)
-	}
-	if _, err := gw.Evaluate(context.Background(), StageSMTPInbound, HookRequest{TenantID: 1, Stage: StageSMTPInbound}); err != nil {
-		t.Fatalf("Evaluate: %v", err)
-	}
-	if deadlineDelta > MaxHookTimeout || deadlineDelta <= 0 {
-		t.Fatalf("expected clamped deadline in (0, %v], got %v", MaxHookTimeout, deadlineDelta)
-	}
 }
 
 func TestPlatformConfigStorage(t *testing.T) {
@@ -622,11 +202,11 @@ func TestPlatformConfigStorage(t *testing.T) {
 		t.Fatalf("expected ErrPluginNotFound on save, got %v", err)
 	}
 
-	m, ok := BuiltInManifest("telegram-bot")
-	if !ok {
-		t.Fatal("expected built-in telegram-bot manifest")
+	m, err := ParseManifest(validManifestJSON())
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
 	}
-	if _, err := svc.InstallPlugin(context.Background(), m, OfficialTelegramBotDigest); err != nil {
+	if _, err := svc.InstallPlugin(context.Background(), m, "sha256:"+repeatChar('c', 64)); err != nil {
 		t.Fatalf("InstallPlugin: %v", err)
 	}
 	if err := svc.SavePlatformConfig(context.Background(), "telegram-bot", "enc-payload"); err != nil {
@@ -641,37 +221,665 @@ func TestPlatformConfigStorage(t *testing.T) {
 	}
 }
 
-func TestConfigureForTenantAutoEnablesApprovedPlugin(t *testing.T) {
+// --- V2Store implementation on memoryStore ---
+
+func (m *memoryStore) SavePackage(_ context.Context, pkg PackageRecord) (PackageRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pkg.ID = m.nextID
+	m.nextID++
+	list := m.packages[pkg.PluginID]
+	replaced := false
+	for i := range list {
+		if list[i].Version == pkg.Version {
+			list[i] = pkg
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		list = append([]PackageRecord{pkg}, list...)
+	}
+	m.packages[pkg.PluginID] = list
+
+	existing, ok := m.plugins[pkg.PluginID]
+	if !ok {
+		existing = PluginRecord{
+			ID:          pkg.PluginID,
+			InstalledAt: pkg.InstalledAt,
+			Status:      "stopped",
+		}
+	}
+	existing.Version = pkg.Version
+	existing.ActiveVersion = pkg.Version
+	existing.ImageDigest = pkg.Digest
+	existing.Manifest = pkg.Manifest
+	existing.Publisher = pkg.Publisher
+	existing.UpdatedAt = pkg.InstalledAt
+	m.plugins[pkg.PluginID] = existing
+	m.notifications = append(m.notifications, pkg.PluginID)
+	return pkg, nil
+}
+
+func (m *memoryStore) ListPackages(_ context.Context, pluginID string) ([]PackageRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	src := m.packages[pluginID]
+	out := make([]PackageRecord, len(src))
+	copy(out, src)
+	return out, nil
+}
+
+func (m *memoryStore) GetPackage(_ context.Context, pluginID, version string) (PackageRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.packages[pluginID] {
+		if p.Version == version {
+			return p, nil
+		}
+	}
+	return PackageRecord{}, ErrPackageNotFound
+}
+
+func (m *memoryStore) GetPluginV2(_ context.Context, pluginID string) (PluginRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	return p, nil
+}
+
+func (m *memoryStore) RollbackPlugin(_ context.Context, pluginID, targetVersion string) (PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	var target *PackageRecord
+	for i := range m.packages[pluginID] {
+		if m.packages[pluginID][i].Version == targetVersion {
+			target = &m.packages[pluginID][i]
+			break
+		}
+	}
+	if target == nil {
+		return PluginRecord{}, ErrPackageNotFound
+	}
+	p.Version = target.Version
+	p.ActiveVersion = target.Version
+	p.ImageDigest = target.Digest
+	p.Publisher = target.Publisher
+	p.Manifest = target.Manifest
+	p.UpdatedAt = time.Now().UTC()
+	m.plugins[pluginID] = p
+	m.notifications = append(m.notifications, pluginID)
+	return p, nil
+}
+
+func (m *memoryStore) SetPluginEnabledV2(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if enabled {
+		p.ApprovedByOperator = true
+		p.Enabled = true
+		p.ApprovedScopes = approvedScopes
+		p.ApprovedHosts = approvedHosts
+		if oauthClientID != "" {
+			p.OAuthClientID = oauthClientID
+		}
+		p.Status = "running"
+		p.LastError = ""
+	} else {
+		p.Enabled = false
+		p.Status = "stopped"
+	}
+	p.UpdatedAt = time.Now().UTC()
+	m.plugins[pluginID] = p
+	m.notifications = append(m.notifications, pluginID)
+	return p, nil
+}
+
+func (m *memoryStore) GetConfigEncryptedV2(_ context.Context, pluginID string) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if _, ok := m.plugins[pluginID]; !ok {
+		return "", ErrPluginNotFound
+	}
+	return m.configsEncrypted[pluginID], nil
+}
+
+func (m *memoryStore) SetConfigEncryptedV2(_ context.Context, pluginID, encrypted string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.plugins[pluginID]; !ok {
+		return ErrPluginNotFound
+	}
+	m.configsEncrypted[pluginID] = encrypted
+	m.notifications = append(m.notifications, pluginID)
+	return nil
+}
+
+func (m *memoryStore) UpsertTrustedPublisher(_ context.Context, rec TrustedPublisherRecord) (TrustedPublisherRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if existing, ok := m.trustedPublishers[rec.Publisher]; ok {
+		rec.Builtin = existing.Builtin
+	}
+	m.trustedPublishers[rec.Publisher] = rec
+	return rec, nil
+}
+
+func (m *memoryStore) GetTrustedPublisher(_ context.Context, publisher string) (TrustedPublisherRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.trustedPublishers[publisher]
+	if !ok {
+		return TrustedPublisherRecord{}, ErrUntrustedPublisher
+	}
+	return rec, nil
+}
+
+func (m *memoryStore) ListTrustedPublishers(_ context.Context) ([]TrustedPublisherRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]TrustedPublisherRecord, 0, len(m.trustedPublishers))
+	for _, rec := range m.trustedPublishers {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (m *memoryStore) DeleteTrustedPublisher(_ context.Context, publisher string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.trustedPublishers[publisher]
+	if !ok {
+		return ErrUntrustedPublisher
+	}
+	if rec.Builtin {
+		return ErrBuiltinPublisherImmutable
+	}
+	delete(m.trustedPublishers, publisher)
+	return nil
+}
+
+func (m *memoryStore) UpsertAccountLink(_ context.Context, rec AccountLinkRecord) (AccountLinkRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, existing := range m.accountLinks {
+		if existing.RevokedAt == nil && existing.TenantID == rec.TenantID && existing.PluginID == rec.PluginID && existing.MailboxID == rec.MailboxID && existing.ExternalSubject == rec.ExternalSubject {
+			rec.ID = id
+			rec.CreatedAt = existing.CreatedAt
+			m.accountLinks[id] = rec
+			return rec, nil
+		}
+	}
+	rec.ID = m.nextID
+	m.nextID++
+	rec.CreatedAt = time.Now().UTC()
+	m.accountLinks[rec.ID] = rec
+	return rec, nil
+}
+
+func (m *memoryStore) GetAccountLink(_ context.Context, tenantID, linkID int64) (AccountLinkRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.accountLinks[linkID]
+	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil {
+		return AccountLinkRecord{}, ErrAccountLinkNotFound
+	}
+	return rec, nil
+}
+
+func (m *memoryStore) ListAccountLinks(_ context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []AccountLinkRecord
+	for _, rec := range m.accountLinks {
+		if rec.TenantID != tenantID || rec.RevokedAt != nil {
+			continue
+		}
+		if filter.PluginID != "" && rec.PluginID != filter.PluginID {
+			continue
+		}
+		if filter.MailboxID != 0 && rec.MailboxID != filter.MailboxID {
+			continue
+		}
+		if filter.ExternalSubject != "" && rec.ExternalSubject != filter.ExternalSubject {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (m *memoryStore) UpdateAccountLink(_ context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accountLinks[linkID]
+	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil {
+		return AccountLinkRecord{}, ErrAccountLinkNotFound
+	}
+	if len(preferences) > 0 {
+		rec.Preferences = preferences
+	}
+	if isActiveSelection != nil {
+		rec.IsActiveSelection = *isActiveSelection
+	}
+	m.accountLinks[linkID] = rec
+	return rec, nil
+}
+
+func (m *memoryStore) RevokeAccountLink(_ context.Context, tenantID, linkID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accountLinks[linkID]
+	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil {
+		return ErrAccountLinkNotFound
+	}
+	now := time.Now().UTC()
+	rec.RevokedAt = &now
+	m.accountLinks[linkID] = rec
+	return nil
+}
+
+func (m *memoryStore) CreateBindToken(_ context.Context, rec BindTokenRecord) (BindTokenRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec.CreatedAt = time.Now().UTC()
+	m.bindTokens[rec.TokenHash] = rec
+	return rec, nil
+}
+
+func (m *memoryStore) GetBindToken(_ context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	tok, ok := m.bindTokens[tokenHash]
+	if !ok || tok.TenantID != tenantID {
+		return BindTokenRecord{}, ErrBindTokenInvalid
+	}
+	return tok, nil
+}
+
+func (m *memoryStore) ConsumeBindToken(_ context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.bindTokens[tokenHash]
+	if !ok || tok.TenantID != tenantID || tok.ConsumedAt != nil || !tok.ExpiresAt.After(time.Now().UTC()) {
+		return AccountLinkRecord{}, ErrBindTokenInvalid
+	}
+	now := time.Now().UTC()
+	tok.ConsumedAt = &now
+	m.bindTokens[tokenHash] = tok
+
+	link := AccountLinkRecord{
+		ID:                m.nextID,
+		TenantID:          tok.TenantID,
+		PluginID:          tok.PluginID,
+		MailboxID:         tok.MailboxID,
+		UserID:            tok.UserID,
+		ExternalSubject:   externalSubject,
+		ExternalChatID:    externalChatID,
+		DelegatedScopes:   tok.DelegatedScopes,
+		IsActiveSelection: true,
+		Preferences:       preferences,
+		CreatedAt:         now,
+	}
+	m.nextID++
+	m.accountLinks[link.ID] = link
+	return link, nil
+}
+
+func (m *memoryStore) CancelBindToken(_ context.Context, tenantID int64, tokenHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.bindTokens[tokenHash]
+	if !ok || tok.TenantID != tenantID || tok.ConsumedAt != nil {
+		return ErrBindTokenInvalid
+	}
+	delete(m.bindTokens, tokenHash)
+	return nil
+}
+
+func kvCompositeKey(pluginID, key string) string {
+	return pluginID + "\x00" + key
+}
+
+func (m *memoryStore) KVGet(_ context.Context, pluginID, key string) (KVRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.kv[kvCompositeKey(pluginID, key)]
+	if !ok {
+		return KVRecord{}, ErrKVNotFound
+	}
+	if rec.ExpiresAt != nil && !rec.ExpiresAt.After(time.Now().UTC()) {
+		return KVRecord{}, ErrKVNotFound
+	}
+	return rec, nil
+}
+
+func (m *memoryStore) KVPut(_ context.Context, pluginID, key string, value []byte, expiresAt *time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kv[kvCompositeKey(pluginID, key)] = KVRecord{
+		PluginID:  pluginID,
+		Key:       key,
+		Value:     value,
+		ExpiresAt: expiresAt,
+		UpdatedAt: time.Now().UTC(),
+	}
+	return nil
+}
+
+func (m *memoryStore) KVDelete(_ context.Context, pluginID, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.kv, kvCompositeKey(pluginID, key))
+	return nil
+}
+
+func (m *memoryStore) KVList(_ context.Context, pluginID, prefix string, limit int) ([]KVRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	now := time.Now().UTC()
+	var out []KVRecord
+	for _, rec := range m.kv {
+		if rec.PluginID != pluginID {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(rec.Key, prefix) {
+			continue
+		}
+		if rec.ExpiresAt != nil && !rec.ExpiresAt.After(now) {
+			continue
+		}
+		out = append(out, rec)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryStore) CreateApprovalChallenge(_ context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec.Status = "pending"
+	rec.CreatedAt = time.Now().UTC()
+	m.challenges[rec.ID] = rec
+	return rec, nil
+}
+
+func (m *memoryStore) RespondApprovalChallenge(_ context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.challenges[challengeID]
+	if !ok || rec.TokenHash != tokenHash || rec.Status != "pending" || !rec.ExpiresAt.After(time.Now().UTC()) {
+		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
+	}
+	now := time.Now().UTC()
+	rec.Status = decision
+	rec.RespondedAt = &now
+	m.challenges[challengeID] = rec
+	return rec, nil
+}
+
+// --- V2 Unit Tests ---
+
+func TestV2PackageInstallRollbackEnableDisable(t *testing.T) {
+	ctx := context.Background()
 	store := newMemoryStore()
 	svc, err := NewService(store, &fakeBinder{})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	m, ok := BuiltInManifest("telegram-bot")
-	if !ok {
-		t.Fatal("expected built-in telegram-bot manifest")
-	}
-	if _, err := svc.InstallPlugin(context.Background(), m, OfficialTelegramBotDigest); err != nil {
-		t.Fatalf("InstallPlugin: %v", err)
-	}
 
-	// Unapproved plugin cannot be configured.
-	if _, err := svc.ConfigureForTenant(context.Background(), 1, "telegram-bot", json.RawMessage(`{"admin_chat_ids":[5131924767]}`)); !errors.Is(err, ErrPluginNotApproved) {
-		t.Fatalf("expected ErrPluginNotApproved, got %v", err)
-	}
-
-	// Approve & enable plugin globally, then configure without prior EnableForTenant.
-	if _, err := svc.ApprovePlugin(context.Background(), "telegram-bot", true); err != nil {
-		t.Fatalf("ApprovePlugin: %v", err)
-	}
-	rec, err := svc.ConfigureForTenant(context.Background(), 1, "telegram-bot", json.RawMessage(`{"admin_chat_ids":[5131924767],"content_policy":"summary"}`))
+	pubB64, privKey, err := GeneratePublisherKeypair()
 	if err != nil {
-		t.Fatalf("ConfigureForTenant auto-enable: %v", err)
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
 	}
-	if !rec.Enabled || rec.OAuthClientID == "" {
-		t.Fatalf("expected enabled binding with oauth client id, got %+v", rec)
+	if _, err := svc.AddTrustedPublisher(ctx, "partner-pub", pubB64, false); err != nil {
+		t.Fatalf("AddTrustedPublisher: %v", err)
 	}
-	if string(rec.Config) != `{"admin_chat_ids":[5131924767],"content_policy":"summary"}` {
-		t.Fatalf("unexpected config: %s", rec.Config)
+
+	buildPkg := func(version string, sign bool) []byte {
+		mRaw := []byte(fmt.Sprintf(`{
+			"id": "demo-wasm",
+			"name": "Demo",
+			"version": %q,
+			"publisher": "partner-pub",
+			"scopes": ["ops:read", "alerts:read"],
+			"delegated_scopes": ["mail:read"],
+			"allowed_hosts": ["api.example.com"],
+			"events": ["message.received.v1"],
+			"config_schema": {
+				"type": "object",
+				"properties": {
+					"api_key": {"type": "string", "format": "password"},
+					"mode": {"type": "string"}
+				}
+			}
+		}`, version))
+		var key = privKey
+		if !sign {
+			key = nil
+		}
+		b, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: mRaw,
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, key)
+		if err != nil {
+			t.Fatalf("PackArchive %s: %v", version, err)
+		}
+		return b
+	}
+
+	// Unsigned rejected unless allowUnsigned=true.
+	if _, err := svc.InstallPackage(ctx, buildPkg("1.0.0", false), false); !errors.Is(err, ErrPackageUnsigned) {
+		t.Fatalf("expected ErrPackageUnsigned, got %v", err)
+	}
+
+	// Signed v1.0.0 succeeds.
+	pkg1, err := svc.InstallPackage(ctx, buildPkg("1.0.0", true), false)
+	if err != nil {
+		t.Fatalf("InstallPackage v1.0.0: %v", err)
+	}
+	if pkg1.Version != "1.0.0" {
+		t.Fatalf("expected version 1.0.0, got %s", pkg1.Version)
+	}
+
+	// Signed v1.1.0 upgrades active version.
+	if _, err := svc.InstallPackage(ctx, buildPkg("1.1.0", true), false); err != nil {
+		t.Fatalf("InstallPackage v1.1.0: %v", err)
+	}
+	pkgs, err := svc.ListPackages(ctx, "demo-wasm")
+	if err != nil || len(pkgs) != 2 {
+		t.Fatalf("expected 2 package versions, got %d (err=%v)", len(pkgs), err)
+	}
+
+	// EnablePlugin intersects scopes/hosts and mints OAuth client.
+	enabledRec, err := svc.EnablePlugin(ctx, "demo-wasm", []string{"ops:read", "evil:scope"}, []string{"api.example.com", "evil.local"})
+	if err != nil {
+		t.Fatalf("EnablePlugin: %v", err)
+	}
+	if !enabledRec.Enabled || enabledRec.OAuthClientID == "" {
+		t.Fatalf("expected enabled with oauth_client_id, got %+v", enabledRec)
+	}
+	if len(enabledRec.ApprovedScopes) != 1 || enabledRec.ApprovedScopes[0] != "ops:read" {
+		t.Fatalf("unexpected approved_scopes: %v", enabledRec.ApprovedScopes)
+	}
+	if len(enabledRec.ApprovedHosts) != 1 || enabledRec.ApprovedHosts[0] != "api.example.com" {
+		t.Fatalf("unexpected approved_hosts: %v", enabledRec.ApprovedHosts)
+	}
+
+	// Rollback to v1.0.0.
+	rolled, err := svc.RollbackPlugin(ctx, "demo-wasm", "1.0.0")
+	if err != nil {
+		t.Fatalf("RollbackPlugin: %v", err)
+	}
+	if rolled.ActiveVersion != "1.0.0" {
+		t.Fatalf("expected active_version 1.0.0, got %s", rolled.ActiveVersion)
+	}
+
+	// DisablePlugin.
+	disabled, err := svc.DisablePlugin(ctx, "demo-wasm")
+	if err != nil {
+		t.Fatalf("DisablePlugin: %v", err)
+	}
+	if disabled.Enabled || disabled.Status != "stopped" {
+		t.Fatalf("expected stopped disabled plugin, got %+v", disabled)
 	}
 }
+
+func TestV2ConfigMaskingAndEncryption(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	mRaw := []byte(`{
+		"id": "cfg-plugin",
+		"version": "1.0.0",
+		"scopes": [],
+		"events": [],
+		"config_schema": {
+			"type": "object",
+			"properties": {
+				"api_key": {"type": "string", "format": "password"},
+				"mode": {"type": "string"}
+			}
+		}
+	}`)
+	archive, _, _, err := PackArchive(PackageArchive{
+		ManifestRaw: mRaw,
+		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, archive, true); err != nil {
+		t.Fatalf("InstallPackage: %v", err)
+	}
+
+	pepper := "test-pepper-123"
+	masked1, configured1, err := svc.UpdatePluginConfig(ctx, "cfg-plugin", pepper, json.RawMessage(`{"api_key":"secret-xyz","mode":"webhook"}`))
+	if err != nil {
+		t.Fatalf("UpdatePluginConfig 1: %v", err)
+	}
+	if !configured1["api_key"] {
+		t.Fatalf("expected api_key configured=true")
+	}
+	if !strings.Contains(string(masked1), MaskedPasswordValue) {
+		t.Fatalf("expected masked password in %s", masked1)
+	}
+
+	// Second update sends masked placeholder; secret must be preserved!
+	if _, _, err := svc.UpdatePluginConfig(ctx, "cfg-plugin", pepper, json.RawMessage(`{"api_key":"********","mode":"polling"}`)); err != nil {
+		t.Fatalf("UpdatePluginConfig 2: %v", err)
+	}
+	plain, err := svc.GetPluginConfigDecrypted(ctx, "cfg-plugin", pepper)
+	if err != nil {
+		t.Fatalf("GetPluginConfigDecrypted: %v", err)
+	}
+	var got map[string]any
+	_ = json.Unmarshal(plain, &got)
+	if got["api_key"] != "secret-xyz" || got["mode"] != "polling" {
+		t.Fatalf("unexpected decrypted config: %v", got)
+	}
+}
+
+func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	// Built-in publisher cannot be removed.
+	if _, err := svc.AddTrustedPublisher(ctx, OfficialPublisher, OfficialPublicKeyB64, true); err != nil {
+		t.Fatalf("AddTrustedPublisher builtin: %v", err)
+	}
+	if err := svc.RemoveTrustedPublisher(ctx, OfficialPublisher); !errors.Is(err, ErrBuiltinPublisherImmutable) {
+		t.Fatalf("expected ErrBuiltinPublisherImmutable, got %v", err)
+	}
+
+	// Bind token lifecycle: create -> preview -> consume -> link created -> revoke.
+	if _, err := svc.CreateBindToken(ctx, BindTokenRecord{
+		TokenHash:       "hash-1",
+		TenantID:        1,
+		PluginID:        "telegram-bot",
+		MailboxID:       42,
+		DelegatedScopes: []string{"mail:read"},
+		ExpiresAt:       time.Now().UTC().Add(5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateBindToken: %v", err)
+	}
+	preview, err := svc.PreviewBindToken(ctx, 1, "hash-1")
+	if err != nil || preview.MailboxID != 42 {
+		t.Fatalf("PreviewBindToken: %+v, err=%v", preview, err)
+	}
+	chatID := int64(999001)
+	link, err := svc.ConsumeBindToken(ctx, 1, "hash-1", "tg:999001", &chatID, json.RawMessage(`{"notify":true}`))
+	if err != nil {
+		t.Fatalf("ConsumeBindToken: %v", err)
+	}
+	if link.MailboxID != 42 || link.ExternalSubject != "tg:999001" {
+		t.Fatalf("unexpected link: %+v", link)
+	}
+	// Re-consuming same token fails.
+	if _, err := svc.ConsumeBindToken(ctx, 1, "hash-1", "tg:999001", nil, nil); !errors.Is(err, ErrBindTokenInvalid) {
+		t.Fatalf("expected ErrBindTokenInvalid on replay, got %v", err)
+	}
+	if err := svc.RevokeAccountLink(ctx, 1, link.ID); err != nil {
+		t.Fatalf("RevokeAccountLink: %v", err)
+	}
+	if _, err := svc.GetAccountLink(ctx, 1, link.ID); !errors.Is(err, ErrAccountLinkNotFound) {
+		t.Fatalf("expected ErrAccountLinkNotFound after revoke, got %v", err)
+	}
+
+	// KV with TTL.
+	if err := svc.KVPut(ctx, "telegram-bot", "cursor", []byte("12345"), 60); err != nil {
+		t.Fatalf("KVPut: %v", err)
+	}
+	kvRec, err := svc.KVGet(ctx, "telegram-bot", "cursor")
+	if err != nil || string(kvRec.Value) != "12345" {
+		t.Fatalf("KVGet: %+v, err=%v", kvRec, err)
+	}
+	if err := store.KVPut(ctx, "telegram-bot", "expired-key", []byte("old"), ptrTime(time.Now().UTC().Add(-1*time.Second))); err != nil {
+		t.Fatalf("store.KVPut expired: %v", err)
+	}
+	if _, err := svc.KVGet(ctx, "telegram-bot", "expired-key"); !errors.Is(err, ErrKVNotFound) {
+		t.Fatalf("expected ErrKVNotFound for expired key, got %v", err)
+	}
+
+	// Approval challenge.
+	if _, err := svc.CreateApprovalChallenge(ctx, ApprovalChallengeRecord{
+		ID:              "chg-1",
+		TenantID:        1,
+		PluginID:        "telegram-bot",
+		ExternalSubject: "tg:999001",
+		TokenHash:       "tok-hash",
+		ExpiresAt:       time.Now().UTC().Add(2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateApprovalChallenge: %v", err)
+	}
+	if _, err := svc.RespondApprovalChallenge(ctx, "chg-1", "tok-hash", "invalid"); !errors.Is(err, ErrInvalidApprovalDecision) {
+		t.Fatalf("expected ErrInvalidApprovalDecision, got %v", err)
+	}
+	respChg, err := svc.RespondApprovalChallenge(ctx, "chg-1", "tok-hash", "approved")
+	if err != nil || respChg.Status != "approved" {
+		t.Fatalf("RespondApprovalChallenge: %+v, err=%v", respChg, err)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

@@ -81,8 +81,8 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }") {
 		t.Fatalf("missing /api/open/v1/* gateway proxy:\n%s", out)
 	}
-	if !strings.Contains(out, "  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }") {
-		t.Fatalf("missing /hooks/telegram/webhook proxy:\n%s", out)
+	if strings.Contains(out, "127.0.0.1:18082") {
+		t.Fatalf("hardcoded telegram proxy must not render when PluginRoutes is empty:\n%s", out)
 	}
 	// The mail site stays a plain proxy.
 	if strings.Contains(strings.SplitN(out, "mail.example.test {", 2)[1], "dashboard") {
@@ -300,7 +300,6 @@ func TestAdminIPPortHTTPSBlock(t *testing.T) {
 		":34567 {\n",
 		"  tls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
 		"  handle /api/v1/internal/* {\n    respond 404\n  }",
-		"  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }",
 		"  reverse_proxy 127.0.0.1:8080\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -565,7 +564,6 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"  handle /mail/config-v1.1.xml {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /Autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /hooks/telegram/webhook {\n    reverse_proxy 127.0.0.1:18082\n  }\n",
 		"  handle /dashboard/* {",
 		"    forward_auth 127.0.0.1:8080 {",
 	} {
@@ -655,5 +653,48 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	}
 	if strings.Contains(mailBlock, "forward_auth") {
 		t.Fatalf("mail isolated block must not expose dashboard forward_auth:\n%s", mailBlock)
+	}
+}
+
+func TestDynamicPluginRoutesDeterministic(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+		},
+		PluginRoutes: []nginx.PluginRoute{
+			{PluginID: "telegram-bot", PathPrefix: "/tg/api", Upstream: "urmail-plugin-host:18082"},
+			{PluginID: "telegram-bot", PathPrefix: "/hooks/telegram/webhook", Upstream: "urmail-plugin-host:18082"},
+			{PluginID: "dingtalk-bot", PathPrefix: "hooks/dingtalk", Upstream: "urmail-plugin-host:18082"},
+			{PluginID: "telegram-bot", PathPrefix: "/tg/*", Upstream: "urmail-plugin-host:18082"},
+			{PluginID: "ignored", PathPrefix: "", Upstream: "urmail-plugin-host:18082"},
+			{PluginID: "ignored-upstream", PathPrefix: "/ignored", Upstream: ""},
+		},
+	}
+
+	files, err := Generate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	expectedBlock := strings.Join([]string{
+		"  handle /hooks/dingtalk* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
+		"  handle /hooks/telegram/webhook* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
+		"  handle /tg/* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
+		"  handle /tg/api* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
+	}, "\n")
+	if !strings.Contains(out, expectedBlock) {
+		t.Fatalf("expected sorted plugin routes block:\n%s\ngot:\n%s", expectedBlock, out)
+	}
+	if strings.Contains(out, "/ignored") || strings.Contains(out, "127.0.0.1:18082") {
+		t.Fatalf("unexpected ignored or hardcoded route in output:\n%s", out)
+	}
+
+	again, err := Generate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != again[FileName] {
+		t.Fatalf("non-deterministic Caddyfile output across runs")
 	}
 }

@@ -1,0 +1,727 @@
+// Package pluginhost implements the Extism/wazero WASM plugin host runtime,
+// host functions, HTTP/event/action server, tick scheduler, and PG watcher.
+package pluginhost
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	extism "github.com/extism/go-sdk"
+)
+
+const (
+	defaultMaxResponseBytes int64 = 4 << 20 // 4 MiB
+	defaultMaxRandomBytes   uint64 = 1 << 20 // 1 MiB
+	defaultOutboundTimeout         = 15 * time.Second
+	defaultGatewayTimeout          = 15 * time.Second
+)
+
+// TokenProvider supplies an OAuth Bearer token for a plugin's host_api_call requests.
+type TokenProvider interface {
+	Token(ctx context.Context) (string, error)
+}
+
+// StaticTokenProvider returns a fixed Bearer token (useful for tests).
+type StaticTokenProvider struct {
+	AccessToken string
+}
+
+// Token returns the configured static token.
+func (s StaticTokenProvider) Token(context.Context) (string, error) {
+	if s.AccessToken == "" {
+		return "", errors.New("pluginhost: empty static token")
+	}
+	return s.AccessToken, nil
+}
+
+// OAuthTokenManager exchanges plugin client_credentials with urmail-gateway
+// and caches the resulting access token until shortly before expiration.
+type OAuthTokenManager struct {
+	TokenURL     string
+	ClientID     string
+	ClientSecret string
+	HTTPClient   *http.Client
+
+	mu        sync.Mutex
+	token     string
+	expiresAt time.Time
+}
+
+// Token returns a valid cached access token or fetches a new one.
+func (m *OAuthTokenManager) Token(ctx context.Context) (string, error) {
+	if m == nil {
+		return "", errors.New("pluginhost: nil oauth token manager")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.token != "" && time.Now().Add(30*time.Second).Before(m.expiresAt) {
+		return m.token, nil
+	}
+	if m.TokenURL == "" || m.ClientID == "" || m.ClientSecret == "" {
+		return "", errors.New("pluginhost: incomplete oauth client credentials")
+	}
+
+	form := url.Values{}
+	form.Set("grant_type", "client_credentials")
+	form.Set("client_id", m.ClientID)
+	form.Set("client_secret", m.ClientSecret)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", fmt.Errorf("pluginhost: build token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	client := m.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultGatewayTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("pluginhost: fetch oauth token: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", fmt.Errorf("pluginhost: read token response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("pluginhost: token endpoint returned HTTP %d", resp.StatusCode)
+	}
+
+	var parsed struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int64  `json:"expires_in"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("pluginhost: decode token response: %w", err)
+	}
+	if parsed.AccessToken == "" {
+		return "", errors.New("pluginhost: empty access_token in response")
+	}
+	ttl := time.Duration(parsed.ExpiresIn) * time.Second
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	m.token = parsed.AccessToken
+	m.expiresAt = time.Now().Add(ttl)
+	return m.token, nil
+}
+
+// KVStore is an optional direct KV backend (used when not proxying through gateway).
+type KVStore interface {
+	Get(ctx context.Context, pluginID, key string) (val []byte, found bool, err error)
+	Put(ctx context.Context, pluginID, key string, val []byte, ttlSeconds int64) error
+	Delete(ctx context.Context, pluginID, key string) error
+	List(ctx context.Context, pluginID, prefix string, limit int) ([]string, error)
+}
+
+// HostEnv holds per-plugin dependencies exposed to WASM host functions.
+type HostEnv struct {
+	PluginID         string
+	GatewayURL       string
+	TokenProvider    TokenProvider
+	ApprovedHosts    []string
+	ProxyURL         string
+	AllowHTTP        bool // For testing only; production requires HTTPS
+	SSRFGuard        *ssrf.Guard
+	GatewayClient    *http.Client
+	OutboundClient   *http.Client
+	KVStore          KVStore
+	MaxResponseBytes int64
+	Logger           *slog.Logger
+}
+
+func (e *HostEnv) maxRespBytes() int64 {
+	if e.MaxResponseBytes > 0 {
+		return e.MaxResponseBytes
+	}
+	return defaultMaxResponseBytes
+}
+
+func (e *HostEnv) logger() *slog.Logger {
+	if e.Logger != nil {
+		return e.Logger
+	}
+	return slog.Default()
+}
+
+func (e *HostEnv) gatewayClient() *http.Client {
+	if e.GatewayClient != nil {
+		return e.GatewayClient
+	}
+	return &http.Client{Timeout: defaultGatewayTimeout}
+}
+
+func (e *HostEnv) outboundClient(timeout time.Duration) (*http.Client, error) {
+	if e.OutboundClient != nil {
+		return e.OutboundClient, nil
+	}
+	guard := e.SSRFGuard
+	if guard == nil {
+		guard = &ssrf.Guard{AllowHTTP: e.AllowHTTP}
+	} else {
+		// Copy guard and ensure AllowHosts never bypasses private IP checks.
+		cp := *guard
+		cp.AllowHosts = nil
+		if e.AllowHTTP {
+			cp.AllowHTTP = true
+		}
+		guard = &cp
+	}
+
+	if timeout <= 0 {
+		timeout = defaultOutboundTimeout
+	}
+	transport := &http.Transport{
+		DialContext:           guard.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	if e.ProxyURL != "" {
+		proxyParsed, err := url.Parse(e.ProxyURL)
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy URL: %w", err)
+		}
+		transport.Proxy = http.ProxyURL(proxyParsed)
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+// BuildHostFunctions constructs the extism:host/user host functions bound to env.
+func BuildHostFunctions(env *HostEnv) []extism.HostFunction {
+	return []extism.HostFunction{
+		newJSONHostFunc("host_api_call", func(ctx context.Context, raw []byte) any {
+			return env.handleHostAPICall(ctx, raw)
+		}),
+		newJSONHostFunc("http_request", func(ctx context.Context, raw []byte) any {
+			return env.handleOutboundHTTP(ctx, raw)
+		}),
+		newJSONHostFunc("kv_get", func(ctx context.Context, raw []byte) any {
+			return env.handleKVGet(ctx, raw)
+		}),
+		newJSONHostFunc("kv_put", func(ctx context.Context, raw []byte) any {
+			return env.handleKVPut(ctx, raw)
+		}),
+		newJSONHostFunc("kv_delete", func(ctx context.Context, raw []byte) any {
+			return env.handleKVDelete(ctx, raw)
+		}),
+		newJSONHostFunc("kv_list", func(ctx context.Context, raw []byte) any {
+			return env.handleKVList(ctx, raw)
+		}),
+		extism.NewHostFunctionWithStack(
+			"log",
+			func(_ context.Context, p *extism.CurrentPlugin, stack []uint64) {
+				raw, err := p.ReadBytes(stack[0])
+				if err != nil {
+					return
+				}
+				var req plugingo.LogRequest
+				if err := json.Unmarshal(raw, &req); err != nil {
+					return
+				}
+				env.emitLog(req)
+			},
+			[]extism.ValueType{extism.ValueTypePTR},
+			nil,
+		),
+		extism.NewHostFunctionWithStack(
+			"now_unix",
+			func(_ context.Context, _ *extism.CurrentPlugin, stack []uint64) {
+				stack[0] = uint64(time.Now().Unix())
+			},
+			nil,
+			[]extism.ValueType{extism.ValueTypeI64},
+		),
+		extism.NewHostFunctionWithStack(
+			"random_bytes",
+			func(_ context.Context, p *extism.CurrentPlugin, stack []uint64) {
+				n := stack[0]
+				if n == 0 || n > defaultMaxRandomBytes {
+					stack[0] = 0
+					return
+				}
+				buf := make([]byte, n)
+				if _, err := rand.Read(buf); err != nil {
+					stack[0] = 0
+					return
+				}
+				offs, err := p.WriteBytes(buf)
+				if err != nil {
+					stack[0] = 0
+					return
+				}
+				stack[0] = offs
+			},
+			[]extism.ValueType{extism.ValueTypeI64},
+			[]extism.ValueType{extism.ValueTypePTR},
+		),
+	}
+}
+
+func newJSONHostFunc(name string, fn func(ctx context.Context, raw []byte) any) extism.HostFunction {
+	return extism.NewHostFunctionWithStack(
+		name,
+		func(ctx context.Context, p *extism.CurrentPlugin, stack []uint64) {
+			raw, err := p.ReadBytes(stack[0])
+			if err != nil {
+				stack[0] = writeJSONResult(p, map[string]string{"error": err.Error()})
+				return
+			}
+			res := fn(ctx, raw)
+			stack[0] = writeJSONResult(p, res)
+		},
+		[]extism.ValueType{extism.ValueTypePTR},
+		[]extism.ValueType{extism.ValueTypePTR},
+	)
+}
+
+func writeJSONResult(p *extism.CurrentPlugin, v any) uint64 {
+	b, err := json.Marshal(v)
+	if err != nil {
+		b = []byte(`{"error":"marshal host response failed"}`)
+	}
+	offs, err := p.WriteBytes(b)
+	if err != nil {
+		return 0
+	}
+	return offs
+}
+
+func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.HostAPICallResponse {
+	var req plugingo.HostAPICallRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.HostAPICallResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	if e.GatewayURL == "" {
+		return plugingo.HostAPICallResponse{Error: "gateway URL not configured"}
+	}
+	if e.TokenProvider == nil {
+		return plugingo.HostAPICallResponse{Error: "oauth token provider not configured"}
+	}
+
+	cleanPath, err := normalizePluginAPIPath(req.Path)
+	if err != nil {
+		return plugingo.HostAPICallResponse{Error: err.Error()}
+	}
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+
+	var bodyBytes []byte
+	if req.BodyB64 != "" {
+		bodyBytes, err = base64.StdEncoding.DecodeString(req.BodyB64)
+		if err != nil {
+			return plugingo.HostAPICallResponse{Error: "invalid body_b64: " + err.Error()}
+		}
+	}
+
+	token, err := e.TokenProvider.Token(ctx)
+	if err != nil {
+		return plugingo.HostAPICallResponse{Error: "acquire oauth token: " + err.Error()}
+	}
+
+	targetURL := strings.TrimRight(e.GatewayURL, "/") + cleanPath
+	httpReq, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return plugingo.HostAPICallResponse{Error: "build gateway request: " + err.Error()}
+	}
+	for k, v := range req.Headers {
+		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Host") {
+			continue
+		}
+		httpReq.Header.Set(k, v)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+token)
+	httpReq.Header.Set("X-Plugin-ID", e.PluginID)
+
+	resp, err := e.gatewayClient().Do(httpReq)
+	if err != nil {
+		return plugingo.HostAPICallResponse{Error: "gateway request failed: " + err.Error()}
+	}
+	defer resp.Body.Close()
+
+	respBody, err := readCapped(resp.Body, e.maxRespBytes())
+	if err != nil {
+		return plugingo.HostAPICallResponse{Status: resp.StatusCode, Error: err.Error()}
+	}
+
+	headers := flattenHeaders(resp.Header)
+	return plugingo.HostAPICallResponse{
+		Status:  resp.StatusCode,
+		Headers: headers,
+		BodyB64: base64.StdEncoding.EncodeToString(respBody),
+	}
+}
+
+func normalizePluginAPIPath(rawPath string) (string, error) {
+	if rawPath == "" {
+		return "", errors.New("empty path")
+	}
+	if strings.Contains(rawPath, "://") {
+		return "", errors.New("absolute URLs are not allowed in host_api_call")
+	}
+	pathPart, queryPart, hasQuery := strings.Cut(rawPath, "?")
+	if strings.Contains(pathPart, "..") {
+		return "", errors.New("path traversal is not allowed")
+	}
+	cleaned := path.Clean("/" + strings.TrimLeft(pathPart, "/"))
+	if !strings.HasPrefix(cleaned, "/api/plugin/v1/") && cleaned != "/api/plugin/v1" {
+		cleaned = "/api/plugin/v1" + cleaned
+	}
+	if !strings.HasPrefix(cleaned, "/api/plugin/v1") {
+		return "", errors.New("host_api_call path must target /api/plugin/v1")
+	}
+	if hasQuery {
+		return cleaned + "?" + queryPart, nil
+	}
+	return cleaned, nil
+}
+
+func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.OutboundHTTPResponse {
+	var req plugingo.OutboundHTTPRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.OutboundHTTPResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+
+	parsed, err := url.Parse(req.URL)
+	if err != nil || parsed.Hostname() == "" {
+		return plugingo.OutboundHTTPResponse{Error: "invalid URL"}
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && (!e.AllowHTTP || scheme != "http") {
+		return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("URL scheme %q is not allowed", parsed.Scheme)}
+	}
+
+	host := parsed.Hostname()
+	if !isApprovedHost(host, e.ApprovedHosts) {
+		return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("host %q is not in approved_hosts", host)}
+	}
+
+	timeout := defaultOutboundTimeout
+	if req.TimeoutMS > 0 {
+		timeout = time.Duration(req.TimeoutMS) * time.Millisecond
+		if timeout > 60*time.Second {
+			timeout = 60 * time.Second
+		}
+	}
+
+	client, err := e.outboundClient(timeout)
+	if err != nil {
+		return plugingo.OutboundHTTPResponse{Error: err.Error()}
+	}
+
+	// Validate URL against SSRF guard (checks DNS resolution against private/loopback/link-local IPs).
+	if e.ProxyURL == "" {
+		guard := e.SSRFGuard
+		if guard == nil {
+			guard = &ssrf.Guard{AllowHTTP: e.AllowHTTP}
+		} else {
+			cp := *guard
+			cp.AllowHosts = nil
+			if e.AllowHTTP {
+				cp.AllowHTTP = true
+			}
+			guard = &cp
+		}
+		if err := guard.ValidateURL(ctx, req.URL); err != nil {
+			return plugingo.OutboundHTTPResponse{Error: err.Error()}
+		}
+	}
+
+	var bodyBytes []byte
+	if req.BodyB64 != "" {
+		bodyBytes, err = base64.StdEncoding.DecodeString(req.BodyB64)
+		if err != nil {
+			return plugingo.OutboundHTTPResponse{Error: "invalid body_b64: " + err.Error()}
+		}
+	}
+
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, method, req.URL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return plugingo.OutboundHTTPResponse{Error: "build http request: " + err.Error()}
+	}
+	for k, v := range req.Headers {
+		if strings.EqualFold(k, "Host") {
+			continue
+		}
+		httpReq.Header.Set(k, v)
+	}
+
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return plugingo.OutboundHTTPResponse{Error: "http request failed: " + err.Error()}
+	}
+	defer resp.Body.Close()
+
+	respBody, err := readCapped(resp.Body, e.maxRespBytes())
+	if err != nil {
+		return plugingo.OutboundHTTPResponse{Status: resp.StatusCode, Error: err.Error()}
+	}
+
+	return plugingo.OutboundHTTPResponse{
+		Status:  resp.StatusCode,
+		Headers: flattenHeaders(resp.Header),
+		BodyB64: base64.StdEncoding.EncodeToString(respBody),
+	}
+}
+
+func isApprovedHost(host string, approved []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	for _, pattern := range approved {
+		p := strings.ToLower(strings.TrimSpace(pattern))
+		if p == "" {
+			continue
+		}
+		if p == host {
+			return true
+		}
+		if strings.HasPrefix(p, "*.") {
+			suffix := p[1:] // ".example.com"
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetResponse {
+	var req plugingo.KVGetRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.KVGetResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	if req.Key == "" {
+		return plugingo.KVGetResponse{Error: "empty key"}
+	}
+	if e.KVStore != nil {
+		val, found, err := e.KVStore.Get(ctx, e.PluginID, req.Key)
+		if err != nil {
+			return plugingo.KVGetResponse{Error: err.Error()}
+		}
+		if !found {
+			return plugingo.KVGetResponse{Found: false}
+		}
+		return plugingo.KVGetResponse{
+			Found:    true,
+			ValueB64: base64.StdEncoding.EncodeToString(val),
+		}
+	}
+
+	apiResp := e.callKVAPI(ctx, http.MethodGet, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), nil)
+	if apiResp.Error != "" {
+		return plugingo.KVGetResponse{Error: apiResp.Error}
+	}
+	if apiResp.Status == http.StatusNotFound {
+		return plugingo.KVGetResponse{Found: false}
+	}
+	if apiResp.Status < 200 || apiResp.Status >= 300 {
+		return plugingo.KVGetResponse{Error: fmt.Sprintf("kv_get returned HTTP %d", apiResp.Status)}
+	}
+	var out plugingo.KVGetResponse
+	if err := decodeB64JSON(apiResp.BodyB64, &out); err != nil {
+		return plugingo.KVGetResponse{Error: err.Error()}
+	}
+	return out
+}
+
+func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutResponse {
+	var req plugingo.KVPutRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.KVPutResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	if req.Key == "" {
+		return plugingo.KVPutResponse{Error: "empty key"}
+	}
+	val, err := base64.StdEncoding.DecodeString(req.ValueB64)
+	if err != nil {
+		return plugingo.KVPutResponse{Error: "invalid value_b64: " + err.Error()}
+	}
+	if e.KVStore != nil {
+		if err := e.KVStore.Put(ctx, e.PluginID, req.Key, val, req.TTLSeconds); err != nil {
+			return plugingo.KVPutResponse{Error: err.Error()}
+		}
+		return plugingo.KVPutResponse{OK: true}
+	}
+
+	payload, _ := json.Marshal(map[string]any{
+		"value_b64":   req.ValueB64,
+		"ttl_seconds": req.TTLSeconds,
+	})
+	apiResp := e.callKVAPI(ctx, http.MethodPut, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), payload)
+	if apiResp.Error != "" {
+		return plugingo.KVPutResponse{Error: apiResp.Error}
+	}
+	if apiResp.Status < 200 || apiResp.Status >= 300 {
+		return plugingo.KVPutResponse{Error: fmt.Sprintf("kv_put returned HTTP %d", apiResp.Status)}
+	}
+	return plugingo.KVPutResponse{OK: true}
+}
+
+func (e *HostEnv) handleKVDelete(ctx context.Context, raw []byte) plugingo.KVDeleteResponse {
+	var req plugingo.KVDeleteRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.KVDeleteResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	if req.Key == "" {
+		return plugingo.KVDeleteResponse{Error: "empty key"}
+	}
+	if e.KVStore != nil {
+		if err := e.KVStore.Delete(ctx, e.PluginID, req.Key); err != nil {
+			return plugingo.KVDeleteResponse{Error: err.Error()}
+		}
+		return plugingo.KVDeleteResponse{OK: true}
+	}
+
+	apiResp := e.callKVAPI(ctx, http.MethodDelete, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), nil)
+	if apiResp.Error != "" {
+		return plugingo.KVDeleteResponse{Error: apiResp.Error}
+	}
+	if apiResp.Status < 200 || apiResp.Status >= 300 {
+		return plugingo.KVDeleteResponse{Error: fmt.Sprintf("kv_delete returned HTTP %d", apiResp.Status)}
+	}
+	return plugingo.KVDeleteResponse{OK: true}
+}
+
+func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListResponse {
+	var req plugingo.KVListRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.KVListResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	if e.KVStore != nil {
+		keys, err := e.KVStore.List(ctx, e.PluginID, req.Prefix, req.Limit)
+		if err != nil {
+			return plugingo.KVListResponse{Error: err.Error()}
+		}
+		return plugingo.KVListResponse{Keys: keys}
+	}
+
+	q := url.Values{}
+	if req.Prefix != "" {
+		q.Set("prefix", req.Prefix)
+	}
+	if req.Limit > 0 {
+		q.Set("limit", fmt.Sprintf("%d", req.Limit))
+	}
+	apiPath := "/api/plugin/v1/kv"
+	if encoded := q.Encode(); encoded != "" {
+		apiPath += "?" + encoded
+	}
+	apiResp := e.callKVAPI(ctx, http.MethodGet, apiPath, nil)
+	if apiResp.Error != "" {
+		return plugingo.KVListResponse{Error: apiResp.Error}
+	}
+	if apiResp.Status < 200 || apiResp.Status >= 300 {
+		return plugingo.KVListResponse{Error: fmt.Sprintf("kv_list returned HTTP %d", apiResp.Status)}
+	}
+	var out plugingo.KVListResponse
+	if err := decodeB64JSON(apiResp.BodyB64, &out); err != nil {
+		return plugingo.KVListResponse{Error: err.Error()}
+	}
+	return out
+}
+
+func (e *HostEnv) callKVAPI(ctx context.Context, method, apiPath string, body []byte) plugingo.HostAPICallResponse {
+	req := plugingo.HostAPICallRequest{
+		Method: method,
+		Path:   apiPath,
+	}
+	if len(body) > 0 {
+		req.Headers = map[string]string{"Content-Type": "application/json"}
+		req.BodyB64 = base64.StdEncoding.EncodeToString(body)
+	}
+	rawReq, _ := json.Marshal(req)
+	return e.handleHostAPICall(ctx, rawReq)
+}
+
+func (e *HostEnv) emitLog(req plugingo.LogRequest) {
+	logger := e.logger().With("plugin_id", e.PluginID)
+	args := make([]any, 0, len(req.Fields)*2)
+	for k, v := range req.Fields {
+		args = append(args, k, v)
+	}
+	switch strings.ToLower(req.Level) {
+	case "debug":
+		logger.Debug(req.Message, args...)
+	case "warn", "warning":
+		logger.Warn(req.Message, args...)
+	case "error":
+		logger.Error(req.Message, args...)
+	default:
+		logger.Info(req.Message, args...)
+	}
+}
+
+func readCapped(r io.Reader, limit int64) ([]byte, error) {
+	lr := io.LimitReader(r, limit+1)
+	b, err := io.ReadAll(lr)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("response body exceeded limit of %d bytes", limit)
+	}
+	return b, nil
+}
+
+func flattenHeaders(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for k, vals := range h {
+		if len(vals) > 0 {
+			out[k] = strings.Join(vals, ", ")
+		}
+	}
+	return out
+}
+
+func decodeB64JSON(b64 string, dst any) error {
+	if b64 == "" {
+		return errors.New("empty response body")
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return fmt.Errorf("decode response body: %w", err)
+	}
+	return json.Unmarshal(raw, dst)
+}

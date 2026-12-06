@@ -1,5 +1,5 @@
-// Package plugin implements the v2 out-of-process plugin manifest parser,
-// operator/tenant lifecycle service, and SMTP synchronous hook gateway.
+// Package plugin implements the v2 WASM plugin manifest parser,
+// .urplug package archive/signature verification, and plugin lifecycle service.
 package plugin
 
 import (
@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -26,35 +28,47 @@ const (
 	SlotUserSettings   = "user_settings"
 	SlotMailSidebar    = "mail_sidebar"
 	SlotToolbarButton  = "toolbar_button"
+
+	DefaultWasmMemoryMaxMB   = 64
+	MaxWasmMemoryMaxMB       = 256
+	DefaultWasmCallTimeoutMS = 5000
+	MaxWasmCallTimeoutMS     = 60000
+	DefaultWasmTickTimeoutMS = 5000
+	MaxWasmTickTimeoutMS     = 60000
+	DefaultWasmMaxInstances  = 4
+	MaxWasmMaxInstances      = 64
+
+	RouteKindHTTP   = "http"
+	RouteKindStatic = "static"
+
+	RouteAuthPublic        = "public"
+	RouteAuthPluginSession = "plugin_session"
 )
 
 var (
-	ErrInvalidManifest = errors.New("plugin: invalid manifest")
+	ErrInvalidManifest       = errors.New("plugin: invalid manifest")
+	ErrReservedFieldNonEmpty = fmt.Errorf("%w: reserved field must be empty", ErrInvalidManifest)
 
-	pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
-	versionPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
-	tokenPattern    = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+	publisherPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	versionPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+	hostPattern      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 
+	highRiskScopeSet = map[string]struct{}{
+		"auth:challenge:respond": {},
+		"mail:send":              {},
+	}
+
+	// Retained for hooks.go compatibility until Wave 3 cleanup.
 	validHookStages = map[string]struct{}{
 		StageSMTPInbound:    {},
 		StageSMTPSubmission: {},
 	}
-
-	validFailPolicies = map[string]struct{}{
-		FailPolicyOpen:   {},
-		FailPolicyClosed: {},
-	}
-
-	validUISlots = map[string]struct{}{
-		SlotNavMenu:        {},
-		SlotTenantSettings: {},
-		SlotUserSettings:   {},
-		SlotMailSidebar:    {},
-		SlotToolbarButton:  {},
-	}
 )
 
-// RuntimeManifest declares how an out-of-process plugin container runs.
+// RuntimeManifest declares how a legacy out-of-process plugin container runs.
+// Retained for compatibility with builtin.go until Wave 3 cleanup.
 type RuntimeManifest struct {
 	Type       string `json:"type"`
 	Port       int    `json:"port,omitempty"`
@@ -62,7 +76,35 @@ type RuntimeManifest struct {
 	EventsPath string `json:"events_path,omitempty"`
 }
 
-// HookManifest declares an SMTP synchronous hook in manifest.json.
+// WasmManifest declares resource quotas for a WASM plugin in urmail-plugin-host.
+type WasmManifest struct {
+	MemoryMaxMB   int `json:"memory_max_mb,omitempty"`
+	CallTimeoutMS int `json:"call_timeout_ms,omitempty"`
+	TickTimeoutMS int `json:"tick_timeout_ms,omitempty"`
+	MaxInstances  int `json:"max_instances,omitempty"`
+}
+
+// RouteManifest declares an HTTP or static route exposed via Caddy.
+type RouteManifest struct {
+	PathPrefix string `json:"path_prefix"`
+	Kind       string `json:"kind"`
+	Auth       string `json:"auth"`
+}
+
+// TickManifest declares a periodic background tick handled by on_tick.
+type TickManifest struct {
+	Name     string `json:"name"`
+	Interval string `json:"interval"`
+}
+
+// ActionManifest declares an admin console management action handled by on_action.
+type ActionManifest struct {
+	ID       string `json:"id"`
+	LabelKey string `json:"label_key"`
+	Kind     string `json:"kind,omitempty"`
+}
+
+// HookManifest declares a reserved SMTP synchronous hook in manifest.json.
 type HookManifest struct {
 	Stage      string `json:"stage"`
 	Endpoint   string `json:"endpoint"`
@@ -70,7 +112,7 @@ type HookManifest struct {
 	FailPolicy string `json:"fail_policy,omitempty"`
 }
 
-// UISlotManifest declares a sandboxed iframe UI slot in manifest.json.
+// UISlotManifest declares a reserved sandboxed iframe UI slot in manifest.json.
 type UISlotManifest struct {
 	ID        string   `json:"id,omitempty"`
 	Slot      string   `json:"slot"`
@@ -81,17 +123,25 @@ type UISlotManifest struct {
 	Sandbox   []string `json:"sandbox,omitempty"`
 }
 
-// Manifest describes an out-of-process urMail.cn plugin.
+// Manifest describes a urMail.cn plugin (Manifest v2).
 type Manifest struct {
 	ID                   string           `json:"id"`
 	Name                 string           `json:"name,omitempty"`
 	Version              string           `json:"version"`
+	Publisher            string           `json:"publisher,omitempty"`
 	Description          string           `json:"description,omitempty"`
 	Author               string           `json:"author,omitempty"`
 	License              string           `json:"license,omitempty"`
+	MinHostVersion       string           `json:"min_host_version,omitempty"`
 	Runtime              *RuntimeManifest `json:"runtime,omitempty"`
+	Wasm                 *WasmManifest    `json:"wasm,omitempty"`
 	Scopes               []string         `json:"scopes"`
+	DelegatedScopes      []string         `json:"delegated_scopes,omitempty"`
 	Events               []string         `json:"events"`
+	Routes               []RouteManifest  `json:"routes,omitempty"`
+	AllowedHosts         []string         `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest   `json:"ticks,omitempty"`
+	Actions              []ActionManifest `json:"actions,omitempty"`
 	Hooks                []HookManifest   `json:"hooks,omitempty"`
 	UISlots              []UISlotManifest `json:"ui_slots,omitempty"`
 	PlatformConfigSchema json.RawMessage  `json:"platform_config_schema,omitempty"`
@@ -120,10 +170,29 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if !versionPattern.MatchString(m.Version) {
 		return Manifest{}, fmt.Errorf("%w: invalid version %q", ErrInvalidManifest, m.Version)
 	}
+	if m.Publisher != "" && !publisherPattern.MatchString(m.Publisher) {
+		return Manifest{}, fmt.Errorf("%w: invalid publisher %q", ErrInvalidManifest, m.Publisher)
+	}
+	if m.MinHostVersion != "" && !versionPattern.MatchString(m.MinHostVersion) {
+		return Manifest{}, fmt.Errorf("%w: invalid min_host_version %q", ErrInvalidManifest, m.MinHostVersion)
+	}
+
+	// Reserved fields must remain empty in this release.
+	if len(m.Hooks) > 0 {
+		return Manifest{}, fmt.Errorf("%w: hooks must be empty", ErrReservedFieldNonEmpty)
+	}
+	if len(m.UISlots) > 0 {
+		return Manifest{}, fmt.Errorf("%w: ui_slots must be empty", ErrReservedFieldNonEmpty)
+	}
 
 	for _, scope := range m.Scopes {
 		if !tokenPattern.MatchString(scope) {
 			return Manifest{}, fmt.Errorf("%w: invalid scope %q", ErrInvalidManifest, scope)
+		}
+	}
+	for _, scope := range m.DelegatedScopes {
+		if !tokenPattern.MatchString(scope) {
+			return Manifest{}, fmt.Errorf("%w: invalid delegated_scope %q", ErrInvalidManifest, scope)
 		}
 	}
 	for _, ev := range m.Events {
@@ -132,42 +201,42 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		}
 	}
 
-	for i := range m.Hooks {
-		h := &m.Hooks[i]
-		if _, ok := validHookStages[h.Stage]; !ok {
-			return Manifest{}, fmt.Errorf("%w: hook[%d] stage %q must be smtp.inbound or smtp.submission", ErrInvalidManifest, i, h.Stage)
-		}
-		if err := validateHookEndpoint(h.Endpoint); err != nil {
-			return Manifest{}, fmt.Errorf("%w: hook[%d]: %w", ErrInvalidManifest, i, err)
-		}
-		if h.TimeoutMS == 0 {
-			h.TimeoutMS = MaxHookTimeoutMS
-		} else if h.TimeoutMS < 0 || h.TimeoutMS > MaxHookTimeoutMS {
-			return Manifest{}, fmt.Errorf("%w: hook[%d] timeout_ms %d must be in (0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxHookTimeoutMS)
-		}
-		if h.FailPolicy == "" {
-			h.FailPolicy = FailPolicyOpen
-		} else if _, ok := validFailPolicies[h.FailPolicy]; !ok {
-			return Manifest{}, fmt.Errorf("%w: hook[%d] fail_policy %q must be fail-open or fail-closed", ErrInvalidManifest, i, h.FailPolicy)
+	if m.Wasm != nil {
+		if err := normalizeAndValidateWasm(m.Wasm); err != nil {
+			return Manifest{}, err
 		}
 	}
 
-	for i := range m.UISlots {
-		slot := &m.UISlots[i]
-		if _, ok := validUISlots[slot.Slot]; !ok {
-			return Manifest{}, fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
+	for i := range m.Routes {
+		if err := normalizeAndValidateRoute(i, &m.Routes[i]); err != nil {
+			return Manifest{}, err
 		}
-		if strings.TrimSpace(slot.LabelKey) == "" && strings.TrimSpace(slot.TitleKey) != "" {
-			slot.LabelKey = strings.TrimSpace(slot.TitleKey)
+	}
+
+	for i, host := range m.AllowedHosts {
+		h := strings.TrimSpace(host)
+		if h == "" || !hostPattern.MatchString(h) {
+			return Manifest{}, fmt.Errorf("%w: allowed_hosts[%d] invalid host %q", ErrInvalidManifest, i, host)
 		}
-		if strings.TrimSpace(slot.LabelKey) == "" {
-			return Manifest{}, fmt.Errorf("%w: ui_slots[%d] label_key is required", ErrInvalidManifest, i)
+		m.AllowedHosts[i] = strings.ToLower(h)
+	}
+
+	for i, tick := range m.Ticks {
+		if !tokenPattern.MatchString(tick.Name) {
+			return Manifest{}, fmt.Errorf("%w: ticks[%d] invalid name %q", ErrInvalidManifest, i, tick.Name)
 		}
-		if strings.TrimSpace(slot.IframeURL) == "" && strings.TrimSpace(slot.Path) != "" {
-			slot.IframeURL = strings.TrimSpace(slot.Path)
+		d, err := time.ParseDuration(tick.Interval)
+		if err != nil || d <= 0 {
+			return Manifest{}, fmt.Errorf("%w: ticks[%d] invalid interval %q", ErrInvalidManifest, i, tick.Interval)
 		}
-		if err := validateIframeURL(slot.IframeURL); err != nil {
-			return Manifest{}, fmt.Errorf("%w: ui_slots[%d]: %w", ErrInvalidManifest, i, err)
+	}
+
+	for i, act := range m.Actions {
+		if !tokenPattern.MatchString(act.ID) {
+			return Manifest{}, fmt.Errorf("%w: actions[%d] invalid id %q", ErrInvalidManifest, i, act.ID)
+		}
+		if strings.TrimSpace(act.LabelKey) == "" {
+			return Manifest{}, fmt.Errorf("%w: actions[%d] label_key is required", ErrInvalidManifest, i)
 		}
 	}
 
@@ -193,43 +262,119 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	return m, nil
 }
 
-func validateHookEndpoint(endpoint string) error {
-	ep := strings.TrimSpace(endpoint)
-	if ep == "" || strings.ContainsAny(ep, " \t\r\n") {
-		return fmt.Errorf("invalid endpoint %q", endpoint)
+func normalizeAndValidateWasm(w *WasmManifest) error {
+	if w.MemoryMaxMB == 0 {
+		w.MemoryMaxMB = DefaultWasmMemoryMaxMB
+	} else if w.MemoryMaxMB < 0 || w.MemoryMaxMB > MaxWasmMemoryMaxMB {
+		return fmt.Errorf("%w: wasm.memory_max_mb %d must be in (0, %d]", ErrInvalidManifest, w.MemoryMaxMB, MaxWasmMemoryMaxMB)
 	}
-	u, err := url.Parse(ep)
-	if err != nil {
-		return fmt.Errorf("parse endpoint %q: %w", endpoint, err)
+	if w.CallTimeoutMS == 0 {
+		w.CallTimeoutMS = DefaultWasmCallTimeoutMS
+	} else if w.CallTimeoutMS < 0 || w.CallTimeoutMS > MaxWasmCallTimeoutMS {
+		return fmt.Errorf("%w: wasm.call_timeout_ms %d must be in (0, %d]", ErrInvalidManifest, w.CallTimeoutMS, MaxWasmCallTimeoutMS)
 	}
-	switch u.Scheme {
-	case "grpc", "grpcs", "http", "https":
-		if u.Host == "" {
-			return fmt.Errorf("endpoint %q missing host", endpoint)
-		}
-	default:
-		return fmt.Errorf("endpoint %q must use grpc, grpcs, http, or https scheme", endpoint)
+	if w.TickTimeoutMS == 0 {
+		w.TickTimeoutMS = DefaultWasmTickTimeoutMS
+	} else if w.TickTimeoutMS < 0 || w.TickTimeoutMS > MaxWasmTickTimeoutMS {
+		return fmt.Errorf("%w: wasm.tick_timeout_ms %d must be in (0, %d]", ErrInvalidManifest, w.TickTimeoutMS, MaxWasmTickTimeoutMS)
+	}
+	if w.MaxInstances == 0 {
+		w.MaxInstances = DefaultWasmMaxInstances
+	} else if w.MaxInstances < 0 || w.MaxInstances > MaxWasmMaxInstances {
+		return fmt.Errorf("%w: wasm.max_instances %d must be in (0, %d]", ErrInvalidManifest, w.MaxInstances, MaxWasmMaxInstances)
 	}
 	return nil
 }
 
-func validateIframeURL(rawURL string) error {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
-		return fmt.Errorf("invalid iframe_url %q", rawURL)
+func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
+	p := strings.TrimSpace(r.PathPrefix)
+	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, " \t\r\n") || strings.Contains(p, "..") {
+		return fmt.Errorf("%w: routes[%d] invalid path_prefix %q", ErrInvalidManifest, idx, r.PathPrefix)
 	}
-	if strings.HasPrefix(trimmed, "//") {
-		return fmt.Errorf("iframe_url %q must not be protocol-relative", rawURL)
+	if _, err := url.ParseRequestURI(p); err != nil {
+		return fmt.Errorf("%w: routes[%d] invalid path_prefix %q: %w", ErrInvalidManifest, idx, r.PathPrefix, err)
 	}
-	if strings.HasPrefix(trimmed, "/") {
-		return nil
+	r.PathPrefix = p
+
+	switch r.Kind {
+	case RouteKindHTTP, RouteKindStatic:
+	default:
+		return fmt.Errorf("%w: routes[%d] kind %q must be http or static", ErrInvalidManifest, idx, r.Kind)
 	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return fmt.Errorf("parse iframe_url %q: %w", rawURL, err)
+
+	if r.Auth == "" {
+		r.Auth = RouteAuthPublic
 	}
-	if u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("iframe_url %q must be an https URL or relative path starting with /", rawURL)
+	switch r.Auth {
+	case RouteAuthPublic, RouteAuthPluginSession:
+	default:
+		return fmt.Errorf("%w: routes[%d] auth %q must be public or plugin_session", ErrInvalidManifest, idx, r.Auth)
 	}
 	return nil
+}
+
+// HighRiskScopes derives the high-risk subset of scopes and delegated_scopes
+// using the core platform's sensitive-permission registry (never trusting
+// plugin-supplied flags).
+func (m Manifest) HighRiskScopes() []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for _, s := range m.Scopes {
+		if _, high := highRiskScopeSet[s]; high {
+			if _, ok := seen[s]; !ok {
+				seen[s] = struct{}{}
+				out = append(out, s)
+			}
+		}
+	}
+	for _, s := range m.DelegatedScopes {
+		if _, high := highRiskScopeSet[s]; high {
+			if _, ok := seen[s]; !ok {
+				seen[s] = struct{}{}
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ExtractPasswordFields returns sorted dot-separated property paths from a JSON
+// Schema that declare `"format": "password"`.
+func ExtractPasswordFields(schema json.RawMessage) []string {
+	trimmed := bytes.TrimSpace(schema)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(trimmed, &root); err != nil || root == nil {
+		return nil
+	}
+	var paths []string
+	collectPasswordFields("", root, &paths)
+	sort.Strings(paths)
+	return paths
+}
+
+func collectPasswordFields(prefix string, node map[string]any, out *[]string) {
+	props, ok := node["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	for k, v := range props {
+		propMap, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		fullPath := k
+		if prefix != "" {
+			fullPath = prefix + "." + k
+		}
+		if fmtStr, ok := propMap["format"].(string); ok && fmtStr == "password" {
+			*out = append(*out, fullPath)
+		}
+		if _, hasSubProps := propMap["properties"].(map[string]any); hasSubProps {
+			collectPasswordFields(fullPath, propMap, out)
+		}
+	}
 }

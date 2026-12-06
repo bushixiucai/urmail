@@ -1,0 +1,134 @@
+// urmail-plugin-host is the single-container Extism/wazero WASM plugin host
+// for urMail.cn. It serves declared plugin routes, verifies and dispatches
+// internal events and actions, runs on_tick schedulers, and hot-reloads
+// plugins via PostgreSQL LISTEN/NOTIFY.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/pluginhost"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	listenAddr := flag.String("listen", envOrDefault("URMAIL_PLUGIN_HOST_LISTEN", ":18082"), "HTTP listen address")
+	gatewayURL := flag.String("gateway-url", envOrDefault("URMAIL_GATEWAY_URL", "http://urmail-gateway:8080"), "urmail-gateway base URL")
+	databaseURL := flag.String("database-url", strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")), "PostgreSQL connection URL")
+	internalSecret := flag.String("internal-secret", os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"), "shared internal secret for actions/events")
+	proxyURL := flag.String("outbound-proxy", strings.TrimSpace(os.Getenv("URMAIL_OUTBOUND_PROXY_URL")), "optional HTTP proxy URL for plugin outbound requests")
+	reconcileStr := flag.String("reconcile-interval", envOrDefault("URMAIL_PLUGIN_RECONCILE_INTERVAL", "30s"), "fallback plugin reconciliation interval")
+	flag.Parse()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	reconcileInterval, err := time.ParseDuration(*reconcileStr)
+	if err != nil || reconcileInterval <= 0 {
+		reconcileInterval = 30 * time.Second
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var (
+		pool     *pgxpool.Pool
+		pgSource *pluginhost.PGPluginSource
+	)
+	if *databaseURL != "" {
+		pool, err = pgxpool.New(ctx, *databaseURL)
+		if err != nil {
+			logger.Error("failed to connect to PostgreSQL", "error", err)
+			return 1
+		}
+		defer pool.Close()
+
+		pgSource = &pluginhost.PGPluginSource{
+			Pool:            pool,
+			GatewayURL:      *gatewayURL,
+			ProxyURL:        *proxyURL,
+			DefaultEventSec: []byte(*internalSecret),
+			Logger:          logger,
+		}
+	}
+
+	var statusCB pluginhost.StatusChangeCallback
+	if pgSource != nil {
+		statusCB = func(pluginID, status, lastError string) {
+			repCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if repErr := pgSource.ReportStatus(repCtx, pluginID, status, lastError); repErr != nil {
+				logger.Warn("failed to persist plugin status", "plugin_id", pluginID, "status", status, "error", repErr)
+			}
+		}
+	}
+
+	manager := pluginhost.NewHostManager(logger, statusCB)
+	defer manager.Close(context.Background())
+
+	scheduler := pluginhost.NewScheduler(manager, logger)
+	scheduler.Start(ctx)
+	defer scheduler.Stop()
+
+	if pgSource != nil {
+		watcher := pluginhost.NewWatcher(pgSource, pool, manager, scheduler, reconcileInterval, logger)
+		go watcher.Run(ctx)
+	} else {
+		logger.Warn("URMAIL_DATABASE_URL not set; running without PostgreSQL plugin watcher")
+	}
+
+	srv := pluginhost.NewServer(manager, pluginhost.ServerConfig{
+		InternalSecret: []byte(*internalSecret),
+		Logger:         logger,
+	})
+
+	httpServer := &http.Server{
+		Addr:              *listenAddr,
+		Handler:           srv,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("urmail-plugin-host listening", "addr", *listenAddr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		logger.Info("shutting down urmail-plugin-host")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+		return 0
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("http server exited with error", "error", err)
+			return 1
+		}
+		return 0
+	}
+}
+
+func envOrDefault(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}

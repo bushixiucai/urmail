@@ -12,8 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PGStore implements Store against PostgreSQL integration.plugins,
-// integration.tenant_plugins, integration.plugin_hooks, and integration.plugin_ui_slots.
+const pluginChangedChannel = "urmail_plugin_changed"
+
+// PGStore implements Store and V2Store against PostgreSQL.
 type PGStore struct {
 	pool *pgxpool.Pool
 }
@@ -23,7 +24,10 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
 }
 
-var _ Store = (*PGStore)(nil)
+var (
+	_ Store   = (*PGStore)(nil)
+	_ V2Store = (*PGStore)(nil)
+)
 
 func (s *PGStore) checkPool() error {
 	if s == nil || s.pool == nil {
@@ -52,6 +56,28 @@ func (s *PGStore) withTenantTx(ctx context.Context, tenantID int64, fn func(tx p
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func notifyPluginChanged(ctx context.Context, tx pgx.Tx, pluginID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, pluginChangedChannel, pluginID)
+	return err
+}
+
+func syncEventSubscriptionsTx(ctx context.Context, tx pgx.Tx, pluginID string, events []string, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_event_subscriptions WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, ev := range events {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_event_subscriptions (plugin_id, event_type, enabled)
+			 VALUES ($1, $2, $3)
+			 ON CONFLICT (plugin_id, event_type) DO UPDATE SET enabled = EXCLUDED.enabled`,
+			pluginID, ev, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpsertPlugin inserts or updates a plugin record and replaces its declared hooks and UI slots.
@@ -87,42 +113,6 @@ func (s *PGStore) UpsertPlugin(ctx context.Context, rec PluginRecord) error {
 		rec.ID, rec.Version, rec.ImageDigest, manifestBytes, rec.ApprovedByOperator, rec.Enabled, installedAt,
 	); err != nil {
 		return err
-	}
-
-	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_hooks WHERE plugin_id = $1`, rec.ID); err != nil {
-		return err
-	}
-	for _, hm := range rec.Manifest.Hooks {
-		timeoutMS := hm.TimeoutMS
-		if timeoutMS <= 0 || timeoutMS > MaxHookTimeoutMS {
-			timeoutMS = MaxHookTimeoutMS
-		}
-		failPolicy := hm.FailPolicy
-		if failPolicy == "" {
-			failPolicy = FailPolicyOpen
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.plugin_hooks
-			 (plugin_id, stage, endpoint, timeout_ms, fail_policy, enabled)
-			 VALUES ($1, $2, $3, $4, $5, $6)`,
-			rec.ID, hm.Stage, hm.Endpoint, timeoutMS, failPolicy, rec.Enabled,
-		); err != nil {
-			return err
-		}
-	}
-
-	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_ui_slots WHERE plugin_id = $1`, rec.ID); err != nil {
-		return err
-	}
-	for _, slot := range rec.Manifest.UISlots {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.plugin_ui_slots
-			 (plugin_id, slot, label_key, iframe_url)
-			 VALUES ($1, $2, $3, $4)`,
-			rec.ID, slot.Slot, slot.LabelKey, slot.IframeURL,
-		); err != nil {
-			return err
-		}
 	}
 
 	return tx.Commit(ctx)
@@ -259,13 +249,6 @@ func (s *PGStore) ApprovePlugin(ctx context.Context, pluginID string, approved, 
 		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx,
-		`UPDATE integration.plugin_hooks SET enabled = $2 WHERE plugin_id = $1`,
-		pluginID, enabled,
-	); err != nil {
-		return PluginRecord{}, err
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return PluginRecord{}, err
 	}
@@ -287,68 +270,534 @@ func (s *PGStore) DeletePlugin(ctx context.Context, pluginID string) error {
 	return nil
 }
 
-// UpsertTenantPlugin creates or updates a tenant plugin binding inside an RLS transaction.
-func (s *PGStore) UpsertTenantPlugin(ctx context.Context, rec TenantPluginRecord) (TenantPluginRecord, error) {
-	cfg := rec.Config
-	if len(cfg) == 0 {
-		cfg = json.RawMessage(`{}`)
+// --- V2Store implementation ---
+
+// SavePackage persists a .urplug package archive and updates integration.plugins.
+func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PackageRecord{}, err
 	}
-	createdAt := rec.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
+	manifestBytes, err := json.Marshal(pkg.Manifest)
+	if err != nil {
+		return PackageRecord{}, fmt.Errorf("plugin: marshal manifest: %w", err)
+	}
+	installedAt := pkg.InstalledAt
+	if installedAt.IsZero() {
+		installedAt = time.Now().UTC()
 	}
 
-	var out TenantPluginRecord
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PackageRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var out PackageRecord
+	var outManifestBytes []byte
+	err = tx.QueryRow(ctx,
+		`INSERT INTO integration.plugin_packages
+		 (plugin_id, version, digest, package_bytes, signature, publisher, manifest, installed_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (plugin_id, version) DO UPDATE SET
+		   digest = EXCLUDED.digest,
+		   package_bytes = EXCLUDED.package_bytes,
+		   signature = EXCLUDED.signature,
+		   publisher = EXCLUDED.publisher,
+		   manifest = EXCLUDED.manifest,
+		   installed_at = EXCLUDED.installed_at
+		 RETURNING id, plugin_id, version, digest, package_bytes, signature, publisher, manifest, installed_at`,
+		pkg.PluginID, pkg.Version, pkg.Digest, pkg.PackageBytes, pkg.Signature, pkg.Publisher, manifestBytes, installedAt,
+	).Scan(
+		&out.ID, &out.PluginID, &out.Version, &out.Digest, &out.PackageBytes,
+		&out.Signature, &out.Publisher, &outManifestBytes, &out.InstalledAt,
+	)
+	if err != nil {
+		return PackageRecord{}, err
+	}
+	if err := json.Unmarshal(outManifestBytes, &out.Manifest); err != nil {
+		return PackageRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.plugins
+		 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, installed_at, updated_at)
+		 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $6)
+		 ON CONFLICT (id) DO UPDATE SET
+		   version = EXCLUDED.version,
+		   active_version = EXCLUDED.active_version,
+		   image_digest = EXCLUDED.image_digest,
+		   manifest = EXCLUDED.manifest,
+		   publisher = EXCLUDED.publisher,
+		   updated_at = EXCLUDED.updated_at`,
+		pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, installedAt,
+	); err != nil {
+		return PackageRecord{}, err
+	}
+
+	if err := notifyPluginChanged(ctx, tx, pkg.PluginID); err != nil {
+		return PackageRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PackageRecord{}, err
+	}
+	return out, nil
+}
+
+// ListPackages returns all stored .urplug versions for pluginID, newest first.
+func (s *PGStore) ListPackages(ctx context.Context, pluginID string) ([]PackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, plugin_id, version, digest, signature, publisher, manifest, installed_at
+		 FROM integration.plugin_packages
+		 WHERE plugin_id = $1
+		 ORDER BY installed_at DESC, id DESC`,
+		pluginID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PackageRecord
+	for rows.Next() {
+		var rec PackageRecord
+		var manifestBytes []byte
+		if err := rows.Scan(
+			&rec.ID, &rec.PluginID, &rec.Version, &rec.Digest,
+			&rec.Signature, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
+		); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+			return nil, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// GetPackage returns a specific .urplug version including package_bytes.
+func (s *PGStore) GetPackage(ctx context.Context, pluginID, version string) (PackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PackageRecord{}, err
+	}
+	var rec PackageRecord
+	var manifestBytes []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, plugin_id, version, digest, package_bytes, signature, publisher, manifest, installed_at
+		 FROM integration.plugin_packages
+		 WHERE plugin_id = $1 AND version = $2`,
+		pluginID, version,
+	).Scan(
+		&rec.ID, &rec.PluginID, &rec.Version, &rec.Digest, &rec.PackageBytes,
+		&rec.Signature, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PackageRecord{}, ErrPackageNotFound
+	}
+	if err != nil {
+		return PackageRecord{}, err
+	}
+	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+		return PackageRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+	return rec, nil
+}
+
+// GetPluginV2 returns a plugin with all v2 runtime/security columns.
+func (s *PGStore) GetPluginV2(ctx context.Context, pluginID string) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	var rec PluginRecord
+	var manifestBytes []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, version, active_version, image_digest, manifest, publisher,
+		        approved_by_operator, enabled, approved_scopes, approved_hosts,
+		        oauth_client_id, status, last_error, installed_at, updated_at
+		 FROM integration.plugins
+		 WHERE id = $1`,
+		pluginID,
+	).Scan(
+		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
+		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
+		&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+	return rec, nil
+}
+
+// RollbackPlugin switches integration.plugins to a previously installed package version.
+func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion string) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var pkgDigest, pkgPublisher string
+	var pkgManifestBytes []byte
+	err = tx.QueryRow(ctx,
+		`SELECT digest, publisher, manifest
+		 FROM integration.plugin_packages
+		 WHERE plugin_id = $1 AND version = $2`,
+		pluginID, targetVersion,
+	).Scan(&pkgDigest, &pkgPublisher, &pkgManifestBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPackageNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
+	var manifest Manifest
+	if err := json.Unmarshal(pkgManifestBytes, &manifest); err != nil {
+		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+
+	var rec PluginRecord
+	var outManifestBytes []byte
+	err = tx.QueryRow(ctx,
+		`UPDATE integration.plugins
+		 SET version = $2,
+		     active_version = $2,
+		     image_digest = $3,
+		     publisher = $4,
+		     manifest = $5,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING id, version, active_version, image_digest, manifest, publisher,
+		           approved_by_operator, enabled, approved_scopes, approved_hosts,
+		           oauth_client_id, status, last_error, installed_at, updated_at`,
+		pluginID, targetVersion, pkgDigest, pkgPublisher, pkgManifestBytes,
+	).Scan(
+		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &outManifestBytes, &rec.Publisher,
+		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
+		&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	rec.Manifest = manifest
+
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, rec.Enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+// SetPluginEnabledV2 enables or disables a plugin, updates approved scopes/hosts/oauth_client_id,
+// syncs integration.plugin_event_subscriptions, and notifies urmail_plugin_changed.
+func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	if approvedScopes == nil {
+		approvedScopes = []string{}
+	}
+	if approvedHosts == nil {
+		approvedHosts = []string{}
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	status := "stopped"
+	if enabled {
+		status = "running"
+	}
+
+	var rec PluginRecord
+	var manifestBytes []byte
+	if enabled {
+		err = tx.QueryRow(ctx,
+			`UPDATE integration.plugins
+			 SET approved_by_operator = true,
+			     enabled = true,
+			     approved_scopes = $2,
+			     approved_hosts = $3,
+			     oauth_client_id = CASE WHEN $4 <> '' THEN $4 ELSE oauth_client_id END,
+			     status = $5,
+			     last_error = '',
+			     updated_at = now()
+			 WHERE id = $1
+			 RETURNING id, version, active_version, image_digest, manifest, publisher,
+			           approved_by_operator, enabled, approved_scopes, approved_hosts,
+			           oauth_client_id, status, last_error, installed_at, updated_at`,
+			pluginID, approvedScopes, approvedHosts, oauthClientID, status,
+		).Scan(
+			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
+			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
+			&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
+		)
+	} else {
+		err = tx.QueryRow(ctx,
+			`UPDATE integration.plugins
+			 SET enabled = false,
+			     status = 'stopped',
+			     updated_at = now()
+			 WHERE id = $1
+			 RETURNING id, version, active_version, image_digest, manifest, publisher,
+			           approved_by_operator, enabled, approved_scopes, approved_hosts,
+			           oauth_client_id, status, last_error, installed_at, updated_at`,
+			pluginID,
+		).Scan(
+			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
+			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
+			&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
+		)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+// GetConfigEncryptedV2 returns the encrypted config_encrypted column for a plugin.
+func (s *PGStore) GetConfigEncryptedV2(ctx context.Context, pluginID string) (string, error) {
+	if err := s.checkPool(); err != nil {
+		return "", err
+	}
+	var encrypted string
+	err := s.pool.QueryRow(ctx,
+		`SELECT config_encrypted FROM integration.plugins WHERE id = $1`,
+		pluginID,
+	).Scan(&encrypted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrPluginNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return encrypted, nil
+}
+
+// SetConfigEncryptedV2 updates config_encrypted and notifies urmail_plugin_changed.
+func (s *PGStore) SetConfigEncryptedV2(ctx context.Context, pluginID, encrypted string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE integration.plugins SET config_encrypted = $2, updated_at = now() WHERE id = $1`,
+		pluginID, encrypted,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPluginNotFound
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// --- Trusted Publishers ---
+
+func (s *PGStore) UpsertTrustedPublisher(ctx context.Context, rec TrustedPublisherRecord) (TrustedPublisherRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	addedAt := rec.AddedAt
+	if addedAt.IsZero() {
+		addedAt = time.Now().UTC()
+	}
+	var out TrustedPublisherRecord
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO integration.plugin_trusted_publishers (publisher, public_key_b64, builtin, added_at)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (publisher) DO UPDATE SET
+		   public_key_b64 = EXCLUDED.public_key_b64
+		 RETURNING publisher, public_key_b64, builtin, added_at`,
+		rec.Publisher, rec.PublicKeyB64, rec.Builtin, addedAt,
+	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedAt)
+	return out, err
+}
+
+func (s *PGStore) GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	var out TrustedPublisherRecord
+	err := s.pool.QueryRow(ctx,
+		`SELECT publisher, public_key_b64, builtin, added_at
+		 FROM integration.plugin_trusted_publishers
+		 WHERE publisher = $1`,
+		publisher,
+	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TrustedPublisherRecord{}, ErrUntrustedPublisher
+	}
+	return out, err
+}
+
+func (s *PGStore) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisherRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT publisher, public_key_b64, builtin, added_at
+		 FROM integration.plugin_trusted_publishers
+		 ORDER BY publisher ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TrustedPublisherRecord
+	for rows.Next() {
+		var rec TrustedPublisherRecord
+		if err := rows.Scan(&rec.Publisher, &rec.PublicKeyB64, &rec.Builtin, &rec.AddedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) DeleteTrustedPublisher(ctx context.Context, publisher string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	var builtin bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT builtin FROM integration.plugin_trusted_publishers WHERE publisher = $1`,
+		publisher,
+	).Scan(&builtin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUntrustedPublisher
+	}
+	if err != nil {
+		return err
+	}
+	if builtin {
+		return ErrBuiltinPublisherImmutable
+	}
+	_, err = s.pool.Exec(ctx, `DELETE FROM integration.plugin_trusted_publishers WHERE publisher = $1`, publisher)
+	return err
+}
+
+// --- Account Links (RLS) ---
+
+func (s *PGStore) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) (AccountLinkRecord, error) {
+	prefs := rec.Preferences
+	if len(prefs) == 0 {
+		prefs = json.RawMessage(`{}`)
+	}
+	scopes := rec.DelegatedScopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, rec.TenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`INSERT INTO integration.tenant_plugins
-			 (tenant_id, plugin_id, oauth_client_id, config, enabled, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6)
-			 ON CONFLICT (tenant_id, plugin_id) DO UPDATE SET
-			   oauth_client_id = EXCLUDED.oauth_client_id,
-			   config = EXCLUDED.config,
-			   enabled = EXCLUDED.enabled
-			 RETURNING id, tenant_id, plugin_id, oauth_client_id, config, enabled, created_at`,
-			rec.TenantID, rec.PluginID, rec.OAuthClientID, []byte(cfg), rec.Enabled, createdAt,
+			`INSERT INTO integration.plugin_account_links
+			 (tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			  delegated_scopes, is_active_selection, preferences)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			 ON CONFLICT (tenant_id, plugin_id, mailbox_id, external_subject) WHERE revoked_at IS NULL
+			 DO UPDATE SET
+			   user_id = COALESCE(EXCLUDED.user_id, integration.plugin_account_links.user_id),
+			   external_chat_id = COALESCE(EXCLUDED.external_chat_id, integration.plugin_account_links.external_chat_id),
+			   delegated_scopes = EXCLUDED.delegated_scopes,
+			   is_active_selection = EXCLUDED.is_active_selection,
+			   preferences = EXCLUDED.preferences
+			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
+			rec.TenantID, rec.PluginID, rec.MailboxID, rec.UserID, rec.ExternalSubject, rec.ExternalChatID,
+			scopes, rec.IsActiveSelection, []byte(prefs),
 		).Scan(
-			&out.ID, &out.TenantID, &out.PluginID, &out.OAuthClientID,
-			&out.Config, &out.Enabled, &out.CreatedAt,
+			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
+			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,
 		)
 	})
 	return out, err
 }
 
-// GetTenantPlugin retrieves a tenant plugin binding inside an RLS transaction.
-func (s *PGStore) GetTenantPlugin(ctx context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error) {
-	var out TenantPluginRecord
+func (s *PGStore) GetAccountLink(ctx context.Context, tenantID, linkID int64) (AccountLinkRecord, error) {
+	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
-			`SELECT id, tenant_id, plugin_id, oauth_client_id, config, enabled, created_at
-			 FROM integration.tenant_plugins
-			 WHERE tenant_id = $1 AND plugin_id = $2`,
-			tenantID, pluginID,
+			`SELECT id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			        delegated_scopes, is_active_selection, preferences, created_at, revoked_at
+			 FROM integration.plugin_account_links
+			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
+			tenantID, linkID,
 		).Scan(
-			&out.ID, &out.TenantID, &out.PluginID, &out.OAuthClientID,
-			&out.Config, &out.Enabled, &out.CreatedAt,
+			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
+			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTenantNotEnabled
+			return ErrAccountLinkNotFound
 		}
 		return err
 	})
 	return out, err
 }
 
-// ListTenantPlugins returns all plugin bindings for tenantID inside an RLS transaction.
-func (s *PGStore) ListTenantPlugins(ctx context.Context, tenantID int64) ([]TenantPluginRecord, error) {
-	var out []TenantPluginRecord
+func (s *PGStore) ListAccountLinks(ctx context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error) {
+	var out []AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT id, tenant_id, plugin_id, oauth_client_id, config, enabled, created_at
-			 FROM integration.tenant_plugins
+			`SELECT id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			        delegated_scopes, is_active_selection, preferences, created_at, revoked_at
+			 FROM integration.plugin_account_links
 			 WHERE tenant_id = $1
+			   AND revoked_at IS NULL
+			   AND ($2 = '' OR plugin_id = $2)
+			   AND ($3 = 0 OR mailbox_id = $3)
+			   AND ($4 = '' OR external_subject = $4)
 			 ORDER BY id ASC`,
-			tenantID,
+			tenantID, filter.PluginID, filter.MailboxID, filter.ExternalSubject,
 		)
 		if err != nil {
 			return err
@@ -356,10 +805,10 @@ func (s *PGStore) ListTenantPlugins(ctx context.Context, tenantID int64) ([]Tena
 		defer rows.Close()
 
 		for rows.Next() {
-			var rec TenantPluginRecord
+			var rec AccountLinkRecord
 			if err := rows.Scan(
-				&rec.ID, &rec.TenantID, &rec.PluginID, &rec.OAuthClientID,
-				&rec.Config, &rec.Enabled, &rec.CreatedAt,
+				&rec.ID, &rec.TenantID, &rec.PluginID, &rec.MailboxID, &rec.UserID, &rec.ExternalSubject, &rec.ExternalChatID,
+				&rec.DelegatedScopes, &rec.IsActiveSelection, &rec.Preferences, &rec.CreatedAt, &rec.RevokedAt,
 			); err != nil {
 				return err
 			}
@@ -370,80 +819,291 @@ func (s *PGStore) ListTenantPlugins(ctx context.Context, tenantID int64) ([]Tena
 	return out, err
 }
 
-// SetTenantPluginEnabled updates the enabled flag for a tenant plugin binding.
-func (s *PGStore) SetTenantPluginEnabled(ctx context.Context, tenantID int64, pluginID string, enabled bool) error {
-	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			`UPDATE integration.tenant_plugins
-			 SET enabled = $3
-			 WHERE tenant_id = $1 AND plugin_id = $2`,
-			tenantID, pluginID, enabled,
-		)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrTenantNotEnabled
-		}
-		return nil
-	})
-}
-
-// UpdateTenantPluginConfig updates the JSON config for a tenant plugin binding.
-func (s *PGStore) UpdateTenantPluginConfig(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
-	if len(config) == 0 {
-		config = json.RawMessage(`{}`)
-	}
-	var out TenantPluginRecord
+func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var prefsArg []byte
+		if len(preferences) > 0 {
+			prefsArg = []byte(preferences)
+		}
 		err := tx.QueryRow(ctx,
-			`UPDATE integration.tenant_plugins
-			 SET config = $3
-			 WHERE tenant_id = $1 AND plugin_id = $2
-			 RETURNING id, tenant_id, plugin_id, oauth_client_id, config, enabled, created_at`,
-			tenantID, pluginID, []byte(config),
+			`UPDATE integration.plugin_account_links
+			 SET preferences = COALESCE($3, preferences),
+			     is_active_selection = COALESCE($4, is_active_selection)
+			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
+			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
+			tenantID, linkID, prefsArg, isActiveSelection,
 		).Scan(
-			&out.ID, &out.TenantID, &out.PluginID, &out.OAuthClientID,
-			&out.Config, &out.Enabled, &out.CreatedAt,
+			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
+			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTenantNotEnabled
+			return ErrAccountLinkNotFound
 		}
 		return err
 	})
 	return out, err
 }
 
-// ListEnabledHooksByStage returns all enabled hooks for the given SMTP stage whose parent plugin is approved and enabled.
-func (s *PGStore) ListEnabledHooksByStage(ctx context.Context, stage string) ([]HookRecord, error) {
+func (s *PGStore) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE integration.plugin_account_links
+			 SET revoked_at = now()
+			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
+			tenantID, linkID,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAccountLinkNotFound
+		}
+		return nil
+	})
+}
+
+// --- Bind Tokens (RLS) ---
+
+func (s *PGStore) CreateBindToken(ctx context.Context, rec BindTokenRecord) (BindTokenRecord, error) {
+	scopes := rec.DelegatedScopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	var out BindTokenRecord
+	err := s.withTenantTx(ctx, rec.TenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`INSERT INTO integration.plugin_bind_tokens
+			 (token_hash, tenant_id, plugin_id, mailbox_id, user_id, delegated_scopes, expires_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)
+			 RETURNING token_hash, tenant_id, plugin_id, mailbox_id, user_id, delegated_scopes, expires_at, consumed_at, created_at`,
+			rec.TokenHash, rec.TenantID, rec.PluginID, rec.MailboxID, rec.UserID, scopes, rec.ExpiresAt,
+		).Scan(
+			&out.TokenHash, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID,
+			&out.DelegatedScopes, &out.ExpiresAt, &out.ConsumedAt, &out.CreatedAt,
+		)
+	})
+	return out, err
+}
+
+func (s *PGStore) GetBindToken(ctx context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error) {
+	var out BindTokenRecord
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`SELECT token_hash, tenant_id, plugin_id, mailbox_id, user_id, delegated_scopes, expires_at, consumed_at, created_at
+			 FROM integration.plugin_bind_tokens
+			 WHERE tenant_id = $1 AND token_hash = $2`,
+			tenantID, tokenHash,
+		).Scan(
+			&out.TokenHash, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID,
+			&out.DelegatedScopes, &out.ExpiresAt, &out.ConsumedAt, &out.CreatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBindTokenInvalid
+		}
+		return err
+	})
+	return out, err
+}
+
+func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error) {
+	if len(preferences) == 0 {
+		preferences = json.RawMessage(`{}`)
+	}
+	var out AccountLinkRecord
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var tok BindTokenRecord
+		err := tx.QueryRow(ctx,
+			`UPDATE integration.plugin_bind_tokens
+			 SET consumed_at = now()
+			 WHERE tenant_id = $1 AND token_hash = $2 AND consumed_at IS NULL AND expires_at > now()
+			 RETURNING token_hash, tenant_id, plugin_id, mailbox_id, user_id, delegated_scopes, expires_at, consumed_at, created_at`,
+			tenantID, tokenHash,
+		).Scan(
+			&tok.TokenHash, &tok.TenantID, &tok.PluginID, &tok.MailboxID, &tok.UserID,
+			&tok.DelegatedScopes, &tok.ExpiresAt, &tok.ConsumedAt, &tok.CreatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBindTokenInvalid
+		}
+		if err != nil {
+			return err
+		}
+
+		scopes := tok.DelegatedScopes
+		if scopes == nil {
+			scopes = []string{}
+		}
+		return tx.QueryRow(ctx,
+			`INSERT INTO integration.plugin_account_links
+			 (tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			  delegated_scopes, is_active_selection, preferences)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8)
+			 ON CONFLICT (tenant_id, plugin_id, mailbox_id, external_subject) WHERE revoked_at IS NULL
+			 DO UPDATE SET
+			   user_id = COALESCE(EXCLUDED.user_id, integration.plugin_account_links.user_id),
+			   external_chat_id = COALESCE(EXCLUDED.external_chat_id, integration.plugin_account_links.external_chat_id),
+			   delegated_scopes = EXCLUDED.delegated_scopes,
+			   is_active_selection = true,
+			   preferences = EXCLUDED.preferences
+			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
+			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
+			tok.TenantID, tok.PluginID, tok.MailboxID, tok.UserID, externalSubject, externalChatID,
+			scopes, []byte(preferences),
+		).Scan(
+			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
+			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,
+		)
+	})
+	return out, err
+}
+
+func (s *PGStore) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM integration.plugin_bind_tokens
+			 WHERE tenant_id = $1 AND token_hash = $2 AND consumed_at IS NULL`,
+			tenantID, tokenHash,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrBindTokenInvalid
+		}
+		return nil
+	})
+}
+
+// --- Plugin KV ---
+
+func (s *PGStore) KVGet(ctx context.Context, pluginID, key string) (KVRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return KVRecord{}, err
+	}
+	var rec KVRecord
+	err := s.pool.QueryRow(ctx,
+		`SELECT plugin_id, key, value, expires_at, updated_at
+		 FROM integration.plugin_kv
+		 WHERE plugin_id = $1 AND key = $2
+		   AND (expires_at IS NULL OR expires_at > now())`,
+		pluginID, key,
+	).Scan(&rec.PluginID, &rec.Key, &rec.Value, &rec.ExpiresAt, &rec.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return KVRecord{}, ErrKVNotFound
+	}
+	return rec, err
+}
+
+func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO integration.plugin_kv (plugin_id, key, value, expires_at, updated_at)
+		 VALUES ($1, $2, $3, $4, now())
+		 ON CONFLICT (plugin_id, key) DO UPDATE SET
+		   value = EXCLUDED.value,
+		   expires_at = EXCLUDED.expires_at,
+		   updated_at = now()`,
+		pluginID, key, value, expiresAt,
+	)
+	return err
+}
+
+func (s *PGStore) KVDelete(ctx context.Context, pluginID, key string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM integration.plugin_kv WHERE plugin_id = $1 AND key = $2`,
+		pluginID, key,
+	)
+	return err
+}
+
+func (s *PGStore) KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return nil, err
 	}
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT h.id, h.plugin_id, h.stage, h.endpoint, h.timeout_ms, h.fail_policy, h.enabled
-		 FROM integration.plugin_hooks h
-		 JOIN integration.plugins p ON p.id = h.plugin_id
-		 WHERE h.stage = $1
-		   AND h.enabled = true
-		   AND p.approved_by_operator = true
-		   AND p.enabled = true
-		 ORDER BY h.id ASC`,
-		stage,
+		`SELECT plugin_id, key, value, expires_at, updated_at
+		 FROM integration.plugin_kv
+		 WHERE plugin_id = $1
+		   AND ($2 = '' OR key LIKE $2 || '%')
+		   AND (expires_at IS NULL OR expires_at > now())
+		 ORDER BY key ASC
+		 LIMIT $3`,
+		pluginID, prefix, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var out []HookRecord
+	var out []KVRecord
 	for rows.Next() {
-		var h HookRecord
-		if err := rows.Scan(
-			&h.ID, &h.PluginID, &h.Stage, &h.Endpoint, &h.TimeoutMS, &h.FailPolicy, &h.Enabled,
-		); err != nil {
+		var rec KVRecord
+		if err := rows.Scan(&rec.PluginID, &rec.Key, &rec.Value, &rec.ExpiresAt, &rec.UpdatedAt); err != nil {
 			return nil, err
 		}
-		out = append(out, h)
+		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+// --- Approval Challenges ---
+
+func (s *PGStore) CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ApprovalChallengeRecord{}, err
+	}
+	meta := rec.Metadata
+	if len(meta) == 0 {
+		meta = json.RawMessage(`{}`)
+	}
+	if rec.TenantID <= 0 {
+		rec.TenantID = 1
+	}
+	var out ApprovalChallengeRecord
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO identity.approval_challenges
+		 (id, tenant_id, user_id, mailbox_id, plugin_id, external_subject, token_hash, status, metadata, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
+		 RETURNING id, tenant_id, user_id, mailbox_id, plugin_id, external_subject, token_hash, status, metadata, expires_at, responded_at, created_at`,
+		rec.ID, rec.TenantID, rec.UserID, rec.MailboxID, rec.PluginID, rec.ExternalSubject, rec.TokenHash, []byte(meta), rec.ExpiresAt,
+	).Scan(
+		&out.ID, &out.TenantID, &out.UserID, &out.MailboxID, &out.PluginID, &out.ExternalSubject,
+		&out.TokenHash, &out.Status, &out.Metadata, &out.ExpiresAt, &out.RespondedAt, &out.CreatedAt,
+	)
+	return out, err
+}
+
+func (s *PGStore) RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ApprovalChallengeRecord{}, err
+	}
+	var out ApprovalChallengeRecord
+	err := s.pool.QueryRow(ctx,
+		`UPDATE identity.approval_challenges
+		 SET status = $3,
+		     responded_at = now()
+		 WHERE id = $1
+		   AND token_hash = $2
+		   AND status = 'pending'
+		   AND expires_at > now()
+		 RETURNING id, tenant_id, user_id, mailbox_id, plugin_id, external_subject, token_hash, status, metadata, expires_at, responded_at, created_at`,
+		challengeID, tokenHash, decision,
+	).Scan(
+		&out.ID, &out.TenantID, &out.UserID, &out.MailboxID, &out.PluginID, &out.ExternalSubject,
+		&out.TokenHash, &out.Status, &out.Metadata, &out.ExpiresAt, &out.RespondedAt, &out.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
+	}
+	return out, err
 }

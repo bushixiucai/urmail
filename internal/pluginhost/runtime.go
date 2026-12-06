@@ -1,0 +1,839 @@
+package pluginhost
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	extism "github.com/extism/go-sdk"
+	"github.com/tetratelabs/wazero"
+)
+
+const (
+	StatusRunning  = "running"
+	StatusDegraded = "degraded"
+	StatusStopped  = "stopped"
+
+	defaultMemoryMaxMB  = 64
+	maxMemoryMaxMB      = 256
+	defaultCallTimeout  = 5 * time.Second
+	defaultTickTimeout  = 30 * time.Second
+	maxTickTimeout      = 60 * time.Second
+	defaultMaxInstances = 4
+	maxAllowedInstances = 64
+
+	defaultDegradeThreshold = 5
+	maxExtractTotalBytes    = 64 << 20 // 64 MiB
+)
+
+var (
+	ErrPluginNotFound    = errors.New("pluginhost: plugin not found")
+	ErrPluginDegraded    = errors.New("pluginhost: plugin is in crash-loop backoff")
+	ErrPoolClosed        = errors.New("pluginhost: plugin pool closed")
+	ErrFunctionNotExport = errors.New("pluginhost: exported function not found")
+)
+
+// WasmConfig mirrors the wasm section of manifest.json v2.
+type WasmConfig struct {
+	MemoryMaxMB   int `json:"memory_max_mb,omitempty"`
+	CallTimeoutMS int `json:"call_timeout_ms,omitempty"`
+	TickTimeoutMS int `json:"tick_timeout_ms,omitempty"`
+	MaxInstances  int `json:"max_instances,omitempty"`
+}
+
+// RouteSpec declares an HTTP or static route exposed by a plugin.
+type RouteSpec struct {
+	PathPrefix string `json:"path_prefix"`
+	Kind       string `json:"kind"` // "http" | "static"
+	Auth       string `json:"auth,omitempty"`
+}
+
+// TickSpec declares a periodic tick job for a plugin.
+type TickSpec struct {
+	Name     string `json:"name"`
+	Interval string `json:"interval"`
+}
+
+// ActionSpec declares a console action button for a plugin.
+type ActionSpec struct {
+	ID       string `json:"id"`
+	LabelKey string `json:"label_key,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+}
+
+// ManifestV2 is the subset of manifest.json v2 needed by the WASM host.
+type ManifestV2 struct {
+	ID             string       `json:"id"`
+	Name           string       `json:"name,omitempty"`
+	Version        string       `json:"version"`
+	Publisher      string       `json:"publisher,omitempty"`
+	Description    string       `json:"description,omitempty"`
+	License        string       `json:"license,omitempty"`
+	MinHostVersion string       `json:"min_host_version,omitempty"`
+	Wasm           WasmConfig   `json:"wasm,omitempty"`
+	Scopes         []string     `json:"scopes,omitempty"`
+	Delegated      []string     `json:"delegated_scopes,omitempty"`
+	Events         []string     `json:"events,omitempty"`
+	Routes         []RouteSpec  `json:"routes,omitempty"`
+	AllowedHosts   []string     `json:"allowed_hosts,omitempty"`
+	Ticks          []TickSpec   `json:"ticks,omitempty"`
+	Actions        []ActionSpec `json:"actions,omitempty"`
+}
+
+// StaticFile holds an extracted static asset in memory.
+type StaticFile struct {
+	Content     []byte
+	ContentType string
+	ETag        string
+}
+
+// URPlugContents holds the parsed contents of a .urplug tar.gz package.
+type URPlugContents struct {
+	ManifestRaw []byte
+	Manifest    ManifestV2
+	WasmBytes   []byte
+	StaticFiles map[string]StaticFile
+	I18nFiles   map[string][]byte
+	Signature   string
+}
+
+// ExtractURPlug parses a .urplug tar.gz archive into memory.
+func ExtractURPlug(pkgBytes []byte) (*URPlugContents, error) {
+	if len(pkgBytes) == 0 {
+		return nil, errors.New("pluginhost: empty package bytes")
+	}
+	gz, err := gzip.NewReader(strings.NewReader(string(pkgBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: open gzip: %w", err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	out := &URPlugContents{
+		StaticFiles: make(map[string]StaticFile),
+		I18nFiles:   make(map[string][]byte),
+	}
+
+	var totalRead int64
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("pluginhost: read tar: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
+		if clean == "." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+			return nil, fmt.Errorf("pluginhost: invalid archive path %q", hdr.Name)
+		}
+		if hdr.Size < 0 || totalRead+hdr.Size > maxExtractTotalBytes {
+			return nil, errors.New("pluginhost: archive exceeds maximum extracted size")
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
+		if err != nil {
+			return nil, fmt.Errorf("pluginhost: read entry %q: %w", clean, err)
+		}
+		if int64(len(data)) > hdr.Size {
+			return nil, fmt.Errorf("pluginhost: entry %q exceeded declared size", clean)
+		}
+		totalRead += int64(len(data))
+
+		switch {
+		case clean == "manifest.json":
+			out.ManifestRaw = data
+			if err := json.Unmarshal(data, &out.Manifest); err != nil {
+				return nil, fmt.Errorf("pluginhost: parse manifest.json: %w", err)
+			}
+		case clean == "plugin.wasm":
+			out.WasmBytes = data
+		case clean == "signature":
+			out.Signature = strings.TrimSpace(string(data))
+		case strings.HasPrefix(clean, "static/"):
+			rel := strings.TrimPrefix(clean, "static/")
+			if rel != "" {
+				out.StaticFiles[rel] = NewStaticFile(rel, data)
+			}
+		case strings.HasPrefix(clean, "i18n/"):
+			rel := strings.TrimPrefix(clean, "i18n/")
+			if rel != "" {
+				out.I18nFiles[rel] = data
+			}
+		}
+	}
+
+	if len(out.ManifestRaw) == 0 {
+		return nil, errors.New("pluginhost: missing manifest.json in .urplug")
+	}
+	if len(out.WasmBytes) == 0 {
+		return nil, errors.New("pluginhost: missing plugin.wasm in .urplug")
+	}
+	return out, nil
+}
+
+// NewStaticFile builds a StaticFile with inferred Content-Type and SHA-256 ETag.
+func NewStaticFile(name string, data []byte) StaticFile {
+	ct := mime.TypeByExtension(path.Ext(name))
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	sum := sha256.Sum256(data)
+	return StaticFile{
+		Content:     data,
+		ContentType: ct,
+		ETag:        `"` + hex.EncodeToString(sum[:8]) + `"`,
+	}
+}
+
+// StatusChangeCallback is invoked when a plugin transitions between running and degraded.
+type StatusChangeCallback func(pluginID, status, lastError string)
+
+// PluginSpec describes the desired runtime configuration of an enabled plugin.
+type PluginSpec struct {
+	PluginID          string
+	Version           string
+	Digest            string
+	Enabled           bool
+	PackageBytes      []byte
+	Contents          *URPlugContents // Optional pre-extracted contents
+	ApprovedHosts     []string
+	OAuthClientID     string
+	OAuthClientSecret string
+	TokenProvider     TokenProvider
+	TokenURL          string
+	GatewayURL        string
+	GatewayClient     *http.Client
+	OutboundClient    *http.Client
+	ProxyURL          string
+	AllowHTTP         bool
+	SSRFGuard         *ssrf.Guard
+	KVStore           KVStore
+	EventSecret       []byte
+	ConfigJSON        []byte
+	ConfigDigest      string
+}
+
+// PluginStatus summarizes the live runtime state of a loaded plugin.
+type PluginStatus struct {
+	PluginID            string `json:"plugin_id"`
+	Version             string `json:"version"`
+	Digest              string `json:"digest"`
+	Status              string `json:"status"`
+	LastError           string `json:"last_error,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures"`
+}
+
+// PluginRuntime manages the compiled WASM module and bounded instance pool for one plugin.
+type PluginRuntime struct {
+	spec         PluginSpec
+	manifest     ManifestV2
+	staticFiles  map[string]StaticFile
+	compiled     *extism.CompiledPlugin
+	callTimeout  time.Duration
+	tickTimeout  time.Duration
+	maxInstances int
+
+	sem    chan struct{}
+	pool   chan *extism.Plugin
+	closed atomic.Bool
+
+	mu                  sync.Mutex
+	status              string
+	lastError           string
+	consecutiveFailures int
+	backoffUntil        time.Time
+	onStatusChange      StatusChangeCallback
+	logger              *slog.Logger
+}
+
+// NewPluginRuntime compiles the plugin WASM and initializes its bounded instance pool.
+func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger, onStatus StatusChangeCallback) (*PluginRuntime, error) {
+	if spec.PluginID == "" {
+		return nil, errors.New("pluginhost: plugin_id is required")
+	}
+	contents := spec.Contents
+	if contents == nil {
+		var err error
+		contents, err = ExtractURPlug(spec.PackageBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if spec.Version == "" {
+		spec.Version = contents.Manifest.Version
+	}
+	if spec.Digest == "" {
+		sum := sha256.Sum256(contents.WasmBytes)
+		spec.Digest = hex.EncodeToString(sum[:])
+	}
+
+	memMB := contents.Manifest.Wasm.MemoryMaxMB
+	if memMB <= 0 {
+		memMB = defaultMemoryMaxMB
+	}
+	if memMB > maxMemoryMaxMB {
+		memMB = maxMemoryMaxMB
+	}
+	maxPages := uint32(memMB * 16) // 1 WASM page = 64 KiB = 1/16 MiB
+
+	callTimeout := defaultCallTimeout
+	if contents.Manifest.Wasm.CallTimeoutMS > 0 {
+		callTimeout = time.Duration(contents.Manifest.Wasm.CallTimeoutMS) * time.Millisecond
+	}
+	tickTimeout := defaultTickTimeout
+	if contents.Manifest.Wasm.TickTimeoutMS > 0 {
+		tickTimeout = time.Duration(contents.Manifest.Wasm.TickTimeoutMS) * time.Millisecond
+		if tickTimeout > maxTickTimeout {
+			tickTimeout = maxTickTimeout
+		}
+	}
+	maxInst := contents.Manifest.Wasm.MaxInstances
+	if maxInst <= 0 {
+		maxInst = defaultMaxInstances
+	}
+	if maxInst > maxAllowedInstances {
+		maxInst = maxAllowedInstances
+	}
+
+	tokenProvider := spec.TokenProvider
+	if tokenProvider == nil && spec.OAuthClientID != "" && spec.OAuthClientSecret != "" {
+		tokenURL := spec.TokenURL
+		if tokenURL == "" && spec.GatewayURL != "" {
+			tokenURL = strings.TrimRight(spec.GatewayURL, "/") + "/oauth/token"
+		}
+		tokenProvider = &OAuthTokenManager{
+			TokenURL:     tokenURL,
+			ClientID:     spec.OAuthClientID,
+			ClientSecret: spec.OAuthClientSecret,
+		}
+	}
+
+	env := &HostEnv{
+		PluginID:      spec.PluginID,
+		GatewayURL:     spec.GatewayURL,
+		GatewayClient:  spec.GatewayClient,
+		OutboundClient: spec.OutboundClient,
+		TokenProvider:  tokenProvider,
+		ApprovedHosts: append([]string(nil), spec.ApprovedHosts...),
+		ProxyURL:      spec.ProxyURL,
+		AllowHTTP:     spec.AllowHTTP,
+		SSRFGuard:     spec.SSRFGuard,
+		KVStore:       spec.KVStore,
+		Logger:        logger,
+	}
+	hostFuncs := BuildHostFunctions(env)
+
+	extismManifest := extism.Manifest{
+		Wasm: []extism.Wasm{
+			extism.WasmData{
+				Data: contents.WasmBytes,
+				Name: spec.PluginID,
+			},
+		},
+		Memory: &extism.ManifestMemory{
+			MaxPages: maxPages,
+		},
+	}
+
+	rtCfg := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
+	pluginCfg := extism.PluginConfig{
+		RuntimeConfig: rtCfg,
+		EnableWasi:    true,
+	}
+
+	compiled, err := extism.NewCompiledPlugin(ctx, extismManifest, pluginCfg, hostFuncs)
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: compile wasm for %s: %w", spec.PluginID, err)
+	}
+
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	return &PluginRuntime{
+		spec:           spec,
+		manifest:       contents.Manifest,
+		staticFiles:    contents.StaticFiles,
+		compiled:       compiled,
+		callTimeout:    callTimeout,
+		tickTimeout:    tickTimeout,
+		maxInstances:   maxInst,
+		sem:            make(chan struct{}, maxInst),
+		pool:           make(chan *extism.Plugin, maxInst),
+		status:         StatusRunning,
+		onStatusChange: onStatus,
+		logger:         logger,
+	}, nil
+}
+
+// Close shuts down the instance pool and frees compiled WASM resources.
+func (r *PluginRuntime) Close(ctx context.Context) error {
+	if !r.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	close(r.pool)
+	for inst := range r.pool {
+		_ = inst.Close(ctx)
+	}
+	return r.compiled.Close(ctx)
+}
+
+// Status returns the current runtime status snapshot.
+func (r *PluginRuntime) Status() PluginStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return PluginStatus{
+		PluginID:            r.spec.PluginID,
+		Version:             r.spec.Version,
+		Digest:              r.spec.Digest,
+		Status:              r.status,
+		LastError:           r.lastError,
+		ConsecutiveFailures: r.consecutiveFailures,
+	}
+}
+
+// Call invokes an exported WASM function with the given input and timeout.
+// Instances that trap, panic, or time out are immediately discarded.
+func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, timeout time.Duration) ([]byte, error) {
+	if r.closed.Load() {
+		return nil, ErrPoolClosed
+	}
+
+	r.mu.Lock()
+	if !r.backoffUntil.IsZero() && time.Now().Before(r.backoffUntil) {
+		lastErr := r.lastError
+		r.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrPluginDegraded, lastErr)
+	}
+	r.mu.Unlock()
+
+	if timeout <= 0 {
+		timeout = r.callTimeout
+	}
+
+	select {
+	case r.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.sem }()
+
+	inst, err := r.acquireInstance(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Ensure per-call context timeout drives cancellation via wazero WithCloseOnContextDone.
+	inst.Timeout = 0
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var (
+		out     []byte
+		callErr error
+	)
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				callErr = fmt.Errorf("wasm panic in %s: %v", fnName, rec)
+			}
+		}()
+		if !inst.FunctionExists(fnName) {
+			callErr = fmt.Errorf("%w: %s", ErrFunctionNotExport, fnName)
+			return
+		}
+		_, out, callErr = inst.CallWithContext(callCtx, fnName, input)
+	}()
+
+	if callErr != nil || callCtx.Err() != nil {
+		// Never return a tainted/timed-out/trapped instance to the pool.
+		_ = inst.Close(context.Background())
+		if callErr == nil {
+			callErr = callCtx.Err()
+		}
+		if !errors.Is(callErr, ErrFunctionNotExport) {
+			r.recordFailure(callErr)
+		}
+		return nil, callErr
+	}
+
+	r.recordSuccess()
+	r.releaseInstance(inst)
+	return out, nil
+}
+
+func (r *PluginRuntime) acquireInstance(ctx context.Context) (*extism.Plugin, error) {
+	if r.closed.Load() {
+		return nil, ErrPoolClosed
+	}
+	select {
+	case inst, ok := <-r.pool:
+		if ok && inst != nil {
+			return inst, nil
+		}
+	default:
+	}
+	inst, err := r.compiled.Instance(ctx, extism.PluginInstanceConfig{})
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: instantiate %s: %w", r.spec.PluginID, err)
+	}
+	return inst, nil
+}
+
+func (r *PluginRuntime) releaseInstance(inst *extism.Plugin) {
+	if inst == nil {
+		return
+	}
+	if r.closed.Load() {
+		_ = inst.Close(context.Background())
+		return
+	}
+	select {
+	case r.pool <- inst:
+	default:
+		_ = inst.Close(context.Background())
+	}
+}
+
+func (r *PluginRuntime) recordFailure(err error) {
+	r.mu.Lock()
+	r.consecutiveFailures++
+	r.lastError = err.Error()
+	shift := min(r.consecutiveFailures-1, 6)
+	backoff := min(time.Second<<shift, 60*time.Second)
+	r.backoffUntil = time.Now().Add(backoff)
+
+	prevStatus := r.status
+	if r.consecutiveFailures >= defaultDegradeThreshold {
+		r.status = StatusDegraded
+	}
+	newStatus := r.status
+	cb := r.onStatusChange
+	r.mu.Unlock()
+
+	r.logger.Warn("plugin call failed",
+		"plugin_id", r.spec.PluginID,
+		"consecutive_failures", r.consecutiveFailures,
+		"backoff", backoff.String(),
+		"error", err,
+	)
+	if cb != nil && prevStatus != newStatus {
+		cb(r.spec.PluginID, newStatus, err.Error())
+	}
+}
+
+func (r *PluginRuntime) recordSuccess() {
+	r.mu.Lock()
+	if r.consecutiveFailures == 0 && r.status == StatusRunning {
+		r.mu.Unlock()
+		return
+	}
+	prevStatus := r.status
+	r.consecutiveFailures = 0
+	r.lastError = ""
+	r.backoffUntil = time.Time{}
+	r.status = StatusRunning
+	cb := r.onStatusChange
+	r.mu.Unlock()
+
+	if cb != nil && prevStatus != StatusRunning {
+		cb(r.spec.PluginID, StatusRunning, "")
+	}
+}
+
+// HostManager manages all active PluginRuntime instances in urmail-plugin-host.
+type HostManager struct {
+	mu             sync.RWMutex
+	plugins        map[string]*PluginRuntime
+	logger         *slog.Logger
+	onStatusChange StatusChangeCallback
+}
+
+// NewHostManager creates a new HostManager.
+func NewHostManager(logger *slog.Logger, onStatus StatusChangeCallback) *HostManager {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &HostManager{
+		plugins:        make(map[string]*PluginRuntime),
+		logger:         logger,
+		onStatusChange: onStatus,
+	}
+}
+
+// LoadOrUpdate compiles and loads a plugin or hot-reloads it if version/digest/config changed.
+func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
+	if !spec.Enabled {
+		m.Unload(ctx, spec.PluginID)
+		return nil
+	}
+
+	m.mu.RLock()
+	existing := m.plugins[spec.PluginID]
+	m.mu.RUnlock()
+
+	if existing != nil &&
+		existing.spec.Version == spec.Version &&
+		existing.spec.Digest == spec.Digest &&
+		existing.spec.ConfigDigest == spec.ConfigDigest &&
+		slicesEqual(existing.spec.ApprovedHosts, spec.ApprovedHosts) &&
+		existing.spec.OAuthClientID == spec.OAuthClientID &&
+		existing.spec.OAuthClientSecret == spec.OAuthClientSecret {
+		return nil
+	}
+
+	rt, err := NewPluginRuntime(ctx, spec, m.logger, m.onStatusChange)
+	if err != nil {
+		return err
+	}
+
+	if len(spec.ConfigJSON) > 0 {
+		// Best-effort notify plugin of initial/updated config if it exports on_config_changed.
+		if _, cfgErr := rt.Call(ctx, "on_config_changed", spec.ConfigJSON, rt.callTimeout); cfgErr != nil &&
+			!errors.Is(cfgErr, ErrFunctionNotExport) {
+			m.logger.Warn("on_config_changed failed", "plugin_id", spec.PluginID, "error", cfgErr)
+		}
+	}
+
+	m.mu.Lock()
+	old := m.plugins[spec.PluginID]
+	m.plugins[spec.PluginID] = rt
+	m.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close(ctx)
+	}
+	m.logger.Info("plugin loaded", "plugin_id", spec.PluginID, "version", spec.Version)
+	return nil
+}
+
+// Unload removes a plugin and closes its WASM runtime and pool.
+func (m *HostManager) Unload(ctx context.Context, pluginID string) {
+	m.mu.Lock()
+	old, ok := m.plugins[pluginID]
+	if ok {
+		delete(m.plugins, pluginID)
+	}
+	m.mu.Unlock()
+
+	if ok && old != nil {
+		_ = old.Close(ctx)
+		m.logger.Info("plugin unloaded", "plugin_id", pluginID)
+	}
+}
+
+// Get returns the PluginRuntime for pluginID, if loaded.
+func (m *HostManager) Get(pluginID string) (*PluginRuntime, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rt, ok := m.plugins[pluginID]
+	return rt, ok
+}
+
+// ListIDs returns all currently loaded plugin IDs sorted deterministically.
+func (m *HostManager) ListIDs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := make([]string, 0, len(m.plugins))
+	for id := range m.plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// ListStatus returns the status of all loaded plugins.
+func (m *HostManager) ListStatus() []PluginStatus {
+	m.mu.RLock()
+	rts := make([]*PluginRuntime, 0, len(m.plugins))
+	for _, rt := range m.plugins {
+		rts = append(rts, rt)
+	}
+	m.mu.RUnlock()
+
+	out := make([]PluginStatus, 0, len(rts))
+	for _, rt := range rts {
+		out = append(out, rt.Status())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PluginID < out[j].PluginID })
+	return out
+}
+
+// Close closes all loaded plugin runtimes.
+func (m *HostManager) Close(ctx context.Context) {
+	m.mu.Lock()
+	all := make([]*PluginRuntime, 0, len(m.plugins))
+	for k, rt := range m.plugins {
+		all = append(all, rt)
+		delete(m.plugins, k)
+	}
+	m.mu.Unlock()
+
+	for _, rt := range all {
+		_ = rt.Close(ctx)
+	}
+}
+
+// CallHTTP invokes handle_http on the specified plugin.
+func (m *HostManager) CallHTTP(ctx context.Context, pluginID string, req plugingo.HTTPRequest) (plugingo.HTTPResponse, error) {
+	rt, ok := m.Get(pluginID)
+	if !ok {
+		return plugingo.HTTPResponse{}, ErrPluginNotFound
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return plugingo.HTTPResponse{}, err
+	}
+	out, err := rt.Call(ctx, "handle_http", raw, rt.callTimeout)
+	if err != nil {
+		return plugingo.HTTPResponse{}, err
+	}
+	var resp plugingo.HTTPResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.HTTPResponse{}, fmt.Errorf("pluginhost: decode handle_http response: %w", err)
+	}
+	return resp, nil
+}
+
+// CallEvent invokes on_event on the specified plugin.
+func (m *HostManager) CallEvent(ctx context.Context, pluginID string, env plugingo.EventEnvelope) (plugingo.EventResponse, error) {
+	rt, ok := m.Get(pluginID)
+	if !ok {
+		return plugingo.EventResponse{}, ErrPluginNotFound
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return plugingo.EventResponse{}, err
+	}
+	out, err := rt.Call(ctx, "on_event", raw, rt.callTimeout)
+	if err != nil {
+		return plugingo.EventResponse{}, err
+	}
+	var resp plugingo.EventResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.EventResponse{}, fmt.Errorf("pluginhost: decode on_event response: %w", err)
+	}
+	return resp, nil
+}
+
+// CallTick invokes on_tick on the specified plugin using tickTimeout.
+func (m *HostManager) CallTick(ctx context.Context, pluginID string, req plugingo.TickRequest) (plugingo.TickResponse, error) {
+	rt, ok := m.Get(pluginID)
+	if !ok {
+		return plugingo.TickResponse{}, ErrPluginNotFound
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return plugingo.TickResponse{}, err
+	}
+	out, err := rt.Call(ctx, "on_tick", raw, rt.tickTimeout)
+	if err != nil {
+		return plugingo.TickResponse{}, err
+	}
+	var resp plugingo.TickResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.TickResponse{}, fmt.Errorf("pluginhost: decode on_tick response: %w", err)
+	}
+	return resp, nil
+}
+
+// CallAction invokes on_action on the specified plugin.
+func (m *HostManager) CallAction(ctx context.Context, pluginID string, req plugingo.ActionRequest) (plugingo.ActionResponse, error) {
+	rt, ok := m.Get(pluginID)
+	if !ok {
+		return plugingo.ActionResponse{}, ErrPluginNotFound
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return plugingo.ActionResponse{}, err
+	}
+	out, err := rt.Call(ctx, "on_action", raw, rt.callTimeout)
+	if err != nil {
+		return plugingo.ActionResponse{}, err
+	}
+	var resp plugingo.ActionResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.ActionResponse{}, fmt.Errorf("pluginhost: decode on_action response: %w", err)
+	}
+	return resp, nil
+}
+
+// RouteMatch represents a matched plugin route.
+type RouteMatch struct {
+	PluginID string
+	Route    RouteSpec
+	Runtime  *PluginRuntime
+}
+
+// MatchRoute finds the longest path_prefix route matching reqPath across all loaded plugins.
+func (m *HostManager) MatchRoute(reqPath string) (RouteMatch, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var (
+		best    RouteMatch
+		bestLen int
+		found   bool
+	)
+	for id, rt := range m.plugins {
+		for _, route := range rt.manifest.Routes {
+			prefix := route.PathPrefix
+			if prefix == "" {
+				continue
+			}
+			if matchPathPrefix(reqPath, prefix) && len(prefix) > bestLen {
+				bestLen = len(prefix)
+				best = RouteMatch{
+					PluginID: id,
+					Route:    route,
+					Runtime:  rt,
+				}
+				found = true
+			}
+		}
+	}
+	return best, found
+}
+
+func matchPathPrefix(reqPath, prefix string) bool {
+	if prefix == "/" {
+		return true
+	}
+	trimmed := strings.TrimRight(prefix, "/")
+	if reqPath == trimmed {
+		return true
+	}
+	return strings.HasPrefix(reqPath, trimmed+"/")
+}
+
+func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -3,23 +3,34 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
 var (
-	ErrNilStore          = errors.New("plugin: nil store")
-	ErrNilClientBinder   = errors.New("plugin: nil client binder")
-	ErrInvalidTenantID   = errors.New("plugin: invalid tenant id")
-	ErrInvalidDigest     = errors.New("plugin: invalid image digest")
-	ErrInvalidConfig     = errors.New("plugin: config must be a JSON object")
-	ErrPluginNotFound    = errors.New("plugin: plugin not found")
-	ErrPluginNotApproved = errors.New("plugin: plugin is not approved by operator")
-	ErrPluginNotEnabled  = errors.New("plugin: plugin is not enabled by operator")
-	ErrTenantNotEnabled  = errors.New("plugin: plugin is not enabled for tenant")
+	ErrNilStore                 = errors.New("plugin: nil store")
+	ErrNilClientBinder          = errors.New("plugin: nil client binder")
+	ErrInvalidTenantID          = errors.New("plugin: invalid tenant id")
+	ErrInvalidDigest            = errors.New("plugin: invalid image digest")
+	ErrInvalidConfig            = errors.New("plugin: config must be a JSON object")
+	ErrPluginNotFound           = errors.New("plugin: plugin not found")
+	ErrPluginNotApproved        = errors.New("plugin: plugin is not approved by operator")
+	ErrPluginNotEnabled         = errors.New("plugin: plugin is not enabled by operator")
+	ErrTenantNotEnabled         = errors.New("plugin: plugin is not enabled for tenant")
+	ErrPackageNotFound          = errors.New("plugin: package version not found")
+	ErrBuiltinPublisherImmutable = errors.New("plugin: built-in publisher cannot be removed")
+	ErrAccountLinkNotFound      = errors.New("plugin: account link not found")
+	ErrBindTokenInvalid         = errors.New("plugin: bind token is invalid, expired, or already consumed")
+	ErrKVNotFound               = errors.New("plugin: kv key not found")
+	ErrApprovalChallengeInvalid = errors.New("plugin: approval challenge is invalid, expired, or already responded")
+	ErrInvalidApprovalDecision  = errors.New("plugin: approval decision must be approved or denied")
+	ErrV2StoreUnsupported       = errors.New("plugin: store does not support v2 operations")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
@@ -28,11 +39,101 @@ var (
 type PluginRecord struct {
 	ID                 string    `json:"id"`
 	Version            string    `json:"version"`
+	ActiveVersion      string    `json:"active_version,omitempty"`
 	ImageDigest        string    `json:"image_digest"`
 	Manifest           Manifest  `json:"manifest"`
+	Publisher          string    `json:"publisher,omitempty"`
 	ApprovedByOperator bool      `json:"approved_by_operator"`
 	Enabled            bool      `json:"enabled"`
+	ApprovedScopes     []string  `json:"approved_scopes,omitempty"`
+	ApprovedHosts      []string  `json:"approved_hosts,omitempty"`
+	OAuthClientID      string    `json:"oauth_client_id,omitempty"`
+	Status             string    `json:"status,omitempty"`
+	LastError          string    `json:"last_error,omitempty"`
 	InstalledAt        time.Time `json:"installed_at"`
+	UpdatedAt          time.Time `json:"updated_at,omitempty"`
+}
+
+// PackageRecord represents a row in integration.plugin_packages.
+type PackageRecord struct {
+	ID           int64     `json:"id"`
+	PluginID     string    `json:"plugin_id"`
+	Version      string    `json:"version"`
+	Digest       string    `json:"digest"`
+	PackageBytes []byte    `json:"-"`
+	Signature    string    `json:"signature"`
+	Publisher    string    `json:"publisher"`
+	Manifest     Manifest  `json:"manifest"`
+	InstalledAt  time.Time `json:"installed_at"`
+}
+
+// TrustedPublisherRecord represents a row in integration.plugin_trusted_publishers.
+type TrustedPublisherRecord struct {
+	Publisher    string    `json:"publisher"`
+	PublicKeyB64 string    `json:"public_key_b64"`
+	Builtin      bool      `json:"builtin"`
+	AddedAt      time.Time `json:"added_at"`
+}
+
+// AccountLinkRecord represents a row in integration.plugin_account_links.
+type AccountLinkRecord struct {
+	ID                int64           `json:"id"`
+	TenantID          int64           `json:"tenant_id"`
+	PluginID          string          `json:"plugin_id"`
+	MailboxID         int64           `json:"mailbox_id"`
+	UserID            *int64          `json:"user_id,omitempty"`
+	ExternalSubject   string          `json:"external_subject"`
+	ExternalChatID    *int64          `json:"external_chat_id,omitempty"`
+	DelegatedScopes   []string        `json:"delegated_scopes"`
+	IsActiveSelection bool            `json:"is_active_selection"`
+	Preferences       json.RawMessage `json:"preferences"`
+	CreatedAt         time.Time       `json:"created_at"`
+	RevokedAt         *time.Time      `json:"revoked_at,omitempty"`
+}
+
+// AccountLinkFilter filters ListAccountLinks queries.
+type AccountLinkFilter struct {
+	PluginID        string
+	MailboxID       int64
+	ExternalSubject string
+}
+
+// BindTokenRecord represents a row in integration.plugin_bind_tokens.
+type BindTokenRecord struct {
+	TokenHash       string     `json:"token_hash"`
+	TenantID        int64      `json:"tenant_id"`
+	PluginID        string     `json:"plugin_id"`
+	MailboxID       int64      `json:"mailbox_id"`
+	UserID          *int64     `json:"user_id,omitempty"`
+	DelegatedScopes []string   `json:"delegated_scopes"`
+	ExpiresAt       time.Time  `json:"expires_at"`
+	ConsumedAt      *time.Time `json:"consumed_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+// KVRecord represents a row in integration.plugin_kv.
+type KVRecord struct {
+	PluginID  string     `json:"plugin_id"`
+	Key       string     `json:"key"`
+	Value     []byte     `json:"value"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// ApprovalChallengeRecord represents a row in identity.approval_challenges.
+type ApprovalChallengeRecord struct {
+	ID              string          `json:"id"`
+	TenantID        int64           `json:"tenant_id"`
+	UserID          *int64          `json:"user_id,omitempty"`
+	MailboxID       *int64          `json:"mailbox_id,omitempty"`
+	PluginID        string          `json:"plugin_id"`
+	ExternalSubject string          `json:"external_subject"`
+	TokenHash       string          `json:"-"`
+	Status          string          `json:"status"`
+	Metadata        json.RawMessage `json:"metadata"`
+	ExpiresAt       time.Time       `json:"expires_at"`
+	RespondedAt     *time.Time      `json:"responded_at,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 // TenantPluginRecord represents a row in integration.tenant_plugins.
@@ -71,21 +172,13 @@ type ClientBinder interface {
 	BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (oauthClientID string, err error)
 }
 
-// Store abstracts persistence for plugins, tenant bindings, hooks, and UI slots.
+// Store abstracts persistence for plugins.
 type Store interface {
 	UpsertPlugin(ctx context.Context, rec PluginRecord) error
 	GetPlugin(ctx context.Context, pluginID string) (PluginRecord, error)
 	ListPlugins(ctx context.Context) ([]PluginRecord, error)
 	ApprovePlugin(ctx context.Context, pluginID string, approved, enabled bool) (PluginRecord, error)
 	DeletePlugin(ctx context.Context, pluginID string) error
-
-	UpsertTenantPlugin(ctx context.Context, rec TenantPluginRecord) (TenantPluginRecord, error)
-	GetTenantPlugin(ctx context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error)
-	ListTenantPlugins(ctx context.Context, tenantID int64) ([]TenantPluginRecord, error)
-	SetTenantPluginEnabled(ctx context.Context, tenantID int64, pluginID string, enabled bool) error
-	UpdateTenantPluginConfig(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error)
-
-	ListEnabledHooksByStage(ctx context.Context, stage string) ([]HookRecord, error)
 }
 
 // PlatformConfigStore is an optional Store extension for persisting
@@ -93,6 +186,43 @@ type Store interface {
 type PlatformConfigStore interface {
 	GetPlatformConfig(ctx context.Context, pluginID string) (string, error)
 	SetPlatformConfig(ctx context.Context, pluginID, encrypted string) error
+}
+
+// V2Store is an optional Store extension for WASM v2 plugin packages,
+// trusted publishers, account links, bind tokens, KV, and approval challenges.
+type V2Store interface {
+	SavePackage(ctx context.Context, pkg PackageRecord) (PackageRecord, error)
+	ListPackages(ctx context.Context, pluginID string) ([]PackageRecord, error)
+	GetPackage(ctx context.Context, pluginID, version string) (PackageRecord, error)
+	GetPluginV2(ctx context.Context, pluginID string) (PluginRecord, error)
+	RollbackPlugin(ctx context.Context, pluginID, targetVersion string) (PluginRecord, error)
+	SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error)
+	GetConfigEncryptedV2(ctx context.Context, pluginID string) (string, error)
+	SetConfigEncryptedV2(ctx context.Context, pluginID, encrypted string) error
+
+	UpsertTrustedPublisher(ctx context.Context, rec TrustedPublisherRecord) (TrustedPublisherRecord, error)
+	GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error)
+	ListTrustedPublishers(ctx context.Context) ([]TrustedPublisherRecord, error)
+	DeleteTrustedPublisher(ctx context.Context, publisher string) error
+
+	UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) (AccountLinkRecord, error)
+	GetAccountLink(ctx context.Context, tenantID, linkID int64) (AccountLinkRecord, error)
+	ListAccountLinks(ctx context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error)
+	UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error)
+	RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error
+
+	CreateBindToken(ctx context.Context, rec BindTokenRecord) (BindTokenRecord, error)
+	GetBindToken(ctx context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error)
+	ConsumeBindToken(ctx context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error)
+	CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error
+
+	KVGet(ctx context.Context, pluginID, key string) (KVRecord, error)
+	KVPut(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time) error
+	KVDelete(ctx context.Context, pluginID, key string) error
+	KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error)
+
+	CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error)
+	RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error)
 }
 
 // Service manages operator plugin lifecycle and tenant enablement/configuration.
@@ -113,6 +243,17 @@ func NewService(store Store, binder ClientBinder) (*Service, error) {
 		store:  store,
 		binder: binder,
 	}, nil
+}
+
+func (s *Service) v2() (V2Store, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	vs, ok := s.store.(V2Store)
+	if !ok {
+		return nil, ErrV2StoreUnsupported
+	}
+	return vs, nil
 }
 
 // InstallPlugin registers an operator-installed plugin. New installations start
@@ -195,86 +336,410 @@ func (s *Service) SavePlatformConfig(ctx context.Context, pluginID, encrypted st
 	return ps.SetPlatformConfig(ctx, pluginID, encrypted)
 }
 
-// EnableForTenant enables an operator-approved plugin for a specific tenant and
-// mints a dedicated (plugin x tenant) OAuth client_credentials binding.
-func (s *Service) EnableForTenant(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
-	if tenantID <= 0 {
-		return TenantPluginRecord{}, ErrInvalidTenantID
-	}
-	p, err := s.store.GetPlugin(ctx, pluginID)
+// --- V2 WASM Plugin Lifecycle ---
+
+// InstallPackage unpacks a .urplug archive, verifies its Ed25519 signature
+// against trusted publishers (unless allowUnsigned is true), and stores the
+// versioned package in integration.plugin_packages + integration.plugins.
+func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allowUnsigned bool) (PackageRecord, error) {
+	vs, err := s.v2()
 	if err != nil {
-		return TenantPluginRecord{}, err
+		return PackageRecord{}, err
 	}
-	if !p.ApprovedByOperator {
-		return TenantPluginRecord{}, ErrPluginNotApproved
-	}
-	if !p.Enabled {
-		return TenantPluginRecord{}, ErrPluginNotEnabled
+	pkg, err := UnpackArchive(archiveBytes)
+	if err != nil {
+		return PackageRecord{}, err
 	}
 
-	normalizedCfg, err := normalizeConfigObject(config)
-	if err != nil {
-		return TenantPluginRecord{}, err
+	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
+	if !allowUnsigned {
+		if strings.TrimSpace(pkg.Signature) == "" {
+			return PackageRecord{}, ErrPackageUnsigned
+		}
+		if publisher == "" {
+			return PackageRecord{}, ErrUntrustedPublisher
+		}
+		pubKeyB64, err := s.resolvePublisherKey(ctx, vs, publisher)
+		if err != nil {
+			return PackageRecord{}, err
+		}
+		if err := VerifyArchiveSignature(pkg, pubKeyB64); err != nil {
+			return PackageRecord{}, err
+		}
 	}
 
-	clientID, err := s.binder.BindClient(ctx, tenantID, pluginID, p.Manifest.Scopes)
-	if err != nil {
-		return TenantPluginRecord{}, fmt.Errorf("plugin: bind oauth client: %w", err)
-	}
-	if clientID == "" {
-		return TenantPluginRecord{}, errors.New("plugin: client binder returned empty oauth client id")
-	}
-
-	return s.store.UpsertTenantPlugin(ctx, TenantPluginRecord{
-		TenantID:      tenantID,
-		PluginID:      pluginID,
-		OAuthClientID: clientID,
-		Config:        normalizedCfg,
-		Enabled:       true,
-		CreatedAt:     time.Now().UTC(),
+	return vs.SavePackage(ctx, PackageRecord{
+		PluginID:     pkg.Manifest.ID,
+		Version:      pkg.Manifest.Version,
+		Digest:       pkg.Digest,
+		PackageBytes: archiveBytes,
+		Signature:    pkg.Signature,
+		Publisher:    publisher,
+		Manifest:     pkg.Manifest,
+		InstalledAt:  time.Now().UTC(),
 	})
 }
 
-// ConfigureForTenant updates a tenant's configuration for a plugin,
-// automatically creating the binding if the plugin is already approved and
-// enabled but not yet bound to the workspace.
-func (s *Service) ConfigureForTenant(ctx context.Context, tenantID int64, pluginID string, config json.RawMessage) (TenantPluginRecord, error) {
-	if tenantID <= 0 {
-		return TenantPluginRecord{}, ErrInvalidTenantID
+func (s *Service) resolvePublisherKey(ctx context.Context, vs V2Store, publisher string) (string, error) {
+	tp, err := vs.GetTrustedPublisher(ctx, publisher)
+	if err == nil {
+		return tp.PublicKeyB64, nil
 	}
-	normalizedCfg, err := normalizeConfigObject(config)
+	if !errors.Is(err, ErrUntrustedPublisher) {
+		return "", err
+	}
+	if publisher == OfficialPublisher {
+		return OfficialPublicKeyB64, nil
+	}
+	return "", ErrUntrustedPublisher
+}
+
+// ListPackages lists all stored .urplug versions for a plugin.
+func (s *Service) ListPackages(ctx context.Context, pluginID string) ([]PackageRecord, error) {
+	vs, err := s.v2()
 	if err != nil {
-		return TenantPluginRecord{}, err
+		return nil, err
 	}
-	rec, err := s.store.UpdateTenantPluginConfig(ctx, tenantID, pluginID, normalizedCfg)
-	if errors.Is(err, ErrTenantNotEnabled) {
-		return s.EnableForTenant(ctx, tenantID, pluginID, normalizedCfg)
-	}
-	return rec, err
+	return vs.ListPackages(ctx, pluginID)
 }
 
-// DisableForTenant disables a plugin for a single tenant without affecting other tenants.
-func (s *Service) DisableForTenant(ctx context.Context, tenantID int64, pluginID string) error {
+// GetPackage fetches a specific stored .urplug package version.
+func (s *Service) GetPackage(ctx context.Context, pluginID, version string) (PackageRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return PackageRecord{}, err
+	}
+	return vs.GetPackage(ctx, pluginID, version)
+}
+
+// RollbackPlugin switches a plugin's active version back to a previously stored package.
+func (s *Service) RollbackPlugin(ctx context.Context, pluginID, targetVersion string) (PluginRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	if !versionPattern.MatchString(targetVersion) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid version %q", ErrInvalidManifest, targetVersion)
+	}
+	return vs.RollbackPlugin(ctx, pluginID, targetVersion)
+}
+
+// EnablePlugin approves and enables a plugin with the given approved scopes and
+// allowed hosts, minting a dedicated per-plugin OAuth client_credentials client.
+func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedScopes, approvedHosts []string) (PluginRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	p, err := vs.GetPluginV2(ctx, pluginID)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
+	scopes := intersectStringSlice(p.Manifest.Scopes, approvedScopes)
+	hosts := intersectStringSlice(p.Manifest.AllowedHosts, approvedHosts)
+
+	clientID := p.OAuthClientID
+	if clientID == "" {
+		clientID, err = s.binder.BindClient(ctx, 1, pluginID, scopes)
+		if err != nil {
+			return PluginRecord{}, fmt.Errorf("plugin: bind oauth client: %w", err)
+		}
+		if clientID == "" {
+			return PluginRecord{}, errors.New("plugin: client binder returned empty oauth client id")
+		}
+	}
+
+	return vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
+}
+
+// DisablePlugin disables a plugin, pauses its event subscriptions, and notifies the host.
+func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return vs.SetPluginEnabledV2(ctx, pluginID, false, nil, nil, "")
+}
+
+// UpdatePluginConfig merges incoming config updates with existing encrypted
+// secrets (preserving masked/omitted password fields), encrypts and stores the
+// result, and returns the masked config + configured-field map for UI display.
+func (s *Service) UpdatePluginConfig(ctx context.Context, pluginID, pepper string, incomingJSON json.RawMessage) (json.RawMessage, map[string]bool, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := vs.GetPluginV2(ctx, pluginID)
+	if err != nil {
+		return nil, nil, err
+	}
+	existingEnc, err := vs.GetConfigEncryptedV2(ctx, pluginID)
+	if err != nil {
+		return nil, nil, err
+	}
+	existingPlain, err := DecryptPluginConfig(pepper, existingEnc)
+	if err != nil {
+		return nil, nil, err
+	}
+	merged, err := MergeConfigSecrets(p.Manifest.ConfigSchema, existingPlain, incomingJSON)
+	if err != nil {
+		return nil, nil, err
+	}
+	sealed, err := EncryptPluginConfig(pepper, merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := vs.SetConfigEncryptedV2(ctx, pluginID, sealed); err != nil {
+		return nil, nil, err
+	}
+	return MaskConfigSecrets(p.Manifest.ConfigSchema, merged)
+}
+
+// GetPluginConfigDecrypted returns the decrypted plaintext config JSON for internal host use.
+func (s *Service) GetPluginConfigDecrypted(ctx context.Context, pluginID, pepper string) (json.RawMessage, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return nil, err
+	}
+	enc, err := vs.GetConfigEncryptedV2(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	return DecryptPluginConfig(pepper, enc)
+}
+
+// --- Trusted Publishers ---
+
+func (s *Service) AddTrustedPublisher(ctx context.Context, publisher, pubKeyB64 string, builtin bool) (TrustedPublisherRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	if !publisherPattern.MatchString(publisher) {
+		return TrustedPublisherRecord{}, fmt.Errorf("%w: invalid publisher %q", ErrInvalidManifest, publisher)
+	}
+	rawKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubKeyB64))
+	if err != nil || len(rawKey) != ed25519.PublicKeySize {
+		return TrustedPublisherRecord{}, fmt.Errorf("%w: invalid ed25519 public key", ErrPackageSignatureInvalid)
+	}
+	return vs.UpsertTrustedPublisher(ctx, TrustedPublisherRecord{
+		Publisher:    publisher,
+		PublicKeyB64: strings.TrimSpace(pubKeyB64),
+		Builtin:      builtin,
+		AddedAt:      time.Now().UTC(),
+	})
+}
+
+func (s *Service) RemoveTrustedPublisher(ctx context.Context, publisher string) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	return vs.DeleteTrustedPublisher(ctx, publisher)
+}
+
+func (s *Service) GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	return vs.GetTrustedPublisher(ctx, publisher)
+}
+
+func (s *Service) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisherRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return nil, err
+	}
+	return vs.ListTrustedPublishers(ctx)
+}
+
+// --- Account Links & Bind Tokens ---
+
+func (s *Service) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) (AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return AccountLinkRecord{}, err
+	}
+	if rec.TenantID <= 0 {
+		return AccountLinkRecord{}, ErrInvalidTenantID
+	}
+	return vs.UpsertAccountLink(ctx, rec)
+}
+
+func (s *Service) GetAccountLink(ctx context.Context, tenantID, linkID int64) (AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return AccountLinkRecord{}, err
+	}
 	if tenantID <= 0 {
-		return ErrInvalidTenantID
+		return AccountLinkRecord{}, ErrInvalidTenantID
 	}
-	return s.store.SetTenantPluginEnabled(ctx, tenantID, pluginID, false)
+	return vs.GetAccountLink(ctx, tenantID, linkID)
 }
 
-// GetTenantPlugin returns the tenant-scoped plugin binding.
-func (s *Service) GetTenantPlugin(ctx context.Context, tenantID int64, pluginID string) (TenantPluginRecord, error) {
-	if tenantID <= 0 {
-		return TenantPluginRecord{}, ErrInvalidTenantID
+func (s *Service) ListAccountLinks(ctx context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return nil, err
 	}
-	return s.store.GetTenantPlugin(ctx, tenantID, pluginID)
-}
-
-// ListTenantPlugins returns all plugin bindings belonging to tenantID.
-func (s *Service) ListTenantPlugins(ctx context.Context, tenantID int64) ([]TenantPluginRecord, error) {
 	if tenantID <= 0 {
 		return nil, ErrInvalidTenantID
 	}
-	return s.store.ListTenantPlugins(ctx, tenantID)
+	return vs.ListAccountLinks(ctx, tenantID, filter)
+}
+
+func (s *Service) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return AccountLinkRecord{}, err
+	}
+	if tenantID <= 0 {
+		return AccountLinkRecord{}, ErrInvalidTenantID
+	}
+	if len(preferences) > 0 {
+		var err error
+		preferences, err = normalizeConfigObject(preferences)
+		if err != nil {
+			return AccountLinkRecord{}, err
+		}
+	}
+	return vs.UpdateAccountLink(ctx, tenantID, linkID, preferences, isActiveSelection)
+}
+
+func (s *Service) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	if tenantID <= 0 {
+		return ErrInvalidTenantID
+	}
+	return vs.RevokeAccountLink(ctx, tenantID, linkID)
+}
+
+func (s *Service) CreateBindToken(ctx context.Context, rec BindTokenRecord) (BindTokenRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return BindTokenRecord{}, err
+	}
+	if rec.TenantID <= 0 {
+		return BindTokenRecord{}, ErrInvalidTenantID
+	}
+	return vs.CreateBindToken(ctx, rec)
+}
+
+func (s *Service) PreviewBindToken(ctx context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return BindTokenRecord{}, err
+	}
+	if tenantID <= 0 {
+		return BindTokenRecord{}, ErrInvalidTenantID
+	}
+	tok, err := vs.GetBindToken(ctx, tenantID, tokenHash)
+	if err != nil {
+		return BindTokenRecord{}, err
+	}
+	if tok.ConsumedAt != nil || !tok.ExpiresAt.After(time.Now().UTC()) {
+		return BindTokenRecord{}, ErrBindTokenInvalid
+	}
+	return tok, nil
+}
+
+func (s *Service) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return AccountLinkRecord{}, err
+	}
+	if tenantID <= 0 {
+		return AccountLinkRecord{}, ErrInvalidTenantID
+	}
+	if strings.TrimSpace(externalSubject) == "" {
+		return AccountLinkRecord{}, errors.New("plugin: external_subject is required")
+	}
+	return vs.ConsumeBindToken(ctx, tenantID, tokenHash, externalSubject, externalChatID, preferences)
+}
+
+func (s *Service) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	if tenantID <= 0 {
+		return ErrInvalidTenantID
+	}
+	return vs.CancelBindToken(ctx, tenantID, tokenHash)
+}
+
+// --- Plugin KV ---
+
+func (s *Service) KVGet(ctx context.Context, pluginID, key string) (KVRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return KVRecord{}, err
+	}
+	return vs.KVGet(ctx, pluginID, key)
+}
+
+func (s *Service) KVPut(ctx context.Context, pluginID, key string, value []byte, ttlSeconds int64) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	var expiresAt *time.Time
+	if ttlSeconds > 0 {
+		t := time.Now().UTC().Add(time.Duration(ttlSeconds) * time.Second)
+		expiresAt = &t
+	}
+	return vs.KVPut(ctx, pluginID, key, value, expiresAt)
+}
+
+func (s *Service) KVDelete(ctx context.Context, pluginID, key string) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	return vs.KVDelete(ctx, pluginID, key)
+}
+
+func (s *Service) KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return nil, err
+	}
+	return vs.KVList(ctx, pluginID, prefix, limit)
+}
+
+// --- Approval Challenges ---
+
+func (s *Service) CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return ApprovalChallengeRecord{}, err
+	}
+	return vs.CreateApprovalChallenge(ctx, rec)
+}
+
+func (s *Service) RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return ApprovalChallengeRecord{}, err
+	}
+	if decision != "approved" && decision != "denied" {
+		return ApprovalChallengeRecord{}, ErrInvalidApprovalDecision
+	}
+	return vs.RespondApprovalChallenge(ctx, challengeID, tokenHash, decision)
 }
 
 func normalizeConfigObject(raw json.RawMessage) (json.RawMessage, error) {
@@ -287,4 +752,25 @@ func normalizeConfigObject(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, ErrInvalidConfig
 	}
 	return trimmed, nil
+}
+
+func intersectStringSlice(allowed, requested []string) []string {
+	if len(requested) == 0 {
+		return []string{}
+	}
+	set := make(map[string]struct{}, len(allowed))
+	for _, item := range allowed {
+		set[item] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(requested))
+	var out []string
+	for _, item := range requested {
+		if _, ok := set[item]; ok {
+			if _, dup := seen[item]; !dup {
+				seen[item] = struct{}{}
+				out = append(out, item)
+			}
+		}
+	}
+	return out
 }

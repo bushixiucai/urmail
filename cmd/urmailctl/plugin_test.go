@@ -3,65 +3,314 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
-func TestPluginCLIInstallListRemove(t *testing.T) {
-	dir := t.TempDir()
-	digest := "ghcr.io/urmail/telegram-bot@sha256:" + strings.Repeat("d", 64)
+type memPluginCLIStore struct {
+	plugins    map[string]*pluginCLISummary
+	versions   map[string][]string
+	publishers map[string]string
+}
 
-	var out bytes.Buffer
-	if err := runPluginWithWriter(context.Background(), []string{"install", "--out-dir", dir, digest}, &out); err != nil {
-		t.Fatalf("install failed: %v", err)
-	}
-	if !strings.Contains(out.String(), "installed plugin telegram-bot") {
-		t.Fatalf("unexpected install output: %q", out.String())
-	}
-
-	composePath := filepath.Join(dir, "telegram-bot.compose.yml")
-	data, err := os.ReadFile(composePath)
-	if err != nil {
-		t.Fatalf("read compose override: %v", err)
-	}
-	if !strings.Contains(string(data), digest) || strings.Contains(string(data), "privileged:") {
-		t.Fatalf("unexpected compose content:\n%s", string(data))
-	}
-
-	out.Reset()
-	if err := runPluginWithWriter(context.Background(), []string{"list", "--out-dir", dir}, &out); err != nil {
-		t.Fatalf("list failed: %v", err)
-	}
-	if strings.TrimSpace(out.String()) != "telegram-bot" {
-		t.Fatalf("expected telegram-bot in list output, got %q", out.String())
-	}
-
-	out.Reset()
-	if err := runPluginWithWriter(context.Background(), []string{"remove", "--out-dir", dir, "telegram-bot"}, &out); err != nil {
-		t.Fatalf("remove failed: %v", err)
-	}
-	if _, err := os.Stat(composePath); !os.IsNotExist(err) {
-		t.Fatalf("expected %s to be deleted, stat err=%v", composePath, err)
+func newMemPluginCLIStore() *memPluginCLIStore {
+	return &memPluginCLIStore{
+		plugins:    make(map[string]*pluginCLISummary),
+		versions:   make(map[string][]string),
+		publishers: make(map[string]string),
 	}
 }
 
-func TestPluginCLIRejectsInvalidDigestAndID(t *testing.T) {
-	dir := t.TempDir()
+func (m *memPluginCLIStore) InstallPackage(_ context.Context, pkg *urplugPackage, _ bool) error {
+	id := pkg.Manifest.ID
+	m.versions[id] = append(m.versions[id], pkg.Manifest.Version)
+	if existing, ok := m.plugins[id]; ok {
+		existing.ActiveVersion = pkg.Manifest.Version
+	} else {
+		m.plugins[id] = &pluginCLISummary{
+			PluginID:      id,
+			ActiveVersion: pkg.Manifest.Version,
+			Enabled:       false,
+			Status:        "stopped",
+		}
+	}
+	return nil
+}
 
-	cases := [][]string{
-		{"install", "--out-dir", dir, "ghcr.io/urmail/telegram-bot:latest"},
-		{"install", "--out-dir", dir, "ghcr.io/urmail/telegram-bot@sha256:short"},
-		{"install", "--out-dir", dir, "--id", "../evil", "ghcr.io/urmail/telegram-bot@sha256:" + strings.Repeat("e", 64)},
-		{"remove", "--out-dir", dir, "../evil"},
-		{"unknown"},
+func (m *memPluginCLIStore) ListPlugins(_ context.Context) ([]pluginCLISummary, error) {
+	keys := make([]string, 0, len(m.plugins))
+	for k := range m.plugins {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]pluginCLISummary, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *m.plugins[k])
+	}
+	return out, nil
+}
+
+func (m *memPluginCLIStore) SetPluginEnabled(_ context.Context, pluginID string, enabled bool) error {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return fmt.Errorf("plugin %q not found", pluginID)
+	}
+	p.Enabled = enabled
+	if enabled {
+		p.Status = "running"
+	} else {
+		p.Status = "stopped"
+	}
+	return nil
+}
+
+func (m *memPluginCLIStore) RollbackPlugin(_ context.Context, pluginID, version string) error {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return fmt.Errorf("plugin %q not found", pluginID)
+	}
+	vers := m.versions[pluginID]
+	if version == "" {
+		for i := len(vers) - 1; i >= 0; i-- {
+			if vers[i] != p.ActiveVersion {
+				version = vers[i]
+				break
+			}
+		}
+	}
+	if version == "" {
+		return fmt.Errorf("no previous version for %q", pluginID)
+	}
+	p.ActiveVersion = version
+	return nil
+}
+
+func (m *memPluginCLIStore) RemovePlugin(_ context.Context, pluginID string) error {
+	if _, ok := m.plugins[pluginID]; !ok {
+		return fmt.Errorf("plugin %q not found", pluginID)
+	}
+	delete(m.plugins, pluginID)
+	delete(m.versions, pluginID)
+	return nil
+}
+
+func (m *memPluginCLIStore) AddTrustedPublisher(_ context.Context, publisher, pubkeyB64 string) error {
+	m.publishers[publisher] = pubkeyB64
+	return nil
+}
+
+func (m *memPluginCLIStore) ListTrustedPublishers(_ context.Context) ([]trustedPublisherEntry, error) {
+	out := []trustedPublisherEntry{{
+		Publisher: officialPluginPublisher,
+		PublicKey: officialPluginPubKeyB64,
+		BuiltIn:   true,
+	}}
+	for pub, key := range m.publishers {
+		out = append(out, trustedPublisherEntry{Publisher: pub, PublicKey: key})
+	}
+	return out, nil
+}
+
+func (m *memPluginCLIStore) RemoveTrustedPublisher(_ context.Context, publisher string) error {
+	if _, ok := m.publishers[publisher]; !ok {
+		return fmt.Errorf("publisher %q not found", publisher)
+	}
+	delete(m.publishers, publisher)
+	return nil
+}
+
+func (m *memPluginCLIStore) LookupPublisherKey(_ context.Context, publisher string) (string, bool, error) {
+	if publisher == officialPluginPublisher {
+		return officialPluginPubKeyB64, true, nil
+	}
+	k, ok := m.publishers[publisher]
+	return k, ok, nil
+}
+
+func writeTestPluginDir(t *testing.T, dir, version string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "static"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "i18n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{
+  "id": "sample-bot",
+  "name": "Sample Bot",
+  "version": %q,
+  "publisher": "acme-plugins",
+  "hooks": [],
+  "ui_slots": []
+}`, version)
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.wasm"), []byte("\x00asm\x01\x00\x00\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "static", "index.html"), []byte("<h1>hi</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "i18n", "en.json"), []byte(`{"ok":"OK"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPluginCLI_PackTrustInstallLifecycle(t *testing.T) {
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	tmp := t.TempDir()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	privB64 := base64.StdEncoding.EncodeToString(priv)
+
+	// Pack v1.0.0 unsigned and v1.1.0 signed.
+	srcV1 := filepath.Join(tmp, "src-v1")
+	writeTestPluginDir(t, srcV1, "1.0.0")
+	pkgV1 := filepath.Join(tmp, "sample-bot-1.0.0.urplug")
+
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcV1, "--out", pkgV1}, &out, store); err != nil {
+		t.Fatalf("pack unsigned v1 failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "unsigned") {
+		t.Fatalf("expected unsigned label in pack output, got %q", out.String())
 	}
 
-	for _, args := range cases {
-		var out bytes.Buffer
-		if err := runPluginWithWriter(context.Background(), args, &out); err == nil {
-			t.Fatalf("expected error for args %v, got nil", args)
+	// Installing unsigned without --allow-unsigned must fail.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"install", pkgV1}, &out, store); err == nil {
+		t.Fatal("expected error installing unsigned package without --allow-unsigned")
+	}
+
+	// Installing unsigned with --allow-unsigned succeeds.
+	if err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", pkgV1}, &out, store); err != nil {
+		t.Fatalf("install --allow-unsigned failed: %v", err)
+	}
+
+	// Pack v1.1.0 signed.
+	srcV2 := filepath.Join(tmp, "src-v2")
+	writeTestPluginDir(t, srcV2, "1.1.0")
+	pkgV2 := filepath.Join(tmp, "sample-bot-1.1.0.urplug")
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcV2, "--out", pkgV2, "--key", privB64}, &out, store); err != nil {
+		t.Fatalf("pack signed v2 failed: %v", err)
+	}
+	if !strings.Contains(out.String(), ", signed)") {
+		t.Fatalf("expected signed label in pack output, got %q", out.String())
+	}
+
+	// Installing signed before trusting publisher must fail.
+	if err := runPluginWithStore(ctx, []string{"install", pkgV2}, &out, store); err == nil {
+		t.Fatal("expected error installing signed package from untrusted publisher")
+	}
+
+	// Trust add -> list -> install signed v2 succeeds.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"trust", "add", "acme-plugins", pubB64}, &out, store); err != nil {
+		t.Fatalf("trust add failed: %v", err)
+	}
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"trust", "list"}, &out, store); err != nil {
+		t.Fatalf("trust list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "acme-plugins") || !strings.Contains(out.String(), officialPluginPublisher) {
+		t.Fatalf("unexpected trust list output:\n%s", out.String())
+	}
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"install", pkgV2}, &out, store); err != nil {
+		t.Fatalf("install signed v2 failed: %v", err)
+	}
+
+	// Enable, disable, list, rollback, remove.
+	if err := runPluginWithStore(ctx, []string{"enable", "sample-bot"}, &out, store); err != nil {
+		t.Fatalf("enable failed: %v", err)
+	}
+	if !store.plugins["sample-bot"].Enabled {
+		t.Fatal("expected sample-bot to be enabled")
+	}
+	if err := runPluginWithStore(ctx, []string{"disable", "sample-bot"}, &out, store); err != nil {
+		t.Fatalf("disable failed: %v", err)
+	}
+	if store.plugins["sample-bot"].Enabled {
+		t.Fatal("expected sample-bot to be disabled")
+	}
+
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"list"}, &out, store); err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "sample-bot") || !strings.Contains(out.String(), "1.1.0") {
+		t.Fatalf("unexpected list output:\n%s", out.String())
+	}
+
+	if err := runPluginWithStore(ctx, []string{"rollback", "sample-bot"}, &out, store); err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	if store.plugins["sample-bot"].ActiveVersion != "1.0.0" {
+		t.Fatalf("expected rollback to 1.0.0, got %q", store.plugins["sample-bot"].ActiveVersion)
+	}
+
+	if err := runPluginWithStore(ctx, []string{"remove", "sample-bot"}, &out, store); err != nil {
+		t.Fatalf("remove failed: %v", err)
+	}
+	if _, ok := store.plugins["sample-bot"]; ok {
+		t.Fatal("expected sample-bot to be removed")
+	}
+
+	// Trust remove.
+	if err := runPluginWithStore(ctx, []string{"trust", "remove", officialPluginPublisher}, &out, store); err == nil {
+		t.Fatal("must not allow removing built-in official publisher")
+	}
+	if err := runPluginWithStore(ctx, []string{"trust", "remove", "acme-plugins"}, &out, store); err != nil {
+		t.Fatalf("trust remove failed: %v", err)
+	}
+}
+
+func TestPluginCLI_RejectsInvalidManifestAndArgs(t *testing.T) {
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	tmp := t.TempDir()
+
+	// Non-empty hooks must be rejected by pack.
+	badDir := filepath.Join(tmp, "bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(badDir, "manifest.json"), []byte(`{
+  "id": "bad-bot",
+  "name": "Bad",
+  "version": "1.0.0",
+  "publisher": "acme",
+  "hooks": ["smtp_pre_queue"]
+}`), 0o644)
+	_ = os.WriteFile(filepath.Join(badDir, "plugin.wasm"), []byte("\x00asm"), 0o644)
+
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", badDir}, &out, store); err == nil {
+		t.Fatal("expected pack to reject non-empty hooks")
+	}
+
+	for _, args := range [][]string{
+		{},
+		{"unknown"},
+		{"enable", "../evil"},
+		{"trust", "add", "acme", "not-base64"},
+	} {
+		if err := runPluginWithStore(ctx, args, &out, store); err == nil {
+			t.Fatalf("expected error for args %v", args)
 		}
 	}
 }

@@ -1,0 +1,324 @@
+package pluginhost
+
+import (
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/webhooks"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+)
+
+const (
+	defaultMaxRequestBody int64 = 10 << 20 // 10 MiB
+	defaultSigTolerance         = 5 * time.Minute
+)
+
+// ServerConfig configures the plugin host HTTP server.
+type ServerConfig struct {
+	InternalSecret     []byte
+	SignatureTolerance time.Duration
+	MaxBodyBytes       int64
+	Logger             *slog.Logger
+}
+
+// Server exposes healthz, internal event/action endpoints, and declared plugin routes.
+type Server struct {
+	manager        *HostManager
+	internalSecret []byte
+	sigTolerance   time.Duration
+	maxBodyBytes   int64
+	logger         *slog.Logger
+	handler        http.Handler
+}
+
+// NewServer creates a Server backed by manager.
+func NewServer(manager *HostManager, cfg ServerConfig) *Server {
+	tol := cfg.SignatureTolerance
+	if tol <= 0 {
+		tol = defaultSigTolerance
+	}
+	maxBody := cfg.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = defaultMaxRequestBody
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	s := &Server{
+		manager:        manager,
+		internalSecret: append([]byte(nil), cfg.InternalSecret...),
+		sigTolerance:   tol,
+		maxBodyBytes:   maxBody,
+		logger:         logger,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
+	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
+	mux.HandleFunc("/", s.handlePluginRoute)
+	s.handler = mux
+	return s
+}
+
+// ServeHTTP implements http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"plugins": s.manager.ListStatus(),
+	})
+}
+
+func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
+	pluginID := r.PathValue("plugin_id")
+	if pluginID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing plugin_id"})
+		return
+	}
+	rt, ok := s.manager.Get(pluginID)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "plugin not found"})
+		return
+	}
+
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+
+	secret := rt.spec.EventSecret
+	if len(secret) == 0 {
+		secret = s.internalSecret
+	}
+	if len(secret) == 0 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "event signature secret not configured"})
+		return
+	}
+
+	msgID := r.Header.Get("webhook-id")
+	tsRaw := r.Header.Get("webhook-timestamp")
+	sig := r.Header.Get("webhook-signature")
+	tsUnix, err := strconv.ParseInt(strings.TrimSpace(tsRaw), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid webhook-timestamp"})
+		return
+	}
+	ts := time.Unix(tsUnix, 0)
+	if err := webhooks.Verify(secret, msgID, ts, body, sig, s.sigTolerance); err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+
+	var env plugingo.EventEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event JSON"})
+		return
+	}
+	if env.DeliveryID == "" {
+		env.DeliveryID = msgID
+	}
+	if env.Timestamp == 0 {
+		env.Timestamp = tsUnix
+	}
+
+	resp, err := s.manager.CallEvent(r.Context(), pluginID, env)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrPluginNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, plugingo.EventResponse{OK: false, Error: err.Error()})
+		return
+	}
+	if !resp.OK {
+		writeJSON(w, http.StatusBadGateway, resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	pluginID := r.PathValue("plugin_id")
+	actionID := r.PathValue("action_id")
+	if pluginID == "" || actionID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing plugin_id or action_id"})
+		return
+	}
+
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	params := json.RawMessage(`{}`)
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if !json.Valid(body) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid action params JSON"})
+			return
+		}
+		params = body
+	}
+
+	resp, err := s.manager.CallAction(r.Context(), pluginID, plugingo.ActionRequest{
+		ActionID: actionID,
+		Params:   params,
+	})
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrPluginNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, plugingo.ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) verifyInternalSecret(r *http.Request) bool {
+	if len(s.internalSecret) == 0 {
+		return false
+	}
+	got := r.Header.Get("X-Internal-Secret")
+	if got == "" {
+		auth := r.Header.Get("Authorization")
+		if strings.HasPrefix(auth, "Bearer ") {
+			got = strings.TrimPrefix(auth, "Bearer ")
+		}
+	}
+	if got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), s.internalSecret) == 1
+}
+
+func (s *Server) handlePluginRoute(w http.ResponseWriter, r *http.Request) {
+	match, ok := s.manager.MatchRoute(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch match.Route.Kind {
+	case "static":
+		s.serveStatic(w, r, match)
+	case "http":
+		s.serveHTTP(w, r, match)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match RouteMatch) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	prefix := strings.TrimRight(match.Route.PathPrefix, "/")
+	rel := strings.TrimPrefix(r.URL.Path, prefix)
+	rel = strings.TrimLeft(rel, "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	cleaned := path.Clean("/" + rel)
+	cleaned = strings.TrimLeft(cleaned, "/")
+
+	file, ok := match.Runtime.staticFiles[cleaned]
+	if !ok {
+		// Try index.html for directory or SPA routes without a file extension.
+		if idx, hasIdx := match.Runtime.staticFiles[path.Join(cleaned, "index.html")]; hasIdx {
+			file = idx
+			ok = true
+		} else if !strings.Contains(path.Base(cleaned), ".") {
+			if idx, hasIdx := match.Runtime.staticFiles["index.html"]; hasIdx {
+				file = idx
+				ok = true
+			}
+		}
+	}
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	if file.ETag != "" && r.Header.Get("If-None-Match") == file.ETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if file.ContentType != "" {
+		w.Header().Set("Content-Type", file.ContentType)
+	}
+	if file.ETag != "" {
+		w.Header().Set("ETag", file.ETag)
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(file.Content)
+	}
+}
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMatch) {
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var bodyB64 string
+	if len(body) > 0 {
+		bodyB64 = base64.StdEncoding.EncodeToString(body)
+	}
+
+	resp, err := s.manager.CallHTTP(r.Context(), match.PluginID, plugingo.HTTPRequest{
+		Method:  r.Method,
+		Path:    r.URL.Path,
+		Query:   r.URL.RawQuery,
+		Headers: flattenHeaders(r.Header),
+		BodyB64: bodyB64,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+
+	for k, v := range resp.Headers {
+		w.Header().Set(k, v)
+	}
+	status := resp.Status
+	if status <= 0 {
+		status = http.StatusOK
+	}
+	w.WriteHeader(status)
+	if resp.BodyB64 != "" {
+		decoded, decErr := base64.StdEncoding.DecodeString(resp.BodyB64)
+		if decErr == nil {
+			_, _ = w.Write(decoded)
+		} else {
+			_, _ = io.WriteString(w, resp.BodyB64)
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
