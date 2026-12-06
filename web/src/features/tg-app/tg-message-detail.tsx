@@ -69,6 +69,9 @@ export interface TgMessageDetailViewProps {
   onError: (err: unknown) => void;
 }
 
+const IFRAME_MIN_HEIGHT = 420;
+const IFRAME_MAX_HEIGHT = 12000;
+
 export function TgMessageDetailView({
   detail,
   loading,
@@ -98,28 +101,13 @@ export function TgMessageDetailView({
   const [movePickerOpen, setMovePickerOpen] = useState(false);
   const [trustBusy, setTrustBusy] = useState(false);
   const [downloadingPart, setDownloadingPart] = useState<string | null>(null);
-  const [iframeHeight, setIframeHeight] = useState(260);
+  const [iframeHeight, setIframeHeight] = useState(IFRAME_MIN_HEIGHT);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
-  const measureTimersRef = useRef<number[]>([]);
-
-  const clearMeasureObservers = useCallback(() => {
-    resizeObserverRef.current?.disconnect();
-    resizeObserverRef.current = null;
-    for (const id of measureTimersRef.current) {
-      window.clearTimeout(id);
-    }
-    measureTimersRef.current = [];
-  }, []);
 
   useEffect(() => {
     setHeaderExpanded(false);
     setMovePickerOpen(false);
-    setIframeHeight(260);
-    clearMeasureObservers();
-  }, [detail?.uid, detail?.mailbox_id, clearMeasureObservers]);
-
-  useEffect(() => () => clearMeasureObservers(), [clearMeasureObservers]);
+  }, [detail?.uid, detail?.mailbox_id]);
 
   const sender = useMemo(() => {
     const first = detail?.from?.[0];
@@ -154,48 +142,111 @@ export function TgMessageDetailView({
     if (!iframe) return;
     try {
       const doc = iframe.contentDocument;
-      if (!doc) return;
+      if (!doc || !doc.body) return;
       const body = doc.body;
       const root = doc.documentElement;
       const wrap = doc.querySelector(".urmail-email-wrap");
       const rawHeight = Math.max(
-        body?.scrollHeight ?? 0,
+        body.scrollHeight ?? 0,
         root?.scrollHeight ?? 0,
         wrap?.scrollHeight ?? 0,
-        Math.ceil(body?.getBoundingClientRect().height ?? 0),
+        body.offsetHeight ?? 0,
       );
-      const next = Math.max(160, Math.min(12000, rawHeight + 16));
-      setIframeHeight(next);
+      if (rawHeight > 0) {
+        const next = Math.max(
+          IFRAME_MIN_HEIGHT,
+          Math.min(IFRAME_MAX_HEIGHT, Math.ceil(rawHeight) + 16),
+        );
+        setIframeHeight((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+      }
     } catch {
       // Cross-origin fallback: keep reasonable height.
     }
   }, []);
 
-  const handleIframeLoad = useCallback(() => {
-    clearMeasureObservers();
-    measureIframe();
-    const doc = iframeRef.current?.contentDocument;
-    if (!doc) return;
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => measureIframe());
-      if (doc.body) ro.observe(doc.body);
-      const wrap = doc.querySelector(".urmail-email-wrap");
-      if (wrap) ro.observe(wrap);
-      resizeObserverRef.current = ro;
+  useEffect(() => {
+    if (!srcDoc) return;
+    setIframeHeight(IFRAME_MIN_HEIGHT);
+    const frame = iframeRef.current;
+    if (!frame) return;
+
+    let observer: ResizeObserver | null = null;
+    let pollTimer: number | undefined;
+    let maxPollTimer: number | undefined;
+    const timers: number[] = [];
+
+    const stopPoll = () => {
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+      if (maxPollTimer !== undefined) {
+        window.clearTimeout(maxPollTimer);
+        maxPollTimer = undefined;
+      }
+    };
+
+    const attach = () => {
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body) return;
+      if (typeof ResizeObserver !== "undefined") {
+        observer?.disconnect();
+        observer = new ResizeObserver(() => measureIframe());
+        observer.observe(doc.body);
+        const wrap = doc.querySelector(".urmail-email-wrap");
+        if (wrap) observer.observe(wrap);
+      }
+      doc.querySelectorAll("img").forEach((img) => {
+        if (!img.complete) {
+          img.addEventListener("load", measureIframe, { once: true });
+          img.addEventListener("error", measureIframe, { once: true });
+        }
+      });
+      measureIframe();
+    };
+
+    const tryMeasureInteractive = () => {
+      const doc = frame.contentDocument;
+      if (
+        !doc ||
+        doc.readyState === "loading" ||
+        !doc.body ||
+        !(doc.body.childNodes?.length > 0)
+      ) {
+        return false;
+      }
+      attach();
+      return true;
+    };
+
+    const onLoad = () => {
+      stopPoll();
+      attach();
+      if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => measureIframe());
+      }
+      timers.push(window.setTimeout(measureIframe, 150));
+    };
+
+    if (!tryMeasureInteractive()) {
+      pollTimer = window.setInterval(() => {
+        if (tryMeasureInteractive()) {
+          stopPoll();
+        }
+      }, 50);
+      maxPollTimer = window.setTimeout(stopPoll, 15000);
     }
-    if (typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(() => measureIframe());
-    }
-    measureTimersRef.current = [
-      window.setTimeout(measureIframe, 120),
-      window.setTimeout(measureIframe, 400),
-    ];
-    // Re-measure when images finish loading inside the email.
-    doc.querySelectorAll("img").forEach((img) => {
-      img.addEventListener("load", measureIframe, { once: true });
-      img.addEventListener("error", measureIframe, { once: true });
-    });
-  }, [clearMeasureObservers, measureIframe]);
+    frame.addEventListener("load", onLoad);
+
+    return () => {
+      stopPoll();
+      frame.removeEventListener("load", onLoad);
+      observer?.disconnect();
+      for (const id of timers) {
+        window.clearTimeout(id);
+      }
+    };
+  }, [srcDoc, measureIframe]);
 
   const handleDownload = async (partId: string, filename: string) => {
     if (!detail || !partId) return;
@@ -557,8 +608,10 @@ export function TgMessageDetailView({
                 title={detail.subject || "email"}
                 sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 srcDoc={srcDoc}
-                onLoad={handleIframeLoad}
-                style={{ height: `${iframeHeight}px` }}
+                style={{
+                  height: `${iframeHeight}px`,
+                  minHeight: `${IFRAME_MIN_HEIGHT}px`,
+                }}
                 className="block w-full border-0 bg-transparent"
               />
             </div>

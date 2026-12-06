@@ -1111,4 +1111,112 @@ describe("TgAppPage", () => {
     });
     expect(screen.queryByRole("button", { name: "发送邮件" })).toBeNull();
   });
+
+  it("expands HTML email iframe height from contentDocument even before onLoad fires", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/tg-app/auth") {
+        return new Response(
+          JSON.stringify({
+            token: "urmt_test_token",
+            expires_at: "2026-12-05T17:00:00Z",
+            telegram_user: { id: 5131924767, username: "tiger" },
+            bindings: [
+              {
+                id: 10,
+                tenant_id: 1,
+                mailbox_id: 1,
+                mailbox_address: "tiger@urmail.cn",
+                notify_enabled: true,
+                notify_filter: [],
+              },
+            ],
+            ops_authorized: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages?")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            folder: "INBOX",
+            total: 1,
+            has_more: false,
+            messages: [
+              {
+                uid: 77,
+                subject: "Hilton Honors Promo",
+                from: "Hilton Honors <noreply@h5.hilton.com>",
+                snippet: "Earn 3000 bonus points",
+                date: "2026-12-05T10:00:00Z",
+                seen: false,
+                flagged: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/tg-app/mailboxes/1/messages/77")) {
+        return new Response(
+          JSON.stringify({
+            mailbox_id: 1,
+            folder: "INBOX",
+            uid: 77,
+            subject: "Hilton Honors Promo",
+            from: [{ name: "Hilton Honors", email: "noreply@h5.hilton.com" }],
+            to: [{ email: "tiger@urmail.cn" }],
+            date: "2026-12-05T10:00:00Z",
+            seen: true,
+            flagged: false,
+            html: "<div>Long HTML body</div>",
+            attachments: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/tg-app/mailboxes/1/preferences") {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ folders: [{ name: "INBOX", unseen: 1 }] }),
+        { status: 200 },
+      );
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<TgAppPage />);
+
+    fireEvent.click(await screen.findByText("Hilton Honors Promo"));
+
+    const iframe = (await screen.findByTitle(
+      "Hilton Honors Promo",
+    )) as HTMLIFrameElement;
+
+    const fakeWrap = document.createElement("div");
+    fakeWrap.className = "urmail-email-wrap";
+    const fakeBody = document.createElement("body");
+    fakeBody.appendChild(fakeWrap);
+    Object.defineProperty(fakeBody, "scrollHeight", {
+      value: 1400,
+      configurable: true,
+    });
+    const fakeDoc = {
+      readyState: "interactive",
+      body: fakeBody,
+      documentElement: fakeBody,
+      querySelector: (sel: string) =>
+        sel === ".urmail-email-wrap" ? fakeWrap : null,
+      querySelectorAll: () => [],
+    };
+    Object.defineProperty(iframe, "contentDocument", {
+      value: fakeDoc,
+      configurable: true,
+    });
+
+    await waitFor(() => {
+      expect(iframe.style.height).toBe("1416px");
+    });
+  });
 });
