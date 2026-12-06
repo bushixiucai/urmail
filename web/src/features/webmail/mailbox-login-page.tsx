@@ -251,15 +251,15 @@ export function MailboxLoginPage() {
               {busy ? t("state.loading") : t("page.webmail.login_submit")}
             </Button>
             <div className="pt-2 border-t space-y-2 text-center text-sm">
-              <Link
-                to="/login"
+              <a
+                href="/console/login"
                 className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
               >
                 <Building2 className="h-4 w-4" />
                 {t("page.webmail.switch_to_admin", {
                   defaultValue: "企业管理后台登录",
                 })}
-              </Link>
+              </a>
               <p className="text-center text-xs text-muted-foreground">
                 <Link to="/webmail/help" className="underline">
                   {t("page.webmail.help_title")}

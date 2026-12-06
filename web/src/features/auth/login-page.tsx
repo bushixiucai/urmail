@@ -6,7 +6,7 @@ import {
 import { useState, useEffect, useRef, FormEvent } from "react";
 import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Mail, Lock, AlertCircle, ArrowRight, Info, Send } from "lucide-react";
 import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
@@ -273,13 +273,13 @@ export function LoginPage() {
                 <span>{t("login.console_gate_notice")}</span>
               </p>
               <p className="mt-2">
-                <Link
-                  to="/webmail/login"
+                <a
+                  href="/webmail/login"
                   className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
                 >
                   <Mail className="h-4 w-4" />
                   {t("login.switch_to_webmail")}
-                </Link>
+                </a>
               </p>
             </div>
           )}
@@ -435,13 +435,13 @@ export function LoginPage() {
           )}
 
           <div className="mt-4 pt-4 border-t space-y-2 text-center text-sm">
-            <Link
-              to="/webmail/login"
+            <a
+              href="/webmail/login"
               className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
             >
               <Mail className="h-4 w-4" />
               {t("login.switch_to_webmail", { defaultValue: "员工邮箱登录" })}
-            </Link>
+            </a>
           </div>
         </CardContent>
       </Card>

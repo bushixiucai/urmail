@@ -129,6 +129,11 @@ const NotFoundPage = lazy(() =>
     default: m.NotFoundPage,
   })),
 );
+const HomePage = lazy(() =>
+  import("@/features/home/home-page").then((m) => ({
+    default: m.HomePage,
+  })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -181,7 +186,7 @@ function ConsoleShellGuard() {
   }
   if (sessionUnavailable) return <SessionUnavailable />;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/console/login" replace />;
   }
   return <ConsoleLayout />;
 }
@@ -238,7 +243,22 @@ export function ConsoleApp() {
                   </LazyPage>
                 }
               />
-              <Route path="/" element={<Navigate to="/console" replace />} />
+              <Route
+                path="/console/login"
+                element={
+                  <LazyPage>
+                    <LoginPage />
+                  </LazyPage>
+                }
+              />
+              <Route
+                path="/"
+                element={
+                  <LazyPage>
+                    <HomePage />
+                  </LazyPage>
+                }
+              />
               <Route path="/console" element={<ConsoleShellGuard />}>
                 <Route
                   index
@@ -418,6 +438,10 @@ export function ConsoleApp() {
                       </LazyPage>
                     </PermissionGate>
                   }
+                />
+                <Route
+                  path="open-api"
+                  element={<Navigate to="/console/open-platform" replace />}
                 />
                 <Route
                   path="oauth/authorize"

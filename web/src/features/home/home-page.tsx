@@ -18,7 +18,7 @@ export function HomePage() {
   const { locale, setLocale } = useI18nLocale();
   const brandName = brand?.name?.trim() || t("home.brand_fallback");
   const logo = safeBrandURL(brand?.logo_url);
-  const consoleHref = isAuthenticated ? "/console" : "/login";
+  const consoleHref = isAuthenticated ? "/console" : "/console/login";
 
   return (
     <div className="vellum-shell home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
@@ -135,7 +135,7 @@ export function HomePage() {
               variant="outline"
               className="h-12 rounded-md border-[var(--home-ink)]/25 bg-transparent px-6 text-[var(--home-ink)] hover:bg-[var(--home-ink)]/5"
             >
-              <Link to="/webmail">{t("home.cta_webmail")}</Link>
+              <a href="/webmail/">{t("home.cta_webmail")}</a>
             </Button>
           </div>
         </div>
@@ -155,7 +155,8 @@ export function HomePage() {
               title: t("home.entry_webmail_title"),
               body: t("home.entry_webmail_body"),
               cta: t("home.entry_webmail_cta"),
-              to: "/webmail",
+              to: "/webmail/",
+              external: true,
             },
             {
               icon: Settings2,
@@ -163,17 +164,15 @@ export function HomePage() {
               body: t("home.entry_console_body"),
               cta: t("home.entry_console_cta"),
               to: consoleHref,
+              external: false,
             },
           ].map((entry, index) => {
             const Icon = entry.icon;
-            return (
-              <Link
-                key={entry.to + entry.title}
-                to={entry.to}
-                className={`group flex flex-col gap-5 px-0 py-8 transition-colors hover:bg-[var(--home-ink)]/[0.03] md:px-8 ${
-                  index > 0 ? "md:border-l md:border-[var(--home-line)]" : ""
-                } ${index > 0 ? "border-t border-[var(--home-line)] md:border-t-0" : ""}`}
-              >
+            const cardClass = `group flex flex-col gap-5 px-0 py-8 transition-colors hover:bg-[var(--home-ink)]/[0.03] md:px-8 ${
+              index > 0 ? "md:border-l md:border-[var(--home-line)]" : ""
+            } ${index > 0 ? "border-t border-[var(--home-line)] md:border-t-0" : ""}`;
+            const cardBody = (
+              <>
                 <Icon
                   className="h-5 w-5 text-[var(--home-ink)]"
                   strokeWidth={1.75}
@@ -190,6 +189,23 @@ export function HomePage() {
                   {entry.cta}
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </span>
+              </>
+            );
+            return entry.external ? (
+              <a
+                key={entry.to + entry.title}
+                href={entry.to}
+                className={cardClass}
+              >
+                {cardBody}
+              </a>
+            ) : (
+              <Link
+                key={entry.to + entry.title}
+                to={entry.to}
+                className={cardClass}
+              >
+                {cardBody}
               </Link>
             );
           })}
@@ -241,7 +257,7 @@ export function HomePage() {
         <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-10">
           <p className="home-display text-sm font-semibold">{brandName}</p>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--home-mute)]">
-            <Link to="/login" className="hover:text-[var(--home-ink)]">
+            <Link to={consoleHref} className="hover:text-[var(--home-ink)]">
               {t("home.nav_login")}
             </Link>
             <Link to="/guides/clients" className="hover:text-[var(--home-ink)]">

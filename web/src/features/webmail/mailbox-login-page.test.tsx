@@ -122,7 +122,7 @@ describe("mailbox login", () => {
     const adminLink = screen.getByRole("link", {
       name: "page.webmail.switch_to_admin",
     });
-    expect(adminLink.getAttribute("href")).toBe("/login");
+    expect(adminLink.getAttribute("href")).toBe("/console/login");
 
     const rememberCheck = screen.getByLabelText("login.remember_me");
     expect(rememberCheck).not.toBeNull();

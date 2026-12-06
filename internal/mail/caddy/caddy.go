@@ -20,9 +20,9 @@ const (
 	// DefaultWebRoot is the container path where Caddy serves the built
 	// console, webmail, and tg static applications.
 	DefaultWebRoot = "/srv/urmail/web"
-	// DefaultLandingPath is the default redirect target for "/" in
-	// single-domain static frontend mode.
-	DefaultLandingPath = "/webmail/"
+	// DefaultLandingPath is the default path for "/" in single-domain static
+	// frontend mode (serves the homepage directly).
+	DefaultLandingPath = "/"
 )
 
 // AdminSocketPath is the Unix domain socket Caddy binds for its admin API.
@@ -36,8 +36,9 @@ type RenderConfig struct {
 	StaticFrontend bool
 	// WebRoot overrides the base static directory (defaults to DefaultWebRoot).
 	WebRoot string
-	// DefaultLanding overrides the "/" redirect target in single-domain mode
-	// (defaults to DefaultLandingPath, i.e. "/webmail/").
+	// DefaultLanding overrides the "/" target in single-domain mode.
+	// When empty or "/", "/" and "/guides/clients" serve the console app's
+	// homepage directly without redirecting.
 	DefaultLanding string
 	// ConsoleHost and WebmailHost, when both non-empty and distinct, enable
 	// dual-subdomain physical isolation mode with dedicated site blocks.
@@ -233,8 +234,8 @@ func normalizeWebRoot(v string) string {
 
 func normalizeDefaultLanding(v string) string {
 	trimmed := strings.TrimSpace(v)
-	if trimmed == "" {
-		return DefaultLandingPath
+	if trimmed == "" || trimmed == DefaultLandingPath {
+		return ""
 	}
 	if !strings.HasPrefix(trimmed, "/") {
 		return "/" + trimmed
@@ -297,7 +298,17 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 		fmt.Fprintf(b, "  redir %s /console{uri} 301\n", legacy)
 		fmt.Fprintf(b, "  redir %s/* /console{uri} 301\n", legacy)
 	}
-	fmt.Fprintf(b, "  redir / %s 302\n", defaultLanding)
+	if defaultLanding != "" {
+		fmt.Fprintf(b, "  redir / %s 302\n", defaultLanding)
+	} else {
+		fmt.Fprintf(b, "  @root_landing path / /guides/clients\n")
+		fmt.Fprintf(b, "  handle @root_landing {\n")
+		fmt.Fprintf(b, "    root * %s\n", path.Join(webRoot, "console"))
+		fmt.Fprintf(b, "    rewrite * /index.html\n")
+		fmt.Fprintf(b, "    header Cache-Control \"no-cache\"\n")
+		fmt.Fprintf(b, "    file_server\n")
+		fmt.Fprintf(b, "  }\n")
+	}
 	for _, app := range []string{"console", "webmail", "tg"} {
 		fmt.Fprintf(b, "  redir /%s /%s/ 301\n", app, app)
 		fmt.Fprintf(b, "  handle_path /%s/* {\n", app)

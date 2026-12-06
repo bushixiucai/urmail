@@ -1,5 +1,4 @@
 import "@/features/webmail-next/theme-vellum.css";
-import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
@@ -18,19 +17,17 @@ export function NotFoundPage() {
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button asChild variant="default" size="sm">
-          <Link to="/">
-            {t("action.back_home", { defaultValue: "返回首页" })}
-          </Link>
+          <a href="/">{t("action.back_home", { defaultValue: "返回首页" })}</a>
         </Button>
         <Button asChild variant="outline" size="sm">
-          <Link to="/console">
+          <a href="/console/">
             {t("layout.tenant_console", { defaultValue: "租户控制台" })}
-          </Link>
+          </a>
         </Button>
         <Button asChild variant="outline" size="sm">
-          <Link to="/webmail/inbox">
+          <a href="/webmail/inbox">
             {t("nav.webmail", { defaultValue: "网页邮箱" })}
-          </Link>
+          </a>
         </Button>
       </div>
     </main>

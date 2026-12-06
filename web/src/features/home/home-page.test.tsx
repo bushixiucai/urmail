@@ -44,8 +44,8 @@ describe("HomePage", () => {
     );
     expect(hrefs("/register")).toEqual([]);
     expect(hrefs("/pricing")).toEqual([]);
-    expect(hrefs("/login").length).toBeGreaterThan(0);
-    expect(hrefs("/webmail").length).toBeGreaterThan(0);
+    expect(hrefs("/console/login").length).toBeGreaterThan(0);
+    expect(hrefs("/webmail/").length).toBeGreaterThan(0);
     expect(screen.getByText("home.headline")).toBeTruthy();
   });
 
@@ -56,7 +56,7 @@ describe("HomePage", () => {
       </MemoryRouter>,
     );
     const entry = screen.getByText("home.entry_console_cta").closest("a");
-    expect(entry?.getAttribute("href")).toBe("/login");
+    expect(entry?.getAttribute("href")).toBe("/console/login");
   });
 
   it("points console entry at /console when signed in", () => {

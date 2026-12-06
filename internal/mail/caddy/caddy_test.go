@@ -531,8 +531,9 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"  redir /console /console/ 301\n",
 		"  redir /webmail /webmail/ 301\n",
 		"  redir /tg /tg/ 301\n",
-		// Default root landing page
-		"  redir / /webmail/ 302\n",
+		// Default root landing page (serves homepage directly without redirecting)
+		"  @root_landing path / /guides/clients\n",
+		"  handle @root_landing {\n    root * /srv/urmail/web/console\n    rewrite * /index.html\n    header Cache-Control \"no-cache\"\n    file_server\n  }\n",
 		// Legacy console 301 redirects
 		"  redir /login /console{uri} 301\n",
 		"  redir /login/* /console{uri} 301\n",
@@ -571,6 +572,9 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("static frontend output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "  redir / /webmail/ 302\n") {
+		t.Fatalf("default static frontend must not redirect / to /webmail/:\n%s", out)
 	}
 
 	// Custom DefaultLanding overrides "/" redirect target.
