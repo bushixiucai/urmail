@@ -23,6 +23,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	domainmail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mail"
+	"github.com/bushixiucai/urmail/internal/mail/caddy"
 	"github.com/bushixiucai/urmail/internal/mail/dovecot"
 	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
@@ -855,6 +856,14 @@ func (m *ApplyManager) render(p ApplyParams) (map[string]string, error) {
 		RenderRoot:      cfg.RenderedConfigDir,
 		GrafanaHostname: cfg.GrafanaHostname,
 		AuthProxyTarget: cfg.AuthProxyTarget,
+	}
+	if cfg.RenderedConfigDir != "" && !strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_STATIC_FRONTEND")), "false") {
+		mailContext.CaddyRender = caddy.RenderConfig{
+			StaticFrontend: true,
+			DefaultLanding: strings.TrimSpace(os.Getenv("URMAIL_DEFAULT_LANDING")),
+			ConsoleHost:    strings.TrimSpace(os.Getenv("URMAIL_CONSOLE_HOST")),
+			WebmailHost:    strings.TrimSpace(os.Getenv("URMAIL_WEBMAIL_HOST")),
+		}
 	}
 	// An explicit panel hostname wins over the distribution's default HTTP
 	// server, so HTTP-01 never falls through to /var/www/html.
