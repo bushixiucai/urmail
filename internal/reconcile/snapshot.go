@@ -54,6 +54,15 @@ func LoadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteCon
 	return loadCustomSites(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), q)
 }
 
+// LoadPluginRoutes loads all routes declared by enabled, operator-approved plugins under platform scope.
+func LoadPluginRoutes(ctx context.Context, q StoreQuerier) ([]nginx.PluginRoute, error) {
+	prq, ok := q.(pluginRouteQuerier)
+	if !ok {
+		return nil, nil
+	}
+	return prq.ListEnabledPluginRoutes(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}))
+}
+
 func loadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
 	csq, ok := q.(customSiteQuerier)
 	if !ok {
@@ -427,13 +436,10 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 	} else if len(customSites) > 0 {
 		result.NginxSnap.CustomSites = customSites
 	}
-	if prq, ok := q.(pluginRouteQuerier); ok {
-		platformCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-		if pluginRoutes, err := prq.ListEnabledPluginRoutes(platformCtx); err != nil {
-			return nil, err
-		} else if len(pluginRoutes) > 0 {
-			result.NginxSnap.PluginRoutes = pluginRoutes
-		}
+	if pluginRoutes, err := LoadPluginRoutes(ctx, q); err != nil {
+		return nil, err
+	} else if len(pluginRoutes) > 0 {
+		result.NginxSnap.PluginRoutes = pluginRoutes
 	}
 	if err := reserveZoneSerials(ctx, q, result.NSDNode, &result.NSDSnap); err != nil {
 		return nil, err

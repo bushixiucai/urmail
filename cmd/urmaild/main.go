@@ -401,6 +401,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		// distribution configuration until the first tenant write.
 		reconcilePipeline.Trigger()
 		startDNSReconcileRefresh(ctx, cfg, reconcilePipeline)
+		go watchPluginChangedForReconcile(ctx, backgroundPool, reconcilePipeline, logger)
 	}
 
 	if cfg.BackgroundWorkersAllowed() {
@@ -621,4 +622,53 @@ func startReceiveAuthCapture(ctx context.Context, addr string, secrets mailauth.
 		}
 	}()
 	return true
+}
+
+func watchPluginChangedForReconcile(ctx context.Context, pool *db.Pool, pipeline *reconcile.Pipeline, logger *zap.Logger) {
+	if pool == nil || pool.Pool == nil || pipeline == nil {
+		return
+	}
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		if _, err := conn.Exec(ctx, `LISTEN urmail_plugin_changed`); err != nil {
+			conn.Release()
+			if ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		for {
+			if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
+				if ctx.Err() != nil {
+					conn.Release()
+					return
+				}
+				if logger != nil {
+					logger.Debug("plugin route reconcile listener reconnecting", zap.Error(err))
+				}
+				break
+			}
+			pipeline.Trigger()
+		}
+		conn.Release()
+	}
 }
