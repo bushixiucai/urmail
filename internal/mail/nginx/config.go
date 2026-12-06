@@ -1,6 +1,10 @@
 // Package nginx generates canonical tenant reverse proxy configuration.
 package nginx
 
+import (
+	"github.com/bushixiucai/urmail/internal/domain/caddysite"
+)
+
 // NodeConfig holds global node web server options.
 type NodeConfig struct {
 	PrimaryDomain  string // e.g. urmail.cn
@@ -34,30 +38,46 @@ type CustomSiteRouteConfig struct {
 
 // CustomSiteConfig describes a super-admin-managed static or reverse-proxy site.
 type CustomSiteConfig struct {
-	SiteKey            string
-	Domain             string
-	Aliases            []string
-	RedirectAliases    bool
-	Mode               string // static | reverse_proxy
-	StaticSPAFallback  bool
-	StaticBrowse       bool
-	StaticIndexFiles   []string
-	UpstreamURL        string
-	PreserveHost       bool
-	InsecureSkipVerify bool
-	ExtraHeadersUp     map[string]string
-	ExtraHeadersDown   map[string]string
-	TLSMode            string // acme_auto | certificate | mail_cert | http_only
-	TLSCertFile        string
-	TLSKeyFile         string
-	CustomDirectives   string
-	Routes             []CustomSiteRouteConfig
+	SiteKey               string
+	Domain                string
+	Aliases               []string
+	RedirectAliases       bool
+	Enabled               bool
+	Mode                  string // static | reverse_proxy
+	StaticSPAFallback     bool
+	StaticBrowse          bool
+	StaticIndexFiles      []string
+	UpstreamURL           string
+	PreserveHost          bool
+	InsecureSkipVerify    bool
+	ExtraHeadersUp        map[string]string
+	ExtraHeadersDown      map[string]string
+	TLSMode               string // acme_auto | certificate | mail_cert | http_only
+	TLSCertFile           string
+	TLSKeyFile            string
+	CustomDirectives      string
+	ForceHTTPS            bool
+	HSTSEnabled           bool
+	HSTSMaxAge            int
+	HSTSIncludeSubdomains bool
+	CompressionEnabled    bool
+	DisabledBehavior      string // maintenance | offline
+	MaintenanceHTML       string
+	AccessLogEnabled      bool
+	SecurityConfig        caddysite.SecurityConfig
+	ProxyConfig           caddysite.ProxyConfig
+	WAFConfig             caddysite.WAFConfig
+	RedirectRules         []caddysite.RedirectRule
+	Routes                []CustomSiteRouteConfig
 }
 
 // Snapshot represents the set of domains to be configured.
 type Snapshot struct {
-	Domains     []DomainConfig
-	CustomSites []CustomSiteConfig
+	Domains                []DomainConfig
+	CustomSites            []CustomSiteConfig
+	CaddySupportsCoraza    bool
+	CaddySupportsRateLimit bool
+	CaddyLogsDir           string
 	// GrafanaHostname and AuthProxyTarget are consumed only by the compose
 	// Caddy renderer: GrafanaHostname names the primary site host that
 	// carries the /dashboard monitoring route (user decision 2026-11-27

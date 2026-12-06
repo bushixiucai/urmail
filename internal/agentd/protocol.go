@@ -161,6 +161,21 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 	registry.Register(OpSiteDeployZip, manager.SiteDeployZip)
 	registry.Register(OpSiteListFiles, manager.SiteListFiles)
 	registry.Register(OpSiteClear, manager.SiteClear)
+	registry.Register(OpSiteReleasesList, manager.SiteReleasesList)
+	registry.Register(OpSiteReleasesRollback, manager.SiteReleasesRollback)
+	registry.Register(OpCaddyCapabilities, manager.CaddyCapabilities)
+	registry.Register(OpSiteLogsQuery, manager.SiteLogsQuery)
+	registry.Register(OpSystemListeningPorts, manager.SystemListeningPorts)
+	registry.Register(OpSiteFSList, manager.SiteFSList)
+	registry.Register(OpSiteFSRead, manager.SiteFSRead)
+	registry.Register(OpSiteFSWrite, manager.SiteFSWrite)
+	registry.Register(OpSiteFSMkdir, manager.SiteFSMkdir)
+	registry.Register(OpSiteFSRename, manager.SiteFSRename)
+	registry.Register(OpSiteFSDelete, manager.SiteFSDelete)
+	registry.Register(OpSiteFSCopy, manager.SiteFSCopy)
+	registry.Register(OpSiteFSMove, manager.SiteFSMove)
+	registry.Register(OpSiteFSCompress, manager.SiteFSCompress)
+	registry.Register(OpSiteFSExtract, manager.SiteFSExtract)
 	registry.Register(OpCertificateManage, manager.ManageCertificate)
 	registry.Register(OpCertificateInventory, manager.CertificateInventory)
 	registry.Register(OpBackupLocalCreate, BackupLocalCreate)
@@ -171,7 +186,8 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 
 func quarantineReadOnly(op string) bool {
 	switch op {
-	case OpDNSAuthorityStatus, OpConfigStatus, OpMailLogRead, OpPostfixQueue, OpHostObserve, OpCertificateStatus, OpCertificateInventory:
+	case OpDNSAuthorityStatus, OpConfigStatus, OpMailLogRead, OpPostfixQueue, OpHostObserve, OpCertificateStatus, OpCertificateInventory,
+		OpSiteListFiles, OpSiteReleasesList, OpCaddyCapabilities, OpSiteLogsQuery, OpSystemListeningPorts, OpSiteFSList, OpSiteFSRead:
 		return true
 	default:
 		return false

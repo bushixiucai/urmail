@@ -11,22 +11,91 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const bindCaddySiteCertificate = `-- name: BindCaddySiteCertificate :exec
+const bindCaddySiteCertificate = `-- name: BindCaddySiteCertificate :one
 UPDATE caddy_sites
-SET certificate_id = $3,
+SET tls_mode = $3,
+    certificate_id = $4,
+    updated_by = $5,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
+          static_spa_fallback, static_browse, static_index_files,
+          upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
+          tls_mode, certificate_id, custom_directives,
+          dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+          dns_health_status, dns_last_checked_at, dns_health_detail,
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules
 `
 
 type BindCaddySiteCertificateParams struct {
 	TenantID      int64       `json:"tenant_id"`
 	ID            int64       `json:"id"`
+	TlsMode       string      `json:"tls_mode"`
 	CertificateID pgtype.Int8 `json:"certificate_id"`
+	UpdatedBy     pgtype.Int8 `json:"updated_by"`
 }
 
-func (q *Queries) BindCaddySiteCertificate(ctx context.Context, arg BindCaddySiteCertificateParams) error {
-	_, err := q.db.Exec(ctx, bindCaddySiteCertificate, arg.TenantID, arg.ID, arg.CertificateID)
-	return err
+func (q *Queries) BindCaddySiteCertificate(ctx context.Context, arg BindCaddySiteCertificateParams) (CaddySites, error) {
+	row := q.db.QueryRow(ctx, bindCaddySiteCertificate,
+		arg.TenantID,
+		arg.ID,
+		arg.TlsMode,
+		arg.CertificateID,
+		arg.UpdatedBy,
+	)
+	var i CaddySites
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.SiteKey,
+		&i.Domain,
+		&i.Aliases,
+		&i.RedirectAliases,
+		&i.Enabled,
+		&i.Mode,
+		&i.StaticSpaFallback,
+		&i.StaticBrowse,
+		&i.StaticIndexFiles,
+		&i.UpstreamUrl,
+		&i.PreserveHost,
+		&i.InsecureSkipVerify,
+		&i.ExtraHeadersUp,
+		&i.ExtraHeadersDown,
+		&i.TlsMode,
+		&i.CertificateID,
+		&i.CustomDirectives,
+		&i.DnsMode,
+		&i.DnsRecordType,
+		&i.CloudflareProxied,
+		&i.PlatformCredentialID,
+		&i.DnsZoneName,
+		&i.DnsZoneID,
+		&i.DnsHealthStatus,
+		&i.DnsLastCheckedAt,
+		&i.DnsHealthDetail,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Remark,
+		&i.SiteGroup,
+		&i.ForceHttps,
+		&i.HstsEnabled,
+		&i.HstsMaxAge,
+		&i.HstsIncludeSubdomains,
+		&i.CompressionEnabled,
+		&i.DisabledBehavior,
+		&i.MaintenanceHtml,
+		&i.AccessLogEnabled,
+		&i.SecurityConfig,
+		&i.ProxyConfig,
+		&i.WafConfig,
+		&i.RedirectRules,
+	)
+	return i, err
 }
 
 const countCaddySitesUsingCertificate = `-- name: CountCaddySitesUsingCertificate :one
@@ -53,6 +122,9 @@ INSERT INTO caddy_sites (
     upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
     tls_mode, certificate_id, custom_directives,
     dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+    remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+    compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+    security_config, proxy_config, waf_config, redirect_rules,
     created_by, updated_by
 )
 VALUES (
@@ -61,7 +133,10 @@ VALUES (
     $11, $12, $13, $14, $15,
     $16, $17, $18,
     $19, $20, $21, $22, $23, $24,
-    $25, $26
+    $25, $26, $27, $28, $29, $30,
+    $31, $32, $33, $34,
+    $35, $36, $37, $38,
+    $39, $40
 )
 RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
           static_spa_fallback, static_browse, static_index_files,
@@ -69,36 +144,53 @@ RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, m
           tls_mode, certificate_id, custom_directives,
           dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
           dns_health_status, dns_last_checked_at, dns_health_detail,
-          created_by, updated_by, created_at, updated_at
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules
 `
 
 type CreateCaddySiteParams struct {
-	TenantID             int64       `json:"tenant_id"`
-	SiteKey              string      `json:"site_key"`
-	Domain               string      `json:"domain"`
-	Aliases              []string    `json:"aliases"`
-	RedirectAliases      bool        `json:"redirect_aliases"`
-	Enabled              bool        `json:"enabled"`
-	Mode                 string      `json:"mode"`
-	StaticSpaFallback    bool        `json:"static_spa_fallback"`
-	StaticBrowse         bool        `json:"static_browse"`
-	StaticIndexFiles     []string    `json:"static_index_files"`
-	UpstreamUrl          string      `json:"upstream_url"`
-	PreserveHost         bool        `json:"preserve_host"`
-	InsecureSkipVerify   bool        `json:"insecure_skip_verify"`
-	ExtraHeadersUp       []byte      `json:"extra_headers_up"`
-	ExtraHeadersDown     []byte      `json:"extra_headers_down"`
-	TlsMode              string      `json:"tls_mode"`
-	CertificateID        pgtype.Int8 `json:"certificate_id"`
-	CustomDirectives     string      `json:"custom_directives"`
-	DnsMode              string      `json:"dns_mode"`
-	DnsRecordType        string      `json:"dns_record_type"`
-	CloudflareProxied    bool        `json:"cloudflare_proxied"`
-	PlatformCredentialID pgtype.Int8 `json:"platform_credential_id"`
-	DnsZoneName          string      `json:"dns_zone_name"`
-	DnsZoneID            string      `json:"dns_zone_id"`
-	CreatedBy            pgtype.Int8 `json:"created_by"`
-	UpdatedBy            pgtype.Int8 `json:"updated_by"`
+	TenantID              int64       `json:"tenant_id"`
+	SiteKey               string      `json:"site_key"`
+	Domain                string      `json:"domain"`
+	Aliases               []string    `json:"aliases"`
+	RedirectAliases       bool        `json:"redirect_aliases"`
+	Enabled               bool        `json:"enabled"`
+	Mode                  string      `json:"mode"`
+	StaticSpaFallback     bool        `json:"static_spa_fallback"`
+	StaticBrowse          bool        `json:"static_browse"`
+	StaticIndexFiles      []string    `json:"static_index_files"`
+	UpstreamUrl           string      `json:"upstream_url"`
+	PreserveHost          bool        `json:"preserve_host"`
+	InsecureSkipVerify    bool        `json:"insecure_skip_verify"`
+	ExtraHeadersUp        []byte      `json:"extra_headers_up"`
+	ExtraHeadersDown      []byte      `json:"extra_headers_down"`
+	TlsMode               string      `json:"tls_mode"`
+	CertificateID         pgtype.Int8 `json:"certificate_id"`
+	CustomDirectives      string      `json:"custom_directives"`
+	DnsMode               string      `json:"dns_mode"`
+	DnsRecordType         string      `json:"dns_record_type"`
+	CloudflareProxied     bool        `json:"cloudflare_proxied"`
+	PlatformCredentialID  pgtype.Int8 `json:"platform_credential_id"`
+	DnsZoneName           string      `json:"dns_zone_name"`
+	DnsZoneID             string      `json:"dns_zone_id"`
+	Remark                string      `json:"remark"`
+	SiteGroup             string      `json:"site_group"`
+	ForceHttps            bool        `json:"force_https"`
+	HstsEnabled           bool        `json:"hsts_enabled"`
+	HstsMaxAge            int32       `json:"hsts_max_age"`
+	HstsIncludeSubdomains bool        `json:"hsts_include_subdomains"`
+	CompressionEnabled    bool        `json:"compression_enabled"`
+	DisabledBehavior      string      `json:"disabled_behavior"`
+	MaintenanceHtml       string      `json:"maintenance_html"`
+	AccessLogEnabled      bool        `json:"access_log_enabled"`
+	SecurityConfig        []byte      `json:"security_config"`
+	ProxyConfig           []byte      `json:"proxy_config"`
+	WafConfig             []byte      `json:"waf_config"`
+	RedirectRules         []byte      `json:"redirect_rules"`
+	CreatedBy             pgtype.Int8 `json:"created_by"`
+	UpdatedBy             pgtype.Int8 `json:"updated_by"`
 }
 
 func (q *Queries) CreateCaddySite(ctx context.Context, arg CreateCaddySiteParams) (CaddySites, error) {
@@ -127,6 +219,20 @@ func (q *Queries) CreateCaddySite(ctx context.Context, arg CreateCaddySiteParams
 		arg.PlatformCredentialID,
 		arg.DnsZoneName,
 		arg.DnsZoneID,
+		arg.Remark,
+		arg.SiteGroup,
+		arg.ForceHttps,
+		arg.HstsEnabled,
+		arg.HstsMaxAge,
+		arg.HstsIncludeSubdomains,
+		arg.CompressionEnabled,
+		arg.DisabledBehavior,
+		arg.MaintenanceHtml,
+		arg.AccessLogEnabled,
+		arg.SecurityConfig,
+		arg.ProxyConfig,
+		arg.WafConfig,
+		arg.RedirectRules,
 		arg.CreatedBy,
 		arg.UpdatedBy,
 	)
@@ -164,6 +270,20 @@ func (q *Queries) CreateCaddySite(ctx context.Context, arg CreateCaddySiteParams
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Remark,
+		&i.SiteGroup,
+		&i.ForceHttps,
+		&i.HstsEnabled,
+		&i.HstsMaxAge,
+		&i.HstsIncludeSubdomains,
+		&i.CompressionEnabled,
+		&i.DisabledBehavior,
+		&i.MaintenanceHtml,
+		&i.AccessLogEnabled,
+		&i.SecurityConfig,
+		&i.ProxyConfig,
+		&i.WafConfig,
+		&i.RedirectRules,
 	)
 	return i, err
 }
@@ -248,7 +368,10 @@ SELECT id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode
        tls_mode, certificate_id, custom_directives,
        dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
        dns_health_status, dns_last_checked_at, dns_health_detail,
-       created_by, updated_by, created_at, updated_at
+       created_by, updated_by, created_at, updated_at,
+       remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+       compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+       security_config, proxy_config, waf_config, redirect_rules
 FROM caddy_sites
 WHERE tenant_id = $1 AND id = $2
 `
@@ -294,6 +417,20 @@ func (q *Queries) GetCaddySite(ctx context.Context, arg GetCaddySiteParams) (Cad
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Remark,
+		&i.SiteGroup,
+		&i.ForceHttps,
+		&i.HstsEnabled,
+		&i.HstsMaxAge,
+		&i.HstsIncludeSubdomains,
+		&i.CompressionEnabled,
+		&i.DisabledBehavior,
+		&i.MaintenanceHtml,
+		&i.AccessLogEnabled,
+		&i.SecurityConfig,
+		&i.ProxyConfig,
+		&i.WafConfig,
+		&i.RedirectRules,
 	)
 	return i, err
 }
@@ -437,7 +574,10 @@ SELECT id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode
        tls_mode, certificate_id, custom_directives,
        dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
        dns_health_status, dns_last_checked_at, dns_health_detail,
-       created_by, updated_by, created_at, updated_at
+       created_by, updated_by, created_at, updated_at,
+       remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+       compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+       security_config, proxy_config, waf_config, redirect_rules
 FROM caddy_sites
 WHERE tenant_id = $1
 ORDER BY id DESC
@@ -486,6 +626,20 @@ func (q *Queries) ListCaddySites(ctx context.Context, tenantID int64) ([]CaddySi
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Remark,
+			&i.SiteGroup,
+			&i.ForceHttps,
+			&i.HstsEnabled,
+			&i.HstsMaxAge,
+			&i.HstsIncludeSubdomains,
+			&i.CompressionEnabled,
+			&i.DisabledBehavior,
+			&i.MaintenanceHtml,
+			&i.AccessLogEnabled,
+			&i.SecurityConfig,
+			&i.ProxyConfig,
+			&i.WafConfig,
+			&i.RedirectRules,
 		); err != nil {
 			return nil, err
 		}
@@ -673,38 +827,53 @@ SELECT cs.id, cs.tenant_id, cs.site_key, cs.domain, cs.aliases, cs.redirect_alia
        cs.static_spa_fallback, cs.static_browse, cs.static_index_files,
        cs.upstream_url, cs.preserve_host, cs.insecure_skip_verify, cs.extra_headers_up, cs.extra_headers_down,
        cs.tls_mode, cs.certificate_id, cs.custom_directives,
+       cs.force_https, cs.hsts_enabled, cs.hsts_max_age, cs.hsts_include_subdomains,
+       cs.compression_enabled, cs.disabled_behavior, cs.maintenance_html, cs.access_log_enabled,
+       cs.security_config, cs.proxy_config, cs.waf_config, cs.redirect_rules,
        coalesce(tc.cert_path, '') AS cert_path,
        coalesce(tc.key_path, '') AS key_path,
        coalesce(tc.status, '') AS cert_status
 FROM caddy_sites cs
 LEFT JOIN tls_certificates tc ON tc.id = cs.certificate_id
-WHERE cs.enabled = true
+WHERE cs.enabled = true OR cs.disabled_behavior = 'maintenance'
 ORDER BY cs.domain ASC
 `
 
 type PlatformListEnabledCaddySitesRow struct {
-	ID                 int64       `json:"id"`
-	TenantID           int64       `json:"tenant_id"`
-	SiteKey            string      `json:"site_key"`
-	Domain             string      `json:"domain"`
-	Aliases            []string    `json:"aliases"`
-	RedirectAliases    bool        `json:"redirect_aliases"`
-	Enabled            bool        `json:"enabled"`
-	Mode               string      `json:"mode"`
-	StaticSpaFallback  bool        `json:"static_spa_fallback"`
-	StaticBrowse       bool        `json:"static_browse"`
-	StaticIndexFiles   []string    `json:"static_index_files"`
-	UpstreamUrl        string      `json:"upstream_url"`
-	PreserveHost       bool        `json:"preserve_host"`
-	InsecureSkipVerify bool        `json:"insecure_skip_verify"`
-	ExtraHeadersUp     []byte      `json:"extra_headers_up"`
-	ExtraHeadersDown   []byte      `json:"extra_headers_down"`
-	TlsMode            string      `json:"tls_mode"`
-	CertificateID      pgtype.Int8 `json:"certificate_id"`
-	CustomDirectives   string      `json:"custom_directives"`
-	CertPath           string      `json:"cert_path"`
-	KeyPath            string      `json:"key_path"`
-	CertStatus         string      `json:"cert_status"`
+	ID                    int64       `json:"id"`
+	TenantID              int64       `json:"tenant_id"`
+	SiteKey               string      `json:"site_key"`
+	Domain                string      `json:"domain"`
+	Aliases               []string    `json:"aliases"`
+	RedirectAliases       bool        `json:"redirect_aliases"`
+	Enabled               bool        `json:"enabled"`
+	Mode                  string      `json:"mode"`
+	StaticSpaFallback     bool        `json:"static_spa_fallback"`
+	StaticBrowse          bool        `json:"static_browse"`
+	StaticIndexFiles      []string    `json:"static_index_files"`
+	UpstreamUrl           string      `json:"upstream_url"`
+	PreserveHost          bool        `json:"preserve_host"`
+	InsecureSkipVerify    bool        `json:"insecure_skip_verify"`
+	ExtraHeadersUp        []byte      `json:"extra_headers_up"`
+	ExtraHeadersDown      []byte      `json:"extra_headers_down"`
+	TlsMode               string      `json:"tls_mode"`
+	CertificateID         pgtype.Int8 `json:"certificate_id"`
+	CustomDirectives      string      `json:"custom_directives"`
+	ForceHttps            bool        `json:"force_https"`
+	HstsEnabled           bool        `json:"hsts_enabled"`
+	HstsMaxAge            int32       `json:"hsts_max_age"`
+	HstsIncludeSubdomains bool        `json:"hsts_include_subdomains"`
+	CompressionEnabled    bool        `json:"compression_enabled"`
+	DisabledBehavior      string      `json:"disabled_behavior"`
+	MaintenanceHtml       string      `json:"maintenance_html"`
+	AccessLogEnabled      bool        `json:"access_log_enabled"`
+	SecurityConfig        []byte      `json:"security_config"`
+	ProxyConfig           []byte      `json:"proxy_config"`
+	WafConfig             []byte      `json:"waf_config"`
+	RedirectRules         []byte      `json:"redirect_rules"`
+	CertPath              string      `json:"cert_path"`
+	KeyPath               string      `json:"key_path"`
+	CertStatus            string      `json:"cert_status"`
 }
 
 func (q *Queries) PlatformListEnabledCaddySites(ctx context.Context) ([]PlatformListEnabledCaddySitesRow, error) {
@@ -736,6 +905,18 @@ func (q *Queries) PlatformListEnabledCaddySites(ctx context.Context) ([]Platform
 			&i.TlsMode,
 			&i.CertificateID,
 			&i.CustomDirectives,
+			&i.ForceHttps,
+			&i.HstsEnabled,
+			&i.HstsMaxAge,
+			&i.HstsIncludeSubdomains,
+			&i.CompressionEnabled,
+			&i.DisabledBehavior,
+			&i.MaintenanceHtml,
+			&i.AccessLogEnabled,
+			&i.SecurityConfig,
+			&i.ProxyConfig,
+			&i.WafConfig,
+			&i.RedirectRules,
 			&i.CertPath,
 			&i.KeyPath,
 			&i.CertStatus,
@@ -843,31 +1024,10 @@ func (q *Queries) PlatformUpdateTLSCertificateStatus(ctx context.Context, arg Pl
 	return err
 }
 
-const updateCaddySite = `-- name: UpdateCaddySite :one
+const toggleCaddySiteEnabled = `-- name: ToggleCaddySiteEnabled :one
 UPDATE caddy_sites
-SET domain = $3,
-    aliases = $4,
-    redirect_aliases = $5,
-    enabled = $6,
-    mode = $7,
-    static_spa_fallback = $8,
-    static_browse = $9,
-    static_index_files = $10,
-    upstream_url = $11,
-    preserve_host = $12,
-    insecure_skip_verify = $13,
-    extra_headers_up = $14,
-    extra_headers_down = $15,
-    tls_mode = $16,
-    certificate_id = $17,
-    custom_directives = $18,
-    dns_mode = $19,
-    dns_record_type = $20,
-    cloudflare_proxied = $21,
-    platform_credential_id = $22,
-    dns_zone_name = $23,
-    dns_zone_id = $24,
-    updated_by = $25,
+SET enabled = $3,
+    updated_by = $4,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
@@ -876,63 +1036,24 @@ RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, m
           tls_mode, certificate_id, custom_directives,
           dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
           dns_health_status, dns_last_checked_at, dns_health_detail,
-          created_by, updated_by, created_at, updated_at
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules
 `
 
-type UpdateCaddySiteParams struct {
-	TenantID             int64       `json:"tenant_id"`
-	ID                   int64       `json:"id"`
-	Domain               string      `json:"domain"`
-	Aliases              []string    `json:"aliases"`
-	RedirectAliases      bool        `json:"redirect_aliases"`
-	Enabled              bool        `json:"enabled"`
-	Mode                 string      `json:"mode"`
-	StaticSpaFallback    bool        `json:"static_spa_fallback"`
-	StaticBrowse         bool        `json:"static_browse"`
-	StaticIndexFiles     []string    `json:"static_index_files"`
-	UpstreamUrl          string      `json:"upstream_url"`
-	PreserveHost         bool        `json:"preserve_host"`
-	InsecureSkipVerify   bool        `json:"insecure_skip_verify"`
-	ExtraHeadersUp       []byte      `json:"extra_headers_up"`
-	ExtraHeadersDown     []byte      `json:"extra_headers_down"`
-	TlsMode              string      `json:"tls_mode"`
-	CertificateID        pgtype.Int8 `json:"certificate_id"`
-	CustomDirectives     string      `json:"custom_directives"`
-	DnsMode              string      `json:"dns_mode"`
-	DnsRecordType        string      `json:"dns_record_type"`
-	CloudflareProxied    bool        `json:"cloudflare_proxied"`
-	PlatformCredentialID pgtype.Int8 `json:"platform_credential_id"`
-	DnsZoneName          string      `json:"dns_zone_name"`
-	DnsZoneID            string      `json:"dns_zone_id"`
-	UpdatedBy            pgtype.Int8 `json:"updated_by"`
+type ToggleCaddySiteEnabledParams struct {
+	TenantID  int64       `json:"tenant_id"`
+	ID        int64       `json:"id"`
+	Enabled   bool        `json:"enabled"`
+	UpdatedBy pgtype.Int8 `json:"updated_by"`
 }
 
-func (q *Queries) UpdateCaddySite(ctx context.Context, arg UpdateCaddySiteParams) (CaddySites, error) {
-	row := q.db.QueryRow(ctx, updateCaddySite,
+func (q *Queries) ToggleCaddySiteEnabled(ctx context.Context, arg ToggleCaddySiteEnabledParams) (CaddySites, error) {
+	row := q.db.QueryRow(ctx, toggleCaddySiteEnabled,
 		arg.TenantID,
 		arg.ID,
-		arg.Domain,
-		arg.Aliases,
-		arg.RedirectAliases,
 		arg.Enabled,
-		arg.Mode,
-		arg.StaticSpaFallback,
-		arg.StaticBrowse,
-		arg.StaticIndexFiles,
-		arg.UpstreamUrl,
-		arg.PreserveHost,
-		arg.InsecureSkipVerify,
-		arg.ExtraHeadersUp,
-		arg.ExtraHeadersDown,
-		arg.TlsMode,
-		arg.CertificateID,
-		arg.CustomDirectives,
-		arg.DnsMode,
-		arg.DnsRecordType,
-		arg.CloudflareProxied,
-		arg.PlatformCredentialID,
-		arg.DnsZoneName,
-		arg.DnsZoneID,
 		arg.UpdatedBy,
 	)
 	var i CaddySites
@@ -969,6 +1090,209 @@ func (q *Queries) UpdateCaddySite(ctx context.Context, arg UpdateCaddySiteParams
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Remark,
+		&i.SiteGroup,
+		&i.ForceHttps,
+		&i.HstsEnabled,
+		&i.HstsMaxAge,
+		&i.HstsIncludeSubdomains,
+		&i.CompressionEnabled,
+		&i.DisabledBehavior,
+		&i.MaintenanceHtml,
+		&i.AccessLogEnabled,
+		&i.SecurityConfig,
+		&i.ProxyConfig,
+		&i.WafConfig,
+		&i.RedirectRules,
+	)
+	return i, err
+}
+
+const updateCaddySite = `-- name: UpdateCaddySite :one
+UPDATE caddy_sites
+SET domain = $3,
+    aliases = $4,
+    redirect_aliases = $5,
+    enabled = $6,
+    mode = $7,
+    static_spa_fallback = $8,
+    static_browse = $9,
+    static_index_files = $10,
+    upstream_url = $11,
+    preserve_host = $12,
+    insecure_skip_verify = $13,
+    extra_headers_up = $14,
+    extra_headers_down = $15,
+    tls_mode = $16,
+    certificate_id = $17,
+    custom_directives = $18,
+    dns_mode = $19,
+    dns_record_type = $20,
+    cloudflare_proxied = $21,
+    platform_credential_id = $22,
+    dns_zone_name = $23,
+    dns_zone_id = $24,
+    remark = $25,
+    site_group = $26,
+    force_https = $27,
+    hsts_enabled = $28,
+    hsts_max_age = $29,
+    hsts_include_subdomains = $30,
+    compression_enabled = $31,
+    disabled_behavior = $32,
+    maintenance_html = $33,
+    access_log_enabled = $34,
+    security_config = $35,
+    proxy_config = $36,
+    waf_config = $37,
+    redirect_rules = $38,
+    updated_by = $39,
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
+          static_spa_fallback, static_browse, static_index_files,
+          upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
+          tls_mode, certificate_id, custom_directives,
+          dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+          dns_health_status, dns_last_checked_at, dns_health_detail,
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules
+`
+
+type UpdateCaddySiteParams struct {
+	TenantID              int64       `json:"tenant_id"`
+	ID                    int64       `json:"id"`
+	Domain                string      `json:"domain"`
+	Aliases               []string    `json:"aliases"`
+	RedirectAliases       bool        `json:"redirect_aliases"`
+	Enabled               bool        `json:"enabled"`
+	Mode                  string      `json:"mode"`
+	StaticSpaFallback     bool        `json:"static_spa_fallback"`
+	StaticBrowse          bool        `json:"static_browse"`
+	StaticIndexFiles      []string    `json:"static_index_files"`
+	UpstreamUrl           string      `json:"upstream_url"`
+	PreserveHost          bool        `json:"preserve_host"`
+	InsecureSkipVerify    bool        `json:"insecure_skip_verify"`
+	ExtraHeadersUp        []byte      `json:"extra_headers_up"`
+	ExtraHeadersDown      []byte      `json:"extra_headers_down"`
+	TlsMode               string      `json:"tls_mode"`
+	CertificateID         pgtype.Int8 `json:"certificate_id"`
+	CustomDirectives      string      `json:"custom_directives"`
+	DnsMode               string      `json:"dns_mode"`
+	DnsRecordType         string      `json:"dns_record_type"`
+	CloudflareProxied     bool        `json:"cloudflare_proxied"`
+	PlatformCredentialID  pgtype.Int8 `json:"platform_credential_id"`
+	DnsZoneName           string      `json:"dns_zone_name"`
+	DnsZoneID             string      `json:"dns_zone_id"`
+	Remark                string      `json:"remark"`
+	SiteGroup             string      `json:"site_group"`
+	ForceHttps            bool        `json:"force_https"`
+	HstsEnabled           bool        `json:"hsts_enabled"`
+	HstsMaxAge            int32       `json:"hsts_max_age"`
+	HstsIncludeSubdomains bool        `json:"hsts_include_subdomains"`
+	CompressionEnabled    bool        `json:"compression_enabled"`
+	DisabledBehavior      string      `json:"disabled_behavior"`
+	MaintenanceHtml       string      `json:"maintenance_html"`
+	AccessLogEnabled      bool        `json:"access_log_enabled"`
+	SecurityConfig        []byte      `json:"security_config"`
+	ProxyConfig           []byte      `json:"proxy_config"`
+	WafConfig             []byte      `json:"waf_config"`
+	RedirectRules         []byte      `json:"redirect_rules"`
+	UpdatedBy             pgtype.Int8 `json:"updated_by"`
+}
+
+func (q *Queries) UpdateCaddySite(ctx context.Context, arg UpdateCaddySiteParams) (CaddySites, error) {
+	row := q.db.QueryRow(ctx, updateCaddySite,
+		arg.TenantID,
+		arg.ID,
+		arg.Domain,
+		arg.Aliases,
+		arg.RedirectAliases,
+		arg.Enabled,
+		arg.Mode,
+		arg.StaticSpaFallback,
+		arg.StaticBrowse,
+		arg.StaticIndexFiles,
+		arg.UpstreamUrl,
+		arg.PreserveHost,
+		arg.InsecureSkipVerify,
+		arg.ExtraHeadersUp,
+		arg.ExtraHeadersDown,
+		arg.TlsMode,
+		arg.CertificateID,
+		arg.CustomDirectives,
+		arg.DnsMode,
+		arg.DnsRecordType,
+		arg.CloudflareProxied,
+		arg.PlatformCredentialID,
+		arg.DnsZoneName,
+		arg.DnsZoneID,
+		arg.Remark,
+		arg.SiteGroup,
+		arg.ForceHttps,
+		arg.HstsEnabled,
+		arg.HstsMaxAge,
+		arg.HstsIncludeSubdomains,
+		arg.CompressionEnabled,
+		arg.DisabledBehavior,
+		arg.MaintenanceHtml,
+		arg.AccessLogEnabled,
+		arg.SecurityConfig,
+		arg.ProxyConfig,
+		arg.WafConfig,
+		arg.RedirectRules,
+		arg.UpdatedBy,
+	)
+	var i CaddySites
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.SiteKey,
+		&i.Domain,
+		&i.Aliases,
+		&i.RedirectAliases,
+		&i.Enabled,
+		&i.Mode,
+		&i.StaticSpaFallback,
+		&i.StaticBrowse,
+		&i.StaticIndexFiles,
+		&i.UpstreamUrl,
+		&i.PreserveHost,
+		&i.InsecureSkipVerify,
+		&i.ExtraHeadersUp,
+		&i.ExtraHeadersDown,
+		&i.TlsMode,
+		&i.CertificateID,
+		&i.CustomDirectives,
+		&i.DnsMode,
+		&i.DnsRecordType,
+		&i.CloudflareProxied,
+		&i.PlatformCredentialID,
+		&i.DnsZoneName,
+		&i.DnsZoneID,
+		&i.DnsHealthStatus,
+		&i.DnsLastCheckedAt,
+		&i.DnsHealthDetail,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Remark,
+		&i.SiteGroup,
+		&i.ForceHttps,
+		&i.HstsEnabled,
+		&i.HstsMaxAge,
+		&i.HstsIncludeSubdomains,
+		&i.CompressionEnabled,
+		&i.DisabledBehavior,
+		&i.MaintenanceHtml,
+		&i.AccessLogEnabled,
+		&i.SecurityConfig,
+		&i.ProxyConfig,
+		&i.WafConfig,
+		&i.RedirectRules,
 	)
 	return i, err
 }

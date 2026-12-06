@@ -47,7 +47,7 @@ type Querier interface {
 	ArchiveCasesSources(ctx context.Context, arg ArchiveCasesSourcesParams) ([]ArchiveCasesSourcesRow, error)
 	ArchiveCasesWithdrawApproval(ctx context.Context, arg ArchiveCasesWithdrawApprovalParams) (int64, error)
 	ArchiveRetentionCandidateDigest(ctx context.Context, arg ArchiveRetentionCandidateDigestParams) (ArchiveRetentionCandidateDigestRow, error)
-	BindCaddySiteCertificate(ctx context.Context, arg BindCaddySiteCertificateParams) error
+	BindCaddySiteCertificate(ctx context.Context, arg BindCaddySiteCertificateParams) (CaddySites, error)
 	BindDomainDNSCredential(ctx context.Context, arg BindDomainDNSCredentialParams) (int64, error)
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
 	CancelQueuedMarketingRecipients(ctx context.Context, arg CancelQueuedMarketingRecipientsParams) (int64, error)
@@ -941,6 +941,7 @@ type Querier interface {
 	// Tenant outcomes use the last observation per queue lifecycle/recipient,
 	// not the number of log lines or deferred retries.
 	TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDeliveryOutcomeCountsParams) ([]TenantDeliveryOutcomeCountsRow, error)
+	ToggleCaddySiteEnabled(ctx context.Context, arg ToggleCaddySiteEnabledParams) (CaddySites, error)
 	UpdateAlias(ctx context.Context, arg UpdateAliasParams) (UpdateAliasRow, error)
 	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (UpdateAliasSenderLoginsRow, error)
 	UpdateCaddySite(ctx context.Context, arg UpdateCaddySiteParams) (CaddySites, error)

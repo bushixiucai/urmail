@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,36 @@ const (
 	OpSiteListFiles = "site.list_files"
 	// OpSiteClear removes all files inside a static site directory.
 	OpSiteClear = "site.clear"
+	// OpSiteReleasesList lists historical deployment snapshots for a site.
+	OpSiteReleasesList = "site.releases.list"
+	// OpSiteReleasesRollback atomically rolls back a site to a previous snapshot.
+	OpSiteReleasesRollback = "site.releases.rollback"
+	// OpCaddyCapabilities probes Caddy Admin API for optional modules (coraza, rate_limit).
+	OpCaddyCapabilities = "caddy.capabilities"
+	// OpSiteLogsQuery queries per-site Caddy access or WAF logs.
+	OpSiteLogsQuery = "site.logs.query"
+	// OpSystemListeningPorts lists local TCP listening ports for reverse_proxy discovery.
+	OpSystemListeningPorts = "system.listening_ports"
+	// OpSiteFSList lists directory entries inside a site's sandboxed directory.
+	OpSiteFSList = "site.fs.list"
+	// OpSiteFSRead reads a file inside a site's sandboxed directory.
+	OpSiteFSRead = "site.fs.read"
+	// OpSiteFSWrite writes a file inside a site's sandboxed directory.
+	OpSiteFSWrite = "site.fs.write"
+	// OpSiteFSMkdir creates a directory inside a site's sandboxed directory.
+	OpSiteFSMkdir = "site.fs.mkdir"
+	// OpSiteFSRename renames a file or directory inside a site's sandboxed directory.
+	OpSiteFSRename = "site.fs.rename"
+	// OpSiteFSDelete deletes files or directories inside a site's sandboxed directory.
+	OpSiteFSDelete = "site.fs.delete"
+	// OpSiteFSCopy copies files or directories inside a site's sandboxed directory.
+	OpSiteFSCopy = "site.fs.copy"
+	// OpSiteFSMove moves files or directories inside a site's sandboxed directory.
+	OpSiteFSMove = "site.fs.move"
+	// OpSiteFSCompress creates a zip archive from paths inside a site's sandboxed directory.
+	OpSiteFSCompress = "site.fs.compress"
+	// OpSiteFSExtract extracts a zip archive inside a site's sandboxed directory.
+	OpSiteFSExtract = "site.fs.extract"
 	// OpCertificateManage manages custom/web/wildcard TLS certificates.
 	OpCertificateManage = "cert.manage"
 	// OpCertificateInventory lists on-disk panel and mail domain TLS certificates.
@@ -47,10 +78,14 @@ const (
 	maxSiteZipBytes          = 100 * 1024 * 1024 // 100 MiB
 	maxSiteUncompressedBytes = 300 * 1024 * 1024 // 300 MiB
 	maxSiteFileCount         = 10000
+	maxSiteReleaseHistory    = 3
 	defaultCaddyAdaptURL     = "http://localhost/adapt"
 )
 
-var caddyAdminAdaptURL = defaultCaddyAdaptURL
+var (
+	caddyAdminAdaptURL = defaultCaddyAdaptURL
+	releaseIDPattern   = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[a-f0-9]{4,16}$`)
+)
 
 func (m *ApplyManager) sitesBaseDir() string {
 	return m.target(caddysite.SitesRoot)
@@ -268,17 +303,263 @@ func (m *ApplyManager) SiteDeployZip(raw json.RawMessage) (string, string, error
 		return "", "", fmt.Errorf("activate deployed site dir: %w", err)
 	}
 	cleanupStaging = false
+	var previousReleaseID string
 	if hadOld {
-		_ = os.RemoveAll(backupDir)
+		previousReleaseID, _ = archiveSiteBackup(baseDir, p.SiteKey, backupDir)
 	}
 
-	out, _ := json.Marshal(map[string]any{
+	respPayload := map[string]any{
 		"site_key":    p.SiteKey,
 		"file_count":  fileCount,
 		"total_bytes": totalBytes,
 		"stripped":    stripPrefix,
+	}
+	if previousReleaseID != "" {
+		respPayload["previous_release_id"] = previousReleaseID
+	}
+	out, _ := json.Marshal(respPayload)
+	return string(out), "", nil
+}
+
+func (m *ApplyManager) siteHistoryDir(siteKey string) (string, error) {
+	if err := caddysite.ValidateSiteKey(siteKey); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrRejected, err)
+	}
+	base := m.sitesBaseDir()
+	return filepath.Join(base, ".history", siteKey), nil
+}
+
+func archiveSiteBackup(baseDir, siteKey, backupDir string) (string, error) {
+	historySiteDir := filepath.Join(baseDir, ".history", siteKey)
+	if err := os.MkdirAll(historySiteDir, 0o755); err != nil {
+		_ = os.RemoveAll(backupDir)
+		return "", err
+	}
+	var suffix [2]byte
+	_, _ = rand.Read(suffix[:])
+	snapshotID := time.Now().UTC().Format("20060102-150405") + "-" + hex.EncodeToString(suffix[:])
+	snapshotDir := filepath.Join(historySiteDir, snapshotID)
+	if err := os.Rename(backupDir, snapshotDir); err != nil {
+		_ = os.RemoveAll(backupDir)
+		return "", err
+	}
+	pruneSiteHistory(historySiteDir, maxSiteReleaseHistory)
+	return snapshotID, nil
+}
+
+func pruneSiteHistory(historySiteDir string, keep int) {
+	entries, err := os.ReadDir(historySiteDir)
+	if err != nil {
+		return
+	}
+	type snapItem struct {
+		name    string
+		modTime time.Time
+	}
+	var snaps []snapItem
+	for _, entry := range entries {
+		if !entry.IsDir() || !releaseIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			continue
+		}
+		snaps = append(snaps, snapItem{name: entry.Name(), modTime: info.ModTime()})
+	}
+	if len(snaps) <= keep {
+		return
+	}
+	sort.Slice(snaps, func(i, j int) bool {
+		if !snaps[i].modTime.Equal(snaps[j].modTime) {
+			return snaps[i].modTime.After(snaps[j].modTime)
+		}
+		return snaps[i].name > snaps[j].name
+	})
+	for _, old := range snaps[keep:] {
+		_ = os.RemoveAll(filepath.Join(historySiteDir, old.name))
+	}
+}
+
+// SiteReleasesList lists historical deployment snapshots for a site, sorted newest-first.
+func (m *ApplyManager) SiteReleasesList(raw json.RawMessage) (string, string, error) {
+	var p struct {
+		SiteKey string `json:"site_key"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrRejected, err)
+	}
+	historyDir, err := m.siteHistoryDir(p.SiteKey)
+	if err != nil {
+		return "", "", err
+	}
+	type releaseItem struct {
+		ID         string `json:"id"`
+		CreatedAt  string `json:"created_at"`
+		FileCount  int    `json:"file_count"`
+		TotalBytes int64  `json:"total_bytes"`
+		sortTime   time.Time
+	}
+	releases := make([]releaseItem, 0)
+	entries, err := os.ReadDir(historyDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			out, _ := json.Marshal(map[string]any{"releases": releases})
+			return string(out), "", nil
+		}
+		return "", "", err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !releaseIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			continue
+		}
+		snapPath := filepath.Join(historyDir, entry.Name())
+		fileCount, totalBytes, walkErr := dirStats(snapPath)
+		if walkErr != nil {
+			continue
+		}
+		createdAt := info.ModTime().UTC()
+		if parsed, parseErr := time.Parse("20060102-150405", entry.Name()[:15]); parseErr == nil {
+			createdAt = parsed.UTC()
+		}
+		releases = append(releases, releaseItem{
+			ID:         entry.Name(),
+			CreatedAt:  createdAt.Format(time.RFC3339),
+			FileCount:  fileCount,
+			TotalBytes: totalBytes,
+			sortTime:   info.ModTime(),
+		})
+	}
+	sort.Slice(releases, func(i, j int) bool {
+		if !releases[i].sortTime.Equal(releases[j].sortTime) {
+			return releases[i].sortTime.After(releases[j].sortTime)
+		}
+		return releases[i].ID > releases[j].ID
+	})
+	out, _ := json.Marshal(map[string]any{"releases": releases})
+	return string(out), "", nil
+}
+
+// SiteReleasesRollback atomically swaps a historical snapshot into the live site directory
+// while archiving the current live directory into .history/<site_key>/.
+func (m *ApplyManager) SiteReleasesRollback(raw json.RawMessage) (string, string, error) {
+	var p struct {
+		SiteKey   string `json:"site_key"`
+		ReleaseID string `json:"release_id"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrRejected, err)
+	}
+	targetDir, err := m.siteDir(p.SiteKey)
+	if err != nil {
+		return "", "", err
+	}
+	if !releaseIDPattern.MatchString(p.ReleaseID) {
+		return "", "", fmt.Errorf("%w: invalid release_id", ErrRejected)
+	}
+	historyDir, err := m.siteHistoryDir(p.SiteKey)
+	if err != nil {
+		return "", "", err
+	}
+	snapshotDir := filepath.Join(historyDir, p.ReleaseID)
+	snapInfo, err := os.Lstat(snapshotDir)
+	if err != nil || !snapInfo.IsDir() || snapInfo.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("%w: release %q not found", ErrRejected, p.ReleaseID)
+	}
+
+	baseDir := m.sitesBaseDir()
+	var nonce [8]byte
+	_, _ = rand.Read(nonce[:])
+	backupDir := filepath.Join(baseDir, ".old-"+p.SiteKey+"-"+hex.EncodeToString(nonce[:]))
+	hadOld := false
+	if _, statErr := os.Stat(targetDir); statErr == nil {
+		if err := os.Rename(targetDir, backupDir); err != nil {
+			return "", "", fmt.Errorf("swap out current site dir: %w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(snapshotDir, targetDir); err != nil {
+		if hadOld {
+			_ = os.Rename(backupDir, targetDir)
+		}
+		return "", "", fmt.Errorf("activate release snapshot: %w", err)
+	}
+	var previousReleaseID string
+	if hadOld {
+		previousReleaseID, _ = archiveSiteBackup(baseDir, p.SiteKey, backupDir)
+	}
+	respPayload := map[string]any{
+		"site_key":    p.SiteKey,
+		"release_id":  p.ReleaseID,
+		"rolled_back": true,
+	}
+	if previousReleaseID != "" {
+		respPayload["previous_release_id"] = previousReleaseID
+	}
+	out, _ := json.Marshal(respPayload)
+	return string(out), "", nil
+}
+
+// CaddyCapabilities probes Caddy Admin API /adapt to detect optional modules
+// (coraza_waf and rate_limit) without mutating running configuration.
+func (m *ApplyManager) CaddyCapabilities(_ json.RawMessage) (string, string, error) {
+	if caddyAdminAdaptURL == defaultCaddyAdaptURL {
+		if _, err := os.Stat(caddyAdminSocketPath); err != nil {
+			out, _ := json.Marshal(map[string]any{
+				"coraza":                false,
+				"ratelimit":             false,
+				"caddy_admin_available": false,
+			})
+			return string(out), "", nil
+		}
+	}
+	if err := validateCaddyAdmin([]byte(":80 {\n\trespond 200\n}\n")); err != nil {
+		out, _ := json.Marshal(map[string]any{
+			"coraza":                false,
+			"ratelimit":             false,
+			"caddy_admin_available": false,
+		})
+		return string(out), "", nil
+	}
+	corazaOK := validateCaddyAdmin([]byte(":80 {\n\tcoraza_waf {\n\t\tdirectives `SecRuleEngine DetectionOnly`\n\t}\n}\n")) == nil
+	rateLimitOK := validateCaddyAdmin([]byte(":80 {\n\trate_limit {\n\t\tzone static_zone {\n\t\t\tkey {remote_host}\n\t\t\tevents 100\n\t\t\twindow 1m\n\t\t}\n\t}\n}\n")) == nil
+	out, _ := json.Marshal(map[string]any{
+		"coraza":                corazaOK,
+		"ratelimit":             rateLimitOK,
+		"caddy_admin_available": true,
 	})
 	return string(out), "", nil
+}
+
+func dirStats(dir string) (int, int64, error) {
+	var count int
+	var total int64
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return 0, 0, nil
+	}
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: symlink not allowed in site directory", ErrRejected)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		count++
+		total += info.Size()
+		return nil
+	})
+	return count, total, err
 }
 
 func sanitizeZipEntryPath(raw string, stripPrefix string) (string, bool, error) {

@@ -15,6 +15,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/certs"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/mail"
 	"github.com/bushixiucai/urmail/internal/mail/dovecot"
@@ -41,6 +42,11 @@ type StoreQuerier interface {
 type customSiteQuerier interface {
 	PlatformListEnabledCaddySites(context.Context) ([]store.PlatformListEnabledCaddySitesRow, error)
 	PlatformListCaddySiteRoutesBySite(context.Context, int64) ([]store.PlatformListCaddySiteRoutesBySiteRow, error)
+}
+
+// LoadCustomSites loads all enabled or maintenance-mode Caddy custom sites under platform scope.
+func LoadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
+	return loadCustomSites(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), q)
 }
 
 func loadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
@@ -85,25 +91,54 @@ func loadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteCon
 				RedirectCode:       opts.RedirectCode,
 			})
 		}
+		var secCfg caddysite.SecurityConfig
+		if len(r.SecurityConfig) > 0 {
+			_ = json.Unmarshal(r.SecurityConfig, &secCfg)
+		}
+		var proxyCfg caddysite.ProxyConfig
+		if len(r.ProxyConfig) > 0 {
+			_ = json.Unmarshal(r.ProxyConfig, &proxyCfg)
+		}
+		var wafCfg caddysite.WAFConfig
+		if len(r.WafConfig) > 0 {
+			_ = json.Unmarshal(r.WafConfig, &wafCfg)
+		}
+		var redirects []caddysite.RedirectRule
+		if len(r.RedirectRules) > 0 {
+			_ = json.Unmarshal(r.RedirectRules, &redirects)
+		}
 		out = append(out, nginx.CustomSiteConfig{
-			SiteKey:            r.SiteKey,
-			Domain:             r.Domain,
-			Aliases:            r.Aliases,
-			RedirectAliases:    r.RedirectAliases,
-			Mode:               r.Mode,
-			StaticSPAFallback:  r.StaticSpaFallback,
-			StaticBrowse:       r.StaticBrowse,
-			StaticIndexFiles:   r.StaticIndexFiles,
-			UpstreamURL:        r.UpstreamUrl,
-			PreserveHost:       r.PreserveHost,
-			InsecureSkipVerify: r.InsecureSkipVerify,
-			ExtraHeadersUp:     headersUp,
-			ExtraHeadersDown:   headersDown,
-			TLSMode:            r.TlsMode,
-			TLSCertFile:        r.CertPath,
-			TLSKeyFile:         r.KeyPath,
-			CustomDirectives:   r.CustomDirectives,
-			Routes:             routes,
+			SiteKey:               r.SiteKey,
+			Domain:                r.Domain,
+			Aliases:               r.Aliases,
+			RedirectAliases:       r.RedirectAliases,
+			Enabled:               r.Enabled,
+			Mode:                  r.Mode,
+			StaticSPAFallback:     r.StaticSpaFallback,
+			StaticBrowse:          r.StaticBrowse,
+			StaticIndexFiles:      r.StaticIndexFiles,
+			UpstreamURL:           r.UpstreamUrl,
+			PreserveHost:          r.PreserveHost,
+			InsecureSkipVerify:    r.InsecureSkipVerify,
+			ExtraHeadersUp:        headersUp,
+			ExtraHeadersDown:      headersDown,
+			TLSMode:               r.TlsMode,
+			TLSCertFile:           r.CertPath,
+			TLSKeyFile:            r.KeyPath,
+			CustomDirectives:      r.CustomDirectives,
+			ForceHTTPS:            r.ForceHttps,
+			HSTSEnabled:           r.HstsEnabled,
+			HSTSMaxAge:            int(r.HstsMaxAge),
+			HSTSIncludeSubdomains: r.HstsIncludeSubdomains,
+			CompressionEnabled:    r.CompressionEnabled,
+			DisabledBehavior:      r.DisabledBehavior,
+			MaintenanceHTML:       r.MaintenanceHtml,
+			AccessLogEnabled:      r.AccessLogEnabled,
+			SecurityConfig:        secCfg,
+			ProxyConfig:           proxyCfg,
+			WAFConfig:             wafCfg,
+			RedirectRules:         redirects,
+			Routes:                routes,
 		})
 	}
 	return out, nil

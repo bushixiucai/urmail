@@ -884,6 +884,30 @@ func (m *ApplyManager) render(p ApplyParams) (map[string]string, error) {
 		return nil, brandErr
 	}
 	mailContext.NginxSnap.Domains = append(mailContext.NginxSnap.Domains, brandDomains...)
+	if m.pool != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		customSites, customErr := reconcile.LoadCustomSites(ctx, db.Queries(m.pool))
+		cancel()
+		if customErr != nil {
+			return nil, fmt.Errorf("load custom caddy sites: %w", customErr)
+		}
+		for i := range customSites {
+			if customSites[i].TLSMode == "acme_auto" && customSites[i].TLSCertFile == "" {
+				dc := filepath.Join(m.root, "certs/domains", customSites[i].Domain+".cert")
+				dk := filepath.Join(m.root, "certs/domains", customSites[i].Domain+".key")
+				if _, err := os.Stat(dc); err == nil {
+					if _, err := os.Stat(dk); err == nil {
+						customSites[i].TLSCertFile = dc
+						customSites[i].TLSKeyFile = dk
+					}
+				}
+			}
+		}
+		mailContext.NginxSnap.CustomSites = customSites
+	}
+	corazaOK, rateLimitOK := m.detectCaddyCapabilities()
+	mailContext.NginxSnap.CaddySupportsCoraza = corazaOK
+	mailContext.NginxSnap.CaddySupportsRateLimit = rateLimitOK
 	if m.versions != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

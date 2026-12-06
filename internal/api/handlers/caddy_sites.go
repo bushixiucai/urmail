@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -54,30 +57,44 @@ type caddySiteRouteInput struct {
 }
 
 type caddySiteInput struct {
-	SiteKey              string                `json:"site_key"`
-	Domain               string                `json:"domain"`
-	Aliases              []string              `json:"aliases"`
-	RedirectAliases      bool                  `json:"redirect_aliases"`
-	Enabled              *bool                 `json:"enabled"`
-	Mode                 string                `json:"mode"`
-	StaticSPAFallback    bool                  `json:"static_spa_fallback"`
-	StaticBrowse         bool                  `json:"static_browse"`
-	StaticIndexFiles     []string              `json:"static_index_files"`
-	UpstreamURL          string                `json:"upstream_url"`
-	PreserveHost         bool                  `json:"preserve_host"`
-	InsecureSkipVerify   bool                  `json:"insecure_skip_verify"`
-	ExtraHeadersUp       map[string]string     `json:"extra_headers_up"`
-	ExtraHeadersDown     map[string]string     `json:"extra_headers_down"`
-	TLSMode              string                `json:"tls_mode"`
-	CertificateID        *int64                `json:"certificate_id"`
-	CustomDirectives     string                `json:"custom_directives"`
-	DNSMode              string                `json:"dns_mode"`
-	DNSRecordType        string                `json:"dns_record_type"`
-	CloudflareProxied    bool                  `json:"cloudflare_proxied"`
-	PlatformCredentialID *int64                `json:"platform_credential_id"`
-	DNSZoneName          string                `json:"dns_zone_name"`
-	DNSZoneID            string                `json:"dns_zone_id"`
-	Routes               []caddySiteRouteInput `json:"routes"`
+	SiteKey               string                    `json:"site_key"`
+	Domain                string                    `json:"domain"`
+	Aliases               []string                  `json:"aliases"`
+	RedirectAliases       bool                      `json:"redirect_aliases"`
+	Enabled               *bool                     `json:"enabled"`
+	Mode                  string                    `json:"mode"`
+	StaticSPAFallback     bool                      `json:"static_spa_fallback"`
+	StaticBrowse          bool                      `json:"static_browse"`
+	StaticIndexFiles      []string                  `json:"static_index_files"`
+	UpstreamURL           string                    `json:"upstream_url"`
+	PreserveHost          bool                      `json:"preserve_host"`
+	InsecureSkipVerify    bool                      `json:"insecure_skip_verify"`
+	ExtraHeadersUp        map[string]string         `json:"extra_headers_up"`
+	ExtraHeadersDown      map[string]string         `json:"extra_headers_down"`
+	TLSMode               string                    `json:"tls_mode"`
+	CertificateID         *int64                    `json:"certificate_id"`
+	CustomDirectives      string                    `json:"custom_directives"`
+	DNSMode               string                    `json:"dns_mode"`
+	DNSRecordType         string                    `json:"dns_record_type"`
+	CloudflareProxied     bool                      `json:"cloudflare_proxied"`
+	PlatformCredentialID  *int64                    `json:"platform_credential_id"`
+	DNSZoneName           string                    `json:"dns_zone_name"`
+	DNSZoneID             string                    `json:"dns_zone_id"`
+	Remark                string                    `json:"remark"`
+	SiteGroup             string                    `json:"site_group"`
+	ForceHTTPS            *bool                     `json:"force_https"`
+	HSTSEnabled           bool                      `json:"hsts_enabled"`
+	HSTSMaxAge            *int                      `json:"hsts_max_age"`
+	HSTSIncludeSubdomains bool                      `json:"hsts_include_subdomains"`
+	CompressionEnabled    *bool                     `json:"compression_enabled"`
+	DisabledBehavior      string                    `json:"disabled_behavior"`
+	MaintenanceHTML       string                    `json:"maintenance_html"`
+	AccessLogEnabled      *bool                     `json:"access_log_enabled"`
+	SecurityConfig        *caddysite.SecurityConfig `json:"security_config"`
+	ProxyConfig           *caddysite.ProxyConfig    `json:"proxy_config"`
+	WAFConfig             *caddysite.WAFConfig      `json:"waf_config"`
+	RedirectRules         []caddysite.RedirectRule  `json:"redirect_rules"`
+	Routes                []caddySiteRouteInput     `json:"routes"`
 }
 
 func (h *CaddySitesHandler) agentClient() *agent.Client {
@@ -163,6 +180,35 @@ func (h *CaddySitesHandler) validateSiteInput(ctx context.Context, input *caddyS
 	if input.TLSMode == "mail_cert" && !isMailRoot {
 		return errors.New("CADDY_SITE_MAIL_CERT_REQUIRES_MAIL_DOMAIN")
 	}
+	if err := caddysite.ValidateHeadersMap(input.ExtraHeadersUp); err != nil {
+		return err
+	}
+	if err := caddysite.ValidateHeadersMap(input.ExtraHeadersDown); err != nil {
+		return err
+	}
+	if err := caddysite.ValidateAndNormalizeSecurityConfig(input.SecurityConfig); err != nil {
+		return err
+	}
+	if err := caddysite.ValidateProxyConfig(input.ProxyConfig); err != nil {
+		return err
+	}
+	if err := caddysite.ValidateWAFConfig(input.WAFConfig); err != nil {
+		return err
+	}
+	if err := caddysite.ValidateRedirectRules(input.RedirectRules); err != nil {
+		return err
+	}
+	switch input.DisabledBehavior {
+	case "", "maintenance", "offline":
+	default:
+		return errors.New("CADDY_SITE_DISABLED_BEHAVIOR_INVALID")
+	}
+	if input.HSTSMaxAge != nil && (*input.HSTSMaxAge < 0 || *input.HSTSMaxAge > 63072000) {
+		return errors.New("CADDY_SITE_HSTS_MAX_AGE_INVALID")
+	}
+	if len(input.MaintenanceHTML) > 65536 {
+		return errors.New("CADDY_SITE_MAINTENANCE_HTML_TOO_LARGE")
+	}
 	if err := caddysite.ValidateCustomDirectives(input.CustomDirectives, input.SiteKey); err != nil {
 		return err
 	}
@@ -208,33 +254,102 @@ func siteToPreviewConfig(input caddySiteInput) nginx.CustomSiteConfig {
 			RedirectCode:       r.RedirectCode,
 		})
 	}
+	enabled := true
+	if input.Enabled != nil {
+		enabled = *input.Enabled
+	}
+	forceHTTPS := true
+	if input.ForceHTTPS != nil {
+		forceHTTPS = *input.ForceHTTPS
+	}
+	hstsMaxAge := 31536000
+	if input.HSTSMaxAge != nil {
+		hstsMaxAge = *input.HSTSMaxAge
+	}
+	compressionEnabled := true
+	if input.CompressionEnabled != nil {
+		compressionEnabled = *input.CompressionEnabled
+	}
+	disabledBehavior := input.DisabledBehavior
+	if disabledBehavior == "" {
+		disabledBehavior = "maintenance"
+	}
+	accessLogEnabled := true
+	if input.AccessLogEnabled != nil {
+		accessLogEnabled = *input.AccessLogEnabled
+	}
+	var secCfg caddysite.SecurityConfig
+	if input.SecurityConfig != nil {
+		secCfg = *input.SecurityConfig
+	}
+	var proxyCfg caddysite.ProxyConfig
+	if input.ProxyConfig != nil {
+		proxyCfg = *input.ProxyConfig
+	}
+	var wafCfg caddysite.WAFConfig
+	if input.WAFConfig != nil {
+		wafCfg = *input.WAFConfig
+	}
 	return nginx.CustomSiteConfig{
-		SiteKey:            input.SiteKey,
-		Domain:             input.Domain,
-		Aliases:            input.Aliases,
-		RedirectAliases:    input.RedirectAliases,
-		Mode:               input.Mode,
-		StaticSPAFallback:  input.StaticSPAFallback,
-		StaticBrowse:       input.StaticBrowse,
-		StaticIndexFiles:   input.StaticIndexFiles,
-		UpstreamURL:        strings.TrimSpace(input.UpstreamURL),
-		PreserveHost:       input.PreserveHost,
-		InsecureSkipVerify: input.InsecureSkipVerify,
-		ExtraHeadersUp:     input.ExtraHeadersUp,
-		ExtraHeadersDown:   input.ExtraHeadersDown,
-		TLSMode:            input.TLSMode,
-		CustomDirectives:   input.CustomDirectives,
-		Routes:             routes,
+		SiteKey:               input.SiteKey,
+		Domain:                input.Domain,
+		Aliases:               input.Aliases,
+		RedirectAliases:       input.RedirectAliases,
+		Enabled:               enabled,
+		Mode:                  input.Mode,
+		StaticSPAFallback:     input.StaticSPAFallback,
+		StaticBrowse:          input.StaticBrowse,
+		StaticIndexFiles:      input.StaticIndexFiles,
+		UpstreamURL:           strings.TrimSpace(input.UpstreamURL),
+		PreserveHost:          input.PreserveHost,
+		InsecureSkipVerify:    input.InsecureSkipVerify,
+		ExtraHeadersUp:        input.ExtraHeadersUp,
+		ExtraHeadersDown:      input.ExtraHeadersDown,
+		TLSMode:               input.TLSMode,
+		CustomDirectives:      input.CustomDirectives,
+		ForceHTTPS:            forceHTTPS,
+		HSTSEnabled:           input.HSTSEnabled,
+		HSTSMaxAge:            hstsMaxAge,
+		HSTSIncludeSubdomains: input.HSTSIncludeSubdomains,
+		CompressionEnabled:    compressionEnabled,
+		DisabledBehavior:      disabledBehavior,
+		MaintenanceHTML:       input.MaintenanceHTML,
+		AccessLogEnabled:      accessLogEnabled,
+		SecurityConfig:        secCfg,
+		ProxyConfig:           proxyCfg,
+		WAFConfig:             wafCfg,
+		RedirectRules:         input.RedirectRules,
+		Routes:                routes,
 	}
 }
 
-func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute) gin.H {
+func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute, certsByID ...map[int64]store.TLSCertificateListItem) gin.H {
 	var headersUp, headersDown map[string]string
 	_ = json.Unmarshal(s.ExtraHeadersUp, &headersUp)
 	_ = json.Unmarshal(s.ExtraHeadersDown, &headersDown)
 	var healthDetail any
 	if len(s.DnsHealthDetail) > 0 {
 		_ = json.Unmarshal(s.DnsHealthDetail, &healthDetail)
+	}
+	var secCfg caddysite.SecurityConfig
+	if len(s.SecurityConfig) > 0 {
+		_ = json.Unmarshal(s.SecurityConfig, &secCfg)
+	}
+	secCfg = caddysite.RedactSecurityConfig(secCfg)
+	var proxyCfg caddysite.ProxyConfig
+	if len(s.ProxyConfig) > 0 {
+		_ = json.Unmarshal(s.ProxyConfig, &proxyCfg)
+	}
+	var wafCfg caddysite.WAFConfig
+	if len(s.WafConfig) > 0 {
+		_ = json.Unmarshal(s.WafConfig, &wafCfg)
+	}
+	var redirectRules []caddysite.RedirectRule
+	if len(s.RedirectRules) > 0 {
+		_ = json.Unmarshal(s.RedirectRules, &redirectRules)
+	}
+	if redirectRules == nil {
+		redirectRules = []caddysite.RedirectRule{}
 	}
 	var certID, credID *int64
 	if s.CertificateID.Valid {
@@ -244,6 +359,15 @@ func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute) gin.H 
 	if s.PlatformCredentialID.Valid {
 		v := s.PlatformCredentialID.Int64
 		credID = &v
+	}
+	var certStatus, certIssuer string
+	var certNotAfter any
+	if certID != nil && len(certsByID) > 0 && certsByID[0] != nil {
+		if cert, ok := certsByID[0][*certID]; ok {
+			certStatus = cert.Status
+			certIssuer = cert.Issuer
+			certNotAfter = pgTimePtr(cert.NotAfter)
+		}
 	}
 	routeList := make([]gin.H, 0, len(routes))
 	for _, r := range routes {
@@ -262,36 +386,53 @@ func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute) gin.H 
 		})
 	}
 	return gin.H{
-		"id":                     s.ID,
-		"site_key":               s.SiteKey,
-		"domain":                 s.Domain,
-		"aliases":                s.Aliases,
-		"redirect_aliases":       s.RedirectAliases,
-		"enabled":                s.Enabled,
-		"mode":                   s.Mode,
-		"static_spa_fallback":    s.StaticSpaFallback,
-		"static_browse":          s.StaticBrowse,
-		"static_index_files":     s.StaticIndexFiles,
-		"upstream_url":           s.UpstreamUrl,
-		"preserve_host":          s.PreserveHost,
-		"insecure_skip_verify":   s.InsecureSkipVerify,
-		"extra_headers_up":       headersUp,
-		"extra_headers_down":     headersDown,
-		"tls_mode":               s.TlsMode,
-		"certificate_id":         certID,
-		"custom_directives":      s.CustomDirectives,
-		"dns_mode":               s.DnsMode,
-		"dns_record_type":        s.DnsRecordType,
-		"cloudflare_proxied":     s.CloudflareProxied,
-		"platform_credential_id": credID,
-		"dns_zone_name":          s.DnsZoneName,
-		"dns_zone_id":            s.DnsZoneID,
-		"dns_health_status":      s.DnsHealthStatus,
-		"dns_last_checked_at":    pgTimePtr(s.DnsLastCheckedAt),
-		"dns_health_detail":      healthDetail,
-		"routes":                 routeList,
-		"created_at":             pgTimePtr(s.CreatedAt),
-		"updated_at":             pgTimePtr(s.UpdatedAt),
+		"id":                      s.ID,
+		"site_key":                s.SiteKey,
+		"domain":                  s.Domain,
+		"aliases":                 s.Aliases,
+		"redirect_aliases":        s.RedirectAliases,
+		"enabled":                 s.Enabled,
+		"mode":                    s.Mode,
+		"static_spa_fallback":     s.StaticSpaFallback,
+		"static_browse":           s.StaticBrowse,
+		"static_index_files":      s.StaticIndexFiles,
+		"upstream_url":            s.UpstreamUrl,
+		"preserve_host":           s.PreserveHost,
+		"insecure_skip_verify":    s.InsecureSkipVerify,
+		"extra_headers_up":        headersUp,
+		"extra_headers_down":      headersDown,
+		"tls_mode":                s.TlsMode,
+		"certificate_id":          certID,
+		"cert_status":             certStatus,
+		"cert_not_after":          certNotAfter,
+		"cert_issuer":             certIssuer,
+		"custom_directives":       s.CustomDirectives,
+		"dns_mode":                s.DnsMode,
+		"dns_record_type":         s.DnsRecordType,
+		"cloudflare_proxied":      s.CloudflareProxied,
+		"platform_credential_id":  credID,
+		"dns_zone_name":           s.DnsZoneName,
+		"dns_zone_id":             s.DnsZoneID,
+		"dns_health_status":       s.DnsHealthStatus,
+		"dns_last_checked_at":     pgTimePtr(s.DnsLastCheckedAt),
+		"dns_health_detail":       healthDetail,
+		"remark":                  s.Remark,
+		"site_group":              s.SiteGroup,
+		"force_https":             s.ForceHttps,
+		"hsts_enabled":            s.HstsEnabled,
+		"hsts_max_age":            s.HstsMaxAge,
+		"hsts_include_subdomains": s.HstsIncludeSubdomains,
+		"compression_enabled":     s.CompressionEnabled,
+		"disabled_behavior":       s.DisabledBehavior,
+		"maintenance_html":        s.MaintenanceHtml,
+		"access_log_enabled":      s.AccessLogEnabled,
+		"security_config":         secCfg,
+		"proxy_config":            proxyCfg,
+		"waf_config":              wafCfg,
+		"redirect_rules":          redirectRules,
+		"routes":                  routeList,
+		"created_at":              pgTimePtr(s.CreatedAt),
+		"updated_at":              pgTimePtr(s.UpdatedAt),
 	}
 }
 
@@ -308,17 +449,20 @@ func (h *CaddySitesHandler) List(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "CADDY_SITES_LIST_FAILED")
 		return
 	}
+	certsByID := loadTLSCertMap(c.Request.Context(), q, tenant)
 	items := make([]gin.H, 0, len(sites))
 	for _, s := range sites {
 		if pp.Query != "" {
 			if !strings.Contains(strings.ToLower(s.Domain), pp.Query) &&
 				!strings.Contains(strings.ToLower(s.SiteKey), pp.Query) &&
-				!strings.Contains(strings.ToLower(s.Mode), pp.Query) {
+				!strings.Contains(strings.ToLower(s.Mode), pp.Query) &&
+				!strings.Contains(strings.ToLower(s.Remark), pp.Query) &&
+				!strings.Contains(strings.ToLower(s.SiteGroup), pp.Query) {
 				continue
 			}
 		}
 		routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, s.ID)
-		items = append(items, serializeCaddySite(s, routes))
+		items = append(items, serializeCaddySite(s, routes, certsByID))
 	}
 	paged, total := slicePage(items, pp.Page, pp.PageSize)
 	c.JSON(http.StatusOK, gin.H{
@@ -351,7 +495,8 @@ func (h *CaddySitesHandler) Get(c *gin.Context) {
 		return
 	}
 	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, site.ID)
-	c.JSON(http.StatusOK, gin.H{"site": serializeCaddySite(site, routes)})
+	certsByID := loadTLSCertMap(c.Request.Context(), q, tenant)
+	c.JSON(http.StatusOK, gin.H{"site": serializeCaddySite(site, routes, certsByID)})
 }
 
 // Create creates a new custom Caddy site and schedules config reconcile.
@@ -392,33 +537,72 @@ func (h *CaddySitesHandler) Create(c *gin.Context) {
 	}
 
 	q := requestStore(c, h.Store)
+	forceHTTPS := true
+	if input.ForceHTTPS != nil {
+		forceHTTPS = *input.ForceHTTPS
+	}
+	hstsMaxAge := int32(31536000)
+	if input.HSTSMaxAge != nil && *input.HSTSMaxAge >= 0 && *input.HSTSMaxAge <= 63072000 {
+		hstsMaxAge = int32(*input.HSTSMaxAge) // #nosec G115 -- bounded to [0, 63072000].
+	}
+	compressionEnabled := true
+	if input.CompressionEnabled != nil {
+		compressionEnabled = *input.CompressionEnabled
+	}
+	disabledBehavior := input.DisabledBehavior
+	if disabledBehavior == "" {
+		disabledBehavior = "maintenance"
+	}
+	accessLogEnabled := true
+	if input.AccessLogEnabled != nil {
+		accessLogEnabled = *input.AccessLogEnabled
+	}
+	secJSON := marshalJSONPtrOrDefault(input.SecurityConfig, "{}")
+	proxyJSON := marshalJSONPtrOrDefault(input.ProxyConfig, "{}")
+	wafJSON := marshalJSONPtrOrDefault(input.WAFConfig, "{}")
+	redirectJSON := marshalJSONSliceOrDefault(input.RedirectRules, "[]")
+
 	site, err := q.CreateCaddySite(c.Request.Context(), store.CreateCaddySiteParams{
-		TenantID:             tenant,
-		SiteKey:              input.SiteKey,
-		Domain:               input.Domain,
-		Aliases:              input.Aliases,
-		RedirectAliases:      input.RedirectAliases,
-		Enabled:              enabled,
-		Mode:                 input.Mode,
-		StaticSpaFallback:    input.StaticSPAFallback,
-		StaticBrowse:         input.StaticBrowse,
-		StaticIndexFiles:     indexFiles,
-		UpstreamUrl:          strings.TrimSpace(input.UpstreamURL),
-		PreserveHost:         input.PreserveHost,
-		InsecureSkipVerify:   input.InsecureSkipVerify,
-		ExtraHeadersUp:       headersUpJSON,
-		ExtraHeadersDown:     headersDownJSON,
-		TlsMode:              input.TLSMode,
-		CertificateID:        certID,
-		CustomDirectives:     input.CustomDirectives,
-		DnsMode:              input.DNSMode,
-		DnsRecordType:        input.DNSRecordType,
-		CloudflareProxied:    input.CloudflareProxied,
-		PlatformCredentialID: credID,
-		DnsZoneName:          strings.TrimSpace(input.DNSZoneName),
-		DnsZoneID:            strings.TrimSpace(input.DNSZoneID),
-		CreatedBy:            actorID,
-		UpdatedBy:            actorID,
+		TenantID:              tenant,
+		SiteKey:               input.SiteKey,
+		Domain:                input.Domain,
+		Aliases:               input.Aliases,
+		RedirectAliases:       input.RedirectAliases,
+		Enabled:               enabled,
+		Mode:                  input.Mode,
+		StaticSpaFallback:     input.StaticSPAFallback,
+		StaticBrowse:          input.StaticBrowse,
+		StaticIndexFiles:      indexFiles,
+		UpstreamUrl:           strings.TrimSpace(input.UpstreamURL),
+		PreserveHost:          input.PreserveHost,
+		InsecureSkipVerify:    input.InsecureSkipVerify,
+		ExtraHeadersUp:        headersUpJSON,
+		ExtraHeadersDown:      headersDownJSON,
+		TlsMode:               input.TLSMode,
+		CertificateID:         certID,
+		CustomDirectives:      input.CustomDirectives,
+		DnsMode:               input.DNSMode,
+		DnsRecordType:         input.DNSRecordType,
+		CloudflareProxied:     input.CloudflareProxied,
+		PlatformCredentialID:  credID,
+		DnsZoneName:           strings.TrimSpace(input.DNSZoneName),
+		DnsZoneID:             strings.TrimSpace(input.DNSZoneID),
+		Remark:                strings.TrimSpace(input.Remark),
+		SiteGroup:             strings.TrimSpace(input.SiteGroup),
+		ForceHttps:            forceHTTPS,
+		HstsEnabled:           input.HSTSEnabled,
+		HstsMaxAge:            hstsMaxAge,
+		HstsIncludeSubdomains: input.HSTSIncludeSubdomains,
+		CompressionEnabled:    compressionEnabled,
+		DisabledBehavior:      disabledBehavior,
+		MaintenanceHtml:       input.MaintenanceHTML,
+		AccessLogEnabled:      accessLogEnabled,
+		SecurityConfig:        secJSON,
+		ProxyConfig:           proxyJSON,
+		WafConfig:             wafJSON,
+		RedirectRules:         redirectJSON,
+		CreatedBy:             actorID,
+		UpdatedBy:             actorID,
 	})
 	if err != nil {
 		authError(c, http.StatusConflict, "CADDY_SITE_CONFLICT")
@@ -458,6 +642,13 @@ func (h *CaddySitesHandler) Update(c *gin.Context) {
 		return
 	}
 	input.SiteKey = existing.SiteKey // site_key is immutable after creation
+	if input.SecurityConfig != nil {
+		var existingSec caddysite.SecurityConfig
+		if len(existing.SecurityConfig) > 0 {
+			_ = json.Unmarshal(existing.SecurityConfig, &existingSec)
+		}
+		caddysite.PreserveBasicAuthHashes(input.SecurityConfig, existingSec)
+	}
 	if err := h.validateSiteInput(c.Request.Context(), &input, false); err != nil {
 		authError(c, http.StatusBadRequest, err.Error())
 		return
@@ -484,32 +675,74 @@ func (h *CaddySitesHandler) Update(c *gin.Context) {
 		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
 
+	forceHTTPS := existing.ForceHttps
+	if input.ForceHTTPS != nil {
+		forceHTTPS = *input.ForceHTTPS
+	}
+	hstsMaxAge := existing.HstsMaxAge
+	if input.HSTSMaxAge != nil && *input.HSTSMaxAge >= 0 && *input.HSTSMaxAge <= 63072000 {
+		hstsMaxAge = int32(*input.HSTSMaxAge) // #nosec G115 -- bounded to [0, 63072000].
+	}
+	compressionEnabled := existing.CompressionEnabled
+	if input.CompressionEnabled != nil {
+		compressionEnabled = *input.CompressionEnabled
+	}
+	disabledBehavior := input.DisabledBehavior
+	if disabledBehavior == "" {
+		disabledBehavior = existing.DisabledBehavior
+	}
+	if disabledBehavior == "" {
+		disabledBehavior = "maintenance"
+	}
+	accessLogEnabled := existing.AccessLogEnabled
+	if input.AccessLogEnabled != nil {
+		accessLogEnabled = *input.AccessLogEnabled
+	}
+	secJSON := marshalJSONPtrOrFallback(input.SecurityConfig, existing.SecurityConfig, "{}")
+	proxyJSON := marshalJSONPtrOrFallback(input.ProxyConfig, existing.ProxyConfig, "{}")
+	wafJSON := marshalJSONPtrOrFallback(input.WAFConfig, existing.WafConfig, "{}")
+	redirectJSON := marshalJSONSliceOrFallback(input.RedirectRules, existing.RedirectRules, "[]")
+
 	site, err := q.UpdateCaddySite(c.Request.Context(), store.UpdateCaddySiteParams{
-		TenantID:             tenant,
-		ID:                   id,
-		Domain:               input.Domain,
-		Aliases:              input.Aliases,
-		RedirectAliases:      input.RedirectAliases,
-		Enabled:              enabled,
-		Mode:                 input.Mode,
-		StaticSpaFallback:    input.StaticSPAFallback,
-		StaticBrowse:         input.StaticBrowse,
-		StaticIndexFiles:     indexFiles,
-		UpstreamUrl:          strings.TrimSpace(input.UpstreamURL),
-		PreserveHost:         input.PreserveHost,
-		InsecureSkipVerify:   input.InsecureSkipVerify,
-		ExtraHeadersUp:       headersUpJSON,
-		ExtraHeadersDown:     headersDownJSON,
-		TlsMode:              input.TLSMode,
-		CertificateID:        certID,
-		CustomDirectives:     input.CustomDirectives,
-		DnsMode:              input.DNSMode,
-		DnsRecordType:        input.DNSRecordType,
-		CloudflareProxied:    input.CloudflareProxied,
-		PlatformCredentialID: credID,
-		DnsZoneName:          strings.TrimSpace(input.DNSZoneName),
-		DnsZoneID:            strings.TrimSpace(input.DNSZoneID),
-		UpdatedBy:            actorID,
+		TenantID:              tenant,
+		ID:                    id,
+		Domain:                input.Domain,
+		Aliases:               input.Aliases,
+		RedirectAliases:       input.RedirectAliases,
+		Enabled:               enabled,
+		Mode:                  input.Mode,
+		StaticSpaFallback:     input.StaticSPAFallback,
+		StaticBrowse:          input.StaticBrowse,
+		StaticIndexFiles:      indexFiles,
+		UpstreamUrl:           strings.TrimSpace(input.UpstreamURL),
+		PreserveHost:          input.PreserveHost,
+		InsecureSkipVerify:    input.InsecureSkipVerify,
+		ExtraHeadersUp:        headersUpJSON,
+		ExtraHeadersDown:      headersDownJSON,
+		TlsMode:               input.TLSMode,
+		CertificateID:         certID,
+		CustomDirectives:      input.CustomDirectives,
+		DnsMode:               input.DNSMode,
+		DnsRecordType:         input.DNSRecordType,
+		CloudflareProxied:     input.CloudflareProxied,
+		PlatformCredentialID:  credID,
+		DnsZoneName:           strings.TrimSpace(input.DNSZoneName),
+		DnsZoneID:             strings.TrimSpace(input.DNSZoneID),
+		Remark:                strings.TrimSpace(input.Remark),
+		SiteGroup:             strings.TrimSpace(input.SiteGroup),
+		ForceHttps:            forceHTTPS,
+		HstsEnabled:           input.HSTSEnabled,
+		HstsMaxAge:            hstsMaxAge,
+		HstsIncludeSubdomains: input.HSTSIncludeSubdomains,
+		CompressionEnabled:    compressionEnabled,
+		DisabledBehavior:      disabledBehavior,
+		MaintenanceHtml:       input.MaintenanceHTML,
+		AccessLogEnabled:      accessLogEnabled,
+		SecurityConfig:        secJSON,
+		ProxyConfig:           proxyJSON,
+		WafConfig:             wafJSON,
+		RedirectRules:         redirectJSON,
+		UpdatedBy:             actorID,
 	})
 	if err != nil {
 		authError(c, http.StatusConflict, "CADDY_SITE_UPDATE_FAILED")
@@ -672,10 +905,27 @@ func (h *CaddySitesHandler) Preview(c *gin.Context) {
 		authError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	rendered := caddy.RenderCustomSiteBlock(siteToPreviewConfig(input))
+	var snapOpts nginx.Snapshot
+	client := h.agentClient()
+	if client != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		capResp, capErr := client.Do(ctx, agentd.OpCaddyCapabilities, map[string]any{})
+		cancel()
+		if capErr == nil && capResp != nil {
+			var caps struct {
+				Coraza    bool `json:"coraza"`
+				RateLimit bool `json:"ratelimit"`
+			}
+			if json.Unmarshal([]byte(capResp.Stdout), &caps) == nil {
+				snapOpts.CaddySupportsCoraza = caps.Coraza
+				snapOpts.CaddySupportsRateLimit = caps.RateLimit
+			}
+		}
+	}
+	rendered := caddy.RenderCustomSiteBlock(siteToPreviewConfig(input), snapOpts)
 	validated := false
 	skipped := true
-	if client := h.agentClient(); client != nil {
+	if client != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		resp, err := client.Do(ctx, agentd.OpCaddyValidate, map[string]any{"caddyfile": rendered})
 		cancel()
@@ -1180,6 +1430,364 @@ func (h *CaddySitesHandler) ClearFiles(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"cleared": true})
+}
+
+// Toggle enables or disables a custom Caddy site and schedules config reconcile.
+func (h *CaddySitesHandler) Toggle(c *gin.Context) {
+	tenant, ok := marketingTenant(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_ID")
+		return
+	}
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Enabled == nil {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	var actorID *int64
+	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
+		uid := access.UserID
+		actorID = &uid
+	}
+	q := requestStore(c, h.Store)
+	site, err := q.ToggleCaddySiteEnabled(c.Request.Context(), tenant, id, *input.Enabled, actorID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
+			return
+		}
+		authError(c, http.StatusInternalServerError, "CADDY_SITE_TOGGLE_FAILED")
+		return
+	}
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, site.ID)
+	if h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{"site": serializeCaddySite(site, routes)})
+}
+
+// Capabilities queries Caddy runtime capabilities (Coraza WAF, rate-limit, admin API) via agentd.
+func (h *CaddySitesHandler) Capabilities(c *gin.Context) {
+	fallback := gin.H{
+		"coraza":                false,
+		"ratelimit":             false,
+		"caddy_admin_available": false,
+	}
+	client := h.agentClient()
+	if client == nil {
+		c.JSON(http.StatusOK, fallback)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	resp, err := client.Do(ctx, opCaddyCapabilities, map[string]any{})
+	cancel()
+	if err != nil || resp == nil {
+		c.JSON(http.StatusOK, fallback)
+		return
+	}
+	var out map[string]any
+	if json.Unmarshal([]byte(resp.Stdout), &out) != nil || out == nil {
+		c.JSON(http.StatusOK, fallback)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// ListeningPorts returns current local listening TCP ports via agentd.
+func (h *CaddySitesHandler) ListeningPorts(c *gin.Context) {
+	client := h.agentClient()
+	if client == nil {
+		c.JSON(http.StatusOK, gin.H{"ports": []any{}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	resp, err := client.Do(ctx, opSystemListeningPorts, map[string]any{})
+	cancel()
+	if err != nil {
+		authError(c, http.StatusBadGateway, "SYSTEM_LISTENING_PORTS_FAILED")
+		return
+	}
+	var out any
+	if resp != nil {
+		_ = json.Unmarshal([]byte(resp.Stdout), &out)
+	}
+	if out == nil {
+		out = gin.H{"ports": []any{}}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// IssueSSL issues an ACME certificate for the site's domain and aliases, binds it, and triggers reconcile.
+func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
+	tenant, ok := marketingTenant(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_ID")
+		return
+	}
+	q := requestStore(c, h.Store)
+	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
+			return
+		}
+		authError(c, http.StatusInternalServerError, "CADDY_SITE_LOAD_FAILED")
+		return
+	}
+
+	primary := caddysite.NormalizeFQDN(site.Domain)
+	sans := make([]string, 0, len(site.Aliases)+1)
+	sans = append(sans, primary)
+	for _, a := range site.Aliases {
+		na := caddysite.NormalizeFQDN(a)
+		if na != "" && na != primary {
+			sans = append(sans, na)
+		}
+	}
+	source := "acme_http01"
+	if site.PlatformCredentialID.Valid || site.CloudflareProxied {
+		source = "acme_dns01"
+	}
+
+	certRow, err := q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+		TenantID:             tenant,
+		Name:                 primary,
+		Usage:                "web",
+		PrimaryDomain:        primary,
+		Sans:                 sans,
+		Source:               source,
+		PlatformCredentialID: site.PlatformCredentialID,
+		Status:               "pending",
+		AutoRenew:            true,
+	})
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
+		return
+	}
+
+	if client := h.agentClient(); client != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
+		_, agentErr := client.Do(ctx, agentd.OpCertificateManage, map[string]any{
+			"action":         "issue",
+			"certificate_id": certRow.ID,
+		})
+		cancel()
+		if agentErr != nil {
+			authError(c, http.StatusBadGateway, "CERTIFICATE_ISSUE_FAILED")
+			return
+		}
+	}
+
+	var actorID *int64
+	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
+		uid := access.UserID
+		actorID = &uid
+	}
+	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), tenant, site.ID, "certificate", &certRow.ID, actorID)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
+		return
+	}
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, updatedSite.ID)
+	if h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"site":           serializeCaddySite(updatedSite, routes),
+		"certificate_id": certRow.ID,
+		"source":         source,
+	})
+}
+
+// UploadSSL validates and installs a custom PEM certificate/key pair and binds it to the site.
+func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
+	tenant, ok := marketingTenant(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_ID")
+		return
+	}
+	var input struct {
+		CertPEM string `json:"cert_pem"`
+		KeyPEM  string `json:"key_pem"`
+	}
+	if c.ShouldBindJSON(&input) != nil || h.Secrets == nil {
+		authError(c, http.StatusBadRequest, "INVALID_INPUT")
+		return
+	}
+	certPEM := strings.TrimSpace(input.CertPEM)
+	keyPEM := strings.TrimSpace(input.KeyPEM)
+	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
+		authError(c, http.StatusBadRequest, "CERTIFICATE_KEY_PAIR_INVALID")
+		return
+	}
+	block, _ := pem.Decode([]byte(certPEM))
+	if block == nil {
+		authError(c, http.StatusBadRequest, "CERTIFICATE_PEM_INVALID")
+		return
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		authError(c, http.StatusBadRequest, "CERTIFICATE_PEM_INVALID")
+		return
+	}
+
+	q := requestStore(c, h.Store)
+	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
+			return
+		}
+		authError(c, http.StatusInternalServerError, "CADDY_SITE_LOAD_FAILED")
+		return
+	}
+
+	primary := caddysite.NormalizeFQDN(leaf.Subject.CommonName)
+	if primary == "" && len(leaf.DNSNames) > 0 {
+		primary = caddysite.NormalizeFQDN(leaf.DNSNames[0])
+	}
+	if primary == "" {
+		primary = caddysite.NormalizeFQDN(site.Domain)
+	}
+	encKey, err := h.Secrets.EncryptString(keyPEM)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "CERTIFICATE_ENCRYPT_FAILED")
+		return
+	}
+	status := "active"
+	if time.Now().After(leaf.NotAfter) {
+		status = "expired"
+	}
+	sans := make([]string, 0, len(leaf.DNSNames))
+	for _, n := range leaf.DNSNames {
+		if nn := caddysite.NormalizeFQDN(n); nn != "" {
+			sans = append(sans, nn)
+		}
+	}
+
+	certRow, err := q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+		TenantID:      tenant,
+		Name:          primary,
+		Usage:         "web",
+		PrimaryDomain: primary,
+		Sans:          sans,
+		Source:        "uploaded",
+		Issuer:        leaf.Issuer.CommonName,
+		NotBefore:     pgtype.Timestamptz{Time: leaf.NotBefore.UTC(), Valid: true},
+		NotAfter:      pgtype.Timestamptz{Time: leaf.NotAfter.UTC(), Valid: true},
+		Status:        status,
+		AutoRenew:     false,
+		CertPem:       certPEM,
+		KeyPemEnc:     pgtype.Text{String: encKey, Valid: true},
+	})
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
+		return
+	}
+
+	if client := h.agentClient(); client != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		_, agentErr := client.Do(ctx, agentd.OpCertificateManage, map[string]any{
+			"action":         "upload",
+			"certificate_id": certRow.ID,
+		})
+		cancel()
+		if agentErr != nil {
+			authError(c, http.StatusBadGateway, "CERTIFICATE_INSTALL_FAILED")
+			return
+		}
+	}
+
+	var actorID *int64
+	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
+		uid := access.UserID
+		actorID = &uid
+	}
+	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), tenant, site.ID, "certificate", &certRow.ID, actorID)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
+		return
+	}
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, updatedSite.ID)
+	if h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"site":           serializeCaddySite(updatedSite, routes),
+		"certificate_id": certRow.ID,
+		"status":         status,
+	})
+}
+
+func loadTLSCertMap(ctx context.Context, q *store.Queries, tenant int64) map[int64]store.TLSCertificateListItem {
+	if q == nil {
+		return nil
+	}
+	certs, err := q.ListTLSCertificates(ctx, tenant)
+	if err != nil || len(certs) == 0 {
+		return nil
+	}
+	out := make(map[int64]store.TLSCertificateListItem, len(certs))
+	for _, cert := range certs {
+		out[cert.ID] = cert
+	}
+	return out
+}
+
+func marshalJSONPtrOrDefault[T any](v *T, def string) []byte {
+	if v == nil {
+		return []byte(def)
+	}
+	b, err := json.Marshal(v)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return []byte(def)
+	}
+	return b
+}
+
+func marshalJSONPtrOrFallback[T any](v *T, existing []byte, def string) []byte {
+	if v != nil {
+		return marshalJSONPtrOrDefault(v, def)
+	}
+	if len(existing) > 0 {
+		return existing
+	}
+	return []byte(def)
+}
+
+func marshalJSONSliceOrDefault[T any](v []T, def string) []byte {
+	if v == nil {
+		return []byte(def)
+	}
+	b, err := json.Marshal(v)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return []byte(def)
+	}
+	return b
+}
+
+func marshalJSONSliceOrFallback[T any](v []T, existing []byte, def string) []byte {
+	if v != nil {
+		return marshalJSONSliceOrDefault(v, def)
+	}
+	if len(existing) > 0 {
+		return existing
+	}
+	return []byte(def)
 }
 
 // Ensure net package is used for future IP validation.

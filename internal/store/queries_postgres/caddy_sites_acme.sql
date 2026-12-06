@@ -122,7 +122,10 @@ SELECT id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode
        tls_mode, certificate_id, custom_directives,
        dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
        dns_health_status, dns_last_checked_at, dns_health_detail,
-       created_by, updated_by, created_at, updated_at
+       created_by, updated_by, created_at, updated_at,
+       remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+       compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+       security_config, proxy_config, waf_config, redirect_rules
 FROM caddy_sites
 WHERE tenant_id = $1
 ORDER BY id DESC;
@@ -134,7 +137,10 @@ SELECT id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode
        tls_mode, certificate_id, custom_directives,
        dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
        dns_health_status, dns_last_checked_at, dns_health_detail,
-       created_by, updated_by, created_at, updated_at
+       created_by, updated_by, created_at, updated_at,
+       remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+       compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+       security_config, proxy_config, waf_config, redirect_rules
 FROM caddy_sites
 WHERE tenant_id = $1 AND id = $2;
 
@@ -145,6 +151,9 @@ INSERT INTO caddy_sites (
     upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
     tls_mode, certificate_id, custom_directives,
     dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+    remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+    compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+    security_config, proxy_config, waf_config, redirect_rules,
     created_by, updated_by
 )
 VALUES (
@@ -153,7 +162,10 @@ VALUES (
     $11, $12, $13, $14, $15,
     $16, $17, $18,
     $19, $20, $21, $22, $23, $24,
-    $25, $26
+    $25, $26, $27, $28, $29, $30,
+    $31, $32, $33, $34,
+    $35, $36, $37, $38,
+    $39, $40
 )
 RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
           static_spa_fallback, static_browse, static_index_files,
@@ -161,7 +173,10 @@ RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, m
           tls_mode, certificate_id, custom_directives,
           dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
           dns_health_status, dns_last_checked_at, dns_health_detail,
-          created_by, updated_by, created_at, updated_at;
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules;
 
 -- name: UpdateCaddySite :one
 UPDATE caddy_sites
@@ -187,7 +202,21 @@ SET domain = $3,
     platform_credential_id = $22,
     dns_zone_name = $23,
     dns_zone_id = $24,
-    updated_by = $25,
+    remark = $25,
+    site_group = $26,
+    force_https = $27,
+    hsts_enabled = $28,
+    hsts_max_age = $29,
+    hsts_include_subdomains = $30,
+    compression_enabled = $31,
+    disabled_behavior = $32,
+    maintenance_html = $33,
+    access_log_enabled = $34,
+    security_config = $35,
+    proxy_config = $36,
+    waf_config = $37,
+    redirect_rules = $38,
+    updated_by = $39,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
@@ -196,7 +225,10 @@ RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, m
           tls_mode, certificate_id, custom_directives,
           dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
           dns_health_status, dns_last_checked_at, dns_health_detail,
-          created_by, updated_by, created_at, updated_at;
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules;
 
 -- name: UpdateCaddySiteDNSHealth :exec
 UPDATE caddy_sites
@@ -206,11 +238,40 @@ SET dns_health_status = $3,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2;
 
--- name: BindCaddySiteCertificate :exec
+-- name: ToggleCaddySiteEnabled :one
 UPDATE caddy_sites
-SET certificate_id = $3,
+SET enabled = $3,
+    updated_by = $4,
     updated_at = now()
-WHERE tenant_id = $1 AND id = $2;
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
+          static_spa_fallback, static_browse, static_index_files,
+          upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
+          tls_mode, certificate_id, custom_directives,
+          dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+          dns_health_status, dns_last_checked_at, dns_health_detail,
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules;
+
+-- name: BindCaddySiteCertificate :one
+UPDATE caddy_sites
+SET tls_mode = $3,
+    certificate_id = $4,
+    updated_by = $5,
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, site_key, domain, aliases, redirect_aliases, enabled, mode,
+          static_spa_fallback, static_browse, static_index_files,
+          upstream_url, preserve_host, insecure_skip_verify, extra_headers_up, extra_headers_down,
+          tls_mode, certificate_id, custom_directives,
+          dns_mode, dns_record_type, cloudflare_proxied, platform_credential_id, dns_zone_name, dns_zone_id,
+          dns_health_status, dns_last_checked_at, dns_health_detail,
+          created_by, updated_by, created_at, updated_at,
+          remark, site_group, force_https, hsts_enabled, hsts_max_age, hsts_include_subdomains,
+          compression_enabled, disabled_behavior, maintenance_html, access_log_enabled,
+          security_config, proxy_config, waf_config, redirect_rules;
 
 -- name: DeleteCaddySite :exec
 DELETE FROM caddy_sites
@@ -238,12 +299,15 @@ SELECT cs.id, cs.tenant_id, cs.site_key, cs.domain, cs.aliases, cs.redirect_alia
        cs.static_spa_fallback, cs.static_browse, cs.static_index_files,
        cs.upstream_url, cs.preserve_host, cs.insecure_skip_verify, cs.extra_headers_up, cs.extra_headers_down,
        cs.tls_mode, cs.certificate_id, cs.custom_directives,
+       cs.force_https, cs.hsts_enabled, cs.hsts_max_age, cs.hsts_include_subdomains,
+       cs.compression_enabled, cs.disabled_behavior, cs.maintenance_html, cs.access_log_enabled,
+       cs.security_config, cs.proxy_config, cs.waf_config, cs.redirect_rules,
        coalesce(tc.cert_path, '') AS cert_path,
        coalesce(tc.key_path, '') AS key_path,
        coalesce(tc.status, '') AS cert_status
 FROM caddy_sites cs
 LEFT JOIN tls_certificates tc ON tc.id = cs.certificate_id
-WHERE cs.enabled = true
+WHERE cs.enabled = true OR cs.disabled_behavior = 'maintenance'
 ORDER BY cs.domain ASC;
 
 -- name: PlatformListCaddySiteRoutesBySite :many

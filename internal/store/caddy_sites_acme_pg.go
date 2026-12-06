@@ -8,7 +8,7 @@ import (
 	pgstore "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 )
 
-// ACME and TLS certificate aliases.
+// ACMESettings aliases the generated PostgreSQL ACME settings row type.
 type (
 	ACMESettings                         = pgstore.AcmeSettings
 	UpsertACMESettingsParams             = pgstore.UpsertACMESettingsParams
@@ -159,18 +159,39 @@ func (q *Queries) UpdateCaddySiteDNSHealth(ctx context.Context, arg UpdateCaddyS
 	return pgstore.New(unwrapPGDBTX(q.db)).UpdateCaddySiteDNSHealth(ctx, arg)
 }
 
-func (q *Queries) BindCaddySiteCertificate(ctx context.Context, tenantID, siteID int64, certID *int64) error {
+func (q *Queries) ToggleCaddySiteEnabled(ctx context.Context, tenantID, siteID int64, enabled bool, actorID *int64) (CaddySite, error) {
 	if isSQLiteDBTX(q.db) {
-		return ErrPostgreSQLQueryUnavailable
+		return CaddySite{}, ErrPostgreSQLQueryUnavailable
 	}
-	var cid pgtype.Int8
-	if certID != nil {
+	var aid pgtype.Int8
+	if actorID != nil && *actorID > 0 {
+		aid = pgtype.Int8{Int64: *actorID, Valid: true}
+	}
+	return pgstore.New(unwrapPGDBTX(q.db)).ToggleCaddySiteEnabled(ctx, pgstore.ToggleCaddySiteEnabledParams{
+		TenantID:  tenantID,
+		ID:        siteID,
+		Enabled:   enabled,
+		UpdatedBy: aid,
+	})
+}
+
+func (q *Queries) BindCaddySiteCertificate(ctx context.Context, tenantID, siteID int64, tlsMode string, certID *int64, actorID *int64) (CaddySite, error) {
+	if isSQLiteDBTX(q.db) {
+		return CaddySite{}, ErrPostgreSQLQueryUnavailable
+	}
+	var cid, aid pgtype.Int8
+	if certID != nil && *certID > 0 {
 		cid = pgtype.Int8{Int64: *certID, Valid: true}
+	}
+	if actorID != nil && *actorID > 0 {
+		aid = pgtype.Int8{Int64: *actorID, Valid: true}
 	}
 	return pgstore.New(unwrapPGDBTX(q.db)).BindCaddySiteCertificate(ctx, pgstore.BindCaddySiteCertificateParams{
 		TenantID:      tenantID,
 		ID:            siteID,
+		TlsMode:       tlsMode,
 		CertificateID: cid,
+		UpdatedBy:     aid,
 	})
 }
 

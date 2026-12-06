@@ -77,6 +77,11 @@ const SitesPage = lazy(() =>
     default: m.SitesPage,
   })),
 );
+const SiteDetailPage = lazy(() =>
+  import("@/features/system/site-detail-page").then((m) => ({
+    default: m.SiteDetailPage,
+  })),
+);
 const CertificatesPage = lazy(() =>
   import("@/features/system/certificates-page").then((m) => ({
     default: m.CertificatesPage,
@@ -522,6 +527,16 @@ export function App() {
                     <PermissionGate anyOf={["system:read", "system:manage"]}>
                       <LazyPage>
                         <SitesPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="sites/:id"
+                  element={
+                    <PermissionGate anyOf={["system:read", "system:manage"]}>
+                      <LazyPage>
+                        <SiteDetailPage />
                       </LazyPage>
                     </PermissionGate>
                   }

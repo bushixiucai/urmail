@@ -1,0 +1,15 @@
+ALTER TABLE caddy_sites
+    DROP COLUMN IF EXISTS redirect_rules,
+    DROP COLUMN IF EXISTS waf_config,
+    DROP COLUMN IF EXISTS proxy_config,
+    DROP COLUMN IF EXISTS security_config,
+    DROP COLUMN IF EXISTS access_log_enabled,
+    DROP COLUMN IF EXISTS maintenance_html,
+    DROP COLUMN IF EXISTS disabled_behavior,
+    DROP COLUMN IF EXISTS compression_enabled,
+    DROP COLUMN IF EXISTS hsts_include_subdomains,
+    DROP COLUMN IF EXISTS hsts_max_age,
+    DROP COLUMN IF EXISTS hsts_enabled,
+    DROP COLUMN IF EXISTS force_https,
+    DROP COLUMN IF EXISTS site_group,
+    DROP COLUMN IF EXISTS remark;

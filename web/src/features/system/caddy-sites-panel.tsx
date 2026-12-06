@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Edit3, Globe, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import {
+  ExternalLink,
+  FolderOpen,
+  Globe,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  Shield,
+  Trash2,
+} from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +33,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import {
   Table,
   TableBody,
   TableCell,
@@ -33,25 +52,34 @@ import {
   checkCaddySiteDNS,
   deleteCaddySite,
   listCaddySites,
+  toggleCaddySite,
   type CaddySite,
 } from "./caddy-acme-api";
 import { CaddySiteWizard } from "./caddy-site-wizard";
+import { certDaysRemaining } from "./site-form-helpers";
 
 export function CaddySitesPanel() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const errorMessage = useApiErrorMessage();
 
   const [sites, setSites] = useState<CaddySite[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [modeFilter, setModeFilter] = useState<
+    "all" | "static" | "reverse_proxy"
+  >("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "enabled" | "disabled"
+  >("all");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [editing, setEditing] = useState<CaddySite | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<CaddySite | null>(null);
   const [cleanupDNS, setCleanupDNS] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [checkingId, setCheckingId] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -76,6 +104,28 @@ export function CaddySitesPanel() {
   useEffect(() => {
     void loadSites();
   }, [loadSites]);
+
+  const filteredSites = useMemo(() => {
+    return sites.filter((s) => {
+      if (modeFilter !== "all" && s.mode !== modeFilter) return false;
+      if (statusFilter === "enabled" && !s.enabled) return false;
+      if (statusFilter === "disabled" && s.enabled) return false;
+      return true;
+    });
+  }, [sites, modeFilter, statusFilter]);
+
+  const handleToggle = async (site: CaddySite, enabled: boolean) => {
+    setTogglingId(site.id);
+    setErrorText(null);
+    try {
+      await toggleCaddySite(site.id, enabled);
+      await loadSites();
+    } catch (err) {
+      setErrorText(errorMessage(err));
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const handleCheckDNS = async (id: number) => {
     setCheckingId(id);
@@ -106,6 +156,63 @@ export function CaddySitesPanel() {
     }
   };
 
+  const renderSSLBadge = (site: CaddySite) => {
+    if (site.tls_mode === "http_only") {
+      return (
+        <Badge variant="secondary">
+          {t("caddy_sites.ssl_http_only", { defaultValue: "未部署 HTTPS" })}
+        </Badge>
+      );
+    }
+    const days = certDaysRemaining(site.cert_not_after);
+    if (days !== null) {
+      return (
+        <Badge
+          variant={
+            days <= 7 ? "destructive" : days <= 30 ? "secondary" : "default"
+          }
+        >
+          {t("caddy_sites.ssl_days", {
+            defaultValue: `剩余 ${days} 天`,
+            days,
+          })}
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="outline">
+        {site.tls_mode === "mail_cert"
+          ? t("caddy_sites.tls_mail_cert", { defaultValue: "邮件域证书" })
+          : t("caddy_sites.tls_acme_auto", { defaultValue: "ACME 自动" })}
+      </Badge>
+    );
+  };
+
+  const renderWAFBadge = (site: CaddySite) => {
+    const mode = site.waf_config?.mode ?? "off";
+    if (mode === "blocking") {
+      return (
+        <Badge variant="default" className="gap-1">
+          <Shield className="h-3 w-3" />
+          {t("caddy_sites.waf_blocking", { defaultValue: "拦截" })}
+        </Badge>
+      );
+    }
+    if (mode === "detection") {
+      return (
+        <Badge variant="secondary" className="gap-1">
+          <Shield className="h-3 w-3" />
+          {t("caddy_sites.waf_detection", { defaultValue: "观察" })}
+        </Badge>
+      );
+    }
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("caddy_sites.waf_off", { defaultValue: "关闭" })}
+      </span>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {errorText && (
@@ -115,7 +222,7 @@ export function CaddySitesPanel() {
       )}
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <Globe className="h-4 w-4" />
@@ -126,12 +233,12 @@ export function CaddySitesPanel() {
             <CardDescription>
               {t("caddy_sites.description", {
                 defaultValue:
-                  "直接复用占用 80/443 的系统 Caddy 托管静态网站、反向代理或混合路径站点，联动平台 DNS 与统一 ACME 证书。",
+                  "直接复用占用 80/443 的系统 Caddy 托管静态网站、反向代理或混合路径站点，联动平台 DNS、SSL、文件管理与 WAF。",
               })}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="relative w-60">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchQuery}
@@ -142,18 +249,54 @@ export function CaddySitesPanel() {
                   }
                 }}
                 placeholder={t("caddy_sites.search_placeholder", {
-                  defaultValue: "搜索域名或别名...",
+                  defaultValue: "搜索域名或备注...",
                 })}
                 className="h-9 pl-8"
               />
             </div>
-            <Button
-              size="sm"
-              onClick={() => {
-                setEditing(null);
-                setWizardOpen(true);
-              }}
+            <Select
+              value={modeFilter}
+              onValueChange={(v) => setModeFilter(v as typeof modeFilter)}
             >
+              <SelectTrigger className="h-9 w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  {t("caddy_sites.filter_all_modes", {
+                    defaultValue: "全部模式",
+                  })}
+                </SelectItem>
+                <SelectItem value="static">
+                  {t("caddy_sites.mode_static", { defaultValue: "静态网站" })}
+                </SelectItem>
+                <SelectItem value="reverse_proxy">
+                  {t("caddy_sites.mode_proxy", { defaultValue: "反向代理" })}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
+            >
+              <SelectTrigger className="h-9 w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  {t("caddy_sites.filter_all_status", {
+                    defaultValue: "全部状态",
+                  })}
+                </SelectItem>
+                <SelectItem value="enabled">
+                  {t("caddy_sites.enabled", { defaultValue: "运行中" })}
+                </SelectItem>
+                <SelectItem value="disabled">
+                  {t("caddy_sites.disabled", { defaultValue: "已停用" })}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <Button size="sm" onClick={() => setWizardOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" />
               {t("caddy_sites.create_btn", { defaultValue: "新建站点" })}
             </Button>
@@ -164,19 +307,22 @@ export function CaddySitesPanel() {
             <TableHeader>
               <TableRow>
                 <TableHead>
-                  {t("caddy_sites.col_domain", { defaultValue: "域名" })}
+                  {t("caddy_sites.col_domain", { defaultValue: "站点域名" })}
                 </TableHead>
                 <TableHead>
                   {t("caddy_sites.col_mode", { defaultValue: "模式" })}
                 </TableHead>
                 <TableHead>
-                  {t("caddy_sites.col_tls", { defaultValue: "TLS" })}
+                  {t("caddy_sites.col_ssl", { defaultValue: "SSL 证书" })}
                 </TableHead>
                 <TableHead>
                   {t("caddy_sites.col_dns", { defaultValue: "DNS / 代理" })}
                 </TableHead>
                 <TableHead>
-                  {t("caddy_sites.col_status", { defaultValue: "状态" })}
+                  {t("caddy_sites.col_waf", { defaultValue: "WAF" })}
+                </TableHead>
+                <TableHead>
+                  {t("caddy_sites.col_status", { defaultValue: "运行状态" })}
                 </TableHead>
                 <TableHead className="text-right">
                   {t("common.actions", { defaultValue: "操作" })}
@@ -184,13 +330,15 @@ export function CaddySitesPanel() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sites.length === 0 ? (
+              {filteredSites.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={6}
-                    className="text-center text-sm text-muted-foreground py-8"
+                    colSpan={7}
+                    className="py-8 text-center text-sm text-muted-foreground"
                   >
-                    {debouncedQuery
+                    {debouncedQuery ||
+                    modeFilter !== "all" ||
+                    statusFilter !== "all"
                       ? t("caddy_sites.search_empty", {
                           defaultValue: "未找到匹配的站点。",
                         })
@@ -201,15 +349,47 @@ export function CaddySitesPanel() {
                   </TableCell>
                 </TableRow>
               ) : (
-                sites.map((site) => {
+                filteredSites.map((site) => {
                   const isMixed = site.routes && site.routes.length > 0;
+                  const scheme =
+                    site.tls_mode === "http_only" ? "http" : "https";
                   return (
                     <TableRow key={site.id}>
                       <TableCell>
-                        <div className="font-medium">{site.domain}</div>
-                        {site.aliases && site.aliases.length > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="font-medium text-left hover:underline"
+                            onClick={() =>
+                              navigate(`/console/sites/${site.id}`)
+                            }
+                          >
+                            {site.domain}
+                          </button>
+                          <a
+                            href={`${scheme}://${site.domain}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-muted-foreground hover:text-foreground"
+                            title={`${scheme}://${site.domain}`}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                          {site.site_group && (
+                            <Badge variant="outline" className="text-[11px]">
+                              {site.site_group}
+                            </Badge>
+                          )}
+                        </div>
+                        {(site.aliases?.length > 0 || site.remark) && (
                           <div className="text-xs text-muted-foreground">
-                            {site.aliases.join(", ")}
+                            {site.aliases?.length > 0
+                              ? site.aliases.join(", ")
+                              : ""}
+                            {site.aliases?.length > 0 && site.remark
+                              ? " · "
+                              : ""}
+                            {site.remark}
                           </div>
                         )}
                       </TableCell>
@@ -226,12 +406,12 @@ export function CaddySitesPanel() {
                           </Badge>
                           {isMixed && (
                             <Badge variant="secondary">
-                              +{site.routes.length} 路由
+                              +{site.routes.length}
                             </Badge>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs">{site.tls_mode}</TableCell>
+                      <TableCell>{renderSSLBadge(site)}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
                           <Badge
@@ -250,16 +430,53 @@ export function CaddySitesPanel() {
                           )}
                         </div>
                       </TableCell>
+                      <TableCell>{renderWAFBadge(site)}</TableCell>
                       <TableCell>
-                        <Badge variant={site.enabled ? "default" : "secondary"}>
-                          {site.enabled
-                            ? t("caddy_sites.enabled", { defaultValue: "启用" })
-                            : t("caddy_sites.disabled", {
-                                defaultValue: "停用",
-                              })}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={site.enabled}
+                            disabled={togglingId === site.id}
+                            onCheckedChange={(v) => void handleToggle(site, v)}
+                            aria-label={site.domain}
+                          />
+                          <span className="text-xs text-muted-foreground">
+                            {site.enabled
+                              ? t("caddy_sites.running", {
+                                  defaultValue: "运行中",
+                                })
+                              : site.disabled_behavior === "maintenance"
+                                ? t("caddy_sites.maintenance", {
+                                    defaultValue: "维护 503",
+                                  })
+                                : t("caddy_sites.disabled", {
+                                    defaultValue: "已下线",
+                                  })}
+                          </span>
+                        </div>
                       </TableCell>
                       <TableCell className="text-right space-x-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate(`/console/sites/${site.id}`)}
+                        >
+                          <Settings className="mr-1 h-3.5 w-3.5" />
+                          {t("caddy_sites.manage_btn", {
+                            defaultValue: "设置",
+                          })}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            navigate(`/console/sites/${site.id}?tab=files`)
+                          }
+                          title={t("caddy_sites.files_btn", {
+                            defaultValue: "文件管理",
+                          })}
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -270,17 +487,6 @@ export function CaddySitesPanel() {
                           })}
                         >
                           <RefreshCw className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setEditing(site);
-                            setWizardOpen(true);
-                          }}
-                          title={t("common.edit", { defaultValue: "编辑" })}
-                        >
-                          <Edit3 className="h-4 w-4" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -306,7 +512,7 @@ export function CaddySitesPanel() {
       <CaddySiteWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
-        editing={editing}
+        editing={null}
         onSaved={() => void loadSites()}
       />
 

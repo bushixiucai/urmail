@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	"github.com/bushixiucai/urmail/internal/mail/nginx"
 )
 
@@ -368,5 +369,109 @@ func TestCustomSitesAndAutoHTTPSOff(t *testing.T) {
 	}
 	if strings.Count(out, "\nexample.com {") != 1 {
 		t.Fatalf("expected transport mail domain and custom site to merge into one site block:\n%s", out)
+	}
+}
+
+func TestCustomSiteBaotaControls(t *testing.T) {
+	snap := nginx.Snapshot{
+		CaddySupportsCoraza:    true,
+		CaddySupportsRateLimit: true,
+		CustomSites: []nginx.CustomSiteConfig{
+			{
+				SiteKey:               "waf-site",
+				Domain:                "waf.example.com",
+				Enabled:               true,
+				Mode:                  "reverse_proxy",
+				TLSMode:               "certificate",
+				TLSCertFile:           "/certs/waf.pem",
+				TLSKeyFile:            "/certs/waf.key",
+				ForceHTTPS:            true,
+				HSTSEnabled:           true,
+				HSTSMaxAge:            31536000,
+				HSTSIncludeSubdomains: true,
+				CompressionEnabled:    true,
+				DisabledBehavior:      "maintenance",
+				AccessLogEnabled:      true,
+				ProxyConfig: caddysite.ProxyConfig{
+					Upstreams:   []string{"http://127.0.0.1:9001", "http://127.0.0.1:9002"},
+					LBPolicy:    "least_conn",
+					HealthURI:   "/healthz",
+					DialTimeout: "5s",
+					MaxBodySize: "50MB",
+					WebSocket:   true,
+				},
+				SecurityConfig: caddysite.SecurityConfig{
+					BlockSensitiveFiles:   true,
+					SecurityHeadersPreset: "strict",
+					StaticCachePreset:     "aggressive",
+					BasicAuth: caddysite.BasicAuthConfig{
+						Enabled: true,
+						Users:   []caddysite.BasicAuthUser{{Username: "admin", PasswordHash: "$2a$10$hashvalue"}},
+					},
+					IPACL: caddysite.IPACLConfig{
+						Mode:  "allow",
+						CIDRs: []string{"10.0.0.0/8"},
+					},
+					Hotlink: caddysite.HotlinkConfig{
+						Enabled:           true,
+						AllowEmptyReferer: true,
+						AllowedDomains:    []string{"waf.example.com"},
+					},
+					ErrorPages: map[string]string{"404": "/404.html"},
+				},
+				WAFConfig: caddysite.WAFConfig{
+					Mode:            "blocking",
+					CRSEnabled:      true,
+					RuleGroups:      caddysite.WAFRuleGroups{SQLi: true, XSS: true},
+					ExcludedRuleIDs: []int{942100},
+					RateLimit: caddysite.RateLimitConfig{
+						Enabled:       true,
+						Requests:      100,
+						WindowSeconds: 60,
+					},
+				},
+				RedirectRules: []caddysite.RedirectRule{
+					{SourcePath: "/old/*", TargetURL: "/new", Code: 301, KeepPath: true, Enabled: true},
+				},
+			},
+			{
+				SiteKey:          "maint-site",
+				Domain:           "maint.example.com",
+				Enabled:          false,
+				Mode:             "static",
+				TLSMode:          "http_only",
+				DisabledBehavior: "maintenance",
+				MaintenanceHTML:  "<h1>Scheduled Maintenance</h1>",
+			},
+		},
+	}
+
+	files, err := Generate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := files[FileName]
+
+	for _, want := range []string{
+		"order coraza_waf first",
+		"order rate_limit before basic_auth",
+		"Strict-Transport-Security \"max-age=31536000; includeSubDomains\"",
+		"coraza_waf {",
+		"SecRuleEngine On",
+		"SecRuleRemoveById 942100",
+		"rate_limit {",
+		"basic_auth {",
+		"admin $2a$10$hashvalue",
+		"not remote_ip 10.0.0.0/8",
+		"lb_policy least_conn",
+		"health_uri /healthz",
+		"max_size 50MB",
+		"redir /old/* /new{uri} 301",
+		"handle_errors {",
+		"respond \"<h1>Scheduled Maintenance</h1>\" 503",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing expected Caddy directive %q in:\n%s", want, out)
+		}
 	}
 }

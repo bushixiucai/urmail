@@ -306,6 +306,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_DATA_ROOT:-./data}/config/dovecot-run:/run/dovecot
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
+      - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites
       - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
@@ -374,7 +375,10 @@ services:
 
   # host network；等待 agent 渲染 Caddyfile 并开启 --watch 热重载。
   caddy:
-    image: caddy:2
+    image: ${URMAIL_CADDY_IMAGE:-urmail-caddy:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
     network_mode: host
     restart: unless-stopped
     command:
@@ -387,6 +391,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
+      - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites:ro
       - ${URMAIL_DATA_ROOT:-./data}/plugins.d:/etc/urmail/plugins.d
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
