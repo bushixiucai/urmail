@@ -6,6 +6,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { IntegrationsSection } from "./integrations-section";
 
 const mockRequest = vi.fn();
@@ -75,9 +76,43 @@ describe("IntegrationsSection", () => {
               {
                 id: "telegram-bot",
                 plugin_id: "telegram-bot",
-                version: "1.0.0",
+                name: "Telegram Bot",
+                version: "2.1.0",
+                active_version: "2.1.0",
+                status: "running",
                 approved_by_operator: false,
                 enabled: false,
+                manifest: {
+                  id: "telegram-bot",
+                  name: "Telegram Bot",
+                  version: "2.1.0",
+                  publisher: "urmail-official",
+                  scopes: ["ops:read"],
+                  delegated_scopes: ["mail:read"],
+                  allowed_hosts: ["api.telegram.org"],
+                  actions: [
+                    {
+                      id: "test",
+                      label_key: "plugin.telegram.action.test",
+                      kind: "primary",
+                    },
+                  ],
+                  config_schema: {
+                    type: "object",
+                    properties: {
+                      bot_token: {
+                        type: "string",
+                        title: "Bot Token",
+                        format: "password",
+                      },
+                      mode: {
+                        type: "string",
+                        title: "Mode",
+                        default: "webhook",
+                      },
+                    },
+                  },
+                },
               },
             ],
           };
@@ -97,26 +132,22 @@ describe("IntegrationsSection", () => {
         if (path === "/api/open/v1/marketplace/indexes") {
           return { indexes: [] };
         }
-        if (path === "/api/open/v1/plugins/telegram-bot/platform-config") {
+        if (path === "/api/open/v1/plugins/telegram-bot/config") {
           if (init?.method === "PUT") {
             return { ok: true };
           }
           return {
-            bot_token_configured: true,
-            bot_token_masked: "1234***abcd",
-            bot_username: "urmail_test_bot",
-            mode: "webhook",
-            webhook_url: "https://mail.example.com/tg/webhook",
-            api_base_url: "https://api.telegram.org",
-            ops_chat_ids: [1001, -2002],
+            config: {
+              bot_token: "********",
+              mode: "webhook",
+            },
+            configured_fields: ["bot_token"],
           };
         }
-        if (path === "/api/open/v1/plugins/telegram-bot/test") {
+        if (path === "/api/open/v1/plugins/telegram-bot/actions/test") {
           return {
             ok: true,
-            bot_username: "urmail_test_bot",
-            mode: "webhook",
-            webhook_synced: true,
+            message_key: "plugin.telegram.action.test_ok",
           };
         }
         return {};
@@ -129,7 +160,11 @@ describe("IntegrationsSection", () => {
   });
 
   it("loads webhook delivery logs and triggers replay in tenant mode", async () => {
-    render(<IntegrationsSection />);
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
     await waitFor(() => {
       expect(
         screen.getByText("page.open_platform.webhooks.deliveries"),
@@ -152,8 +187,12 @@ describe("IntegrationsSection", () => {
     });
   });
 
-  it("separates plugin approval from toggle and oauth_app from install in platform mode", async () => {
-    render(<IntegrationsSection />);
+  it("opens generic approval dialog and oauth_app from install in platform mode", async () => {
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
     await waitFor(() => {
       expect(
         screen.getByText("page.open_platform.plugins.approve"),
@@ -168,70 +207,119 @@ describe("IntegrationsSection", () => {
 
     fireEvent.click(screen.getByText("page.open_platform.plugins.approve"));
     await waitFor(() => {
-      expect(mockRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/telegram-bot/approve",
-        { method: "POST", body: { enabled: true } },
-      );
+      expect(
+        screen.getByText("page.open_platform.plugins.approval_title"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.approval_confirm"),
+    );
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.approval_proceed"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.step_up.title"),
+      ).toBeTruthy();
     });
   });
 
-  it("opens platform config dialog for telegram-bot, saves config, and runs test & sync", async () => {
-    render(<IntegrationsSection />);
+  it("opens generic schema config dialog, saves config, and runs manifest action", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "telegram-bot",
+              plugin_id: "telegram-bot",
+              name: "Telegram Bot",
+              version: "2.1.0",
+              active_version: "2.1.0",
+              status: "running",
+              approved_by_operator: true,
+              enabled: true,
+              config: {
+                bot_token: "********",
+                mode: "webhook",
+              },
+              manifest: {
+                id: "telegram-bot",
+                name: "Telegram Bot",
+                version: "2.1.0",
+                publisher: "urmail-official",
+                scopes: ["ops:read"],
+                delegated_scopes: ["mail:read"],
+                allowed_hosts: ["api.telegram.org"],
+                actions: [
+                  {
+                    id: "test",
+                    label_key: "plugin.telegram.action.test",
+                    kind: "primary",
+                  },
+                ],
+                config_schema: {
+                  type: "object",
+                  properties: {
+                    bot_token: {
+                      type: "string",
+                      title: "Bot Token",
+                      format: "password",
+                    },
+                    mode: {
+                      type: "string",
+                      title: "Mode",
+                      default: "webhook",
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
     await waitFor(() => {
       expect(
-        screen.getByText("page.open_platform.plugins.platform_config"),
+        screen.getByText("page.open_platform.plugins.configure"),
       ).toBeTruthy();
     });
 
-    fireEvent.click(
-      screen.getByText("page.open_platform.plugins.platform_config"),
-    );
-
+    fireEvent.click(screen.getByText("plugin.telegram.action.test"));
     await waitFor(() => {
       expect(mockRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/telegram-bot/platform-config",
-        { cache: "no-store" },
-      );
-      expect(
-        screen.getByText(
-          "page.open_platform.plugins.telegram.token_configured (1234***abcd)",
-        ),
-      ).toBeTruthy();
-    });
-
-    fireEvent.click(
-      screen.getByText("page.open_platform.plugins.telegram.test_and_sync"),
-    );
-
-    await waitFor(() => {
-      expect(mockRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/telegram-bot/test",
+        "/api/open/v1/plugins/telegram-bot/actions/test",
         { method: "POST" },
       );
-      expect(
-        screen.getByText("page.open_platform.plugins.telegram.test_ok"),
-      ).toBeTruthy();
     });
 
-    const opsInput = screen.getByLabelText(
-      "page.open_platform.plugins.telegram.ops_chat_ids",
-    ) as HTMLInputElement;
-    fireEvent.change(opsInput, { target: { value: "1001, -2002, 3003" } });
+    fireEvent.click(screen.getByText("page.open_platform.plugins.configure"));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.secret_configured"),
+      ).toBeTruthy();
+    });
 
     fireEvent.click(screen.getByText("action.save"));
 
     await waitFor(() => {
       expect(mockRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/telegram-bot/platform-config",
+        "/api/open/v1/plugins/telegram-bot",
         {
-          method: "PUT",
+          method: "PATCH",
           body: {
-            bot_username: "urmail_test_bot",
-            mode: "webhook",
-            webhook_url: "https://mail.example.com/tg/webhook",
-            api_base_url: "https://api.telegram.org",
-            mini_app_url: "",
-            ops_chat_ids: [1001, -2002, 3003],
+            config: {
+              bot_token: "********",
+              mode: "webhook",
+            },
           },
         },
       );

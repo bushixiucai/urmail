@@ -15,7 +15,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 
-	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/ai"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -32,8 +31,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
+	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/telegrambridge"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -120,12 +119,8 @@ type Options struct {
 	MarketingTokens interface {
 		VerifyUnsubscribeToken(string) (int64, string, bool)
 	}
-	// TelegramStore backs panel/webmail Telegram bindings and Push MFA.
-	TelegramStore *telegrambridge.Store
-	// PluginInternalSecret authenticates /api/v1/internal/telegram/* requests.
-	PluginInternalSecret string
-	// PlatformConfigPepper decrypts integration.plugins.platform_config_encrypted.
-	PlatformConfigPepper string
+	// ApprovalStore backs generic plugin approval channels and Push MFA.
+	ApprovalStore *approval.Store
 	// AgentSocket is the root agent unix socket path.
 	AgentSocket string
 	// PublicIPv4 and PublicIPv6 are the host public addresses used for web DNS generation/checks.
@@ -263,16 +258,13 @@ func New(opts Options) *gin.Engine {
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
 	authHandler.Issuer = opts.AppName
-	telegramStore := opts.TelegramStore
-	if telegramStore == nil && opts.PlatformPool != nil {
-		telegramStore = &telegrambridge.Store{
-			AppPool:      opts.AppPool,
+	approvalStore := opts.ApprovalStore
+	if approvalStore == nil && opts.PlatformPool != nil {
+		approvalStore = &approval.Store{
 			PlatformPool: opts.PlatformPool,
-			Pepper:       opts.PlatformConfigPepper,
-			Secrets:      opts.Secrets,
 		}
 	}
-	authHandler.Telegram = telegramStore
+	authHandler.Approval = approvalStore
 	var platformQueries *store.Queries
 	if opts.PlatformPool != nil {
 		platformQueries = db.Queries(opts.PlatformPool)
@@ -557,11 +549,10 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
 			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
 			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
-			mailboxTelegram := &handlers.MailboxTelegramHandler{Pool: opts.PlatformPool, Secrets: opts.Secrets, Telegram: telegramStore}
-			mailboxAuthed.GET("/telegram/binding", mailboxTelegram.GetBinding)
-			mailboxAuthed.PATCH("/telegram/binding", mailboxTelegram.UpdateBinding)
-			mailboxAuthed.DELETE("/telegram/binding", mailboxTelegram.DeleteBinding)
-			mailboxAuthed.POST("/telegram/bind-token", mailboxTelegram.CreateBindToken)
+			mailboxConnectedApps := &handlers.MailboxConnectedAppsHandler{AppPool: opts.AppPool, PlatformPool: opts.PlatformPool}
+			mailboxAuthed.GET("/connected-apps", mailboxConnectedApps.ListConnectedApps)
+			mailboxAuthed.POST("/connected-apps/:plugin_id/bind-token", mailboxConnectedApps.CreateBindToken)
+			mailboxAuthed.DELETE("/connected-apps/links/:id", mailboxConnectedApps.RevokeLink)
 			// WEBMAIL-005 signature, display name, preferences, identities.
 			mailboxAuthed.GET("/settings", mailboxNative.GetSettings)
 			mailboxAuthed.PUT("/settings", mailboxNative.PutSettings)
@@ -730,10 +721,6 @@ func New(opts Options) *gin.Engine {
 			userLevel.POST("/auth/step-up", authHandler.StepUp)
 			userLevel.POST("/auth/step-up/push/start", authHandler.PushStepUpStart)
 			userLevel.GET("/auth/step-up/push/:id", authHandler.PushStepUpStatus)
-			userLevel.GET("/auth/telegram/binding", authHandler.GetTelegramBinding)
-			userLevel.PATCH("/auth/telegram/binding", authHandler.UpdateTelegramBinding)
-			userLevel.DELETE("/auth/telegram/binding", authHandler.DeleteTelegramBinding)
-			userLevel.POST("/auth/telegram/bind-token", authHandler.CreateTelegramBindToken)
 
 			userLevel.POST("/auth/password", authHandler.ChangePassword)
 			userLevel.GET("/auth/sessions", authHandler.ListSessions)
@@ -741,79 +728,6 @@ func New(opts Options) *gin.Engine {
 		}
 		// Internal gateway step-up verification only validates a short-lived token and performs no state mutation.
 		v1.POST("/auth/step-up/verify", middleware.RequireAuth(authStore), authHandler.VerifyStepUp)
-
-		if telegramStore != nil {
-			certReader, _ := opts.Queue.(telegrambridge.CertInventoryReader)
-			if certReader == nil && strings.TrimSpace(opts.AgentSocket) != "" {
-				certReader = agent.NewClient(opts.AgentSocket)
-			}
-
-			internalTelegram := v1.Group("/internal/telegram")
-			internalTelegram.Use(telegrambridge.RequireInternalAuth(opts.PluginInternalSecret, opts.DevMode))
-			telegrambridge.RegisterInternalRoutes(internalTelegram, &telegrambridge.Handler{
-				Store: telegramStore,
-				Queue: opts.Queue,
-				Certs: certReader,
-				MailOps: &telegrambridge.MailOps{
-					Store:            telegramStore,
-					Dialer:           mailboxNative.Dialer,
-					Submitter:        mailboxNative.Submitter,
-					MaySend:          mailboxNative.MaySend,
-					Secrets:          opts.Secrets,
-					AICloudEndpoints: opts.AICloudEndpoints,
-					AILocalEndpoints: opts.AILocalEndpoints,
-				},
-			})
-
-			miniAppHandler := &handlers.TelegramMiniAppHandler{
-				Pool:          opts.PlatformPool,
-				MailboxAuth:   mailboxNative.Auth,
-				Secrets:       opts.Secrets,
-				Store:         telegramStore,
-				Queue:         opts.Queue,
-				Certs:         certReader,
-				SelfSettings:  mailboxNative.SelfSettings,
-				RenderKey:     opts.WebmailRenderKey,
-				MiniAppSecret: telegrambridge.DeriveMiniAppSecret(opts.PlatformConfigPepper),
-				MailOps: &telegrambridge.MailOps{
-					Store:            telegramStore,
-					Dialer:           mailboxNative.Dialer,
-					Submitter:        mailboxNative.Submitter,
-					MaySend:          mailboxNative.MaySend,
-					Secrets:          opts.Secrets,
-					AICloudEndpoints: opts.AICloudEndpoints,
-					AILocalEndpoints: opts.AILocalEndpoints,
-					RenderKey:        opts.WebmailRenderKey,
-				},
-			}
-			tgApp := v1.Group("/tg-app")
-			tgApp.POST("/auth", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.Auth)
-			tgApp.GET("/download/:token", middleware.RateLimitWindow(60, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.DownloadAttachmentByToken)
-			tgAppAuthed := tgApp.Group("")
-			tgAppAuthed.Use(miniAppHandler.RequireAuth())
-			{
-				tgAppAuthed.GET("/me", miniAppHandler.Me)
-				tgAppAuthed.GET("/ops/status", miniAppHandler.OpsStatus)
-				tgAppAuthed.GET("/messages/unified", miniAppHandler.ListUnifiedMessages)
-				tgAppAuthed.POST("/bind/preview", middleware.RateLimitWindow(10, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), miniAppHandler.PreviewBind)
-				tgAppAuthed.POST("/bind/confirm", miniAppHandler.ConfirmBind)
-				tgAppAuthed.PATCH("/bindings/:mailbox_id", miniAppHandler.UpdateBinding)
-				tgAppAuthed.DELETE("/bindings/:mailbox_id", miniAppHandler.DeleteBinding)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/preferences", miniAppHandler.GetMailboxPreferences)
-				tgAppAuthed.PATCH("/mailboxes/:mailbox_id/preferences", miniAppHandler.UpdateMailboxPreferences)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/folders", miniAppHandler.ListFolders)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages", miniAppHandler.ListMessages)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/batch-action", miniAppHandler.BatchMailAction)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid", miniAppHandler.ReadMessage)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id", miniAppHandler.DownloadAttachment)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/attachments/:part_id/link", miniAppHandler.CreateAttachmentLink)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/summarize", miniAppHandler.SummarizeMessage)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/action", miniAppHandler.MailAction)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/messages/:uid/move", miniAppHandler.MoveMessage)
-				tgAppAuthed.GET("/mailboxes/:mailbox_id/contacts", miniAppHandler.ListRecentContacts)
-				tgAppAuthed.POST("/mailboxes/:mailbox_id/send", miniAppHandler.SendMail)
-			}
-		}
 
 		// Tenant-scoped routes run inside the RLS transaction.
 		// Provider reads finish before acquiring the final audited tenant transaction.

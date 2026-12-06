@@ -89,4 +89,62 @@ describe("JsonSchemaForm", () => {
       },
     });
   });
+
+  it("masks configured password fields and supports replace and clear", () => {
+    let latest: Record<string, unknown> = {};
+    const secretSchema = {
+      type: "object",
+      properties: {
+        bot_token: {
+          type: "string",
+          title: "Bot Token",
+          format: "password",
+        },
+      },
+    };
+
+    function Harness() {
+      const [val, setVal] = useState<Record<string, unknown>>({
+        bot_token: "********",
+      });
+      return (
+        <JsonSchemaForm
+          schema={secretSchema}
+          value={val}
+          onChange={(next) => {
+            latest = next;
+            setVal(next);
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    expect(
+      screen.getByText("page.open_platform.plugins.secret_configured"),
+    ).toBeTruthy();
+    const input = screen.getByLabelText("Bot Token") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe(
+      "page.open_platform.plugins.secret_keep_placeholder",
+    );
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.secret_clear"),
+    );
+    expect(latest.bot_token).toBe("");
+    expect(
+      screen.queryByText("page.open_platform.plugins.secret_configured"),
+    ).toBeNull();
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.secret_keep_existing"),
+    );
+    expect(latest.bot_token).toBe("********");
+
+    fireEvent.change(input, { target: { value: "new-secret-123" } });
+    expect(latest.bot_token).toBe("new-secret-123");
+  });
 });

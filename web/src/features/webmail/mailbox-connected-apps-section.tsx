@@ -1,0 +1,525 @@
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Copy,
+  ExternalLink,
+  Link2,
+  Plug,
+  RefreshCw,
+  ShieldCheck,
+  Unlink,
+} from "lucide-react";
+import { ApiRequestError, getCSRFToken, request } from "@/lib/api/client";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { getMailboxToken, hasMailboxSession } from "./mailbox-api";
+
+export interface ConnectedAppLink {
+  id: number | string;
+  plugin_id: string;
+  plugin_name?: string;
+  mailbox_id?: number;
+  external_subject: string;
+  external_chat_id?: string | number;
+  delegated_scopes?: string[];
+  content_policy?: string;
+  is_active_selection?: boolean;
+  status?: string;
+  created_at?: string;
+  revoked_at?: string | null;
+}
+
+export interface ConnectedAppPlugin {
+  id?: string;
+  plugin_id?: string;
+  name?: string;
+  description?: string;
+  version?: string;
+  enabled?: boolean;
+  status?: string;
+  content_policy?: string;
+  delegated_scopes?: string[];
+  links?: ConnectedAppLink[];
+}
+
+export interface ConnectedAppsResponse {
+  apps?: ConnectedAppPlugin[];
+  plugins?: ConnectedAppPlugin[];
+  items?: ConnectedAppPlugin[];
+  links?: ConnectedAppLink[];
+}
+
+export interface ConnectedAppBindTokenResponse {
+  token: string;
+  deep_link?: string;
+  instructions?: string;
+  command?: string;
+  delegated_scopes?: string[];
+  expires_at?: string;
+}
+
+async function mailboxConnectedAppsRequest<T>(
+  path: string,
+  options: {
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    body?: unknown;
+  } = {},
+): Promise<T> {
+  const token = getMailboxToken();
+  if (!token) {
+    return request<T>(path, {
+      method: options.method ?? "GET",
+      body: options.body,
+      cache: "no-store",
+    });
+  }
+  const method = options.method ?? "GET";
+  const csrf = getCSRFToken();
+  const res = await fetch(path, {
+    method,
+    credentials: "include",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(csrf && method !== "GET" ? { "X-CSRF-Token": csrf } : {}),
+      ...(options.body !== undefined
+        ? { "Content-Type": "application/json" }
+        : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let code = "";
+    let message = `HTTP ${res.status}`;
+    try {
+      const payload = (await res.json()) as {
+        error?: { code?: string; message?: string };
+      };
+      if (payload?.error?.code) code = payload.error.code;
+      if (payload?.error?.message) message = payload.error.message;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new ApiRequestError(res.status, {
+      error: {
+        code: code || `HTTP_${res.status}`,
+        message,
+      },
+    });
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+function normalizeConnectedApps(
+  payload: ConnectedAppsResponse | ConnectedAppPlugin[],
+): {
+  plugins: ConnectedAppPlugin[];
+  links: ConnectedAppLink[];
+} {
+  const rawPlugins = Array.isArray(payload)
+    ? payload
+    : (payload.apps ?? payload.plugins ?? payload.items ?? []);
+  const topLinks = Array.isArray(payload) ? [] : (payload.links ?? []);
+
+  const seenLinkIds = new Set<string>();
+  const links: ConnectedAppLink[] = [];
+
+  for (const link of topLinks) {
+    const key = String(link.id);
+    if (!seenLinkIds.has(key)) {
+      seenLinkIds.add(key);
+      links.push(link);
+    }
+  }
+
+  for (const plugin of rawPlugins) {
+    const pluginId = plugin.plugin_id ?? plugin.id ?? "";
+    for (const link of plugin.links ?? []) {
+      const key = String(link.id);
+      if (!seenLinkIds.has(key)) {
+        seenLinkIds.add(key);
+        links.push({
+          ...link,
+          plugin_id: link.plugin_id || pluginId,
+          plugin_name: link.plugin_name || plugin.name,
+          content_policy: link.content_policy || plugin.content_policy,
+        });
+      }
+    }
+  }
+
+  return { plugins: rawPlugins, links };
+}
+
+export function MailboxConnectedAppsSection() {
+  const { t } = useTranslation();
+  const [plugins, setPlugins] = useState<ConnectedAppPlugin[]>([]);
+  const [links, setLinks] = useState<ConnectedAppLink[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [bindTokens, setBindTokens] = useState<
+    Record<string, ConnectedAppBindTokenResponse>
+  >({});
+  const [error, setError] = useState<string | null>(null);
+
+  const formatErr = useCallback(
+    (err: unknown, fallbackKey: string): string => {
+      if (err instanceof ApiRequestError && err.code) {
+        return t(`error.${err.code}`, { defaultValue: t(fallbackKey) });
+      }
+      if (err instanceof Error && err.message) return err.message;
+      return t(fallbackKey);
+    },
+    [t],
+  );
+
+  const loadConnectedApps = useCallback(async () => {
+    if (!hasMailboxSession()) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await mailboxConnectedAppsRequest<
+        ConnectedAppsResponse | ConnectedAppPlugin[]
+      >("/api/v1/mailbox/connected-apps");
+      const normalized = normalizeConnectedApps(data);
+      setPlugins(normalized.plugins);
+      setLinks(normalized.links);
+    } catch (err: unknown) {
+      setError(formatErr(err, "page.webmail.connected_apps.load_failed"));
+    } finally {
+      setLoading(false);
+    }
+  }, [formatErr]);
+
+  useEffect(() => {
+    void loadConnectedApps();
+  }, [loadConnectedApps]);
+
+  const handleGenerateBindToken = async (pluginId: string) => {
+    setBusyKey(`bind:${pluginId}`);
+    setError(null);
+    try {
+      const res =
+        await mailboxConnectedAppsRequest<ConnectedAppBindTokenResponse>(
+          `/api/v1/mailbox/connected-apps/${encodeURIComponent(pluginId)}/bind-token`,
+          { method: "POST", body: {} },
+        );
+      setBindTokens((prev) => ({ ...prev, [pluginId]: res }));
+      if (res.deep_link) {
+        window.open(res.deep_link, "_blank", "noopener,noreferrer");
+      }
+    } catch (err: unknown) {
+      setError(formatErr(err, "page.webmail.connected_apps.bind_failed"));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUnbind = async (linkId: number | string) => {
+    setBusyKey(`unbind:${linkId}`);
+    setError(null);
+    try {
+      await mailboxConnectedAppsRequest(
+        `/api/v1/mailbox/connected-apps/links/${encodeURIComponent(String(linkId))}`,
+        { method: "DELETE" },
+      );
+      toast.success(t("page.webmail.connected_apps.unbind_success"));
+      await loadConnectedApps();
+    } catch (err: unknown) {
+      setError(formatErr(err, "page.webmail.connected_apps.unbind_failed"));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCopyToken = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(t("page.webmail.connected_apps.token_copied"));
+    } catch {
+      toast.error(t("common.copy_failed", { defaultValue: "Copy failed" }));
+    }
+  };
+
+  const formatContentPolicy = (policy?: string): string => {
+    if (!policy) return t("page.webmail.connected_apps.policy_default");
+    return t(`page.webmail.connected_apps.policy_${policy}`, {
+      defaultValue: policy,
+    });
+  };
+
+  const activeLinks = links.filter((link) => !link.revoked_at);
+  const pluginById = new Map(
+    plugins
+      .map((plugin) => [plugin.plugin_id ?? plugin.id ?? "", plugin] as const)
+      .filter(([id]) => id.length > 0),
+  );
+
+  if (loading && plugins.length === 0 && links.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">{t("state.loading")}</p>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+
+      {/* Active Account Links */}
+      <div className="rounded-lg border bg-card p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+            {t("page.webmail.connected_apps.active_links_title")}
+          </h3>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={loading || busyKey !== null}
+            onClick={() => void loadConnectedApps()}
+          >
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+            {t("page.webmail.connected_apps.refresh_status")}
+          </Button>
+        </div>
+
+        {activeLinks.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            {t("page.webmail.connected_apps.no_active_links")}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {activeLinks.map((link) => {
+              const plugin = pluginById.get(link.plugin_id);
+              const displayName =
+                link.plugin_name || plugin?.name || link.plugin_id;
+              const policy = link.content_policy ?? plugin?.content_policy;
+              const scopes = link.delegated_scopes ?? [];
+              const unbindBusy = busyKey === `unbind:${link.id}`;
+
+              return (
+                <div
+                  key={String(link.id)}
+                  className="rounded-md border p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="font-medium">{displayName}</span>
+                      <Badge variant="success">
+                        {t("page.webmail.connected_apps.bound")}
+                      </Badge>
+                      {link.external_subject && (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {link.external_subject}
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleUnbind(link.id)}
+                    >
+                      <Unlink className="h-3.5 w-3.5 mr-1.5" />
+                      {unbindBusy
+                        ? t("state.loading")
+                        : t("page.webmail.connected_apps.unbind")}
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <span>
+                      {t("page.webmail.connected_apps.content_policy")}:{" "}
+                      <span className="font-medium text-foreground">
+                        {formatContentPolicy(policy)}
+                      </span>
+                    </span>
+                    {link.created_at && (
+                      <span>
+                        {t("page.webmail.connected_apps.linked_at")}:{" "}
+                        {new Date(link.created_at).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-xs text-muted-foreground">
+                      {t("page.webmail.connected_apps.delegated_scopes")}
+                    </div>
+                    {scopes.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {scopes.map((scope) => (
+                          <Badge
+                            key={scope}
+                            variant="secondary"
+                            className="font-mono text-[11px]"
+                          >
+                            {scope}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {t("page.webmail.connected_apps.no_scopes")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Available Plugins for Mailbox Connection */}
+      <div className="rounded-lg border bg-card p-4 space-y-3">
+        <h3 className="text-sm font-medium flex items-center gap-1.5">
+          <Plug className="h-4 w-4 text-muted-foreground" />
+          {t("page.webmail.connected_apps.available_title")}
+        </h3>
+
+        {plugins.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            {t("page.webmail.connected_apps.empty")}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {plugins.map((plugin) => {
+              const pluginId = plugin.plugin_id ?? plugin.id ?? "";
+              if (!pluginId) return null;
+              const bindToken = bindTokens[pluginId];
+              const bindBusy = busyKey === `bind:${pluginId}`;
+              const scopes = plugin.delegated_scopes ?? [];
+              const pluginDisabled = plugin.enabled === false;
+              const copyValue = bindToken?.command || bindToken?.token || "";
+
+              return (
+                <div
+                  key={pluginId}
+                  className="rounded-md border p-3 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium">
+                          {plugin.name || pluginId}
+                        </span>
+                        {plugin.version && (
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[11px]"
+                          >
+                            v{plugin.version}
+                          </Badge>
+                        )}
+                        {pluginDisabled && (
+                          <Badge variant="secondary">
+                            {t("page.webmail.connected_apps.plugin_disabled")}
+                          </Badge>
+                        )}
+                      </div>
+                      {plugin.description && (
+                        <p className="text-xs text-muted-foreground">
+                          {plugin.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={pluginDisabled || busyKey !== null}
+                      onClick={() => void handleGenerateBindToken(pluginId)}
+                    >
+                      <Link2 className="h-3.5 w-3.5 mr-1.5" />
+                      {bindBusy
+                        ? t("state.loading")
+                        : t("page.webmail.connected_apps.generate_token")}
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <span>
+                      {t("page.webmail.connected_apps.content_policy")}:{" "}
+                      <span className="font-medium text-foreground">
+                        {formatContentPolicy(plugin.content_policy)}
+                      </span>
+                    </span>
+                  </div>
+
+                  {scopes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground mr-1">
+                        {t("page.webmail.connected_apps.delegated_scopes")}:
+                      </span>
+                      {scopes.map((scope) => (
+                        <Badge
+                          key={scope}
+                          variant="secondary"
+                          className="font-mono text-[11px]"
+                        >
+                          {scope}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {bindToken && (
+                    <div className="rounded-md border bg-muted/40 p-3 space-y-2 text-xs">
+                      <p className="text-muted-foreground">
+                        {bindToken.instructions ||
+                          t("page.webmail.connected_apps.bind_instructions")}
+                      </p>
+                      {bindToken.deep_link && (
+                        <a
+                          href={bindToken.deep_link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline break-all"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          {bindToken.deep_link}
+                        </a>
+                      )}
+                      {copyValue && (
+                        <div className="flex items-center gap-2">
+                          <code className="flex-1 rounded bg-background border px-2 py-1 font-mono text-xs select-all break-all">
+                            {copyValue}
+                          </code>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleCopyToken(copyValue)}
+                          >
+                            <Copy className="h-3.5 w-3.5 mr-1" />
+                            {t("action.copy")}
+                          </Button>
+                        </div>
+                      )}
+                      {bindToken.expires_at && (
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("page.webmail.connected_apps.expires_at")}:{" "}
+                          {new Date(bindToken.expires_at).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

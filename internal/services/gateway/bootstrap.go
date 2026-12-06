@@ -3,14 +3,15 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
-	"github.com/bushixiucai/urmail/internal/platform/webhooks"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
 	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
@@ -191,9 +191,10 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
+	autoImportBundledPlugins(ctx, logger, pluginSvc)
+
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
-		LocalCatalog: plugin.BuiltInMarketplaceCatalog(),
-		Store:        marketplace.NewPGStore(pool),
+		Store: marketplace.NewPGStore(pool),
 	})
 	if err != nil {
 		closePools()
@@ -205,8 +206,14 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return nil, nil, nil, nil, err
 	}
 
-	pluginInternalSecret := derivePluginInternalSecret(opts.PrincipalSecret, pepper)
-	pluginEventClient := &http.Client{Timeout: 3 * time.Second}
+	pluginHostBaseURL := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_HOST_URL"))
+	pluginDispatcher, err := webhook.NewPluginDispatcher(&pgPluginDeliveryStore{pool: platformPool, baseURL: pluginHostBaseURL}, webhook.PluginDeliveryConfig{
+		PluginHostBaseURL: pluginHostBaseURL,
+	})
+	if err != nil {
+		logger.Warn("plugin dispatcher init skipped", zap.Error(err))
+		pluginDispatcher = nil
+	}
 
 	relay, err := outbox.NewRelay(
 		outboxStore,
@@ -214,7 +221,11 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 			if err := webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
 				return err
 			}
-			forwardOutboxEventToTelegramPlugin(ctx, logger, pluginSvc, pluginEventClient, pluginInternalSecret, ev)
+			if pluginDispatcher != nil {
+				if err := pluginDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
+					logger.Warn("plugin event dispatch failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+				}
+			}
 			return nil
 		},
 		outbox.RelayConfig{
@@ -232,29 +243,36 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer).Resolve
 	}
 
+	pluginHostDeps := &PluginHostDeps{
+		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc},
+		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper},
+		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
+		Ops:           &pgPluginOpsReader{ops: opsSvc},
+	}
+
 	deps := &OpenAPIDeps{
-		APIKeys:              apiKeySvc,
-		PATs:                 patSvc,
-		OAuth:                oauthSvc,
-		Admin:                adminSvc,
-		SSO:                  ssoSvc,
-		Send:                 sendSvc,
-		OpenMail:             openMailSvc,
-		Profiles:             profileSvc,
-		ExternalOAuth:        extOAuthMgr,
-		Grants:               grantsSvc,
-		Webhooks:             webhookDispatcher,
-		Plugins:              pluginSvc,
-		Marketplace:          marketplaceSvc,
-		Ops:                  opsSvc,
-		SessionResolver:      sessionResolver,
-		StepUpVerifier:       newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
-		PluginAuditor:        &pgPluginAuditor{pool: platformPool},
-		CosignVerifier:       &plugin.ExecCosignVerifier{PublicKey: opts.CosignPublicKey, Strict: opts.CosignStrict},
-		AgentExecutor:        &plugin.SocketAgentExecutor{SocketPath: opts.AgentSocket},
-		PluginConfigCipher:   cipher,
-		PluginInternalSecret: pluginInternalSecret,
-		IdempotencyStore:     &pgIdempotencyStore{pool: platformPool},
+		APIKeys:            apiKeySvc,
+		PATs:               patSvc,
+		OAuth:              oauthSvc,
+		Admin:              adminSvc,
+		SSO:                ssoSvc,
+		Send:               sendSvc,
+		OpenMail:           openMailSvc,
+		Profiles:           profileSvc,
+		ExternalOAuth:      extOAuthMgr,
+		Grants:             grantsSvc,
+		Webhooks:           webhookDispatcher,
+		Plugins:            pluginSvc,
+		Marketplace:        marketplaceSvc,
+		Ops:                opsSvc,
+		SessionResolver:    sessionResolver,
+		StepUpVerifier:     newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
+		PluginAuditor:      &pgPluginAuditor{pool: platformPool},
+		PluginConfigCipher: cipher,
+		PluginConfigPepper: pepper,
+		PluginHostBaseURL:  pluginHostBaseURL,
+		PluginHost:         pluginHostDeps,
+		IdempotencyStore:   &pgIdempotencyStore{pool: platformPool},
 		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
 			CredentialLimit: 600,
 			TenantLimit:     6000,
@@ -264,78 +282,375 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	return deps, pool, platformPool, relay, nil
 }
 
-func derivePluginInternalSecret(principalSecret, pepper string) string {
-	if env := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); env != "" {
-		return env
+func autoImportBundledPlugins(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service) {
+	if pluginSvc == nil {
+		return
 	}
-	key := strings.TrimSpace(principalSecret)
-	if key == "" {
-		key = strings.TrimSpace(pepper)
+	dir := strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	if dir == "" {
+		dir = "/usr/share/urmail/plugins"
 	}
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte("urmail-plugin-internal-v1"))
-	return hex.EncodeToString(mac.Sum(nil))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".urplug") {
+			continue
+		}
+		archiveBytes, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			if logger != nil {
+				logger.Warn("read bundled plugin archive failed", zap.String("file", entry.Name()), zap.Error(err))
+			}
+			continue
+		}
+		if _, err := pluginSvc.InstallPackage(ctx, archiveBytes, false); err != nil {
+			if logger != nil {
+				logger.Debug("bundled plugin auto-import skipped", zap.String("file", entry.Name()), zap.Error(err))
+			}
+		}
+	}
 }
 
-func forwardOutboxEventToTelegramPlugin(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service, client *http.Client, internalSecret string, ev outbox.Event) {
-	if pluginSvc == nil || client == nil {
-		return
-	}
-	pl, err := pluginSvc.GetPlugin(ctx, "telegram-bot")
-	if err != nil || !pl.ApprovedByOperator || !pl.Enabled {
-		return
-	}
+type oauthPluginAuthenticator struct {
+	oauth   *oauth.Service
+	plugins *plugin.Service
+}
 
-	var probe struct {
-		Type string `json:"type"`
+func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken string) (PluginIdentity, error) {
+	if a.oauth == nil || a.plugins == nil {
+		return PluginIdentity{}, ErrPluginUnauthorized
 	}
-	_ = json.Unmarshal(ev.Payload, &probe)
-	body := ev.Payload
-	if probe.Type == "" {
-		wrapped, err := json.Marshal(map[string]any{
-			"id":          strconv.FormatInt(ev.ID, 10),
-			"type":        ev.EventType,
-			"tenant_id":   strconv.FormatInt(ev.TenantID, 10),
-			"occurred_at": ev.CreatedAt.UTC(),
-			"data":        ev.Payload,
-		})
-		if err != nil {
-			logger.Warn("telegram plugin event marshal failed", zap.Error(err), zap.Int64("event_id", ev.ID))
-			return
+	info, err := a.oauth.VerifyAccessToken(ctx, bearerToken)
+	if err != nil || info == nil {
+		return PluginIdentity{}, ErrPluginUnauthorized
+	}
+	all, err := a.plugins.ListPlugins(ctx)
+	if err != nil {
+		return PluginIdentity{}, ErrPluginUnauthorized
+	}
+	for _, pl := range all {
+		if pl.OAuthClientID == info.ClientID && pl.Enabled {
+			return PluginIdentity{
+				PluginID:       pl.ID,
+				ApprovedScopes: pl.ApprovedScopes,
+			}, nil
 		}
-		body = wrapped
 	}
+	return PluginIdentity{}, ErrPluginUnauthorized
+}
 
-	now := time.Now().UTC()
-	msgID := fmt.Sprintf("msg_%d_tg", ev.ID)
-	sig, err := webhooks.Sign([]byte(internalSecret), msgID, now, body)
-	if err != nil {
-		logger.Warn("telegram plugin event sign failed", zap.Error(err), zap.Int64("event_id", ev.ID))
-		return
-	}
+type pgPluginHostStore struct {
+	plugins *plugin.Service
+	pool    *pgxpool.Pool
+	pepper  string
+}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://127.0.0.1:18082/events", bytes.NewReader(body))
+func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string) (PluginSelfConfig, error) {
+	pl, err := s.plugins.GetPlugin(ctx, pluginID)
 	if err != nil {
-		logger.Warn("telegram plugin event request failed", zap.Error(err), zap.Int64("event_id", ev.ID))
-		return
+		return PluginSelfConfig{}, ErrPluginNotFound
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-UrMail-Plugin-Secret", internalSecret)
-	req.Header.Set("webhook-id", msgID)
-	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
-	req.Header.Set("webhook-signature", sig)
+	plain, err := s.plugins.GetPluginConfigDecrypted(ctx, pluginID, s.pepper)
+	if err != nil {
+		return PluginSelfConfig{}, err
+	}
+	cfgMap := map[string]any{}
+	if len(plain) > 0 {
+		_ = json.Unmarshal(plain, &cfgMap)
+	}
+	policy, _ := cfgMap["content_policy"].(string)
+	if policy == "" {
+		policy = ContentPolicyNotifyOnly
+	}
+	return PluginSelfConfig{
+		PluginID:       pl.ID,
+		Version:        pl.ActiveVersion,
+		ApprovedScopes: pl.ApprovedScopes,
+		ApprovedHosts:  pl.ApprovedHosts,
+		ContentPolicy:  policy,
+		Config:         cfgMap,
+	}, nil
+}
 
-	resp, err := client.Do(req)
+func (s *pgPluginHostStore) PreviewBindToken(ctx context.Context, pluginID, rawToken string) (BindTokenPreview, error) {
+	sum := sha256.Sum256([]byte(rawToken))
+	tok, err := s.plugins.PreviewBindToken(ctx, 1, hex.EncodeToString(sum[:]))
+	if err != nil || tok.PluginID != pluginID {
+		return BindTokenPreview{}, ErrPluginInvalidToken
+	}
+	var email string
+	if s.pool != nil {
+		_ = s.pool.QueryRow(ctx, `SELECT email FROM public.mailboxes WHERE id = $1 AND tenant_id = $2`, tok.MailboxID, tok.TenantID).Scan(&email)
+	}
+	return BindTokenPreview{
+		Token:           rawToken,
+		MailboxID:       tok.MailboxID,
+		Email:           email,
+		DelegatedScopes: tok.DelegatedScopes,
+		ExpiresAt:       tok.ExpiresAt,
+	}, nil
+}
+
+func (s *pgPluginHostStore) ConsumeBindToken(ctx context.Context, pluginID string, req ConsumeBindTokenRequest) (PluginAccountLink, error) {
+	sum := sha256.Sum256([]byte(req.Token))
+	var chatID *int64
+	if strings.TrimSpace(req.ExternalChatID) != "" {
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(req.ExternalChatID), 10, 64); err == nil {
+			chatID = &parsed
+		}
+	}
+	prefsRaw, _ := json.Marshal(req.Preferences)
+	rec, err := s.plugins.ConsumeBindToken(ctx, 1, hex.EncodeToString(sum[:]), req.ExternalSubject, chatID, prefsRaw)
 	if err != nil {
-		logger.Warn("telegram plugin event forward failed", zap.Error(err), zap.Int64("event_id", ev.ID))
-		return
+		return PluginAccountLink{}, ErrPluginInvalidToken
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		logger.Warn("telegram plugin event forward non-2xx", zap.Int("status", resp.StatusCode), zap.Int64("event_id", ev.ID))
+	if rec.PluginID != pluginID {
+		return PluginAccountLink{}, ErrPluginInvalidToken
 	}
+	return mapAccountLink(rec), nil
+}
+
+func (s *pgPluginHostStore) CancelBindToken(ctx context.Context, _ string, rawToken string) error {
+	sum := sha256.Sum256([]byte(rawToken))
+	return s.plugins.CancelBindToken(ctx, 1, hex.EncodeToString(sum[:]))
+}
+
+func (s *pgPluginHostStore) ListAccountLinks(ctx context.Context, pluginID string, filter AccountLinkFilter) ([]PluginAccountLink, error) {
+	recs, err := s.plugins.ListAccountLinks(ctx, 1, plugin.AccountLinkFilter{
+		PluginID:        pluginID,
+		MailboxID:       filter.MailboxID,
+		ExternalSubject: filter.ExternalSubject,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginAccountLink, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, mapAccountLink(r))
+	}
+	return out, nil
+}
+
+func (s *pgPluginHostStore) GetActiveMailboxLink(ctx context.Context, pluginID string, mailboxID int64) (PluginAccountLink, error) {
+	recs, err := s.plugins.ListAccountLinks(ctx, 1, plugin.AccountLinkFilter{
+		PluginID:  pluginID,
+		MailboxID: mailboxID,
+	})
+	if err != nil || len(recs) == 0 {
+		return PluginAccountLink{}, ErrPluginDelegationMissing
+	}
+	return mapAccountLink(recs[0]), nil
+}
+
+func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, _ string, linkID int64, patch AccountLinkPatch) (PluginAccountLink, error) {
+	prefsRaw, _ := json.Marshal(patch.Preferences)
+	rec, err := s.plugins.UpdateAccountLink(ctx, 1, linkID, prefsRaw, patch.IsActiveSelection)
+	if err != nil {
+		return PluginAccountLink{}, ErrPluginNotFound
+	}
+	return mapAccountLink(rec), nil
+}
+
+func (s *pgPluginHostStore) DeleteAccountLink(ctx context.Context, _ string, linkID int64) error {
+	if err := s.plugins.RevokeAccountLink(ctx, 1, linkID); err != nil {
+		return ErrPluginNotFound
+	}
+	return nil
+}
+
+func (s *pgPluginHostStore) ListKV(ctx context.Context, pluginID, prefix string) ([]PluginKVEntry, error) {
+	recs, err := s.plugins.KVList(ctx, pluginID, prefix, 100)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginKVEntry, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, PluginKVEntry{
+			Key:       r.Key,
+			ValueB64:  base64.StdEncoding.EncodeToString(r.Value),
+			ExpiresAt: r.ExpiresAt,
+		})
+	}
+	return out, nil
+}
+
+func (s *pgPluginHostStore) GetKV(ctx context.Context, pluginID, key string) (PluginKVEntry, error) {
+	rec, err := s.plugins.KVGet(ctx, pluginID, key)
+	if err != nil {
+		return PluginKVEntry{}, ErrPluginNotFound
+	}
+	return PluginKVEntry{
+		Key:       rec.Key,
+		ValueB64:  base64.StdEncoding.EncodeToString(rec.Value),
+		ExpiresAt: rec.ExpiresAt,
+	}, nil
+}
+
+func (s *pgPluginHostStore) PutKV(ctx context.Context, pluginID, key string, value []byte, ttlSeconds *int64) error {
+	var ttl int64
+	if ttlSeconds != nil {
+		ttl = *ttlSeconds
+	}
+	return s.plugins.KVPut(ctx, pluginID, key, value, ttl)
+}
+
+func (s *pgPluginHostStore) DeleteKV(ctx context.Context, pluginID, key string) error {
+	return s.plugins.KVDelete(ctx, pluginID, key)
+}
+
+func (s *pgPluginHostStore) AckEventDelivery(_ context.Context, _, _ string) error {
+	return nil
+}
+
+func mapAccountLink(r plugin.AccountLinkRecord) PluginAccountLink {
+	var prefs map[string]any
+	if len(r.Preferences) > 0 {
+		_ = json.Unmarshal(r.Preferences, &prefs)
+	}
+	var chatID string
+	if r.ExternalChatID != nil {
+		chatID = strconv.FormatInt(*r.ExternalChatID, 10)
+	}
+	return PluginAccountLink{
+		ID:                r.ID,
+		PluginID:          r.PluginID,
+		MailboxID:         r.MailboxID,
+		ExternalSubject:   r.ExternalSubject,
+		ExternalChatID:    chatID,
+		DelegatedScopes:   r.DelegatedScopes,
+		IsActiveSelection: r.IsActiveSelection,
+		Preferences:       prefs,
+		CreatedAt:         r.CreatedAt,
+		RevokedAt:         r.RevokedAt,
+	}
+}
+
+type pgPluginApprovalResponder struct {
+	plugins *plugin.Service
+}
+
+func (r *pgPluginApprovalResponder) RespondChallenge(ctx context.Context, _ string, challengeID string, req PluginApprovalRespondRequest) (PluginApprovalRespondResult, error) {
+	sum := sha256.Sum256([]byte(req.Token))
+	decision := "denied"
+	if req.Decision == "approve" {
+		decision = "approved"
+	}
+	rec, err := r.plugins.RespondApprovalChallenge(ctx, challengeID, hex.EncodeToString(sum[:]), decision)
+	if err != nil {
+		return PluginApprovalRespondResult{}, ErrPluginChallengeExpired
+	}
+	respondedAt := time.Now().UTC()
+	if rec.RespondedAt != nil {
+		respondedAt = *rec.RespondedAt
+	}
+	return PluginApprovalRespondResult{
+		ChallengeID: rec.ID,
+		Status:      rec.Status,
+		Decision:    req.Decision,
+		ResolvedAt:  respondedAt,
+	}, nil
+}
+
+type pgPluginOpsReader struct {
+	ops *opsopenapi.Service
+}
+
+func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, error) {
+	if r.ops == nil {
+		return map[string]any{}, nil
+	}
+	return map[string]any{"status": "ok"}, nil
+}
+
+func (r *pgPluginOpsReader) ListAlerts(_ context.Context, _ int) ([]map[string]any, error) {
+	return []map[string]any{}, nil
+}
+
+type pgPluginDeliveryStore struct {
+	pool    *pgxpool.Pool
+	baseURL string
+}
+
+func (s *pgPluginDeliveryStore) ListSubscribedPlugins(ctx context.Context, _ int64, eventType string) ([]webhook.PluginSubscription, error) {
+	if s == nil || s.pool == nil {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT sub.plugin_id, sub.event_type, sub.enabled, p.oauth_client_id
+		 FROM integration.plugin_event_subscriptions sub
+		 JOIN integration.plugins p ON p.id = sub.plugin_id
+		 WHERE sub.event_type = $1
+		   AND sub.enabled = true
+		   AND p.enabled = true`,
+		eventType,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []webhook.PluginSubscription
+	for rows.Next() {
+		var sub webhook.PluginSubscription
+		var oauthClientID string
+		if err := rows.Scan(&sub.PluginID, &sub.EventType, &sub.Enabled, &oauthClientID); err != nil {
+			return nil, err
+		}
+		if s.baseURL != "" {
+			sub.TargetURL = strings.TrimRight(s.baseURL, "/") + "/internal/plugins/" + sub.PluginID + "/events"
+		}
+		sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
+		sub.SigningSecret = sum[:]
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+func (s *pgPluginDeliveryStore) GetPluginSubscription(ctx context.Context, pluginID, eventType string) (webhook.PluginSubscription, error) {
+	if s == nil || s.pool == nil {
+		return webhook.PluginSubscription{}, webhook.ErrPluginDeliveryNotFound
+	}
+	var sub webhook.PluginSubscription
+	var oauthClientID string
+	err := s.pool.QueryRow(ctx,
+		`SELECT sub.plugin_id, sub.event_type, sub.enabled, p.oauth_client_id
+		 FROM integration.plugin_event_subscriptions sub
+		 JOIN integration.plugins p ON p.id = sub.plugin_id
+		 WHERE sub.plugin_id = $1 AND sub.event_type = $2`,
+		pluginID, eventType,
+	).Scan(&sub.PluginID, &sub.EventType, &sub.Enabled, &oauthClientID)
+	if err != nil {
+		return webhook.PluginSubscription{}, webhook.ErrPluginDeliveryNotFound
+	}
+	sum := sha256.Sum256([]byte(sub.PluginID + ":" + oauthClientID))
+	sub.SigningSecret = sum[:]
+	return sub, nil
+}
+
+func (s *pgPluginDeliveryStore) CreatePluginDelivery(_ context.Context, _ webhook.PluginDelivery) (int64, error) {
+	return time.Now().UTC().UnixNano(), nil
+}
+
+func (s *pgPluginDeliveryStore) GetPluginDelivery(_ context.Context, _ int64) (webhook.PluginDelivery, error) {
+	return webhook.PluginDelivery{}, webhook.ErrPluginDeliveryNotFound
+}
+
+func (s *pgPluginDeliveryStore) ListDuePluginDeliveries(_ context.Context, _ time.Time, _ int) ([]webhook.PluginDelivery, error) {
+	return nil, nil
+}
+
+func (s *pgPluginDeliveryStore) MarkPluginDeliverySucceeded(_ context.Context, _ int64, _ string, _ int, _ time.Time) error {
+	return nil
+}
+
+func (s *pgPluginDeliveryStore) MarkPluginDeliveryFailed(_ context.Context, _ int64, _ string, _ int, _ *int, _ string, _ *time.Time, _ time.Time, _ bool, _ string) error {
+	return nil
+}
+
+func (s *pgPluginDeliveryStore) MarkPluginDeliveryAcked(_ context.Context, _ int64, _ string, _ time.Time) error {
+	return nil
 }
 
 type pgSSOProvisioner struct {

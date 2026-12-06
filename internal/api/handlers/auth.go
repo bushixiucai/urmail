@@ -22,8 +22,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/telegrambridge"
 )
 
 // dummyPasswordHash is verified against whenever a login names an unknown
@@ -89,8 +89,8 @@ type AuthHandler struct {
 	PanelDomain string
 	// Issuer overrides the TOTP authenticator issuer name (defaults to "urMail").
 	Issuer string
-	// Telegram bridges panel bindings, Push MFA challenges, and anomaly outbox events.
-	Telegram *telegrambridge.Store
+	// Approval bridges generic plugin approval channels, Push MFA challenges, and anomaly outbox events.
+	Approval *approval.Store
 	// AdminStore loads single-platform RBAC permissions and primary workspace ID.
 	AdminStore middleware.AdminAccessStore
 }
@@ -281,7 +281,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"mfa_required":            true,
 			"mfa_token":               mfaToken,
-			"telegram_push_available": h.telegramPushAvailable(c.Request.Context(), user.ID),
+			"push_approval_available": h.pushApprovalAvailable(c.Request.Context(), user.ID),
+			"telegram_push_available": h.pushApprovalAvailable(c.Request.Context(), user.ID),
 		})
 		return
 	}
@@ -708,15 +709,11 @@ func panelPasswordMatches(c *gin.Context, password, hash string) (bool, bool) {
 	return matches, true
 }
 
-func (h *AuthHandler) telegramPushAvailable(ctx context.Context, userID int64) bool {
-	if h == nil || h.Telegram == nil || userID <= 0 {
+func (h *AuthHandler) pushApprovalAvailable(ctx context.Context, userID int64) bool {
+	if h == nil || h.Approval == nil || userID <= 0 {
 		return false
 	}
-	rt, err := h.Telegram.GetRuntimeConfig(ctx)
-	if err != nil || !rt.Enabled {
-		return false
-	}
-	ok, err := h.Telegram.HasPanelBinding(ctx, userID)
+	ok, err := h.Approval.HasApprovalChannel(ctx, userID)
 	return err == nil && ok
 }
 
@@ -737,7 +734,7 @@ const (
 )
 
 func (h *AuthHandler) recordFailedLoginAnomaly(c *gin.Context, email string, userID int64) {
-	if h == nil || h.Telegram == nil {
+	if h == nil || h.Approval == nil {
 		return
 	}
 	now := time.Now().UTC()
@@ -785,10 +782,10 @@ func (h *AuthHandler) recordFailedLoginAnomaly(c *gin.Context, email string, use
 					p[k] = v
 				}
 				p["tenant_id"] = t.ID
-				_ = h.Telegram.EmitOutboxEvent(ctx, t.ID, "auth.login_failed_anomaly.v1", p)
+				_ = h.Approval.EmitOutboxEvent(ctx, t.ID, "auth.login_failed_anomaly.v1", p)
 			}
 			return
 		}
 	}
-	_ = h.Telegram.EmitOutboxEvent(ctx, 0, "auth.login_failed_anomaly.v1", payload)
+	_ = h.Approval.EmitOutboxEvent(ctx, 0, "auth.login_failed_anomaly.v1", payload)
 }

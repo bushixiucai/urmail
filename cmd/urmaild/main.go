@@ -44,7 +44,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/notify"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
-	"github.com/bushixiucai/urmail/internal/telegrambridge"
+	"github.com/bushixiucai/urmail/internal/services/integration/approval"
+	"github.com/bushixiucai/urmail/internal/services/integration/watcher"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -449,30 +450,19 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		go schedWorker.Run(ctx)
 	}
 
-	platformConfigPepper := strings.TrimSpace(os.Getenv("URMAIL_API_KEY_PEPPER"))
-	if platformConfigPepper == "" {
-		platformConfigPepper = strings.TrimSpace(os.Getenv("URMAIL_PRINCIPAL_SECRET"))
-	}
-	pluginInternalSecret := telegrambridge.DeriveInternalSecret(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"), os.Getenv("URMAIL_PRINCIPAL_SECRET"))
-	telegramStore := &telegrambridge.Store{
-		AppPool:      appPool,
+	approvalStore := &approval.Store{
 		PlatformPool: platformPool,
-		Pepper:       platformConfigPepper,
-		Secrets:      secretBox,
 	}
-	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() && secretBox != nil {
-		telegramWatcher := &telegrambridge.Watcher{
-			Store: &telegrambridge.Store{
-				AppPool:      appPool,
-				PlatformPool: backgroundPool,
-				Pepper:       platformConfigPepper,
-				Secrets:      secretBox,
-			},
-			Dialer:  webmail.NetDialer{Addr: cfg.IMAPAddr},
-			Secrets: secretBox,
-			Logger:  logger,
+	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() {
+		inboundWatcher := &watcher.Watcher{
+			AppPool:      appPool,
+			PlatformPool: backgroundPool,
+			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr},
+			MasterUser:   strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")),
+			MasterSecret: strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")),
+			Logger:       logger,
 		}
-		go telegramWatcher.Run(ctx)
+		go inboundWatcher.Run(ctx)
 	}
 	var queueReader handlers.QueueReader
 	if !cfg.DevMode {
@@ -537,9 +527,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MarketingTokens:       tokenVerifier,
 		MarketingEnabled:      cfg.MarketingEnabled && !cfg.WorkersHeld,
 		RoundcubeBridgeKey:    cfg.RoundcubeBridgeKey,
-		TelegramStore:         telegramStore,
-		PluginInternalSecret:  pluginInternalSecret,
-		PlatformConfigPepper:  platformConfigPepper,
+		ApprovalStore:         approvalStore,
 	})
 
 	server := &http.Server{

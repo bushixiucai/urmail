@@ -90,39 +90,35 @@ func (s *PGStore) ListInstalledPlugins(ctx context.Context) ([]PluginInstallatio
 	return out, rows.Err()
 }
 
-// ListTenantPluginStates returns plugin enablement states for tenantID inside an RLS transaction.
+// ListTenantPluginStates returns plugin enablement states from integration.plugins.
 func (s *PGStore) ListTenantPluginStates(ctx context.Context, tenantID string) ([]TenantPluginState, error) {
-	tid, err := parseTenantID(tenantID)
-	if err != nil {
+	if _, err := parseTenantID(tenantID); err != nil {
+		return nil, err
+	}
+	if err := s.checkPool(); err != nil {
 		return nil, err
 	}
 
-	var out []TenantPluginState
-	err = s.withTenantTx(ctx, tid, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT tenant_id, plugin_id, enabled, created_at
-			 FROM integration.tenant_plugins
-			 WHERE tenant_id = $1
-			 ORDER BY id ASC`,
-			tid,
-		)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, enabled, COALESCE(updated_at, installed_at)
+		 FROM integration.plugins
+		 ORDER BY id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-		for rows.Next() {
-			var rowTenantID int64
-			var st TenantPluginState
-			if err := rows.Scan(&rowTenantID, &st.PluginID, &st.Enabled, &st.UpdatedAt); err != nil {
-				return err
-			}
-			st.TenantID = strconv.FormatInt(rowTenantID, 10)
-			out = append(out, st)
+	var out []TenantPluginState
+	for rows.Next() {
+		var st TenantPluginState
+		if err := rows.Scan(&st.PluginID, &st.Enabled, &st.UpdatedAt); err != nil {
+			return nil, err
 		}
-		return rows.Err()
-	})
-	return out, err
+		st.TenantID = strings.TrimSpace(tenantID)
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 // ListTenantOAuthApps returns tenant-scoped OAuth client authorizations from identity.oauth_clients.

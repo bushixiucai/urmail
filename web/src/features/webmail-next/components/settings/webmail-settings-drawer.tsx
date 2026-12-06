@@ -20,7 +20,7 @@ import {
   Palette,
   FileText,
   Upload,
-  Send,
+  Plug,
   Settings as SettingsIcon,
 } from "lucide-react";
 import type { ReadMarkDelay } from "../../use-webmail-preferences";
@@ -75,15 +75,17 @@ const ImportMigrationSection = lazy(() =>
     default: module.ImportMigrationSection,
   })),
 );
-const MailboxTelegramSection = lazy(() =>
-  import("@/features/webmail/mailbox-telegram-section").then((module) => ({
-    default: module.MailboxTelegramSection,
-  })),
+const MailboxConnectedAppsSection = lazy(() =>
+  import("@/features/webmail/mailbox-connected-apps-section").then(
+    (module) => ({
+      default: module.MailboxConnectedAppsSection,
+    }),
+  ),
 );
 
 export type SettingsTab =
   | "account"
-  | "telegram"
+  | "connected_apps"
   | "quota"
   | "signatures"
   | "snippets"
@@ -170,9 +172,9 @@ export function WebmailSettingsDrawer({
         icon: KeyRound,
       },
       {
-        key: "telegram",
-        label: t("settings.nav.telegram", "Telegram Bot"),
-        icon: Send,
+        key: "connected_apps",
+        label: t("settings.nav.connected_apps", "Connected Apps"),
+        icon: Plug,
       },
       {
         key: "privacy",
@@ -304,20 +306,20 @@ export function WebmailSettingsDrawer({
               }
             >
               {activeTab === "account" && <AccountSecuritySection />}
-              {activeTab === "telegram" && (
+              {activeTab === "connected_apps" && (
                 <section
-                  data-testid="settings-telegram-section"
+                  data-testid="settings-connected-apps-section"
                   className="space-y-4"
                 >
                   <div>
                     <h2 className="text-sm font-semibold text-[var(--vellum-ink)]">
-                      {t("page.webmail.telegram.title")}
+                      {t("page.webmail.connected_apps.title")}
                     </h2>
                     <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
-                      {t("page.webmail.telegram.unbound_desc")}
+                      {t("page.webmail.connected_apps.desc")}
                     </p>
                   </div>
-                  <MailboxTelegramSection />
+                  <MailboxConnectedAppsSection />
                 </section>
               )}
               {activeTab === "privacy" && (

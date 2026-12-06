@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -108,15 +109,114 @@ function ArrayFieldInput({
   );
 }
 
+interface SecretFieldInputProps {
+  id: string;
+  label: string;
+  description?: string;
+  value: unknown;
+  required?: boolean;
+  configured?: boolean;
+  onChange: (next: string) => void;
+}
+
+const MASKED_SECRET_SENTINEL = "********";
+
+function SecretFieldInput({
+  id,
+  label,
+  description,
+  value,
+  required,
+  configured,
+  onChange,
+}: SecretFieldInputProps) {
+  const { t } = useTranslation();
+  const [cleared, setCleared] = useState(false);
+
+  const isMaskedSentinel = value === MASKED_SECRET_SENTINEL;
+  const isConfigured = !cleared && (Boolean(configured) || isMaskedSentinel);
+  const displayValue =
+    isMaskedSentinel || (isConfigured && value === undefined)
+      ? ""
+      : typeof value === "string"
+        ? value
+        : "";
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="text-xs font-medium">
+          {label}
+          {required && !isConfigured && (
+            <span className="text-destructive ml-0.5">*</span>
+          )}
+        </label>
+        <div className="flex items-center gap-2">
+          {isConfigured && (
+            <Badge variant="success" className="text-[11px]">
+              {t("page.open_platform.plugins.secret_configured")}
+            </Badge>
+          )}
+          {isConfigured && (
+            <button
+              type="button"
+              onClick={() => {
+                setCleared(true);
+                onChange("");
+              }}
+              className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {t("page.open_platform.plugins.secret_clear")}
+            </button>
+          )}
+          {cleared && (
+            <button
+              type="button"
+              onClick={() => {
+                setCleared(false);
+                onChange(MASKED_SECRET_SENTINEL);
+              }}
+              className="text-[11px] underline text-primary cursor-pointer"
+            >
+              {t("page.open_platform.plugins.secret_keep_existing")}
+            </button>
+          )}
+        </div>
+      </div>
+      <Input
+        id={id}
+        type="password"
+        autoComplete="new-password"
+        value={displayValue}
+        placeholder={
+          isConfigured
+            ? t("page.open_platform.plugins.secret_keep_placeholder")
+            : undefined
+        }
+        onChange={(e) => {
+          setCleared(false);
+          onChange(e.target.value);
+        }}
+        required={required && !isConfigured}
+      />
+      {description && (
+        <p className="text-[11px] text-muted-foreground">{description}</p>
+      )}
+    </div>
+  );
+}
+
 interface JsonSchemaFormProps {
   schema?: Record<string, unknown>;
   value: Record<string, unknown>;
+  configuredFields?: Record<string, boolean>;
   onChange: (next: Record<string, unknown>) => void;
 }
 
 export function JsonSchemaForm({
   schema,
   value,
+  configuredFields,
   onChange,
 }: JsonSchemaFormProps) {
   const { t } = useTranslation();
@@ -191,7 +291,15 @@ export function JsonSchemaForm({
         </button>
       </div>
       {Object.entries(props).map(([key, prop]) =>
-        renderSchemaField(key, prop, value, onChange, required.has(key)),
+        renderSchemaField(
+          key,
+          prop,
+          value,
+          onChange,
+          required.has(key),
+          "",
+          configuredFields,
+        ),
       )}
     </div>
   );
@@ -204,6 +312,7 @@ function renderSchemaField(
   onChange: (next: Record<string, unknown>) => void,
   isReq: boolean,
   prefix = "",
+  configuredFields?: Record<string, boolean>,
 ) {
   const fieldId = prefix ? `${prefix}.${key}` : key;
   const currentVal = value[key] ?? prop.default;
@@ -316,6 +425,7 @@ function renderSchemaField(
               (nextChild) => onChange({ ...value, [key]: nextChild }),
               false,
               fieldId,
+              configuredFields,
             ),
           )}
         </div>
@@ -329,6 +439,21 @@ function renderSchemaField(
     key.toLowerCase().includes("secret") ||
     key.toLowerCase().includes("token");
 
+  if (isSecret) {
+    return (
+      <SecretFieldInput
+        key={fieldId}
+        id={fieldId}
+        label={label}
+        description={prop.description}
+        value={currentVal}
+        required={isReq}
+        configured={configuredFields?.[fieldId]}
+        onChange={(next) => onChange({ ...value, [key]: next })}
+      />
+    );
+  }
+
   return (
     <div key={fieldId} className="space-y-1">
       <label htmlFor={fieldId} className="text-xs font-medium">
@@ -337,7 +462,7 @@ function renderSchemaField(
       </label>
       <Input
         id={fieldId}
-        type={isSecret ? "password" : isNumeric ? "number" : "text"}
+        type={isNumeric ? "number" : "text"}
         value={currentVal === undefined ? "" : String(currentVal)}
         onChange={(e) => {
           const v = e.target.value;

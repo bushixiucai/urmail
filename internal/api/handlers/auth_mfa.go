@@ -23,9 +23,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
-	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/telegrambridge"
 )
 
 const (
@@ -514,7 +513,8 @@ func (h *AuthHandler) MFAStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"mfa_enabled":             user.MfaEnabled,
 		"pending":                 !user.MfaEnabled && user.MfaSecret.Valid && user.MfaSecret.String != "",
-		"telegram_push_available": h.telegramPushAvailable(c.Request.Context(), userID),
+		"push_approval_available": h.pushApprovalAvailable(c.Request.Context(), userID),
+		"telegram_push_available": h.pushApprovalAvailable(c.Request.Context(), userID),
 	})
 }
 
@@ -691,158 +691,10 @@ func (s *mfaTokenStore) failed(token string) {
 	}
 }
 
-func buildAuthTelegramBindingResponse(c *gin.Context, h *AuthHandler, userID int64, rt telegrambridge.RuntimeConfig, pb *telegrambridge.PanelBinding) gin.H {
-	var isPlatformAdmin, isTenantAdmin bool
-	if h != nil && h.AdminStore != nil {
-		if access, err := h.AdminStore.LoadAdminAccess(c.Request.Context(), userID); err == nil && access != nil {
-			isTenantAdmin = true
-			isPlatformAdmin = access.IsSuperAdmin ||
-				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemRead) ||
-				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemManage) ||
-				rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermMonitoringRead)
-		}
-	} else {
-		role := middleware.GetRole(c)
-		isPlatformAdmin = role == "platform_admin"
-		isTenantAdmin = role == "platform_admin" || role == "tenant_admin"
-	}
-
-	var telegramUsername string
-	var receiveOpsAlerts, receiveTenantAlerts bool
-	if pb != nil {
-		telegramUsername = pb.TelegramUsername
-		receiveOpsAlerts = pb.ReceiveOpsAlerts
-		receiveTenantAlerts = pb.ReceiveTenantAlerts
-	}
-	return gin.H{
-		"enabled":               rt.Enabled,
-		"plugin_enabled":        rt.Enabled,
-		"bot_username":          rt.BotUsername,
-		"bound":                 pb != nil,
-		"binding":               pb,
-		"telegram_username":     telegramUsername,
-		"receive_ops_alerts":    receiveOpsAlerts,
-		"receive_tenant_alerts": receiveTenantAlerts,
-		"is_platform_admin":     isPlatformAdmin,
-		"is_tenant_admin":       isTenantAdmin,
-	}
-}
-
-// GetTelegramBinding returns the authenticated panel user's Telegram binding status.
-func (h *AuthHandler) GetTelegramBinding(c *gin.Context) {
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
-		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
-		return
-	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
-		return
-	}
-	rt, err := h.Telegram.GetRuntimeConfig(c.Request.Context())
-	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-		return
-	}
-	pb, err := h.Telegram.GetPanelBindingByUser(c.Request.Context(), userID)
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-	c.JSON(http.StatusOK, buildAuthTelegramBindingResponse(c, h, userID, rt, pb))
-}
-
-// UpdateTelegramBinding updates alert toggles for the authenticated panel user.
-func (h *AuthHandler) UpdateTelegramBinding(c *gin.Context) {
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
-		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
-		return
-	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
-		return
-	}
-	var req struct {
-		ReceiveOpsAlerts    *bool `json:"receive_ops_alerts"`
-		ReceiveTenantAlerts *bool `json:"receive_tenant_alerts"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
-		return
-	}
-	rt, err := h.Telegram.GetRuntimeConfig(c.Request.Context())
-	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-		return
-	}
-	pb, err := h.Telegram.UpdatePanelBindingAlerts(c.Request.Context(), userID, req.ReceiveOpsAlerts, req.ReceiveTenantAlerts)
-	if errors.Is(err, telegrambridge.ErrBindingNotFound) {
-		authError(c, http.StatusNotFound, "BINDING_NOT_FOUND")
-		return
-	}
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-	c.JSON(http.StatusOK, buildAuthTelegramBindingResponse(c, h, userID, rt, pb))
-}
-
-// DeleteTelegramBinding unbinds Telegram from the authenticated panel user.
-func (h *AuthHandler) DeleteTelegramBinding(c *gin.Context) {
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
-		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
-		return
-	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
-		return
-	}
-	if err := h.Telegram.DeletePanelBinding(c.Request.Context(), userID); err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
-}
-
-// CreateTelegramBindToken generates a one-time 5-minute Deep Link token for panel binding.
-func (h *AuthHandler) CreateTelegramBindToken(c *gin.Context) {
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
-		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
-		return
-	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
-		return
-	}
-	rt, err := h.Telegram.GetRuntimeConfig(c.Request.Context())
-	if err != nil || !rt.Enabled || rt.BotUsername == "" {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_NOT_CONFIGURED")
-		return
-	}
-	locale := "zh-CN"
-	if user, uErr := h.Store.GetUserByID(authScopeContext(c), userID); uErr == nil && user.Locale != "" {
-		locale = user.Locale
-	}
-	tok, exp, err := h.Telegram.CreateBindToken(c.Request.Context(), "panel", 0, userID, 0, "", nil, "", locale)
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"token":        tok,
-		"deep_link":    "https://t.me/" + rt.BotUsername + "?start=bind_" + tok,
-		"bot_username": rt.BotUsername,
-		"expires_at":   exp.Format(time.RFC3339),
-	})
-}
-
-// PushMFAStart initiates a 60s Push MFA approval request via Telegram for a pending login.
+// PushMFAStart initiates a 60s Push MFA approval request via subscribed approval plugins.
 func (h *AuthHandler) PushMFAStart(c *gin.Context) {
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
+	if h.Approval == nil {
+		authError(c, http.StatusServiceUnavailable, "APPROVAL_UNAVAILABLE")
 		return
 	}
 	var req struct {
@@ -863,9 +715,9 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "SESSION_ORIGIN_MISMATCH")
 		return
 	}
-	pb, err := h.Telegram.GetPanelBindingByUser(c.Request.Context(), pending.UserID)
-	if err != nil || pb == nil {
-		authError(c, http.StatusBadRequest, "TELEGRAM_NOT_BOUND")
+	hasChannel, err := h.Approval.HasApprovalChannel(c.Request.Context(), pending.UserID)
+	if err != nil || !hasChannel {
+		authError(c, http.StatusBadRequest, "APPROVAL_CHANNEL_NOT_BOUND")
 		return
 	}
 	user, err := h.Store.GetUserByID(authScopeContext(c), pending.UserID)
@@ -873,25 +725,24 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
-	ch, err := h.Telegram.CreatePushChallenge(c.Request.Context(), "login_mfa", pending.UserID, req.MFAToken, middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
+	ch, plainToken, err := h.Approval.CreateChallenge(c.Request.Context(), "login_mfa", pending.UserID, req.MFAToken, middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	_ = h.Telegram.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
-		"challenge_id":     ch.ChallengeID,
-		"purpose":          "login_mfa",
-		"user_id":          pending.UserID,
-		"email":            user.Email,
-		"telegram_chat_id": pb.TelegramChatID,
-		"locale":           pb.Locale,
-		"origin_host":      ch.OriginHost,
-		"request_ip":       ch.RequestIP,
-		"user_agent":       ch.UserAgent,
-		"expires_at":       ch.ExpiresAt.Format(time.RFC3339),
+	_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
+		"challenge_id":    ch.ID,
+		"challenge_token": plainToken,
+		"purpose":         "login_mfa",
+		"user_id":         pending.UserID,
+		"email":           user.Email,
+		"origin_host":     ch.OriginHost,
+		"request_ip":      ch.RequestIP,
+		"user_agent":      ch.UserAgent,
+		"expires_at":      ch.ExpiresAt.Format(time.RFC3339),
 	})
 	c.JSON(http.StatusOK, gin.H{
-		"challenge_id": ch.ChallengeID,
+		"challenge_id": ch.ID,
 		"status":       ch.Status,
 		"expires_at":   ch.ExpiresAt.Format(time.RFC3339),
 	})
@@ -899,8 +750,8 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 
 // PushMFAStatus polls a Push MFA challenge and establishes a session once approved.
 func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
+	if h.Approval == nil {
+		authError(c, http.StatusServiceUnavailable, "APPROVAL_UNAVAILABLE")
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
@@ -908,8 +759,8 @@ func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	ch, err := h.Telegram.GetPushChallenge(c.Request.Context(), id)
-	if errors.Is(err, telegrambridge.ErrChallengeNotFound) {
+	ch, err := h.Approval.GetChallenge(c.Request.Context(), id)
+	if errors.Is(err, approval.ErrChallengeNotFound) {
 		authError(c, http.StatusNotFound, "CHALLENGE_NOT_FOUND")
 		return
 	}
@@ -923,19 +774,19 @@ func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
 	}
 	if ch.Status != "approved" {
 		c.JSON(http.StatusOK, gin.H{
-			"challenge_id": ch.ChallengeID,
+			"challenge_id": ch.ID,
 			"status":       ch.Status,
 			"expires_at":   ch.ExpiresAt.Format(time.RFC3339),
 		})
 		return
 	}
 
-	consumed, err := h.Telegram.ConsumeApprovedPushChallenge(c.Request.Context(), id, "login_mfa", ch.UserID)
-	if err != nil {
+	mfaPendingToken := ch.MFAPendingToken
+	if _, err := h.Approval.ConsumeApprovedChallenge(c.Request.Context(), id, "login_mfa", ch.UserID); err != nil {
 		authError(c, http.StatusConflict, "CHALLENGE_ALREADY_USED")
 		return
 	}
-	pending, ok := pendingMFATokens.take(consumed.MFAPendingToken)
+	pending, ok := pendingMFATokens.take(mfaPendingToken)
 	if !ok {
 		authError(c, http.StatusBadRequest, "MFA_TOKEN_INVALID")
 		return
@@ -954,20 +805,20 @@ func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
 	h.establishSession(c, user.ID, user.Email, user.DisplayName, user.Locale, true, user.PasswordHash, pending.CredentialVersion)
 }
 
-// PushStepUpStart initiates a 60s Push Step-Up approval request via Telegram.
+// PushStepUpStart initiates a 60s Push Step-Up approval request via subscribed approval plugins.
 func (h *AuthHandler) PushStepUpStart(c *gin.Context) {
 	userID, ok := middleware.GetUserID(c)
 	if !ok {
 		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
 		return
 	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
+	if h.Approval == nil {
+		authError(c, http.StatusServiceUnavailable, "APPROVAL_UNAVAILABLE")
 		return
 	}
-	pb, err := h.Telegram.GetPanelBindingByUser(c.Request.Context(), userID)
-	if err != nil || pb == nil {
-		authError(c, http.StatusBadRequest, "TELEGRAM_NOT_BOUND")
+	hasChannel, err := h.Approval.HasApprovalChannel(c.Request.Context(), userID)
+	if err != nil || !hasChannel {
+		authError(c, http.StatusBadRequest, "APPROVAL_CHANNEL_NOT_BOUND")
 		return
 	}
 	user, err := h.Store.GetUserByID(authScopeContext(c), userID)
@@ -975,25 +826,24 @@ func (h *AuthHandler) PushStepUpStart(c *gin.Context) {
 		authError(c, http.StatusNotFound, "USER_NOT_FOUND")
 		return
 	}
-	ch, err := h.Telegram.CreatePushChallenge(c.Request.Context(), "step_up", userID, "", middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
+	ch, plainToken, err := h.Approval.CreateChallenge(c.Request.Context(), "step_up", userID, "", middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	_ = h.Telegram.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
-		"challenge_id":     ch.ChallengeID,
-		"purpose":          "step_up",
-		"user_id":          userID,
-		"email":            user.Email,
-		"telegram_chat_id": pb.TelegramChatID,
-		"locale":           pb.Locale,
-		"origin_host":      ch.OriginHost,
-		"request_ip":       ch.RequestIP,
-		"user_agent":       ch.UserAgent,
-		"expires_at":       ch.ExpiresAt.Format(time.RFC3339),
+	_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
+		"challenge_id":    ch.ID,
+		"challenge_token": plainToken,
+		"purpose":         "step_up",
+		"user_id":         userID,
+		"email":           user.Email,
+		"origin_host":     ch.OriginHost,
+		"request_ip":      ch.RequestIP,
+		"user_agent":      ch.UserAgent,
+		"expires_at":      ch.ExpiresAt.Format(time.RFC3339),
 	})
 	c.JSON(http.StatusOK, gin.H{
-		"challenge_id": ch.ChallengeID,
+		"challenge_id": ch.ID,
 		"status":       ch.Status,
 		"expires_at":   ch.ExpiresAt.Format(time.RFC3339),
 	})
@@ -1006,8 +856,8 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
 		return
 	}
-	if h.Telegram == nil {
-		authError(c, http.StatusServiceUnavailable, "TELEGRAM_UNAVAILABLE")
+	if h.Approval == nil {
+		authError(c, http.StatusServiceUnavailable, "APPROVAL_UNAVAILABLE")
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
@@ -1015,8 +865,8 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	ch, err := h.Telegram.GetPushChallenge(c.Request.Context(), id)
-	if errors.Is(err, telegrambridge.ErrChallengeNotFound) {
+	ch, err := h.Approval.GetChallenge(c.Request.Context(), id)
+	if errors.Is(err, approval.ErrChallengeNotFound) {
 		authError(c, http.StatusNotFound, "CHALLENGE_NOT_FOUND")
 		return
 	}
@@ -1030,14 +880,14 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 	}
 	if ch.Status != "approved" {
 		c.JSON(http.StatusOK, gin.H{
-			"challenge_id": ch.ChallengeID,
+			"challenge_id": ch.ID,
 			"status":       ch.Status,
 			"expires_at":   ch.ExpiresAt.Format(time.RFC3339),
 		})
 		return
 	}
 
-	if _, err := h.Telegram.ConsumeApprovedPushChallenge(c.Request.Context(), id, "step_up", userID); err != nil {
+	if _, err := h.Approval.ConsumeApprovedChallenge(c.Request.Context(), id, "step_up", userID); err != nil {
 		authError(c, http.StatusConflict, "CHALLENGE_ALREADY_USED")
 		return
 	}
@@ -1058,7 +908,7 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 	}
 	stepUpTokens[tok] = stepUpEntry{
 		UserID:     userID,
-		AuthMethod: "telegram_push",
+		AuthMethod: "push_approval",
 		ExpiresAt:  exp,
 	}
 	stepUpMu.Unlock()
@@ -1066,7 +916,7 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":        "approved",
 		"step_up_token": tok,
-		"auth_method":   "telegram_push",
+		"auth_method":   "push_approval",
 		"expires_at":    exp.Format(time.RFC3339),
 	})
 }

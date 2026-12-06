@@ -98,54 +98,69 @@ export interface WebhookDelivery {
   delivered_at?: string | null;
 }
 
+export interface PluginActionManifest {
+  id: string;
+  label_key: string;
+  kind?: string;
+}
+
 export interface PluginManifest {
   id?: string;
   name?: string;
   description?: string;
   version?: string;
+  publisher?: string;
+  license?: string;
+  min_host_version?: string;
   scopes?: string[];
+  delegated_scopes?: string[];
+  high_risk_scopes?: string[];
   events?: string[];
+  allowed_hosts?: string[];
+  actions?: PluginActionManifest[];
   homepage_url?: string;
   config_schema?: Record<string, unknown>;
-  platform_config_schema?: Record<string, unknown>;
-  ui_slots?: Array<{
-    slot: string;
-    label_key?: string;
-    iframe_url: string;
-  }>;
 }
 
-export interface TelegramPlatformConfig {
-  bot_token_configured: boolean;
-  bot_token_masked?: string;
-  bot_username?: string;
-  mode: "webhook" | "polling";
-  webhook_url?: string;
-  api_base_url?: string;
-  mini_app_url?: string;
-  ops_chat_ids?: number[];
-}
-
-export interface TelegramPlatformTestResult {
-  ok: boolean;
-  bot_username?: string;
-  mode?: string;
-  webhook_synced?: boolean;
-}
+export type PluginRuntimeStatus = "running" | "degraded" | "stopped";
 
 export interface PluginRecord {
   id: string | number;
   plugin_id?: string;
   version?: string;
+  active_version?: string;
   image_digest?: string;
+  publisher?: string;
   manifest?: PluginManifest;
   approved_by_operator?: boolean;
+  approved_scopes?: string[];
+  approved_hosts?: string[];
+  high_risk_scopes?: string[];
   oauth_client_id?: string;
   enabled: boolean;
-  tenant_enabled?: boolean;
+  status?: PluginRuntimeStatus | string;
+  last_error?: string;
   config?: Record<string, unknown>;
   installed_at?: string;
+  updated_at?: string;
   created_at?: string;
+}
+
+export interface PluginPackageVersion {
+  id?: number;
+  plugin_id: string;
+  version: string;
+  digest: string;
+  signature?: string;
+  publisher?: string;
+  installed_at: string;
+}
+
+export interface PluginActionResult {
+  ok: boolean;
+  message_key?: string;
+  message?: string;
+  data?: Record<string, unknown>;
 }
 
 export interface MarketplaceEntry {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sparkles } from "lucide-react";
 import { PersonalTokensSection } from "@/features/openplatform/personal-tokens-section";
-import { MailboxTelegramSection } from "./mailbox-telegram-section";
+import { MailboxConnectedAppsSection } from "./mailbox-connected-apps-section";
 import { formatZonedInput, zonedInputToISO } from "./people-time";
 
 import {
@@ -1150,11 +1150,11 @@ export function MailboxSettingsPage() {
         <PersonalTokensSection authMode="mailbox" />
       </section>
 
-      <section aria-labelledby="settings-telegram" className="space-y-3">
-        <h2 id="settings-telegram" className="font-medium">
-          {t("page.webmail.telegram.title")}
+      <section aria-labelledby="settings-connected-apps" className="space-y-3">
+        <h2 id="settings-connected-apps" className="font-medium">
+          {t("page.webmail.connected_apps.title")}
         </h2>
-        <MailboxTelegramSection />
+        <MailboxConnectedAppsSection />
       </section>
 
       <section aria-labelledby="settings-password" className="space-y-2">
