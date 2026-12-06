@@ -97,7 +97,7 @@ func (w *Watcher) PollOnce(ctx context.Context) {
 
 func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, error) {
 	rows, err := w.PlatformPool.Pool.Query(ctx,
-		`SELECT DISTINCT l.tenant_id, l.mailbox_id, m.email
+		`SELECT DISTINCT l.tenant_id, l.mailbox_id, m.address
 		 FROM integration.plugin_account_links l
 		 JOIN integration.plugins p ON p.id = l.plugin_id
 		 JOIN public.mailboxes m ON m.id = l.mailbox_id AND m.tenant_id = l.tenant_id

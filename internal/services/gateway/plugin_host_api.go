@@ -901,7 +901,12 @@ func (h *pluginHostHandler) getKV(c *gin.Context) {
 		writePluginStoreError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, entry)
+	c.JSON(http.StatusOK, gin.H{
+		"found":      true,
+		"key":        entry.Key,
+		"value_b64":  entry.ValueB64,
+		"expires_at": entry.ExpiresAt,
+	})
 }
 
 func (h *pluginHostHandler) putKV(c *gin.Context) {

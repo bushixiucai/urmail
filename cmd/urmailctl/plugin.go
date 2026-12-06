@@ -765,6 +765,7 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		    publisher = EXCLUDED.publisher,
 		    approved_scopes = EXCLUDED.approved_scopes,
 		    approved_hosts = EXCLUDED.approved_hosts,
+		    approved_by_operator = TRUE,
 		    updated_at = NOW()
 	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts)
 	if err != nil {
@@ -799,7 +800,9 @@ func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary,
 func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string, enabled bool) error {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE integration.plugins
-		SET enabled = $2, updated_at = NOW()
+		SET enabled = $2,
+		    approved_by_operator = CASE WHEN $2 THEN TRUE ELSE approved_by_operator END,
+		    updated_at = NOW()
 		WHERE id = $1
 	`, pluginID, enabled)
 	if err != nil {

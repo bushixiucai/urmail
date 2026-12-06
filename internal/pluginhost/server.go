@@ -66,6 +66,7 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
+	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.HandleFunc("/", s.handlePluginRoute)
 	s.handler = mux
 	return s
@@ -188,6 +189,38 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusNotFound
 		}
 		writeJSON(w, status, plugingo.ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	pluginID := r.PathValue("plugin_id")
+	if pluginID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing plugin_id"})
+		return
+	}
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var req plugingo.HTTPRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid call request JSON"})
+		return
+	}
+	resp, err := s.manager.CallHTTP(r.Context(), pluginID, req)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrPluginNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

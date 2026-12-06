@@ -123,3 +123,15 @@ func TestExtractPasswordFieldsEdgeCases(t *testing.T) {
 		t.Fatalf("expected empty for invalid json, got %v", got)
 	}
 }
+
+func TestParseManifestAllowsWildcardHosts(t *testing.T) {
+	raw := []byte(`{"id":"urmail-ai","version":"1.0.0","scopes":[],"events":[],"allowed_hosts":["*","*.OpenAI.com"],"config_schema":{}}`)
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest wildcard hosts: %v", err)
+	}
+	want := []string{"*", "*.openai.com"}
+	if !reflect.DeepEqual(m.AllowedHosts, want) {
+		t.Fatalf("AllowedHosts = %v, want %v", m.AllowedHosts, want)
+	}
+}

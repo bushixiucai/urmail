@@ -126,8 +126,9 @@ type Options struct {
 	// PublicIPv4 and PublicIPv6 are the host public addresses used for web DNS generation/checks.
 	PublicIPv4         string
 	PublicIPv6         string
-	GrafanaHostname    string
-	CORSAllowedOrigins []string
+	GrafanaHostname      string
+	CORSAllowedOrigins   []string
+	PluginInternalSecret string
 }
 
 // workloadPoolDefaults keeps existing embedders working while production supplies
@@ -549,7 +550,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
 			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
 			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
-			mailboxConnectedApps := &handlers.MailboxConnectedAppsHandler{AppPool: opts.AppPool, PlatformPool: opts.PlatformPool}
+			mailboxConnectedApps := &handlers.MailboxConnectedAppsHandler{AppPool: opts.AppPool, PlatformPool: opts.PlatformPool, Secrets: opts.Secrets}
 			mailboxAuthed.GET("/connected-apps", mailboxConnectedApps.ListConnectedApps)
 			mailboxAuthed.POST("/connected-apps/:plugin_id/bind-token", mailboxConnectedApps.CreateBindToken)
 			mailboxAuthed.DELETE("/connected-apps/links/:id", mailboxConnectedApps.RevokeLink)
@@ -750,6 +751,24 @@ func New(opts Options) *gin.Engine {
 		probes.POST("/dns/credentials/:cred_id/match-zone", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.MatchZone)
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 		probes.POST("/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Health)
+
+		pluginMailInternal := &handlers.PluginMailInternalHandler{
+			PlatformPool:   opts.PlatformPool,
+			Dialer:         mailboxNative.Dialer,
+			Submitter:      mailboxNative.Submitter,
+			Secrets:        opts.Secrets,
+			InternalSecret: opts.PluginInternalSecret,
+		}
+		pluginMailGroup := v1.Group("/internal/plugin-mail")
+		pluginMailGroup.Use(pluginMailInternal.RequireInternalSecret())
+		{
+			pluginMailGroup.GET("/mailboxes/:id/folders", pluginMailInternal.ListFolders)
+			pluginMailGroup.GET("/mailboxes/:id/messages", pluginMailInternal.ListMessages)
+			pluginMailGroup.GET("/mailboxes/:id/messages/:uid", pluginMailInternal.GetMessage)
+			pluginMailGroup.POST("/mailboxes/:id/messages/actions", pluginMailInternal.ApplyMessageActions)
+			pluginMailGroup.POST("/mailboxes/:id/messages/:uid/move", pluginMailInternal.MoveMessage)
+			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
+		}
 
 		// System-managed network/agent operations (no long-held DB transaction during external I/O)
 		systemProbes := v1.Group("")

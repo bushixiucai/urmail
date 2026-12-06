@@ -53,7 +53,8 @@ var (
 	publisherPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 	versionPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
-	hostPattern      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
+	hostPattern         = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
+	wildcardHostPattern = regexp.MustCompile(`^\*\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 
 	highRiskScopeSet = map[string]struct{}{
 		"auth:challenge:respond": {},
@@ -215,7 +216,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 
 	for i, host := range m.AllowedHosts {
 		h := strings.TrimSpace(host)
-		if h == "" || !hostPattern.MatchString(h) {
+		if !IsValidAllowedHostPattern(h) {
 			return Manifest{}, fmt.Errorf("%w: allowed_hosts[%d] invalid host %q", ErrInvalidManifest, i, host)
 		}
 		m.AllowedHosts[i] = strings.ToLower(h)
@@ -311,6 +312,19 @@ func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 		return fmt.Errorf("%w: routes[%d] auth %q must be public or plugin_session", ErrInvalidManifest, idx, r.Auth)
 	}
 	return nil
+}
+
+// IsValidAllowedHostPattern reports whether pattern is a valid manifest/approved
+// outbound host entry (exact host, *.domain.tld wildcard, or "*" for any public HTTPS host).
+func IsValidAllowedHostPattern(pattern string) bool {
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return false
+	}
+	if p == "*" {
+		return true
+	}
+	return hostPattern.MatchString(p) || wildcardHostPattern.MatchString(p)
 }
 
 // HighRiskScopes derives the high-risk subset of scopes and delegated_scopes

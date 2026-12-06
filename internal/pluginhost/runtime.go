@@ -216,8 +216,9 @@ type PluginSpec struct {
 	Enabled           bool
 	PackageBytes      []byte
 	Contents          *URPlugContents // Optional pre-extracted contents
-	ApprovedHosts     []string
-	OAuthClientID     string
+	ApprovedHosts          []string
+	ExplicitAllowedOrigins []string
+	OAuthClientID          string
 	OAuthClientSecret string
 	TokenProvider     TokenProvider
 	TokenURL          string
@@ -333,9 +334,10 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		GatewayURL:     spec.GatewayURL,
 		GatewayClient:  spec.GatewayClient,
 		OutboundClient: spec.OutboundClient,
-		TokenProvider:  tokenProvider,
-		ApprovedHosts: append([]string(nil), spec.ApprovedHosts...),
-		ProxyURL:      spec.ProxyURL,
+		TokenProvider:          tokenProvider,
+		ApprovedHosts:          append([]string(nil), spec.ApprovedHosts...),
+		ExplicitAllowedOrigins: append([]string(nil), spec.ExplicitAllowedOrigins...),
+		ProxyURL:               spec.ProxyURL,
 		AllowHTTP:     spec.AllowHTTP,
 		SSRFGuard:     spec.SSRFGuard,
 		KVStore:       spec.KVStore,

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/pluginhost"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -55,10 +56,22 @@ func run() int {
 		}
 		defer pool.Close()
 
+		configPepper := firstNonEmpty(
+			os.Getenv("URMAIL_PLUGIN_CONFIG_PEPPER"),
+			os.Getenv("URMAIL_API_KEY_PEPPER"),
+			os.Getenv("URMAIL_PRINCIPAL_SECRET"),
+			*internalSecret,
+		)
+		var decryptor pluginhost.SecretDecryptor
+		if configPepper != "" {
+			decryptor = pepperConfigDecryptor{pepper: configPepper}
+		}
+
 		pgSource = &pluginhost.PGPluginSource{
 			Pool:            pool,
 			GatewayURL:      *gatewayURL,
 			ProxyURL:        *proxyURL,
+			Decryptor:       decryptor,
 			DefaultEventSec: []byte(*internalSecret),
 			Logger:          logger,
 		}
@@ -131,4 +144,21 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+type pepperConfigDecryptor struct {
+	pepper string
+}
+
+func (d pepperConfigDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
+	return plugin.DecryptPluginConfig(d.pepper, string(ciphertext))
 }

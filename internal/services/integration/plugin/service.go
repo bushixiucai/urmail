@@ -443,7 +443,12 @@ func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedSco
 	}
 
 	scopes := intersectStringSlice(p.Manifest.Scopes, approvedScopes)
-	hosts := intersectStringSlice(p.Manifest.AllowedHosts, approvedHosts)
+	var hosts []string
+	if containsString(p.Manifest.AllowedHosts, "*") {
+		hosts = filterValidHostPatterns(approvedHosts)
+	} else {
+		hosts = intersectStringSlice(p.Manifest.AllowedHosts, approvedHosts)
+	}
 
 	clientID := p.OAuthClientID
 	if clientID == "" {
@@ -770,6 +775,34 @@ func intersectStringSlice(allowed, requested []string) []string {
 				seen[item] = struct{}{}
 				out = append(out, item)
 			}
+		}
+	}
+	return out
+}
+
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func filterValidHostPatterns(requested []string) []string {
+	if len(requested) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]struct{}, len(requested))
+	out := make([]string, 0, len(requested))
+	for _, item := range requested {
+		p := strings.ToLower(strings.TrimSpace(item))
+		if !IsValidAllowedHostPattern(p) {
+			continue
+		}
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			out = append(out, p)
 		}
 	}
 	return out

@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -651,4 +652,172 @@ type stubPluginSource struct {
 
 func (s *stubPluginSource) ListEnabledPlugins(context.Context) ([]PluginSpec, error) {
 	return append([]PluginSpec(nil), s.specs...), nil
+}
+
+func TestHostEnvHTTPKVGetAndList(t *testing.T) {
+	env := &HostEnv{
+		PluginID:   "test-plugin",
+		GatewayURL: "http://gateway.local",
+		TokenProvider: StaticTokenProvider{AccessToken: "tok"},
+		GatewayClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/plugin/v1/kv/secret" {
+					body := `{"key":"secret","value_b64":"` + base64.StdEncoding.EncodeToString([]byte("abc123")) + `"}`
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				}
+				if r.URL.Path == "/api/plugin/v1/kv" {
+					body := `{"entries":[{"key":"k1"},{"key":"k2"}]}`
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				}
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}),
+		},
+	}
+
+	getResp := env.handleKVGet(context.Background(), []byte(`{"key":"secret"}`))
+	if getResp.Error != "" || !getResp.Found || getResp.ValueB64 != base64.StdEncoding.EncodeToString([]byte("abc123")) {
+		t.Fatalf("unexpected KVGet response: %+v", getResp)
+	}
+
+	listResp := env.handleKVList(context.Background(), []byte(`{}`))
+	if listResp.Error != "" || len(listResp.Keys) != 2 || listResp.Keys[0] != "k1" || listResp.Keys[1] != "k2" {
+		t.Fatalf("unexpected KVList response: %+v", listResp)
+	}
+}
+
+func TestHostEnvWildcardAndExplicitPrivateOrigins(t *testing.T) {
+	// 1. Wildcard "*" allows public HTTPS host via OutboundClient/SSRFGuard.
+	envWildcard := &HostEnv{
+		PluginID:      "urmail-ai",
+		ApprovedHosts: []string{"*"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, host string) ([]net.IP, error) {
+				if host == "api.deepseek.com" {
+					return []net.IP{net.ParseIP("93.184.216.34")}, nil
+				}
+				return []net.IP{net.ParseIP("192.168.1.50")}, nil
+			},
+		},
+		OutboundClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Header: make(http.Header)}, nil
+			}),
+		},
+	}
+
+	okReq, _ := json.Marshal(plugingo.OutboundHTTPRequest{Method: "GET", URL: "https://api.deepseek.com/v1/models"})
+	okResp := envWildcard.handleOutboundHTTP(context.Background(), okReq)
+	if okResp.Error != "" || okResp.Status != 200 {
+		t.Fatalf("expected wildcard HTTPS host to succeed, got %+v", okResp)
+	}
+
+	// Private IP blocked by default even with "*" in ApprovedHosts.
+	privReq, _ := json.Marshal(plugingo.OutboundHTTPRequest{Method: "GET", URL: "https://192.168.1.50:11434/api/tags"})
+	privResp := envWildcard.handleOutboundHTTP(context.Background(), privReq)
+	if privResp.Error == "" {
+		t.Fatalf("expected private IP to be blocked without explicit origin, got %+v", privResp)
+	}
+
+	// 2. ExplicitAllowedOrigins allows local HTTP Ollama server, while hard deny list blocks metadata and core ports.
+	cfgJSON := []byte(`{
+		"allow_private_endpoint": true,
+		"endpoint": "http://127.0.0.1:11434",
+		"allowed_private_endpoints": ["http://169.254.169.254/latest", "http://127.0.0.1:5432", "http://127.0.0.1:8080"]
+	}`)
+	origins := extractExplicitAllowedOrigins(cfgJSON)
+
+	envPrivate := &HostEnv{
+		PluginID:               "urmail-ai",
+		ApprovedHosts:          []string{"*"},
+		ExplicitAllowedOrigins: origins,
+		OutboundClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
+			}),
+		},
+	}
+
+	localReq, _ := json.Marshal(plugingo.OutboundHTTPRequest{Method: "GET", URL: "http://127.0.0.1:11434/api/tags"})
+	localResp := envPrivate.handleOutboundHTTP(context.Background(), localReq)
+	if localResp.Error != "" || localResp.Status != 200 {
+		t.Fatalf("expected explicit local HTTP origin to succeed, got %+v", localResp)
+	}
+
+	// Verify explicitOriginClient dialer also enforces hard-deny list without OutboundClient override.
+	explicitClient, err := (&HostEnv{}).explicitOriginClient(2 * time.Second)
+	if err != nil {
+		t.Fatalf("explicitOriginClient: %v", err)
+	}
+	explicitTransport := explicitClient.Transport.(*http.Transport)
+	for _, forbiddenAddr := range []string{"169.254.169.254:80", "127.0.0.1:5432", "pg:5432"} {
+		if _, dialErr := explicitTransport.DialContext(context.Background(), "tcp", forbiddenAddr); dialErr == nil {
+			t.Fatalf("expected explicitOriginClient to reject %s", forbiddenAddr)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:5432/",
+		"http://127.0.0.1:8080/internal",
+		"http://pg:5432/",
+	} {
+		reqBytes, _ := json.Marshal(plugingo.OutboundHTTPRequest{Method: "GET", URL: forbidden})
+		resp := envPrivate.handleOutboundHTTP(context.Background(), reqBytes)
+		if resp.Error == "" {
+			t.Fatalf("expected hard-denied target %s to be rejected, got %+v", forbidden, resp)
+		}
+	}
+}
+
+func TestServerInternalCallAuthAndDispatch(t *testing.T) {
+	wasmBytes := buildTestWasm(t, testPluginSource)
+	pkgBytes := buildTestURPlug(t, ManifestV2{
+		ID:      "test-call",
+		Version: "1.0.0",
+	}, wasmBytes, nil)
+
+	manager := NewHostManager(slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	defer manager.Close(context.Background())
+
+	if err := manager.LoadOrUpdate(context.Background(), PluginSpec{
+		PluginID:     "test-call",
+		Version:      "1.0.0",
+		Enabled:      true,
+		PackageBytes: pkgBytes,
+	}); err != nil {
+		t.Fatalf("LoadOrUpdate: %v", err)
+	}
+
+	srv := NewServer(manager, ServerConfig{
+		InternalSecret: []byte("top-secret"),
+	})
+
+	callBody, _ := json.Marshal(plugingo.HTTPRequest{
+		Method: "GET",
+		Path:   "/p/api/ping",
+	})
+
+	// Unauthorized without secret
+	unauthReq := httptest.NewRequest(http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
+	unauthRec := httptest.NewRecorder()
+	srv.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without secret, got %d", unauthRec.Code)
+	}
+
+	// Authorized with X-Internal-Secret
+	authReq := httptest.NewRequest(http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
+	authReq.Header.Set("X-Internal-Secret", "top-secret")
+	authRec := httptest.NewRecorder()
+	srv.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with secret, got %d body=%s", authRec.Code, authRec.Body.String())
+	}
+	var resp plugingo.HTTPResponse
+	if err := json.Unmarshal(authRec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode HTTPResponse: %v", err)
+	}
+	if resp.Status != 200 {
+		t.Fatalf("expected plugin status 200, got %+v", resp)
+	}
 }

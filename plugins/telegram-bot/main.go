@@ -140,7 +140,12 @@ func getPlugin() (*bot.WASMPlugin, error) {
 }
 
 //go:wasmexport handle_http
-func handleHTTP() int32 {
+func handleHTTP() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.HTTPResponse{Status: 500})
+		}
+	}()
 	var req bot.PluginHTTPRequest
 	if err := plugingo.InputJSON(&req); err != nil {
 		return plugingo.OutputJSON(plugingo.HTTPResponse{Status: 400})
@@ -158,7 +163,12 @@ func handleHTTP() int32 {
 }
 
 //go:wasmexport on_event
-func onEvent() int32 {
+func onEvent() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.EventResponse{OK: false, Error: "panic"})
+		}
+	}()
 	var env bot.PluginEventEnvelope
 	if err := plugingo.InputJSON(&env); err != nil {
 		return plugingo.OutputJSON(plugingo.EventResponse{OK: false, Error: err.Error()})
@@ -174,7 +184,12 @@ func onEvent() int32 {
 }
 
 //go:wasmexport on_tick
-func onTick() int32 {
+func onTick() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.TickResponse{OK: false, Error: "panic"})
+		}
+	}()
 	var req bot.PluginTickRequest
 	if err := plugingo.InputJSON(&req); err != nil {
 		return plugingo.OutputJSON(plugingo.TickResponse{OK: false, Error: err.Error()})
@@ -190,7 +205,12 @@ func onTick() int32 {
 }
 
 //go:wasmexport on_action
-func onAction() int32 {
+func onAction() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.ActionResponse{OK: false, Error: "panic"})
+		}
+	}()
 	var req bot.PluginActionRequest
 	if err := plugingo.InputJSON(&req); err != nil {
 		return plugingo.OutputJSON(plugingo.ActionResponse{OK: false, Error: err.Error()})
@@ -209,7 +229,12 @@ func onAction() int32 {
 }
 
 //go:wasmexport on_config_changed
-func onConfigChanged() int32 {
+func onConfigChanged() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.StatusResponse{OK: false, Error: "panic"})
+		}
+	}()
 	raw := plugingo.InputBytes()
 	app, err := getPlugin()
 	if err != nil {

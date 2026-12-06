@@ -1058,6 +1058,11 @@ func linkToMailboxBinding(link HostAccountLink) MailboxBinding {
 		NotifyEnabled:  true,
 		ContentPolicy:  ContentPolicy(link.ContentPolicy),
 	}
+	if mb.MailboxAddress == "" && link.Preferences != nil {
+		if v, ok := link.Preferences["mailbox_address"].(string); ok {
+			mb.MailboxAddress = v
+		}
+	}
 	if link.Preferences != nil {
 		if v, ok := link.Preferences["telegram_username"].(string); ok {
 			mb.TelegramUsername = v

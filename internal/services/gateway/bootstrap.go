@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -247,7 +249,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginHostDeps := &PluginHostDeps{
 		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
 		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
-		Mail:          &pgPluginMailProxy{openMail: openMailSvc, send: sendSvc, pool: platformPool},
+		Mail:          &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))},
 		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:           &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 	}
@@ -420,7 +422,7 @@ func (s *pgPluginHostStore) PreviewBindToken(ctx context.Context, pluginID, rawT
 	}
 	var email string
 	if s.pool != nil {
-		_ = s.pool.QueryRow(ctx, `SELECT email FROM public.mailboxes WHERE id = $1 AND tenant_id = $2`, tok.MailboxID, tok.TenantID).Scan(&email)
+		_ = s.pool.QueryRow(ctx, `SELECT address FROM public.mailboxes WHERE id = $1 AND tenant_id = $2`, tok.MailboxID, tok.TenantID).Scan(&email)
 	}
 	return BindTokenPreview{
 		Token:           rawToken,
@@ -439,7 +441,21 @@ func (s *pgPluginHostStore) ConsumeBindToken(ctx context.Context, pluginID strin
 			chatID = &parsed
 		}
 	}
-	prefsRaw, _ := json.Marshal(req.Preferences)
+	prefs := map[string]any{}
+	for k, v := range req.Preferences {
+		prefs[k] = v
+	}
+	secretKey := "_bind_secret:" + hex.EncodeToString(sum[:])
+	if kvRec, kvErr := s.plugins.KVGet(ctx, pluginID, secretKey); kvErr == nil && len(kvRec.Value) > 0 {
+		var pending map[string]any
+		if json.Unmarshal(kvRec.Value, &pending) == nil {
+			for k, v := range pending {
+				prefs[k] = v
+			}
+		}
+		_ = s.plugins.KVDelete(ctx, pluginID, secretKey)
+	}
+	prefsRaw, _ := json.Marshal(prefs)
 	rec, err := s.plugins.ConsumeBindToken(ctx, 1, hex.EncodeToString(sum[:]), req.ExternalSubject, chatID, prefsRaw)
 	if err != nil {
 		return PluginAccountLink{}, ErrPluginInvalidToken
@@ -447,7 +463,24 @@ func (s *pgPluginHostStore) ConsumeBindToken(ctx context.Context, pluginID strin
 	if rec.PluginID != pluginID {
 		return PluginAccountLink{}, ErrPluginInvalidToken
 	}
-	return mapAccountLink(rec), nil
+	return s.enrichAccountLink(ctx, mapAccountLink(rec)), nil
+}
+
+func (s *pgPluginHostStore) enrichAccountLink(ctx context.Context, link PluginAccountLink) PluginAccountLink {
+	if s.pool != nil && link.MailboxID > 0 && link.Email == "" {
+		var addr string
+		if err := s.pool.QueryRow(ctx, `SELECT address FROM public.mailboxes WHERE id = $1 AND tenant_id = 1`, link.MailboxID).Scan(&addr); err == nil {
+			link.Email = addr
+		}
+	}
+	if link.ContentPolicy == "" {
+		if selfCfg, err := s.GetPluginConfig(ctx, link.PluginID); err == nil && selfCfg.ContentPolicy != "" {
+			link.ContentPolicy = selfCfg.ContentPolicy
+		} else {
+			link.ContentPolicy = ContentPolicyNotifyOnly
+		}
+	}
+	return link
 }
 
 func (s *pgPluginHostStore) CancelBindToken(ctx context.Context, _ string, rawToken string) error {
@@ -466,7 +499,7 @@ func (s *pgPluginHostStore) ListAccountLinks(ctx context.Context, pluginID strin
 	}
 	out := make([]PluginAccountLink, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, mapAccountLink(r))
+		out = append(out, s.enrichAccountLink(ctx, mapAccountLink(r)))
 	}
 	return out, nil
 }
@@ -479,7 +512,7 @@ func (s *pgPluginHostStore) GetActiveMailboxLink(ctx context.Context, pluginID s
 	if err != nil || len(recs) == 0 {
 		return PluginAccountLink{}, ErrPluginDelegationMissing
 	}
-	return mapAccountLink(recs[0]), nil
+	return s.enrichAccountLink(ctx, mapAccountLink(recs[0])), nil
 }
 
 func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, _ string, linkID int64, patch AccountLinkPatch) (PluginAccountLink, error) {
@@ -488,7 +521,7 @@ func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, _ string, lin
 	if err != nil {
 		return PluginAccountLink{}, ErrPluginNotFound
 	}
-	return mapAccountLink(rec), nil
+	return s.enrichAccountLink(ctx, mapAccountLink(rec)), nil
 }
 
 func (s *pgPluginHostStore) DeleteAccountLink(ctx context.Context, _ string, linkID int64) error {
@@ -708,140 +741,117 @@ func (r *pgPluginOpsReader) ListAlerts(_ context.Context, _ int) ([]map[string]a
 }
 
 type pgPluginMailProxy struct {
-	openMail *openmail.Service
-	send     *send.Service
-	pool     *pgxpool.Pool
+	urmaildURL     string
+	internalSecret string
+	client         *http.Client
 }
 
-func pluginMailboxPrincipal(mailboxID int64) principal.Principal {
-	return principal.Principal{
-		TenantID:  1,
-		MailboxID: mailboxID,
-		AuthType:  principal.AuthTypeOAuth,
-		Scopes:    []string{"mail:read", "mail:send", "mail:write"},
+func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string, reqBody, respBody any) error {
+	base := strings.TrimRight(p.urmaildURL, "/")
+	if base == "" {
+		base = "http://127.0.0.1:8080"
 	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		raw, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+"/api/v1/internal/plugin-mail"+path, bodyReader)
+	if err != nil {
+		return err
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if p.internalSecret != "" {
+		req.Header.Set("X-Internal-Secret", p.internalSecret)
+	}
+	cli := p.client
+	if cli == nil {
+		cli = &http.Client{Timeout: 20 * time.Second}
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("plugin-mail %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(rawResp)))
+	}
+	if respBody != nil && len(rawResp) > 0 {
+		return json.Unmarshal(rawResp, respBody)
+	}
+	return nil
 }
 
 func (p *pgPluginMailProxy) ListFolders(ctx context.Context, mailboxID int64) ([]PluginMailFolder, error) {
-	if p.openMail == nil {
-		return []PluginMailFolder{}, nil
+	var res struct {
+		Folders []PluginMailFolder `json:"folders"`
 	}
-	folders, err := p.openMail.ListFolders(ctx, pluginMailboxPrincipal(mailboxID), mailboxID)
-	if err != nil {
+	if err := p.doInternal(ctx, http.MethodGet, fmt.Sprintf("/mailboxes/%d/folders", mailboxID), nil, &res); err != nil {
 		return nil, err
 	}
-	out := make([]PluginMailFolder, 0, len(folders))
-	for _, f := range folders {
-		out = append(out, PluginMailFolder{
-			Name:        f.Name,
-			UnreadCount: f.UnreadCount,
-			TotalCount:  f.TotalCount,
-		})
+	if res.Folders == nil {
+		return []PluginMailFolder{}, nil
 	}
-	return out, nil
+	return res.Folders, nil
 }
 
 func (p *pgPluginMailProxy) ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) ([]PluginMailMessageSummary, error) {
-	if p.openMail == nil {
-		return []PluginMailMessageSummary{}, nil
+	q := url.Values{}
+	if strings.TrimSpace(opts.Folder) != "" {
+		q.Set("folder", strings.TrimSpace(opts.Folder))
 	}
-	folderName := strings.TrimSpace(opts.Folder)
-	if folderName == "" {
-		folderName = "INBOX"
+	if opts.Limit > 0 {
+		q.Set("limit", strconv.Itoa(opts.Limit))
 	}
-	var folderID int64
-	if folders, err := p.openMail.ListFolders(ctx, pluginMailboxPrincipal(mailboxID), mailboxID); err == nil {
-		for _, f := range folders {
-			if strings.EqualFold(f.Name, folderName) {
-				folderID = f.ID
-				break
-			}
-		}
+	if opts.Offset > 0 {
+		q.Set("offset", strconv.Itoa(opts.Offset))
 	}
-	msgs, err := p.openMail.ListMessages(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, openmail.ListOptions{
-		FolderID: folderID,
-		Limit:    opts.Limit,
-		Offset:   opts.Offset,
-	})
-	if err != nil {
+	if strings.TrimSpace(opts.Query) != "" {
+		q.Set("q", strings.TrimSpace(opts.Query))
+	}
+	path := fmt.Sprintf("/mailboxes/%d/messages", mailboxID)
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var res struct {
+		Messages []PluginMailMessageSummary `json:"messages"`
+	}
+	if err := p.doInternal(ctx, http.MethodGet, path, nil, &res); err != nil {
 		return nil, err
 	}
-	out := make([]PluginMailMessageSummary, 0, len(msgs))
-	for _, m := range msgs {
-		out = append(out, PluginMailMessageSummary{
-			UID:        m.ID,
-			Folder:     folderName,
-			Subject:    m.Subject,
-			From:       m.From,
-			To:         m.To,
-			Snippet:    m.Snippet,
-			Seen:       m.Read,
-			Flagged:    m.Starred,
-			ReceivedAt: m.ReceivedAt,
-		})
+	if res.Messages == nil {
+		return []PluginMailMessageSummary{}, nil
 	}
-	return out, nil
+	return res.Messages, nil
 }
 
 func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64) (PluginMailMessageDetail, error) {
-	if p.openMail == nil {
-		return PluginMailMessageDetail{}, ErrPluginNotFound
-	}
-	m, err := p.openMail.GetMessage(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, uid)
-	if err != nil || m == nil {
+	var res PluginMailMessageDetail
+	if err := p.doInternal(ctx, http.MethodGet, fmt.Sprintf("/mailboxes/%d/messages/%d", mailboxID, uid), nil, &res); err != nil {
 		return PluginMailMessageDetail{}, err
 	}
-	return PluginMailMessageDetail{
-		PluginMailMessageSummary: PluginMailMessageSummary{
-			UID:        m.ID,
-			Subject:    m.Subject,
-			From:       m.From,
-			To:         m.To,
-			Snippet:    m.Snippet,
-			Seen:       m.Read,
-			Flagged:    m.Starred,
-			ReceivedAt: m.ReceivedAt,
-		},
-		TextBody: m.TextBody,
-		HTMLBody: m.HTMLBody,
-	}, nil
+	return res, nil
 }
 
 func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID, uid int64, actions []string) error {
-	if p.openMail == nil {
-		return nil
-	}
-	var upd openmail.FlagsUpdate
-	t := true
-	f := false
-	for _, a := range actions {
-		switch strings.ToLower(strings.TrimSpace(a)) {
-		case "read":
-			upd.Read = &t
-		case "unread":
-			upd.Read = &f
-		case "star":
-			upd.Starred = &t
-		case "unstar":
-			upd.Starred = &f
-		case "archive":
-			upd.Archive = &t
-		case "spam":
-			upd.Spam = &t
-		}
-	}
-	_, err := p.openMail.UpdateFlags(ctx, pluginMailboxPrincipal(mailboxID), mailboxID, uid, upd)
-	return err
+	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/%d/actions", mailboxID, uid), map[string]any{
+		"actions": actions,
+	}, nil)
 }
 
 func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, targetFolder string) error {
-	if strings.EqualFold(strings.TrimSpace(targetFolder), "archive") {
-		return p.ApplyMessageActions(ctx, mailboxID, uid, []string{"archive"})
-	}
-	if strings.EqualFold(strings.TrimSpace(targetFolder), "junk") || strings.EqualFold(strings.TrimSpace(targetFolder), "spam") {
-		return p.ApplyMessageActions(ctx, mailboxID, uid, []string{"spam"})
-	}
-	return nil
+	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/%d/move", mailboxID, uid), map[string]any{
+		"target_folder": targetFolder,
+	}, nil)
 }
 
 func (p *pgPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, _ PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error) {
@@ -849,25 +859,11 @@ func (p *pgPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, _ 
 }
 
 func (p *pgPluginMailProxy) SendMessage(ctx context.Context, mailboxID int64, req PluginSendRequest) (PluginSendResult, error) {
-	if p.send == nil {
-		return PluginSendResult{}, errors.New("send service unavailable")
-	}
-	var fromAddr string
-	if p.pool != nil {
-		_ = p.pool.QueryRow(ctx, `SELECT address FROM public.mailboxes WHERE id = $1 AND tenant_id = 1`, mailboxID).Scan(&fromAddr)
-	}
-	res, err := p.send.Send(ctx, pluginMailboxPrincipal(mailboxID), send.Request{
-		From:     fromAddr,
-		To:       req.To,
-		CC:       req.Cc,
-		Subject:  req.Subject,
-		TextBody: req.TextBody,
-		HTMLBody: req.HTMLBody,
-	})
-	if err != nil {
+	var res PluginSendResult
+	if err := p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/send", mailboxID), req, &res); err != nil {
 		return PluginSendResult{}, err
 	}
-	return PluginSendResult{MessageID: res.MessageID, Status: "queued"}, nil
+	return res, nil
 }
 
 type pgPluginDeliveryStore struct {

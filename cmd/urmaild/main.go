@@ -528,6 +528,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MarketingEnabled:      cfg.MarketingEnabled && !cfg.WorkersHeld,
 		RoundcubeBridgeKey:    cfg.RoundcubeBridgeKey,
 		ApprovalStore:         approvalStore,
+		PluginInternalSecret:  os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"),
 	})
 
 	server := &http.Server{

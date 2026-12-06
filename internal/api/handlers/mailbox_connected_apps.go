@@ -13,9 +13,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 )
 
 const connectedAppBindTokenTTL = 5 * time.Minute
@@ -25,6 +28,7 @@ const connectedAppBindTokenTTL = 5 * time.Minute
 type MailboxConnectedAppsHandler struct {
 	AppPool      *db.Pool
 	PlatformPool *db.Pool
+	Secrets      SecretsBox
 }
 
 type connectedAppSummary struct {
@@ -262,6 +266,55 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
+	if h.Secrets != nil && h.PlatformPool != nil {
+		prefix, plaintext, err := generateAppPasswordToken()
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		hash, err := domainMail.HashPassword(plaintext)
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		sealed, err := h.Secrets.EncryptString(plaintext)
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		var createdPW storepg.PlatformCreateMailboxAppPasswordRow
+		if err := runMailboxPlatformTx(ctx, h.PlatformPool, func(ptx pgx.Tx) error {
+			var err error
+			createdPW, err = storepg.New(ptx).PlatformCreateMailboxAppPassword(ctx, storepg.PlatformCreateMailboxAppPasswordParams{
+				TenantID:     session.TenantID,
+				MailboxID:    session.MailboxID,
+				Name:         "plugin-" + pluginID,
+				Prefix:       prefix,
+				PasswordHash: hash,
+				Scopes:       "imap,smtp",
+				ExpiresAt:    pgtype.Timestamptz{Valid: false},
+			})
+			return err
+		}); err != nil {
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return
+		}
+		secretPayload, _ := json.Marshal(map[string]any{
+			"app_password_id":    createdPW.ID,
+			"sealed_mail_secret": sealed,
+			"mailbox_address":    session.Address,
+		})
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_kv (plugin_id, key, value, expires_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (plugin_id, key) DO UPDATE
+			 SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at`,
+			pluginID, "_bind_secret:"+tokenHash, secretPayload, exp, now,
+		); err != nil {
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
@@ -300,26 +353,53 @@ func (h *MailboxConnectedAppsHandler) RevokeLink(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx,
+	var prefsRaw []byte
+	err = tx.QueryRow(ctx,
 		`UPDATE integration.plugin_account_links
 		 SET revoked_at = now()
 		 WHERE id = $1
 		   AND tenant_id = $2
 		   AND mailbox_id = $3
-		   AND revoked_at IS NULL`,
+		   AND revoked_at IS NULL
+		 RETURNING preferences`,
 		linkID, session.TenantID, session.MailboxID,
-	)
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
+	).Scan(&prefsRaw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		authError(c, http.StatusNotFound, "LINK_NOT_FOUND")
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		authError(c, http.StatusNotFound, "LINK_NOT_FOUND")
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
+	}
+	if h.PlatformPool != nil && len(prefsRaw) > 0 {
+		var prefs map[string]any
+		if json.Unmarshal(prefsRaw, &prefs) == nil {
+			if rawID, ok := prefs["app_password_id"]; ok {
+				var pwID int64
+				switch v := rawID.(type) {
+				case float64:
+					pwID = int64(v)
+				case int64:
+					pwID = v
+				}
+				if pwID > 0 {
+					_ = runMailboxPlatformTx(ctx, h.PlatformPool, func(ptx pgx.Tx) error {
+						_, err := ptx.Exec(ctx,
+							`UPDATE public.mailbox_app_passwords
+							 SET revoked_at = now()
+							 WHERE id = $1 AND tenant_id = $2 AND mailbox_id = $3 AND revoked_at IS NULL`,
+							pwID, session.TenantID, session.MailboxID,
+						)
+						return err
+					})
+				}
+			}
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})

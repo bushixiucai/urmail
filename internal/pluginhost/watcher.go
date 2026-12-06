@@ -5,10 +5,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,13 +111,14 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 
 		cfgSum := sha256.Sum256(configJSON)
 		specs = append(specs, PluginSpec{
-			PluginID:      id,
-			Version:       version,
-			Digest:        digest,
-			Enabled:       true,
-			PackageBytes:  pkgBytes,
-			ApprovedHosts: approvedHosts,
-			OAuthClientID: oauthClientID,
+			PluginID:               id,
+			Version:                version,
+			Digest:                 digest,
+			Enabled:                true,
+			PackageBytes:           pkgBytes,
+			ApprovedHosts:          approvedHosts,
+			ExplicitAllowedOrigins: extractExplicitAllowedOrigins(configJSON),
+			OAuthClientID:          oauthClientID,
 			TokenProvider: tp,
 			GatewayURL:    s.GatewayURL,
 			ProxyURL:      s.ProxyURL,
@@ -137,6 +142,75 @@ func (p *hmacPluginTokenProvider) Token(_ context.Context) (string, error) {
 	mac.Write([]byte(p.pluginID + "|" + exp))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	return fmt.Sprintf("urp_host.%s.%s.%s", p.pluginID, exp, sig), nil
+}
+
+func extractExplicitAllowedOrigins(configJSON []byte) []string {
+	if len(configJSON) == 0 {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(configJSON, &cfg); err != nil || cfg == nil {
+		return nil
+	}
+	allowPrivate, _ := cfg["allow_private_endpoint"].(bool)
+	if !allowPrivate {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	addOrigin := func(raw string) {
+		if origin, ok := normalizeOrigin(raw); ok {
+			seen[origin] = struct{}{}
+		}
+	}
+	if ep, ok := cfg["endpoint"].(string); ok {
+		addOrigin(ep)
+	}
+	for _, key := range []string{"allowed_private_endpoints", "approved_byok_endpoints"} {
+		if arr, ok := cfg[key].([]any); ok {
+			for _, item := range arr {
+				if s, ok := item.(string); ok {
+					addOrigin(s)
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for origin := range seen {
+		out = append(out, origin)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeOrigin(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return "", false
+	}
+	port := parsed.Port()
+	if port == "" {
+		if scheme == "http" {
+			port = "80"
+		} else {
+			port = "443"
+		}
+	}
+	return fmt.Sprintf("%s://%s:%s", scheme, host, port), true
 }
 
 // ReportStatus updates integration.plugins.status and last_error in PostgreSQL.

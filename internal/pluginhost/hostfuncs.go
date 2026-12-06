@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,10 +138,11 @@ type KVStore interface {
 // HostEnv holds per-plugin dependencies exposed to WASM host functions.
 type HostEnv struct {
 	PluginID         string
-	GatewayURL       string
-	TokenProvider    TokenProvider
-	ApprovedHosts    []string
-	ProxyURL         string
+	GatewayURL             string
+	TokenProvider          TokenProvider
+	ApprovedHosts          []string
+	ExplicitAllowedOrigins []string
+	ProxyURL               string
 	AllowHTTP        bool // For testing only; production requires HTTPS
 	SSRFGuard        *ssrf.Guard
 	GatewayClient    *http.Client
@@ -432,13 +434,30 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		return plugingo.OutboundHTTPResponse{Error: "invalid URL"}
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "https" && (!e.AllowHTTP || scheme != "http") {
-		return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("URL scheme %q is not allowed", parsed.Scheme)}
+	host := parsed.Hostname()
+	port := parsed.Port()
+	if port == "" {
+		if scheme == "http" {
+			port = "80"
+		} else {
+			port = "443"
+		}
 	}
 
-	host := parsed.Hostname()
-	if !isApprovedHost(host, e.ApprovedHosts) {
-		return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("host %q is not in approved_hosts", host)}
+	if isHardDeniedHostOrPort(host, port) {
+		return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("target %s:%s is forbidden", host, port)}
+	}
+
+	reqOrigin, originValid := normalizeOrigin(req.URL)
+	explicitAllowed := originValid && containsOrigin(reqOrigin, e.ExplicitAllowedOrigins)
+
+	if !explicitAllowed {
+		if scheme != "https" && (!e.AllowHTTP || scheme != "http") {
+			return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("URL scheme %q is not allowed", parsed.Scheme)}
+		}
+		if !isApprovedHost(host, e.ApprovedHosts) {
+			return plugingo.OutboundHTTPResponse{Error: fmt.Sprintf("host %q is not in approved_hosts", host)}
+		}
 	}
 
 	timeout := defaultOutboundTimeout
@@ -449,13 +468,21 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		}
 	}
 
-	client, err := e.outboundClient(timeout)
-	if err != nil {
-		return plugingo.OutboundHTTPResponse{Error: err.Error()}
+	var (
+		client *http.Client
+		cErr   error
+	)
+	if explicitAllowed {
+		client, cErr = e.explicitOriginClient(timeout)
+	} else {
+		client, cErr = e.outboundClient(timeout)
+	}
+	if cErr != nil {
+		return plugingo.OutboundHTTPResponse{Error: cErr.Error()}
 	}
 
 	// Validate URL against SSRF guard (checks DNS resolution against private/loopback/link-local IPs).
-	if e.ProxyURL == "" {
+	if !explicitAllowed && e.ProxyURL == "" {
 		guard := e.SSRFGuard
 		if guard == nil {
 			guard = &ssrf.Guard{AllowHTTP: e.AllowHTTP}
@@ -527,7 +554,7 @@ func isApprovedHost(host string, approved []string) bool {
 		if p == "" {
 			continue
 		}
-		if p == host {
+		if p == "*" || p == host {
 			return true
 		}
 		if strings.HasPrefix(p, "*.") {
@@ -538,6 +565,108 @@ func isApprovedHost(host string, approved []string) bool {
 		}
 	}
 	return false
+}
+
+func containsOrigin(origin string, allowed []string) bool {
+	for _, candidate := range allowed {
+		if strings.EqualFold(strings.TrimSpace(candidate), origin) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHardDeniedHostOrPort(host, port string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	switch h {
+	case "metadata.google.internal", "metadata.goog",
+		"pg", "postgres", "dovecot", "postfix",
+		"urmaild", "urmail-gateway", "urmail-plugin-host",
+		"urmail-signer", "urmail-agent", "urmail-archive",
+		"urmail-readproxy", "caddy", "grafana":
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && isHardDeniedIP(ip) {
+		return true
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p <= 0 {
+		return false
+	}
+	switch p {
+	case 25, 110, 143, 465, 587, 993, 995, 4190, 5432, 8080, 8081, 12301, 18082:
+		return true
+	}
+	if (p >= 18100 && p <= 18199) || (p >= 19100 && p <= 19199) {
+		return true
+	}
+	return false
+}
+
+func isHardDeniedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
+func (e *HostEnv) explicitOriginClient(timeout time.Duration) (*http.Client, error) {
+	if e.OutboundClient != nil {
+		return e.OutboundClient, nil
+	}
+	if timeout <= 0 {
+		timeout = defaultOutboundTimeout
+	}
+	baseDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			if isHardDeniedHostOrPort(host, port) {
+				return nil, fmt.Errorf("ssrf: target %s:%s is forbidden", host, port)
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if isHardDeniedIP(ip) {
+					return nil, fmt.Errorf("ssrf: target IP %s is forbidden", ip.String())
+				}
+				return baseDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("ssrf: failed to resolve host %s", host)
+			}
+			for _, ipAddr := range ips {
+				if isHardDeniedIP(ipAddr.IP) {
+					return nil, fmt.Errorf("ssrf: %s resolved to forbidden IP %s", host, ipAddr.IP.String())
+				}
+			}
+			return baseDialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	if e.ProxyURL != "" {
+		proxyParsed, err := url.Parse(e.ProxyURL)
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy URL: %w", err)
+		}
+		transport.Proxy = http.ProxyURL(proxyParsed)
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
 }
 
 func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetResponse {
@@ -575,6 +704,9 @@ func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetRes
 	var out plugingo.KVGetResponse
 	if err := decodeB64JSON(apiResp.BodyB64, &out); err != nil {
 		return plugingo.KVGetResponse{Error: err.Error()}
+	}
+	if out.Error == "" {
+		out.Found = true
 	}
 	return out
 }
@@ -669,8 +801,24 @@ func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListR
 		return plugingo.KVListResponse{Error: fmt.Sprintf("kv_list returned HTTP %d", apiResp.Status)}
 	}
 	var out plugingo.KVListResponse
-	if err := decodeB64JSON(apiResp.BodyB64, &out); err != nil {
+	var rawWrap struct {
+		Keys    []string `json:"keys"`
+		Entries []struct {
+			Key string `json:"key"`
+		} `json:"entries"`
+		Error string `json:"error"`
+	}
+	if err := decodeB64JSON(apiResp.BodyB64, &rawWrap); err != nil {
 		return plugingo.KVListResponse{Error: err.Error()}
+	}
+	out.Error = rawWrap.Error
+	if len(rawWrap.Keys) > 0 {
+		out.Keys = rawWrap.Keys
+	} else if len(rawWrap.Entries) > 0 {
+		out.Keys = make([]string, 0, len(rawWrap.Entries))
+		for _, ent := range rawWrap.Entries {
+			out.Keys = append(out.Keys, ent.Key)
+		}
 	}
 	return out
 }
