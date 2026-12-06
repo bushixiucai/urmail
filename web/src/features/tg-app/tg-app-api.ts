@@ -140,7 +140,30 @@ export interface TgOpsStatus {
   deferred_count: number;
   last_backup_status: string;
   last_backup_at?: string;
+  last_backup_bytes?: number;
+  last_backup_duration_ms?: number;
+  last_backup_error?: string;
   service_health?: Record<string, string>;
+  domains?: number;
+  mailboxes?: number;
+  aliases?: number;
+  admins?: number;
+  tg_bindings?: number;
+  mailbox_storage_bytes?: number;
+  mailbox_quota_bytes?: number;
+  delivery_24h?: {
+    sent: number;
+    deferred: number;
+    bounced: number;
+  };
+  tls_certs?: {
+    total: number;
+    expiring_soon: number;
+    error_count: number;
+    next_expiry_at?: string;
+  };
+  outbox_pending?: number;
+  outbox_failed?: number;
   checked_at?: string;
 }
 

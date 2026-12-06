@@ -490,8 +490,13 @@ export function TgComposeView({
     }
   };
 
+  const hasNativeMainButton = Boolean(getTelegramWebApp()?.MainButton);
+
   return (
-    <form onSubmit={submitSend} className="space-y-3 p-3 pb-24">
+    <form
+      onSubmit={submitSend}
+      className={`space-y-3 p-3 ${hasNativeMainButton ? "pb-6" : "pb-24"}`}
+    >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold">
@@ -768,21 +773,24 @@ export function TgComposeView({
         </div>
       )}
 
-      <Button
-        type="submit"
-        disabled={sending}
-        className="h-11 w-full rounded-xl font-medium"
-        style={{
-          backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-          color:
-            "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
-        }}
-      >
-        <Send className="mr-1.5 h-4 w-4" />
-        {sending
-          ? t("tg_app.sending", { defaultValue: "发送中..." })
-          : t("tg_app.send_btn", { defaultValue: "发送邮件" })}
-      </Button>
+      {!hasNativeMainButton && (
+        <Button
+          type="submit"
+          disabled={sending}
+          className="h-11 w-full rounded-xl font-medium"
+          style={{
+            backgroundColor:
+              "var(--tg-theme-button-color, hsl(var(--primary)))",
+            color:
+              "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+          }}
+        >
+          <Send className="mr-1.5 h-4 w-4" />
+          {sending
+            ? t("tg_app.sending", { defaultValue: "发送中..." })
+            : t("tg_app.send_btn", { defaultValue: "发送邮件" })}
+        </Button>
+      )}
     </form>
   );
 }

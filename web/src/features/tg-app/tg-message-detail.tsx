@@ -100,12 +100,26 @@ export function TgMessageDetailView({
   const [downloadingPart, setDownloadingPart] = useState<string | null>(null);
   const [iframeHeight, setIframeHeight] = useState(260);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const measureTimersRef = useRef<number[]>([]);
+
+  const clearMeasureObservers = useCallback(() => {
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    for (const id of measureTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    measureTimersRef.current = [];
+  }, []);
 
   useEffect(() => {
     setHeaderExpanded(false);
     setMovePickerOpen(false);
     setIframeHeight(260);
-  }, [detail?.uid, detail?.mailbox_id]);
+    clearMeasureObservers();
+  }, [detail?.uid, detail?.mailbox_id, clearMeasureObservers]);
+
+  useEffect(() => () => clearMeasureObservers(), [clearMeasureObservers]);
 
   const sender = useMemo(() => {
     const first = detail?.from?.[0];
@@ -141,9 +155,16 @@ export function TgMessageDetailView({
     try {
       const doc = iframe.contentDocument;
       if (!doc) return;
-      const bodyH = doc.body?.scrollHeight ?? 0;
-      const rootH = doc.documentElement?.scrollHeight ?? 0;
-      const next = Math.max(160, Math.min(4800, Math.max(bodyH, rootH) + 8));
+      const body = doc.body;
+      const root = doc.documentElement;
+      const wrap = doc.querySelector(".urmail-email-wrap");
+      const rawHeight = Math.max(
+        body?.scrollHeight ?? 0,
+        root?.scrollHeight ?? 0,
+        wrap?.scrollHeight ?? 0,
+        Math.ceil(body?.getBoundingClientRect().height ?? 0),
+      );
+      const next = Math.max(160, Math.min(12000, rawHeight + 16));
       setIframeHeight(next);
     } catch {
       // Cross-origin fallback: keep reasonable height.
@@ -151,15 +172,30 @@ export function TgMessageDetailView({
   }, []);
 
   const handleIframeLoad = useCallback(() => {
+    clearMeasureObservers();
     measureIframe();
     const doc = iframeRef.current?.contentDocument;
     if (!doc) return;
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => measureIframe());
+      if (doc.body) ro.observe(doc.body);
+      const wrap = doc.querySelector(".urmail-email-wrap");
+      if (wrap) ro.observe(wrap);
+      resizeObserverRef.current = ro;
+    }
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => measureIframe());
+    }
+    measureTimersRef.current = [
+      window.setTimeout(measureIframe, 120),
+      window.setTimeout(measureIframe, 400),
+    ];
     // Re-measure when images finish loading inside the email.
     doc.querySelectorAll("img").forEach((img) => {
       img.addEventListener("load", measureIframe, { once: true });
       img.addEventListener("error", measureIframe, { once: true });
     });
-  }, [measureIframe]);
+  }, [clearMeasureObservers, measureIframe]);
 
   const handleDownload = async (partId: string, filename: string) => {
     if (!detail || !partId) return;

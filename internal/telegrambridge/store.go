@@ -1773,26 +1773,81 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var domains, mailboxes, pendingOutbox, failedOutbox int64
+	var domains, mailboxes, aliases, admins, tgBindings, pendingOutbox, failedOutbox int64
+	var mailboxStorageBytes, mailboxQuotaBytes int64
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.domains`).Scan(&domains)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxes)
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.aliases`).Scan(&aliases)
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM public.users WHERE status = 'active'`).Scan(&admins)
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.telegram_mailbox_bindings`).Scan(&tgBindings)
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(SUM(bytes_used), 0), COALESCE(SUM(quota_bytes), 0) FROM public.mailboxes WHERE status = 'active'`).Scan(&mailboxStorageBytes, &mailboxQuotaBytes)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status IN ('pending', 'processing')`).Scan(&pendingOutbox)
 	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&failedOutbox)
 
-	var backupState, offsiteState string
+	var backupState, offsiteState, backupErr string
+	var backupBytes, backupDurationMs int64
 	var backupAt pgtype.Timestamptz
 	lastBackupStatus := "none"
 	if scanErr := tx.QueryRow(ctx, `
-		SELECT COALESCE(state, ''), COALESCE(offsite_state, ''), COALESCE(finished_at, started_at)
+		SELECT COALESCE(state, ''), COALESCE(offsite_state, ''), COALESCE(finished_at, started_at), COALESCE(bytes, 0), COALESCE(duration_ms, 0), COALESCE(error, '')
 		FROM public.backup_runs
 		ORDER BY id DESC
 		LIMIT 1
-	`).Scan(&backupState, &offsiteState, &backupAt); scanErr == nil && strings.TrimSpace(backupState) != "" {
+	`).Scan(&backupState, &offsiteState, &backupAt, &backupBytes, &backupDurationMs, &backupErr); scanErr == nil && strings.TrimSpace(backupState) != "" {
 		if strings.TrimSpace(offsiteState) != "" {
 			lastBackupStatus = fmt.Sprintf("%s (%s)", backupState, offsiteState)
 		} else {
 			lastBackupStatus = backupState
 		}
+	}
+
+	var sent24h, deferred24h, bounced24h int64
+	if rows, qErr := tx.Query(ctx, `
+		SELECT status, count(*)::bigint
+		FROM (
+			SELECT DISTINCT ON (instance, lifecycle_id, recipient) status
+			FROM public.delivery_events
+			WHERE occurred_at >= now() - interval '24 hours'
+			  AND recipient IS NOT NULL
+			  AND status IN ('sent', 'bounced', 'expired', 'deferred')
+			ORDER BY instance, lifecycle_id, recipient, occurred_at DESC, id DESC
+		) AS latest
+		GROUP BY status
+	`); qErr == nil {
+		for rows.Next() {
+			var st string
+			var cnt int64
+			if rows.Scan(&st, &cnt) == nil {
+				switch st {
+				case "sent":
+					sent24h += cnt
+				case "deferred":
+					deferred24h += cnt
+				case "bounced", "expired":
+					bounced24h += cnt
+				}
+			}
+		}
+		rows.Close()
+	}
+
+	var tlsTotal, tlsExpiringSoon, tlsErrorCount int64
+	var tlsNextExpiry pgtype.Timestamptz
+	_ = tx.QueryRow(ctx, `
+		SELECT
+			COUNT(*)::bigint,
+			COUNT(*) FILTER (WHERE not_after IS NOT NULL AND not_after <= now() + interval '14 days')::bigint,
+			COUNT(*) FILTER (WHERE COALESCE(last_error, '') <> '' OR status = 'error')::bigint,
+			MIN(not_after) FILTER (WHERE not_after IS NOT NULL)
+		FROM public.tls_certificates
+	`).Scan(&tlsTotal, &tlsExpiringSoon, &tlsErrorCount, &tlsNextExpiry)
+	tlsCerts := map[string]any{
+		"total":         tlsTotal,
+		"expiring_soon": tlsExpiringSoon,
+		"error_count":   tlsErrorCount,
+	}
+	if tlsNextExpiry.Valid && !tlsNextExpiry.Time.IsZero() {
+		tlsCerts["next_expiry_at"] = tlsNextExpiry.Time.UTC().Format(time.RFC3339)
 	}
 
 	outboxHealth := "ok"
@@ -1807,16 +1862,32 @@ func (s *Store) GetOpsStatus(ctx context.Context) (map[string]any, error) {
 	}
 
 	out := map[string]any{
-		"status":             "ok",
-		"queue_depth":        0,
-		"deferred_count":     0,
-		"last_backup_status": lastBackupStatus,
-		"service_health":     serviceHealth,
-		"domains":            domains,
-		"mailboxes":          mailboxes,
-		"outbox_pending":     pendingOutbox,
-		"outbox_failed":      failedOutbox,
-		"checked_at":         s.now().Format(time.RFC3339),
+		"status":                "ok",
+		"queue_depth":           0,
+		"deferred_count":        0,
+		"last_backup_status":    lastBackupStatus,
+		"last_backup_bytes":     backupBytes,
+		"last_backup_duration_ms": backupDurationMs,
+		"service_health":        serviceHealth,
+		"domains":               domains,
+		"mailboxes":             mailboxes,
+		"aliases":               aliases,
+		"admins":                admins,
+		"tg_bindings":           tgBindings,
+		"mailbox_storage_bytes": mailboxStorageBytes,
+		"mailbox_quota_bytes":   mailboxQuotaBytes,
+		"delivery_24h": map[string]int64{
+			"sent":     sent24h,
+			"deferred": deferred24h,
+			"bounced":  bounced24h,
+		},
+		"tls_certs":      tlsCerts,
+		"outbox_pending": pendingOutbox,
+		"outbox_failed":  failedOutbox,
+		"checked_at":     s.now().Format(time.RFC3339),
+	}
+	if strings.TrimSpace(backupErr) != "" {
+		out["last_backup_error"] = strings.TrimSpace(backupErr)
 	}
 	if backupAt.Valid && !backupAt.Time.IsZero() {
 		out["last_backup_at"] = backupAt.Time.UTC().Format(time.RFC3339)

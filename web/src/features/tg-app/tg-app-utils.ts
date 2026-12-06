@@ -253,6 +253,9 @@ export function buildSandboxedEmailSrcDoc(
   html, body {
     margin: 0;
     padding: 0;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow-y: visible !important;
     background: ${bg};
     color: ${fg};
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -266,7 +269,11 @@ export function buildSandboxedEmailSrcDoc(
     padding: 12px 14px 18px;
     box-sizing: border-box;
     max-width: 100vw;
+  }
+  .urmail-email-wrap {
+    width: 100%;
     overflow-x: auto;
+    overflow-y: visible;
   }
   a { color: ${link}; }
   img { max-width: 100% !important; height: auto !important; }
@@ -280,6 +287,6 @@ export function buildSandboxedEmailSrcDoc(
   }
 </style>
 </head>
-<body>${htmlFragment}</body>
+<body><div class="urmail-email-wrap">${htmlFragment}</div></body>
 </html>`;
 }
