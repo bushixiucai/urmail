@@ -349,7 +349,7 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 		fmt.Fprintf(b, "    file_server\n")
 		fmt.Fprintf(b, "  }\n")
 	}
-	for _, app := range []string{"console", "webmail", "tg"} {
+	for _, app := range []string{"console", "webmail"} {
 		fmt.Fprintf(b, "  redir /%s /%s/ 301\n", app, app)
 		fmt.Fprintf(b, "  handle_path /%s/* {\n", app)
 		writeFE001StaticApp(b, "    ", path.Join(webRoot, app), app)

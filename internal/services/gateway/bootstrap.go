@@ -246,7 +246,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	pluginHostDeps := &PluginHostDeps{
 		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
-		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper},
+		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
 		Approvals:     &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:           &pgPluginOpsReader{ops: opsSvc},
 	}
@@ -371,6 +371,7 @@ type pgPluginHostStore struct {
 	plugins *plugin.Service
 	pool    *pgxpool.Pool
 	pepper  string
+	cipher  sso.ConfigCipher
 }
 
 func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string) (PluginSelfConfig, error) {
@@ -379,6 +380,16 @@ func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string
 		return PluginSelfConfig{}, ErrPluginNotFound
 	}
 	plain, err := s.plugins.GetPluginConfigDecrypted(ctx, pluginID, s.pepper)
+	if err != nil && s.cipher != nil {
+		// Fallback for configs migrated from legacy platform_config_encrypted (encrypted with sso.ConfigCipher).
+		var enc string
+		if qErr := s.pool.QueryRow(ctx, `SELECT COALESCE(config_encrypted, '') FROM integration.plugins WHERE id = $1`, pluginID).Scan(&enc); qErr == nil && enc != "" {
+			if dec, dErr := s.cipher.Decrypt(enc); dErr == nil {
+				plain = dec
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		return PluginSelfConfig{}, err
 	}

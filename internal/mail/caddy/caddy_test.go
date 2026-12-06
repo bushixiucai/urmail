@@ -523,13 +523,11 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 	out := files[FileName]
 
 	for _, want := range []string{
-		// Three-app static directories
+		// Static app directories
 		"  handle_path /console/* {\n    root * /srv/urmail/web/console\n",
 		"  handle_path /webmail/* {\n    root * /srv/urmail/web/webmail\n",
-		"  handle_path /tg/* {\n    root * /srv/urmail/web/tg\n",
 		"  redir /console /console/ 301\n",
 		"  redir /webmail /webmail/ 301\n",
-		"  redir /tg /tg/ 301\n",
 		// Default root landing page (serves homepage directly without redirecting)
 		"  @root_landing path / /guides/clients\n",
 		"  handle @root_landing {\n    root * /srv/urmail/web/console\n    rewrite * /index.html\n    header Cache-Control \"no-cache\"\n    file_server\n  }\n",
