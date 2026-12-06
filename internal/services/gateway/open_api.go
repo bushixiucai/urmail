@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -1475,6 +1476,23 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				if v2, err := deps.Plugins.GetPlugin(c.Request.Context(), pl.ID); err == nil {
 					pl = v2
 				}
+				var maskedCfg map[string]any
+				if plain, decErr := deps.Plugins.GetPluginConfigDecrypted(c.Request.Context(), pl.ID, deps.PluginConfigPepper); decErr == nil && len(plain) > 0 {
+					if maskedRaw, _, mErr := plugin.MaskConfigSecrets(pl.Manifest.ConfigSchema, plain); mErr == nil {
+						_ = json.Unmarshal(maskedRaw, &maskedCfg)
+					}
+				} else if deps.PluginHost != nil && deps.PluginHost.Store != nil {
+					if selfCfg, sErr := deps.PluginHost.Store.GetPluginConfig(c.Request.Context(), pl.ID); sErr == nil && selfCfg.Config != nil {
+						if raw, mErr := json.Marshal(selfCfg.Config); mErr == nil {
+							if maskedRaw, _, maskErr := plugin.MaskConfigSecrets(pl.Manifest.ConfigSchema, raw); maskErr == nil {
+								_ = json.Unmarshal(maskedRaw, &maskedCfg)
+							}
+						}
+					}
+				}
+				if maskedCfg == nil {
+					maskedCfg = map[string]any{}
+				}
 				out = append(out, gin.H{
 					"id":                   pl.ID,
 					"plugin_id":            pl.ID,
@@ -1483,6 +1501,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"publisher":            pl.Publisher,
 					"image_digest":         pl.ImageDigest,
 					"manifest":             pl.Manifest,
+					"config":               maskedCfg,
 					"approved_by_operator": pl.ApprovedByOperator,
 					"enabled":              pl.Enabled,
 					"approved_scopes":      pl.ApprovedScopes,
@@ -2622,12 +2641,15 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	endpoint := fmt.Sprintf("%s/internal/plugins/%s/actions/%s", baseURL, url.PathEscape(pluginID), url.PathEscape(actionID))
+	endpoint := fmt.Sprintf("%s/_internal/actions/%s/%s", baseURL, url.PathEscape(pluginID), url.PathEscape(actionID))
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if sec := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); sec != "" {
+		req.Header.Set("X-Internal-Secret", sec)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err

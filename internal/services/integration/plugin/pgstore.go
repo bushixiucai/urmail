@@ -126,13 +126,28 @@ func (s *PGStore) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 	var rec PluginRecord
 	var manifestBytes []byte
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, version, image_digest, manifest, approved_by_operator, enabled, installed_at
+		`SELECT id,
+		        COALESCE(NULLIF(active_version, ''), version),
+		        COALESCE(active_version, ''),
+		        COALESCE(publisher, ''),
+		        image_digest,
+		        manifest,
+		        approved_by_operator,
+		        enabled,
+		        COALESCE(approved_scopes, '{}'),
+		        COALESCE(approved_hosts, '{}'),
+		        COALESCE(oauth_client_id, ''),
+		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
+		        COALESCE(last_error, ''),
+		        installed_at,
+		        COALESCE(updated_at, installed_at)
 		 FROM integration.plugins
 		 WHERE id = $1`,
 		pluginID,
 	).Scan(
-		&rec.ID, &rec.Version, &rec.ImageDigest, &manifestBytes,
-		&rec.ApprovedByOperator, &rec.Enabled, &rec.InstalledAt,
+		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.Publisher, &rec.ImageDigest, &manifestBytes,
+		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts, &rec.OAuthClientID,
+		&rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PluginRecord{}, ErrPluginNotFound
@@ -152,7 +167,21 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, version, image_digest, manifest, approved_by_operator, enabled, installed_at
+		`SELECT id,
+		        COALESCE(NULLIF(active_version, ''), version),
+		        COALESCE(active_version, ''),
+		        COALESCE(publisher, ''),
+		        image_digest,
+		        manifest,
+		        approved_by_operator,
+		        enabled,
+		        COALESCE(approved_scopes, '{}'),
+		        COALESCE(approved_hosts, '{}'),
+		        COALESCE(oauth_client_id, ''),
+		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
+		        COALESCE(last_error, ''),
+		        installed_at,
+		        COALESCE(updated_at, installed_at)
 		 FROM integration.plugins
 		 ORDER BY id ASC`,
 	)
@@ -166,8 +195,9 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 		var rec PluginRecord
 		var manifestBytes []byte
 		if err := rows.Scan(
-			&rec.ID, &rec.Version, &rec.ImageDigest, &manifestBytes,
-			&rec.ApprovedByOperator, &rec.Enabled, &rec.InstalledAt,
+			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.Publisher, &rec.ImageDigest, &manifestBytes,
+			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts, &rec.OAuthClientID,
+			&rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

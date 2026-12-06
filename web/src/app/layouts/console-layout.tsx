@@ -325,7 +325,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
     if (hasAnyPermission("monitoring:read")) {
       items.push({
         name: t("nav.monitoring", { defaultValue: "系统监控" }),
-        href: "/dashboard/",
+        href: "/dashboard/?__urmail_enter=1",
         icon: Activity,
       });
     }
