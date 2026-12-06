@@ -8,14 +8,7 @@ import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  Mail,
-  Lock,
-  AlertCircle,
-  ArrowRight,
-  Info,
-  Send,
-} from "lucide-react";
+import { Mail, Lock, AlertCircle, ArrowRight, Info, Send } from "lucide-react";
 import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, request } from "@/lib/api/client";
@@ -324,7 +317,9 @@ export function LoginPage() {
                     type="button"
                     variant="outline"
                     className="w-full"
-                    disabled={isLoading || pushStarting || Boolean(pushChallengeId)}
+                    disabled={
+                      isLoading || pushStarting || Boolean(pushChallengeId)
+                    }
                     onClick={() => void handleStartTelegramPush()}
                   >
                     <Send className="h-4 w-4 mr-2" />

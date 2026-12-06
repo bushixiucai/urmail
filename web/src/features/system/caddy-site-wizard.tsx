@@ -19,6 +19,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import {
   checkCaddySiteDNS,
@@ -470,20 +477,28 @@ export function CaddySiteWizard({
                 <label className="text-sm font-medium">
                   {t("caddy_sites.mode", { defaultValue: "主服务模式" })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={mode}
-                  onChange={(e) =>
-                    setMode(e.target.value as "static" | "reverse_proxy")
+                  onValueChange={(value) =>
+                    setMode(value as "static" | "reverse_proxy")
                   }
                 >
-                  <option value="static">
-                    {t("caddy_sites.mode_static", { defaultValue: "静态网站" })}
-                  </option>
-                  <option value="reverse_proxy">
-                    {t("caddy_sites.mode_proxy", { defaultValue: "反向代理" })}
-                  </option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="static">
+                      {t("caddy_sites.mode_static", {
+                        defaultValue: "静态网站",
+                      })}
+                    </SelectItem>
+                    <SelectItem value="reverse_proxy">
+                      {t("caddy_sites.mode_proxy", {
+                        defaultValue: "反向代理",
+                      })}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <label className="text-sm font-medium">
@@ -491,32 +506,36 @@ export function CaddySiteWizard({
                     defaultValue: "HTTPS 证书策略",
                   })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={tlsMode}
-                  onChange={(e) => setTlsMode(e.target.value as typeof tlsMode)}
+                  onValueChange={(value) => setTlsMode(value as typeof tlsMode)}
                 >
-                  <option value="acme_auto">
-                    {t("caddy_sites.tls_acme_auto", {
-                      defaultValue: "ACME 自动签发",
-                    })}
-                  </option>
-                  <option value="certificate">
-                    {t("caddy_sites.tls_certificate", {
-                      defaultValue: "绑定托管证书（含泛域名/自定义）",
-                    })}
-                  </option>
-                  <option value="mail_cert">
-                    {t("caddy_sites.tls_mail_cert", {
-                      defaultValue: "复用邮件域证书",
-                    })}
-                  </option>
-                  <option value="http_only">
-                    {t("caddy_sites.tls_http_only", {
-                      defaultValue: "仅 HTTP（不启用 HTTPS）",
-                    })}
-                  </option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="acme_auto">
+                      {t("caddy_sites.tls_acme_auto", {
+                        defaultValue: "ACME 自动签发",
+                      })}
+                    </SelectItem>
+                    <SelectItem value="certificate">
+                      {t("caddy_sites.tls_certificate", {
+                        defaultValue: "绑定托管证书（含泛域名/自定义）",
+                      })}
+                    </SelectItem>
+                    <SelectItem value="mail_cert">
+                      {t("caddy_sites.tls_mail_cert", {
+                        defaultValue: "复用邮件域证书",
+                      })}
+                    </SelectItem>
+                    <SelectItem value="http_only">
+                      {t("caddy_sites.tls_http_only", {
+                        defaultValue: "仅 HTTP（不启用 HTTPS）",
+                      })}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -525,20 +544,26 @@ export function CaddySiteWizard({
                 <label className="text-sm font-medium">
                   {t("caddy_sites.select_cert", { defaultValue: "选择证书" })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                  value={certificateId}
-                  onChange={(e) => setCertificateId(e.target.value)}
+                <Select
+                  value={certificateId || "__none__"}
+                  onValueChange={(value) =>
+                    setCertificateId(value === "__none__" ? "" : value)
+                  }
                 >
-                  <option value="">
-                    {t("common.select", { defaultValue: "请选择..." })}
-                  </option>
-                  {certs.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.primary_domain} ({c.usage} / {c.status})
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">
+                      {t("common.select", { defaultValue: "请选择..." })}
+                    </SelectItem>
+                    {certs.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.primary_domain} ({c.usage} / {c.status})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 
@@ -636,27 +661,33 @@ export function CaddySiteWizard({
                     }
                     placeholder="/api/*"
                   />
-                  <select
-                    className="h-9 rounded-md border bg-background px-2 text-xs md:col-span-3"
+                  <Select
                     value={rt.route_type}
-                    onChange={(e) =>
+                    onValueChange={(value) =>
                       setRoutes((prev) =>
                         prev.map((x, i) =>
                           i === idx
                             ? {
                                 ...x,
-                                route_type: e.target
-                                  .value as CaddySiteRoute["route_type"],
+                                route_type:
+                                  value as CaddySiteRoute["route_type"],
                               }
                             : x,
                         ),
                       )
                     }
                   >
-                    <option value="reverse_proxy">reverse_proxy</option>
-                    <option value="static">static</option>
-                    <option value="redirect">redirect</option>
-                  </select>
+                    <SelectTrigger className="px-2 text-xs md:col-span-3">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="reverse_proxy">
+                        reverse_proxy
+                      </SelectItem>
+                      <SelectItem value="static">static</SelectItem>
+                      <SelectItem value="redirect">redirect</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Input
                     className="md:col-span-4"
                     value={rt.target}
@@ -773,16 +804,24 @@ export function CaddySiteWizard({
                     defaultValue: "DNS 记录类型",
                   })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={dnsRecordType}
-                  onChange={(e) =>
-                    setDnsRecordType(e.target.value as "a_aaaa" | "cname")
+                  onValueChange={(value) =>
+                    setDnsRecordType(value as "a_aaaa" | "cname")
                   }
                 >
-                  <option value="a_aaaa">A / AAAA（指向本机公网 IP）</option>
-                  <option value="cname">CNAME（仅子域名，指向主主机名）</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="a_aaaa">
+                      A / AAAA（指向本机公网 IP）
+                    </SelectItem>
+                    <SelectItem value="cname">
+                      CNAME（仅子域名，指向主主机名）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex items-end pb-2">
                 <label className="flex items-center gap-2 text-sm">

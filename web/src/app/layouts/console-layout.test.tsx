@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConsoleLayout } from "./console-layout";
 
 const authState = vi.hoisted(() => ({
@@ -23,7 +25,12 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/app/auth-context", () => ({
   useAuth: () => ({
-    user: { id: 1, email: "mail@example.test", display_name: "Mail Admin", locale: "zh-CN" },
+    user: {
+      id: 1,
+      email: "mail@example.test",
+      display_name: "Mail Admin",
+      locale: "zh-CN",
+    },
     isAdmin: false,
     admin: authState.admin,
     isSuperAdmin: authState.admin.is_super_admin,
@@ -43,7 +50,11 @@ vi.mock("@/app/providers", () => ({
 }));
 
 vi.mock("@/app/theme-provider", () => ({
-  useThemeMode: () => ({ mode: "light", setMode: vi.fn(), resolvedTheme: "light" }),
+  useThemeMode: () => ({
+    mode: "light",
+    setMode: vi.fn(),
+    resolvedTheme: "light",
+  }),
 }));
 
 vi.mock("@/components/brand/public-brand", () => ({
@@ -79,22 +90,29 @@ describe("ConsoleLayout", () => {
   });
 
   it("hides unauthorized groups/items and displays domain scope badge", () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter initialEntries={["/domains"]}>
-        <ConsoleLayout>
-          <div>Content</div>
-        </ConsoleLayout>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={["/console/domains"]}>
+            <ConsoleLayout>
+              <div>Content</div>
+            </ConsoleLayout>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
     );
 
-    expect(screen.getByText("域名管理")).toBeTruthy();
+    expect(screen.getAllByText("域名管理").length).toBeGreaterThan(0);
     expect(screen.getByText("邮箱管理")).toBeTruthy();
     expect(screen.getByText("邮件别名")).toBeTruthy();
     expect(screen.getByText("限 2 个域名")).toBeTruthy();
 
     // Unauthorized items are hidden
     expect(screen.queryByText("管理员与权限")).toBeNull();
-    expect(screen.queryByText("系统与运维")).toBeNull();
+    expect(screen.queryByText("系统设置与诊断")).toBeNull();
     expect(screen.queryByText("审计日志")).toBeNull();
   });
 });

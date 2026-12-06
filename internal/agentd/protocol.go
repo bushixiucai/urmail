@@ -146,6 +146,8 @@ func NewProductionRegistry(manager *ApplyManager) *Registry {
 	registry.Register(OpHostObserve, manager.ObserveHost)
 	registry.Register(OpMailLogRead, ReadMailLog)
 	registry.Register(OpPostfixQueue, ReadPostfixQueue)
+	registry.Register(OpPostfixQueueFlush, FlushPostfixQueue)
+	registry.Register(OpPostfixQueueDelete, DeletePostfixQueueEntry)
 	registry.Register(OpMailboxExpunge, manager.ExpungeRecall)
 	registry.Register(OpMailboxRecallPreview, manager.PreviewRecall)
 	registry.Register(OpSieveActivate, manager.ActivateSieve)

@@ -18,12 +18,12 @@ const ContextAdminAccess = "urmail.admin_access"
 // AdminAccess describes the authenticated administrator's effective permissions
 // and domain scope for the single-platform console.
 type AdminAccess struct {
-	UserID           int64   `json:"user_id,omitempty"`
-	RolePreset       string  `json:"role_preset"`
-	IsSuperAdmin     bool    `json:"is_super_admin"`
+	UserID           int64    `json:"user_id,omitempty"`
+	RolePreset       string   `json:"role_preset"`
+	IsSuperAdmin     bool     `json:"is_super_admin"`
 	Permissions      []string `json:"permissions"`
-	DomainScope      string  `json:"domain_scope"`
-	AllowedDomainIDs []int64 `json:"allowed_domain_ids"`
+	DomainScope      string   `json:"domain_scope"`
+	AllowedDomainIDs []int64  `json:"allowed_domain_ids"`
 }
 
 // AdminAccessStore loads single-platform RBAC and primary workspace metadata.
@@ -65,17 +65,17 @@ func (s *PGAdminAccessStore) PrimaryTenantID(ctx context.Context) (int64, error)
 // Returns (nil, nil) if the user is not an active administrator.
 func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) (*AdminAccess, error) {
 	if s == nil || s.Pool == nil || userID <= 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 	}
 	var status string
 	if err := s.Pool.QueryRow(ctx, `SELECT status FROM public.users WHERE id = $1`, userID).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 		}
 		return nil, err
 	}
 	if status != "active" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 	}
 
 	var preset, domainScope string
@@ -110,7 +110,7 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 		}
 		effective := rbac.EffectivePermissions(isSuper, perms)
 		if !isSuper && len(effective) == 0 {
-			return nil, nil
+			return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 		}
 		return &AdminAccess{
 			UserID:           userID,
@@ -153,7 +153,7 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 			AllowedDomainIDs: []int64{},
 		}, nil
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 }
 
 // AttachAdminAccess resolves the authenticated user's AdminAccess and primary

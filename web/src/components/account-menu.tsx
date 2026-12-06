@@ -214,13 +214,15 @@ export function AccountMenu({
 
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => navigate("/settings/mfa")}>
+          <DropdownMenuItem onSelect={() => navigate("/console/account")}>
             <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
             <span>
               {t("account_menu.security", { defaultValue: "Account Security" })}
             </span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => navigate("/settings/tokens")}>
+          <DropdownMenuItem
+            onSelect={() => navigate("/console/account?tab=tokens")}
+          >
             <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
             <span>
               {t("account_menu.personal_tokens", {

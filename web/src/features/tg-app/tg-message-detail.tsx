@@ -187,10 +187,12 @@ export function TgMessageDetailView({
     await onAction("delete");
   };
 
-  const formattedDate = useMemo(() => formatMailDetailDate(detail?.date), [detail?.date]);
+  const formattedDate = useMemo(
+    () => formatMailDetailDate(detail?.date),
+    [detail?.date],
+  );
 
-  const canReplyAll =
-    (detail?.to?.length ?? 0) + (detail?.cc?.length ?? 0) > 1;
+  const canReplyAll = (detail?.to?.length ?? 0) + (detail?.cc?.length ?? 0) > 1;
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))]">
@@ -276,7 +278,8 @@ export function TgMessageDetailView({
           {/* Subject + Sender card */}
           <div className="space-y-3 px-4 pt-3">
             <h2 className="text-base font-semibold leading-snug">
-              {detail.subject || t("tg_app.no_subject", { defaultValue: "(无主题)" })}
+              {detail.subject ||
+                t("tg_app.no_subject", { defaultValue: "(无主题)" })}
             </h2>
 
             <div className="flex items-start gap-2.5">
@@ -288,7 +291,9 @@ export function TgMessageDetailView({
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium">{sender.name}</span>
+                  <span className="truncate text-sm font-medium">
+                    {sender.name}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setHeaderExpanded((v) => !v)}
@@ -314,14 +319,18 @@ export function TgMessageDetailView({
                   <span className="font-medium text-foreground/80">
                     {t("tg_app.from", { defaultValue: "发件人" })}:{" "}
                   </span>
-                  {detail.from.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
+                  {detail.from
+                    .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                    .join(", ")}
                 </div>
                 {detail.to && detail.to.length > 0 && (
                   <div>
                     <span className="font-medium text-foreground/80">
                       {t("tg_app.to", { defaultValue: "收件人" })}:{" "}
                     </span>
-                    {detail.to.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
+                    {detail.to
+                      .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                      .join(", ")}
                   </div>
                 )}
                 {detail.cc && detail.cc.length > 0 && (
@@ -329,7 +338,9 @@ export function TgMessageDetailView({
                     <span className="font-medium text-foreground/80">
                       {t("tg_app.cc", { defaultValue: "抄送" })}:{" "}
                     </span>
-                    {detail.cc.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
+                    {detail.cc
+                      .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                      .join(", ")}
                   </div>
                 )}
                 {detail.reply_to && detail.reply_to.length > 0 && (
@@ -337,7 +348,9 @@ export function TgMessageDetailView({
                     <span className="font-medium text-foreground/80">
                       {t("tg_app.reply_to", { defaultValue: "回复地址" })}:{" "}
                     </span>
-                    {detail.reply_to.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(", ")}
+                    {detail.reply_to
+                      .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                      .join(", ")}
                   </div>
                 )}
                 {formattedDate && (
@@ -464,7 +477,9 @@ export function TgMessageDetailView({
                       className="h-7 shrink-0 rounded-lg px-2 text-xs"
                       onClick={() => {
                         setTrustBusy(true);
-                        void onTrustSender(sender.email).finally(() => setTrustBusy(false));
+                        void onTrustSender(sender.email).finally(() =>
+                          setTrustBusy(false),
+                        );
                       }}
                     >
                       {t("tg_app.trust_sender", { defaultValue: "信任发件人" })}
@@ -524,7 +539,10 @@ export function TgMessageDetailView({
                       variant="outline"
                       disabled={!att.part_id || busy}
                       className="h-9 max-w-full rounded-xl text-xs"
-                      onClick={() => att.part_id && void handleDownload(att.part_id, att.filename)}
+                      onClick={() =>
+                        att.part_id &&
+                        void handleDownload(att.part_id, att.filename)
+                      }
                     >
                       <Download className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{att.filename}</span>
@@ -549,8 +567,10 @@ export function TgMessageDetailView({
               size="sm"
               className="h-9 flex-1 rounded-xl text-xs font-medium"
               style={{
-                backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-                color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+                backgroundColor:
+                  "var(--tg-theme-button-color, hsl(var(--primary)))",
+                color:
+                  "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
               }}
               onClick={() => {
                 hapticSelection();
@@ -567,8 +587,10 @@ export function TgMessageDetailView({
                 size="sm"
                 className="h-9 flex-1 rounded-xl text-xs font-medium"
                 style={{
-                  backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-                  color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+                  backgroundColor:
+                    "var(--tg-theme-button-color, hsl(var(--primary)))",
+                  color:
+                    "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
                 }}
                 onClick={() => {
                   hapticSelection();

@@ -31,7 +31,8 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -44,11 +45,7 @@ import {
 } from "@/components/ui/table";
 import { ScopeSelector } from "./scope-selector";
 import { OneTimeSecretDialog } from "./secret-dialog";
-import type {
-  ApiKeyRecord,
-  OAuthClientRecord,
-  OAuthSettings,
-} from "./types";
+import type { ApiKeyRecord, OAuthClientRecord, OAuthSettings } from "./types";
 
 function parseCommaValues(raw: string): string[] {
   return raw
@@ -112,11 +109,6 @@ export function CredentialsSection() {
     kind: "api-key" | "oauth-client";
     id: string | number;
     name: string;
-  } | null>(null);
-
-  const [notice, setNotice] = useState<{
-    variant: "error" | "info";
-    message: string;
   } | null>(null);
 
   const loadApiKeys = useCallback(async () => {
@@ -198,7 +190,7 @@ export function CredentialsSection() {
       }
       await loadApiKeys();
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     } finally {
       setCreatingKey(false);
     }
@@ -223,7 +215,7 @@ export function CredentialsSection() {
       }
     } catch (err: unknown) {
       setRevokeTarget(null);
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -251,7 +243,7 @@ export function CredentialsSection() {
       );
       setOauthSettings(updated);
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -269,7 +261,7 @@ export function CredentialsSection() {
       );
       await loadOAuth();
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -654,7 +646,9 @@ export function CredentialsSection() {
               </Button>
               <Button
                 type="submit"
-                disabled={creatingKey || !keyName.trim() || keyScopes.length === 0}
+                disabled={
+                  creatingKey || !keyName.trim() || keyScopes.length === 0
+                }
               >
                 {t("action.create")}
               </Button>
@@ -685,15 +679,6 @@ export function CredentialsSection() {
         confirmLabel={t("page.open_platform.common.revoke")}
         destructive
         onConfirm={handleRevoke}
-      />
-
-      <NoticeDialog
-        open={Boolean(notice)}
-        onOpenChange={(open) => {
-          if (!open) setNotice(null);
-        }}
-        message={notice?.message ?? ""}
-        variant={notice?.variant ?? "info"}
       />
     </div>
   );

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -332,6 +333,80 @@ func ReadPostfixQueue(raw json.RawMessage) (string, string, error) {
 	}
 	encoded, err := json.Marshal(snapshot)
 	return string(encoded), "", err
+}
+
+// OpPostfixQueueFlush and OpPostfixQueueDelete are whitelisted queue control ops.
+const (
+	OpPostfixQueueFlush  = "mail.queue.flush"
+	OpPostfixQueueDelete = "mail.queue.delete"
+)
+
+var queueIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{4,64}$`)
+
+// QueueActionParams carries an optional or required Postfix queue ID.
+type QueueActionParams struct {
+	QueueID string `json:"queue_id"`
+}
+
+func validateQueueID(raw string, required bool) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		if required {
+			return "", fmt.Errorf("%w: queue_id is required", ErrRejected)
+		}
+		return "", nil
+	}
+	if strings.EqualFold(id, "ALL") || !queueIDPattern.MatchString(id) {
+		return "", fmt.Errorf("%w: invalid queue_id %q", ErrRejected, raw)
+	}
+	return id, nil
+}
+
+// FlushPostfixQueue triggers delivery for one queue entry or the entire queue.
+func FlushPostfixQueue(raw json.RawMessage) (string, string, error) {
+	var p QueueActionParams
+	if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
+		if err := decodeTelemetryParams(raw, &p); err != nil {
+			return "", "", err
+		}
+	}
+	id, err := validateQueueID(p.QueueID, false)
+	if err != nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var command *exec.Cmd
+	if id == "" {
+		command = exec.CommandContext(ctx, "/usr/sbin/postqueue", "-f")
+	} else {
+		command = exec.CommandContext(ctx, "/usr/sbin/postqueue", "-i", id) // #nosec G204 -- id validated by strict alphanumeric whitelist.
+	}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return "", string(output), fmt.Errorf("%w: postqueue flush failed: %w", ErrFailed, err)
+	}
+	return "flushed", string(output), nil
+}
+
+// DeletePostfixQueueEntry removes a single validated queue entry via postsuper -d.
+func DeletePostfixQueueEntry(raw json.RawMessage) (string, string, error) {
+	var p QueueActionParams
+	if err := decodeTelemetryParams(raw, &p); err != nil {
+		return "", "", err
+	}
+	id, err := validateQueueID(p.QueueID, true)
+	if err != nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/usr/sbin/postsuper", "-d", id) // #nosec G204 -- id validated by strict alphanumeric whitelist; ALL explicitly rejected.
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return "", string(output), fmt.Errorf("%w: postsuper delete failed: %w", ErrFailed, err)
+	}
+	return "deleted", string(output), nil
 }
 
 func parseQueueSnapshot(raw []byte) (QueueSnapshot, error) {

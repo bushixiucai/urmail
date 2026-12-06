@@ -344,7 +344,14 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 			OffsiteState: r.OffsiteState,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"runs": runs})
+	pp := parsePageParams(c, 25)
+	paged, total := slicePage(runs, pp.Page, pp.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"runs":      paged,
+		"total":     total,
+		"page":      pp.Page,
+		"page_size": pp.PageSize,
+	})
 }
 
 // TriggerBackup queues an independent complete backup via urmaild-agent's

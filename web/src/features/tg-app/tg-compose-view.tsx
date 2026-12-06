@@ -1,6 +1,20 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronUp, Paperclip, Send, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Paperclip,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -112,7 +126,10 @@ export function TgComposeView({
   const [references, setReferences] = useState("");
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
   const [sending, setSending] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [draftSavedHint, setDraftSavedHint] = useState(false);
 
   const signatureText = (signatureByMailbox?.[mailboxId] ?? "").trim();
@@ -174,7 +191,13 @@ export function TgComposeView({
     if (!mailboxId) return;
     const timer = window.setTimeout(() => {
       try {
-        if (!to.trim() && !cc.trim() && !bcc.trim() && !subject.trim() && !body.trim()) {
+        if (
+          !to.trim() &&
+          !cc.trim() &&
+          !bcc.trim() &&
+          !subject.trim() &&
+          !body.trim()
+        ) {
           window.localStorage.removeItem(draftKey(mailboxId));
           setDraftSavedHint(false);
           return;
@@ -316,8 +339,14 @@ export function TgComposeView({
       return;
     }
     let bodyWithSig = body.trim();
-    if (includeSignature && signatureText && !bodyWithSig.includes(signatureText)) {
-      bodyWithSig = bodyWithSig ? `${bodyWithSig}\n\n-- \n${signatureText}` : `-- \n${signatureText}`;
+    if (
+      includeSignature &&
+      signatureText &&
+      !bodyWithSig.includes(signatureText)
+    ) {
+      bodyWithSig = bodyWithSig
+        ? `${bodyWithSig}\n\n-- \n${signatureText}`
+        : `-- \n${signatureText}`;
     }
     const combinedBody = quotedText.trim()
       ? `${bodyWithSig}\n\n${quotedText.trim()}`
@@ -559,7 +588,9 @@ export function TgComposeView({
                 >
                   <div className="min-w-0">
                     {c.display_name && (
-                      <div className="truncate font-medium">{c.display_name}</div>
+                      <div className="truncate font-medium">
+                        {c.display_name}
+                      </div>
                     )}
                     <div className="truncate text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
                       {c.email}
@@ -606,7 +637,9 @@ export function TgComposeView({
           <Input
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            placeholder={t("tg_app.subject_placeholder", { defaultValue: "邮件主题" })}
+            placeholder={t("tg_app.subject_placeholder", {
+              defaultValue: "邮件主题",
+            })}
             className="h-8 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
           />
         </div>
@@ -615,7 +648,9 @@ export function TgComposeView({
           value={body}
           onChange={(e) => setBody(e.target.value)}
           rows={7}
-          placeholder={t("tg_app.body_placeholder", { defaultValue: "输入邮件正文..." })}
+          placeholder={t("tg_app.body_placeholder", {
+            defaultValue: "输入邮件正文...",
+          })}
           className="w-full resize-none bg-transparent pt-1 text-sm leading-relaxed outline-none placeholder:text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
         />
 
@@ -626,7 +661,9 @@ export function TgComposeView({
                 {t("tg_app.include_signature", { defaultValue: "附带签名" })}
               </span>
               <Switch
-                aria-label={t("tg_app.include_signature", { defaultValue: "附带签名" })}
+                aria-label={t("tg_app.include_signature", {
+                  defaultValue: "附带签名",
+                })}
                 checked={includeSignature}
                 onCheckedChange={(checked) => {
                   hapticSelection();
@@ -650,7 +687,11 @@ export function TgComposeView({
               onClick={() => setShowQuoted((v) => !v)}
               className="flex w-full items-center justify-between font-medium text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]"
             >
-              <span>{t("tg_app.quoted_original", { defaultValue: "引用原邮件内容" })}</span>
+              <span>
+                {t("tg_app.quoted_original", {
+                  defaultValue: "引用原邮件内容",
+                })}
+              </span>
               {showQuoted ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -699,7 +740,9 @@ export function TgComposeView({
                 </span>
                 <button
                   type="button"
-                  aria-label={t("tg_app.remove_attachment", { defaultValue: "移除附件" })}
+                  aria-label={t("tg_app.remove_attachment", {
+                    defaultValue: "移除附件",
+                  })}
                   onClick={() =>
                     setAttachments((prev) => prev.filter((_, i) => i !== idx))
                   }
@@ -731,7 +774,8 @@ export function TgComposeView({
         className="h-11 w-full rounded-xl font-medium"
         style={{
           backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-          color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+          color:
+            "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
         }}
       >
         <Send className="mr-1.5 h-4 w-4" />

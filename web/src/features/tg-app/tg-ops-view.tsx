@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, CheckCircle2, Clock, MailPlus, RefreshCw, ShieldAlert } from "lucide-react";
+import {
+  Activity,
+  CheckCircle2,
+  Clock,
+  MailPlus,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime, formatH23Time } from "@/lib/format-h23";
 import { hapticImpact, hapticSuccess } from "./telegram-sdk";
 import { getTgOpsStatus, TgOpsStatus } from "./tg-app-api";
 
@@ -41,8 +49,8 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
     void loadStatus(false);
   }, [loadStatus]);
 
-  const services = Object.entries(status?.service_health ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
+  const services = Object.entries(status?.service_health ?? {}).sort(
+    ([a], [b]) => a.localeCompare(b),
   );
 
   const isHealthyValue = (val: string) => {
@@ -70,7 +78,9 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
             void loadStatus(true);
           }}
         >
-          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          <RefreshCw
+            className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+          />
           {t("tg_app.refresh", { defaultValue: "刷新" })}
         </Button>
       </div>
@@ -123,7 +133,7 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
               </span>
               {status.last_backup_at && (
                 <span className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
-                  {new Date(status.last_backup_at).toLocaleString()}
+                  {formatH23DateTime(status.last_backup_at)}
                 </span>
               )}
             </div>
@@ -138,13 +148,20 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
                 {services.map(([name, val]) => {
                   const ok = isHealthyValue(val);
                   return (
-                    <div key={name} className="flex items-center justify-between py-2 text-xs">
-                      <span className="font-mono text-foreground/90">{name}</span>
+                    <div
+                      key={name}
+                      className="flex items-center justify-between py-2 text-xs"
+                    >
+                      <span className="font-mono text-foreground/90">
+                        {name}
+                      </span>
                       <Badge
                         variant={ok ? "secondary" : "destructive"}
                         className="gap-1 rounded-full px-2 py-0.5 text-[11px]"
                       >
-                        {ok && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
+                        {ok && (
+                          <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                        )}
                         {val}
                       </Badge>
                     </div>
@@ -159,8 +176,8 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
               <Clock className="h-3 w-3" />
               <span>
                 {t("tg_app.ops_checked_at", {
-                  time: new Date(status.checked_at).toLocaleTimeString(),
-                  defaultValue: `更新于 ${new Date(status.checked_at).toLocaleTimeString()}`,
+                  time: formatH23Time(status.checked_at),
+                  defaultValue: `更新于 ${formatH23Time(status.checked_at)}`,
                 })}
               </span>
             </div>
@@ -171,7 +188,9 @@ export function TgOpsView({ hasMailboxes, onBindMailbox }: TgOpsViewProps) {
       {!hasMailboxes && (
         <div className="rounded-2xl border border-dashed border-border/80 bg-[var(--tg-theme-section-bg-color,hsl(var(--card)))] p-4">
           <div className="text-sm font-medium">
-            {t("tg_app.ops_panel_only_title", { defaultValue: "当前为管理员运维会话" })}
+            {t("tg_app.ops_panel_only_title", {
+              defaultValue: "当前为管理员运维会话",
+            })}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
             {t("tg_app.ops_panel_only_desc", {

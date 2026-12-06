@@ -125,7 +125,7 @@ func TestDNSWorkflowPlatformCredentialRBAC(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
-			c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/dns/credentials", nil)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/dns/credentials", nil)
 			c.Set(middleware.ContextAdminAccess, tc.access)
 			got := requirePlatformDNSCredentialWriteAccess(c)
 			if got != tc.want {
@@ -151,7 +151,7 @@ func TestDNSWorkflowDeploymentPreflightHandler(t *testing.T) {
 		h.Get(c)
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/system/deployment-preflight", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/system/deployment-preflight", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -196,7 +196,7 @@ func TestDNSWorkflowPreflightRBAC(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 
-	req := httptest.NewRequest(http.MethodPut, "/domains/10/dns/credentials", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/domains/10/dns/credentials", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {

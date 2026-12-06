@@ -204,7 +204,7 @@ func New(opts Options) *gin.Engine {
 			authException := false
 			if c.Request.Method == http.MethodPost {
 				switch c.Request.URL.Path {
-				case "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/push/start", "/api/v1/auth/logout", "/api/v1/auth/switch-tenant":
+				case "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/push/start", "/api/v1/auth/logout":
 					authException = true
 				}
 			}
@@ -272,7 +272,6 @@ func New(opts Options) *gin.Engine {
 	if opts.PlatformPool != nil {
 		platformQueries = db.Queries(opts.PlatformPool)
 	}
-	tenantHandler := handlers.NewTenantHandler(appQueries, platformQueries)
 	onboardingHandler := &handlers.OnboardingHandler{Store: appQueries}
 	dnsPlanHandler := &handlers.DNSPlanHandler{Store: appQueries, Service: opts.DNSPlans}
 	platformDNSCredHandler := &handlers.PlatformDNSCredentialHandler{Store: appQueries, Service: opts.DNSPlans}
@@ -409,7 +408,7 @@ func New(opts Options) *gin.Engine {
 	mailboxNativeAI.Pool = opts.AIPlatformPool
 	contactsHandler := handlers.MailboxContactsHandler{Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, GroupStore: platformQueries, Groups: platformQueries}
 	calendarHandler := handlers.MailboxCalendarHandler{Native: mailboxNative, Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, Submitter: mailboxNative.Submitter, Vault: webmailVault, MaySend: mailboxNative.MaySend}
-	deliveryHandler := &handlers.DeliveryHandler{Store: appQueries, Platform: platformQueries, Queue: opts.Queue, Stream: opts.TelemetryStream}
+	deliveryHandler := &handlers.DeliveryHandler{Store: appQueries, Platform: platformQueries, Queue: opts.Queue, AgentSocket: opts.AgentSocket, Stream: opts.TelemetryStream}
 	marketingHandler := &handlers.MarketingHandler{Store: marketingAppQueries, Platform: marketingPlatformQueries, Secrets: opts.Secrets}
 	marketingSuppressionHandler := &handlers.MarketingSuppressionHandler{Store: marketingAppQueries, Tokens: opts.MarketingTokens, AppPool: opts.MarketingAppPool, Messages: opts.Messages}
 
@@ -703,77 +702,7 @@ func New(opts Options) *gin.Engine {
 				admins.DELETE("/:id", middleware.RequirePermission(rbac.PermAdminsManage), adminHandler.Delete)
 			}
 
-			singlePlatformGone := func(c *gin.Context) {
-				c.JSON(http.StatusGone, gin.H{"error": gin.H{"code": "SINGLE_PLATFORM_MODE", "message": "error.SINGLE_PLATFORM_MODE"}})
-			}
-
-			platform := v1.Group("/platform")
-			platform.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
-			platform.Use(middleware.RequireAuth(authStore))
-			platform.Use(middleware.AttachAdminAccess(adminAccessStore))
-			platform.Use(middleware.RequireCSRF())
-			{
-				platform.GET("/overview", platformHandler.Overview)
-				platform.GET("/settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), platformHandler.Settings)
-				platform.PATCH("/settings", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), platformHandler.UpdateSettings)
-				platform.GET("/tenants", platformHandler.ListTenants)
-				platform.POST("/tenants", singlePlatformGone)
-				platform.GET("/brands/:id/settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), platformHandler.BrandSettings)
-				platform.PATCH("/brands/:id/settings", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), platformHandler.UpdateBrandSettings)
-				platform.GET("/brands", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), brandingHandler.List)
-				platform.POST("/brands", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.Save)
-				platform.GET("/brand-hosts", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), brandingHandler.Hosts)
-				platform.GET("/brand-hosts/:hostname/lifecycle", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), (&handlers.BrandHostLifecycleHandler{Pool: opts.PlatformPool, Agent: opts.DNSAuthorityAgent}).Status)
-				platform.POST("/brand-hosts/:hostname/lifecycle", middleware.RequirePermission(rbac.PermSystemManage), (&handlers.BrandHostLifecycleHandler{Pool: opts.PlatformPool, Agent: opts.DNSAuthorityAgent, Reconcile: opts.Reconcile, LookupTXT: opts.BrandHostTXTLookup}).Action)
-				platform.POST("/brand-hosts", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.BindHost)
-				platform.DELETE("/brand-hosts/:hostname", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.UnbindHost)
-				platform.PATCH("/brands/:id/status", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.SetStatus)
-				platform.DELETE("/brands/:id", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.Delete)
-				platform.POST("/brands/:id/reset-theme", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.ResetTheme)
-				platform.GET("/channels", singlePlatformGone)
-				platform.GET("/audit", middleware.RequirePermission(rbac.PermAuditRead, rbac.PermAuditExport), platformHandler.AuditLogs)
-				platform.GET("/support/tenants/:id/attachments/:attachment_id", singlePlatformGone)
-				platform.GET("/support/tickets", singlePlatformGone)
-				platform.GET("/support/tenants/:id/tickets/:ticket_id", singlePlatformGone)
-				platform.POST("/support/tenants/:id/tickets/:ticket_id/messages", singlePlatformGone)
-				platform.PATCH("/support/tenants/:id/tickets/:ticket_id/status", singlePlatformGone)
-				platform.GET("/support/announcements", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), supportHandler.PlatformAnnouncements)
-				platform.POST("/support/announcements", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
-				platform.PATCH("/support/announcements/:announcement_id", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
-
-				platform.GET("/alerts", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), platformNotifications.Alerts)
-				platform.GET("/tenants/:id/ai/configuration", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.PlatformGet)
-				platform.POST("/tenants/:id/ai/configuration", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformPut)
-				platform.GET("/tenants/:id/ai/usage", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.PlatformUsage)
-				platform.POST("/tenants/:id/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), aiConfiguration.PlatformHealth)
-				platform.POST("/tenants/:id/ai/usage/:request_id/resolve", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.ResolveUsage)
-				platform.GET("/tenants/:id/ai/budget", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.PlatformBudgetGet)
-				platform.POST("/tenants/:id/ai/budget", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformBudgetPut)
-				platform.PUT("/tenants/:id/ai", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformPut)
-				platform.POST("/tenants/:id/ai/requests/:request_id/resolve", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.ResolveUsage)
-				platform.GET("/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), (&handlers.NotificationConfigHandler{Store: platformQueries, Secrets: opts.Secrets}).ReminderPolicy)
-				platform.PUT("/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), (&handlers.NotificationConfigHandler{Store: platformQueries, Secrets: opts.Secrets}).SaveReminderPolicy)
-				platform.PUT("/notification-channel", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), (&handlers.NotificationConfigHandler{Store: platformQueries, Secrets: opts.Secrets}).Save)
-				offsiteBackup := &handlers.BackupOffsiteAdminHandler{Store: platformQueries, Pool: opts.PlatformPool, Secrets: opts.Secrets, Agent: opts.DNSAuthorityAgent}
-				platform.GET("/backup/offsite", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.Get)
-				platform.PUT("/backup/offsite", middleware.RequirePermission(rbac.PermBackupManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), offsiteBackup.Put)
-				platform.POST("/backup/offsite/test-connection", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.TestConnection)
-				platform.GET("/backup/runs", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.ListRuns)
-				platform.POST("/backup/trigger", middleware.RequirePermission(rbac.PermBackupManage), offsiteBackup.TriggerBackup)
-				platform.POST("/channels", singlePlatformGone)
-				platform.POST("/tenants/:id/suspend", singlePlatformGone)
-				platform.POST("/tenants/:id/activate", singlePlatformGone)
-				platform.POST("/tenants/:id/close", singlePlatformGone)
-				platform.POST("/tenants/:id/assume", singlePlatformGone)
-				platform.POST("/tenants/assume/exit", singlePlatformGone)
-				platform.PATCH("/tenants/:id", singlePlatformGone)
-				platform.POST("/tenants/:id/owner", singlePlatformGone)
-				platform.POST("/tenants/:id/marketing/channel", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
-				platform.PATCH("/tenants/:id/marketing/channels/:channel_id", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
-				platform.POST("/tenants/:id/marketing/recipients/:recipient_id/resolve", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ResolveAttempt)
-				platform.GET("/mail/queue", middleware.RequirePermission(rbac.PermDeliveryRead, rbac.PermDeliveryManage), deliveryHandler.PlatformQueue)
-				platform.GET("/mail/collectors", middleware.RequirePermission(rbac.PermDeliveryRead, rbac.PermDeliveryManage), deliveryHandler.CollectorHealth)
-			}
+			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}
 
 		// User-level routes need a session but not a tenant transaction.
@@ -801,7 +730,6 @@ func New(opts Options) *gin.Engine {
 			userLevel.DELETE("/auth/telegram/binding", authHandler.DeleteTelegramBinding)
 			userLevel.POST("/auth/telegram/bind-token", authHandler.CreateTelegramBindToken)
 
-			userLevel.POST("/auth/switch-tenant", authHandler.SwitchTenant)
 			userLevel.POST("/auth/password", authHandler.ChangePassword)
 			userLevel.GET("/auth/sessions", authHandler.ListSessions)
 			userLevel.DELETE("/auth/sessions/:id", authHandler.RevokeSession)
@@ -897,26 +825,34 @@ func New(opts Options) *gin.Engine {
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 		probes.POST("/ai/health", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Health)
 
-		// Super-admin network/agent operations (no long-held DB transaction during external I/O)
-		superAdminProbes := v1.Group("")
+		// System-managed network/agent operations (no long-held DB transaction during external I/O)
+		systemProbes := v1.Group("")
 		if opts.Audit != nil {
-			superAdminProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
+			systemProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
-		superAdminProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF(), middleware.RequireSuperAdmin())
-		superAdminProbes.POST("/system/certificates/issue", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
-		superAdminProbes.POST("/system/certificates/upload", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
-		superAdminProbes.POST("/system/certificates/:id/renew", middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
-		superAdminProbes.POST("/system/certificates/renew-domain", systemCertHandler.RenewDomainCertificate)
-		superAdminProbes.POST("/system/caddy-sites/preview", caddySitesHandler.Preview)
-		superAdminProbes.POST("/system/caddy-sites/dns-probe", caddySitesHandler.DNSProbe)
-		superAdminProbes.POST("/system/caddy-sites/:id/dns-sync", caddySitesHandler.DNSSync)
-		superAdminProbes.POST("/system/caddy-sites/:id/dns-check", caddySitesHandler.DNSCheck)
-		superAdminProbes.POST("/system/caddy-sites/:id/files/deploy-zip", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.DeployZip)
-		superAdminProbes.GET("/system/caddy-sites/:id/files", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ListFiles)
-		superAdminProbes.DELETE("/system/caddy-sites/:id/files", middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ClearFiles)
+		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF())
+		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
+		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
+		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
+		systemProbes.POST("/system/certificates/renew-domain", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.RenewDomainCertificate)
+		systemProbes.POST("/system/caddy-sites/preview", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Preview)
+		systemProbes.POST("/system/caddy-sites/dns-probe", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSProbe)
+		systemProbes.POST("/system/caddy-sites/:id/dns-sync", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSSync)
+		systemProbes.POST("/system/caddy-sites/:id/dns-check", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSCheck)
+		systemProbes.POST("/system/caddy-sites/:id/files/deploy-zip", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.DeployZip)
+		systemProbes.GET("/system/caddy-sites/:id/files", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ListFiles)
+		systemProbes.DELETE("/system/caddy-sites/:id/files", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ClearFiles)
 
 		aiProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.AIAppPool)
 		marketingProtected := workloadTenantGroup(v1, opts, authStore, adminAccessStore, opts.MarketingAppPool)
+		platformOps := v1.Group("")
+		if opts.Audit != nil {
+			platformOps.Use(middleware.Audit(opts.Audit, opts.Logger))
+		}
+		platformOps.Use(middleware.RequireAuth(authStore))
+		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
+		platformOps.Use(middleware.RequireCSRF())
+
 		protected := v1.Group("")
 		if opts.Audit != nil {
 			protected.Use(middleware.Audit(opts.Audit, opts.Logger))
@@ -929,8 +865,23 @@ func New(opts Options) *gin.Engine {
 		handlers.RegisterMarketingFlowRoutes(marketingProtected, marketingAppQueries, opts.MarketingEnabled && !opts.DevMode && !opts.Quarantined)
 		handlers.RegisterMarketingReportRoutes(marketingProtected, marketingAppQueries)
 		{
-			// Tenants
-			protected.GET("/tenants/current", tenantHandler.Current)
+			// Console Ops Command Center & Quick Search
+			consoleHandler := &handlers.ConsoleHandler{
+				Store:        appQueries,
+				Platform:     platformQueries,
+				PlatformPool: opts.PlatformPool,
+				AdminStore:   handlers.NewAdminsHandler(opts.PlatformPool).Store,
+				Queue:        opts.Queue,
+				Stream:       opts.TelemetryStream,
+				Version:      opts.Version,
+				DevMode:      opts.DevMode,
+				Quarantined:  opts.Quarantined,
+				WorkersHeld:  opts.WorkersHeld,
+			}
+			protected.GET("/console/overview", consoleHandler.Overview)
+			protected.GET("/console/search", consoleHandler.Search)
+
+			// Onboarding & DNS plans
 			protected.GET("/onboarding/tasks", onboardingHandler.List)
 			protected.GET("/domains/:id/dns/credentials", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), dnsPlanHandler.Credentials)
 			protected.DELETE("/domains/:id/dns/credentials", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.RevokeCredential)
@@ -940,7 +891,39 @@ func New(opts Options) *gin.Engine {
 			protected.POST("/domains/:id/dns/plans/:plan/rollback", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.Rollback)
 			protected.POST("/domains/:id/dns/plans/:plan/abandon", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.Abandon)
 			protected.POST("/domains/:id/onboarding/retry", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.Retry)
-			protected.PATCH("/tenants/current", middleware.RequirePermission(rbac.PermSystemManage), tenantHandler.UpdateSettings)
+
+			platformOps.GET("/system/settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), platformHandler.Settings)
+			platformOps.PATCH("/system/settings", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), platformHandler.UpdateSettings)
+			platformOps.GET("/system/brands/:id/settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), platformHandler.BrandSettings)
+			platformOps.PATCH("/system/brands/:id/settings", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), platformHandler.UpdateBrandSettings)
+			platformOps.GET("/system/brands", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), brandingHandler.List)
+			platformOps.POST("/system/brands", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.Save)
+			platformOps.GET("/system/brand-hosts", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), brandingHandler.Hosts)
+			platformOps.GET("/system/brand-hosts/:hostname/lifecycle", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), (&handlers.BrandHostLifecycleHandler{Pool: opts.PlatformPool, Agent: opts.DNSAuthorityAgent}).Status)
+			platformOps.POST("/system/brand-hosts/:hostname/lifecycle", middleware.RequirePermission(rbac.PermSystemManage), (&handlers.BrandHostLifecycleHandler{Pool: opts.PlatformPool, Agent: opts.DNSAuthorityAgent, Reconcile: opts.Reconcile, LookupTXT: opts.BrandHostTXTLookup}).Action)
+			platformOps.POST("/system/brand-hosts", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.BindHost)
+			platformOps.DELETE("/system/brand-hosts/:hostname", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.UnbindHost)
+			platformOps.PATCH("/system/brands/:id/status", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.SetStatus)
+			platformOps.DELETE("/system/brands/:id", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.Delete)
+			platformOps.POST("/system/brands/:id/reset-theme", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), brandingHandler.ResetTheme)
+			platformOps.GET("/system/announcements", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), supportHandler.PlatformAnnouncements)
+			platformOps.POST("/system/announcements", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
+			platformOps.PATCH("/system/announcements/:announcement_id", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
+
+			offsiteBackup := &handlers.BackupOffsiteAdminHandler{Store: platformQueries, Pool: opts.PlatformPool, Secrets: opts.Secrets, Agent: opts.DNSAuthorityAgent}
+			platformOps.GET("/system/backup/offsite", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.Get)
+			platformOps.PUT("/system/backup/offsite", middleware.RequirePermission(rbac.PermBackupManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), offsiteBackup.Put)
+			platformOps.POST("/system/backup/offsite/test-connection", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.TestConnection)
+			platformOps.GET("/system/backup/runs", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.ListRuns)
+			platformOps.POST("/system/backup/trigger", middleware.RequirePermission(rbac.PermBackupManage), offsiteBackup.TriggerBackup)
+
+			notifConfig := &handlers.NotificationConfigHandler{Store: platformQueries, Secrets: opts.Secrets}
+			platformOps.GET("/notifications/alerts", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), platformNotifications.Alerts)
+			platformOps.GET("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), notifConfig.ReminderPolicy)
+			platformOps.PUT("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.SaveReminderPolicy)
+			platformOps.PUT("/notifications/channel", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.Save)
+
+			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 
 			// Domains
 			handlers.RegisterAdminCorporateDirectoryRoutes(protected.Group("", middleware.RequirePermission(rbac.PermMailboxesRead, rbac.PermMailboxesWrite)), &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
@@ -957,6 +940,7 @@ func New(opts Options) *gin.Engine {
 			// Mailboxes
 			protected.GET("/mailboxes", middleware.RequirePermission(rbac.PermMailboxesRead, rbac.PermMailboxesWrite), mailboxHandler.List)
 			protected.POST("/mailboxes", middleware.RequirePermission(rbac.PermMailboxesWrite), mailboxHandler.Create)
+			protected.POST("/mailboxes/batch", middleware.RequirePermission(rbac.PermMailboxesWrite), mailboxHandler.Batch)
 			protected.POST("/mailboxes/:id/password", middleware.RequirePermission(rbac.PermMailboxesWrite), mailboxHandler.UpdatePassword)
 			protected.POST("/mailboxes/:id/quota", middleware.RequirePermission(rbac.PermMailboxesWrite), mailboxHandler.UpdateQuota)
 			protected.PATCH("/mailboxes/:id", middleware.RequirePermission(rbac.PermMailboxesWrite), mailboxHandler.UpdateSettings)
@@ -965,6 +949,7 @@ func New(opts Options) *gin.Engine {
 			// Aliases
 			protected.GET("/aliases", middleware.RequirePermission(rbac.PermAliasesRead, rbac.PermAliasesWrite), aliasHandler.List)
 			protected.POST("/aliases", middleware.RequirePermission(rbac.PermAliasesWrite), aliasHandler.Create)
+			protected.POST("/aliases/batch", middleware.RequirePermission(rbac.PermAliasesWrite), aliasHandler.Batch)
 			protected.PATCH("/aliases/:id", middleware.RequirePermission(rbac.PermAliasesWrite), aliasHandler.Update)
 			protected.DELETE("/aliases/:id", middleware.RequirePermission(rbac.PermAliasesWrite), aliasHandler.Delete)
 
@@ -975,15 +960,23 @@ func New(opts Options) *gin.Engine {
 			protected.POST("/compliance/grants/:id/revoke", middleware.RequirePermission(rbac.PermArchiveManage), complianceGrantHandler.Revoke)
 			protected.GET("/mail/health", middleware.RequirePermission(rbac.PermDeliveryRead, rbac.PermDeliveryManage), deliveryHandler.Health)
 			protected.GET("/mail/queue", middleware.RequirePermission(rbac.PermDeliveryRead, rbac.PermDeliveryManage), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), deliveryHandler.QueueForTenant)
+			protected.POST("/mail/queue/flush", middleware.RequirePermission(rbac.PermDeliveryManage), deliveryHandler.FlushQueue)
+			protected.DELETE("/mail/queue/:queue_id", middleware.RequirePermission(rbac.PermDeliveryManage), deliveryHandler.DeleteQueueEntry)
 			marketingProtected.GET("/marketing/campaigns/:campaign_id/preview", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.PreviewCampaign)
 			marketingProtected.GET("/marketing/campaigns/:campaign_id/report", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.CampaignReport)
 			protected.GET("/notifications", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), notificationHandler.List)
 			aiProtected.POST("/ai/consent", middleware.RequirePermission(rbac.PermAIManage), middleware.RateLimitWindow(10, time.Minute, middleware.TenantRateKey), aiConfiguration.Consent)
 			aiProtected.GET("/ai/budget", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.TenantBudgetGet)
+			platformOps.PUT("/ai/budget", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformBudgetPut)
 			aiProtected.GET("/ai/configuration", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Get)
 			aiProtected.PUT("/ai/configuration", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.Put)
+			platformOps.POST("/ai/platform-configuration", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.PlatformPut)
 			aiProtected.GET("/ai/usage", middleware.RequirePermission(rbac.PermAIRead, rbac.PermAIManage), aiConfiguration.Usage)
+			platformOps.POST("/ai/usage/:request_id/resolve", middleware.RequirePermission(rbac.PermAIManage), aiConfiguration.ResolveUsage)
 			marketingProtected.GET("/marketing/channels", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.Channels)
+			platformOps.POST("/marketing/channels", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
+			platformOps.PATCH("/marketing/channels/:channel_id", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ConfigureChannel)
+			platformOps.POST("/marketing/recipients/:recipient_id/resolve", middleware.RequirePermission(rbac.PermMarketingWrite), middleware.RequirePlatformTx(opts.MarketingPlatformPool, opts.Logger), marketingHandler.ResolveAttempt)
 			marketingProtected.GET("/marketing/templates", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.Templates)
 			marketingProtected.POST("/marketing/templates", middleware.RequirePermission(rbac.PermMarketingWrite), marketingHandler.CreateTemplate)
 			marketingProtected.GET("/marketing/lists", middleware.RequirePermission(rbac.PermMarketingRead, rbac.PermMarketingWrite), marketingHandler.Lists)
@@ -999,17 +992,16 @@ func New(opts Options) *gin.Engine {
 			marketingProtected.POST("/marketing/suppressions", middleware.RequirePermission(rbac.PermMarketingWrite), marketingSuppressionHandler.Add)
 			marketingProtected.DELETE("/marketing/suppressions", middleware.RequirePermission(rbac.PermMarketingWrite), marketingSuppressionHandler.Remove)
 
-			// Super-admin ACME, TLS certificates & Caddy custom sites
-			superAdmin := protected.Group("", middleware.RequireSuperAdmin())
-			superAdmin.GET("/system/acme-settings", systemCertHandler.GetACMESettings)
-			superAdmin.PUT("/system/acme-settings", systemCertHandler.UpdateACMESettings)
-			superAdmin.GET("/system/certificates", systemCertHandler.ListCertificates)
-			superAdmin.DELETE("/system/certificates/:id", systemCertHandler.DeleteCertificate)
-			superAdmin.GET("/system/caddy-sites", caddySitesHandler.List)
-			superAdmin.GET("/system/caddy-sites/:id", caddySitesHandler.Get)
-			superAdmin.POST("/system/caddy-sites", caddySitesHandler.Create)
-			superAdmin.PUT("/system/caddy-sites/:id", caddySitesHandler.Update)
-			superAdmin.DELETE("/system/caddy-sites/:id", caddySitesHandler.Delete)
+			// ACME, TLS certificates & Caddy custom sites (RBAC system:read / system:manage)
+			protected.GET("/system/acme-settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.GetACMESettings)
+			protected.PUT("/system/acme-settings", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UpdateACMESettings)
+			protected.GET("/system/certificates", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.ListCertificates)
+			protected.DELETE("/system/certificates/:id", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.DeleteCertificate)
+			protected.GET("/system/caddy-sites", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.List)
+			protected.GET("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.Get)
+			protected.POST("/system/caddy-sites", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Create)
+			protected.PUT("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Update)
+			protected.DELETE("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Delete)
 
 			// Archive / legal hold
 			protected.GET("/archive", middleware.RequirePermission(rbac.PermArchiveRead, rbac.PermArchiveContent, rbac.PermArchiveManage), archiveHandler.List)
@@ -1023,12 +1015,6 @@ func New(opts Options) *gin.Engine {
 			protected.DELETE("/archive/retention", middleware.RequirePermission(rbac.PermArchiveManage), archiveContent.RetentionDisable)
 			protected.POST("/archive/retention/preview", middleware.RequirePermission(rbac.PermArchiveManage), archiveContent.RetentionPreview)
 			protected.POST("/archive/retention/confirm", middleware.RequirePermission(rbac.PermArchiveManage), archiveContent.RetentionConfirm)
-			protected.GET("/support/tickets", supportHandler.List)
-			protected.POST("/support/tickets", supportHandler.Create)
-			protected.GET("/support/tickets/:ticket_id", supportHandler.Get)
-			protected.POST("/support/tickets/:ticket_id/messages", supportHandler.Reply)
-			protected.PATCH("/support/tickets/:ticket_id/status", supportHandler.Status)
-			protected.GET("/support/attachments/:attachment_id", supportHandler.Attachment)
 			protected.GET("/support/announcements", supportHandler.Announcements)
 			handlers.RegisterDNSAuthorityRoutes(protected, &handlers.DNSAuthorityHandler{App: opts.AppPool, Agent: opts.DNSAuthorityAgent, Reconcile: opts.Reconcile})
 			protected.GET("/support/help", supportHandler.Help)

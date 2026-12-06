@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Edit3, Globe, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Edit3, Globe, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -40,6 +42,8 @@ export function CaddySitesPanel() {
   const errorMessage = useApiErrorMessage();
 
   const [sites, setSites] = useState<CaddySite[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editing, setEditing] = useState<CaddySite | null>(null);
@@ -49,14 +53,25 @@ export function CaddySitesPanel() {
   const [deleting, setDeleting] = useState(false);
   const [checkingId, setCheckingId] = useState<number | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadSites = useCallback(async () => {
     try {
-      const resp = await listCaddySites();
+      const resp = debouncedQuery
+        ? await request<{ sites: CaddySite[] }>(
+            `/api/v1/system/caddy-sites?q=${encodeURIComponent(debouncedQuery)}`,
+          )
+        : await listCaddySites();
       setSites(resp.sites ?? []);
     } catch (err) {
       setErrorText(errorMessage(err));
     }
-  }, [errorMessage]);
+  }, [debouncedQuery, errorMessage]);
 
   useEffect(() => {
     void loadSites();
@@ -115,16 +130,34 @@ export function CaddySitesPanel() {
               })}
             </CardDescription>
           </div>
-          <Button
-            size="sm"
-            onClick={() => {
-              setEditing(null);
-              setWizardOpen(true);
-            }}
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {t("caddy_sites.create_btn", { defaultValue: "新建站点" })}
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="relative w-60">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    setDebouncedQuery(searchQuery.trim());
+                  }
+                }}
+                placeholder={t("caddy_sites.search_placeholder", {
+                  defaultValue: "搜索域名或别名...",
+                })}
+                className="h-9 pl-8"
+              />
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditing(null);
+                setWizardOpen(true);
+              }}
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              {t("caddy_sites.create_btn", { defaultValue: "新建站点" })}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
@@ -157,10 +190,14 @@ export function CaddySitesPanel() {
                     colSpan={6}
                     className="text-center text-sm text-muted-foreground py-8"
                   >
-                    {t("caddy_sites.empty", {
-                      defaultValue:
-                        "暂无附加站点，点击右上角「新建站点」开始配置。",
-                    })}
+                    {debouncedQuery
+                      ? t("caddy_sites.search_empty", {
+                          defaultValue: "未找到匹配的站点。",
+                        })
+                      : t("caddy_sites.empty", {
+                          defaultValue:
+                            "暂无附加站点，点击右上角「新建站点」开始配置。",
+                        })}
                   </TableCell>
                 </TableRow>
               ) : (

@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, Inbox, Mail, PenSquare, Settings, ShieldAlert } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Activity,
+  Inbox,
+  Mail,
+  PenSquare,
+  Settings,
+  ShieldAlert,
+} from "lucide-react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   getTelegramWebApp,
@@ -60,7 +73,9 @@ export function TgAppPage() {
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
 
-  const [bootState, setBootState] = useState<"loading" | "ready" | "no_sdk" | "error">("loading");
+  const [bootState, setBootState] = useState<
+    "loading" | "ready" | "no_sdk" | "error"
+  >("loading");
   const [bootError, setBootError] = useState<string | null>(null);
   const [dark, setDark] = useState<boolean>(false);
   const [tgUsername, setTgUsername] = useState("");
@@ -70,7 +85,9 @@ export function TgAppPage() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("inbox");
   const [showBindForm, setShowBindForm] = useState(false);
-  const [initialBindToken, setInitialBindToken] = useState<string | undefined>(undefined);
+  const [initialBindToken, setInitialBindToken] = useState<string | undefined>(
+    undefined,
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   // Inbox state
@@ -106,7 +123,9 @@ export function TgAppPage() {
   const [appPrefs, updateAppPrefs] = useTgAppPrefs();
   const appPrefsRef = useRef(appPrefs);
   appPrefsRef.current = appPrefs;
-  const [mailboxPrefsById, setMailboxPrefsById] = useState<Record<number, TgMailboxPreferences>>({});
+  const [mailboxPrefsById, setMailboxPrefsById] = useState<
+    Record<number, TgMailboxPreferences>
+  >({});
   const [pendingSend, setPendingSend] = useState<PendingTgSend | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
@@ -115,19 +134,22 @@ export function TgAppPage() {
   const foldersReqRef = useRef(0);
   const detailReqRef = useRef(0);
 
-  const adjustFolderUnread = useCallback((targetFolder: string, delta: number) => {
-    if (!delta) return;
-    const lowerTarget = targetFolder.toLowerCase().trim();
-    setFolders((prev) =>
-      prev.map((f) => {
-        if (f.name.toLowerCase().trim() !== lowerTarget) return f;
-        const cur = getFolderUnread(f);
-        const next = Math.max(0, cur + delta);
-        if (next === cur) return f;
-        return { ...f, unread: next, unseen: next };
-      }),
-    );
-  }, []);
+  const adjustFolderUnread = useCallback(
+    (targetFolder: string, delta: number) => {
+      if (!delta) return;
+      const lowerTarget = targetFolder.toLowerCase().trim();
+      setFolders((prev) =>
+        prev.map((f) => {
+          if (f.name.toLowerCase().trim() !== lowerTarget) return f;
+          const cur = getFolderUnread(f);
+          const next = Math.max(0, cur + delta);
+          if (next === cur) return f;
+          return { ...f, unread: next, unseen: next };
+        }),
+      );
+    },
+    [],
+  );
 
   const loadFoldersForMailbox = useCallback((mbId: number) => {
     const reqId = ++foldersReqRef.current;
@@ -188,7 +210,9 @@ export function TgAppPage() {
       setListError(null);
       try {
         if (mbId === UNIFIED_MAILBOX_ID) {
-          const limit = opts.append ? Math.min(50, (opts.offset ?? PAGE_SIZE) + PAGE_SIZE) : PAGE_SIZE;
+          const limit = opts.append
+            ? Math.min(50, (opts.offset ?? PAGE_SIZE) + PAGE_SIZE)
+            : PAGE_SIZE;
           const res = await listTgUnifiedMessages({
             unread_only: unread,
             starred_only: starred,
@@ -215,7 +239,9 @@ export function TgAppPage() {
         setHasMore(Boolean(res.has_more));
         if (opts.append) {
           setMessages((prev) => {
-            const seen = new Set(prev.map((m) => `${m.mailbox_id ?? mbId}:${m.uid}`));
+            const seen = new Set(
+              prev.map((m) => `${m.mailbox_id ?? mbId}:${m.uid}`),
+            );
             const merged = [...prev];
             for (const item of nextItems) {
               const key = `${item.mailbox_id ?? mbId}:${item.uid}`;
@@ -240,7 +266,12 @@ export function TgAppPage() {
   );
 
   const openMessage = useCallback(
-    async (mbId: number, targetFolder: string, uid: number, forceLoadImages = false) => {
+    async (
+      mbId: number,
+      targetFolder: string,
+      uid: number,
+      forceLoadImages = false,
+    ) => {
       const reqId = ++detailReqRef.current;
       setSelectedRef({ mailboxId: mbId, folder: targetFolder, uid });
       if (!forceLoadImages) {
@@ -253,7 +284,9 @@ export function TgAppPage() {
         const wa = getTelegramWebApp();
         const isDark = wa?.colorScheme === "dark";
         const theme: "light" | "dark" =
-          isDark && !appPrefsRef.current.lightEmailPaperInDark ? "dark" : "light";
+          isDark && !appPrefsRef.current.lightEmailPaperInDark
+            ? "dark"
+            : "light";
         const res = await readTgMessage(mbId, uid, targetFolder, {
           loadImages: forceLoadImages ? true : undefined,
           markSeen: appPrefsRef.current.autoMarkRead,
@@ -267,16 +300,23 @@ export function TgAppPage() {
           let wasUnread = false;
           setMessages((prev) => {
             const target = prev.find(
-              (m) => m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId),
+              (m) =>
+                m.uid === uid &&
+                (m.mailbox_id === undefined || m.mailbox_id === mbId),
             );
             if (target?.unread) wasUnread = true;
             if (unreadOnlyRef.current) {
               return prev.filter(
-                (m) => !(m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+                (m) =>
+                  !(
+                    m.uid === uid &&
+                    (m.mailbox_id === undefined || m.mailbox_id === mbId)
+                  ),
               );
             }
             return prev.map((m) =>
-              m.uid === uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)
+              m.uid === uid &&
+              (m.mailbox_id === undefined || m.mailbox_id === mbId)
                 ? { ...m, unread: false }
                 : m,
             );
@@ -315,7 +355,9 @@ export function TgAppPage() {
       if (cancelled) return;
       if (wa) {
         setDark(wa.colorScheme === "dark");
-        unsubscribe = subscribeTelegramEvents(wa, (scheme) => setDark(scheme === "dark"));
+        unsubscribe = subscribeTelegramEvents(wa, (scheme) =>
+          setDark(scheme === "dark"),
+        );
       }
       const initData = wa?.initData?.trim() ?? "";
       if (!initData) {
@@ -362,7 +404,7 @@ export function TgAppPage() {
           ? UNIFIED_MAILBOX_ID
           : mbParam > 0
             ? mbParam
-            : def?.mailbox_id ?? 0;
+            : (def?.mailbox_id ?? 0);
         if (targetMb !== 0) setActiveMailboxId(targetMb);
         if (folderParam) setFolder(folderParam);
 
@@ -399,7 +441,9 @@ export function TgAppPage() {
   useEffect(() => {
     const wa = getTelegramWebApp();
     if (!wa?.BackButton) return;
-    const canGoBack = selectedRef !== null || (showBindForm && (bindings.length > 0 || opsAuthorized));
+    const canGoBack =
+      selectedRef !== null ||
+      (showBindForm && (bindings.length > 0 || opsAuthorized));
     if (!canGoBack) {
       wa.BackButton.hide();
       return;
@@ -428,7 +472,9 @@ export function TgAppPage() {
     setInitialBindToken(undefined);
     if (binding) {
       setBindings((prev) => {
-        const filtered = prev.filter((b) => b.mailbox_id !== binding.mailbox_id);
+        const filtered = prev.filter(
+          (b) => b.mailbox_id !== binding.mailbox_id,
+        );
         return [binding, ...filtered];
       });
       setActiveMailboxId(binding.mailbox_id);
@@ -451,7 +497,10 @@ export function TgAppPage() {
     void loadInbox(nextMbId, "INBOX", unreadOnly, starredOnly, searchQuery);
   };
 
-  const handleQuickAction = async (item: TgMessageItem, action: TgMailAction) => {
+  const handleQuickAction = async (
+    item: TgMessageItem,
+    action: TgMailAction,
+  ) => {
     const mbId = item.mailbox_id ?? activeMailboxId;
     const fld = item.folder ?? folder;
     if (!mbId || mbId === UNIFIED_MAILBOX_ID) return;
@@ -461,7 +510,11 @@ export function TgAppPage() {
       if (action === "archive" || action === "spam" || action === "delete") {
         setMessages((prev) =>
           prev.filter(
-            (m) => !(m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+            (m) =>
+              !(
+                m.uid === item.uid &&
+                (m.mailbox_id === undefined || m.mailbox_id === mbId)
+              ),
           ),
         );
         setTotal((n) => Math.max(0, n - 1));
@@ -477,11 +530,16 @@ export function TgAppPage() {
         setMessages((prev) => {
           if (unreadOnly && !nextUnread) {
             return prev.filter(
-              (m) => !(m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)),
+              (m) =>
+                !(
+                  m.uid === item.uid &&
+                  (m.mailbox_id === undefined || m.mailbox_id === mbId)
+                ),
             );
           }
           return prev.map((m) =>
-            m.uid === item.uid && (m.mailbox_id === undefined || m.mailbox_id === mbId)
+            m.uid === item.uid &&
+            (m.mailbox_id === undefined || m.mailbox_id === mbId)
               ? { ...m, unread: nextUnread }
               : m,
           );
@@ -505,9 +563,15 @@ export function TgAppPage() {
     }
   };
 
-  const handleBatchAction = async (items: TgMessageItem[], action: TgMailAction) => {
+  const handleBatchAction = async (
+    items: TgMessageItem[],
+    action: TgMailAction,
+  ) => {
     // Group by (mailbox_id, folder) so batch works in both single and unified inbox!
-    const groups = new Map<string, { mailboxId: number; folder: string; uids: number[] }>();
+    const groups = new Map<
+      string,
+      { mailboxId: number; folder: string; uids: number[] }
+    >();
     for (const item of items) {
       const mbId = item.mailbox_id ?? activeMailboxId;
       const fld = item.folder ?? folder;
@@ -527,12 +591,15 @@ export function TgAppPage() {
       );
       if (action === "archive" || action === "spam" || action === "delete") {
         setMessages((prev) =>
-          prev.filter((m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`)),
+          prev.filter(
+            (m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`),
+          ),
         );
         setTotal((n) => Math.max(0, n - items.length));
         if (activeMailboxId > 0) {
           const unreadDelta = items.filter(
-            (i) => i.unread && (i.mailbox_id ?? activeMailboxId) === activeMailboxId,
+            (i) =>
+              i.unread && (i.mailbox_id ?? activeMailboxId) === activeMailboxId,
           ).length;
           if (unreadDelta > 0) adjustFolderUnread(folder, -unreadDelta);
         }
@@ -540,7 +607,8 @@ export function TgAppPage() {
         const nextUnread = action === "unread";
         if (activeMailboxId > 0) {
           const delta = items.reduce((acc, i) => {
-            if ((i.mailbox_id ?? activeMailboxId) !== activeMailboxId) return acc;
+            if ((i.mailbox_id ?? activeMailboxId) !== activeMailboxId)
+              return acc;
             if (nextUnread) return acc + (i.unread ? 0 : 1);
             return acc + (i.unread ? -1 : 0);
           }, 0);
@@ -549,7 +617,8 @@ export function TgAppPage() {
         setMessages((prev) => {
           if (unreadOnly && !nextUnread) {
             return prev.filter(
-              (m) => !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`),
+              (m) =>
+                !affected.has(`${m.mailbox_id ?? activeMailboxId}:${m.uid}`),
             );
           }
           return prev.map((m) =>
@@ -579,7 +648,12 @@ export function TgAppPage() {
     if (!detail) return;
     setActionBusy(true);
     try {
-      await performTgMailAction(detail.mailbox_id, detail.uid, detail.folder, action);
+      await performTgMailAction(
+        detail.mailbox_id,
+        detail.uid,
+        detail.folder,
+        action,
+      );
       hapticSuccess();
       if (action === "archive" || action === "spam" || action === "delete") {
         setMessages((prev) =>
@@ -587,7 +661,8 @@ export function TgAppPage() {
             (m) =>
               !(
                 m.uid === detail.uid &&
-                (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+                (m.mailbox_id === undefined ||
+                  m.mailbox_id === detail.mailbox_id)
               ),
           ),
         );
@@ -620,7 +695,8 @@ export function TgAppPage() {
               (m) =>
                 !(
                   m.uid === detail.uid &&
-                  (m.mailbox_id === undefined || m.mailbox_id === detail.mailbox_id)
+                  (m.mailbox_id === undefined ||
+                    m.mailbox_id === detail.mailbox_id)
                 ),
             );
           }
@@ -658,7 +734,11 @@ export function TgAppPage() {
     if (!detail) return;
     setSummaryLoading(true);
     try {
-      const res = await summarizeTgMessage(detail.mailbox_id, detail.uid, detail.folder);
+      const res = await summarizeTgMessage(
+        detail.mailbox_id,
+        detail.uid,
+        detail.folder,
+      );
       setSummaryText(res.summary_text || JSON.stringify(res.summary ?? ""));
       hapticSuccess();
     } catch (err: unknown) {
@@ -672,7 +752,8 @@ export function TgAppPage() {
   const handleReplyFromDetail = (mode: "reply" | "reply_all" | "forward") => {
     if (!detail) return;
     const selfEmail = (
-      bindings.find((b) => b.mailbox_id === detail.mailbox_id)?.mailbox_address ?? ""
+      bindings.find((b) => b.mailbox_id === detail.mailbox_id)
+        ?.mailbox_address ?? ""
     ).toLowerCase();
     const senderEmail = detail.from?.[0]?.email ?? "";
     const replyTarget = detail.reply_to?.[0]?.email || senderEmail;
@@ -691,7 +772,11 @@ export function TgAppPage() {
     } else {
       if (!/^re:/i.test(subject)) subject = `Re: ${subject}`;
       if (mode === "reply_all") {
-        const excluded = new Set([selfEmail, senderEmail.toLowerCase(), replyTarget.toLowerCase()]);
+        const excluded = new Set([
+          selfEmail,
+          senderEmail.toLowerCase(),
+          replyTarget.toLowerCase(),
+        ]);
         const others = [
           ...(detail.to ?? []).map((a) => a.email),
           ...(detail.cc ?? []).map((a) => a.email),
@@ -757,7 +842,10 @@ export function TgAppPage() {
         setActiveMailboxId(0);
         setMessages([]);
         if (opsAuthorized) setActiveTab("ops");
-      } else if (activeMailboxId === mailboxId || activeMailboxId === UNIFIED_MAILBOX_ID) {
+      } else if (
+        activeMailboxId === mailboxId ||
+        activeMailboxId === UNIFIED_MAILBOX_ID
+      ) {
         const nextMb = remaining[0].mailbox_id;
         setActiveMailboxId(nextMb);
         void loadInbox(nextMb, "INBOX", false, false, "");
@@ -793,9 +881,14 @@ export function TgAppPage() {
       const updated = await updateTgMailboxPreferences(detail.mailbox_id, {
         add_trusted_sender: email,
       });
-      setMailboxPrefsById((prev) => ({ ...prev, [detail.mailbox_id]: updated }));
+      setMailboxPrefsById((prev) => ({
+        ...prev,
+        [detail.mailbox_id]: updated,
+      }));
       hapticSuccess();
-      showToast(t("tg_app.toast_sender_trusted", { defaultValue: "已信任此发件人" }));
+      showToast(
+        t("tg_app.toast_sender_trusted", { defaultValue: "已信任此发件人" }),
+      );
       await openMessage(detail.mailbox_id, detail.folder, detail.uid, true);
     } catch (err: unknown) {
       hapticError();
@@ -807,7 +900,12 @@ export function TgAppPage() {
     if (!detail) return;
     setActionBusy(true);
     try {
-      await moveTgMessage(detail.mailbox_id, detail.uid, detail.folder, targetFolder);
+      await moveTgMessage(
+        detail.mailbox_id,
+        detail.uid,
+        detail.folder,
+        targetFolder,
+      );
       hapticSuccess();
       setMessages((prev) =>
         prev.filter(
@@ -907,11 +1005,17 @@ export function TgAppPage() {
         <div className="flex flex-col items-center gap-3">
           <div
             className="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
-            style={{ background: "var(--tg-theme-button-color, #2563eb)" }}
+            style={{
+              background: "var(--tg-theme-button-color, hsl(var(--primary)))",
+            }}
           >
             <Mail className="h-5 w-5 animate-pulse" />
           </div>
-          <span>{t("tg_app.loading", { defaultValue: "正在初始化 Telegram Mini App..." })}</span>
+          <span>
+            {t("tg_app.loading", {
+              defaultValue: "正在初始化 Telegram Mini App...",
+            })}
+          </span>
         </div>
       </div>
     );
@@ -928,7 +1032,9 @@ export function TgAppPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlert className="h-5 w-5 text-amber-500" />
-              {t("tg_app.open_in_telegram_title", { defaultValue: "请在 Telegram 中打开" })}
+              {t("tg_app.open_in_telegram_title", {
+                defaultValue: "请在 Telegram 中打开",
+              })}
             </CardTitle>
             <CardDescription>
               {t("tg_app.open_in_telegram_desc", {
@@ -1005,7 +1111,8 @@ export function TgAppPage() {
       className="mx-auto flex min-h-screen max-w-xl flex-col bg-[var(--tg-theme-bg-color,hsl(var(--background)))] text-[var(--tg-theme-text-color,hsl(var(--foreground)))]"
       style={{
         paddingTop: TG_SAFE_TOP,
-        paddingBottom: "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
+        paddingBottom:
+          "calc(3.75rem + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))",
       }}
     >
       {/* Top safe-area backdrop in Telegram fullscreen mode */}
@@ -1021,7 +1128,11 @@ export function TgAppPage() {
           style={{ top: `calc(0.75rem + ${TG_SAFE_TOP})` }}
           className="fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-foreground/95 px-4 py-1.5 text-xs font-medium text-background shadow-md"
         >
-          <span>{t("tg_app.undo_send_countdown", { defaultValue: "邮件将在 5 秒后发送" })}</span>
+          <span>
+            {t("tg_app.undo_send_countdown", {
+              defaultValue: "邮件将在 5 秒后发送",
+            })}
+          </span>
           <button
             type="button"
             onClick={handleUndoSend}
@@ -1043,21 +1154,34 @@ export function TgAppPage() {
       )}
 
       {/* Main Content */}
-      {activeTab === "inbox" && hasMailboxes && (
-        selectedRef !== null ? (
+      {activeTab === "inbox" &&
+        hasMailboxes &&
+        (selectedRef !== null ? (
           <TgMessageDetailView
             detail={detail}
             loading={detailLoading}
             dark={dark}
             lightPaperInDark={appPrefs.lightEmailPaperInDark}
             imagesLoaded={imagesLoaded}
-            canArchive={!isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)}
-            canSpam={!isSpamFolder(detail?.folder ?? selectedRef.folder, folders)}
-            isDraft={isDraftsFolder(detail?.folder ?? selectedRef.folder, folders)}
+            canArchive={
+              !isArchiveFolder(detail?.folder ?? selectedRef.folder, folders)
+            }
+            canSpam={
+              !isSpamFolder(detail?.folder ?? selectedRef.folder, folders)
+            }
+            isDraft={isDraftsFolder(
+              detail?.folder ?? selectedRef.folder,
+              folders,
+            )}
             folders={folders}
             onLoadRemoteImages={() => {
               if (selectedRef) {
-                void openMessage(selectedRef.mailboxId, selectedRef.folder, selectedRef.uid, true);
+                void openMessage(
+                  selectedRef.mailboxId,
+                  selectedRef.folder,
+                  selectedRef.uid,
+                  true,
+                );
               }
             }}
             onTrustSender={handleTrustSender}
@@ -1086,19 +1210,37 @@ export function TgAppPage() {
             folder={folder}
             onSelectFolder={(nextFolder) => {
               setFolder(nextFolder);
-              void loadInbox(activeMailboxId, nextFolder, unreadOnly, starredOnly, searchQuery);
+              void loadInbox(
+                activeMailboxId,
+                nextFolder,
+                unreadOnly,
+                starredOnly,
+                searchQuery,
+              );
             }}
             unreadOnly={unreadOnly}
             onToggleUnreadOnly={() => {
               const next = !unreadOnly;
               setUnreadOnly(next);
-              void loadInbox(activeMailboxId, folder, next, starredOnly, searchQuery);
+              void loadInbox(
+                activeMailboxId,
+                folder,
+                next,
+                starredOnly,
+                searchQuery,
+              );
             }}
             starredOnly={starredOnly}
             onToggleStarredOnly={() => {
               const next = !starredOnly;
               setStarredOnly(next);
-              void loadInbox(activeMailboxId, folder, unreadOnly, next, searchQuery);
+              void loadInbox(
+                activeMailboxId,
+                folder,
+                unreadOnly,
+                next,
+                searchQuery,
+              );
             }}
             leftSwipeAction={appPrefs.leftSwipeAction}
             searchQuery={searchQuery}
@@ -1122,13 +1264,26 @@ export function TgAppPage() {
               if (activeMailboxId > 0) {
                 loadFoldersForMailbox(activeMailboxId);
               }
-              void loadInbox(activeMailboxId, folder, unreadOnly, starredOnly, searchQuery);
+              void loadInbox(
+                activeMailboxId,
+                folder,
+                unreadOnly,
+                starredOnly,
+                searchQuery,
+              );
             }}
             onLoadMore={() =>
-              void loadInbox(activeMailboxId, folder, unreadOnly, starredOnly, searchQuery, {
-                append: true,
-                offset: messages.length,
-              })
+              void loadInbox(
+                activeMailboxId,
+                folder,
+                unreadOnly,
+                starredOnly,
+                searchQuery,
+                {
+                  append: true,
+                  offset: messages.length,
+                },
+              )
             }
             onOpenMessage={(item) => {
               const mbId = item.mailbox_id ?? activeMailboxId;
@@ -1140,15 +1295,17 @@ export function TgAppPage() {
             onQuickAction={handleQuickAction}
             onBatchAction={handleBatchAction}
           />
-        )
-      )}
+        ))}
 
       {activeTab === "compose" && hasMailboxes && (
         <TgComposeView
           bindings={bindings}
           defaultMailboxId={activeBinding?.mailbox_id ?? 0}
           signatureByMailbox={Object.fromEntries(
-            Object.entries(mailboxPrefsById).map(([id, p]) => [Number(id), p.signature_text || ""]),
+            Object.entries(mailboxPrefsById).map(([id, p]) => [
+              Number(id),
+              p.signature_text || "",
+            ]),
           )}
           seed={composeSeed}
           onQueueSend={handleQueueSend}
@@ -1186,7 +1343,8 @@ export function TgAppPage() {
         <nav
           aria-label="Mini App Navigation"
           style={{
-            paddingBottom: "max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))",
+            paddingBottom:
+              "max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))",
           }}
           className={`fixed bottom-0 left-0 right-0 z-30 mx-auto grid max-w-xl border-t border-border/60 bg-[var(--tg-theme-header-bg-color,hsl(var(--background)))]/95 backdrop-blur ${navCols}`}
         >

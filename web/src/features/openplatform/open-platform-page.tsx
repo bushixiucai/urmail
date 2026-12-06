@@ -1,14 +1,16 @@
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Blocks, Code2, KeyRound, Shield } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Blocks, Code2, KeyRound, Shield, Webhook } from "lucide-react";
+import { ConsoleTabs, PageHeader } from "@/components/console";
 import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
-import { IntegrationsSection } from "./integrations-section";
+import { PluginsSection } from "./plugins-section";
+import { WebhooksSection } from "./webhooks-section";
 import { SsoSection } from "./sso-section";
 
-type OpenPlatformTab = "overview" | "credentials" | "integrations" | "sso";
+type OpenPlatformTab =
+  "overview" | "credentials" | "plugins" | "webhooks" | "sso";
 
 export function OpenPlatformPage() {
   const { t } = useTranslation();
@@ -28,13 +30,11 @@ export function OpenPlatformPage() {
   const canCredentials = auth
     ? auth.hasAnyPermission("open_api:read", "open_api:write")
     : true;
-  const canIntegrations = auth
-    ? auth.hasAnyPermission(
-        "plugins:read",
-        "plugins:write",
-        "open_api:read",
-        "open_api:write",
-      )
+  const canPlugins = auth
+    ? auth.hasAnyPermission("plugins:read", "plugins:write")
+    : true;
+  const canWebhooks = auth
+    ? auth.hasAnyPermission("open_api:read", "open_api:write")
     : true;
   const canSso = auth ? auth.hasAnyPermission("sso:read", "sso:write") : true;
 
@@ -61,12 +61,25 @@ export function OpenPlatformPage() {
           },
         ]
       : []),
-    ...(canIntegrations
+    ...(canPlugins
       ? [
           {
-            id: "integrations" as const,
-            label: t("page.open_platform.tab_integrations"),
+            id: "plugins" as const,
+            label: t("page.open_platform.tab_plugins", {
+              defaultValue: "插件市场",
+            }),
             icon: Blocks,
+          },
+        ]
+      : []),
+    ...(canWebhooks
+      ? [
+          {
+            id: "webhooks" as const,
+            label: t("page.open_platform.tab_webhooks", {
+              defaultValue: "Webhooks",
+            }),
+            icon: Webhook,
           },
         ]
       : []),
@@ -81,10 +94,13 @@ export function OpenPlatformPage() {
       : []),
   ];
 
-  const paramTab = searchParams.get("tab") as OpenPlatformTab | null;
+  const rawTab = searchParams.get("tab");
+  const normalizedTab = (
+    rawTab === "integrations" ? "plugins" : rawTab
+  ) as OpenPlatformTab | null;
   const activeTab: OpenPlatformTab =
-    paramTab && tabs.some((tab) => tab.id === paramTab)
-      ? paramTab
+    normalizedTab && tabs.some((tab) => tab.id === normalizedTab)
+      ? normalizedTab
       : (tabs[0]?.id ?? "overview");
 
   const handleTabChange = (tabId: OpenPlatformTab) => {
@@ -100,48 +116,22 @@ export function OpenPlatformPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight">
-          {t("page.open_platform.title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("page.open_platform.subtitle")}
-        </p>
-      </div>
+      <PageHeader
+        title={t("page.open_platform.title")}
+        description={t("page.open_platform.subtitle")}
+      />
 
-      <div className="border-b">
-        <nav
-          className="flex flex-wrap gap-2 -mb-px pb-1"
-          aria-label="Open Platform Tabs"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={cn(
-                  "flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-t-lg border-b-2 transition-all cursor-pointer",
-                  isActive
-                    ? "border-primary text-primary bg-background shadow-xs font-semibold"
-                    : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      <ConsoleTabs
+        tabs={tabs}
+        value={activeTab}
+        onChange={handleTabChange}
+        ariaLabel="Open Platform Tabs"
+      />
 
       {activeTab === "overview" && canOverview && <OverviewSection />}
       {activeTab === "credentials" && canCredentials && <CredentialsSection />}
-      {activeTab === "integrations" && canIntegrations && (
-        <IntegrationsSection />
-      )}
+      {activeTab === "plugins" && canPlugins && <PluginsSection />}
+      {activeTab === "webhooks" && canWebhooks && <WebhooksSection />}
       {activeTab === "sso" && canSso && <SsoSection />}
     </div>
   );

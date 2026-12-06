@@ -30,7 +30,7 @@ func TestTelegramMiniAppRequireAuth(t *testing.T) {
 
 	// Missing header -> 401
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/protected", nil)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("missing auth: got %d, want 401", w.Code)
@@ -45,7 +45,7 @@ func TestTelegramMiniAppRequireAuth(t *testing.T) {
 		t.Fatalf("SignMiniAppToken: %v", err)
 	}
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+expiredToken)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized {
@@ -61,7 +61,7 @@ func TestTelegramMiniAppRequireAuth(t *testing.T) {
 		t.Fatalf("SignMiniAppToken: %v", err)
 	}
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+validToken)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
@@ -79,7 +79,7 @@ func TestTelegramMiniAppDownloadAttachmentTokenValidation(t *testing.T) {
 
 	// Garbage token -> 401
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/tg-app/download/not-a-valid-token", nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/tg-app/download/not-a-valid-token", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("garbage token: got %d, want 401", w.Code)
 	}
@@ -93,7 +93,7 @@ func TestTelegramMiniAppDownloadAttachmentTokenValidation(t *testing.T) {
 		t.Fatalf("SignMiniAppToken: %v", err)
 	}
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/tg-app/download/"+sessionToken, nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/tg-app/download/"+sessionToken, nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("cross-domain session token replay: got %d, want 401", w.Code)
 	}
@@ -111,7 +111,7 @@ func TestTelegramMiniAppDownloadAttachmentTokenValidation(t *testing.T) {
 		t.Fatalf("SignAttachmentDownloadToken: %v", err)
 	}
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/tg-app/download/"+expiredDL, nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/tg-app/download/"+expiredDL, nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expired download token: got %d, want 401", w.Code)
 	}
@@ -128,7 +128,7 @@ func TestTelegramMiniAppOpsAndBatchAuthGuards(t *testing.T) {
 
 	// Unauthenticated /ops/status -> 401
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/tg-app/ops/status", nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/tg-app/ops/status", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated ops/status: got %d, want 401", w.Code)
 	}
@@ -136,7 +136,7 @@ func TestTelegramMiniAppOpsAndBatchAuthGuards(t *testing.T) {
 	// Unauthenticated /batch-action -> 401
 	body, _ := json.Marshal(map[string]any{"folder": "INBOX", "uids": []uint32{1}, "action": "read"})
 	w = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/tg-app/mailboxes/1/messages/batch-action", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/tg-app/mailboxes/1/messages/batch-action", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized {
@@ -153,7 +153,7 @@ func TestTelegramMiniAppOpsAndBatchAuthGuards(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/tg-app/ops/status", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/tg-app/ops/status", nil)
 	req.Header.Set("Authorization", "Bearer "+validToken)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
@@ -161,7 +161,7 @@ func TestTelegramMiniAppOpsAndBatchAuthGuards(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/tg-app/mailboxes/1/messages/batch-action", bytes.NewReader(body))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/tg-app/mailboxes/1/messages/batch-action", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+validToken)
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)

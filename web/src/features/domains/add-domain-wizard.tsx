@@ -924,7 +924,9 @@ export function AddDomainWizard({
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">
-                {t("domains.wizard.fqdn_label", { defaultValue: "域名 (FQDN)" })}
+                {t("domains.wizard.fqdn_label", {
+                  defaultValue: "域名 (FQDN)",
+                })}
               </label>
               <Input
                 value={fqdn}
@@ -1060,7 +1062,10 @@ export function AddDomainWizard({
             )}
 
             {dnsMode === "manual" && dnsGuidance && (
-              <DNSGuidanceRecords fqdn={normalizedFqdn} guidance={dnsGuidance} />
+              <DNSGuidanceRecords
+                fqdn={normalizedFqdn}
+                guidance={dnsGuidance}
+              />
             )}
 
             {dnsMode === "managed" && (
@@ -1158,7 +1163,8 @@ export function AddDomainWizard({
                       variant="outline"
                       size="sm"
                       onClick={() =>
-                        createdDomain && void loadDNSPlanPreview(createdDomain.id)
+                        createdDomain &&
+                        void loadDNSPlanPreview(createdDomain.id)
                       }
                     >
                       <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
@@ -1242,7 +1248,9 @@ export function AddDomainWizard({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
+              onClick={() =>
+                setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))
+              }
               disabled={submitting}
             >
               {t("action.back", { defaultValue: "上一步" })}

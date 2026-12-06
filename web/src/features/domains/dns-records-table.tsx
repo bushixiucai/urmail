@@ -11,12 +11,7 @@ import {
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "@/components/ui/toast";
 import type {
   DNSCheckResult,
@@ -104,8 +99,7 @@ export function DNSRecordsTable({
   const hasAdvisoryBanner =
     advisoryWarnings.length > 0 || Boolean(check?.advisory);
 
-  const showResync =
-    setupMode === "provider" && canManage && Boolean(onResync);
+  const showResync = setupMode === "provider" && canManage && Boolean(onResync);
 
   const renderGroup = (
     title: string,
@@ -140,7 +134,10 @@ export function DNSRecordsTable({
                   >
                     <td className="p-2.5 font-mono whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px]"
+                        >
                           {rec.type}
                         </Badge>
                         <span className="break-all font-medium text-foreground">
@@ -158,7 +155,9 @@ export function DNSRecordsTable({
                           size="icon"
                           variant="ghost"
                           className="h-6 w-6 shrink-0"
-                          aria-label={t("action.copy", { defaultValue: "复制" })}
+                          aria-label={t("action.copy", {
+                            defaultValue: "复制",
+                          })}
                           onClick={() => handleCopy(rec.expected, rowKey)}
                         >
                           {copiedKey === rowKey ? (
@@ -233,7 +232,9 @@ export function DNSRecordsTable({
             >
               <span
                 className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
-                  autoPoll ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground/40"
+                  autoPoll
+                    ? "bg-emerald-500 animate-pulse"
+                    : "bg-muted-foreground/40"
                 }`}
               />
               {t("dns.check.auto_poll")} (12s)
@@ -297,7 +298,8 @@ export function DNSRecordsTable({
                 {checking
                   ? t("state.loading")
                   : t("dns.check.empty", {
-                      defaultValue: "暂无实时解析检查结果，点击「立即检查 DNS」开始探测。",
+                      defaultValue:
+                        "暂无实时解析检查结果，点击「立即检查 DNS」开始探测。",
                     })}
               </span>
             </div>

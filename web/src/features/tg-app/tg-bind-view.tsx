@@ -37,7 +37,9 @@ export function TgBindView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TgBindPreviewResponse | null>(null);
-  const [activeBindToken, setActiveBindToken] = useState<string>(initialBindToken ?? "");
+  const [activeBindToken, setActiveBindToken] = useState<string>(
+    initialBindToken ?? "",
+  );
 
   // Auto-preview if opened via ?bind_token=...
   useEffect(() => {
@@ -80,7 +82,10 @@ export function TgBindView({
     } catch (err: unknown) {
       hapticError();
       const msg = errorMessage(err);
-      if (msg.includes("MFA") || (err as { code?: string })?.code === "MAILBOX_MFA_REQUIRED") {
+      if (
+        msg.includes("MFA") ||
+        (err as { code?: string })?.code === "MAILBOX_MFA_REQUIRED"
+      ) {
         setNeedsTotp(true);
       }
       setError(msg);
@@ -160,7 +165,9 @@ export function TgBindView({
       <div className="mb-5 flex items-center gap-3">
         <div
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm"
-          style={{ background: "var(--tg-theme-button-color, #2563eb)" }}
+          style={{
+            background: "var(--tg-theme-button-color, hsl(var(--primary)))",
+          }}
         >
           <Mail className="h-5 w-5" />
         </div>
@@ -224,7 +231,9 @@ export function TgBindView({
             {needsTotp && (
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
-                  {t("tg_app.totp_label", { defaultValue: "两步验证码 (TOTP)" })}
+                  {t("tg_app.totp_label", {
+                    defaultValue: "两步验证码 (TOTP)",
+                  })}
                 </label>
                 <Input
                   type="text"
@@ -250,13 +259,17 @@ export function TgBindView({
               disabled={busy}
               className="h-11 w-full rounded-xl font-medium"
               style={{
-                backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-                color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+                backgroundColor:
+                  "var(--tg-theme-button-color, hsl(var(--primary)))",
+                color:
+                  "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
               }}
             >
               {busy
                 ? t("tg_app.verifying", { defaultValue: "验证中..." })
-                : t("tg_app.preview_bind_btn", { defaultValue: "下一步：预览并确认" })}
+                : t("tg_app.preview_bind_btn", {
+                    defaultValue: "下一步：预览并确认",
+                  })}
             </Button>
           </form>
 
@@ -274,13 +287,17 @@ export function TgBindView({
         <div className="rounded-2xl border border-border/60 bg-[var(--tg-theme-section-bg-color,hsl(var(--card)))] p-4 shadow-sm">
           <div className="flex items-center gap-2 text-base font-semibold">
             <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-            <h2>{t("tg_app.confirm_title", { defaultValue: "确认绑定以下账号" })}</h2>
+            <h2>
+              {t("tg_app.confirm_title", { defaultValue: "确认绑定以下账号" })}
+            </h2>
           </div>
 
           <div className="mt-3 rounded-xl bg-[var(--tg-theme-secondary-bg-color,hsl(var(--muted)/0.5))] p-3.5">
             <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
               {preview.kind === "panel"
-                ? t("tg_app.confirm_panel_account", { defaultValue: "管理员面板账号" })
+                ? t("tg_app.confirm_panel_account", {
+                    defaultValue: "管理员面板账号",
+                  })
                 : t("tg_app.confirm_mailbox", { defaultValue: "邮箱账号" })}
             </div>
             <div className="mt-0.5 break-all text-base font-semibold">
@@ -323,8 +340,10 @@ export function TgBindView({
               disabled={busy}
               className="h-11 flex-1 rounded-xl font-medium"
               style={{
-                backgroundColor: "var(--tg-theme-button-color, hsl(var(--primary)))",
-                color: "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
+                backgroundColor:
+                  "var(--tg-theme-button-color, hsl(var(--primary)))",
+                color:
+                  "var(--tg-theme-button-text-color, hsl(var(--primary-foreground)))",
               }}
               onClick={handleConfirm}
             >

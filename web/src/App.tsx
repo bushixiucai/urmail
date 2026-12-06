@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { I18nProvider } from "@/app/providers";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import { ConsoleLayout } from "@/app/layouts/console-layout";
+import { ForbiddenState } from "@/components/console";
 import { hasMailboxSession } from "@/features/webmail/mailbox-api";
 
 const LoginPage = lazy(() =>
@@ -46,11 +47,6 @@ const AliasListPage = lazy(() =>
     default: m.AliasListPage,
   })),
 );
-const MfaSettingsPage = lazy(() =>
-  import("@/features/auth/mfa-settings-page").then((m) => ({
-    default: m.MfaSettingsPage,
-  })),
-);
 const AuditPage = lazy(() =>
   import("@/features/audit/audit-page").then((m) => ({
     default: m.AuditPage,
@@ -76,6 +72,26 @@ const SystemPage = lazy(() =>
     default: m.SystemPage,
   })),
 );
+const SitesPage = lazy(() =>
+  import("@/features/system/sites-page").then((m) => ({
+    default: m.SitesPage,
+  })),
+);
+const CertificatesPage = lazy(() =>
+  import("@/features/system/certificates-page").then((m) => ({
+    default: m.CertificatesPage,
+  })),
+);
+const BackupPage = lazy(() =>
+  import("@/features/system/backup-page").then((m) => ({
+    default: m.BackupPage,
+  })),
+);
+const AccountPage = lazy(() =>
+  import("@/features/account/account-page").then((m) => ({
+    default: m.AccountPage,
+  })),
+);
 const MarketingPage = lazy(() =>
   import("@/features/marketing/marketing-page").then((m) => ({
     default: m.MarketingPage,
@@ -89,11 +105,6 @@ const NotificationsPage = lazy(() =>
 const OpenPlatformPage = lazy(() =>
   import("@/features/openplatform/open-platform-page").then((m) => ({
     default: m.OpenPlatformPage,
-  })),
-);
-const PersonalTokensPage = lazy(() =>
-  import("@/features/openplatform/personal-tokens-page").then((m) => ({
-    default: m.PersonalTokensPage,
   })),
 );
 const AISettingsPage = lazy(() =>
@@ -156,7 +167,7 @@ const queryClient = new QueryClient({
 function RouteFallback() {
   const { t } = useTranslation();
   return (
-    <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
+    <div className="min-h-[40vh] flex items-center justify-center text-sm text-muted-foreground">
       {t("state.loading")}
     </div>
   );
@@ -182,15 +193,8 @@ function SessionUnavailable() {
   );
 }
 
-function AdminRoute({
-  children,
-  anyOf,
-}: {
-  children: React.ReactNode;
-  anyOf?: string[];
-}) {
-  const { isAuthenticated, isLoading, sessionUnavailable, hasAnyPermission } =
-    useAuth();
+function ConsoleShellGuard() {
+  const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
   const { t } = useTranslation();
   if (isLoading) {
     return (
@@ -203,10 +207,21 @@ function AdminRoute({
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
+  return <ConsoleLayout />;
+}
+
+function PermissionGate({
+  anyOf,
+  children,
+}: {
+  anyOf?: string[];
+  children: React.ReactNode;
+}) {
+  const { hasAnyPermission } = useAuth();
   if (anyOf && anyOf.length > 0 && !hasAnyPermission(...anyOf)) {
-    return <Navigate to="/console" replace />;
+    return <ForbiddenState requiredPermissions={anyOf} />;
   }
-  return <ConsoleLayout>{children}</ConsoleLayout>;
+  return <>{children}</>;
 }
 
 function MailAliasRoute() {
@@ -219,8 +234,6 @@ function MailAliasRoute() {
 
 function WebmailRoute() {
   if (hasMailboxSession()) {
-    // FE-001 品牌链接契约：?brand=<slug> 必须跨 /webmail→/webmail/inbox 归一化保留，
-    // 否则邮箱面的品牌消费（?brand= link 源）在挂载前即被剥参（#174 集成实证）。
     const brand = new URLSearchParams(window.location.search).get("brand");
     return (
       <Navigate
@@ -236,10 +249,6 @@ function WebmailRoute() {
 }
 
 function WebmailInboxRoute() {
-  // Mount-time gate only (REVIEW-UX-001): a session dying while the tree is
-  // already loaded is owned by the in-place recovery banner — route-tree
-  // re-renders must not hard-bounce it to /webmail/login. Fresh navigations
-  // with no live session still land on the login page via the fresh ref.
   const mountedWithSessionRef = useRef(hasMailboxSession());
   if (!mountedWithSessionRef.current) {
     return <Navigate to="/webmail/login" replace />;
@@ -256,8 +265,6 @@ function PeopleRedirect() {
   return <Navigate to={target} replace />;
 }
 
-// The monitoring entry verifies the browser and mailbox sessions itself.
-// Avoid mounting the console bootstrap and its credential cleanup on this route.
 function RouteSession({ children }: { children: React.ReactNode }) {
   const isDashboard = Boolean(useMatch("/dashboard/*"));
   const isTgApp = Boolean(useMatch("/tg-app/*"));
@@ -289,16 +296,6 @@ export function App() {
                   <LazyPage>
                     <TgAppPage />
                   </LazyPage>
-                }
-              />
-              <Route
-                path="/ai"
-                element={
-                  <AdminRoute anyOf={["ai:read", "ai:manage"]}>
-                    <LazyPage>
-                      <AISettingsPage />
-                    </LazyPage>
-                  </AdminRoute>
                 }
               />
               <Route
@@ -409,204 +406,6 @@ export function App() {
                 }
               />
               <Route
-                path="/console"
-                element={
-                  <AdminRoute>
-                    <LazyPage>
-                      <DashboardPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/archive"
-                element={
-                  <AdminRoute
-                    anyOf={[
-                      "archive:read",
-                      "archive:content",
-                      "archive:manage",
-                    ]}
-                  >
-                    <LazyPage>
-                      <ArchivePage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/delivery"
-                element={
-                  <AdminRoute anyOf={["delivery:read", "delivery:manage"]}>
-                    <LazyPage>
-                      <DeliveryPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/marketing"
-                element={
-                  <AdminRoute anyOf={["marketing:read", "marketing:write"]}>
-                    <LazyPage>
-                      <MarketingPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/notifications"
-                element={
-                  <AdminRoute
-                    anyOf={["notifications:read", "notifications:manage"]}
-                  >
-                    <LazyPage>
-                      <NotificationsPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/support"
-                element={<Navigate to="/system?tab=diagnostics" replace />}
-              />
-              <Route
-                path="/platform/support"
-                element={<Navigate to="/system?tab=diagnostics" replace />}
-              />
-              <Route
-                path="/platform/open-api"
-                element={<Navigate to="/open-api" replace />}
-              />
-              <Route
-                path="/open-api"
-                element={
-                  <AdminRoute
-                    anyOf={[
-                      "open_api:read",
-                      "open_api:write",
-                      "plugins:read",
-                      "plugins:write",
-                      "sso:read",
-                      "sso:write",
-                    ]}
-                  >
-                    <LazyPage>
-                      <OpenPlatformPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/open-platform"
-                element={<Navigate to="/open-api" replace />}
-              />
-              <Route
-                path="/domains"
-                element={
-                  <AdminRoute anyOf={["domains:read", "domains:write"]}>
-                    <LazyPage>
-                      <DomainListPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/domains/:id"
-                element={
-                  <AdminRoute anyOf={["domains:read", "domains:write"]}>
-                    <LazyPage>
-                      <DomainDetailPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/mailboxes"
-                element={
-                  <AdminRoute anyOf={["mailboxes:read", "mailboxes:write"]}>
-                    <LazyPage>
-                      <MailboxListPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/aliases"
-                element={
-                  <AdminRoute anyOf={["aliases:read", "aliases:write"]}>
-                    <LazyPage>
-                      <AliasListPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/audit"
-                element={
-                  <AdminRoute anyOf={["audit:read", "audit:export"]}>
-                    <LazyPage>
-                      <AuditPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admins"
-                element={
-                  <AdminRoute anyOf={["admins:read", "admins:manage"]}>
-                    <LazyPage>
-                      <AdminsPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/system"
-                element={
-                  <AdminRoute
-                    anyOf={[
-                      "system:read",
-                      "system:manage",
-                      "backup:read",
-                      "backup:manage",
-                    ]}
-                  >
-                    <LazyPage>
-                      <SystemPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/platform"
-                element={<Navigate to="/console" replace />}
-              />
-              <Route
-                path="/admin"
-                element={<Navigate to="/console" replace />}
-              />
-              <Route
-                path="/settings/mfa"
-                element={
-                  <AdminRoute>
-                    <LazyPage>
-                      <MfaSettingsPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/settings/tokens"
-                element={
-                  <AdminRoute>
-                    <LazyPage>
-                      <PersonalTokensPage />
-                    </LazyPage>
-                  </AdminRoute>
-                }
-              />
-              <Route
                 path="/webmail"
                 element={
                   <LazyPage>
@@ -614,6 +413,210 @@ export function App() {
                   </LazyPage>
                 }
               />
+
+              {/* Single-Platform Admin Console (/console/*) */}
+              <Route path="/console" element={<ConsoleShellGuard />}>
+                <Route
+                  index
+                  element={
+                    <LazyPage>
+                      <DashboardPage />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="domains"
+                  element={
+                    <PermissionGate anyOf={["domains:read", "domains:write"]}>
+                      <LazyPage>
+                        <DomainListPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="domains/:id"
+                  element={
+                    <PermissionGate anyOf={["domains:read", "domains:write"]}>
+                      <LazyPage>
+                        <DomainDetailPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="mailboxes"
+                  element={
+                    <PermissionGate
+                      anyOf={["mailboxes:read", "mailboxes:write"]}
+                    >
+                      <LazyPage>
+                        <MailboxListPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="aliases"
+                  element={
+                    <PermissionGate anyOf={["aliases:read", "aliases:write"]}>
+                      <LazyPage>
+                        <AliasListPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="delivery"
+                  element={
+                    <PermissionGate
+                      anyOf={["delivery:read", "delivery:manage"]}
+                    >
+                      <LazyPage>
+                        <DeliveryPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="archive"
+                  element={
+                    <PermissionGate
+                      anyOf={[
+                        "archive:read",
+                        "archive:content",
+                        "archive:manage",
+                      ]}
+                    >
+                      <LazyPage>
+                        <ArchivePage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="audit"
+                  element={
+                    <PermissionGate anyOf={["audit:read", "audit:export"]}>
+                      <LazyPage>
+                        <AuditPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="marketing"
+                  element={
+                    <PermissionGate
+                      anyOf={["marketing:read", "marketing:write"]}
+                    >
+                      <LazyPage>
+                        <MarketingPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="sites"
+                  element={
+                    <PermissionGate anyOf={["system:read", "system:manage"]}>
+                      <LazyPage>
+                        <SitesPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="certificates"
+                  element={
+                    <PermissionGate anyOf={["system:read", "system:manage"]}>
+                      <LazyPage>
+                        <CertificatesPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="backup"
+                  element={
+                    <PermissionGate anyOf={["backup:read", "backup:manage"]}>
+                      <LazyPage>
+                        <BackupPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="system"
+                  element={
+                    <PermissionGate anyOf={["system:read", "system:manage"]}>
+                      <LazyPage>
+                        <SystemPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="ai"
+                  element={
+                    <PermissionGate anyOf={["ai:read", "ai:manage"]}>
+                      <LazyPage>
+                        <AISettingsPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="open-platform"
+                  element={
+                    <PermissionGate
+                      anyOf={[
+                        "open_api:read",
+                        "open_api:write",
+                        "plugins:read",
+                        "plugins:write",
+                        "sso:read",
+                        "sso:write",
+                      ]}
+                    >
+                      <LazyPage>
+                        <OpenPlatformPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="notifications"
+                  element={
+                    <PermissionGate
+                      anyOf={["notifications:read", "notifications:manage"]}
+                    >
+                      <LazyPage>
+                        <NotificationsPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="admins"
+                  element={
+                    <PermissionGate anyOf={["admins:read", "admins:manage"]}>
+                      <LazyPage>
+                        <AdminsPage />
+                      </LazyPage>
+                    </PermissionGate>
+                  }
+                />
+                <Route
+                  path="account"
+                  element={
+                    <LazyPage>
+                      <AccountPage />
+                    </LazyPage>
+                  }
+                />
+              </Route>
+
               <Route
                 path="*"
                 element={

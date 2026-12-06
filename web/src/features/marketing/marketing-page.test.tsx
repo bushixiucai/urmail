@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { MarketingPage } from "./marketing-page";
 import { MarketingChannelAdmin } from "./channel-admin";
 const state = vi.hoisted(() => ({
@@ -8,7 +9,11 @@ const state = vi.hoisted(() => ({
   i18n: { exists: () => true },
 }));
 vi.mock("@/app/auth-context", () => ({
-  useAuth: () => ({ isAdmin: false, currentTenant: { id: 1 } }),
+  useAuth: () => ({
+    isAdmin: false,
+    currentTenant: { id: 1 },
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: state.t, i18n: state.i18n }),
@@ -51,7 +56,11 @@ afterEach(() => {
   state.request.mockReset();
 });
 it("loads without sending and requires explicit preview confirmation", async () => {
-  const view = render(<MarketingPage />);
+  const view = render(
+    <MemoryRouter>
+      <MarketingPage />
+    </MemoryRouter>,
+  );
   await settle();
   expect(
     state.request.mock.calls.filter(([, o]) => o?.method === "POST"),
@@ -76,7 +85,11 @@ it("loads without sending and requires explicit preview confirmation", async () 
 });
 it("does not interpret a failed request as an empty successful campaign list", async () => {
   state.request.mockRejectedValue(new Error("offline"));
-  const view = render(<MarketingPage />);
+  const view = render(
+    <MemoryRouter>
+      <MarketingPage />
+    </MemoryRouter>,
+  );
   await settle();
   expect(view.getByRole("alert").textContent).toBeTruthy();
   expect(view.getByText("marketing.no_channel")).toBeTruthy();
@@ -111,7 +124,11 @@ it("offers only enabled gateways even when legacy IP metadata is enabled", async
         : { templates: [], lists: [], campaigns: [] },
     ),
   );
-  const view = render(<MarketingPage />);
+  const view = render(
+    <MemoryRouter>
+      <MarketingPage />
+    </MemoryRouter>,
+  );
   await settle();
   const choices = view.container.querySelector<HTMLSelectElement>(
     'select[name="channel_id"]',
@@ -138,7 +155,7 @@ it("platform channel form exposes gateway configuration without an IP selector",
   fireEvent.submit(view.container.querySelector("form")!);
   await settle();
   expect(state.request).toHaveBeenCalledWith(
-    "/api/v1/platform/tenants/1/marketing/channel",
+    "/api/v1/marketing/channels",
     expect.objectContaining({
       body: expect.objectContaining({
         kind: "dedicated_gateway",

@@ -12,7 +12,6 @@ import {
   Check,
   CheckCircle,
   Copy,
-  Globe,
   Power,
   RefreshCw,
   Trash2,
@@ -20,6 +19,11 @@ import {
 import { useAuth, useOptionalAuth } from "@/app/auth-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
+import {
+  ConsoleTabs,
+  PageHeader,
+  type ConsoleTabItem,
+} from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -313,7 +317,7 @@ export function DomainDetailPage() {
     try {
       await deleteDomain(domain.id);
       toast.success(t("page.domains.deleted", { defaultValue: "域名已删除" }));
-      navigate("/domains");
+      navigate("/console/domains");
     } catch (err: unknown) {
       toast.error(`${t("page.domains.delete_failed")}: ${errorMessage(err)}`);
     }
@@ -332,7 +336,7 @@ export function DomainDetailPage() {
     return (
       <div className="space-y-4">
         <Button asChild variant="ghost" size="sm">
-          <Link to="/domains">
+          <Link to="/console/domains">
             <ArrowLeft className="h-4 w-4 mr-1.5" />
             {t("action.back", { defaultValue: "返回" })}
           </Link>
@@ -349,14 +353,13 @@ export function DomainDetailPage() {
 
   const lifecycleState = domain.lifecycle_state ?? domain.status;
   const setupMode =
-    domain.dns_setup_mode ??
-    (domain.mode === "managed" ? "managed" : "manual");
+    domain.dns_setup_mode ?? (domain.mode === "managed" ? "managed" : "manual");
   const isPendingDNS =
     domain.lifecycle_state === "pending_dns" ||
     domain.status === "pending_dns" ||
     domain.status === "pending";
 
-  const tabs: { id: DetailTab; label: string; hidden?: boolean }[] = [
+  const tabs: ConsoleTabItem<DetailTab>[] = [
     {
       id: "overview",
       label: t("page.domains.tab_overview", {
@@ -389,98 +392,78 @@ export function DomainDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <Button
-            asChild
-            variant="ghost"
-            size="icon"
-            aria-label={t("action.back", { defaultValue: "返回" })}
-          >
-            <Link to="/domains">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Globe className="h-5 w-5 text-muted-foreground shrink-0" />
-              <h2 className="text-2xl font-bold tracking-tight break-all">
-                {domain.fqdn}
-              </h2>
-              <Badge variant={domainLifecycleBadgeVariant(lifecycleState)}>
-                {domain.lifecycle_state
-                  ? t(`domain.lifecycle.${domain.lifecycle_state}`)
-                  : t(`status.${domain.status}`)}
-              </Badge>
-              <Badge variant="outline">
-                {domain.dns_setup_mode
-                  ? t(`domain.setup_mode.${domain.dns_setup_mode}`)
-                  : t(`status.${domain.mode}`)}
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {t(
-                `page.dns.provision.${domain.provisioning_state ?? "unknown"}`,
-              )}{" "}
-              · {formatH23DateTime(domain.created_at)}
-            </p>
-          </div>
-        </div>
+      <div className="flex items-center gap-2">
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/console/domains">
+            <ArrowLeft className="h-4 w-4 mr-1.5" />
+            {t("action.back", { defaultValue: "返回" })}
+          </Link>
+        </Button>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {isPendingDNS && canManage && (
-            <Button
-              size="sm"
-              variant="default"
-              disabled={verifying}
-              onClick={() => void handleVerify()}
-            >
-              <CheckCircle className="h-3.5 w-3.5 mr-1.5" />
-              {verifying ? t("state.loading") : t("page.domains.verify")}
-            </Button>
-          )}
-          {(domain.status === "active" || domain.status === "disabled") &&
-            canManage && (
+      <PageHeader
+        title={domain.fqdn}
+        description={`${t(`page.dns.provision.${domain.provisioning_state ?? "unknown"}`)} · ${formatH23DateTime(domain.created_at)}`}
+        badge={
+          <>
+            <Badge variant={domainLifecycleBadgeVariant(lifecycleState)}>
+              {domain.lifecycle_state
+                ? t(`domain.lifecycle.${domain.lifecycle_state}`)
+                : t(`status.${domain.status}`)}
+            </Badge>
+            <Badge variant="outline">
+              {domain.dns_setup_mode
+                ? t(`domain.setup_mode.${domain.dns_setup_mode}`)
+                : t(`status.${domain.mode}`)}
+            </Badge>
+          </>
+        }
+        actions={
+          <>
+            {isPendingDNS && canManage && (
               <Button
                 size="sm"
-                variant="outline"
-                onClick={() => void handleToggleStatus()}
+                variant="default"
+                disabled={verifying}
+                onClick={() => void handleVerify()}
               >
-                <Power className="h-3.5 w-3.5 mr-1.5" />
-                {domain.status === "active"
-                  ? t("page.domains.disable")
-                  : t("page.domains.enable")}
+                <CheckCircle className="h-3.5 w-3.5 mr-1.5" />
+                {verifying ? t("state.loading") : t("page.domains.verify")}
               </Button>
             )}
-          {canManage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive hover:bg-destructive/10"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 className="h-4 w-4 mr-1" />
-              {t("action.delete")}
-            </Button>
-          )}
-        </div>
-      </div>
+            {(domain.status === "active" || domain.status === "disabled") &&
+              canManage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleToggleStatus()}
+                >
+                  <Power className="h-3.5 w-3.5 mr-1.5" />
+                  {domain.status === "active"
+                    ? t("page.domains.disable")
+                    : t("page.domains.enable")}
+                </Button>
+              )}
+            {canManage && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive hover:bg-destructive/10"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 className="h-4 w-4 mr-1" />
+                {t("action.delete")}
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap gap-2 border-b pb-3">
-        {tabs
-          .filter((tab) => !tab.hidden)
-          .map((tab) => (
-            <Button
-              key={tab.id}
-              type="button"
-              size="sm"
-              variant={effectiveTab === tab.id ? "default" : "ghost"}
-              onClick={() => handleTabChange(tab.id)}
-            >
-              {tab.label}
-            </Button>
-          ))}
-      </div>
+      <ConsoleTabs
+        tabs={tabs}
+        value={effectiveTab}
+        onChange={handleTabChange}
+      />
 
       {effectiveTab === "overview" && (
         <div className="space-y-4">

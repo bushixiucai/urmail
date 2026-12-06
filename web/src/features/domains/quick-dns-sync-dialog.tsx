@@ -182,8 +182,7 @@ export function QuickDNSSyncDialog({
                             value={resolutions[cKey] ?? ""}
                             onChange={(e) => {
                               const val = e.target.value as
-                                | DNSConflictAction
-                                | "";
+                                DNSConflictAction | "";
                               setResolutions((prev) => {
                                 const next = { ...prev };
                                 if (val) next[cKey] = val;

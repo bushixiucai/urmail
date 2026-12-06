@@ -1,4 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminsPage } from "./admins-page";
 
@@ -16,8 +23,14 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/app/auth-context", () => ({
   useAuth: () => ({
-    user: { id: 1, email: "super@example.test", display_name: "Super", locale: "zh-CN" },
-    hasPermission: (p: string) => (p === "admins:manage" ? mocks.canManage : true),
+    user: {
+      id: 1,
+      email: "super@example.test",
+      display_name: "Super",
+      locale: "zh-CN",
+    },
+    hasPermission: (p: string) =>
+      p === "admins:manage" ? mocks.canManage : true,
   }),
 }));
 
@@ -79,23 +92,29 @@ describe("AdminsPage", () => {
   });
 
   it("renders admin summary cards, list, and protects self/last super admin from deletion", async () => {
-    render(<AdminsPage />);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
     });
+    render(
+      <QueryClientProvider client={qc}>
+        <AdminsPage />
+      </QueryClientProvider>,
+    );
 
-    expect(screen.getByText("super@example.test")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText("super@example.test")).toBeTruthy();
+    });
     expect(screen.getByText("ops@example.test")).toBeTruthy();
     expect(screen.getByText("限 1 个域名")).toBeTruthy();
 
-    const deleteButtons = screen.getAllByRole("button", { name: "删除" });
-    expect(deleteButtons).toHaveLength(2);
-    // Super admin (self + last super admin) has delete disabled; ops admin is enabled
-    expect((deleteButtons[0] as HTMLButtonElement).disabled).toBe(true);
-    expect((deleteButtons[1] as HTMLButtonElement).disabled).toBe(false);
+    // Self (super admin, id=1) hides delete button; ops admin (id=2) shows delete button
+    const deleteButtons = screen.getAllByRole("button", {
+      name: "action.delete",
+    });
+    expect(deleteButtons).toHaveLength(1);
+    expect((deleteButtons[0] as HTMLButtonElement).disabled).toBe(false);
 
-    // Opening the editor modal renders string-formatted permissions without crashing
+    // Opening the editor drawer renders string-formatted permissions without crashing
     fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
     expect(screen.getByText("admins:manage")).toBeTruthy();
   });

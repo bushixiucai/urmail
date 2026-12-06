@@ -52,8 +52,12 @@ export function TgSettingsView({
   const [expandedId, setExpandedId] = useState<number>(
     () => activeBinding?.mailbox_id ?? bindings[0]?.mailbox_id ?? 0,
   );
-  const [sendersDraftById, setSendersDraftById] = useState<Record<number, string>>({});
-  const [foldersDraftById, setFoldersDraftById] = useState<Record<number, string>>({});
+  const [sendersDraftById, setSendersDraftById] = useState<
+    Record<number, string>
+  >({});
+  const [foldersDraftById, setFoldersDraftById] = useState<
+    Record<number, string>
+  >({});
   const [savingFiltersId, setSavingFiltersId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -127,7 +131,9 @@ export function TgSettingsView({
         const quotaUsed = mbPrefs?.quota_used_bytes ?? 0;
         const quotaLimit = mbPrefs?.quota_limit_bytes ?? 0;
         const quotaPct =
-          quotaLimit > 0 ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100)) : 0;
+          quotaLimit > 0
+            ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100))
+            : 0;
         const trustedSenders = mbPrefs?.trusted_image_senders ?? [];
 
         return (
@@ -145,7 +151,9 @@ export function TgSettingsView({
                 className="min-w-0 flex-1 text-left"
               >
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-semibold">{b.mailbox_address}</span>
+                  <span className="truncate text-sm font-semibold">
+                    {b.mailbox_address}
+                  </span>
                   {expanded ? (
                     <ChevronUp className="h-4 w-4 shrink-0 text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]" />
                   ) : (
@@ -154,7 +162,10 @@ export function TgSettingsView({
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   {b.is_default && (
-                    <Badge variant="secondary" className="rounded-full text-[10px]">
+                    <Badge
+                      variant="secondary"
+                      className="rounded-full text-[10px]"
+                    >
                       {t("tg_app.default_badge", { defaultValue: "默认邮箱" })}
                     </Badge>
                   )}
@@ -212,7 +223,9 @@ export function TgSettingsView({
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <div>
                     <div className="font-medium">
-                      {t("tg_app.notify_toggle", { defaultValue: "接收新邮件推送" })}
+                      {t("tg_app.notify_toggle", {
+                        defaultValue: "接收新邮件推送",
+                      })}
                     </div>
                     <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
                       {t("tg_app.notify_toggle_hint", {
@@ -224,7 +237,9 @@ export function TgSettingsView({
                     checked={b.notify_enabled}
                     onCheckedChange={(checked) => {
                       hapticSelection();
-                      void onUpdateBinding(b.mailbox_id, { notify_enabled: checked });
+                      void onUpdateBinding(b.mailbox_id, {
+                        notify_enabled: checked,
+                      });
                     }}
                   />
                 </div>
@@ -232,7 +247,9 @@ export function TgSettingsView({
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <div>
                     <div className="font-medium">
-                      {t("tg_app.auto_summary_toggle", { defaultValue: "推送附带 AI 摘要" })}
+                      {t("tg_app.auto_summary_toggle", {
+                        defaultValue: "推送附带 AI 摘要",
+                      })}
                     </div>
                     <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
                       {t("tg_app.auto_summary_hint", {
@@ -244,7 +261,9 @@ export function TgSettingsView({
                     checked={b.auto_summary_on_match}
                     onCheckedChange={(checked) => {
                       hapticSelection();
-                      void onUpdateBinding(b.mailbox_id, { auto_summary_on_match: checked });
+                      void onUpdateBinding(b.mailbox_id, {
+                        auto_summary_on_match: checked,
+                      });
                     }}
                   />
                 </div>
@@ -258,7 +277,8 @@ export function TgSettingsView({
                     </div>
                     <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
                       {t("tg_app.remote_images_auto_hint", {
-                        defaultValue: "与 Webmail 双向同步，经服务端代理加载以隐藏 IP",
+                        defaultValue:
+                          "与 Webmail 双向同步，经服务端代理加载以隐藏 IP",
                       })}
                     </div>
                   </div>
@@ -279,7 +299,9 @@ export function TgSettingsView({
                 {trustedSenders.length > 0 && (
                   <div className="space-y-1.5 border-t border-border/40 pt-2.5">
                     <div className="text-[11px] font-medium text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
-                      {t("tg_app.trusted_senders", { defaultValue: "已信任自动加载图片的发件人" })}
+                      {t("tg_app.trusted_senders", {
+                        defaultValue: "已信任自动加载图片的发件人",
+                      })}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {trustedSenders.map((addr) => (
@@ -315,7 +337,9 @@ export function TgSettingsView({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
-                      {t("tg_app.filter_senders", { defaultValue: "仅通知指定发件人（逗号分隔）" })}
+                      {t("tg_app.filter_senders", {
+                        defaultValue: "仅通知指定发件人（逗号分隔）",
+                      })}
                     </label>
                     <Input
                       value={sendersDraftById[b.mailbox_id] ?? ""}
@@ -331,7 +355,9 @@ export function TgSettingsView({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
-                      {t("tg_app.filter_folders", { defaultValue: "仅通知指定文件夹（逗号分隔）" })}
+                      {t("tg_app.filter_folders", {
+                        defaultValue: "仅通知指定文件夹（逗号分隔）",
+                      })}
                     </label>
                     <Input
                       value={foldersDraftById[b.mailbox_id] ?? ""}
@@ -354,7 +380,9 @@ export function TgSettingsView({
                   >
                     {savingFiltersId === b.mailbox_id
                       ? t("tg_app.saving", { defaultValue: "保存中..." })
-                      : t("tg_app.save_filters", { defaultValue: "保存过滤规则" })}
+                      : t("tg_app.save_filters", {
+                          defaultValue: "保存过滤规则",
+                        })}
                   </Button>
                 </div>
               </div>
@@ -372,7 +400,9 @@ export function TgSettingsView({
         <div className="flex items-center justify-between gap-3 text-xs">
           <div>
             <div className="font-medium">
-              {t("tg_app.pref_auto_mark_read", { defaultValue: "打开邮件自动标为已读" })}
+              {t("tg_app.pref_auto_mark_read", {
+                defaultValue: "打开邮件自动标为已读",
+              })}
             </div>
             <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
               {t("tg_app.pref_auto_mark_read_hint", {
@@ -395,7 +425,9 @@ export function TgSettingsView({
         <div className="flex items-center justify-between gap-3 text-xs">
           <div>
             <div className="font-medium">
-              {t("tg_app.pref_light_paper", { defaultValue: "暗黑模式邮件使用浅色纸面" })}
+              {t("tg_app.pref_light_paper", {
+                defaultValue: "暗黑模式邮件使用浅色纸面",
+              })}
             </div>
             <div className="text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
               {t("tg_app.pref_light_paper_hint", {
@@ -463,8 +495,12 @@ export function TgSettingsView({
                   }`}
                 >
                   {view === "default_mailbox"
-                    ? t("tg_app.pref_startup_default", { defaultValue: "默认邮箱" })
-                    : t("tg_app.pref_startup_unified", { defaultValue: "全部邮箱" })}
+                    ? t("tg_app.pref_startup_default", {
+                        defaultValue: "默认邮箱",
+                      })
+                    : t("tg_app.pref_startup_unified", {
+                        defaultValue: "全部邮箱",
+                      })}
                 </button>
               ))}
             </div>

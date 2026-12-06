@@ -36,7 +36,7 @@ it("requires confirmation and never accepts a user-supplied proof token", async 
   fireEvent.click(button);
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
-      "/api/v1/platform/brand-hosts/brand.example.test/lifecycle",
+      "/api/v1/system/brand-hosts/brand.example.test/lifecycle",
       { method: "POST", body: { action: "verify", confirm: true } },
     ),
   );

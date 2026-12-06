@@ -31,7 +31,7 @@ export function NotificationAdmin() {
     } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    void request<{ alerts: Alert[] }>("/api/v1/platform/alerts", {
+    void request<{ alerts: Alert[] }>("/api/v1/notifications/alerts", {
       signal: controller.signal,
     })
       .then((d) => {
@@ -93,7 +93,7 @@ export function NotificationAdmin() {
               implicit_tls: data.get("implicit_tls") === "on",
             };
             setBusy(true);
-            void request("/api/v1/platform/notification-channel", {
+            void request("/api/v1/notifications/channel", {
               method: "PUT",
               body,
             })

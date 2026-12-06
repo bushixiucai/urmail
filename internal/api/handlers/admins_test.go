@@ -178,7 +178,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 
 	// Cannot demote last active super admin
 	body, _ := json.Marshal(map[string]any{"is_super_admin": false, "role_preset": "mail_admin", "permissions": []string{"domains:read"}})
-	req := httptest.NewRequest(http.MethodPatch, "/admins/1", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/admins/1", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusConflict {
@@ -186,7 +186,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 	}
 
 	// Cannot delete self
-	reqDel := httptest.NewRequest(http.MethodDelete, "/admins/1", nil)
+	reqDel := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/admins/1", nil)
 	wDel := httptest.NewRecorder()
 	r.ServeHTTP(wDel, reqDel)
 	if wDel.Code != http.StatusConflict {
@@ -206,7 +206,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 		"role_preset":    "super_admin",
 		"is_super_admin": true,
 	})
-	reqEsc := httptest.NewRequest(http.MethodPost, "/admins", bytes.NewReader(escBody))
+	reqEsc := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(escBody))
 	wEsc := httptest.NewRecorder()
 	r.ServeHTTP(wEsc, reqEsc)
 	if wEsc.Code != http.StatusForbidden {

@@ -1,5 +1,4 @@
 import { validNewPassword } from "@/lib/password-policy";
-import { SettingsEditor } from "./settings-editor";
 import { useEffect, useState, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { QRCodeSVG } from "qrcode.react";
@@ -9,11 +8,11 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Laptop,
   RefreshCw,
   Send,
   ShieldCheck,
   KeyRound,
-  Settings2,
   Unlink,
 } from "lucide-react";
 import { ApiRequestError, getApiErrorKey, request } from "@/lib/api/client";
@@ -66,14 +65,17 @@ interface TelegramBindTokenResponse {
   expires_at: string;
 }
 
+export type AccountSecuritySection = "password" | "mfa" | "sessions" | "all";
+
 /**
- * MFA (TOTP) management: setup, enable with a first code, and disable.
- * Self-contained page component; wire it into a /settings route (App.tsx is
- * outside this task's file scope).
+ * MFA (TOTP), Telegram alerts, password change, and active session management.
  */
-export function MfaSettingsPage() {
+export function MfaSettingsPage({
+  section = "all",
+}: {
+  section?: AccountSecuritySection;
+} = {}) {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<"security" | "tenant">("security");
   const [secret, setSecret] = useState<string | null>(null);
   const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -338,32 +340,13 @@ export function MfaSettingsPage() {
     }
   };
 
-  return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-        <Button
-          type="button"
-          size="sm"
-          variant={activeTab === "security" ? "default" : "ghost"}
-          onClick={() => setActiveTab("security")}
-        >
-          <ShieldCheck className="h-4 w-4 mr-1.5" />
-          {t("page.settings.tab_security", { defaultValue: "账号安全" })}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={activeTab === "tenant" ? "default" : "ghost"}
-          onClick={() => setActiveTab("tenant")}
-        >
-          <Settings2 className="h-4 w-4 mr-1.5" />
-          {t("page.settings.tab_tenant", { defaultValue: "租户设置" })}
-        </Button>
-      </div>
+  const showMfa = section === "all" || section === "mfa";
+  const showPassword = section === "all" || section === "password";
+  const showSessions = section === "all" || section === "sessions";
 
-      {activeTab === "tenant" ? (
-        <SettingsEditor />
-      ) : (
+  return (
+    <div className="max-w-3xl space-y-6">
+      {showMfa && (
         <div className="space-y-4">
           <Card>
             <CardHeader>
@@ -564,7 +547,8 @@ export function MfaSettingsPage() {
                     </Button>
                   </div>
 
-                  {(tgBinding.is_platform_admin || tgBinding.is_tenant_admin) && (
+                  {(tgBinding.is_platform_admin ||
+                    tgBinding.is_tenant_admin) && (
                     <div className="space-y-2 border-t pt-3">
                       {tgBinding.is_platform_admin && (
                         <div className="flex items-center justify-between gap-3 rounded-md border p-2.5">
@@ -682,112 +666,122 @@ export function MfaSettingsPage() {
               )}
             </CardContent>
           </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <KeyRound className="h-4 w-4" />
-                {t("page.settings.password.title")}
-              </CardTitle>
-              <CardDescription>
-                {t("page.settings.password.subtitle")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form
-                onSubmit={handlePassword}
-                className="grid gap-2 sm:grid-cols-4"
-              >
-                <Input
-                  type="password"
-                  placeholder={t("page.settings.password.current")}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  required
-                />
-                <Input
-                  type="password"
-                  placeholder={t("page.settings.password.new")}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  minLength={12}
-                  maxLength={256}
-                  required
-                />
-                <Input
-                  type="password"
-                  placeholder={t("page.settings.password.confirm", {
-                    defaultValue: "确认新密码",
-                  })}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  minLength={12}
-                  maxLength={256}
-                  required
-                />
-                <Button type="submit">
-                  {t("page.settings.password.submit")}
-                </Button>
-              </form>
-              {passwordStatus && (
-                <div
-                  role={passwordStatus.type === "error" ? "alert" : "status"}
-                  className={
-                    passwordStatus.type === "error"
-                      ? "p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2"
-                      : "p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2"
-                  }
-                >
-                  {passwordStatus.type === "error" ? (
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  )}
-                  <span>{passwordStatus.text}</span>
-                </div>
-              )}
-              <div className="space-y-2">
-                <p className="text-sm font-medium">
-                  {t("page.settings.password.sessions")}
-                </p>
-                {sessions.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t("page.settings.password.no_sessions")}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {sessions.map((session) => (
-                      <div
-                        key={session.id}
-                        className="flex items-center justify-between gap-3 border rounded-md p-2.5 text-sm bg-card"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="truncate font-mono text-xs">
-                            {session.user_agent || session.id.slice(0, 12)}
-                          </span>
-                          {session.current && (
-                            <Badge variant="secondary">
-                              {t("page.settings.password.current_session")}
-                            </Badge>
-                          )}
-                        </div>
-                        {!session.current && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => revokeSession(session.id)}
-                          >
-                            {t("page.settings.password.revoke")}
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
         </div>
+      )}
+
+      {showPassword && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <KeyRound className="h-4 w-4" />
+              {t("page.settings.password.title")}
+            </CardTitle>
+            <CardDescription>
+              {t("page.settings.password.subtitle")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <form
+              onSubmit={handlePassword}
+              className="grid gap-2 sm:grid-cols-4"
+            >
+              <Input
+                type="password"
+                placeholder={t("page.settings.password.current")}
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+              <Input
+                type="password"
+                placeholder={t("page.settings.password.new")}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={12}
+                maxLength={256}
+                required
+              />
+              <Input
+                type="password"
+                placeholder={t("page.settings.password.confirm", {
+                  defaultValue: "确认新密码",
+                })}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                minLength={12}
+                maxLength={256}
+                required
+              />
+              <Button type="submit">
+                {t("page.settings.password.submit")}
+              </Button>
+            </form>
+            {passwordStatus && (
+              <div
+                role={passwordStatus.type === "error" ? "alert" : "status"}
+                className={
+                  passwordStatus.type === "error"
+                    ? "p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2"
+                    : "p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2"
+                }
+              >
+                {passwordStatus.type === "error" ? (
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                )}
+                <span>{passwordStatus.text}</span>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {showSessions && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Laptop className="h-4 w-4" />
+              {t("page.settings.password.sessions")}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {sessions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {t("page.settings.password.no_sessions")}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className="flex items-center justify-between gap-3 border rounded-md p-2.5 text-sm bg-card"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate font-mono text-xs">
+                        {session.user_agent || session.id.slice(0, 12)}
+                      </span>
+                      {session.current && (
+                        <Badge variant="secondary">
+                          {t("page.settings.password.current_session")}
+                        </Badge>
+                      )}
+                    </div>
+                    {!session.current && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => revokeSession(session.id)}
+                      >
+                        {t("page.settings.password.revoke")}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
     </div>
   );

@@ -29,7 +29,7 @@ export function BrandHostLifecycle({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
-  const path = `/api/v1/platform/brand-hosts/${encodeURIComponent(hostname)}/lifecycle`;
+  const path = `/api/v1/system/brand-hosts/${encodeURIComponent(hostname)}/lifecycle`;
   useEffect(() => {
     const controller = new AbortController();
     void request<Lifecycle>(path, { signal: controller.signal })

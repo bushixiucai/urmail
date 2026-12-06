@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PersonalTokensSection } from "./personal-tokens-section";
 
@@ -63,7 +69,9 @@ describe("PersonalTokensSection", () => {
 
     fireEvent.click(screen.getByText("page.open_platform.common.revoke"));
     await waitFor(() => {
-      expect(screen.getByText("page.open_platform.common.revoke_confirm_title")).toBeTruthy();
+      expect(
+        screen.getByText("page.open_platform.common.revoke_confirm_title"),
+      ).toBeTruthy();
     });
   });
 });

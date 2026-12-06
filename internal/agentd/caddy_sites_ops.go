@@ -23,10 +23,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (
@@ -147,7 +148,7 @@ func (m *ApplyManager) SiteDeployZip(raw json.RawMessage) (string, string, error
 	case strings.TrimSpace(p.ZipBase64) != "":
 		zipBytes, err = base64.StdEncoding.DecodeString(strings.TrimSpace(p.ZipBase64))
 		if err != nil {
-			return "", "", fmt.Errorf("%w: invalid zip base64: %v", ErrRejected, err)
+			return "", "", fmt.Errorf("%w: invalid zip base64: %w", ErrRejected, err)
 		}
 	case strings.TrimSpace(p.ZipPath) != "":
 		cleanZip := filepath.Clean(strings.TrimSpace(p.ZipPath))
@@ -176,7 +177,7 @@ func (m *ApplyManager) SiteDeployZip(raw json.RawMessage) (string, string, error
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
-		return "", "", fmt.Errorf("%w: invalid zip archive: %v", ErrRejected, err)
+		return "", "", fmt.Errorf("%w: invalid zip archive: %w", ErrRejected, err)
 	}
 	if len(zr.File) > maxSiteFileCount {
 		return "", "", fmt.Errorf("%w: zip contains too many entries (%d > %d)", ErrRejected, len(zr.File), maxSiteFileCount)
@@ -461,7 +462,7 @@ func (m *ApplyManager) ManageCertificate(raw json.RawMessage) (string, string, e
 			return "", "", fmt.Errorf("decrypt uploaded private key: %w", decErr)
 		}
 		if _, pairErr := tls.X509KeyPair([]byte(row.CertPem), []byte(keyPEM)); pairErr != nil {
-			return "", "", fmt.Errorf("%w: invalid certificate/key pair: %v", ErrRejected, pairErr)
+			return "", "", fmt.Errorf("%w: invalid certificate/key pair: %w", ErrRejected, pairErr)
 		}
 		if err := m.writeCustomCertFiles(certPath, keyPath, []byte(row.CertPem), []byte(keyPEM)); err != nil {
 			return "", "", err
@@ -656,11 +657,12 @@ func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, 
 			}
 		}
 		status := "active"
-		if now.After(leaf.NotAfter) {
+		switch {
+		case now.After(leaf.NotAfter):
 			status = "expired"
-		} else if leaf.Issuer.String() == leaf.Subject.String() {
+		case leaf.Issuer.String() == leaf.Subject.String():
 			status = "pending"
-		} else if leaf.NotAfter.Sub(now) <= 30*24*time.Hour {
+		case leaf.NotAfter.Sub(now) <= 30*24*time.Hour:
 			status = "expiring"
 		}
 		nb := leaf.NotBefore.UTC()

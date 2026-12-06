@@ -40,7 +40,9 @@ const (
 )
 
 var (
-	ErrLedgerConflict    = errors.New("send request identity conflict")
+	// ErrLedgerConflict indicates an idempotency key collision with a different payload.
+	ErrLedgerConflict = errors.New("send request identity conflict")
+	// ErrLedgerDraftLocked indicates a draft was already submitted and cannot be mutated.
 	ErrLedgerDraftLocked = errors.New("draft already submitted")
 )
 

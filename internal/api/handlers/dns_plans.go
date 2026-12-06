@@ -429,14 +429,14 @@ func (h *DNSPlanHandler) Status(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"domain_id":            wf.ID,
-		"fqdn":                 wf.Fqdn,
-		"dns_guidance":         h.buildGuidance(wf),
-		"dns_setup_mode":       wf.DnsSetupMode,
-		"dns_health_status":    healthStatus,
-		"dns_last_checked_at":  lastCheckedAt,
-		"dns_health_detail":    detail,
-		"lifecycle_state":      ComputeLifecycleState(wf.Status, wf.ProvisioningState, healthStatus),
+		"domain_id":           wf.ID,
+		"fqdn":                wf.Fqdn,
+		"dns_guidance":        h.buildGuidance(wf),
+		"dns_setup_mode":      wf.DnsSetupMode,
+		"dns_health_status":   healthStatus,
+		"dns_last_checked_at": lastCheckedAt,
+		"dns_health_detail":   detail,
+		"lifecycle_state":     ComputeLifecycleState(wf.Status, wf.ProvisioningState, healthStatus),
 	})
 }
 

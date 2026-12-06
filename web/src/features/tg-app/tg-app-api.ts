@@ -151,13 +151,7 @@ export interface TgSendAttachment {
 }
 
 export type TgMailAction =
-  | "read"
-  | "unread"
-  | "star"
-  | "unstar"
-  | "archive"
-  | "spam"
-  | "delete";
+  "read" | "unread" | "star" | "unstar" | "archive" | "spam" | "delete";
 
 let tgToken = "";
 let reauthPromise: Promise<boolean> | null = null;
@@ -193,7 +187,12 @@ async function trySilentReauth(): Promise<boolean> {
 
 async function tgFetch<T>(
   path: string,
-  options: { method?: string; body?: unknown; auth?: boolean; _retried?: boolean } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    auth?: boolean;
+    _retried?: boolean;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -282,13 +281,17 @@ export function updateTgBinding(
   });
 }
 
-export function deleteTgBinding(mailboxId: number): Promise<{ status: string }> {
+export function deleteTgBinding(
+  mailboxId: number,
+): Promise<{ status: string }> {
   return tgFetch(`/api/v1/tg-app/bindings/${mailboxId}`, {
     method: "DELETE",
   });
 }
 
-export function listTgFolders(mailboxId: number): Promise<{ folders: TgFolder[] }> {
+export function listTgFolders(
+  mailboxId: number,
+): Promise<{ folders: TgFolder[] }> {
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/folders`);
 }
 
@@ -310,11 +313,18 @@ export function listTgMessages(
   if (params.q) sp.set("q", params.q);
   if (params.limit) sp.set("limit", String(params.limit));
   if (params.offset) sp.set("offset", String(params.offset));
-  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages?${sp.toString()}`);
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/messages?${sp.toString()}`,
+  );
 }
 
 export function listTgUnifiedMessages(
-  params: { unread_only?: boolean; starred_only?: boolean; q?: string; limit?: number } = {},
+  params: {
+    unread_only?: boolean;
+    starred_only?: boolean;
+    q?: string;
+    limit?: number;
+  } = {},
 ): Promise<TgUnifiedMessageListResponse> {
   const sp = new URLSearchParams();
   if (params.unread_only) sp.set("unread_only", "true");
@@ -328,7 +338,11 @@ export function readTgMessage(
   mailboxId: number,
   uid: number,
   folder = "INBOX",
-  opts: { loadImages?: boolean; markSeen?: boolean; theme?: "light" | "dark" } = {},
+  opts: {
+    loadImages?: boolean;
+    markSeen?: boolean;
+    theme?: "light" | "dark";
+  } = {},
 ): Promise<TgMessageDetail> {
   const sp = new URLSearchParams();
   sp.set("folder", folder);
@@ -336,10 +350,14 @@ export function readTgMessage(
   else if (opts.loadImages === false) sp.set("load_images", "0");
   if (opts.markSeen === false) sp.set("mark_seen", "0");
   if (opts.theme) sp.set("theme", opts.theme);
-  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}?${sp.toString()}`);
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}?${sp.toString()}`,
+  );
 }
 
-export function getTgMailboxPreferences(mailboxId: number): Promise<TgMailboxPreferences> {
+export function getTgMailboxPreferences(
+  mailboxId: number,
+): Promise<TgMailboxPreferences> {
   return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/preferences`);
 }
 
@@ -386,10 +404,13 @@ export function performTgMailAction(
   folder: string,
   action: TgMailAction,
 ): Promise<{ status: string }> {
-  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/action`, {
-    method: "POST",
-    body: { folder, action },
-  });
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/${uid}/action`,
+    {
+      method: "POST",
+      body: { folder, action },
+    },
+  );
 }
 
 export function batchTgMailAction(
@@ -398,10 +419,13 @@ export function batchTgMailAction(
   uids: number[],
   action: TgMailAction,
 ): Promise<{ status: string; count: number }> {
-  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/messages/batch-action`, {
-    method: "POST",
-    body: { folder, uids, action },
-  });
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/messages/batch-action`,
+    {
+      method: "POST",
+      body: { folder, uids, action },
+    },
+  );
 }
 
 export function createTgAttachmentLink(
@@ -424,7 +448,9 @@ export function listTgContacts(
   const sp = new URLSearchParams();
   if (q.trim()) sp.set("q", q.trim());
   sp.set("limit", String(limit));
-  return tgFetch(`/api/v1/tg-app/mailboxes/${mailboxId}/contacts?${sp.toString()}`);
+  return tgFetch(
+    `/api/v1/tg-app/mailboxes/${mailboxId}/contacts?${sp.toString()}`,
+  );
 }
 
 export function sendTgMail(

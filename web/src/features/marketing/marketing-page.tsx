@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/app/auth-context";
+import {
+  ConsoleTabs,
+  PageHeader,
+  type ConsoleTabItem,
+} from "@/components/console";
 import { MarketingChannelAdmin } from "./channel-admin";
 import { MarketingFlows } from "./marketing-flows";
 import { MarketingReportDialog } from "./marketing-report";
@@ -30,7 +35,8 @@ const area =
 
 export function MarketingPage() {
   const { t } = useTranslation();
-  const { isAdmin, currentTenant } = useAuth();
+  const { hasPermission } = useAuth();
+  const canWriteMarketing = hasPermission("marketing:write");
   const errorMessage = useApiErrorMessage();
   const [view, setView] = useState<"campaigns" | "flows">("campaigns");
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -46,20 +52,8 @@ export function MarketingPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
-  const [loadedTenantID, setLoadedTenantID] = useState(currentTenant?.id);
-  const scope = useRef(currentTenant?.id);
   useEffect(() => {
     const controller = new AbortController();
-    if (scope.current !== currentTenant?.id) {
-      scope.current = currentTenant?.id;
-      setLoading(true);
-      setChannels([]);
-      setTemplates([]);
-      setLists([]);
-      setCampaigns([]);
-      setView("campaigns");
-      setReportCampaign(null);
-    }
     void Promise.all([
       request<{ channels: Channel[] }>("/api/v1/marketing/channels", {
         signal: controller.signal,
@@ -80,18 +74,16 @@ export function MarketingPage() {
         setTemplates(t.templates ?? []);
         setLists(l.lists ?? []);
         setCampaigns(p.campaigns ?? []);
-        setLoadedTenantID(currentTenant?.id);
         setLoading(false);
       })
       .catch((e: unknown) => {
         if (!controller.signal.aborted) {
           setNotice(errorMessage(e));
-          setLoadedTenantID(currentTenant?.id);
           setLoading(false);
         }
       });
     return () => controller.abort();
-  }, [revision, errorMessage, currentTenant?.id]);
+  }, [revision, errorMessage]);
   async function action(run: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -125,44 +117,32 @@ export function MarketingPage() {
       </select>
     </label>
   );
-  if (loading || loadedTenantID !== currentTenant?.id)
-    return <p role="status">{t("state.loading")}</p>;
+  if (loading) return <p role="status">{t("state.loading")}</p>;
+  const marketingTabs: ConsoleTabItem<"campaigns" | "flows">[] = [
+    { id: "campaigns", label: t("marketing.campaigns") },
+    { id: "flows", label: t("marketing.flow.title") },
+  ];
   return (
     <div className="space-y-6">
-      {isAdmin && currentTenant && (
-        <MarketingChannelAdmin tenantID={currentTenant.id} />
-      )}
-      <header>
-        <h1 className="text-2xl font-semibold">{t("nav.marketing")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {t("marketing.intro")}
-        </p>
-      </header>
+      <PageHeader
+        title={t("nav.marketing")}
+        description={t("marketing.intro")}
+      />
+      {canWriteMarketing && <MarketingChannelAdmin tenantID={1} />}
       {notice && (
         <p role="alert" className="text-sm text-destructive">
           {notice}
         </p>
       )}
-      {["owner", "admin"].includes(currentTenant?.role ?? "") && (
-        <nav className="flex gap-2" aria-label={t("marketing.flow.navigation")}>
-          <Button
-            variant={view === "campaigns" ? "secondary" : "ghost"}
-            aria-pressed={view === "campaigns"}
-            onClick={() => setView("campaigns")}
-          >
-            {t("marketing.campaigns")}
-          </Button>
-          <Button
-            variant={view === "flows" ? "secondary" : "ghost"}
-            aria-pressed={view === "flows"}
-            onClick={() => setView("flows")}
-          >
-            {t("marketing.flow.title")}
-          </Button>
-        </nav>
+      {canWriteMarketing && (
+        <ConsoleTabs
+          tabs={marketingTabs}
+          value={view}
+          onChange={setView}
+          ariaLabel={t("marketing.flow.navigation")}
+        />
       )}
       <MarketingFlows
-        key={currentTenant?.id}
         active={view === "flows"}
         templates={templates}
         lists={lists}
@@ -517,7 +497,7 @@ export function MarketingPage() {
         </Dialog>
         {reportCampaign && (
           <MarketingReportDialog
-            key={currentTenant?.id}
+            key="report-dialog"
             kind="campaigns"
             id={reportCampaign.id}
             open={true}

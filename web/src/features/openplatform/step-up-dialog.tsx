@@ -94,9 +94,12 @@ export function StepUpDialog({
             status: "pending" | "approved" | "denied" | "expired";
             step_up_token?: string;
             auth_method?: string;
-          }>(`/api/v1/auth/step-up/push/${encodeURIComponent(pushChallengeId)}`, {
-            cache: "no-store",
-          });
+          }>(
+            `/api/v1/auth/step-up/push/${encodeURIComponent(pushChallengeId)}`,
+            {
+              cache: "no-store",
+            },
+          );
           if (cancelled) return;
           if (res.status === "approved" && res.step_up_token) {
             setPushChallengeId(null);
@@ -172,9 +175,7 @@ export function StepUpDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-primary" />
-            <span>
-              {title ?? t("page.open_platform.step_up.title")}
-            </span>
+            <span>{title ?? t("page.open_platform.step_up.title")}</span>
           </DialogTitle>
           <DialogDescription>
             {description ?? t("page.open_platform.step_up.desc")}
@@ -197,7 +198,7 @@ export function StepUpDialog({
                 </div>
                 <p>{t("page.open_platform.step_up.mfa_not_enabled_desc")}</p>
                 <Link
-                  to="/settings/mfa"
+                  to="/console/account"
                   className="inline-block underline font-medium"
                 >
                   {t("page.open_platform.step_up.go_bind_mfa")}
@@ -245,7 +246,9 @@ export function StepUpDialog({
                 type="button"
                 variant="outline"
                 className="w-full"
-                disabled={submitting || pushStarting || Boolean(pushChallengeId)}
+                disabled={
+                  submitting || pushStarting || Boolean(pushChallengeId)
+                }
                 onClick={() => void handleStartPush()}
               >
                 <Send className="h-4 w-4 mr-2" />

@@ -27,7 +27,10 @@ export function parseApiErrorPayload(body: unknown): ApiError | null {
     };
     if (typeof code !== "string") return null;
     if (message !== undefined && typeof message !== "string") return null;
-    if (params !== undefined && (typeof params !== "object" || params === null)) {
+    if (
+      params !== undefined &&
+      (typeof params !== "object" || params === null)
+    ) {
       return null;
     }
     return {

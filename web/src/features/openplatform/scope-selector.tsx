@@ -13,26 +13,86 @@ interface ScopeOption {
 const ADMIN_SCOPES: ScopeOption[] = [
   { scope: "ops:read", group: "platform", requiredPerm: "system:read" },
   { scope: "ops:write", group: "platform", requiredPerm: "system:manage" },
-  { scope: "domains:read", group: "provisioning", requiredPerm: "domains:read" },
-  { scope: "domains:write", group: "provisioning", requiredPerm: "domains:write" },
-  { scope: "mailboxes:read", group: "provisioning", requiredPerm: "mailboxes:read" },
-  { scope: "mailboxes:write", group: "provisioning", requiredPerm: "mailboxes:write" },
-  { scope: "aliases:read", group: "provisioning", requiredPerm: "aliases:read" },
-  { scope: "aliases:write", group: "provisioning", requiredPerm: "aliases:write" },
-  { scope: "directory:sync", group: "provisioning", requiredPerm: "mailboxes:write" },
-  { scope: "api_keys:read", group: "credentials", requiredPerm: "open_api:read" },
-  { scope: "api_keys:write", group: "credentials", requiredPerm: "open_api:write" },
+  {
+    scope: "domains:read",
+    group: "provisioning",
+    requiredPerm: "domains:read",
+  },
+  {
+    scope: "domains:write",
+    group: "provisioning",
+    requiredPerm: "domains:write",
+  },
+  {
+    scope: "mailboxes:read",
+    group: "provisioning",
+    requiredPerm: "mailboxes:read",
+  },
+  {
+    scope: "mailboxes:write",
+    group: "provisioning",
+    requiredPerm: "mailboxes:write",
+  },
+  {
+    scope: "aliases:read",
+    group: "provisioning",
+    requiredPerm: "aliases:read",
+  },
+  {
+    scope: "aliases:write",
+    group: "provisioning",
+    requiredPerm: "aliases:write",
+  },
+  {
+    scope: "directory:sync",
+    group: "provisioning",
+    requiredPerm: "mailboxes:write",
+  },
+  {
+    scope: "api_keys:read",
+    group: "credentials",
+    requiredPerm: "open_api:read",
+  },
+  {
+    scope: "api_keys:write",
+    group: "credentials",
+    requiredPerm: "open_api:write",
+  },
   { scope: "pats:read", group: "credentials", requiredPerm: "open_api:read" },
   { scope: "pats:write", group: "credentials", requiredPerm: "open_api:write" },
-  { scope: "webhooks:read", group: "integration", requiredPerm: "open_api:read" },
-  { scope: "webhooks:write", group: "integration", requiredPerm: "open_api:write" },
+  {
+    scope: "webhooks:read",
+    group: "integration",
+    requiredPerm: "open_api:read",
+  },
+  {
+    scope: "webhooks:write",
+    group: "integration",
+    requiredPerm: "open_api:write",
+  },
   { scope: "plugins:read", group: "integration", requiredPerm: "plugins:read" },
-  { scope: "plugins:write", group: "integration", requiredPerm: "plugins:write" },
+  {
+    scope: "plugins:write",
+    group: "integration",
+    requiredPerm: "plugins:write",
+  },
   { scope: "sso:read", group: "identity", requiredPerm: "sso:read" },
   { scope: "sso:write", group: "identity", requiredPerm: "sso:write" },
-  { scope: "compliance:read", group: "compliance", requiredPerm: "archive:read" },
-  { scope: "compliance:write", group: "compliance", requiredPerm: "archive:manage" },
-  { scope: "messages:send", group: "messaging", requiredPerm: "delivery:manage" },
+  {
+    scope: "compliance:read",
+    group: "compliance",
+    requiredPerm: "archive:read",
+  },
+  {
+    scope: "compliance:write",
+    group: "compliance",
+    requiredPerm: "archive:manage",
+  },
+  {
+    scope: "messages:send",
+    group: "messaging",
+    requiredPerm: "delivery:manage",
+  },
   { scope: "mail:read", group: "forbidden_body", bodyRead: true },
   { scope: "messages:read", group: "forbidden_body", bodyRead: true },
   { scope: "attachments:read", group: "forbidden_body", bodyRead: true },
@@ -121,7 +181,11 @@ export function ScopeSelector({
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {selected.map((s) => (
-            <Badge key={s} variant="secondary" className="font-mono text-[10px]">
+            <Badge
+              key={s}
+              variant="secondary"
+              className="font-mono text-[10px]"
+            >
               {s}
             </Badge>
           ))}

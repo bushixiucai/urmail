@@ -1,10 +1,40 @@
-import { formatH23DateTime } from "@/lib/format-h23";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "@/app/auth-context";
+import {
+  Activity,
+  CheckCircle2,
+  Eye,
+  Play,
+  SendHorizontal,
+  Trash2,
+} from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatBytes } from "@/lib/format-bytes";
+import { formatH23DateTime } from "@/lib/format-h23";
+import { consoleQueryKeys } from "@/lib/query/keys";
+import {
+  DataTable,
+  DetailDrawer,
+  FilterBar,
+  InlineAlert,
+  PageHeader,
+  StatCard,
+} from "@/components/console";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 
 interface Health {
   terminal_recipients: number;
@@ -15,129 +45,248 @@ interface Health {
   collection_gap: boolean;
   observed_at: string | null;
 }
+
+interface QueueEntry {
+  queue_id: string;
+  queue_name: string;
+  arrival_time: number;
+  sender: string;
+  message_size: number;
+  recipients: { address: string; delay_reason?: string }[];
+}
+
 interface Queue {
   observed_at: string;
   truncated: boolean;
-  entries: {
-    queue_id: string;
-    queue_name: string;
-    arrival_time: number;
-    sender: string;
-    message_size: number;
-    recipients: { address: string; delay_reason?: string }[];
-  }[];
+  entries: QueueEntry[];
 }
 
 export function DeliveryPage() {
-  const { currentTenant } = useAuth();
-  return <DeliveryWorkspace key={currentTenant?.id ?? 0} />;
-}
-function DeliveryWorkspace() {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
-  const [window, setWindow] = useState("24h");
-  const [refresh, setRefresh] = useState(0);
-  const [health, setHealth] = useState<Health | null>(null);
-  const [queue, setQueue] = useState<Queue | null>(null);
-  const [healthError, setHealthError] = useState("");
-  const [queueError, setQueueError] = useState("");
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    const timer = globalThis.setInterval(
-      () => setRefresh((value) => value + 1),
-      30000,
-    );
-    return () => globalThis.clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    void Promise.allSettled([
-      request<Health>(`/api/v1/mail/health?window=${window}`, {
-        signal: controller.signal,
-      })
-        .then((data) => {
-          if (!controller.signal.aborted) {
-            setHealth(data);
-            setHealthError("");
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setHealth(null);
-            setHealthError(errorMessage(error));
-          }
-        }),
-      request<Queue>("/api/v1/mail/queue", { signal: controller.signal })
-        .then((data) => {
-          if (!controller.signal.aborted) {
-            setQueue(data);
-            setQueueError("");
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setQueue(null);
-            setQueueError(errorMessage(error));
-          }
-        }),
-    ]).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [window, refresh, errorMessage]);
+  const canManage = auth ? auth.hasPermission("delivery:manage") : false;
+  const canFlushAll =
+    canManage && (auth ? auth.domainScope !== "selected" : true);
+
+  const [windowVal, setWindowVal] = useState("24h");
+  const [search, setSearch] = useState("");
+  const [selectedEntry, setSelectedEntry] = useState<QueueEntry | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<QueueEntry | null>(null);
+
+  const healthQuery = useQuery({
+    queryKey: consoleQueryKeys.deliveryHealth(windowVal),
+    queryFn: ({ signal }) =>
+      request<Health>(`/api/v1/mail/health?window=${windowVal}`, { signal }),
+    refetchInterval: 30_000,
+  });
+
+  const queueQuery = useQuery({
+    queryKey: consoleQueryKeys.deliveryQueue,
+    queryFn: ({ signal }) => request<Queue>("/api/v1/mail/queue", { signal }),
+    refetchInterval: 30_000,
+  });
+
+  const flushMutation = useMutation({
+    mutationFn: (queueID?: string) =>
+      request("/api/v1/mail/queue/flush", {
+        method: "POST",
+        body: queueID ? { queue_id: queueID } : {},
+      }),
+    onSuccess: (_res, queueID) => {
+      toast.success(
+        queueID
+          ? t("delivery.flush_entry_ok", {
+              id: queueID,
+              defaultValue: `已触发队列 ${queueID} 重试`,
+            })
+          : t("delivery.flush_all_ok", {
+              defaultValue: "已触发全量队列立即重试",
+            }),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: consoleQueryKeys.deliveryQueue,
+      });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (queueID: string) =>
+      request(`/api/v1/mail/queue/${encodeURIComponent(queueID)}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      toast.success(
+        t("delivery.delete_entry_ok", { defaultValue: "队列邮件已移除" }),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: consoleQueryKeys.deliveryQueue,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: consoleQueryKeys.overview,
+      });
+    },
+    onError: (err) => {
+      setDeleteTarget(null);
+      toast.error(errorMessage(err));
+    },
+  });
+
+  const health = healthQuery.data;
+  const queue = queueQuery.data;
+
+  const filteredEntries = (queue?.entries ?? []).filter((entry) => {
+    if (!search.trim()) return true;
+    const q = search.trim().toLowerCase();
+    if (
+      entry.queue_id.toLowerCase().includes(q) ||
+      entry.sender.toLowerCase().includes(q)
+    ) {
+      return true;
+    }
+    return entry.recipients.some((r) => r.address.toLowerCase().includes(q));
+  });
+
+  const acceptanceRate =
+    health?.acceptance_rate == null
+      ? t("delivery.no_terminal")
+      : `${(health.acceptance_rate * 100).toFixed(2)}%`;
+
+  const columns: ColumnDef<QueueEntry, unknown>[] = [
+    {
+      id: "queue_id",
+      header: t("delivery.col_id", { defaultValue: "队列 ID" }),
+      cell: ({ row }) => (
+        <div className="space-y-0.5">
+          <div className="font-mono text-xs font-medium text-foreground">
+            {row.original.queue_id}
+          </div>
+          <Badge variant="outline" className="text-[11px]">
+            {row.original.queue_name}
+          </Badge>
+        </div>
+      ),
+    },
+    {
+      id: "sender",
+      header: t("delivery.col_sender", { defaultValue: "发件人" }),
+      cell: ({ row }) => (
+        <span className="text-sm break-all">{row.original.sender || "—"}</span>
+      ),
+    },
+    {
+      id: "recipients",
+      header: t("delivery.col_recipients", { defaultValue: "收件人与状态" }),
+      cell: ({ row }) => {
+        const rcpts = row.original.recipients;
+        const first = rcpts[0];
+        return (
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-sm truncate">
+              {first?.address ?? "—"}
+              {rcpts.length > 1 && (
+                <Badge variant="secondary" className="ml-1.5 text-[11px]">
+                  +{rcpts.length - 1}
+                </Badge>
+              )}
+            </div>
+            {first?.delay_reason && (
+              <div className="text-xs text-muted-foreground truncate max-w-xs">
+                {first.delay_reason}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "size",
+      header: t("delivery.col_size", { defaultValue: "大小" }),
+      cell: ({ row }) => (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {formatBytes(row.original.message_size)}
+        </span>
+      ),
+    },
+    {
+      id: "arrival",
+      header: t("delivery.col_arrival", { defaultValue: "入队时间" }),
+      cell: ({ row }) => (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {formatH23DateTime(row.original.arrival_time * 1000)}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => (
+        <span className="sr-only">
+          {t("common.actions", { defaultValue: "操作" })}
+        </span>
+      ),
+      cell: ({ row }) => {
+        const entry = row.original;
+        return (
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t("action.view", { defaultValue: "详情" })}
+              onClick={() => setSelectedEntry(entry)}
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </Button>
+            {canManage && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={flushMutation.isPending}
+                  onClick={() => flushMutation.mutate(entry.queue_id)}
+                >
+                  <Play className="h-3 w-3 mr-1" />
+                  {t("delivery.retry_one", { defaultValue: "重试" })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("action.delete")}
+                  className="text-destructive hover:bg-destructive/10"
+                  onClick={() => setDeleteTarget(entry)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
+  const refreshAll = () => {
+    void healthQuery.refetch();
+    void queueQuery.refetch();
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-8">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">{t("delivery.title")}</h1>
-        <p className="text-sm text-muted-foreground max-w-prose">
-          {t("delivery.semantics")}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {t("delivery.auto_refresh")}
-        </p>
-      </header>
-      <div className="flex flex-wrap gap-3 items-center">
-        <label htmlFor="delivery-window" className="text-sm">
-          {t("delivery.window")}
-        </label>
-        <select
-          id="delivery-window"
-          className="border rounded-md bg-background p-2 text-sm"
-          value={window}
-          onChange={(event) => setWindow(event.target.value)}
-        >
-          {["1h", "24h", "7d", "30d"].map((value) => (
-            <option key={value} value={value}>
-              {t(`delivery.window_${value}`)}
-            </option>
-          ))}
-        </select>
-        <Button
-          variant="outline"
-          disabled={loading}
-          onClick={() => setRefresh((value) => value + 1)}
-        >
-          {t("delivery.refresh")}
-        </Button>
-        {loading && (
-          <span role="status" className="text-sm">
-            {t("state.loading")}
-          </span>
-        )}
-      </div>
-      <section className="space-y-4" aria-label={t("delivery.outcomes")}>
-        <h2 className="text-lg font-semibold">{t("delivery.outcomes")}</h2>
-        {healthError && (
-          <p role="alert" className="text-destructive text-sm">
-            {healthError}
-          </p>
-        )}
-        {health && (
-          <>
-            <p
-              role="status"
-              className={health.fresh ? "text-sm" : "text-sm text-destructive"}
+    <div className="space-y-6">
+      <PageHeader
+        title={t("delivery.title")}
+        description={t("delivery.semantics")}
+        badge={
+          health ? (
+            <Badge
+              variant={
+                health.collection_gap
+                  ? "warning"
+                  : health.fresh
+                    ? "success"
+                    : "destructive"
+              }
             >
               {t(
                 health.collection_gap
@@ -146,116 +295,189 @@ function DeliveryWorkspace() {
                     ? "delivery.fresh"
                     : "delivery.stale",
               )}
+            </Badge>
+          ) : undefined
+        }
+        actions={
+          canFlushAll ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={flushMutation.isPending}
+              onClick={() => flushMutation.mutate(undefined)}
+            >
+              <Play className="h-3.5 w-3.5 mr-1.5" />
+              {t("delivery.flush_all", { defaultValue: "立即重试全部队列" })}
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {healthQuery.error && (
+        <InlineAlert
+          variant="destructive"
+          message={errorMessage(healthQuery.error)}
+        />
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard
+          title={t("delivery.accepted")}
+          value={health ? health.accepted_recipients.toLocaleString() : "—"}
+          icon={CheckCircle2}
+          hint={
+            health
+              ? t("delivery.observed", {
+                  time: health.observed_at
+                    ? formatH23DateTime(health.observed_at)
+                    : t("delivery.never_observed"),
+                })
+              : undefined
+          }
+        />
+        <StatCard
+          title={t("delivery.denominator")}
+          value={health ? health.terminal_recipients.toLocaleString() : "—"}
+          icon={SendHorizontal}
+          hint={
+            health ? (
+              <div className="flex flex-wrap gap-2">
+                {["sent", "bounced", "expired", "deferred"].map((s) => (
+                  <span key={s}>
+                    {t(`delivery.status_${s}`)}:{" "}
+                    {(health.recipient_outcomes[s] ?? 0).toLocaleString()}
+                  </span>
+                ))}
+              </div>
+            ) : undefined
+          }
+        />
+        <StatCard
+          title={t("delivery.rate")}
+          value={acceptanceRate}
+          icon={Activity}
+          hint={t("delivery.auto_refresh")}
+        />
+      </div>
+
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold">{t("delivery.queue")}</h2>
+            <p className="text-xs text-muted-foreground">
+              {t("delivery.queue_scope")}
             </p>
-            <p className="text-sm text-muted-foreground">
-              {t("delivery.observed", {
-                time: health.observed_at
-                  ? formatH23DateTime(health.observed_at)
-                  : t("delivery.never_observed"),
-              })}
-            </p>
-            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <dt className="text-sm text-muted-foreground">
-                  {t("delivery.accepted")}
-                </dt>
-                <dd className="text-xl tabular-nums">
-                  {health.accepted_recipients.toLocaleString()}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-muted-foreground">
-                  {t("delivery.denominator")}
-                </dt>
-                <dd className="text-xl tabular-nums">
-                  {health.terminal_recipients.toLocaleString()}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-muted-foreground">
-                  {t("delivery.rate")}
-                </dt>
-                <dd className="text-xl tabular-nums">
-                  {health.acceptance_rate === null
-                    ? t("delivery.no_terminal")
-                    : new Intl.NumberFormat(undefined, {
-                        style: "percent",
-                        maximumFractionDigits: 2,
-                      }).format(health.acceptance_rate)}
-                </dd>
-              </div>
-            </dl>
-            <ul className="flex flex-wrap gap-4 text-sm">
-              {["sent", "bounced", "expired", "deferred"].map((status) => (
-                <li key={status}>
-                  {t(`delivery.status_${status}`)}:{" "}
-                  {(health.recipient_outcomes[status] ?? 0).toLocaleString()}
-                </li>
-              ))}
-            </ul>
-          </>
+          </div>
+        </div>
+
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder={t("delivery.search_queue", {
+            defaultValue: "搜索队列 ID、发件人或收件人...",
+          })}
+          hasActiveFilters={Boolean(search)}
+          onReset={() => setSearch("")}
+          onRefresh={refreshAll}
+          refreshing={healthQuery.isFetching || queueQuery.isFetching}
+          filters={
+            <Select value={windowVal} onValueChange={setWindowVal}>
+              <SelectTrigger className="h-8 w-36 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {["1h", "24h", "7d", "30d"].map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`delivery.window_${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+
+        {queueQuery.error && (
+          <InlineAlert
+            variant="destructive"
+            message={errorMessage(queueQuery.error)}
+          />
         )}
-      </section>
-      <section className="border-t pt-6 space-y-4">
-        <h2 className="text-lg font-semibold">{t("delivery.queue")}</h2>
-        <p className="text-sm text-muted-foreground max-w-prose">
-          {t("delivery.queue_scope")}
-        </p>
-        {queueError && (
-          <p role="alert" className="text-destructive text-sm">
-            {queueError}
-          </p>
+
+        {queue?.truncated && (
+          <InlineAlert variant="warning" message={t("delivery.truncated")} />
         )}
-        {queue && (
-          <>
-            <p className="text-sm">
-              {t("delivery.observed", {
-                time: formatH23DateTime(queue.observed_at),
-              })}
-            </p>
-            {queue.truncated && (
-              <p role="status" className="text-sm text-destructive">
-                {t("delivery.truncated")}
-              </p>
-            )}
-            {queue.entries.length === 0 ? (
-              <p className="text-muted-foreground">
-                {t("delivery.queue_empty")}
-              </p>
-            ) : (
-              <ul className="divide-y">
-                {queue.entries.map((entry) => (
-                  <li key={entry.queue_id} className="py-4 space-y-2">
-                    <h3 className="font-medium break-words">
-                      {entry.queue_id} · {entry.queue_name}
-                    </h3>
-                    <p className="text-sm break-all">
-                      {entry.sender} ·{" "}
-                      {formatH23DateTime(entry.arrival_time * 1000)}
-                    </p>
-                    <ul className="space-y-1 text-sm">
-                      {entry.recipients.map((recipient, index) => (
-                        <li
-                          key={`${recipient.address}-${index}`}
-                          className="break-words"
-                        >
-                          {recipient.address}
-                          {recipient.delay_reason && (
-                            <span className="text-muted-foreground">
-                              {" "}
-                              — {recipient.delay_reason}
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+
+        <DataTable
+          columns={columns}
+          data={filteredEntries}
+          getRowId={(entry) => entry.queue_id}
+          loading={queueQuery.isLoading}
+          emptyIcon={<SendHorizontal className="h-5 w-5" />}
+          emptyTitle={t("delivery.queue_empty")}
+        />
+      </div>
+
+      <DetailDrawer
+        open={selectedEntry !== null}
+        onOpenChange={(open) => !open && setSelectedEntry(null)}
+        title={selectedEntry?.queue_id ?? ""}
+        description={
+          selectedEntry
+            ? `${selectedEntry.queue_name} · ${selectedEntry.sender} · ${formatH23DateTime(selectedEntry.arrival_time * 1000)}`
+            : undefined
+        }
+      >
+        {selectedEntry && (
+          <div className="space-y-4">
+            <div className="text-xs text-muted-foreground">
+              {t("delivery.col_size", { defaultValue: "大小" })}:{" "}
+              {formatBytes(selectedEntry.message_size)}
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium">
+                {t("delivery.col_recipients", {
+                  defaultValue: "收件人与延迟原因",
+                })}
+              </h3>
+              <ul className="divide-y rounded-lg border border-border">
+                {selectedEntry.recipients.map((r, idx) => (
+                  <li key={`${r.address}-${idx}`} className="p-3 space-y-1">
+                    <div className="text-sm font-medium break-all">
+                      {r.address}
+                    </div>
+                    {r.delay_reason && (
+                      <div className="text-xs text-muted-foreground break-words">
+                        {r.delay_reason}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
-            )}
-          </>
+            </div>
+          </div>
         )}
-      </section>
+      </DetailDrawer>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={t("delivery.delete_confirm_title", {
+          defaultValue: "确认从队列中删除邮件",
+        })}
+        description={t("delivery.delete_confirm_desc", {
+          id: deleteTarget?.queue_id ?? "",
+          defaultValue: `确定从 Postfix 队列移除 ${deleteTarget?.queue_id ?? ""} 吗？此操作不可撤销。`,
+        })}
+        confirmLabel={t("action.delete")}
+        destructive
+        onConfirm={() =>
+          deleteTarget
+            ? deleteMutation
+                .mutateAsync(deleteTarget.queue_id)
+                .then(() => undefined)
+            : Promise.resolve()
+        }
+      />
     </div>
   );
 }

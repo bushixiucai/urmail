@@ -1,5 +1,7 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotificationsPage } from "./notifications-page";
 const state = vi.hoisted(() => ({
   request: vi.fn(),
@@ -30,11 +32,17 @@ it("renders scoped localized facts and distinguishes pending email from delivere
       },
     ],
   });
-  const view = render(<NotificationsPage />);
-  await act(async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => {
+    expect(view.getByText("notification.subscription.expiring")).toBeTruthy();
   });
-  expect(view.getByText("notification.subscription.expiring")).toBeTruthy();
   expect(view.getByText(/notify.state.pending/)).toBeTruthy();
   expect(state.request.mock.calls).toHaveLength(1);
   expect(state.request.mock.calls[0][0]).toBe("/api/v1/notifications");

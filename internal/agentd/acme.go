@@ -21,11 +21,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/acme"
 
 	"github.com/bushixiucai/urmail/internal/dnsprovider"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (

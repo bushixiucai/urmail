@@ -3,6 +3,8 @@ import { RecallWorkspace } from "./recall-workspace";
 import { ArchiveInvestigations } from "./investigations";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
+import { Archive, FileSearch, RotateCcw, ShieldAlert } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import {
   ApiRequestError,
@@ -11,9 +13,18 @@ import {
   request,
 } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  ConsoleTabs,
+  DetailDrawer,
+  InlineAlert,
+  PageHeader,
+  type ConsoleTabItem,
+} from "@/components/console";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { toast } from "@/components/ui/toast";
 
 interface Entry {
   id: number;
@@ -66,6 +77,7 @@ export function ArchivePage() {
 function ArchiveWorkspace() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const errorMessage = useApiErrorMessage();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [content, setContent] = useState<Content | null>(null);
@@ -99,6 +111,53 @@ function ArchiveWorkspace() {
   const lifetime = useRef<AbortController | null>(null);
   const mayContent = auth ? auth.hasPermission("archive:content") : false;
   const mayManage = auth ? auth.hasPermission("archive:manage") : false;
+
+  type ArchiveTab = "search" | "investigations" | "recall" | "retention";
+  const tabs: ConsoleTabItem<ArchiveTab>[] = [
+    {
+      id: "search",
+      label: t("page.archive.tab_search", { defaultValue: "归档检索" }),
+      icon: Archive,
+    },
+    ...(mayContent
+      ? [
+          {
+            id: "investigations" as const,
+            label: t("page.archive.tab_investigations", {
+              defaultValue: "合规调查",
+            }),
+            icon: FileSearch,
+          },
+        ]
+      : []),
+    ...(mayManage
+      ? [
+          {
+            id: "recall" as const,
+            label: t("page.archive.tab_recall", { defaultValue: "邮件追回" }),
+            icon: RotateCcw,
+          },
+          {
+            id: "retention" as const,
+            label: t("archive.retention"),
+            icon: ShieldAlert,
+          },
+        ]
+      : []),
+  ];
+  const rawTab = searchParams.get("tab") as ArchiveTab | null;
+  const activeTab: ArchiveTab =
+    rawTab && tabs.some((item) => item.id === rawTab) ? rawTab : "search";
+  const handleTabChange = (tabId: ArchiveTab) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("tab", tabId);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -227,346 +286,362 @@ function ArchiveWorkspace() {
   };
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">{t("archive.title")}</h1>
-        <p className="text-sm text-muted-foreground max-w-prose">
-          {t("archive.authorization")}
-        </p>
-      </header>
-      {notice && (
-        <p role="alert" className="text-sm text-destructive break-words">
-          {notice}
-        </p>
+    <div className="space-y-6">
+      <PageHeader
+        title={t("archive.title")}
+        description={t("archive.authorization")}
+      />
+      <ConsoleTabs
+        tabs={tabs}
+        value={activeTab}
+        onChange={handleTabChange}
+        ariaLabel={t("archive.title")}
+      />
+      {notice && <InlineAlert variant="info" message={notice} />}
+      {activeTab === "investigations" && mayContent && (
+        <ArchiveInvestigations archiveRevision={refresh} />
       )}
-      {mayContent && <ArchiveInvestigations archiveRevision={refresh} />}
-      {mayManage && <RecallWorkspace entries={entries} />}
-      <section className="space-y-4" aria-label={t("archive.title")}>
-        <form onSubmit={applySearch} className="flex flex-wrap gap-2">
-          <label htmlFor="archive-search" className="sr-only">
-            {t("archive.search")}
-          </label>
-          <Input
-            id="archive-search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            maxLength={500}
-            placeholder={t("archive.search")}
-            className="flex-1 min-w-40"
-          />
-          <details className="w-full">
-            <summary className="text-sm cursor-pointer">
-              {t("archive.filters")}
-            </summary>
-            <div className="grid sm:grid-cols-2 gap-3 mt-3">
-              <label className="text-sm space-y-1">
-                {t("archive.from_filter")}
-                <Input
-                  value={fromAddr}
-                  onChange={(event) => setFromAddr(event.target.value)}
-                  maxLength={320}
-                />
-              </label>
-              <label className="text-sm space-y-1">
-                {t("archive.mailbox_filter")}
-                <Input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={mailboxID}
-                  onChange={(event) => setMailboxID(event.target.value)}
-                />
-              </label>
-              <label className="text-sm space-y-1">
-                {t("archive.after_filter")}
-                <Input
-                  type="datetime-local"
-                  value={afterTime}
-                  onChange={(event) => setAfterTime(event.target.value)}
-                />
-              </label>
-              <label className="text-sm space-y-1">
-                {t("archive.before_filter")}
-                <Input
-                  type="datetime-local"
-                  value={beforeTime}
-                  onChange={(event) => setBeforeTime(event.target.value)}
-                />
-              </label>
-            </div>
-          </details>
-          <Button disabled={loading || busy}>{t("archive.search")}</Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={loading || busy}
-            onClick={() => {
-              setSearch("");
-              setFromAddr("");
-              setMailboxID("");
-              setAfterTime("");
-              setBeforeTime("");
-              setFilters("");
-              setCursor("");
-              setHistory([]);
-              setQuery("");
-              setOffset(0);
-              setRefresh((value) => value + 1);
-            }}
-          >
-            {t("archive.refresh")}
-          </Button>
-        </form>
-        {mayManage && (
-          <Button
-            variant="outline"
-            disabled={busy || loading}
-            onClick={() => {
-              setTrashed((value) => !value);
-              setContent(null);
-              setCursor("");
-              setHistory([]);
-              setOffset(0);
-            }}
-          >
-            {t(trashed ? "archive.show_active" : "archive.show_deleted")}
-          </Button>
-        )}
-        {trashed && (
-          <p className="text-sm text-muted-foreground">
-            {t("archive.restore_rule")}
-          </p>
-        )}
-        {loading ? (
-          <p role="status">{t("state.loading")}</p>
-        ) : entries.length === 0 ? (
-          <p className="text-muted-foreground">{t("archive.empty")}</p>
-        ) : (
-          <ul className="divide-y">
-            {entries.map((entry) => (
-              <li
-                key={entry.id}
-                className="py-4 flex flex-wrap justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-medium break-words">
-                    {entry.subject || entry.message_id}
-                  </h2>
-                  <p className="text-sm text-muted-foreground break-all">
-                    {entry.from_addr} · {formatH23DateTime(entry.received_at)} ·{" "}
-                    {formatHumanBytes(entry.size_bytes)}
-                  </p>
-                  {entry.legal_hold && (
-                    <p className="text-sm font-medium">{t("archive.held")}</p>
-                  )}
-                </div>
-                {(mayContent || mayManage) && (
-                  <div className="flex flex-wrap items-start gap-2">
-                    {trashed && mayManage ? (
-                      <Button
-                        size="sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(async (signal) => {
-                            await request(
-                              `/api/v1/archive/${entry.id}/restore`,
-                              { method: "POST", signal },
-                            );
-                            if (!signal.aborted) {
-                              setNotice(t("archive.restore_rule"));
-                              setRefresh((value) => value + 1);
-                            }
-                          })
-                        }
-                      >
-                        {t("archive.restore")}
-                      </Button>
-                    ) : !trashed ? (
-                      <>
-                        {mayContent && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() =>
-                                void act(async (signal) => {
-                                  const data = await request<Content>(
-                                    `/api/v1/archive/${entry.id}/content`,
-                                    { signal },
-                                  );
-                                  if (!signal.aborted) setContent(data);
-                                })
-                              }
-                            >
-                              {t("archive.preview_content")}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() =>
-                                void download(
-                                  `/api/v1/archive/${entry.id}/export`,
-                                  `archive-${entry.id}.eml`,
-                                )
-                              }
-                            >
-                              {t("archive.export")}
-                            </Button>
-                          </>
-                        )}
-                        {mayManage && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() =>
-                                void act(async (signal) => {
-                                  await request(
-                                    `/api/v1/archive/${entry.id}/${entry.legal_hold ? "release" : "hold"}`,
-                                    { method: "POST", signal },
-                                  );
-                                  if (!signal.aborted) {
-                                    setContent(null);
-                                    setRefresh((value) => value + 1);
-                                  }
-                                })
-                              }
-                            >
-                              {t(
-                                entry.legal_hold
-                                  ? "archive.release_hold"
-                                  : "archive.hold",
-                              )}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              disabled={busy || entry.legal_hold}
-                              onClick={() => setDeleting(entry)}
-                            >
-                              {t("archive.delete")}
-                            </Button>
-                          </>
-                        )}
-                      </>
-                    ) : null}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            disabled={
-              loading ||
-              (query || filters || trashed
-                ? history.length === 0
-                : offset === 0)
-            }
-            onClick={() => {
-              if (query || filters || trashed) {
-                setCursor(history[history.length - 1] ?? "");
-                setHistory((value) => value.slice(0, -1));
-              } else setOffset((value) => Math.max(0, value - 50));
-              setContent(null);
-            }}
-          >
-            {t("archive.previous")}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={
-              loading ||
-              (query || filters || trashed ? !nextCursor : entries.length < 50)
-            }
-            onClick={() => {
-              if (query || filters || trashed) {
-                setHistory((value) => [...value, cursor]);
-                setCursor(nextCursor);
-              } else setOffset((value) => value + 50);
-              setContent(null);
-            }}
-          >
-            {t("archive.next")}
-          </Button>
-        </div>
-      </section>
-      {content && (
-        <section
-          aria-label={t("archive.preview_content")}
-          className="border-t pt-6 space-y-4"
-        >
-          <div className="flex justify-between gap-3">
-            <h2 className="text-lg font-semibold">
-              {t("archive.preview_content")}
-            </h2>
-            <Button variant="ghost" onClick={() => setContent(null)}>
-              {t("archive.close")}
+      {activeTab === "recall" && mayManage && (
+        <RecallWorkspace entries={entries} />
+      )}
+      {activeTab === "search" && (
+        <section className="space-y-4" aria-label={t("archive.title")}>
+          <form onSubmit={applySearch} className="flex flex-wrap gap-2">
+            <label htmlFor="archive-search" className="sr-only">
+              {t("archive.search")}
+            </label>
+            <Input
+              id="archive-search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              maxLength={500}
+              placeholder={t("archive.search")}
+              className="flex-1 min-w-40"
+            />
+            <details className="w-full">
+              <summary className="text-sm cursor-pointer">
+                {t("archive.filters")}
+              </summary>
+              <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                <label className="text-sm space-y-1">
+                  {t("archive.from_filter")}
+                  <Input
+                    value={fromAddr}
+                    onChange={(event) => setFromAddr(event.target.value)}
+                    maxLength={320}
+                  />
+                </label>
+                <label className="text-sm space-y-1">
+                  {t("archive.mailbox_filter")}
+                  <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={mailboxID}
+                    onChange={(event) => setMailboxID(event.target.value)}
+                  />
+                </label>
+                <label className="text-sm space-y-1">
+                  {t("archive.after_filter")}
+                  <Input
+                    type="datetime-local"
+                    value={afterTime}
+                    onChange={(event) => setAfterTime(event.target.value)}
+                  />
+                </label>
+                <label className="text-sm space-y-1">
+                  {t("archive.before_filter")}
+                  <Input
+                    type="datetime-local"
+                    value={beforeTime}
+                    onChange={(event) => setBeforeTime(event.target.value)}
+                  />
+                </label>
+              </div>
+            </details>
+            <Button disabled={loading || busy}>{t("archive.search")}</Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={loading || busy}
+              onClick={() => {
+                setSearch("");
+                setFromAddr("");
+                setMailboxID("");
+                setAfterTime("");
+                setBeforeTime("");
+                setFilters("");
+                setCursor("");
+                setHistory([]);
+                setQuery("");
+                setOffset(0);
+                setRefresh((value) => value + 1);
+              }}
+            >
+              {t("archive.refresh")}
             </Button>
-          </div>
-          {content.body_html && (
+          </form>
+          {mayManage && (
             <Button
               variant="outline"
-              onClick={() => setShowHTML((value) => !value)}
+              disabled={busy || loading}
+              onClick={() => {
+                setTrashed((value) => !value);
+                setContent(null);
+                setCursor("");
+                setHistory([]);
+                setOffset(0);
+              }}
             >
-              {t(showHTML ? "archive.show_plain_text" : "archive.safe_html")}
+              {t(trashed ? "archive.show_active" : "archive.show_deleted")}
             </Button>
           )}
-          {showHTML && content.body_html ? (
-            <iframe
-              title={t("archive.safe_html")}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              className="w-full min-h-80 border rounded-md bg-white"
-              srcDoc={`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"></head><body>${content.body_html}</body></html>`}
-            />
-          ) : (
-            <pre className="whitespace-pre-wrap break-words text-sm font-sans max-w-prose">
-              {content.body_text || t("archive.no_plain_text")}
-            </pre>
-          )}
-          {content.extraction_error && (
-            <p className="text-sm text-destructive">
-              {t("archive.extraction_incomplete")}
+          {trashed && (
+            <p className="text-sm text-muted-foreground">
+              {t("archive.restore_rule")}
             </p>
           )}
-          <ul className="space-y-2">
-            {content.attachments.map((attachment) => (
-              <li
-                key={attachment.index}
-                className="flex flex-wrap items-center justify-between gap-3"
-              >
-                <span className="text-sm break-all">
-                  {attachment.name} · {formatHumanBytes(attachment.size)}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void download(
-                      `/api/v1/archive/${content.id}/attachments/${attachment.index}`,
-                      `attachment-${attachment.index}.bin`,
-                    )
-                  }
+          {loading ? (
+            <p role="status">{t("state.loading")}</p>
+          ) : entries.length === 0 ? (
+            <p className="text-muted-foreground">{t("archive.empty")}</p>
+          ) : (
+            <ul className="divide-y">
+              {entries.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="py-4 flex flex-wrap justify-between gap-3"
                 >
-                  {t("archive.download_attachment")}
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-muted-foreground break-all">
-            SHA-256: {content.raw_sha256}
-          </p>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-medium break-words">
+                      {entry.subject || entry.message_id}
+                    </h2>
+                    <p className="text-sm text-muted-foreground break-all">
+                      {entry.from_addr} · {formatH23DateTime(entry.received_at)}{" "}
+                      · {formatHumanBytes(entry.size_bytes)}
+                    </p>
+                    {entry.legal_hold && (
+                      <Badge variant="warning" className="mt-1">
+                        {t("archive.held")}
+                      </Badge>
+                    )}
+                  </div>
+                  {(mayContent || mayManage) && (
+                    <div className="flex flex-wrap items-start gap-2">
+                      {trashed && mayManage ? (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(async (signal) => {
+                              await request(
+                                `/api/v1/archive/${entry.id}/restore`,
+                                { method: "POST", signal },
+                              );
+                              if (!signal.aborted) {
+                                setNotice(t("archive.restore_rule"));
+                                setRefresh((value) => value + 1);
+                              }
+                            })
+                          }
+                        >
+                          {t("archive.restore")}
+                        </Button>
+                      ) : !trashed ? (
+                        <>
+                          {mayContent && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act(async (signal) => {
+                                    const data = await request<Content>(
+                                      `/api/v1/archive/${entry.id}/content`,
+                                      { signal },
+                                    );
+                                    if (!signal.aborted) setContent(data);
+                                  })
+                                }
+                              >
+                                {t("archive.preview_content")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void download(
+                                    `/api/v1/archive/${entry.id}/export`,
+                                    `archive-${entry.id}.eml`,
+                                  )
+                                }
+                              >
+                                {t("archive.export")}
+                              </Button>
+                            </>
+                          )}
+                          {mayManage && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act(async (signal) => {
+                                    await request(
+                                      `/api/v1/archive/${entry.id}/${entry.legal_hold ? "release" : "hold"}`,
+                                      { method: "POST", signal },
+                                    );
+                                    if (!signal.aborted) {
+                                      setContent(null);
+                                      setRefresh((value) => value + 1);
+                                      toast.success(
+                                        t(
+                                          entry.legal_hold
+                                            ? "archive.release_hold"
+                                            : "archive.hold",
+                                        ),
+                                      );
+                                    }
+                                  })
+                                }
+                              >
+                                {t(
+                                  entry.legal_hold
+                                    ? "archive.release_hold"
+                                    : "archive.hold",
+                                )}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={busy || entry.legal_hold}
+                                onClick={() => setDeleting(entry)}
+                              >
+                                {t("archive.delete")}
+                              </Button>
+                            </>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              disabled={
+                loading ||
+                (query || filters || trashed
+                  ? history.length === 0
+                  : offset === 0)
+              }
+              onClick={() => {
+                if (query || filters || trashed) {
+                  setCursor(history[history.length - 1] ?? "");
+                  setHistory((value) => value.slice(0, -1));
+                } else setOffset((value) => Math.max(0, value - 50));
+                setContent(null);
+              }}
+            >
+              {t("archive.previous")}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={
+                loading ||
+                (query || filters || trashed
+                  ? !nextCursor
+                  : entries.length < 50)
+              }
+              onClick={() => {
+                if (query || filters || trashed) {
+                  setHistory((value) => [...value, cursor]);
+                  setCursor(nextCursor);
+                } else setOffset((value) => value + 50);
+                setContent(null);
+              }}
+            >
+              {t("archive.next")}
+            </Button>
+          </div>
         </section>
       )}
-      {mayManage && (
-        <section className="border-t pt-6 space-y-4">
+      <DetailDrawer
+        open={content !== null}
+        onOpenChange={(open) => {
+          if (!open) setContent(null);
+        }}
+        title={t("archive.preview_content")}
+        className="sm:max-w-2xl"
+      >
+        {content && (
+          <div className="space-y-4">
+            {content.body_html && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowHTML((value) => !value)}
+              >
+                {t(showHTML ? "archive.show_plain_text" : "archive.safe_html")}
+              </Button>
+            )}
+            {showHTML && content.body_html ? (
+              <iframe
+                title={t("archive.safe_html")}
+                sandbox=""
+                referrerPolicy="no-referrer"
+                className="w-full min-h-80 border rounded-md bg-white"
+                srcDoc={`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"></head><body>${content.body_html}</body></html>`}
+              />
+            ) : (
+              <pre className="whitespace-pre-wrap break-words text-sm font-sans max-w-prose">
+                {content.body_text || t("archive.no_plain_text")}
+              </pre>
+            )}
+            {content.extraction_error && (
+              <p className="text-sm text-destructive">
+                {t("archive.extraction_incomplete")}
+              </p>
+            )}
+            <ul className="space-y-2">
+              {content.attachments.map((attachment) => (
+                <li
+                  key={attachment.index}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-2"
+                >
+                  <span className="text-sm break-all">
+                    {attachment.name} · {formatHumanBytes(attachment.size)}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void download(
+                        `/api/v1/archive/${content.id}/attachments/${attachment.index}`,
+                        `attachment-${attachment.index}.bin`,
+                      )
+                    }
+                  >
+                    {t("archive.download_attachment")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground break-all font-mono">
+              SHA-256: {content.raw_sha256}
+            </p>
+          </div>
+        )}
+      </DetailDrawer>
+      {activeTab === "retention" && mayManage && (
+        <section className="space-y-4 rounded-lg border p-5 bg-card">
           <h2 className="text-lg font-semibold">{t("archive.retention")}</h2>
           <p className="text-sm text-muted-foreground max-w-prose">
             {t("archive.retention_rule")} {t("archive.retention_authority")}

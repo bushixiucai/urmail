@@ -6,6 +6,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AISettingsPage } from "./ai-settings-page";
 const { request, t } = vi.hoisted(() => ({
   request: vi.fn(),
@@ -13,6 +15,9 @@ const { request, t } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api/client", () => ({ request }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t }) }));
+vi.mock("@/app/auth-context", () => ({
+  useOptionalAuth: () => ({ hasPermission: () => true }),
+}));
 afterEach(() => {
   cleanup();
   request.mockReset();
@@ -38,7 +43,16 @@ describe("AI configuration", () => {
         };
       },
     );
-    render(<AISettingsPage />);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AISettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
     const key = (await screen.findByLabelText(
       "page.ai.api_key",
     )) as HTMLInputElement;

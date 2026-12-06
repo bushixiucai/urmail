@@ -10,12 +10,12 @@ import (
 
 // Granular permission constants across 16 resource groups (32 permissions).
 const (
-	PermDomainsRead   = "domains:read"
-	PermDomainsWrite  = "domains:write"
-	PermMailboxesRead = "mailboxes:read"
+	PermDomainsRead    = "domains:read"
+	PermDomainsWrite   = "domains:write"
+	PermMailboxesRead  = "mailboxes:read"
 	PermMailboxesWrite = "mailboxes:write"
-	PermAliasesRead   = "aliases:read"
-	PermAliasesWrite  = "aliases:write"
+	PermAliasesRead    = "aliases:read"
+	PermAliasesWrite   = "aliases:write"
 
 	PermDeliveryRead   = "delivery:read"
 	PermDeliveryManage = "delivery:manage"

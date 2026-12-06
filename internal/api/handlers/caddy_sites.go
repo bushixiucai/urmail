@@ -295,12 +295,13 @@ func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute) gin.H 
 	}
 }
 
-// List returns all custom Caddy sites with their routes.
+// List returns custom Caddy sites with their routes, supporting optional server-side pagination and search.
 func (h *CaddySitesHandler) List(c *gin.Context) {
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
 	}
+	pp := parsePageParams(c, 50)
 	q := requestStore(c, h.Store)
 	sites, err := q.ListCaddySites(c.Request.Context(), tenant)
 	if err != nil {
@@ -309,10 +310,23 @@ func (h *CaddySitesHandler) List(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(sites))
 	for _, s := range sites {
+		if pp.Query != "" {
+			if !strings.Contains(strings.ToLower(s.Domain), pp.Query) &&
+				!strings.Contains(strings.ToLower(s.SiteKey), pp.Query) &&
+				!strings.Contains(strings.ToLower(s.Mode), pp.Query) {
+				continue
+			}
+		}
 		routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, s.ID)
 		items = append(items, serializeCaddySite(s, routes))
 	}
-	c.JSON(http.StatusOK, gin.H{"sites": items})
+	paged, total := slicePage(items, pp.Page, pp.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"sites":     paged,
+		"total":     total,
+		"page":      pp.Page,
+		"page_size": pp.PageSize,
+	})
 }
 
 // Get returns a single custom Caddy site by ID.

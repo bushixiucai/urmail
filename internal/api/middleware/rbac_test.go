@@ -57,14 +57,14 @@ func TestRequirePermissionAndDomainAllowed(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/domains", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/domains", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for domains:read, got %d", w.Code)
 	}
 
-	req2 := httptest.NewRequest(http.MethodPost, "/admins", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", nil)
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusForbidden {

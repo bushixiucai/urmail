@@ -62,7 +62,13 @@ func (h *MarketingHandler) Channels(c *gin.Context) {
 
 // ConfigureChannel accepts platform-authorized, explicitly dedicated egress.
 func (h *MarketingHandler) ConfigureChannel(c *gin.Context) {
-	tenant, ok := marketingID(c, "id")
+	var tenant int64
+	var ok bool
+	if c.Param("id") != "" {
+		tenant, ok = marketingID(c, "id")
+	} else {
+		tenant, ok = marketingTenant(c)
+	}
 	if !ok {
 		return
 	}

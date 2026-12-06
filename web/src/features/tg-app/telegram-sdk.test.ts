@@ -18,14 +18,22 @@ describe("telegram-sdk safe area and fullscreen handling", () => {
     };
 
     applyTelegramTheme(wa);
-    expect(document.documentElement.style.getPropertyValue("--tg-safe-top")).toBe("76px");
-    expect(document.documentElement.style.getPropertyValue("--tg-safe-bottom")).toBe("20px");
+    expect(
+      document.documentElement.style.getPropertyValue("--tg-safe-top"),
+    ).toBe("76px");
+    expect(
+      document.documentElement.style.getPropertyValue("--tg-safe-bottom"),
+    ).toBe("20px");
 
     wa.safeAreaInset = { top: 0, bottom: 0 };
     wa.contentSafeAreaInset = { top: 0, bottom: 0 };
     applyTelegramTheme(wa);
-    expect(document.documentElement.style.getPropertyValue("--tg-safe-top")).toBe("0px");
-    expect(document.documentElement.style.getPropertyValue("--tg-safe-bottom")).toBe("0px");
+    expect(
+      document.documentElement.style.getPropertyValue("--tg-safe-top"),
+    ).toBe("0px");
+    expect(
+      document.documentElement.style.getPropertyValue("--tg-safe-bottom"),
+    ).toBe("0px");
   });
 
   it("subscribes to and cleans up safeAreaChanged, contentSafeAreaChanged, and fullscreenChanged", () => {
@@ -53,7 +61,9 @@ describe("telegram-sdk safe area and fullscreen handling", () => {
     wa.safeAreaInset = { top: 28 };
     wa.contentSafeAreaInset = { top: 52 };
     handlers.get("fullscreenChanged")?.();
-    expect(document.documentElement.style.getPropertyValue("--tg-safe-top")).toBe("80px");
+    expect(
+      document.documentElement.style.getPropertyValue("--tg-safe-top"),
+    ).toBe("80px");
 
     unsub();
     expect(handlers.size).toBe(0);

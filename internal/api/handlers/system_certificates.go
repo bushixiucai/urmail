@@ -258,7 +258,28 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"certificates": items})
+	pp := parsePageParams(c, 50)
+	if pp.Query != "" {
+		filtered := make([]gin.H, 0, len(items))
+		for _, item := range items {
+			domain, _ := item["primary_domain"].(string)
+			name, _ := item["name"].(string)
+			issuer, _ := item["issuer"].(string)
+			if strings.Contains(strings.ToLower(domain), pp.Query) ||
+				strings.Contains(strings.ToLower(name), pp.Query) ||
+				strings.Contains(strings.ToLower(issuer), pp.Query) {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
+	paged, total := slicePage(items, pp.Page, pp.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"certificates": paged,
+		"total":        total,
+		"page":         pp.Page,
+		"page_size":    pp.PageSize,
+	})
 }
 
 // IssueCertificate creates or updates a TLS certificate record and issues it via agentd.

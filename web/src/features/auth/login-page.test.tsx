@@ -107,6 +107,7 @@ describe("LoginPage", () => {
         true,
         undefined,
         true, // remember
+        null,
       );
     });
   });
@@ -169,7 +170,7 @@ describe("Dashboard login return", () => {
     ["two-step", target, target],
     ["password", "https://outside.test/", "/dashboard/"],
     ["two-step", "/dashboard/../login", "/dashboard/"],
-    ["password", null, "/platform"],
+    ["password", null, "/console"],
   ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
     const payload = {
       token: "fixture",
@@ -285,9 +286,7 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(pushBtn);
 
       await waitFor(() => {
-        expect(
-          screen.getByText("login.telegram_push_waiting"),
-        ).toBeTruthy();
+        expect(screen.getByText("login.telegram_push_waiting")).toBeTruthy();
       });
 
       await vi.advanceTimersByTimeAsync(1600);
@@ -302,6 +301,7 @@ describe("LoginPage Telegram Push MFA", () => {
           true,
           undefined,
           true,
+          null,
         );
       });
     } finally {

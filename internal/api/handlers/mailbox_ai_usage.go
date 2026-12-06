@@ -307,7 +307,7 @@ func (h *AIConfigurationHandler) PlatformBudgetPut(c *gin.Context) {
 		authError(c, 503, "AI_DISABLED")
 		return
 	}
-	tenant, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	tenant, tidOK := resolveTenantIDOrParam(c)
 	var input struct {
 		DailyTokens   *int64 `json:"daily_token_limit"`
 		DailyCost     *int64 `json:"daily_cost_micros"`
@@ -317,7 +317,7 @@ func (h *AIConfigurationHandler) PlatformBudgetPut(c *gin.Context) {
 		MailboxCalls  *int64 `json:"nonplatform_mailbox_call_limit"`
 		Concurrency   *int64 `json:"nonplatform_concurrency_limit"`
 	}
-	if err != nil || tenant <= 0 || c.ShouldBindJSON(&input) != nil {
+	if !tidOK || tenant <= 0 || c.ShouldBindJSON(&input) != nil {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}

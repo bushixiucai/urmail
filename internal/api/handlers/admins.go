@@ -1,3 +1,4 @@
+// Package handlers implements the HTTP API handlers for the urMail.cn control plane and webmail.
 package handlers
 
 import (
@@ -139,8 +140,30 @@ func (h *AdminsHandler) List(c *gin.Context) {
 	if domains == nil {
 		domains = []AdminDomainOption{}
 	}
+	p := parsePageParams(c, 20)
+	presetFilter := strings.TrimSpace(c.Query("role_preset"))
+	filtered := make([]AdminRecord, 0, len(admins))
+	for _, a := range admins {
+		if p.Status != "" && p.Status != "all" && a.Status != p.Status {
+			continue
+		}
+		if presetFilter != "" && presetFilter != "all" && a.RolePreset != presetFilter {
+			continue
+		}
+		if p.Query != "" {
+			if !strings.Contains(strings.ToLower(a.Email), p.Query) &&
+				!strings.Contains(strings.ToLower(a.DisplayName), p.Query) {
+				continue
+			}
+		}
+		filtered = append(filtered, a)
+	}
+	paged, total := slicePage(filtered, p.Page, p.PageSize)
 	c.JSON(http.StatusOK, gin.H{
-		"admins":      admins,
+		"admins":      paged,
+		"total":       total,
+		"page":        p.Page,
+		"page_size":   p.PageSize,
 		"presets":     presetOptions(),
 		"permissions": rbac.AllPermissions(),
 		"domains":     domains,
@@ -768,12 +791,13 @@ func (s *pgAdminStore) UpdateAdmin(ctx context.Context, targetID int64, in Admin
 		return AdminRecord{}, err
 	}
 
-	if nextSuper || nextScope == rbac.DomainScopeAll {
+	switch {
+	case nextSuper || nextScope == rbac.DomainScopeAll:
 		if _, err := tx.Exec(ctx, `DELETE FROM identity.admin_domain_scopes WHERE user_id = $1`, targetID); err != nil {
 			return AdminRecord{}, err
 		}
 		rec.AllowedDomainIDs = []int64{}
-	} else if in.AllowedDomainIDs != nil {
+	case in.AllowedDomainIDs != nil:
 		if _, err := tx.Exec(ctx, `DELETE FROM identity.admin_domain_scopes WHERE user_id = $1`, targetID); err != nil {
 			return AdminRecord{}, err
 		}
@@ -786,7 +810,7 @@ func (s *pgAdminStore) UpdateAdmin(ctx context.Context, targetID int64, in Admin
 			}
 		}
 		rec.AllowedDomainIDs = append([]int64{}, (*in.AllowedDomainIDs)...)
-	} else {
+	default:
 		domRows, qErr := tx.Query(ctx, `SELECT domain_id FROM identity.admin_domain_scopes WHERE user_id = $1 ORDER BY domain_id ASC`, targetID)
 		if qErr != nil {
 			return AdminRecord{}, qErr

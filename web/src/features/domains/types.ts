@@ -1,9 +1,5 @@
 export type LifecycleState =
-  | "pending_dns"
-  | "configuring"
-  | "ready"
-  | "attention"
-  | "disabled";
+  "pending_dns" | "configuring" | "ready" | "attention" | "disabled";
 
 export type DNSSetupMode = "provider" | "manual" | "managed";
 

@@ -39,18 +39,30 @@ test("unknown admin path is 404", async ({ request }) => {
   expect(res.status()).toBe(404);
 });
 
-test("tenant and platform APIs are reachable", async () => {
+test("console and system APIs are reachable", async () => {
   const headers = { Authorization: "Bearer " + token };
   for (const path of [
     "/api/v1/auth/me",
     "/api/v1/auth/sessions",
     "/api/v1/auth/mfa/status",
     "/api/v1/audit",
-    "/api/v1/platform/overview",
-    "/api/v1/platform/tenants",
+    "/api/v1/console/overview",
+    "/api/v1/system/settings",
   ]) {
     const res = await api.get(path, { headers });
     expect(res.status(), path).toBe(200);
+  }
+});
+
+test("deleted multi-tenant and platform endpoints return 404", async () => {
+  const headers = { Authorization: "Bearer " + token };
+  const deletedPaths = [
+    ["", "api", "v1", "platform", "tenants"].join("/"),
+    ["", "api", "v1", "tenants", "current"].join("/"),
+  ];
+  for (const path of deletedPaths) {
+    const res = await api.get(path, { headers });
+    expect(res.status(), path).toBe(404);
   }
 });
 

@@ -253,6 +253,9 @@ func (h *DomainHandler) List(c *gin.Context) {
 	}
 
 	items := make([]DomainResponse, 0, len(domains))
+	p := parsePageParams(c, 20)
+	lifecycleFilter := strings.TrimSpace(c.Query("lifecycle"))
+	setupModeFilter := strings.TrimSpace(c.Query("setup_mode"))
 	for _, d := range domains {
 		if !domainAllowed(c, d.ID) {
 			continue
@@ -263,10 +266,28 @@ func (h *DomainHandler) List(c *gin.Context) {
 			wfPtr = &wf
 		}
 		enrichDomainResponse(&item, d.VerifiedAt, wfPtr)
+		if lifecycleFilter != "" && lifecycleFilter != "all" && item.LifecycleState != lifecycleFilter {
+			continue
+		}
+		if setupModeFilter != "" && setupModeFilter != "all" && item.DNSSetupMode != setupModeFilter {
+			continue
+		}
+		if p.Query != "" {
+			if !strings.Contains(strings.ToLower(item.FQDN), p.Query) &&
+				!strings.Contains(strings.ToLower(item.DisplayFQDN), p.Query) {
+				continue
+			}
+		}
 		items = append(items, item)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"domains": items})
+	paged, total := slicePage(items, p.Page, p.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"domains":   paged,
+		"total":     total,
+		"page":      p.Page,
+		"page_size": p.PageSize,
+	})
 }
 
 // Get returns a single domain along with dynamically computed DNS guidance.

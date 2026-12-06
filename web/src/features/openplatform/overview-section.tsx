@@ -146,9 +146,7 @@ export function OverviewSection() {
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Badge
-                    variant={
-                      meta?.status === "ok" ? "success" : "secondary"
-                    }
+                    variant={meta?.status === "ok" ? "success" : "secondary"}
                   >
                     {meta?.status ?? "unknown"}
                   </Badge>
@@ -223,10 +221,7 @@ export function OverviewSection() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button asChild size="sm" variant="default" className="gap-1.5">
-                <a
-                  href="/api/open/v1/openapi.yaml"
-                  download="openapi.yaml"
-                >
+                <a href="/api/open/v1/openapi.yaml" download="openapi.yaml">
                   <Download className="h-3.5 w-3.5" />
                   {t("page.open_platform.overview.download_spec")}
                 </a>

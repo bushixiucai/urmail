@@ -68,7 +68,6 @@ interface AuthState {
     admin?: AdminAccess | null,
   ) => void;
   logout: () => Promise<void>;
-  switchTenant: (tenant: TenantInfo) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -174,37 +173,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // Tenant switching is authoritative on the backend: the session's tenant
-  // context only changes after POST /auth/switch-tenant succeeds.
-  const switchTenant = async (tenant: TenantInfo) => {
-    const previous = currentTenant;
-    try {
-      await request("/api/v1/auth/switch-tenant", {
-        method: "POST",
-        body: { tenant_id: tenant.id },
-      });
-      const me = await request<{
-        user: User;
-        tenants: TenantInfo[];
-        is_admin: boolean;
-        admin?: AdminAccess | null;
-        current_tenant_id?: number | null;
-      }>("/api/v1/auth/me");
-      setUser(me.user);
-      setTenants(me.tenants);
-      setAdmin(me.admin ?? null);
-      setIsAdmin(Boolean(me.admin?.is_super_admin || me.is_admin));
-      const currentId = me.current_tenant_id ?? tenant.id;
-      const match = me.tenants.find((t) => t.id === currentId);
-      setCurrentTenant(match ?? tenant);
-      // Re-mount the current route so every page refetches under the new
-      // tenant context instead of showing the previous tenant's rows.
-      window.location.reload();
-    } catch {
-      setCurrentTenant(previous);
-    }
-  };
-
   const isSuperAdmin = Boolean(admin?.is_super_admin);
   const domainScope: "all" | "selected" = admin?.domain_scope ?? "all";
   const allowedDomainIds: number[] = admin?.allowed_domain_ids ?? [];
@@ -237,7 +205,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         allowedDomainIds,
         login,
         logout,
-        switchTenant,
       }}
     >
       {children}

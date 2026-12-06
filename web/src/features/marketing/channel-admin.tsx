@@ -7,7 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 // Credentials are write-only: the response exposes safe channel metadata only.
-export function MarketingChannelAdmin({ tenantID }: { tenantID: number }) {
+export function MarketingChannelAdmin({
+  tenantID: _tenantID,
+}: {
+  tenantID?: number;
+}) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
   const [busy, setBusy] = useState(false);
@@ -37,8 +41,8 @@ export function MarketingChannelAdmin({ tenantID }: { tenantID: number }) {
             setNotice("");
             void request(
               d.channel_id
-                ? `/api/v1/platform/tenants/${tenantID}/marketing/channels/${d.channel_id}`
-                : `/api/v1/platform/tenants/${tenantID}/marketing/channel`,
+                ? `/api/v1/marketing/channels/${d.channel_id}`
+                : `/api/v1/marketing/channels`,
               {
                 method: d.channel_id ? "PATCH" : "POST",
                 body: {

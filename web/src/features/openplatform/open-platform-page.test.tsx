@@ -47,7 +47,8 @@ describe("OpenPlatformPage", () => {
     expect(screen.getByText("page.open_platform.title")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_credentials")).toBeTruthy();
-    expect(screen.getByText("page.open_platform.tab_integrations")).toBeTruthy();
+    expect(screen.getByText("page.open_platform.tab_plugins")).toBeTruthy();
+    expect(screen.getByText("page.open_platform.tab_webhooks")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
   });
 
@@ -64,11 +65,8 @@ describe("OpenPlatformPage", () => {
     );
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
-    expect(
-      screen.queryByText("page.open_platform.tab_credentials"),
-    ).toBeNull();
-    expect(
-      screen.queryByText("page.open_platform.tab_integrations"),
-    ).toBeNull();
+    expect(screen.queryByText("page.open_platform.tab_credentials")).toBeNull();
+    expect(screen.queryByText("page.open_platform.tab_plugins")).toBeNull();
+    expect(screen.queryByText("page.open_platform.tab_webhooks")).toBeNull();
   });
 });

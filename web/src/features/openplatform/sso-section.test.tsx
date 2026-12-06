@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SsoSection } from "./sso-section";
 
@@ -57,11 +63,15 @@ describe("SsoSection", () => {
   });
 
   it("triggers LDAP sync and authenticated SAML metadata download", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("<EntityDescriptor />", { status: 200 }),
-    );
-    const createObjUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
-    const revokeObjUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("<EntityDescriptor />", { status: 200 }));
+    const createObjUrl = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:test");
+    const revokeObjUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
 
     render(<SsoSection />);
     await waitFor(() => {

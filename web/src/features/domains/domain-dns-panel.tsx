@@ -1128,7 +1128,7 @@ export function DomainDNSPanel({
                   </Button>
                 ) : (
                   <Button asChild variant="default" size="sm">
-                    <Link to={`/domains/${domain.id}`}>
+                    <Link to={`/console/domains/${domain.id}`}>
                       {t("page.domains.tab_overview", {
                         defaultValue: "概览与 DNS 记录",
                       })}

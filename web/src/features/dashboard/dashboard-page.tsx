@@ -1,25 +1,34 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  Globe,
-  Mail,
-  Shield,
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Circle,
-  ArrowUpRight,
-  AlertCircle,
-  Users,
+  Globe,
+  HardDrive,
+  HardDriveDownload,
+  Mail,
+  RefreshCw,
   ScrollText,
+  SendHorizontal,
   ServerCog,
+  ShieldCheck,
   Sparkles,
+  Users,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { getApiErrorKey, request } from "@/lib/api/client";
+import { request } from "@/lib/api/client";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatBytes } from "@/lib/format-bytes";
 import { formatH23DateTime } from "@/lib/format-h23";
-import { fetchDeploymentPreflight } from "@/features/domains/api";
-import type { DeploymentPreflight } from "@/features/domains/types";
+import { consoleQueryKeys } from "@/lib/query/keys";
+import { InlineAlert, PageHeader, StatCard } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -27,65 +36,73 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { DeploymentSetupWizard } from "./deployment-setup-wizard";
 
-function formatBytes(bytes?: number | null): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let val = bytes;
-  let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val >= 100 || idx === 0 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
-}
-
-interface TenantCurrentData {
-  tenant: {
-    id: number;
-    name: string;
-    slug: string;
-    status: string;
-    created_at: string;
+interface ConsoleOverviewResponse {
+  platform: {
+    version: string;
+    mode: string;
+    quarantined: boolean;
+    workers_held: boolean;
+    db_ok: boolean;
+    agent: {
+      status: "synced" | "pending" | "degraded" | "unknown";
+      desired_generation?: string;
+      applied_generation?: string;
+      ready: boolean;
+      degraded: boolean;
+      applied_at?: string;
+    };
   };
-  settings: Record<string, unknown>;
-  usage: {
-    domains_used: number;
-    domains_limit: number;
-    mailboxes_used: number;
-    mailboxes_limit: number;
-    storage_bytes_limit: number;
+  assets: {
+    domains_total: number;
+    domains_active: number;
+    domains_pending: number;
+    domains_attention: number;
+    mailboxes_total: number;
+    mailboxes_active: number;
+    aliases_total: number;
+    admins_total?: number | null;
     storage_bytes_used?: number | null;
     storage_bytes_allocated?: number;
     storage_measured_at?: string | null;
     storage_error?: string | null;
   };
-  subscription: {
-    plan_code: string;
-    plan_name: Record<string, string>;
-    status: string;
+  health: {
+    delivery_24h?: {
+      acceptance_rate: number | null;
+      terminal_recipients: number;
+      accepted_recipients: number;
+    };
+    queue_depth?: number | null;
+    certificates?: {
+      expiring_30d: number;
+      error_count: number;
+    };
+    last_backup?: {
+      state: string;
+      started_at?: string;
+      finished_at?: string;
+      bytes?: number;
+    } | null;
   };
-}
-
-interface AuditPreviewItem {
-  id: number;
-  action: string;
-  actor_email?: string;
-  created_at: string;
+  needs_setup: boolean;
+  recent_audits?: Array<{
+    id: number;
+    action: string;
+    target_type?: string;
+    target_id?: string;
+    created_at: string;
+  }>;
 }
 
 export function DashboardPage() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
-  const canReadAdmins = auth
-    ? auth.hasAnyPermission("admins:read", "admins:manage")
-    : false;
-  const canReadAudit = auth
-    ? auth.hasAnyPermission("audit:read", "audit:export")
-    : false;
+  const queryClient = useQueryClient();
+  const errorMessage = useApiErrorMessage();
+
   const canDomains = auth
     ? auth.hasAnyPermission("domains:read", "domains:write")
     : true;
@@ -95,13 +112,22 @@ export function DashboardPage() {
   const canAliases = auth
     ? auth.hasAnyPermission("aliases:read", "aliases:write")
     : true;
+  const canDelivery = auth
+    ? auth.hasAnyPermission("delivery:read", "delivery:manage")
+    : false;
   const canSystem = auth
     ? auth.hasAnyPermission("system:read", "system:manage")
     : false;
+  const canBackup = auth
+    ? auth.hasAnyPermission("backup:read", "backup:manage")
+    : false;
+  const canReadAdmins = auth
+    ? auth.hasAnyPermission("admins:read", "admins:manage")
+    : false;
+  const canReadAudit = auth
+    ? auth.hasAnyPermission("audit:read", "audit:export")
+    : false;
 
-  const [data, setData] = useState<TenantCurrentData | null>(null);
-  const [hasActiveDomain, setHasActiveDomain] = useState(false);
-  const [preflight, setPreflight] = useState<DeploymentPreflight | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [setupSkipped, setSetupSkipped] = useState<boolean>(() => {
     try {
@@ -110,54 +136,13 @@ export function DashboardPage() {
       return false;
     }
   });
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [adminCount, setAdminCount] = useState<number | null>(null);
-  const [recentAudits, setRecentAudits] = useState<AuditPreviewItem[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoadError(null);
-    Promise.all([
-      request<TenantCurrentData>("/api/v1/tenants/current"),
-      request<{ domains: { status: string }[] }>("/api/v1/domains").catch(
-        () => null,
-      ),
-      fetchDeploymentPreflight().catch(() => null),
-      canReadAdmins
-        ? request<{ admins: { id: number }[] }>("/api/v1/admins").catch(
-            () => null,
-          )
-        : Promise.resolve(null),
-      canReadAudit
-        ? request<{ logs: AuditPreviewItem[] }>(
-            "/api/v1/audit/logs?limit=5",
-          ).catch(() => null)
-        : Promise.resolve(null),
-    ])
-      .then(([res, domRes, preflightRes, adminsRes, auditRes]) => {
-        if (!active) return;
-        setData(res);
-        setHasActiveDomain(
-          Boolean(domRes?.domains?.some((d) => d.status === "active")),
-        );
-        setPreflight(preflightRes);
-        if (adminsRes?.admins) {
-          setAdminCount(adminsRes.admins.length);
-        }
-        if (auditRes?.logs) {
-          setRecentAudits(auditRes.logs.slice(0, 5));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        const { key, params } = getApiErrorKey(err, "error.REQUEST_FAILED");
-        setLoadError(t(key, params));
-      });
-    return () => {
-      active = false;
-    };
-  }, [t, canReadAdmins, canReadAudit, refreshKey]);
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: consoleQueryKeys.overview,
+    queryFn: ({ signal }) =>
+      request<ConsoleOverviewResponse>("/api/v1/console/overview", { signal }),
+    staleTime: 30_000,
+  });
 
   const handleSkipSetup = () => {
     try {
@@ -168,403 +153,532 @@ export function DashboardPage() {
     setSetupSkipped(true);
   };
 
-  const tenantStatus = data?.tenant?.status ?? data?.subscription?.status;
+  const agentStatus = data?.platform.agent.status ?? "unknown";
+  const agentBadgeVariant =
+    agentStatus === "synced"
+      ? "success"
+      : agentStatus === "degraded"
+        ? "destructive"
+        : agentStatus === "pending"
+          ? "warning"
+          : "secondary";
+
+  const deliveryRateText =
+    data?.health.delivery_24h?.acceptance_rate == null
+      ? "—"
+      : `${(data.health.delivery_24h.acceptance_rate * 100).toFixed(1)}%`;
+
+  const certWarnings =
+    (data?.health.certificates?.error_count ?? 0) +
+    (data?.health.certificates?.expiring_30d ?? 0);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight">
-          {t("page.dashboard.title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("page.dashboard.subtitle")}
-        </p>
-      </div>
+      <PageHeader
+        title={t("page.dashboard.title", { defaultValue: "运维态势中心" })}
+        description={t("page.dashboard.subtitle", {
+          defaultValue:
+            "实时掌握邮件平台服务健康、资产规模、投递态势与安全审计",
+        })}
+        badge={
+          data?.platform.version ? (
+            <Badge variant="outline" className="font-mono text-xs">
+              v{data.platform.version}
+            </Badge>
+          ) : undefined
+        }
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`}
+            />
+            {t("action.refresh", { defaultValue: "刷新" })}
+          </Button>
+        }
+      />
 
-      {loadError && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{loadError}</span>
-        </div>
+      {error && (
+        <InlineAlert
+          variant="destructive"
+          message={errorMessage(error)}
+          action={
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              {t("action.retry")}
+            </Button>
+          }
+        />
       )}
 
-      {/* Metrics Cards */}
-      <div
-        className={`grid gap-4 ${canReadAdmins ? "md:grid-cols-4" : "md:grid-cols-3"}`}
-      >
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t("page.dashboard.domains")}
-            </CardTitle>
-            <Globe className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {data?.usage?.domains_used ?? "—"}
-              <span className="text-sm font-normal text-muted-foreground ml-1">
-                /{" "}
-                {data
-                  ? data.usage.domains_limit === -1
-                    ? "∞"
-                    : data.usage.domains_limit
-                  : "—"}
-              </span>
+      {/* Top Ops Health Strip */}
+      <Card>
+        <CardContent className="py-3.5 px-4">
+          {isLoading ? (
+            <div className="flex flex-wrap gap-4">
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-5 w-36" />
             </div>
-            {(data?.usage?.domains_used ?? 0) > 0 ? (
-              hasActiveDomain ? (
-                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                  {t("page.dashboard.domains_ok")}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                  <AlertCircle className="h-3 w-3 text-amber-500" />
-                  {t("status.pending")}
-                </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+              <div className="flex items-center gap-2">
+                <Activity className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  {t("console.ops.agent", { defaultValue: "配置同步 (Agent)" })}
+                  :
+                </span>
+                <Badge variant={agentBadgeVariant}>
+                  {t(`console.ops.agent_${agentStatus}`, {
+                    defaultValue: agentStatus,
+                  })}
+                </Badge>
+                {data?.platform.agent.applied_generation && (
+                  <span className="font-mono text-muted-foreground">
+                    {data.platform.agent.applied_generation.slice(0, 8)}
+                  </span>
+                )}
+              </div>
+
+              {canDomains && (
+                <Link
+                  to="/console/domains"
+                  className="flex items-center gap-1.5 hover:underline"
+                >
+                  <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">
+                    {t("console.ops.dns_health", { defaultValue: "DNS 状态" })}:
+                  </span>
+                  {(data?.assets.domains_attention ?? 0) > 0 ? (
+                    <Badge variant="warning">
+                      {data?.assets.domains_attention}{" "}
+                      {t("console.ops.attention_needed", {
+                        defaultValue: "项异常",
+                      })}
+                    </Badge>
+                  ) : (
+                    <Badge variant="success">
+                      {t("console.ops.all_healthy", { defaultValue: "正常" })}
+                    </Badge>
+                  )}
+                </Link>
+              )}
+
+              {canSystem && (
+                <Link
+                  to="/console/certificates"
+                  className="flex items-center gap-1.5 hover:underline"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">
+                    {t("console.ops.certs", { defaultValue: "TLS 证书" })}:
+                  </span>
+                  {certWarnings > 0 ? (
+                    <Badge variant="warning">
+                      {certWarnings}{" "}
+                      {t("console.ops.expiring_or_error", {
+                        defaultValue: "项预警",
+                      })}
+                    </Badge>
+                  ) : (
+                    <Badge variant="success">
+                      {t("console.ops.all_healthy", { defaultValue: "正常" })}
+                    </Badge>
+                  )}
+                </Link>
+              )}
+
+              {canDelivery && (
+                <Link
+                  to="/console/delivery"
+                  className="flex items-center gap-1.5 hover:underline"
+                >
+                  <SendHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">
+                    {t("console.ops.queue", { defaultValue: "投递队列" })}:
+                  </span>
+                  <Badge
+                    variant={
+                      (data?.health.queue_depth ?? 0) > 20
+                        ? "warning"
+                        : "secondary"
+                    }
+                  >
+                    {data?.health.queue_depth ?? "—"}
+                  </Badge>
+                </Link>
+              )}
+
+              {canBackup && (
+                <Link
+                  to="/console/backup"
+                  className="flex items-center gap-1.5 hover:underline"
+                >
+                  <HardDriveDownload className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">
+                    {t("console.ops.backup", { defaultValue: "最近备份" })}:
+                  </span>
+                  {data?.health.last_backup ? (
+                    <Badge
+                      variant={
+                        data.health.last_backup.state === "succeeded" ||
+                        data.health.last_backup.state === "completed"
+                          ? "success"
+                          : data.health.last_backup.state === "failed"
+                            ? "destructive"
+                            : "secondary"
+                      }
+                    >
+                      {data.health.last_backup.state}
+                    </Badge>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </Link>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Primary Metrics Grid */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          title={t("page.dashboard.domains", { defaultValue: "绑定域名" })}
+          value={isLoading ? "—" : (data?.assets.domains_total ?? 0)}
+          icon={Globe}
+          to={canDomains ? "/console/domains" : undefined}
+          hint={
+            isLoading ? null : (
+              <>
+                <CheckCircle2 className="h-3 w-3 text-[var(--vellum-success-text)]" />
+                <span>
+                  {data?.assets.domains_active ?? 0}{" "}
+                  {t("status.active", { defaultValue: "活跃" })}
+                </span>
+                {(data?.assets.domains_pending ?? 0) > 0 && (
+                  <span>
+                    · {data?.assets.domains_pending}{" "}
+                    {t("status.pending", { defaultValue: "待验证" })}
+                  </span>
+                )}
+              </>
+            )
+          }
+        />
+
+        <StatCard
+          title={t("page.dashboard.mailboxes", { defaultValue: "邮箱账号" })}
+          value={isLoading ? "—" : (data?.assets.mailboxes_total ?? 0)}
+          icon={Mail}
+          to={canMailboxes ? "/console/mailboxes" : undefined}
+          hint={
+            isLoading ? null : (
+              <span>
+                {data?.assets.mailboxes_active ?? 0}{" "}
+                {t("status.active", { defaultValue: "活跃" })} ·{" "}
+                {data?.assets.aliases_total ?? 0}{" "}
+                {t("layout.aliases", { defaultValue: "别名" })}
+              </span>
+            )
+          }
+        />
+
+        {canDelivery ? (
+          <StatCard
+            title={t("console.ops.delivery_24h", {
+              defaultValue: "24h 投递接受率",
+            })}
+            value={isLoading ? "—" : deliveryRateText}
+            icon={SendHorizontal}
+            to="/console/delivery"
+            hint={
+              isLoading ? null : (
+                <span>
+                  {data?.health.delivery_24h?.accepted_recipients ?? 0} /{" "}
+                  {data?.health.delivery_24h?.terminal_recipients ?? 0}{" "}
+                  {t("console.ops.recipients", { defaultValue: "封邮件" })}
+                </span>
               )
-            ) : (
-              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                <AlertCircle className="h-3 w-3 text-amber-500" />
-                {t("page.dashboard.domains_empty_hint", {
-                  defaultValue: "尚未绑定域名",
-                })}
-              </p>
-            )}
-          </CardContent>
-        </Card>
+            }
+          />
+        ) : (
+          <StatCard
+            title={t("page.usage.storage", { defaultValue: "存储占用" })}
+            value={
+              isLoading ? "—" : formatBytes(data?.assets.storage_bytes_used)
+            }
+            icon={HardDrive}
+            hint={
+              data?.assets.storage_measured_at
+                ? formatH23DateTime(data.assets.storage_measured_at)
+                : t("page.usage.unknown")
+            }
+          />
+        )}
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t("page.dashboard.mailboxes")}
-            </CardTitle>
-            <Mail className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {data?.usage?.mailboxes_used ?? "—"}
-              <span className="text-sm font-normal text-muted-foreground ml-1">
-                /{" "}
-                {data
-                  ? data.usage.mailboxes_limit === -1
-                    ? "∞"
-                    : data.usage.mailboxes_limit
-                  : "—"}
+        {canReadAdmins ? (
+          <StatCard
+            title={t("nav.admins", { defaultValue: "管理员与权限" })}
+            value={isLoading ? "—" : (data?.assets.admins_total ?? "—")}
+            icon={Users}
+            to="/console/admins"
+            hint={
+              <span>
+                {t("page.usage.storage", { defaultValue: "磁盘已用" })}:{" "}
+                {formatBytes(data?.assets.storage_bytes_used)}
               </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {t("page.dashboard.mailboxes_ok")}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t("page.dashboard.plan")}
-            </CardTitle>
-            <Shield className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {data
-                ? data.usage.storage_bytes_limit === -1
-                  ? "∞"
-                  : formatBytes(data.usage.storage_bytes_limit)
-                : "—"}
-            </div>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-xs text-muted-foreground">
-                {t("page.dashboard.status")}:
-              </span>
-              <Badge
-                variant={tenantStatus === "active" ? "success" : "secondary"}
-              >
-                {t(`status.${tenantStatus}`, {
-                  defaultValue: "—",
-                })}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-
-        {canReadAdmins && (
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                {t("nav.admins", { defaultValue: "管理员与权限" })}
-              </CardTitle>
-              <Users className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{adminCount ?? "—"}</div>
-              <Link
-                to="/admins"
-                className="text-xs text-primary hover:underline mt-1 inline-flex items-center gap-1"
-              >
-                {t("admins.manage_link", { defaultValue: "管理权限" })}
-                <ArrowUpRight className="h-3 w-3" />
-              </Link>
-            </CardContent>
-          </Card>
+            }
+          />
+        ) : (
+          <StatCard
+            title={t("page.usage.storage", { defaultValue: "磁盘已用" })}
+            value={
+              isLoading ? "—" : formatBytes(data?.assets.storage_bytes_used)
+            }
+            icon={HardDrive}
+            hint={
+              data?.assets.storage_measured_at
+                ? formatH23DateTime(data.assets.storage_measured_at)
+                : t("page.usage.unknown")
+            }
+          />
         )}
       </div>
 
-      {data &&
-        (data.usage.domains_used === 0 ||
-          !hasActiveDomain ||
-          data.usage.mailboxes_used === 0 ||
-          preflight?.needs_setup) && (
-          <Card className="border-primary/20 bg-primary/5">
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <CardTitle className="text-base flex items-center gap-2">
-                  {(!hasActiveDomain || preflight?.needs_setup) &&
-                  !setupSkipped ? (
-                    <>
-                      <Sparkles className="h-4 w-4 text-primary" />
-                      {t("setup.wizard.banner_title", {
-                        defaultValue: "新部署初始化向导",
-                      })}
-                    </>
-                  ) : (
-                    t("page.dashboard.onboarding_title", {
-                      defaultValue: "快速开始指南",
-                    })
-                  )}
-                </CardTitle>
-                <CardDescription>
-                  {(!hasActiveDomain || preflight?.needs_setup) &&
-                  !setupSkipped
-                    ? t("setup.wizard.banner_desc", {
-                        defaultValue:
-                          "检测到当前平台尚未配置邮件域名。通过部署向导完成服务器网络预检、域名绑定与首个邮箱创建。",
-                      })
-                    : t("page.dashboard.onboarding_desc", {
-                        defaultValue: "完成以下步骤即可启用企业邮箱收发服务。",
-                      })}
-                </CardDescription>
-              </div>
-              {(!hasActiveDomain || preflight?.needs_setup) && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setWizardOpen(true)}
-                  >
-                    <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-                    {t("setup.wizard.launch", {
-                      defaultValue: "启动配置向导",
-                    })}
-                  </Button>
-                  {!setupSkipped && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={handleSkipSetup}
-                    >
-                      {t("setup.wizard.skip", { defaultValue: "暂跳过" })}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                {
-                  done: data.usage.domains_used > 0,
-                  label: t("page.dashboard.step_add_domain", {
-                    defaultValue: "1. 添加域名",
-                  }),
-                  to: "/domains",
-                },
-                {
-                  done: hasActiveDomain,
-                  label: t("page.dashboard.step_verify_dns", {
-                    defaultValue: "2. 验证 DNS 记录",
-                  }),
-                  to: "/domains",
-                },
-                {
-                  done: data.usage.mailboxes_used > 0,
-                  label: t("page.dashboard.step_create_mailbox", {
-                    defaultValue: "3. 创建邮箱账号",
-                  }),
-                  to: "/mailboxes",
-                },
-                {
-                  done: false,
-                  label: t("page.dashboard.step_open_webmail", {
-                    defaultValue: "4. 登录网页邮箱",
-                  }),
-                  to: "/webmail/inbox",
-                },
-              ].map((step) => (
-                <Link
-                  key={step.label}
-                  to={step.to}
-                  className="flex items-center justify-between gap-2 rounded-md border bg-card p-3 text-sm font-medium hover:bg-muted/40 transition-colors"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    {step.done ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
-                    )}
-                    <span className="truncate">{step.label}</span>
-                  </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                </Link>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("page.usage.storage")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <p>
-            {t("page.usage.used")}:{" "}
-            <span className="font-medium">
-              {data?.usage.storage_bytes_used == null
-                ? t("page.usage.unknown")
-                : formatBytes(data.usage.storage_bytes_used)}
-            </span>
-          </p>
-          <p>
-            {t("page.usage.allocated")}:{" "}
-            <span className="font-medium">
-              {data?.usage.storage_bytes_allocated == null
-                ? t("page.usage.unknown")
-                : formatBytes(data.usage.storage_bytes_allocated)}
-            </span>{" "}
-            /{" "}
-            <span className="font-medium">
-              {data?.usage.storage_bytes_limit === -1
-                ? "∞"
-                : formatBytes(data?.usage.storage_bytes_limit)}
-            </span>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {t("page.usage.measured")}:{" "}
-            {data?.usage.storage_measured_at
-              ? formatH23DateTime(data.usage.storage_measured_at)
-              : t("page.usage.unknown")}
-          </p>
-          {data?.usage.storage_error && (
-            <p role="alert">{t("page.usage.unavailable")}</p>
-          )}
-        </CardContent>
-      </Card>
-      {/* Quick Actions */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("page.dashboard.quick_actions")}</CardTitle>
-          <CardDescription>
-            {t("page.dashboard.quick_actions_desc")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-3">
-          {canDomains && (
-            <Button asChild>
-              <Link to="/domains">
-                <Globe className="h-4 w-4 mr-2" />
-                {t("page.dashboard.add_domain")}
-                <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          )}
-          {canMailboxes && (
-            <Button asChild variant="outline">
-              <Link to="/mailboxes">
-                <Mail className="h-4 w-4 mr-2" />
-                {t("page.dashboard.create_mailbox")}
-                <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          )}
-          {canAliases && (
-            <Button asChild variant="secondary">
-              <Link to="/aliases">
-                {t("page.dashboard.aliases")}
-                <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          )}
-          {canReadAdmins && (
-            <Button asChild variant="outline">
-              <Link to="/admins">
-                <Users className="h-4 w-4 mr-2" />
-                {t("nav.admins", { defaultValue: "管理员与权限" })}
-                <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          )}
-          {canSystem && (
-            <Button asChild variant="outline">
-              <Link to="/system">
-                <ServerCog className="h-4 w-4 mr-2" />
-                {t("nav.system", { defaultValue: "系统与运维" })}
-                <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          )}
-        </CardContent>
-      </Card>
-
-      {canReadAudit && recentAudits.length > 0 && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
+      {/* Onboarding / Setup Banner */}
+      {data && data.needs_setup && (
+        <Card className="border-primary/20 bg-primary/5">
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
               <CardTitle className="text-base flex items-center gap-2">
-                <ScrollText className="h-4 w-4 text-muted-foreground" />
-                {t("page.dashboard.recent_audit", {
-                  defaultValue: "近期审计日志",
-                })}
+                {!setupSkipped ? (
+                  <>
+                    <Sparkles className="h-4 w-4 text-primary" />
+                    {t("setup.wizard.banner_title", {
+                      defaultValue: "新部署初始化向导",
+                    })}
+                  </>
+                ) : (
+                  t("page.dashboard.onboarding_title", {
+                    defaultValue: "快速开始指南",
+                  })
+                )}
               </CardTitle>
+              <CardDescription>
+                {!setupSkipped
+                  ? t("setup.wizard.banner_desc", {
+                      defaultValue:
+                        "检测到当前平台尚未完成邮件域名或首个邮箱配置，可通过向导快速完成预检与初始化。",
+                    })
+                  : t("page.dashboard.onboarding_desc", {
+                      defaultValue: "完成以下步骤即可启用企业邮箱收发服务。",
+                    })}
+              </CardDescription>
             </div>
-            <Button asChild size="sm" variant="ghost">
-              <Link to="/audit">
-                {t("action.view_all", { defaultValue: "查看全部" })}
-                <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="divide-y">
-            {recentAudits.map((entry) => (
-              <div
-                key={entry.id}
-                className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setWizardOpen(true)}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Badge variant="outline" className="font-mono">
-                    {entry.action}
-                  </Badge>
-                  {entry.actor_email && (
-                    <span className="text-muted-foreground truncate">
-                      {entry.actor_email}
-                    </span>
+                <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                {t("setup.wizard.launch", { defaultValue: "启动配置向导" })}
+              </Button>
+              {!setupSkipped && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleSkipSetup}
+                >
+                  {t("setup.wizard.skip", { defaultValue: "暂跳过" })}
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                done: data.assets.domains_total > 0,
+                label: t("page.dashboard.step_add_domain", {
+                  defaultValue: "1. 添加域名",
+                }),
+                to: "/console/domains",
+              },
+              {
+                done: data.assets.domains_active > 0,
+                label: t("page.dashboard.step_verify_dns", {
+                  defaultValue: "2. 验证 DNS 记录",
+                }),
+                to: "/console/domains",
+              },
+              {
+                done: data.assets.mailboxes_total > 0,
+                label: t("page.dashboard.step_create_mailbox", {
+                  defaultValue: "3. 创建邮箱账号",
+                }),
+                to: "/console/mailboxes",
+              },
+              {
+                done: false,
+                label: t("page.dashboard.step_open_webmail", {
+                  defaultValue: "4. 登录网页邮箱",
+                }),
+                to: "/webmail/inbox",
+              },
+            ].map((step) => (
+              <Link
+                key={step.label}
+                to={step.to}
+                className="flex items-center justify-between gap-2 rounded-md border bg-card p-3 text-sm font-medium hover:bg-muted/40 transition-colors"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {step.done ? (
+                    <CheckCircle2 className="h-4 w-4 text-[var(--vellum-success-text)] shrink-0" />
+                  ) : (
+                    <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
                   )}
-                </div>
-                <span className="text-muted-foreground">
-                  {formatH23DateTime(entry.created_at)}
+                  <span className="truncate">{step.label}</span>
                 </span>
-              </div>
+                <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              </Link>
             ))}
           </CardContent>
         </Card>
       )}
+
+      {/* Attention / Quick Actions / Recent Audits */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle className="text-base">
+              {t("page.dashboard.quick_actions", {
+                defaultValue: "常用快捷入口",
+              })}
+            </CardTitle>
+            <CardDescription>
+              {t("page.dashboard.quick_actions_desc")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {canDomains && (
+              <Button asChild size="sm">
+                <Link to="/console/domains">
+                  <Globe className="h-3.5 w-3.5 mr-1.5" />
+                  {t("page.dashboard.add_domain")}
+                </Link>
+              </Button>
+            )}
+            {canMailboxes && (
+              <Button asChild size="sm" variant="outline">
+                <Link to="/console/mailboxes">
+                  <Mail className="h-3.5 w-3.5 mr-1.5" />
+                  {t("page.dashboard.create_mailbox")}
+                </Link>
+              </Button>
+            )}
+            {canAliases && (
+              <Button asChild size="sm" variant="outline">
+                <Link to="/console/aliases">{t("page.dashboard.aliases")}</Link>
+              </Button>
+            )}
+            {canSystem && (
+              <Button asChild size="sm" variant="outline">
+                <Link to="/console/system">
+                  <ServerCog className="h-3.5 w-3.5 mr-1.5" />
+                  {t("nav.system", { defaultValue: "系统设置与诊断" })}
+                </Link>
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+
+        {canReadAudit && (
+          <Card className="lg:col-span-2">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ScrollText className="h-4 w-4 text-muted-foreground" />
+                  {t("page.dashboard.recent_audit", {
+                    defaultValue: "近期审计日志",
+                  })}
+                </CardTitle>
+              </div>
+              <Button asChild size="sm" variant="ghost">
+                <Link to="/console/audit">
+                  {t("action.view_all", { defaultValue: "查看全部" })}
+                  <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {!data?.recent_audits || data.recent_audits.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4">
+                  {t("page.audit.empty", { defaultValue: "暂无审计记录" })}
+                </p>
+              ) : (
+                <div className="divide-y">
+                  {data.recent_audits.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge variant="outline" className="font-mono">
+                          {entry.action}
+                        </Badge>
+                        {entry.target_type && (
+                          <span className="text-muted-foreground truncate">
+                            {entry.target_type} {entry.target_id ?? ""}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-muted-foreground tabular-nums">
+                        {formatH23DateTime(entry.created_at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {(data?.assets.domains_attention ?? 0) > 0 && canDomains && (
+        <InlineAlert
+          variant="warning"
+          title={t("console.ops.attention_banner_title", {
+            defaultValue: "存在需要处理的域名 DNS 异常",
+          })}
+          message={t("console.ops.attention_banner_desc", {
+            count: data?.assets.domains_attention ?? 0,
+            defaultValue: `当前有 ${data?.assets.domains_attention ?? 0} 个域名存在 DNS 漂移或配置警告，建议尽快核查。`,
+          })}
+          action={
+            <Button asChild size="sm" variant="outline">
+              <Link to="/console/domains">
+                <AlertTriangle className="h-3.5 w-3.5 mr-1.5" />
+                {t("page.domains.fix_dns", { defaultValue: "前往核查" })}
+              </Link>
+            </Button>
+          }
+        />
+      )}
+
       <DeploymentSetupWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
-        onCompleted={() => setRefreshKey((k) => k + 1)}
+        onCompleted={() =>
+          void queryClient.invalidateQueries({
+            queryKey: consoleQueryKeys.overview,
+          })
+        }
       />
     </div>
   );

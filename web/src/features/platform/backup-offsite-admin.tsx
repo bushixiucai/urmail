@@ -73,7 +73,7 @@ function runStateBadgeVariant(
  * FE-03: platform admin form for offsite backup destinations.
  *
  * API contract (frozen): Shared/be04-api-contract-draft.md (internal design doc)
- * - GET/PUT /api/v1/platform/backup/offsite, POST .../test-connection.
+ * - GET/PUT /api/v1/system/backup/offsite, POST .../test-connection.
  * - Credentials are write-only: responses only carry has_credentials /
  *   credential_summary presence booleans, so the form never back-fills or
  *   echoes secrets. Disabling keeps the stored ciphertext (re-enabling does
@@ -137,7 +137,8 @@ const UNCONFIGURED_STATUS: BackupOffsiteStatus = {
   credential_summary: {},
 };
 
-const selectClass = "h-10 rounded-md border bg-background px-3 text-sm";
+const selectClass =
+  "h-10 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const hintClass = "text-xs leading-4 text-muted-foreground";
 // Host key fingerprints are pinned as SHA256:<43 unpadded base64 chars> (50 chars total) per contract.
 const SHA256_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
@@ -392,7 +393,7 @@ export function BackupOffsiteAdmin() {
 
   const loadRuns = useCallback((signal?: AbortSignal) => {
     setRunsLoading(true);
-    request<{ runs?: BackupRun[] }>("/api/v1/platform/backup/runs", { signal })
+    request<{ runs?: BackupRun[] }>("/api/v1/system/backup/runs", { signal })
       .then((data) => {
         if (!signal?.aborted) {
           setRuns(Array.isArray(data?.runs) ? data.runs : []);
@@ -411,7 +412,7 @@ export function BackupOffsiteAdmin() {
     setTriggering(true);
     try {
       const res = await request<{ status: string; message?: string }>(
-        "/api/v1/platform/backup/trigger",
+        "/api/v1/system/backup/trigger",
         { method: "POST" },
       );
       toast.success(
@@ -431,7 +432,7 @@ export function BackupOffsiteAdmin() {
   useEffect(() => {
     const controller = new AbortController();
     setLoadFailed(false);
-    request<BackupOffsiteStatus>("/api/v1/platform/backup/offsite", {
+    request<BackupOffsiteStatus>("/api/v1/system/backup/offsite", {
       signal: controller.signal,
     })
       .then((data) => {
@@ -528,7 +529,7 @@ export function BackupOffsiteAdmin() {
     setBusy(true);
     try {
       const next = await request<BackupOffsiteStatus>(
-        "/api/v1/platform/backup/offsite",
+        "/api/v1/system/backup/offsite",
         { method: "PUT", body: built.input },
       );
       const saved = { ...UNCONFIGURED_STATUS, ...next };
@@ -578,7 +579,7 @@ export function BackupOffsiteAdmin() {
     setTestState("loading");
     try {
       const result = await request<{ ok: boolean; error?: string }>(
-        "/api/v1/platform/backup/offsite/test-connection",
+        "/api/v1/system/backup/offsite/test-connection",
         { method: "POST", body },
       );
       if (result.ok) {
@@ -607,7 +608,7 @@ export function BackupOffsiteAdmin() {
     setSaveNotice(null);
     try {
       const next = await request<BackupOffsiteStatus>(
-        "/api/v1/platform/backup/offsite",
+        "/api/v1/system/backup/offsite",
         { method: "PUT", body: { type: "", enabled: false } },
       );
       const cleared = { ...UNCONFIGURED_STATUS, ...next };
@@ -1026,7 +1027,7 @@ export function BackupOffsiteAdmin() {
               <div
                 role="alert"
                 data-testid="backup-validation-errors"
-                className="space-y-1 text-sm text-[color:var(--vellum-color-danger,#dc2626)]"
+                className="space-y-1 text-sm text-[var(--vellum-danger-text)]"
               >
                 {validationErrors.map((key) => (
                   <p key={key}>{t(key)}</p>
@@ -1083,7 +1084,7 @@ export function BackupOffsiteAdmin() {
                 className={
                   testNotice.ok
                     ? "text-sm"
-                    : "text-sm text-[color:var(--vellum-color-danger,#dc2626)]"
+                    : "text-sm text-[var(--vellum-danger-text)]"
                 }
               >
                 {testNotice.text}

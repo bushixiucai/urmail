@@ -1,5 +1,13 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuditPage } from "./audit-page";
 
 const state = vi.hoisted(() => ({
@@ -49,42 +57,79 @@ afterEach(() => {
 });
 
 it("binds filters and page cursors to explicit navigation without ContentGrants", async () => {
-  const view = render(<AuditPage />);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuditPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
   await settle();
   expect(state.request).toHaveBeenCalledTimes(1);
-  expect(view.getByText(/page.audit.outcome_failed/)).toBeTruthy();
+  await waitFor(() => {
+    expect(view.getByText(/page.audit.outcome_failed/)).toBeTruthy();
+  });
   fireEvent.change(view.getByLabelText("page.audit.filter_action"), {
     target: { value: "POST /domains" },
   });
   fireEvent.click(view.getByRole("button", { name: "page.audit.apply" }));
-  await settle();
-  const path = state.request.mock.calls.at(-1)?.[0] as string;
-  expect(new URL(path, "https://example.test").searchParams.get("action")).toBe(
-    "POST /domains",
-  );
+  await waitFor(() => {
+    const path = state.request.mock.calls.at(-1)?.[0] as string;
+    expect(
+      new URL(path, "https://example.test").searchParams.get("action"),
+    ).toBe("POST /domains");
+  });
+  await waitFor(() => {
+    expect(
+      (
+        view.getByRole("button", {
+          name: "page.audit.next",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
   fireEvent.click(view.getByRole("button", { name: "page.audit.next" }));
-  await settle();
-  expect(
-    new URL(
-      state.request.mock.calls.at(-1)?.[0] as string,
-      "https://example.test",
-    ).searchParams.get("cursor"),
-  ).toBe("opaque-next");
+  await waitFor(() => {
+    expect(
+      new URL(
+        state.request.mock.calls.at(-1)?.[0] as string,
+        "https://example.test",
+      ).searchParams.get("cursor"),
+    ).toBe("opaque-next");
+  });
+  await waitFor(() => {
+    expect(
+      (
+        view.getByRole("button", {
+          name: "page.audit.previous",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
   fireEvent.click(view.getByRole("button", { name: "page.audit.previous" }));
-  await settle();
-  expect(
-    new URL(
-      state.request.mock.calls.at(-1)?.[0] as string,
-      "https://example.test",
-    ).searchParams.has("cursor"),
-  ).toBe(false);
+  await waitFor(() => {
+    expect(
+      new URL(
+        state.request.mock.calls.at(-1)?.[0] as string,
+        "https://example.test",
+      ).searchParams.has("cursor"),
+    ).toBe(false);
+  });
   expect(view.queryByText("page.audit.grants_title")).toBeNull();
   expect(view.queryByRole("button", { name: "page.audit.export" })).toBeNull();
 });
 
 it("shows export button only when audit:export permission is granted", async () => {
   state.permissions = new Set(["audit:read", "audit:export"]);
-  const view = render(<AuditPage />);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuditPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
   await settle();
   expect(view.getByRole("button", { name: "page.audit.export" })).toBeTruthy();
 });

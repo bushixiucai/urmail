@@ -43,24 +43,26 @@ async function setupAdminFixture(page: Page, handlers: Handlers = {}) {
         user: {
           id: 1,
           email: "admin@urmail.test",
-          display_name: "Platform Admin",
+          display_name: "Console Admin",
           locale: "zh-CN",
         },
         tenants: [],
         is_admin: true,
+        admin: {
+          role_preset: "super_admin",
+          is_super_admin: true,
+          permissions: ["backup:read", "backup:manage"],
+          domain_scope: "all",
+          allowed_domain_ids: [],
+        },
         current_tenant_id: null,
       };
-    else if (path.endsWith("/platform/overview")) payload = { overview: {} };
-    else if (path.endsWith("/platform/tenants")) payload = { tenants: [] };
-    else if (path.endsWith("/platform/brands")) payload = { brands: [] };
-    else if (path.endsWith("/platform/reminder-policy"))
-      payload = { days: [7, 3, 1, 0] };
-    else if (path.endsWith("/platform/alerts")) payload = { alerts: [] };
-    else if (path.endsWith("/platform/settings")) payload = { settings: {} };
-    else if (path.endsWith("/platform/brand-hosts")) payload = { hosts: [] };
-    else if (path.endsWith("/platform/audit")) payload = { logs: [] };
-    else if (path.endsWith("/platform/hosts")) payload = { hosts: [] };
-    else if (path.endsWith("/platform/backup/offsite")) {
+    else if (path.endsWith("/console/overview")) payload = { overview: {} };
+    else if (path.endsWith("/system/alerts")) payload = { alerts: [] };
+    else if (path.endsWith("/system/settings")) payload = { settings: {} };
+    else if (path.endsWith("/audit")) payload = { logs: [] };
+    else if (path.endsWith("/system/hosts")) payload = { hosts: [] };
+    else if (path.endsWith("/system/backup/offsite")) {
       const method = route.request().method();
       if (method === "PUT") {
         const putBody = route.request().postDataJSON() as { type?: string };
@@ -126,7 +128,7 @@ test.describe("Platform offsite backup admin", () => {
       },
       testResponse: { ok: true },
     });
-    await page.goto("/platform?tab=backup");
+    await page.goto("/console/backup");
 
     // Empty state is a normal state, not an error.
     await expect(page.getByTestId("backup-empty-state")).toBeVisible();
@@ -202,7 +204,7 @@ test.describe("Platform offsite backup masking and error copy", () => {
       testStatus: 200,
     };
     await setupAdminFixture(page, handlers);
-    await page.goto("/platform?tab=backup");
+    await page.goto("/console/backup");
 
     // Masking: summary chips shown, no plaintext backfill.
     await expect(page.getByTestId("backup-credentials-summary")).toBeVisible();

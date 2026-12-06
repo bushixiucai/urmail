@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
@@ -29,12 +30,19 @@ type DeliveryStore interface {
 	TenantDeliveryOutcomeCounts(context.Context, store.TenantDeliveryOutcomeCountsParams) ([]store.TenantDeliveryOutcomeCountsRow, error)
 }
 
+// QueueController executes whitelisted queue flush/delete actions via root agent.
+type QueueController interface {
+	FlushQueue(ctx context.Context, queueID string) error
+	DeleteQueueEntry(ctx context.Context, queueID string) error
+}
+
 // DeliveryHandler exposes delivery freshness and scoped queue observations.
 type DeliveryHandler struct {
-	Store    DeliveryStore
-	Platform *store.Queries
-	Queue    QueueReader
-	Stream   string
+	Store       DeliveryStore
+	Platform    *store.Queries
+	Queue       QueueReader
+	AgentSocket string
+	Stream      string
 }
 
 // Health reports terminal-recipient outcomes, with explicit denominator and
@@ -228,4 +236,107 @@ func (h *DeliveryHandler) CollectorHealth(c *gin.Context) {
 		out = append(out, gin.H{"stream": r.Stream, "source_identity": r.SourceIdentity, "generation": r.Generation, "byte_offset": r.ByteOffset, "gap_reason": r.GapReason, "observed_at": microTimePtr(r.ObservedAt), "updated_at": microTime(r.UpdatedAt)})
 	}
 	c.JSON(http.StatusOK, gin.H{"collectors": out})
+}
+
+// FlushQueue triggers delivery for a specific queue ID or the full queue (unscoped admins only).
+func (h *DeliveryHandler) FlushQueue(c *gin.Context) {
+	tenantID, ok := middleware.GetTenantID(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	var req struct {
+		QueueID string `json:"queue_id"`
+	}
+	if c.Request.ContentLength > 0 && c.ShouldBindJSON(&req) != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	queueID := strings.TrimSpace(req.QueueID)
+
+	access := middleware.GetAdminAccess(c)
+	if access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		if queueID == "" {
+			authError(c, http.StatusForbidden, "DOMAIN_SCOPE_FORBIDDEN")
+			return
+		}
+		if !h.queueEntryInScope(c, tenantID, queueID) {
+			return
+		}
+	}
+
+	if ctrl, ok := h.Queue.(QueueController); ok {
+		if err := ctrl.FlushQueue(c.Request.Context(), queueID); err != nil {
+			authError(c, http.StatusServiceUnavailable, "QUEUE_ACTION_FAILED")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "queue_id": queueID})
+		return
+	}
+	if strings.TrimSpace(h.AgentSocket) == "" {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return
+	}
+	if _, err := agent.NewClient(h.AgentSocket).Do(c.Request.Context(), agentd.OpPostfixQueueFlush, agentd.QueueActionParams{QueueID: queueID}); err != nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_ACTION_FAILED")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "queue_id": queueID})
+}
+
+// DeleteQueueEntry removes a single queue entry after verifying domain scope.
+func (h *DeliveryHandler) DeleteQueueEntry(c *gin.Context) {
+	tenantID, ok := middleware.GetTenantID(c)
+	if !ok {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return
+	}
+	queueID := strings.TrimSpace(c.Param("queue_id"))
+	if queueID == "" {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	access := middleware.GetAdminAccess(c)
+	if access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		if !h.queueEntryInScope(c, tenantID, queueID) {
+			return
+		}
+	}
+	if ctrl, ok := h.Queue.(QueueController); ok {
+		if err := ctrl.DeleteQueueEntry(c.Request.Context(), queueID); err != nil {
+			authError(c, http.StatusServiceUnavailable, "QUEUE_ACTION_FAILED")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "queue_id": queueID})
+		return
+	}
+	if strings.TrimSpace(h.AgentSocket) == "" {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return
+	}
+	if _, err := agent.NewClient(h.AgentSocket).Do(c.Request.Context(), agentd.OpPostfixQueueDelete, agentd.QueueActionParams{QueueID: queueID}); err != nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_ACTION_FAILED")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "queue_id": queueID})
+}
+
+func (h *DeliveryHandler) queueEntryInScope(c *gin.Context, tenantID int64, queueID string) bool {
+	if h.Queue == nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	snap, err := h.Queue.QueueSnapshot(c.Request.Context())
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	visible := filterQueueByDomainScope(c, h.Platform, tenantID, snap.Entries)
+	for _, entry := range visible {
+		if entry.QueueID == queueID {
+			return true
+		}
+	}
+	authError(c, http.StatusForbidden, "DOMAIN_SCOPE_FORBIDDEN")
+	return false
 }

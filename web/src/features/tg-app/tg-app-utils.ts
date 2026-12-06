@@ -1,7 +1,9 @@
 import type { TFunction } from "i18next";
+import { formatH23DateTime } from "@/lib/format-h23";
 import type { TgFolder } from "./tg-app-api";
 
-export const TG_SAFE_TOP = "max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px))";
+export const TG_SAFE_TOP =
+  "max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px))";
 
 export interface SenderVisual {
   name: string;
@@ -44,13 +46,24 @@ export function parseSenderVisual(rawFrom: string): SenderVisual {
   };
 }
 
-export function formatRelativeMailTime(iso: string | undefined, t: TFunction): string {
+export function formatRelativeMailTime(
+  iso: string | undefined,
+  t: TFunction,
+): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfMsgDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfMsgDay = new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate(),
+  ).getTime();
   const diffDays = Math.round((startOfToday - startOfMsgDay) / 86_400_000);
   const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -70,11 +83,12 @@ export function formatMailDetailDate(iso: string | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString();
+  return formatH23DateTime(d);
 }
 
 export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
+  if (!Number.isFinite(bytes) || bytes < 1024)
+    return `${Math.max(0, Math.round(bytes || 0))} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -85,7 +99,8 @@ export function getFolderUnread(folder: TgFolder): number {
   return 0;
 }
 
-type StandardFolderKey = "inbox" | "sent" | "drafts" | "archive" | "junk" | "trash" | null;
+type StandardFolderKey =
+  "inbox" | "sent" | "drafts" | "archive" | "junk" | "trash" | null;
 
 function detectStandardFolder(folder: TgFolder): StandardFolderKey {
   const flags = (folder.flags ?? []).map((f) => f.toLowerCase().trim());
@@ -97,11 +112,18 @@ function detectStandardFolder(folder: TgFolder): StandardFolderKey {
 
   const lower = folder.name.toLowerCase().trim();
   if (lower === "inbox") return "inbox";
-  if (lower === "sent" || lower === "sent messages" || lower === "sent items") return "sent";
+  if (lower === "sent" || lower === "sent messages" || lower === "sent items")
+    return "sent";
   if (lower === "drafts" || lower === "draft") return "drafts";
   if (lower === "archive" || lower === "archived") return "archive";
-  if (lower === "junk" || lower === "spam" || lower === "junk e-mail") return "junk";
-  if (lower === "trash" || lower === "deleted items" || lower === "deleted messages") return "trash";
+  if (lower === "junk" || lower === "spam" || lower === "junk e-mail")
+    return "junk";
+  if (
+    lower === "trash" ||
+    lower === "deleted items" ||
+    lower === "deleted messages"
+  )
+    return "trash";
   return null;
 }
 
@@ -131,24 +153,41 @@ function findFolderMeta(folderName: string, folders?: TgFolder[]): TgFolder {
   return match ?? { name: folderName };
 }
 
-export function isSentOrDraftsFolder(folderName: string, folders?: TgFolder[]): boolean {
+export function isSentOrDraftsFolder(
+  folderName: string,
+  folders?: TgFolder[],
+): boolean {
   const kind = detectStandardFolder(findFolderMeta(folderName, folders));
   return kind === "sent" || kind === "drafts";
 }
 
-export function isDraftsFolder(folderName: string, folders?: TgFolder[]): boolean {
+export function isDraftsFolder(
+  folderName: string,
+  folders?: TgFolder[],
+): boolean {
   return detectStandardFolder(findFolderMeta(folderName, folders)) === "drafts";
 }
 
-export function isArchiveFolder(folderName: string, folders?: TgFolder[]): boolean {
-  return detectStandardFolder(findFolderMeta(folderName, folders)) === "archive";
+export function isArchiveFolder(
+  folderName: string,
+  folders?: TgFolder[],
+): boolean {
+  return (
+    detectStandardFolder(findFolderMeta(folderName, folders)) === "archive"
+  );
 }
 
-export function isSpamFolder(folderName: string, folders?: TgFolder[]): boolean {
+export function isSpamFolder(
+  folderName: string,
+  folders?: TgFolder[],
+): boolean {
   return detectStandardFolder(findFolderMeta(folderName, folders)) === "junk";
 }
 
-export function localizeFolderName(folder: TgFolder | string, t: TFunction): string {
+export function localizeFolderName(
+  folder: TgFolder | string,
+  t: TFunction,
+): string {
   const f: TgFolder = typeof folder === "string" ? { name: folder } : folder;
   switch (detectStandardFolder(f)) {
     case "inbox":

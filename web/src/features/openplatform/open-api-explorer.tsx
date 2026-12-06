@@ -21,7 +21,9 @@ export interface ParsedOperation {
   operationId: string;
 }
 
-export function parseOpenApiYamlOperations(yamlText: string): ParsedOperation[] {
+export function parseOpenApiYamlOperations(
+  yamlText: string,
+): ParsedOperation[] {
   const lines = yamlText.split(/\r?\n/);
   const ops: ParsedOperation[] = [];
   let inPaths = false;
@@ -88,7 +90,10 @@ export function parseOpenApiYamlOperations(yamlText: string): ParsedOperation[] 
         const inline = trimmed.slice("tags:".length).trim();
         const match = /^\[([^\]]+)\]/.exec(inline);
         if (match) {
-          currentTag = match[1].split(",")[0].trim().replace(/^["']|["']$/g, "");
+          currentTag = match[1]
+            .split(",")[0]
+            .trim()
+            .replace(/^["']|["']$/g, "");
         }
       }
     }
@@ -100,7 +105,8 @@ export function parseOpenApiYamlOperations(yamlText: string): ParsedOperation[] 
 const METHOD_COLORS: Record<ParsedOperation["method"], string> = {
   GET: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
   POST: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
-  PATCH: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+  PATCH:
+    "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
   PUT: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
   DELETE: "bg-destructive/15 text-destructive border-destructive/30",
 };
@@ -180,7 +186,9 @@ export function OpenApiExplorer() {
   const curlCommand = useMemo(() => {
     const method = selected?.method ?? "GET";
     const origin =
-      typeof window !== "undefined" ? window.location.origin : "https://mail.example.com";
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://mail.example.com";
     const tok = tryToken.trim() || "urk_your_api_key_here";
     const parts = [
       `curl -X ${method} "${origin}/api/open/v1${tryPath}"`,
@@ -358,25 +366,28 @@ export function OpenApiExplorer() {
                       <Input
                         value={tryToken}
                         onChange={(e) => setTryToken(e.target.value)}
-                        placeholder={t("page.open_platform.explorer.bearer_placeholder")}
+                        placeholder={t(
+                          "page.open_platform.explorer.bearer_placeholder",
+                        )}
                         className="h-8 font-mono text-xs"
                       />
                     </div>
                   </div>
 
-                  {selected.method !== "GET" && selected.method !== "DELETE" && (
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium">
-                        {t("page.open_platform.explorer.request_body")}
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={tryBody}
-                        onChange={(e) => setTryBody(e.target.value)}
-                        className="w-full rounded-md border bg-background p-2 font-mono text-xs"
-                      />
-                    </div>
-                  )}
+                  {selected.method !== "GET" &&
+                    selected.method !== "DELETE" && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium">
+                          {t("page.open_platform.explorer.request_body")}
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={tryBody}
+                          onChange={(e) => setTryBody(e.target.value)}
+                          className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+                        />
+                      </div>
+                    )}
 
                   <div className="flex flex-wrap items-center gap-2">
                     <Button

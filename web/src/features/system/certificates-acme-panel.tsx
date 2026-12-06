@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { fetchPlatformDNSCredentials } from "@/features/domains/api";
 import type { PlatformDNSCredential } from "@/features/domains/types";
@@ -21,6 +22,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -266,25 +274,33 @@ export function CertificatesAcmePanel() {
             <label className="text-sm font-medium">
               {t("acme.ca_preset", { defaultValue: "CA 服务商" })}
             </label>
-            <select
-              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+            <Select
               value={settings.ca_preset}
-              onChange={(e) =>
+              onValueChange={(value) =>
                 setSettings((s) => ({
                   ...s,
-                  ca_preset: e.target.value as ACMESettings["ca_preset"],
+                  ca_preset: value as ACMESettings["ca_preset"],
                 }))
               }
             >
-              <option value="letsencrypt">Let's Encrypt (Production)</option>
-              <option value="letsencrypt_staging">
-                Let's Encrypt (Staging)
-              </option>
-              <option value="zerossl">ZeroSSL (EAB)</option>
-              <option value="custom">
-                {t("acme.ca_custom", { defaultValue: "自定义 ACME Directory" })}
-              </option>
-            </select>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="letsencrypt">
+                  Let&apos;s Encrypt (Production)
+                </SelectItem>
+                <SelectItem value="letsencrypt_staging">
+                  Let&apos;s Encrypt (Staging)
+                </SelectItem>
+                <SelectItem value="zerossl">ZeroSSL (EAB)</SelectItem>
+                <SelectItem value="custom">
+                  {t("acme.ca_custom", {
+                    defaultValue: "自定义 ACME Directory",
+                  })}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="space-y-1.5">
@@ -367,25 +383,28 @@ export function CertificatesAcmePanel() {
             <label className="text-sm font-medium">
               {t("acme.default_challenge", { defaultValue: "默认验证方式" })}
             </label>
-            <select
-              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+            <Select
               value={settings.default_challenge}
-              onChange={(e) =>
+              onValueChange={(value) =>
                 setSettings((s) => ({
                   ...s,
-                  default_challenge: e.target
-                    .value as ACMESettings["default_challenge"],
+                  default_challenge: value as ACMESettings["default_challenge"],
                 }))
               }
             >
-              <option value="auto">
-                {t("acme.challenge_auto", {
-                  defaultValue: "自动（代理站优先 DNS-01）",
-                })}
-              </option>
-              <option value="http01">HTTP-01 (Webroot)</option>
-              <option value="dns01">DNS-01 (平台 DNS 凭证)</option>
-            </select>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">
+                  {t("acme.challenge_auto", {
+                    defaultValue: "自动（代理站优先 DNS-01）",
+                  })}
+                </SelectItem>
+                <SelectItem value="http01">HTTP-01 (Webroot)</SelectItem>
+                <SelectItem value="dns01">DNS-01 (平台 DNS 凭证)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="md:col-span-2 flex justify-end">
@@ -412,20 +431,26 @@ export function CertificatesAcmePanel() {
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
-            <select
-              className="h-9 rounded-md border bg-background px-2.5 text-sm"
-              value={usageFilter}
-              onChange={(e) => setUsageFilter(e.target.value)}
+            <Select
+              value={usageFilter || "__all__"}
+              onValueChange={(value) =>
+                setUsageFilter(value === "__all__" ? "" : value)
+              }
             >
-              <option value="">
-                {t("certificates.filter_all", { defaultValue: "全部用途" })}
-              </option>
-              <option value="web">Web</option>
-              <option value="wildcard">Wildcard</option>
-              <option value="mail">Mail</option>
-              <option value="panel">Panel</option>
-              <option value="custom">Custom</option>
-            </select>
+              <SelectTrigger className="w-[140px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">
+                  {t("certificates.filter_all", { defaultValue: "全部用途" })}
+                </SelectItem>
+                <SelectItem value="web">Web</SelectItem>
+                <SelectItem value="wildcard">Wildcard</SelectItem>
+                <SelectItem value="mail">Mail</SelectItem>
+                <SelectItem value="panel">Panel</SelectItem>
+                <SelectItem value="custom">Custom</SelectItem>
+              </SelectContent>
+            </Select>
             <Button variant="outline" size="sm" onClick={() => void loadAll()}>
               <RefreshCw className="mr-1.5 h-4 w-4" />
               {t("common.refresh", { defaultValue: "刷新" })}
@@ -525,7 +550,7 @@ export function CertificatesAcmePanel() {
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {cert.not_after
-                          ? new Date(cert.not_after).toLocaleDateString()
+                          ? formatH23DateTime(cert.not_after)
                           : "-"}
                       </TableCell>
                       <TableCell className="text-right space-x-1">
@@ -602,34 +627,40 @@ export function CertificatesAcmePanel() {
                 <label className="text-sm font-medium">
                   {t("certificates.col_usage", { defaultValue: "用途" })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={issueUsage}
-                  onChange={(e) =>
-                    setIssueUsage(
-                      e.target.value as "web" | "wildcard" | "custom",
-                    )
+                  onValueChange={(value) =>
+                    setIssueUsage(value as "web" | "wildcard" | "custom")
                   }
                 >
-                  <option value="web">Web</option>
-                  <option value="wildcard">Wildcard</option>
-                  <option value="custom">Custom</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="web">Web</SelectItem>
+                    <SelectItem value="wildcard">Wildcard</SelectItem>
+                    <SelectItem value="custom">Custom</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <label className="text-sm font-medium">
                   {t("certificates.challenge", { defaultValue: "验证方式" })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={issueChallenge}
-                  onChange={(e) =>
-                    setIssueChallenge(e.target.value as "http01" | "dns01")
+                  onValueChange={(value) =>
+                    setIssueChallenge(value as "http01" | "dns01")
                   }
                 >
-                  <option value="http01">HTTP-01</option>
-                  <option value="dns01">DNS-01</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="http01">HTTP-01</SelectItem>
+                    <SelectItem value="dns01">DNS-01</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             {issueChallenge === "dns01" && (
@@ -639,20 +670,26 @@ export function CertificatesAcmePanel() {
                     defaultValue: "平台 DNS 凭证",
                   })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                  value={issueCredId}
-                  onChange={(e) => setIssueCredId(e.target.value)}
+                <Select
+                  value={issueCredId || "__none__"}
+                  onValueChange={(value) =>
+                    setIssueCredId(value === "__none__" ? "" : value)
+                  }
                 >
-                  <option value="">
-                    {t("common.select", { defaultValue: "请选择..." })}
-                  </option>
-                  {creds.map((cr) => (
-                    <option key={cr.id} value={cr.id}>
-                      {cr.name} ({cr.provider})
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">
+                      {t("common.select", { defaultValue: "请选择..." })}
+                    </SelectItem>
+                    {creds.map((cr) => (
+                      <SelectItem key={cr.id} value={String(cr.id)}>
+                        {cr.name} ({cr.provider})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
@@ -697,19 +734,21 @@ export function CertificatesAcmePanel() {
                 <label className="text-sm font-medium">
                   {t("certificates.col_usage", { defaultValue: "用途" })}
                 </label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                <Select
                   value={uploadUsage}
-                  onChange={(e) =>
-                    setUploadUsage(
-                      e.target.value as "custom" | "web" | "wildcard",
-                    )
+                  onValueChange={(value) =>
+                    setUploadUsage(value as "custom" | "web" | "wildcard")
                   }
                 >
-                  <option value="custom">Custom</option>
-                  <option value="web">Web</option>
-                  <option value="wildcard">Wildcard</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="custom">Custom</SelectItem>
+                    <SelectItem value="web">Web</SelectItem>
+                    <SelectItem value="wildcard">Wildcard</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="space-y-1">

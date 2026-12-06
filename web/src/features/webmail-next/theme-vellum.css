@@ -95,16 +95,24 @@
   --background: #faf9f5; /* vellum-ground */
   --foreground: #18181b; /* vellum-ink */
   --card: #ffffff; /* vellum-surface */
+  --card-foreground: #18181b;
   --popover: #ffffff;
+  --popover-foreground: #18181b;
   --muted: #f6f4ee; /* vellum-surface-muted */
   --muted-foreground: #52525b; /* vellum-ink-secondary */
   --accent: #f3f1ec; /* vellum-border-subtle */
+  --accent-foreground: #18181b;
   --border: #ebe8e0; /* vellum-border */
   --input: #ebe8e0;
   --primary: #18181b;
   --primary-foreground: #ffffff;
   --secondary: #f3f1ec;
+  --secondary-foreground: #18181b;
   --ring: #52525b;
+  --console-sidebar: #f6f4ee;
+  --console-sidebar-border: #ebe8e0;
+  --console-brand-accent: #18181b;
+  --console-brand-accent-foreground: #ffffff;
 }
 
 .webmail-vellum-root {
@@ -294,6 +302,10 @@
   --secondary: #1f1f23;
   --secondary-foreground: #f4f4f5;
   --ring: #a1a1aa;
+  --console-sidebar: #161618;
+  --console-sidebar-border: rgba(255, 255, 255, 0.09);
+  --console-brand-accent: #f4f4f5;
+  --console-brand-accent-foreground: #18181b;
 }
 
 .webmail-vellum-root ::selection {

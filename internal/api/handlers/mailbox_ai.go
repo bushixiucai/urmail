@@ -573,11 +573,22 @@ func (h *AIConfigurationHandler) Usage(c *gin.Context) {
 	c.JSON(200, gin.H{"requests": metadata})
 }
 
+func resolveTenantIDOrParam(c *gin.Context) (int64, bool) {
+	if raw := c.Param("id"); raw != "" {
+		tid, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || tid <= 0 {
+			return 0, false
+		}
+		return tid, true
+	}
+	return middleware.GetTenantID(c)
+}
+
 // PlatformPut configures platform-funded models and explicit accounting rates.
 func (h *AIConfigurationHandler) PlatformPut(c *gin.Context) {
 	bindPlatformScope(c)
-	tid, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || tid <= 0 {
+	tid, ok := resolveTenantIDOrParam(c)
+	if !ok {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
@@ -820,7 +831,7 @@ func (h *AIConfigurationHandler) ResolveUsage(c *gin.Context) {
 		authError(c, 503, "AI_DISABLED")
 		return
 	}
-	tid, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	tid, tidOK := resolveTenantIDOrParam(c)
 	id, idErr := strconv.ParseInt(c.Param("request_id"), 10, 64)
 	var input struct {
 		Status   string `json:"status"`
@@ -829,7 +840,7 @@ func (h *AIConfigurationHandler) ResolveUsage(c *gin.Context) {
 		Currency string `json:"cost_currency"`
 		Reason   string `json:"reason"`
 	}
-	if err != nil || idErr != nil || tid <= 0 || id <= 0 || c.ShouldBindJSON(&input) != nil || input.Tokens == nil || input.Cost == nil || *input.Tokens < 0 || *input.Cost < 0 || *input.Tokens > 9007199254740991 || *input.Cost > 9007199254740991 || len(strings.TrimSpace(input.Reason)) < 10 || len(input.Reason) > 2000 || (input.Status != "resolved" && input.Status != "released") || (input.Status == "released" && (*input.Tokens != 0 || *input.Cost != 0)) || (input.Currency != "CNY" && input.Currency != "USD") {
+	if !tidOK || idErr != nil || tid <= 0 || id <= 0 || c.ShouldBindJSON(&input) != nil || input.Tokens == nil || input.Cost == nil || *input.Tokens < 0 || *input.Cost < 0 || *input.Tokens > 9007199254740991 || *input.Cost > 9007199254740991 || len(strings.TrimSpace(input.Reason)) < 10 || len(input.Reason) > 2000 || (input.Status != "resolved" && input.Status != "released") || (input.Status == "released" && (*input.Tokens != 0 || *input.Cost != 0)) || (input.Currency != "CNY" && input.Currency != "USD") {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}

@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CredentialsSection } from "./credentials-section";
 
@@ -24,24 +30,32 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
 describe("CredentialsSection", () => {
   beforeEach(() => {
     mockRequest.mockReset();
-    mockRequest.mockImplementation(async (path: string, opts?: { method?: string }) => {
-      if (path.startsWith("/api/open/v1/api-keys") && (!opts?.method || opts.method === "GET")) {
-        return { api_keys: [] };
-      }
-      if (path === "/api/open/v1/oauth/settings") {
-        return { dynamic_registration_enabled: false, require_operator_approval: true };
-      }
-      if (path === "/api/open/v1/oauth/clients") {
-        return { clients: [] };
-      }
-      if (path.startsWith("/api/open/v1/tenants")) {
-        return { items: [{ id: 10, name: "Acme" }] };
-      }
-      if (path === "/api/open/v1/api-keys" && opts?.method === "POST") {
-        return { token: "urk_test_secret_123" };
-      }
-      return {};
-    });
+    mockRequest.mockImplementation(
+      async (path: string, opts?: { method?: string }) => {
+        if (
+          path.startsWith("/api/open/v1/api-keys") &&
+          (!opts?.method || opts.method === "GET")
+        ) {
+          return { api_keys: [] };
+        }
+        if (path === "/api/open/v1/oauth/settings") {
+          return {
+            dynamic_registration_enabled: false,
+            require_operator_approval: true,
+          };
+        }
+        if (path === "/api/open/v1/oauth/clients") {
+          return { clients: [] };
+        }
+        if (path.startsWith("/api/open/v1/tenants")) {
+          return { items: [{ id: 10, name: "Acme" }] };
+        }
+        if (path === "/api/open/v1/api-keys" && opts?.method === "POST") {
+          return { token: "urk_test_secret_123" };
+        }
+        return {};
+      },
+    );
   });
 
   afterEach(() => {
@@ -51,7 +65,9 @@ describe("CredentialsSection", () => {
   it("submits expires_in_days and blocks body-read scopes in ScopeSelector", async () => {
     render(<CredentialsSection />);
     await waitFor(() => {
-      expect(screen.getByText("page.open_platform.api_keys.create")).toBeTruthy();
+      expect(
+        screen.getByText("page.open_platform.api_keys.create"),
+      ).toBeTruthy();
     });
 
     fireEvent.click(screen.getByText("page.open_platform.api_keys.create"));
@@ -60,7 +76,9 @@ describe("CredentialsSection", () => {
     const mailReadBtn = screen.getByRole("button", { name: "mail:read" });
     expect((mailReadBtn as HTMLButtonElement).disabled).toBe(true);
 
-    const nameInput = screen.getByPlaceholderText("page.open_platform.api_keys.name_placeholder");
+    const nameInput = screen.getByPlaceholderText(
+      "page.open_platform.api_keys.name_placeholder",
+    );
     fireEvent.change(nameInput, { target: { value: "CI Key" } });
     fireEvent.click(screen.getByText("action.create"));
 

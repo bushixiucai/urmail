@@ -17,8 +17,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { confirmTelegramAction, hapticImpact, hapticSelection } from "./telegram-sdk";
-import type { TgFolder, TgMailAction, TgMailboxBinding, TgMessageItem } from "./tg-app-api";
+import {
+  confirmTelegramAction,
+  hapticImpact,
+  hapticSelection,
+} from "./telegram-sdk";
+import type {
+  TgFolder,
+  TgMailAction,
+  TgMailboxBinding,
+  TgMessageItem,
+} from "./tg-app-api";
 import type { LeftSwipeAction } from "./tg-app-prefs";
 import {
   formatRelativeMailTime,
@@ -58,10 +67,17 @@ export interface TgInboxViewProps {
   onLoadMore: () => void;
   onOpenMessage: (item: TgMessageItem) => void;
   onQuickAction: (item: TgMessageItem, action: TgMailAction) => Promise<void>;
-  onBatchAction: (items: TgMessageItem[], action: TgMailAction) => Promise<void>;
+  onBatchAction: (
+    items: TgMessageItem[],
+    action: TgMailAction,
+  ) => Promise<void>;
 }
 
-function messageKey(item: TgMessageItem, fallbackMailboxId: number, fallbackFolder: string): string {
+function messageKey(
+  item: TgMessageItem,
+  fallbackMailboxId: number,
+  fallbackFolder: string,
+): string {
   const mbId = item.mailbox_id ?? fallbackMailboxId;
   const fld = item.folder ?? fallbackFolder;
   return `${mbId}:${fld}:${item.uid}`;
@@ -104,8 +120,14 @@ function SwipeMessageRow({
   });
 
   const displayAddress = showRecipient ? item.to || item.from : item.from;
-  const sender = useMemo(() => parseSenderVisual(displayAddress), [displayAddress]);
-  const timeLabel = useMemo(() => formatRelativeMailTime(item.date, t), [item.date, t]);
+  const sender = useMemo(
+    () => parseSenderVisual(displayAddress),
+    [displayAddress],
+  );
+  const timeLabel = useMemo(
+    () => formatRelativeMailTime(item.date, t),
+    [item.date, t],
+  );
 
   const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     if (selectMode || e.touches.length !== 1) return;
@@ -161,13 +183,21 @@ function SwipeMessageRow({
               : "bg-blue-600"
           }`}
         >
-          <span className={`flex items-center gap-1.5 ${offsetX > 0 ? "opacity-100" : "opacity-0"}`}>
-            {item.unread ? <MailOpen className="h-4 w-4" /> : <Mail className="h-4 w-4" />}
+          <span
+            className={`flex items-center gap-1.5 ${offsetX > 0 ? "opacity-100" : "opacity-0"}`}
+          >
+            {item.unread ? (
+              <MailOpen className="h-4 w-4" />
+            ) : (
+              <Mail className="h-4 w-4" />
+            )}
             {item.unread
               ? t("tg_app.mark_read", { defaultValue: "标为已读" })
               : t("tg_app.mark_unread", { defaultValue: "标为未读" })}
           </span>
-          <span className={`flex items-center gap-1.5 ${offsetX < 0 ? "opacity-100" : "opacity-0"}`}>
+          <span
+            className={`flex items-center gap-1.5 ${offsetX < 0 ? "opacity-100" : "opacity-0"}`}
+          >
             {leftSwipeAction === "delete" ? (
               <>
                 {t("tg_app.delete", { defaultValue: "删除" })}
@@ -210,7 +240,9 @@ function SwipeMessageRow({
           transition: swiping ? "none" : "transform 180ms ease-out",
         }}
         className={`relative flex w-full items-start gap-3 bg-[var(--tg-theme-bg-color,hsl(var(--background)))] px-3.5 py-3 text-left active:bg-[var(--tg-theme-secondary-bg-color,hsl(var(--muted)/0.6))] ${
-          selected ? "bg-[var(--tg-theme-button-color,hsl(var(--primary)))]/10" : ""
+          selected
+            ? "bg-[var(--tg-theme-button-color,hsl(var(--primary)))]/10"
+            : ""
         }`}
       >
         {selectMode ? (
@@ -234,7 +266,7 @@ function SwipeMessageRow({
             {item.unread && (
               <span
                 aria-label="unread"
-                className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[var(--tg-theme-bg-color,hsl(var(--background)))] bg-[var(--tg-theme-button-color,#2563eb)]"
+                className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[var(--tg-theme-bg-color,hsl(var(--background)))] bg-[var(--tg-theme-button-color,hsl(var(--primary)))]"
               />
             )}
           </div>
@@ -253,7 +285,9 @@ function SwipeMessageRow({
             </span>
             <div className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
               {item.has_attachments && <Paperclip className="h-3 w-3" />}
-              {item.flagged && <Star className="h-3 w-3 fill-amber-400 text-amber-400" />}
+              {item.flagged && (
+                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+              )}
               <span className="tabular-nums">{timeLabel}</span>
             </div>
           </div>
@@ -265,7 +299,8 @@ function SwipeMessageRow({
                 : "text-[var(--tg-theme-text-color,hsl(var(--foreground)))]/90"
             }`}
           >
-            {item.subject || t("tg_app.no_subject", { defaultValue: "(无主题)" })}
+            {item.subject ||
+              t("tg_app.no_subject", { defaultValue: "(无主题)" })}
           </div>
 
           {(item.snippet || (unified && item.mailbox_address)) && (
@@ -377,7 +412,9 @@ export function TgInboxView({
       >
         <div className="flex items-center gap-2">
           <select
-            aria-label={t("tg_app.select_mailbox", { defaultValue: "切换邮箱" })}
+            aria-label={t("tg_app.select_mailbox", {
+              defaultValue: "切换邮箱",
+            })}
             value={activeMailboxId}
             onChange={(e) => {
               exitSelectMode();
@@ -413,7 +450,11 @@ export function TgInboxView({
               else setSelectMode(true);
             }}
           >
-            {selectMode ? <X className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}
+            {selectMode ? (
+              <X className="h-4 w-4" />
+            ) : (
+              <CheckSquare className="h-4 w-4" />
+            )}
           </Button>
 
           <Button
@@ -442,13 +483,17 @@ export function TgInboxView({
               onKeyDown={(e) => {
                 if (e.key === "Enter") onSearchSubmit();
               }}
-              placeholder={t("tg_app.search_placeholder", { defaultValue: "搜索主题或发件人..." })}
+              placeholder={t("tg_app.search_placeholder", {
+                defaultValue: "搜索主题或发件人...",
+              })}
               className="h-8.5 rounded-xl bg-[var(--tg-theme-bg-color,hsl(var(--background)))] pl-8 pr-7 text-xs"
             />
             {searchQuery && (
               <button
                 type="button"
-                aria-label={t("tg_app.clear_search", { defaultValue: "清空搜索" })}
+                aria-label={t("tg_app.clear_search", {
+                  defaultValue: "清空搜索",
+                })}
                 onClick={() => {
                   onSearchQueryChange("");
                   onSearchSubmit("");
@@ -481,7 +526,9 @@ export function TgInboxView({
               onToggleStarredOnly();
             }}
           >
-            <Star className={`mr-1 h-3 w-3 ${starredOnly ? "fill-current" : ""}`} />
+            <Star
+              className={`mr-1 h-3 w-3 ${starredOnly ? "fill-current" : ""}`}
+            />
             {t("tg_app.starred_only", { defaultValue: "星标" })}
           </Button>
         </div>
@@ -511,7 +558,9 @@ export function TgInboxView({
                   {unseen > 0 && (
                     <span
                       className={`rounded-full px-1.5 py-0 text-[10px] tabular-nums ${
-                        active ? "bg-white/25 text-white" : "bg-primary/15 text-primary"
+                        active
+                          ? "bg-white/25 text-white"
+                          : "bg-primary/15 text-primary"
                       }`}
                     >
                       {unseen > 99 ? "99+" : unseen}
@@ -605,7 +654,9 @@ export function TgInboxView({
       ) : messages.length === 0 ? (
         <div className="flex flex-col items-center justify-center px-6 py-16 text-center text-sm text-[var(--tg-theme-hint-color,hsl(var(--muted-foreground)))]">
           <Inbox className="mb-3 h-10 w-10 opacity-35" />
-          <p>{t("tg_app.empty_folder", { defaultValue: "当前文件夹没有邮件" })}</p>
+          <p>
+            {t("tg_app.empty_folder", { defaultValue: "当前文件夹没有邮件" })}
+          </p>
         </div>
       ) : (
         <>
@@ -637,7 +688,9 @@ export function TgInboxView({
                       void onQuickAction(m, "archive");
                     }
                   }}
-                  onSwipeToggleRead={() => void onQuickAction(m, m.unread ? "read" : "unread")}
+                  onSwipeToggleRead={() =>
+                    void onQuickAction(m, m.unread ? "read" : "unread")
+                  }
                 />
               );
             })}

@@ -74,7 +74,7 @@ it("saves only the explicitly edited IANA business timezone", async () => {
   const call = state.request.mock.calls.find(
     ([, options]) => options?.method === "PATCH",
   );
-  expect(call?.[0]).toBe("/api/v1/tenants/current");
+  expect(call?.[0]).toBe("/api/v1/system/settings");
   expect(call?.[1].body).toEqual({
     settings: { business_timezone: "America/New_York" },
   });

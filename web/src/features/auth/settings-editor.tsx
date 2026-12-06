@@ -4,6 +4,7 @@ import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   Select,
@@ -36,10 +37,8 @@ export function SettingsEditor({
   const [edited, setEdited] = useState<Set<string>>(new Set());
   const changed = (key: string) => setEdited((prev) => new Set([...prev, key]));
   const path = brandId
-    ? `/api/v1/platform/brands/${brandId}/settings`
-    : platform
-      ? "/api/v1/platform/settings"
-      : "/api/v1/tenants/current";
+    ? `/api/v1/system/brands/${brandId}/settings`
+    : "/api/v1/system/settings";
   useEffect(() => {
     const controller = new AbortController();
     request<{ settings: Record<string, unknown> }>(path, {
@@ -104,8 +103,11 @@ export function SettingsEditor({
       });
       setEdited(new Set());
       setNotice(t("page.settings.saved"));
+      toast.success(t("page.settings.saved"));
     } catch (err: unknown) {
-      setNotice(errorMessage(err));
+      const msg = errorMessage(err);
+      setNotice(msg);
+      toast.error(msg);
     } finally {
       setPending(false);
     }
@@ -128,22 +130,28 @@ export function SettingsEditor({
           <p className="text-sm text-muted-foreground">
             {t("page.settings.inheritance_hint")}
           </p>
-          <label className="grid gap-1">
+          <label className="grid gap-1 text-sm">
             {t("page.settings.locale")}
-            <select
-              value={locale}
-              onChange={(e) => {
-                setLocale(e.target.value);
+            <Select
+              value={locale || "__inherit__"}
+              onValueChange={(val) => {
+                setLocale(val === "__inherit__" ? "" : val);
                 changed("locale");
               }}
-              className="rounded-md border bg-background p-2"
             >
-              <option value="">{t("page.settings.inherit")}</option>
-              <option value="zh-CN">中文</option>
-              <option value="en">English</option>
-            </select>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__inherit__">
+                  {t("page.settings.inherit")}
+                </SelectItem>
+                <SelectItem value="zh-CN">中文</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+              </SelectContent>
+            </Select>
           </label>
-          <label className="grid gap-1">
+          <label className="grid gap-1 text-sm">
             {t("page.settings.primary")}
             <Input
               value={primary}
@@ -151,7 +159,7 @@ export function SettingsEditor({
                 setPrimary(e.target.value);
                 changed("theme");
               }}
-              placeholder="#2563eb"
+              placeholder="#rrggbb"
               pattern="#[0-9a-fA-F]{6}"
             />
           </label>

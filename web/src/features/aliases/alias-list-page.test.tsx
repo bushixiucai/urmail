@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -30,11 +31,16 @@ it("clears inherited sender grants on a recipient edit and accepts only an expli
   };
   vi.mocked(request).mockImplementation(async (path, options) => {
     if (options?.method === "PATCH") return {};
-    return path === "/api/v1/domains"
+    return path.startsWith("/api/v1/domains")
       ? { domains: [{ id: 3, fqdn: "urmail.test" }] }
       : { aliases: [alias] };
   });
-  render(<AliasListPage />);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <AliasListPage />
+    </QueryClientProvider>,
+  );
   fireEvent.click(await screen.findByRole("button", { name: "action.edit" }));
   const editSender = screen
     .getAllByLabelText("page.aliases.field_sender_logins")
@@ -60,6 +66,14 @@ it("clears inherited sender grants on a recipient edit and accepts only an expli
         body: expect.objectContaining({ sender_logins: ["bob@urmail.test"] }),
       }),
     ),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: "page.aliases.field_target" }),
+    ).toBeNull(),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "page.aliases.add" }),
   );
   fireEvent.click(
     screen.getByRole("checkbox", { name: "page.aliases.catchall" }),

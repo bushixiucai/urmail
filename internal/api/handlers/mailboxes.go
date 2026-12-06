@@ -93,15 +93,45 @@ func (h *MailboxHandler) List(c *gin.Context) {
 		return
 	}
 
+	p := parsePageParams(c, 20)
+	domainFilter := int64(0)
+	if raw := strings.TrimSpace(c.Query("domain_id")); raw != "" && raw != "all" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
+			domainFilter = v
+		}
+	}
+
 	items := make([]MailboxResponse, 0, len(mailboxes))
 	for _, m := range mailboxes {
 		if !domainAllowed(c, m.DomainID) {
 			continue
 		}
+		if domainFilter > 0 && m.DomainID != domainFilter {
+			continue
+		}
+		if p.Status != "" && p.Status != "all" && m.Status != p.Status {
+			continue
+		}
+		if p.Query != "" {
+			dn := ""
+			if m.DisplayName.Valid {
+				dn = strings.ToLower(m.DisplayName.String)
+			}
+			if !strings.Contains(strings.ToLower(m.Address), p.Query) &&
+				(dn == "" || !strings.Contains(dn, p.Query)) {
+				continue
+			}
+		}
 		items = append(items, newMailboxResponse(m))
 	}
 
-	c.JSON(http.StatusOK, gin.H{"mailboxes": items})
+	paged, total := slicePage(items, p.Page, p.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"mailboxes": paged,
+		"total":     total,
+		"page":      p.Page,
+		"page_size": p.PageSize,
+	})
 }
 
 // CreateMailboxRequest defines the tenant mail management contract.
@@ -455,4 +485,122 @@ func (h *MailboxHandler) UpdateSettings(c *gin.Context) {
 		QuotaBytes: updated.QuotaBytes, Status: updated.Status,
 		SendEnabled: updated.SendEnabled, CreatedAt: timeutil.FromMicro(updated.CreatedAt),
 	}})
+}
+
+// BatchMailboxesRequest defines batch operations on mailboxes.
+type BatchMailboxesRequest struct {
+	Action     string  `json:"action" binding:"required"`
+	IDs        []int64 `json:"ids" binding:"required,min=1,max=100"`
+	QuotaBytes *int64  `json:"quota_bytes"`
+}
+
+// Batch executes enable, disable, set_quota, or delete across up to 100 authorized mailboxes.
+func (h *MailboxHandler) Batch(c *gin.Context) {
+	q := requestStore(c, h.Store)
+	tenantID, ok := middleware.GetTenantID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	var req BatchMailboxesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+	switch req.Action {
+	case "enable", "disable", "delete":
+	case "set_quota":
+		if req.QuotaBytes == nil || *req.QuotaBytes < -1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+			return
+		}
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+
+	heldSet := map[int64]bool{}
+	if req.Action == "delete" {
+		heldIDs, err := q.ListMailboxesWithLegalHold(c.Request.Context(), tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+			return
+		}
+		for _, hID := range heldIDs {
+			if hID.Valid {
+				heldSet[hID.Int64] = true
+			}
+		}
+	}
+
+	var affected int
+	skippedIDs := make([]int64, 0)
+	seen := make(map[int64]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		mb, err := q.GetMailboxByID(c.Request.Context(), store.GetMailboxByIDParams{TenantID: tenantID, ID: id})
+		if err != nil {
+			skippedIDs = append(skippedIDs, id)
+			continue
+		}
+		if !domainAllowed(c, mb.DomainID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "DOMAIN_SCOPE_FORBIDDEN", "message": "error.DOMAIN_SCOPE_FORBIDDEN"}})
+			return
+		}
+		switch req.Action {
+		case "enable", "disable":
+			status := "active"
+			if req.Action == "disable" {
+				status = "disabled"
+			}
+			if _, err := q.UpdateMailboxSettings(c.Request.Context(), store.UpdateMailboxSettingsParams{
+				TenantID:    tenantID,
+				ID:          id,
+				DisplayName: mb.DisplayName,
+				Status:      status,
+				SendEnabled: mb.SendEnabled,
+			}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			affected++
+		case "set_quota":
+			if _, err := q.UpdateMailboxQuota(c.Request.Context(), store.UpdateMailboxQuotaParams{
+				TenantID:   tenantID,
+				ID:         id,
+				QuotaBytes: *req.QuotaBytes,
+			}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			affected++
+		case "delete":
+			if heldSet[id] {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			if err := q.DeleteMailbox(c.Request.Context(), store.DeleteMailboxParams{
+				TenantID: tenantID,
+				ID:       id,
+			}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			if h.Vault != nil {
+				h.Vault.DeleteMailbox(tenantID, id)
+			}
+			affected++
+		}
+	}
+
+	if affected > 0 && h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"affected":    affected,
+		"skipped_ids": skippedIDs,
+	})
 }

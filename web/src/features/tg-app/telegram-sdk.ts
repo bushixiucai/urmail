@@ -80,7 +80,9 @@ export interface TelegramWebApp {
     offClick: (cb: () => void) => void;
   };
   HapticFeedback?: {
-    impactOccurred?: (style: "light" | "medium" | "heavy" | "rigid" | "soft") => void;
+    impactOccurred?: (
+      style: "light" | "medium" | "heavy" | "rigid" | "soft",
+    ) => void;
     notificationOccurred?: (type: "error" | "success" | "warning") => void;
     selectionChanged?: () => void;
   };
@@ -115,21 +117,38 @@ export function applyTelegramTheme(wa: TelegramWebApp | null): void {
   setVar("--tg-theme-bg-color", tp.bg_color);
   setVar("--tg-theme-secondary-bg-color", tp.secondary_bg_color);
   setVar("--tg-theme-section-bg-color", tp.section_bg_color ?? tp.bg_color);
-  setVar("--tg-theme-header-bg-color", tp.header_bg_color ?? tp.secondary_bg_color ?? tp.bg_color);
+  setVar(
+    "--tg-theme-header-bg-color",
+    tp.header_bg_color ?? tp.secondary_bg_color ?? tp.bg_color,
+  );
   setVar("--tg-theme-text-color", tp.text_color);
   setVar("--tg-theme-hint-color", tp.hint_color);
   setVar("--tg-theme-link-color", tp.link_color);
   setVar("--tg-theme-button-color", tp.button_color);
   setVar("--tg-theme-button-text-color", tp.button_text_color);
-  setVar("--tg-theme-accent-text-color", tp.accent_text_color ?? tp.link_color ?? tp.button_color);
-  setVar("--tg-theme-subtitle-text-color", tp.subtitle_text_color ?? tp.hint_color);
+  setVar(
+    "--tg-theme-accent-text-color",
+    tp.accent_text_color ?? tp.link_color ?? tp.button_color,
+  );
+  setVar(
+    "--tg-theme-subtitle-text-color",
+    tp.subtitle_text_color ?? tp.hint_color,
+  );
   setVar("--tg-theme-destructive-text-color", tp.destructive_text_color);
 
-  if (typeof wa.viewportStableHeight === "number" && wa.viewportStableHeight > 0) {
-    root.style.setProperty("--tg-viewport-stable-height", `${wa.viewportStableHeight}px`);
+  if (
+    typeof wa.viewportStableHeight === "number" &&
+    wa.viewportStableHeight > 0
+  ) {
+    root.style.setProperty(
+      "--tg-viewport-stable-height",
+      `${wa.viewportStableHeight}px`,
+    );
   }
-  const safeTop = (wa.safeAreaInset?.top ?? 0) + (wa.contentSafeAreaInset?.top ?? 0);
-  const safeBottom = (wa.safeAreaInset?.bottom ?? 0) + (wa.contentSafeAreaInset?.bottom ?? 0);
+  const safeTop =
+    (wa.safeAreaInset?.top ?? 0) + (wa.contentSafeAreaInset?.top ?? 0);
+  const safeBottom =
+    (wa.safeAreaInset?.bottom ?? 0) + (wa.contentSafeAreaInset?.bottom ?? 0);
   root.style.setProperty("--tg-safe-top", `${safeTop}px`);
   root.style.setProperty("--tg-safe-bottom", `${safeBottom}px`);
 
@@ -177,7 +196,10 @@ export function subscribeTelegramEvents(
 
 function ensureMobileFullscreen(wa: TelegramWebApp): void {
   const p = (wa.platform ?? "").toLowerCase();
-  if ((p === "android" || p === "android_x" || p === "ios") && !wa.isFullscreen) {
+  if (
+    (p === "android" || p === "android_x" || p === "ios") &&
+    !wa.isFullscreen
+  ) {
     try {
       wa.requestFullscreen?.();
     } catch {
@@ -186,7 +208,9 @@ function ensureMobileFullscreen(wa: TelegramWebApp): void {
   }
 }
 
-export async function loadTelegramSDK(timeoutMs = 2500): Promise<TelegramWebApp | null> {
+export async function loadTelegramSDK(
+  timeoutMs = 2500,
+): Promise<TelegramWebApp | null> {
   const existing = getTelegramWebApp();
   if (existing) {
     existing.ready();
@@ -240,7 +264,9 @@ export function hapticError(): void {
   getTelegramWebApp()?.HapticFeedback?.notificationOccurred?.("error");
 }
 
-export function hapticImpact(style: "light" | "medium" | "heavy" = "light"): void {
+export function hapticImpact(
+  style: "light" | "medium" | "heavy" = "light",
+): void {
   getTelegramWebApp()?.HapticFeedback?.impactOccurred?.(style);
 }
 
@@ -262,8 +288,14 @@ export function confirmTelegramAction(message: string): Promise<boolean> {
   return Promise.resolve(window.confirm(message));
 }
 
-export function openTelegramDownload(relativeOrAbsoluteUrl: string, filename: string): void {
-  const absUrl = new URL(relativeOrAbsoluteUrl, window.location.origin).toString();
+export function openTelegramDownload(
+  relativeOrAbsoluteUrl: string,
+  filename: string,
+): void {
+  const absUrl = new URL(
+    relativeOrAbsoluteUrl,
+    window.location.origin,
+  ).toString();
   const wa = getTelegramWebApp();
   if (wa?.downloadFile) {
     try {

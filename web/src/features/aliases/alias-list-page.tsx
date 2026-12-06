@@ -1,21 +1,24 @@
-import { useEffect, useState, useCallback, FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Share2, Plus, Trash2, Search } from "lucide-react";
+import { Plus, Share2, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { consoleQueryKeys } from "@/lib/query/keys";
+import {
+  DataTable,
+  DetailDrawer,
+  FilterBar,
+  InlineAlert,
+  PageHeader,
+} from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
   SelectContent,
@@ -23,15 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { toast } from "@/components/ui/toast";
 
 interface AliasItem {
   id: number;
@@ -49,535 +44,633 @@ interface DomainItem {
   fqdn: string;
 }
 
-const PAGE_SIZE = 10;
+interface AliasListResponse {
+  aliases: AliasItem[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+}
+
+const PAGE_SIZE = 20;
+
+function parseSenderLogins(raw: string): string[] {
+  const seen = new Set<string>();
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => {
+      if (!s || seen.has(s)) return false;
+      seen.add(s);
+      return true;
+    });
+}
 
 export function AliasListPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const auth = useOptionalAuth();
   const canWrite = auth ? auth.hasPermission("aliases:write") : true;
   const errorMessage = useApiErrorMessage();
-  const [aliases, setAliases] = useState<AliasItem[]>([]);
-  const [domains, setDomains] = useState<DomainItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Filters & pagination
   const [search, setSearch] = useState("");
+  const [domainFilter, setDomainFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
-  const [selectedDomainId, setSelectedDomainId] = useState<number | null>(null);
+  // Drawer state (create or edit)
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<AliasItem | null>(null);
+  const [selectedDomainId, setSelectedDomainId] = useState<string>("");
   const [localPart, setLocalPart] = useState("");
   const [target, setTarget] = useState("");
   const [senderLoginsInput, setSenderLoginsInput] = useState("");
   const [isCatchall, setIsCatchall] = useState(false);
-  const [isAdding, setIsAdding] = useState(false);
-  const [editing, setEditing] = useState<AliasItem | null>(null);
-  const [editTarget, setEditTarget] = useState("");
-  const [editSenderLoginsInput, setEditSenderLoginsInput] = useState("");
+  const [editActive, setEditActive] = useState(true);
 
-  const parseSenderLogins = (raw: string): string[] => {
-    const seen = new Set<string>();
-    return raw
-      .split(/[\s,;]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => {
-        if (!s || seen.has(s)) return false;
-        seen.add(s);
-        return true;
-      });
-  };
   const [deleteTarget, setDeleteTarget] = useState<AliasItem | null>(null);
-  const [notice, setNotice] = useState<{
-    variant: "error" | "info";
-    message: string;
-  } | null>(null);
+  const [batchDeleteIds, setBatchDeleteIds] = useState<number[] | null>(null);
 
-  const fetchData = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([
-      request<{ aliases: AliasItem[] }>("/api/v1/aliases"),
-      request<{ domains: DomainItem[] }>("/api/v1/domains"),
-    ])
-      .then(([aRes, dRes]) => {
-        setAliases(aRes.aliases || []);
-        const dList = dRes.domains || [];
-        setDomains(dList);
-        setSelectedDomainId((prev) =>
-          prev === null && dList.length > 0 ? dList[0].id : prev,
-        );
-      })
-      .catch((err: unknown) => {
-        setLoadError(errorMessage(err));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [errorMessage]);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  const handleCreate = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedDomainId || !target.trim()) return;
-    if (!isCatchall && !localPart.trim()) return;
-
-    setIsAdding(true);
-    try {
-      await request("/api/v1/aliases", {
-        method: "POST",
-        body: {
-          domain_id: selectedDomainId,
-          local_part: isCatchall ? "" : localPart.trim(),
-          target: target.trim(),
-          kind: isCatchall ? "catchall" : "alias",
-          sender_logins: isCatchall ? [] : parseSenderLogins(senderLoginsInput),
-        },
-      });
-
-      setLocalPart("");
-      setTarget("");
-      setSenderLoginsInput("");
-      setIsCatchall(false);
-      fetchData();
-    } catch (err: unknown) {
-      setNotice({
-        variant: "error",
-        message: `${t("page.aliases.create_failed")}: ${errorMessage(err)}`,
-      });
-    } finally {
-      setIsAdding(false);
-    }
+  const queryParams = {
+    q: search || undefined,
+    domain_id: domainFilter !== "all" ? domainFilter : undefined,
+    status: statusFilter !== "all" ? statusFilter : undefined,
+    page,
+    page_size: PAGE_SIZE,
   };
 
-  const handleDelete = async (alias: AliasItem) => {
-    setDeleteTarget(null);
-    try {
-      await request(`/api/v1/aliases/${alias.id}`, { method: "DELETE" });
-      fetchData();
-    } catch (err: unknown) {
-      setNotice({
-        variant: "error",
-        message: `${t("page.aliases.delete_failed")}: ${errorMessage(err)}`,
+  const { data: domainsData } = useQuery({
+    queryKey: consoleQueryKeys.domains({ page_size: 100 }),
+    queryFn: ({ signal }) =>
+      request<{ domains: DomainItem[] }>("/api/v1/domains?page_size=100", {
+        signal,
+      }),
+  });
+  const domains = domainsData?.domains ?? [];
+
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: consoleQueryKeys.aliases(queryParams),
+    queryFn: ({ signal }) => {
+      const qs = new URLSearchParams();
+      if (search) qs.set("q", search);
+      if (domainFilter !== "all") qs.set("domain_id", domainFilter);
+      if (statusFilter !== "all") qs.set("status", statusFilter);
+      qs.set("page", String(page));
+      qs.set("page_size", String(PAGE_SIZE));
+      return request<AliasListResponse>(`/api/v1/aliases?${qs.toString()}`, {
+        signal,
       });
-    }
+    },
+  });
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ["console", "aliases"] });
+    void queryClient.invalidateQueries({ queryKey: consoleQueryKeys.overview });
   };
 
-  const saveAlias = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!editing || isAdding) return;
-    setIsAdding(true);
-    try {
-      await request(`/api/v1/aliases/${editing.id}`, {
+  const createMutation = useMutation({
+    mutationFn: (payload: {
+      domain_id: number;
+      local_part: string;
+      target: string;
+      kind: string;
+      sender_logins: string[];
+    }) => request("/api/v1/aliases", { method: "POST", body: payload }),
+    onSuccess: () => {
+      setDrawerOpen(false);
+      toast.success(t("page.aliases.created", { defaultValue: "别名已创建" }));
+      invalidateAll();
+    },
+    onError: (err) =>
+      toast.error(`${t("page.aliases.create_failed")}: ${errorMessage(err)}`),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (args: {
+      id: number;
+      body: {
+        target: string;
+        active: boolean;
+        kind: string;
+        local_part: string;
+        sender_logins: string[];
+      };
+    }) =>
+      request(`/api/v1/aliases/${args.id}`, {
         method: "PATCH",
+        body: args.body,
+      }),
+    onSuccess: () => {
+      setDrawerOpen(false);
+      setEditing(null);
+      toast.success(t("page.settings.saved", { defaultValue: "已保存" }));
+      invalidateAll();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (alias: AliasItem) =>
+      request(`/api/v1/aliases/${alias.id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      toast.success(t("page.aliases.deleted", { defaultValue: "别名已删除" }));
+      invalidateAll();
+    },
+    onError: (err) => {
+      setDeleteTarget(null);
+      toast.error(`${t("page.aliases.delete_failed")}: ${errorMessage(err)}`);
+    },
+  });
+
+  const batchMutation = useMutation({
+    mutationFn: (payload: {
+      action: "enable" | "disable" | "delete";
+      ids: number[];
+    }) =>
+      request<{ affected: number; skipped_ids: number[] }>(
+        "/api/v1/aliases/batch",
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+    onSuccess: (res) => {
+      setRowSelection({});
+      setBatchDeleteIds(null);
+      toast.success(
+        t("console.batch.done", {
+          count: res.affected,
+          defaultValue: `已批量处理 ${res.affected} 项`,
+        }),
+      );
+      invalidateAll();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  const openCreateDrawer = () => {
+    setEditing(null);
+    setSelectedDomainId(
+      (prev) => prev || (domains.length > 0 ? String(domains[0].id) : ""),
+    );
+    setLocalPart("");
+    setTarget("");
+    setSenderLoginsInput("");
+    setIsCatchall(false);
+    setEditActive(true);
+    setDrawerOpen(true);
+  };
+
+  const openEditDrawer = (a: AliasItem) => {
+    setEditing(a);
+    setSelectedDomainId(String(a.domain_id));
+    setLocalPart(a.local_part);
+    setTarget(a.target);
+    setSenderLoginsInput((a.sender_logins || []).join(", "));
+    setIsCatchall(a.kind === "catchall");
+    setEditActive(a.active);
+    setDrawerOpen(true);
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!target.trim()) return;
+    if (editing) {
+      updateMutation.mutate({
+        id: editing.id,
         body: {
-          target: editTarget,
-          active: editing.active,
+          target: target.trim(),
+          active: editActive,
           kind: editing.kind,
           local_part: editing.local_part,
           sender_logins:
             editing.kind === "catchall"
               ? []
-              : parseSenderLogins(editSenderLoginsInput),
+              : parseSenderLogins(senderLoginsInput),
         },
       });
-      setEditing(null);
-      fetchData();
-    } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
-    } finally {
-      setIsAdding(false);
+      return;
     }
+    const domId = Number(selectedDomainId || domains[0]?.id);
+    if (!domId) return;
+    if (!isCatchall && !localPart.trim()) return;
+    createMutation.mutate({
+      domain_id: domId,
+      local_part: isCatchall ? "" : localPart.trim(),
+      target: target.trim(),
+      kind: isCatchall ? "catchall" : "alias",
+      sender_logins: isCatchall ? [] : parseSenderLogins(senderLoginsInput),
+    });
   };
 
-  const filtered = aliases.filter((a) => {
-    if (statusFilter === "active" && !a.active) return false;
-    if (statusFilter === "disabled" && a.active) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      const source = `${a.local_part}@${a.domain_fqdn}`.toLowerCase();
-      if (!source.includes(q) && !a.target.toLowerCase().includes(q)) {
-        return false;
-      }
-    }
-    return true;
-  });
+  const columns: ColumnDef<AliasItem, unknown>[] = [
+    {
+      id: "source",
+      header: t("page.aliases.field_source", { defaultValue: "别名地址" }),
+      cell: ({ row }) => {
+        const a = row.original;
+        return (
+          <div className="min-w-0 space-y-1">
+            <div className="font-medium text-foreground break-all">
+              {a.local_part
+                ? `${a.local_part}@${a.domain_fqdn}`
+                : `@${a.domain_fqdn} (Catchall)`}
+            </div>
+            {!!a.sender_logins?.length && (
+              <div className="text-xs text-muted-foreground break-all">
+                {t("page.aliases.sender_logins", {
+                  logins: a.sender_logins.join(", "),
+                })}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "target",
+      header: t("page.aliases.field_target"),
+      cell: ({ row }) => (
+        <span className="text-sm font-medium text-foreground break-all">
+          {row.original.target}
+        </span>
+      ),
+    },
+    {
+      id: "kind",
+      header: t("page.aliases.field_kind", { defaultValue: "类型" }),
+      cell: ({ row }) => (
+        <Badge variant="outline">
+          {t(`alias.kind.${row.original.kind}`, {
+            defaultValue: row.original.kind,
+          })}
+        </Badge>
+      ),
+    },
+    {
+      id: "status",
+      header: t("page.dashboard.status", { defaultValue: "状态" }),
+      cell: ({ row }) => (
+        <Badge variant={row.original.active ? "success" : "secondary"}>
+          {row.original.active ? t("status.active") : t("status.disabled")}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => (
+        <span className="sr-only">
+          {t("common.actions", { defaultValue: "操作" })}
+        </span>
+      ),
+      cell: ({ row }) => {
+        if (!canWrite) return null;
+        const a = row.original;
+        return (
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => openEditDrawer(a)}
+            >
+              {t("action.edit")}
+            </Button>
+            <Button
+              aria-label={t("action.delete")}
+              size="sm"
+              variant="ghost"
+              className="text-destructive hover:bg-destructive/10"
+              onClick={() => setDeleteTarget(a)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const aliases = data?.aliases ?? [];
+  const total = data?.total ?? aliases.length;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight">
-          {t("page.aliases.title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("page.aliases.subtitle")}
-        </p>
-      </div>
-
-      {/* Create Alias Card */}
-      {canWrite && (
-        <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            {t("page.aliases.create_title")}
-          </CardTitle>
-          <CardDescription>{t("page.aliases.create_desc")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={handleCreate}
-            className="grid gap-3 sm:grid-cols-4 items-end"
-          >
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">
-                {t("page.aliases.field_domain")}
-              </label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm"
-                value={selectedDomainId ?? ""}
-                onChange={(e) => setSelectedDomainId(Number(e.target.value))}
-                disabled={domains.length === 0}
-              >
-                {domains.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    @{d.fqdn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-muted-foreground">
-                  {t("page.aliases.field_local_part")}
-                </label>
-                <label className="text-[10px] text-muted-foreground flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isCatchall}
-                    onChange={(e) => {
-                      setIsCatchall(e.target.checked);
-                      if (e.target.checked) setSenderLoginsInput("");
-                    }}
-                  />
-                  {t("page.aliases.catchall")}
-                </label>
-              </div>
-              <Input
-                placeholder={
-                  isCatchall
-                    ? t("page.aliases.catchall_placeholder")
-                    : "contact"
-                }
-                value={isCatchall ? "" : localPart}
-                onChange={(e) => setLocalPart(e.target.value)}
-                disabled={isCatchall || domains.length === 0}
-                required={!isCatchall}
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">
-                {t("page.aliases.field_target")}
-              </label>
-              <Input
-                type="text"
-                placeholder="target@example.com, other@example.com"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                required
-                disabled={domains.length === 0}
-              />
-            </div>
-
-            <Button type="submit" disabled={isAdding || domains.length === 0}>
-              <Plus className="h-4 w-4 mr-1" />
-              {isAdding ? t("page.aliases.adding") : t("page.aliases.add")}
+      <PageHeader
+        title={t("page.aliases.title")}
+        description={t("page.aliases.subtitle")}
+        actions={
+          canWrite ? (
+            <Button
+              size="sm"
+              disabled={domains.length === 0}
+              onClick={openCreateDrawer}
+            >
+              <Plus className="h-4 w-4 mr-1.5" />
+              {t("page.aliases.add")}
             </Button>
+          ) : undefined
+        }
+      />
 
-            <div className="sm:col-span-4">
-              <label
-                htmlFor="alias-create-senders"
-                className="text-xs font-medium text-muted-foreground"
-              >
-                {t("page.aliases.field_sender_logins")}
-              </label>
-              <Input
-                placeholder="alice@example.com, bob@example.com"
-                id="alias-create-senders"
-                value={senderLoginsInput}
-                onChange={(e) => setSenderLoginsInput(e.target.value)}
-                disabled={isCatchall || domains.length === 0}
-              />
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-      )}
-
-      {/* Aliases List Table */}
-      <Card>
-        <CardHeader className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base">
-              {t("page.aliases.list_title")}
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-                <Input
-                  placeholder={t("action.search", {
-                    defaultValue: "搜索别名或目标...",
-                  })}
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
-                  className="h-8 pl-8 w-44 text-xs"
-                />
-              </div>
+      <FilterBar
+        search={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        searchPlaceholder={t("action.search", {
+          defaultValue: "搜索别名或目标...",
+        })}
+        hasActiveFilters={Boolean(
+          search || domainFilter !== "all" || statusFilter !== "all",
+        )}
+        onReset={() => {
+          setSearch("");
+          setDomainFilter("all");
+          setStatusFilter("all");
+          setPage(1);
+        }}
+        onRefresh={() => void refetch()}
+        refreshing={isFetching}
+        filters={
+          <>
+            {domains.length > 1 && (
               <Select
-                value={statusFilter}
+                value={domainFilter}
                 onValueChange={(v) => {
-                  setStatusFilter(v);
+                  setDomainFilter(v);
                   setPage(1);
                 }}
               >
-                <SelectTrigger className="h-8 w-28 text-xs">
+                <SelectTrigger className="h-8 w-40 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">
-                    {t("filter.all_status", { defaultValue: "全部状态" })}
+                    {t("filter.all_domains", { defaultValue: "全部域名" })}
                   </SelectItem>
-                  <SelectItem value="active">{t("status.active")}</SelectItem>
-                  <SelectItem value="disabled">
-                    {t("status.disabled")}
-                  </SelectItem>
+                  {domains.map((d) => (
+                    <SelectItem key={d.id} value={String(d.id)}>
+                      @{d.fqdn}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {loadError && (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center justify-between gap-2"
+            )}
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => {
+                setStatusFilter(v);
+                setPage(1);
+              }}
             >
-              <span>{loadError}</span>
-              <Button size="sm" variant="outline" onClick={fetchData}>
-                {t("action.retry")}
+              <SelectTrigger className="h-8 w-32 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  {t("filter.all_status", { defaultValue: "全部状态" })}
+                </SelectItem>
+                <SelectItem value="active">{t("status.active")}</SelectItem>
+                <SelectItem value="disabled">{t("status.disabled")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </>
+        }
+      />
+
+      {error && (
+        <InlineAlert
+          variant="destructive"
+          message={errorMessage(error)}
+          action={
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              {t("action.retry")}
+            </Button>
+          }
+        />
+      )}
+
+      <DataTable
+        columns={columns}
+        data={aliases}
+        getRowId={(a) => String(a.id)}
+        loading={isLoading}
+        emptyIcon={<Share2 className="h-5 w-5" />}
+        emptyTitle={t("page.aliases.empty")}
+        enableRowSelection={canWrite}
+        rowSelection={rowSelection}
+        onRowSelectionChange={setRowSelection}
+        bulkActions={(selected) => {
+          const ids = selected.map((a) => a.id);
+          return (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={batchMutation.isPending}
+                onClick={() => batchMutation.mutate({ action: "enable", ids })}
+              >
+                {t("page.domains.enable", { defaultValue: "启用" })}
               </Button>
-            </div>
-          )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={batchMutation.isPending}
+                onClick={() => batchMutation.mutate({ action: "disable", ids })}
+              >
+                {t("page.domains.disable", { defaultValue: "禁用" })}
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={batchMutation.isPending}
+                onClick={() => setBatchDeleteIds(ids)}
+              >
+                {t("action.delete")}
+              </Button>
+            </>
+          );
+        }}
+        pagination={{
+          page,
+          pageSize: PAGE_SIZE,
+          total,
+          onPageChange: setPage,
+        }}
+      />
 
-          {loading ? (
-            <div className="space-y-2">
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
-            </div>
-          ) : pageItems.length === 0 ? (
-            <EmptyState
-              icon={<Share2 className="h-6 w-6" />}
-              title={t("page.aliases.empty")}
-            />
-          ) : (
-            <div className="border rounded-md divide-y">
-              {pageItems.map((a) => (
-                <div
-                  key={a.id}
-                  className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Share2 className="h-5 w-5 text-muted-foreground shrink-0" />
-                    <div className="min-w-0">
-                      <div className="font-medium flex flex-wrap items-center gap-2 break-all">
-                        <span>
-                          {a.local_part
-                            ? `${a.local_part}@${a.domain_fqdn}`
-                            : `@${a.domain_fqdn} (Catchall)`}
-                        </span>
-                        <span className="text-xs text-muted-foreground">→</span>
-                        <span className="text-sm font-semibold text-primary">
-                          {a.target}
-                        </span>
-                      </div>
-                      {!!a.sender_logins?.length && (
-                        <p className="text-xs text-muted-foreground break-all mt-1">
-                          {t("page.aliases.sender_logins", {
-                            logins: a.sender_logins.join(", "),
-                          })}
-                        </p>
-                      )}
-                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-1">
-                        <Badge variant={a.active ? "success" : "secondary"}>
-                          {a.active ? t("status.active") : t("status.disabled")}
-                        </Badge>
-                        <Badge variant="outline">
-                          {t(`alias.kind.${a.kind}`, { defaultValue: a.kind })}
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-
-                  {canWrite && (
-                    <div className="flex gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditing(a);
-                          setEditTarget(a.target);
-                          setEditSenderLoginsInput(
-                            (a.sender_logins || []).join(", "),
-                          );
-                        }}
-                      >
-                        {t("action.edit")}
-                      </Button>
-                      <Button
-                        aria-label={t("action.delete")}
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteTarget(a)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
-              <span>
-                {safePage} / {totalPages} ({filtered.length})
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  {t("pagination.prev", { defaultValue: "上一页" })}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  {t("pagination.next", { defaultValue: "下一页" })}
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Edit Alias Dialog */}
-      <Dialog
-        open={editing !== null}
-        onOpenChange={(open) => !open && setEditing(null)}
+      {/* Create / Edit Alias Drawer */}
+      <DetailDrawer
+        open={drawerOpen}
+        onOpenChange={(open) => {
+          setDrawerOpen(open);
+          if (!open) setEditing(null);
+        }}
+        title={
+          editing
+            ? t("page.aliases.edit_title")
+            : t("page.aliases.create_title")
+        }
+        description={
+          editing
+            ? editing.local_part
+              ? `${editing.local_part}@${editing.domain_fqdn}`
+              : `@${editing.domain_fqdn} (Catchall)`
+            : t("page.aliases.create_desc")
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDrawerOpen(false)}
+            >
+              {t("action.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="alias-drawer-form"
+              disabled={createMutation.isPending || updateMutation.isPending}
+            >
+              {editing ? t("action.save") : t("page.aliases.add")}
+            </Button>
+          </>
+        }
       >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("page.aliases.edit_title")}</DialogTitle>
-          </DialogHeader>
-          {editing && (
-            <form onSubmit={saveAlias} className="space-y-4">
-              {!!editing.sender_logins?.length &&
-                editTarget.trim().toLowerCase() !== editing.target && (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    {t("page.aliases.sender_grants_revoked_on_edit")}
-                  </p>
-                )}
-              <div className="grid gap-1.5">
-                <label
-                  htmlFor="alias-edit-target"
-                  className="text-xs font-medium"
-                >
-                  {t("page.aliases.field_target")}
+        <form
+          id="alias-drawer-form"
+          onSubmit={handleSubmit}
+          className="space-y-4"
+        >
+          {!editing && (
+            <>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  {t("page.aliases.field_domain")}
                 </label>
-                <Input
-                  id="alias-edit-target"
-                  type="text"
-                  value={editTarget}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (
-                      next.trim().toLowerCase() !==
-                      editTarget.trim().toLowerCase()
-                    ) {
-                      setEditSenderLoginsInput("");
-                    }
-                    setEditTarget(next);
-                  }}
-                  required
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <label
-                  htmlFor="alias-edit-senders"
-                  className="text-xs font-medium"
+                <Select
+                  value={selectedDomainId || String(domains[0]?.id ?? "")}
+                  onValueChange={setSelectedDomainId}
                 >
-                  {t("page.aliases.field_sender_logins")}
-                </label>
-                <Input
-                  id="alias-edit-senders"
-                  placeholder="alice@example.com, bob@example.com"
-                  disabled={editing.kind === "catchall"}
-                  value={editSenderLoginsInput}
-                  onChange={(e) => setEditSenderLoginsInput(e.target.value)}
-                />
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {domains.map((d) => (
+                      <SelectItem key={d.id} value={String(d.id)}>
+                        @{d.fqdn}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
+
               <div className="flex items-center gap-2">
                 <Checkbox
-                  id="alias-edit-active"
-                  checked={editing.active}
-                  onCheckedChange={(checked) =>
-                    setEditing({ ...editing, active: checked === true })
-                  }
+                  id="alias-catchall-checkbox"
+                  checked={isCatchall}
+                  onCheckedChange={(checked) => {
+                    const next = checked === true;
+                    setIsCatchall(next);
+                    if (next) setSenderLoginsInput("");
+                  }}
                 />
                 <label
-                  htmlFor="alias-edit-active"
+                  htmlFor="alias-catchall-checkbox"
                   className="text-sm cursor-pointer"
                 >
-                  {t("state.active")}
+                  {t("page.aliases.catchall")}
                 </label>
               </div>
-              <DialogFooter className="gap-2">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => setEditing(null)}
-                >
-                  {t("action.cancel")}
-                </Button>
-                <Button type="submit" disabled={isAdding}>
-                  {t("action.save")}
-                </Button>
-              </DialogFooter>
-            </form>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  {t("page.aliases.field_local_part")}
+                </label>
+                <Input
+                  placeholder={
+                    isCatchall
+                      ? t("page.aliases.catchall_placeholder")
+                      : "contact"
+                  }
+                  value={isCatchall ? "" : localPart}
+                  onChange={(e) => setLocalPart(e.target.value)}
+                  disabled={isCatchall}
+                  required={!isCatchall}
+                />
+              </div>
+            </>
           )}
-        </DialogContent>
-      </Dialog>
+
+          {editing &&
+            !!editing.sender_logins?.length &&
+            target.trim().toLowerCase() !== editing.target && (
+              <InlineAlert
+                variant="warning"
+                message={t("page.aliases.sender_grants_revoked_on_edit")}
+              />
+            )}
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="alias-drawer-target"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {t("page.aliases.field_target")}
+            </label>
+            <Input
+              id="alias-drawer-target"
+              placeholder="target@example.com, other@example.com"
+              value={target}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (
+                  editing &&
+                  next.trim().toLowerCase() !== target.trim().toLowerCase()
+                ) {
+                  setSenderLoginsInput("");
+                }
+                setTarget(next);
+              }}
+              required
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="alias-drawer-senders"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {t("page.aliases.field_sender_logins")}
+            </label>
+            <Input
+              id="alias-drawer-senders"
+              placeholder="alice@example.com, bob@example.com"
+              disabled={isCatchall}
+              value={senderLoginsInput}
+              onChange={(e) => setSenderLoginsInput(e.target.value)}
+            />
+          </div>
+
+          {editing && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="alias-drawer-active"
+                checked={editActive}
+                onCheckedChange={(checked) => setEditActive(checked === true)}
+              />
+              <label
+                htmlFor="alias-drawer-active"
+                className="text-sm cursor-pointer"
+              >
+                {t("state.active")}
+              </label>
+            </div>
+          )}
+        </form>
+      </DetailDrawer>
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -587,15 +680,29 @@ export function AliasListPage() {
         confirmLabel={t("action.delete")}
         destructive
         onConfirm={() =>
-          deleteTarget ? handleDelete(deleteTarget) : Promise.resolve()
+          deleteTarget
+            ? deleteMutation.mutateAsync(deleteTarget).then(() => undefined)
+            : Promise.resolve()
         }
       />
 
-      <NoticeDialog
-        open={notice !== null}
-        onOpenChange={(open) => !open && setNotice(null)}
-        message={notice?.message ?? ""}
-        variant={notice?.variant}
+      <ConfirmDialog
+        open={batchDeleteIds !== null}
+        onOpenChange={(open) => !open && setBatchDeleteIds(null)}
+        title={t("page.aliases.delete_confirm_title")}
+        description={t("console.batch.delete_confirm", {
+          count: batchDeleteIds?.length ?? 0,
+          defaultValue: `确定删除选中的 ${batchDeleteIds?.length ?? 0} 条别名规则吗？`,
+        })}
+        confirmLabel={t("action.delete")}
+        destructive
+        onConfirm={() =>
+          batchDeleteIds
+            ? batchMutation
+                .mutateAsync({ action: "delete", ids: batchDeleteIds })
+                .then(() => undefined)
+            : Promise.resolve()
+        }
       />
     </div>
   );

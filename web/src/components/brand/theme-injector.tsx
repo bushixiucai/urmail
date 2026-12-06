@@ -119,17 +119,17 @@ export function ThemeInjector({ theme }: ThemeInjectorProps) {
       document.head.appendChild(styleEl);
     }
 
-    const entries = Object.entries(safe).map(
-      ([key, value]) => `--${key}: ${value};`,
-    );
+    const entries = Object.entries(safe)
+      .filter(
+        ([key]) =>
+          key !== "primary" && key !== "background" && key !== "foreground",
+      )
+      .map(([key, value]) => `--${key}: ${value};`);
     if (safe.primary) {
       const fg = contrastForeground(safe.primary);
       entries.push(`--brand-primary: ${safe.primary};`);
-      entries.push(`--vellum-cta: ${safe.primary};`);
-      entries.push(
-        `--vellum-cta-hover: color-mix(in oklch, ${safe.primary} 88%, black);`,
-      );
-      entries.push(`--vellum-cta-foreground: ${fg};`);
+      entries.push(`--console-brand-accent: ${safe.primary};`);
+      entries.push(`--console-brand-accent-foreground: ${fg};`);
     }
 
     styleEl.textContent = `:root { ${entries.join(" ")} }`;

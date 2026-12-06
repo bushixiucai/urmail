@@ -19,6 +19,19 @@ func TestTypedTelemetryRejectsPathsAndArbitraryCommands(t *testing.T) {
 			t.Fatalf("unsafe queue parameters accepted: %s", raw)
 		}
 	}
+	for _, raw := range []string{`{"queue_id":"ALL"}`, `{"queue_id":"all"}`, `{"queue_id":"-f"}`, `{"queue_id":"../etc"}`, `{"queue_id":"ABC;id"}`, `{"queue_id":"abc"}`, `{"queue_id":"` + strings.Repeat("A", 65) + `"}`, `{"queue_id":"ABCD1234","extra":1}`} {
+		if _, _, err := FlushPostfixQueue(json.RawMessage(raw)); err == nil {
+			t.Fatalf("unsafe queue flush parameters accepted: %s", raw)
+		}
+		if _, _, err := DeletePostfixQueueEntry(json.RawMessage(raw)); err == nil {
+			t.Fatalf("unsafe queue delete parameters accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{`{}`, `{"queue_id":""}`, `{"queue_id":"   "}`} {
+		if _, _, err := DeletePostfixQueueEntry(json.RawMessage(raw)); err == nil {
+			t.Fatalf("empty queue delete parameters accepted: %s", raw)
+		}
+	}
 }
 
 func TestLogCursorDrainsRenamedRotationAndDetectsGap(t *testing.T) {

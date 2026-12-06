@@ -156,11 +156,17 @@ export function JsonSchemaForm({
             setRawText(next);
             try {
               const parsed = JSON.parse(next) as Record<string, unknown>;
-              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              if (
+                parsed &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed)
+              ) {
                 setRawError(null);
                 onChange(parsed);
               } else {
-                setRawError(t("page.open_platform.plugins.invalid_json_object"));
+                setRawError(
+                  t("page.open_platform.plugins.invalid_json_object"),
+                );
               }
             } catch {
               setRawError(t("page.open_platform.plugins.invalid_json_object"));
@@ -222,9 +228,7 @@ function renderSchemaField(
         </div>
         <Switch
           checked={Boolean(currentVal)}
-          onCheckedChange={(checked) =>
-            onChange({ ...value, [key]: checked })
-          }
+          onCheckedChange={(checked) => onChange({ ...value, [key]: checked })}
         />
       </div>
     );
@@ -345,9 +349,7 @@ function renderSchemaField(
         required={isReq}
       />
       {prop.description && (
-        <p className="text-[11px] text-muted-foreground">
-          {prop.description}
-        </p>
+        <p className="text-[11px] text-muted-foreground">{prop.description}</p>
       )}
     </div>
   );

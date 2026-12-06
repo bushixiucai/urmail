@@ -91,7 +91,9 @@ describe("explicit DNS execution boundaries", () => {
   it("credentials use a password input, probe only on explicit save and clear the secret afterward", async () => {
     mockReads();
     render(<DomainDNSPanel domain={domain} />);
-    const token = await screen.findByLabelText("page.dns.token") as HTMLInputElement;
+    const token = (await screen.findByLabelText(
+      "page.dns.token",
+    )) as HTMLInputElement;
     expect(token.type).toBe("password");
     fireEvent.change(token, { target: { value: "ephemeral-secret" } });
     expect(state.request.mock.calls.every(([, opts]) => !opts?.method)).toBe(

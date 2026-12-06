@@ -59,7 +59,10 @@ export function saveTgAppPrefs(patch: Partial<TgAppPrefs>): TgAppPrefs {
   return next;
 }
 
-export function useTgAppPrefs(): [TgAppPrefs, (patch: Partial<TgAppPrefs>) => void] {
+export function useTgAppPrefs(): [
+  TgAppPrefs,
+  (patch: Partial<TgAppPrefs>) => void,
+] {
   const [prefs, setPrefs] = useState<TgAppPrefs>(() => loadTgAppPrefs());
 
   const updatePrefs = useCallback((patch: Partial<TgAppPrefs>) => {

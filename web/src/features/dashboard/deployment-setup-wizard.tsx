@@ -477,7 +477,9 @@ export function DeploymentSetupWizard({
           <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">
-                {t("domains.wizard.fqdn_label", { defaultValue: "域名 (FQDN)" })}
+                {t("domains.wizard.fqdn_label", {
+                  defaultValue: "域名 (FQDN)",
+                })}
               </label>
               <Input
                 value={fqdn}
@@ -628,7 +630,10 @@ export function DeploymentSetupWizard({
             )}
 
             {dnsMode === "manual" && createdDomain && dnsGuidance && (
-              <DNSGuidanceRecords fqdn={normalizedFqdn} guidance={dnsGuidance} />
+              <DNSGuidanceRecords
+                fqdn={normalizedFqdn}
+                guidance={dnsGuidance}
+              />
             )}
 
             {dnsMode === "managed" && createdDomain && (
@@ -700,7 +705,7 @@ export function DeploymentSetupWizard({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <Button asChild variant="default" onClick={handleFinish}>
-                <Link to="/mailboxes">
+                <Link to="/console/mailboxes">
                   <Mail className="h-4 w-4 mr-2" />
                   {t("page.dashboard.create_mailbox", {
                     defaultValue: "前往创建首个邮箱",
@@ -725,7 +730,9 @@ export function DeploymentSetupWizard({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))}
+              onClick={() =>
+                setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))
+              }
               disabled={submitting}
             >
               {t("action.back", { defaultValue: "上一步" })}

@@ -30,7 +30,8 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { toast } from "@/components/ui/toast";
 import {
   Select,
   SelectContent,
@@ -73,10 +74,6 @@ export function SsoSection() {
   const [loadingRuns, setLoadingRuns] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<SsoProvider | null>(null);
-  const [notice, setNotice] = useState<{
-    variant: "error" | "info";
-    message: string;
-  } | null>(null);
 
   const loadProviders = useCallback(async () => {
     setLoading(true);
@@ -123,10 +120,7 @@ export function SsoSection() {
     try {
       parsedCfg = JSON.parse(configJson) as Record<string, unknown>;
     } catch {
-      setNotice({
-        variant: "error",
-        message: t("page.open_platform.plugins.invalid_json_object"),
-      });
+      toast.error(t("page.open_platform.plugins.invalid_json_object"));
       return;
     }
     setCreating(true);
@@ -144,7 +138,7 @@ export function SsoSection() {
       setName("");
       await loadProviders();
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     } finally {
       setCreating(false);
     }
@@ -158,7 +152,7 @@ export function SsoSection() {
       });
       await loadProviders();
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -172,7 +166,7 @@ export function SsoSection() {
       await loadProviders();
     } catch (err: unknown) {
       setDeleteTarget(null);
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -197,7 +191,7 @@ export function SsoSection() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -206,14 +200,13 @@ export function SsoSection() {
       await request(`/api/open/v1/sso/providers/${provider.id}/sync`, {
         method: "POST",
       });
-      setNotice({
-        variant: "info",
-        message: t("page.open_platform.sso.sync_completed", {
+      toast.success(
+        t("page.open_platform.sso.sync_completed", {
           name: provider.name,
         }),
-      });
+      );
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -319,7 +312,9 @@ export function SsoSection() {
                       <div className="flex items-center gap-2">
                         <Switch
                           checked={provider.enabled}
-                          onCheckedChange={() => void handleToggleEnabled(provider)}
+                          onCheckedChange={() =>
+                            void handleToggleEnabled(provider)
+                          }
                           aria-label={provider.name}
                         />
                         <Badge
@@ -533,15 +528,6 @@ export function SsoSection() {
         confirmLabel={t("action.delete")}
         destructive
         onConfirm={handleDelete}
-      />
-
-      <NoticeDialog
-        open={Boolean(notice)}
-        onOpenChange={(open) => {
-          if (!open) setNotice(null);
-        }}
-        message={notice?.message ?? ""}
-        variant={notice?.variant ?? "info"}
       />
     </div>
   );

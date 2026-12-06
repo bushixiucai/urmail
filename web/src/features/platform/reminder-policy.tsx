@@ -14,7 +14,7 @@ export function ReminderPolicy() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    request<{ days: number[] }>("/api/v1/platform/reminder-policy", {
+    request<{ days: number[] }>("/api/v1/notifications/reminder-policy", {
       signal: controller.signal,
     })
       .then((value) => {
@@ -51,7 +51,7 @@ export function ReminderPolicy() {
           return;
         }
         setBusy(true);
-        request<{ days: number[] }>("/api/v1/platform/reminder-policy", {
+        request<{ days: number[] }>("/api/v1/notifications/reminder-policy", {
           method: "PUT",
           body: { days: values.map(Number) },
         })

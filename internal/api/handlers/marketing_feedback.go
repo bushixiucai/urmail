@@ -43,7 +43,13 @@ func (h *MarketingHandler) PreviewCampaign(c *gin.Context) {
 
 // ResolveAttempt requires an explicit platform finding before retrying uncertain SMTP.
 func (h *MarketingHandler) ResolveAttempt(c *gin.Context) {
-	tenant, ok := marketingID(c, "id")
+	var tenant int64
+	var ok bool
+	if c.Param("id") != "" {
+		tenant, ok = marketingID(c, "id")
+	} else {
+		tenant, ok = marketingTenant(c)
+	}
 	if !ok {
 		return
 	}

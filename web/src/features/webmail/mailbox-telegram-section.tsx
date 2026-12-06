@@ -1,12 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Copy,
-  ExternalLink,
-  RefreshCw,
-  Send,
-  Unlink,
-} from "lucide-react";
+import { Copy, ExternalLink, RefreshCw, Send, Unlink } from "lucide-react";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +34,10 @@ interface MailboxTelegramBindTokenResponse {
 
 async function mailboxTelegramRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  options: {
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    body?: unknown;
+  } = {},
 ): Promise<T> {
   const token = getMailboxToken();
   if (!token) {
@@ -304,7 +301,9 @@ export function MailboxTelegramSection() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => void handleCopyCommand(`/bind ${bindToken.token}`)}
+                  onClick={() =>
+                    void handleCopyCommand(`/bind ${bindToken.token}`)
+                  }
                 >
                   <Copy className="h-3.5 w-3.5 mr-1" />
                   {t("action.copy")}
@@ -390,7 +389,9 @@ export function MailboxTelegramSection() {
                 </div>
               </div>
               <Switch
-                checked={summaryDisabled ? false : binding.auto_summary_on_match}
+                checked={
+                  summaryDisabled ? false : binding.auto_summary_on_match
+                }
                 disabled={busy || summaryDisabled}
                 onCheckedChange={(checked) =>
                   void patchBinding({ auto_summary_on_match: checked })
@@ -400,7 +401,10 @@ export function MailboxTelegramSection() {
             </div>
           </div>
 
-          <form onSubmit={handleSaveFilters} className="space-y-3 border-t pt-3">
+          <form
+            onSubmit={handleSaveFilters}
+            className="space-y-3 border-t pt-3"
+          >
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1">
                 <span className="text-xs font-medium">

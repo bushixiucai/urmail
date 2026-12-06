@@ -87,17 +87,51 @@ func (h *AliasHandler) List(c *gin.Context) {
 		return
 	}
 
+	p := parsePageParams(c, 20)
+	domainFilter := int64(0)
+	if raw := strings.TrimSpace(c.Query("domain_id")); raw != "" && raw != "all" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
+			domainFilter = v
+		}
+	}
+	kindFilter := strings.TrimSpace(c.Query("kind"))
+
 	items := make([]AliasResponse, 0, len(aliases))
 	for _, a := range aliases {
 		if !domainAllowed(c, a.DomainID) {
 			continue
+		}
+		if domainFilter > 0 && a.DomainID != domainFilter {
+			continue
+		}
+		if p.Status == "active" && !a.Active {
+			continue
+		}
+		if p.Status == "disabled" && a.Active {
+			continue
+		}
+		if kindFilter != "" && kindFilter != "all" && a.Kind != kindFilter {
+			continue
+		}
+		if p.Query != "" {
+			source := strings.ToLower(a.LocalPart + "@" + a.DomainFqdn)
+			if !strings.Contains(source, p.Query) &&
+				!strings.Contains(strings.ToLower(a.Target), p.Query) {
+				continue
+			}
 		}
 		items = append(items, newAliasResponse(
 			a.ID, a.DomainID, a.DomainFqdn, a.LocalPart, a.Target, a.Kind, a.Active, timeutil.FromMicro(a.CreatedAt), a.SenderLogins,
 		))
 	}
 
-	c.JSON(http.StatusOK, gin.H{"aliases": items})
+	paged, total := slicePage(items, p.Page, p.PageSize)
+	c.JSON(http.StatusOK, gin.H{
+		"aliases":   paged,
+		"total":     total,
+		"page":      p.Page,
+		"page_size": p.PageSize,
+	})
 }
 
 // CreateAliasRequest defines the tenant mail management contract.
@@ -505,4 +539,82 @@ func (h *AliasHandler) Update(c *gin.Context) {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
 	c.JSON(200, gin.H{"alias": newAliasResponse(row.ID, row.DomainID, existing.DomainFqdn, row.LocalPart, row.Target, row.Kind, row.Active, timeutil.FromMicro(row.CreatedAt), row.SenderLogins)})
+}
+
+// BatchAliasesRequest defines batch operations on aliases.
+type BatchAliasesRequest struct {
+	Action string  `json:"action" binding:"required"`
+	IDs    []int64 `json:"ids" binding:"required,min=1,max=100"`
+}
+
+// Batch executes enable, disable, or delete across up to 100 authorized aliases.
+func (h *AliasHandler) Batch(c *gin.Context) {
+	q := requestStore[aliasUpdateStore](c, nil)
+	if q == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	tid, ok := middleware.GetTenantID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+		return
+	}
+	var req BatchAliasesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+	if req.Action != "enable" && req.Action != "disable" && req.Action != "delete" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
+		return
+	}
+
+	var affected int
+	skippedIDs := make([]int64, 0)
+	seen := make(map[int64]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		existing, err := q.GetAliasByID(c.Request.Context(), store.GetAliasByIDParams{TenantID: tid, ID: id})
+		if err != nil {
+			skippedIDs = append(skippedIDs, id)
+			continue
+		}
+		if !domainAllowed(c, existing.DomainID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "DOMAIN_SCOPE_FORBIDDEN", "message": "error.DOMAIN_SCOPE_FORBIDDEN"}})
+			return
+		}
+		switch req.Action {
+		case "enable", "disable":
+			active := req.Action == "enable"
+			if _, err := q.UpdateAlias(c.Request.Context(), store.UpdateAliasParams{
+				TenantID:  tid,
+				ID:        id,
+				LocalPart: existing.LocalPart,
+				Target:    existing.Target,
+				Kind:      existing.Kind,
+				Active:    active,
+			}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			affected++
+		case "delete":
+			if err := q.DeleteAlias(c.Request.Context(), store.DeleteAliasParams{TenantID: tid, ID: id}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			affected++
+		}
+	}
+
+	if affected > 0 && h.Reconcile != nil {
+		middleware.AfterCommit(c, h.Reconcile.Trigger)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"affected":    affected,
+		"skipped_ids": skippedIDs,
+	})
 }

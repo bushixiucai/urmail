@@ -37,7 +37,7 @@ func TestQuarantineHasRequestIdentityLogsAndHealthState(t *testing.T) {
 	if json.Unmarshal(health.Body.Bytes(), &state) != nil || state["quarantined"] != true {
 		t.Fatalf("quarantine health state missing %s", health.Body)
 	}
-	for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/logout", "/api/v1/auth/switch-tenant"} {
+	for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/logout"} {
 		allowed := httptest.NewRecorder()
 		r.ServeHTTP(allowed, httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(`{}`)))
 		if strings.Contains(allowed.Body.String(), "RESTORE_QUARANTINED") {

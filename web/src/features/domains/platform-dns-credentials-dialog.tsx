@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -171,7 +172,7 @@ export function PlatformDNSCredentialsDialog({
     if (!ts) return "";
     const parsed = new Date(ts);
     if (Number.isNaN(parsed.getTime())) return ts;
-    return parsed.toLocaleString();
+    return formatH23DateTime(parsed);
   };
 
   return (

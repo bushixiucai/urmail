@@ -23,7 +23,8 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { ConfirmDialog, NoticeDialog } from "@/components/ui/notice-dialog";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { toast } from "@/components/ui/toast";
 import {
   Select,
   SelectContent,
@@ -143,10 +144,6 @@ export function PersonalTokensSection({
   );
   const [revokeOAuthTarget, setRevokeOAuthTarget] =
     useState<OAuthAuthorizationSummary | null>(null);
-  const [notice, setNotice] = useState<{
-    variant: "error" | "info";
-    message: string;
-  } | null>(null);
 
   const loadPats = useCallback(async () => {
     setLoadingPats(true);
@@ -181,9 +178,12 @@ export function PersonalTokensSection({
     void loadPats();
     void loadAuths();
     if (authMode === "panel") {
-      request<{ items?: MailboxSummary[] }>("/api/open/v1/mailboxes?limit=100", {
-        cache: "no-store",
-      })
+      request<{ items?: MailboxSummary[] }>(
+        "/api/open/v1/mailboxes?limit=100",
+        {
+          cache: "no-store",
+        },
+      )
         .then((res) => {
           const items = res.items ?? [];
           setMailboxes(items);
@@ -204,7 +204,9 @@ export function PersonalTokensSection({
       const mailboxIdNum = Number(patMailboxId);
       const body = {
         name: patName.trim(),
-        ...(authMode === "panel" && Number.isFinite(mailboxIdNum) && mailboxIdNum > 0
+        ...(authMode === "panel" &&
+        Number.isFinite(mailboxIdNum) &&
+        mailboxIdNum > 0
           ? { mailbox_id: mailboxIdNum }
           : {}),
         scopes: patScopes,
@@ -225,7 +227,7 @@ export function PersonalTokensSection({
       if (tok) setRevealedSecret(tok);
       await loadPats();
     } catch (err: unknown) {
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     } finally {
       setCreating(false);
     }
@@ -243,7 +245,7 @@ export function PersonalTokensSection({
       await loadPats();
     } catch (err: unknown) {
       setRevokePatTarget(null);
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -259,7 +261,7 @@ export function PersonalTokensSection({
       await loadAuths();
     } catch (err: unknown) {
       setRevokeOAuthTarget(null);
-      setNotice({ variant: "error", message: errorMessage(err) });
+      toast.error(errorMessage(err));
     }
   };
 
@@ -321,7 +323,9 @@ export function PersonalTokensSection({
                   <TableHead>{t("page.open_platform.common.prefix")}</TableHead>
                   <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
                   <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.created_at")}</TableHead>
+                  <TableHead>
+                    {t("page.open_platform.common.created_at")}
+                  </TableHead>
                   <TableHead className="text-right">
                     {t("page.open_platform.common.actions")}
                   </TableHead>
@@ -428,7 +432,9 @@ export function PersonalTokensSection({
                 <TableRow>
                   <TableHead>{t("page.open_platform.common.name")}</TableHead>
                   <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.created_at")}</TableHead>
+                  <TableHead>
+                    {t("page.open_platform.common.created_at")}
+                  </TableHead>
                   <TableHead className="text-right">
                     {t("page.open_platform.common.actions")}
                   </TableHead>
@@ -596,15 +602,6 @@ export function PersonalTokensSection({
         confirmLabel={t("page.open_platform.common.revoke")}
         destructive
         onConfirm={handleRevokeOAuth}
-      />
-
-      <NoticeDialog
-        open={Boolean(notice)}
-        onOpenChange={(open) => {
-          if (!open) setNotice(null);
-        }}
-        message={notice?.message ?? ""}
-        variant={notice?.variant ?? "info"}
       />
     </div>
   );

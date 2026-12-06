@@ -16,7 +16,9 @@ import type {
   ZoneMatchResult,
 } from "./types";
 
-export async function fetchDomains(signal?: AbortSignal): Promise<DomainItem[]> {
+export async function fetchDomains(
+  signal?: AbortSignal,
+): Promise<DomainItem[]> {
   const res = await request<{ domains: DomainItem[] }>("/api/v1/domains", {
     signal,
   });
@@ -68,9 +70,7 @@ export function deleteDomain(id: number): Promise<void> {
   return request<void>(`/api/v1/domains/${id}`, { method: "DELETE" });
 }
 
-function normalizeDNSCheck(
-  raw: Record<string, unknown>,
-): DNSCheckResult {
+function normalizeDNSCheck(raw: Record<string, unknown>): DNSCheckResult {
   const candidate =
     (raw.check as Record<string, unknown> | undefined) ??
     (raw.dns_health_detail as Record<string, unknown> | undefined) ??
@@ -209,7 +209,8 @@ export async function previewDNSPlan(
       status: String(res.status ?? "draft"),
       source_digest: String(res.source_digest ?? ""),
       before_records: (res.before_records as DNSPlan["before_records"]) ?? [],
-      desired_records: (res.desired_records as DNSPlan["desired_records"]) ?? [],
+      desired_records:
+        (res.desired_records as DNSPlan["desired_records"]) ?? [],
       changes: (res.changes as DNSPlan["changes"]) ?? {
         actions: [],
         conflicts: [],

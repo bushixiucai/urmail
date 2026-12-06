@@ -38,14 +38,14 @@ func TestRequireSuperAdminMiddleware(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 
-	req1 := httptest.NewRequest(http.MethodGet, "/non-super", nil)
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/non-super", nil)
 	w1 := httptest.NewRecorder()
 	r.ServeHTTP(w1, req1)
 	if w1.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-super-admin, got %d", w1.Code)
 	}
 
-	req2 := httptest.NewRequest(http.MethodGet, "/super", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/super", nil)
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusOK {
@@ -73,7 +73,7 @@ func TestCaddySitesPreviewAndMailProxyRejection(t *testing.T) {
 			{"path_pattern": "/api/*", "strip_prefix": true, "route_type": "reverse_proxy", "target": "http://127.0.0.1:9000"},
 		},
 	})
-	req := httptest.NewRequest(http.MethodPost, "/preview", bytes.NewReader(okBody))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/preview", bytes.NewReader(okBody))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -88,7 +88,7 @@ func TestCaddySitesPreviewAndMailProxyRejection(t *testing.T) {
 		"mode":         "reverse_proxy",
 		"upstream_url": "http://127.0.0.1:8080",
 	})
-	req2 := httptest.NewRequest(http.MethodPost, "/preview", bytes.NewReader(badPortBody))
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/preview", bytes.NewReader(badPortBody))
 	req2.Header.Set("Content-Type", "application/json")
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
@@ -102,7 +102,7 @@ func TestCaddySitesPreviewAndMailProxyRejection(t *testing.T) {
 		"dns_record_type":    "a_aaaa",
 		"cloudflare_proxied": true,
 	})
-	req3 := httptest.NewRequest(http.MethodPost, "/dns-probe", bytes.NewReader(mailProxyBody))
+	req3 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dns-probe", bytes.NewReader(mailProxyBody))
 	req3.Header.Set("Content-Type", "application/json")
 	w3 := httptest.NewRecorder()
 	r.ServeHTTP(w3, req3)
@@ -116,7 +116,7 @@ func TestCaddySitesPreviewAndMailProxyRejection(t *testing.T) {
 		"dns_record_type":    "a_aaaa",
 		"cloudflare_proxied": true,
 	})
-	req4 := httptest.NewRequest(http.MethodPost, "/dns-probe", bytes.NewReader(webProxyBody))
+	req4 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dns-probe", bytes.NewReader(webProxyBody))
 	req4.Header.Set("Content-Type", "application/json")
 	w4 := httptest.NewRecorder()
 	r.ServeHTTP(w4, req4)

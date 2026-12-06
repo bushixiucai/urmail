@@ -91,7 +91,7 @@ test("login and navigate the management pages", async ({ page }) => {
     await expect(page.locator("h2").first()).toBeVisible();
   }
 
-  await page.goto("/platform");
+  await page.goto("/console/system");
   await expect(page.locator("h2").first()).toBeVisible();
 
   expect(errors).toEqual([]);
