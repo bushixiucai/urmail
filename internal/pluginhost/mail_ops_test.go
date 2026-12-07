@@ -441,3 +441,122 @@ func serveMockSMTP(conn net.Conn, dataOut *strings.Builder) {
 		}
 	}
 }
+
+func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
+	ctx := context.Background()
+	env := &HostEnv{
+		ApprovedHosts:            []string{"imap.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = fmt.Fprintf(conn, "* OK Mock IMAP Ready\r\n")
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimRight(line, "\r\n")
+					parts := strings.SplitN(line, " ", 2)
+					if len(parts) < 2 {
+						continue
+					}
+					tag, cmd := parts[0], parts[1]
+					upper := strings.ToUpper(cmd)
+					switch {
+					case upper == "CAPABILITY":
+						_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK CAPABILITY\r\n", tag)
+					case strings.HasPrefix(upper, "LOGIN "):
+						_, _ = fmt.Fprintf(conn, "%s OK LOGIN\r\n", tag)
+					case strings.HasPrefix(upper, "SELECT "):
+						_, _ = fmt.Fprintf(conn, "* 5 EXISTS\r\n* OK [UIDVALIDITY 200] UIDs valid\r\n%s OK SELECT\r\n", tag)
+					case strings.HasPrefix(upper, "UID SEARCH "):
+						_, _ = fmt.Fprintf(conn, "* SEARCH 10 5 30 20 50 40\r\n%s OK SEARCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH "):
+						// Return headers for UIDs 30, 40, 50
+						for i, uid := range []int{30, 40, 50} {
+							hdr := fmt.Sprintf("Subject: Msg %d\r\nFrom: s@example.com\r\n\r\n", uid)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", i+1, uid, len(hdr), len(hdr), hdr)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case upper == "LOGOUT":
+						_, _ = fmt.Fprintf(conn, "* BYE\r\n%s OK LOGOUT\r\n", tag)
+						return
+					default:
+						_, _ = fmt.Fprintf(conn, "%s OK\r\n", tag)
+					}
+				}
+			}(s)
+			return c, nil
+		},
+	}
+
+	raw, _ := json.Marshal(plugingo.IMAPOpRequest{
+		Host:     "imap.example.com",
+		Port:     143,
+		TLSMode:  "plain",
+		Username: "alice@example.com",
+		Password: "pw",
+		Op:       "sync_uids",
+		Folder:   "INBOX",
+		SinceUID: 0,
+		Limit:    3,
+	})
+	resp := env.handleMailIMAPOp(ctx, raw)
+	if !resp.OK {
+		t.Fatalf("sync_uids failed: %+v", resp)
+	}
+	if len(resp.UIDs) != 3 || resp.UIDs[0] != 30 || resp.UIDs[1] != 40 || resp.UIDs[2] != 50 {
+		t.Fatalf("expected newest 3 UIDs [30 40 50], got %v", resp.UIDs)
+	}
+}
+
+func TestToHostIMAPMessageDecoding(t *testing.T) {
+	// "测试主题" in UTF-8 base64 = 5rWL6K+V5Li76aKY
+	// "测试主题" in GBK/GB18030 = \xb2\xe2\xca\xd4\xd6\xf7\xcc\xe2 -> base64: suLK1Nb3zOI=
+	// "支付宝" in GBK = \xd6\xa7\xb8\xb6\xb1\xa6 -> base64: 1qe4trGm
+	// "系统" in GB2312 Q-encoding = =CF=B5=CD=B3
+	raw := strings.Join([]string{
+		"Subject: =?UTF-8?B?5rWL6K+V5Li76aKY?= =?gb2312?Q?=CF=B5=CD=B3?=",
+		"From: =?GBK?B?1qe4trGm?= <alipay@mail.alipay.com>",
+		"To: =?gb18030?B?suLK1Nb3zOI=?= <user@example.com>",
+		"Date: Wed, 03 Sep 2014 20:40:00 +0800",
+		"Content-Type: multipart/mixed; boundary=abc",
+		"",
+		"",
+	}, "\r\n")
+
+	msg := toHostIMAPMessage(hostIMAPFetched{UID: 101, Raw: []byte(raw)}, 1, false)
+	if msg.Subject != "测试主题系统" {
+		t.Fatalf("unexpected decoded subject: %q", msg.Subject)
+	}
+	if !strings.Contains(msg.From, "支付宝") || !strings.Contains(msg.From, "alipay@mail.alipay.com") {
+		t.Fatalf("unexpected decoded from: %q", msg.From)
+	}
+	if strings.Contains(msg.From, "=?") {
+		t.Fatalf("from still contains encoded-word: %q", msg.From)
+	}
+	if len(msg.To) != 1 || msg.To[0] != "user@example.com" {
+		t.Fatalf("unexpected decoded to: %v", msg.To)
+	}
+	if !msg.HasAttachments {
+		t.Fatalf("expected HasAttachments=true")
+	}
+
+	// Raw unencoded GBK bytes in Subject and From
+	rawGBK := "Subject: \xb2\xe2\xca\xd4\xd6\xf7\xcc\xe2\r\nFrom: \xd6\xa7\xb8\xb6\xb1\xa6 <pay@example.com>\r\n\r\n"
+	msgGBK := toHostIMAPMessage(hostIMAPFetched{UID: 102, Raw: []byte(rawGBK)}, 1, false)
+	if msgGBK.Subject != "测试主题" {
+		t.Fatalf("unexpected raw GBK subject: %q", msgGBK.Subject)
+	}
+	if !strings.Contains(msgGBK.From, "支付宝") || !strings.Contains(msgGBK.From, "pay@example.com") {
+		t.Fatalf("unexpected raw GBK from: %q", msgGBK.From)
+	}
+}

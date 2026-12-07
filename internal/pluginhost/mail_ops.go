@@ -19,11 +19,15 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/net/html/charset"
 
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
@@ -274,6 +278,7 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 				return plugingo.IMAPOpResponse{Error: err.Error()}
 			}
 			total = len(allUIDs)
+			slices.Sort(allUIDs)
 			slices.Reverse(allUIDs)
 			limit := req.Limit
 			if limit <= 0 {
@@ -296,6 +301,17 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 			}
 			for _, fm := range fetched {
 				msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+			}
+			if len(req.UIDs) == 0 {
+				slices.SortFunc(msgs, func(a, b plugingo.IMAPMessage) int {
+					if a.UID > b.UID {
+						return -1
+					}
+					if a.UID < b.UID {
+						return 1
+					}
+					return 0
+				})
 			}
 		}
 		return plugingo.IMAPOpResponse{
@@ -374,12 +390,13 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 			}
 			uids = filtered
 		}
+		slices.Sort(uids)
 		limit := req.Limit
 		if limit <= 0 || limit > maxMailFetchLimit {
 			limit = maxMailFetchLimit
 		}
 		if len(uids) > limit {
-			uids = uids[:limit]
+			uids = uids[len(uids)-limit:]
 		}
 		var msgs []plugingo.IMAPMessage
 		if len(uids) > 0 {
@@ -977,8 +994,15 @@ func parseHostFetchMessages(lines []string) []hostIMAPFetched {
 			Size:  int64(extractHostFetchUint32(line, "RFC822.SIZE ")),
 		}
 		if dt := extractHostFetchQuoted(line, "INTERNALDATE "); dt != "" {
-			if parsed, err := time.Parse("02-Jan-2006 15:04:05 -0700", dt); err == nil {
-				msg.InternalDate = &parsed
+			for _, layout := range []string{
+				"02-Jan-2006 15:04:05 -0700",
+				"_2-Jan-2006 15:04:05 -0700",
+				"2-Jan-2006 15:04:05 -0700",
+			} {
+				if parsed, err := time.Parse(layout, dt); err == nil {
+					msg.InternalDate = &parsed
+					break
+				}
 			}
 		}
 		if _, hasLit := parseHostTrailingLiteralSize(line); hasLit && i+1 < len(lines) {
@@ -1041,6 +1065,70 @@ func extractHostFetchQuoted(line, key string) string {
 	return val
 }
 
+var imapEncodedWordRE = regexp.MustCompile(`(?i)=\?[^?\s]+\?[bBqQ]\?[^\s?]*\?=`)
+
+func imapWordDecoder() *mime.WordDecoder {
+	return &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+}
+
+func decodeIMAPMIMEHeader(s string) string {
+	if s == "" {
+		return ""
+	}
+	dec := imapWordDecoder()
+	out, err := dec.DecodeHeader(s)
+	if err != nil {
+		out = imapEncodedWordRE.ReplaceAllStringFunc(s, func(word string) string {
+			decoded, err := dec.Decode(word)
+			if err != nil {
+				return word
+			}
+			return decoded
+		})
+	}
+	if !utf8.ValidString(out) {
+		if r, err := charset.NewReaderLabel("gb18030", strings.NewReader(out)); err == nil {
+			if decoded, readErr := io.ReadAll(r); readErr == nil && utf8.Valid(decoded) {
+				out = string(decoded)
+			}
+		}
+	}
+	return out
+}
+
+func decodeIMAPAddressHeader(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parser := &mail.AddressParser{WordDecoder: imapWordDecoder()}
+	addrs, err := parser.ParseList(raw)
+	if err != nil {
+		if single, singleErr := parser.Parse(raw); singleErr == nil {
+			addrs = []*mail.Address{single}
+		} else {
+			return decodeIMAPMIMEHeader(raw)
+		}
+	}
+	parts := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		name := strings.TrimSpace(decodeIMAPMIMEHeader(a.Name))
+		email := strings.TrimSpace(a.Address)
+		switch {
+		case name != "" && email != "":
+			parts = append(parts, strconv.Quote(name)+" <"+email+">")
+		case email != "":
+			parts = append(parts, email)
+		case name != "":
+			parts = append(parts, name)
+		}
+	}
+	if len(parts) == 0 {
+		return decodeIMAPMIMEHeader(raw)
+	}
+	return strings.Join(parts, ", ")
+}
+
 func toHostIMAPMessage(fm hostIMAPFetched, uidValidity uint32, includeRaw bool) plugingo.IMAPMessage {
 	out := plugingo.IMAPMessage{
 		UID:         fm.UID,
@@ -1056,18 +1144,23 @@ func toHostIMAPMessage(fm hostIMAPFetched, uidValidity uint32, includeRaw bool) 
 	if len(fm.Raw) > 0 {
 		if parsed, err := mail.ReadMessage(strings.NewReader(string(fm.Raw))); err == nil {
 			hdr := parsed.Header
-			out.Subject = hdr.Get("Subject")
+			out.Subject = decodeIMAPMIMEHeader(hdr.Get("Subject"))
 			out.MessageID = strings.TrimSpace(hdr.Get("Message-Id"))
 			out.InReplyTo = strings.TrimSpace(hdr.Get("In-Reply-To"))
-			out.From = hdr.Get("From")
-			if toList, err := hdr.AddressList("To"); err == nil {
-				for _, a := range toList {
-					out.To = append(out.To, a.Address)
+			out.From = decodeIMAPAddressHeader(hdr.Get("From"))
+			parser := &mail.AddressParser{WordDecoder: imapWordDecoder()}
+			if toRaw := hdr.Get("To"); toRaw != "" {
+				if toList, err := parser.ParseList(toRaw); err == nil {
+					for _, a := range toList {
+						out.To = append(out.To, a.Address)
+					}
 				}
 			}
-			if ccList, err := hdr.AddressList("Cc"); err == nil {
-				for _, a := range ccList {
-					out.Cc = append(out.Cc, a.Address)
+			if ccRaw := hdr.Get("Cc"); ccRaw != "" {
+				if ccList, err := parser.ParseList(ccRaw); err == nil {
+					for _, a := range ccList {
+						out.Cc = append(out.Cc, a.Address)
+					}
 				}
 			}
 			if dt, err := hdr.Date(); err == nil {

@@ -70,5 +70,27 @@ describe("mail-source-display helpers", () => {
         t,
       ).icon,
     ).toBe("sent");
+    expect(
+      classifyMailSourceFolder(
+        {
+          id: "Sent Messages",
+          name: "Sent Messages",
+          unreadCount: 0,
+          totalCount: 0,
+        },
+        t,
+      ),
+    ).toMatchObject({ group: "system", icon: "sent", displayName: "Sent" });
+    expect(
+      classifyMailSourceFolder(
+        {
+          id: "Deleted Messages",
+          name: "Deleted Messages",
+          unreadCount: 0,
+          totalCount: 0,
+        },
+        t,
+      ),
+    ).toMatchObject({ group: "system", icon: "trash", displayName: "Trash" });
   });
 });

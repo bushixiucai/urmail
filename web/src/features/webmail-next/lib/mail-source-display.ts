@@ -216,9 +216,11 @@ export function classifyMailSourceFolder(
   if (
     su === "\\sent" ||
     idUpper === "SENT" ||
+    idUpper === "SENT MESSAGES" ||
     nameUpper === "SENT" ||
     nameUpper === "SENT ITEMS" ||
-    nameUpper === "SENT MAIL"
+    nameUpper === "SENT MAIL" ||
+    nameUpper === "SENT MESSAGES"
   ) {
     return {
       folder,
@@ -241,8 +243,10 @@ export function classifyMailSourceFolder(
     su === "\\junk" ||
     idUpper === "SPAM" ||
     idUpper === "JUNK" ||
+    idUpper === "JUNK MESSAGES" ||
     nameUpper === "SPAM" ||
-    nameUpper === "JUNK EMAIL"
+    nameUpper === "JUNK EMAIL" ||
+    nameUpper === "JUNK MESSAGES"
   ) {
     return {
       folder,
@@ -255,8 +259,10 @@ export function classifyMailSourceFolder(
   if (
     su === "\\trash" ||
     idUpper === "TRASH" ||
+    idUpper === "DELETED MESSAGES" ||
     nameUpper === "TRASH" ||
-    nameUpper === "DELETED ITEMS"
+    nameUpper === "DELETED ITEMS" ||
+    nameUpper === "DELETED MESSAGES"
   ) {
     return {
       folder,
