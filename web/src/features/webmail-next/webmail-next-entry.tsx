@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getMailboxToken } from "@/features/webmail/mailbox-api";
 import "./extensions/mail-source";
@@ -8,11 +8,17 @@ import { WebmailSessionExpiredBanner } from "./components/webmail-session-expire
 import type { AppSuiteModule } from "./components/webmail-app-rail";
 import type { SettingsTab } from "./components/settings/webmail-settings-drawer";
 
-import { applySkinTokensToDocument } from "./theme-tokens";
+import {
+  applyThemeBootstrapTokens,
+  type ThemeBootstrapIdentity,
+  type ThemeBootstrapOptions,
+} from "./theme-tokens";
 
 interface ThemeBootstrapRecord {
   theme_type?: string;
   tokens?: unknown;
+  options?: ThemeBootstrapOptions;
+  identity?: ThemeBootstrapIdentity;
 }
 
 interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
@@ -72,6 +78,13 @@ export function WebmailNextEntry() {
       : "/api/v1/mailbox/theme/bootstrap";
   }, [fallbackThemeParam, previewThemeParam]);
 
+  const [themeOptions, setThemeOptions] = useState<
+    ThemeBootstrapOptions | undefined
+  >(undefined);
+  const [themeIdentity, setThemeIdentity] = useState<
+    ThemeBootstrapIdentity | undefined
+  >(undefined);
+
   useEffect(() => {
     if (typeof fetch !== "function" || typeof document === "undefined") {
       return;
@@ -101,9 +114,21 @@ export function WebmailNextEntry() {
         if (cancelled || !data || typeof data !== "object") return;
         const theme =
           data.theme && typeof data.theme === "object" ? data.theme : data;
-        if (theme.theme_type !== "skin") return;
+        const nextOptions = data.options ?? theme.options;
+        const nextIdentity = data.identity ?? theme.identity;
+        setThemeOptions(
+          nextOptions && typeof nextOptions === "object"
+            ? nextOptions
+            : undefined,
+        );
+        setThemeIdentity(
+          nextIdentity && typeof nextIdentity === "object"
+            ? nextIdentity
+            : undefined,
+        );
+        const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
         cleanupTokens?.();
-        cleanupTokens = applySkinTokensToDocument(theme.tokens);
+        cleanupTokens = applyThemeBootstrapTokens(skinTokens, nextIdentity);
       })
       .catch(() => {
         // Ignore 404 / network / abort errors gracefully so tests & fallback stay intact.
@@ -127,6 +152,8 @@ export function WebmailNextEntry() {
         initialModule={initialModule}
         initialSettingsTab={initialSettingsTab}
         initialOpenGuides={initialOpenGuides}
+        themeOptions={themeOptions}
+        themeIdentity={themeIdentity}
       />
     </WebmailErrorBoundary>
   );

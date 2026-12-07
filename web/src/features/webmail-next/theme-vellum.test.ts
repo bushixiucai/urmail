@@ -99,4 +99,53 @@ describe("theme-vellum tokens", () => {
       /--vellum-ink-read:\s*var\(--vellum-ink-secondary\)\s*;/i,
     );
   });
+
+  it("defines radius and font-stack presets scoped under .webmail-vellum-root", () => {
+    for (const preset of ["sharp", "standard", "rounded"]) {
+      expect(css).toContain(`.webmail-vellum-root[data-radius="${preset}"]`);
+    }
+    expect(css).toMatch(
+      /\.webmail-vellum-root\[data-radius="sharp"\]\s*\{[^}]*--vellum-radius-sm:\s*2px;[^}]*--vellum-radius-md:\s*4px;[^}]*--vellum-radius-lg:\s*6px;/s,
+    );
+    expect(css).toMatch(
+      /\.webmail-vellum-root\[data-radius="rounded"\]\s*\{[^}]*--vellum-radius-sm:\s*8px;[^}]*--vellum-radius-md:\s*12px;[^}]*--vellum-radius-lg:\s*16px;/s,
+    );
+
+    for (const stack of ["system", "sans", "serif", "cjk"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-font-stack="${stack}"]`,
+      );
+    }
+    expect(css).toContain("font-family: var(--vellum-font-family);");
+  });
+
+  it("defines CSS rules for all 5 Vellum layout axes", () => {
+    for (const sidebar of ["full", "rail", "floating"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-layout-sidebar="${sidebar}"]`,
+      );
+    }
+    for (const row of ["compact", "two_line", "card"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-layout-list-row="${row}"]`,
+      );
+    }
+    for (const pane of ["flat", "card"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-layout-reading-pane="${pane}"]`,
+      );
+    }
+    expect(css).toContain(".vellum-reading-pane");
+    for (const topbar of ["standalone", "merged"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-layout-topbar="${topbar}"]`,
+      );
+    }
+    for (const compose of ["dock", "modal", "fullscreen"]) {
+      expect(css).toContain(
+        `.webmail-vellum-root[data-layout-compose="${compose}"]`,
+      );
+    }
+    expect(css).toContain(".vellum-compose-surface");
+  });
 });

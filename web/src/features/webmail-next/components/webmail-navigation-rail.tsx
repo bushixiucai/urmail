@@ -436,7 +436,7 @@ export function WebmailNavigationRail({
     <aside
       data-testid="webmail-navigation-rail"
       data-collapsed={isCollapsed ? "true" : "false"}
-      className={`border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
+      className={`vellum-sidebar border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
         isCollapsed ? "w-16 items-center" : "w-56"
       }`}
     >

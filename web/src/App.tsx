@@ -2,6 +2,7 @@ import { Suspense, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   BrowserRouter,
+  Outlet,
   Route,
   Routes,
   Navigate,

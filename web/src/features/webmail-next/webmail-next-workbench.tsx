@@ -154,6 +154,10 @@ import type {
   ContextMenuFolder,
 } from "./components/webmail-row-context-menu";
 import { ApiRequestError } from "@/lib/api/client";
+import type {
+  ThemeBootstrapIdentity,
+  ThemeBootstrapOptions,
+} from "./theme-tokens";
 import "./theme-vellum.css";
 
 interface WebmailNextWorkbenchProps {
@@ -161,6 +165,8 @@ interface WebmailNextWorkbenchProps {
   initialModule?: AppSuiteModule;
   initialSettingsTab?: SettingsTab;
   initialOpenGuides?: boolean;
+  themeOptions?: ThemeBootstrapOptions;
+  themeIdentity?: ThemeBootstrapIdentity;
 }
 
 // Pure search query builder aligned with backend grammar (internal/webmail/search.go).
@@ -244,6 +250,8 @@ export function WebmailNextWorkbench({
   initialModule = "mail",
   initialSettingsTab,
   initialOpenGuides = false,
+  themeOptions,
+  themeIdentity,
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
@@ -782,11 +790,40 @@ export function WebmailNextWorkbench({
   const inboxUnseen = inboxFolder?.unseen ?? 0;
 
   const brand = usePublicBrand();
+  const effectiveBrand = useMemo(() => {
+    if (!brand || (!themeIdentity?.site_name && !themeIdentity?.logo_url)) {
+      return brand;
+    }
+    return {
+      ...brand,
+      ...(themeIdentity.site_name ? { name: themeIdentity.site_name } : {}),
+      ...(themeIdentity.logo_url ? { logo_url: themeIdentity.logo_url } : {}),
+    };
+  }, [brand, themeIdentity]);
   useEffect(() => {
-    const base = brand?.name || t("webmail_next.inbox");
+    const base =
+      themeIdentity?.site_name ||
+      effectiveBrand?.name ||
+      t("webmail_next.inbox");
     const title = inboxUnseen > 0 ? `(${inboxUnseen}) ${base}` : base;
     document.title = title;
-  }, [inboxUnseen, t, brand]);
+  }, [inboxUnseen, t, effectiveBrand, themeIdentity?.site_name]);
+
+  useEffect(() => {
+    if (
+      themeOptions?.color_mode_locked &&
+      (themeOptions.color_mode_default === "light" ||
+        themeOptions.color_mode_default === "dark") &&
+      themeMode !== themeOptions.color_mode_default
+    ) {
+      setThemeMode(themeOptions.color_mode_default);
+    }
+  }, [
+    themeOptions?.color_mode_locked,
+    themeOptions?.color_mode_default,
+    themeMode,
+    setThemeMode,
+  ]);
 
   const scheduledQuery = useQuery({
     queryKey: ["webmail", "scheduled"],
@@ -3550,10 +3587,27 @@ export function WebmailNextWorkbench({
       window.location.href = "/webmail/login";
     });
   };
+  const radiusOption = themeOptions?.radius ?? "standard";
+  const fontStackOption = themeOptions?.font_stack ?? "system";
+  const sidebarLayoutOption = themeOptions?.layout?.sidebar ?? "full";
+  const listRowLayoutOption = themeOptions?.layout?.list_row ?? "two_line";
+  const readingPaneLayoutOption = themeOptions?.layout?.reading_pane ?? "flat";
+  const topbarLayoutOption = themeOptions?.layout?.topbar ?? "standalone";
+  const composeLayoutOption = themeOptions?.layout?.compose ?? "dock";
+
   return (
-    <div className="webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden">
+    <div
+      className="webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden"
+      data-radius={radiusOption}
+      data-font-stack={fontStackOption}
+      data-layout-sidebar={sidebarLayoutOption}
+      data-layout-list-row={listRowLayoutOption}
+      data-layout-reading-pane={readingPaneLayoutOption}
+      data-layout-topbar={topbarLayoutOption}
+      data-layout-compose={composeLayoutOption}
+    >
       {/* FE-001 platform brand consumption: the title is unified by the effect above (unread prefix + brand name); theme and favicon inject via BrandAppearance. */}
-      <BrandAppearance brand={brand} applyTitle={false} />
+      <BrandAppearance brand={effectiveBrand} applyTitle={false} />
       {/* select-none stays on navigation, list rows and controls (they opt in
           individually); the reading-pane body must stay text-selectable for
           copy, so the workbench root must not disable selection globally. */}
@@ -4613,7 +4667,7 @@ export function WebmailNextWorkbench({
             {/* Pane 3: Reading Pane (Adaptive flex-1; full width on mobile or list mode when selected) */}
             <div
               data-testid="webmail-reading-pane-wrapper"
-              className={`flex-1 min-w-0 h-full bg-[var(--vellum-ground)] flex flex-col overflow-y-auto ${
+              className={`vellum-reading-pane flex-1 min-w-0 h-full bg-[var(--vellum-ground)] flex flex-col overflow-y-auto ${
                 selectedUid || selectedSourceMsg
                   ? "flex"
                   : desktopLayout === "list"

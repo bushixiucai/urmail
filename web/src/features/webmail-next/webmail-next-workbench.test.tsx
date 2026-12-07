@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { WebmailNextWorkbench } from "./webmail-next-workbench";
+import { WebmailNextEntry } from "./webmail-next-entry";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
@@ -3824,5 +3825,108 @@ describe("WebmailNextWorkbench QA origin & refresh lifecycle", () => {
       "INBOX",
       expect.objectContaining({ uids: [148], to: "Projects", uid_validity: 7 }),
     );
+  });
+});
+
+describe("WebmailNextEntry theme bootstrap options", () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    queryClient = createTestQueryClient();
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [{ name: "Inbox", name_enc: "INBOX", delimiter: "/" }],
+    });
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue({
+      messages: [],
+      total: 0,
+      limit: 100,
+      offset: 0,
+      uid_validity: 7,
+    });
+    vi.mocked(mailboxApi.getMailboxQuota).mockRejectedValue(new Error("quota"));
+    vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValue({
+      display_name: "User",
+      signature_text: "",
+      signature_html: "",
+      preferences: { allow_all_remote_images: false },
+      version: 1,
+      updated_at: "2026-11-06T00:00:00Z",
+      address: "me@example.com",
+    });
+    vi.mocked(mailboxApi.getMailboxRules).mockResolvedValue({
+      version: "v1",
+      state: "active",
+      rules: {
+        rules: [],
+        vacation: { enabled: false, subject: "", message: "", days: 1 },
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.getElementById("urmail-theme-tokens")?.remove();
+    cleanup();
+  });
+
+  it("mounts data-layout-*, data-radius, and data-font-stack from bootstrap options and applies identity primary color fallback", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/mailbox/theme/bootstrap")) {
+        return {
+          ok: true,
+          json: async () => ({
+            theme_type: "vellum",
+            options: {
+              radius: "rounded",
+              font_stack: "serif",
+              layout: {
+                sidebar: "floating",
+                list_row: "card",
+                reading_pane: "card",
+                topbar: "merged",
+                compose: "modal",
+              },
+            },
+            identity: {
+              primary_color_light: "#e11d48",
+              primary_color_dark: "#fb7185",
+              site_name: "Acme Mail",
+            },
+          }),
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({}),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/webmail"]}>
+          <WebmailNextEntry />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const root = container.querySelector(".webmail-vellum-root");
+    expect(root).not.toBeNull();
+
+    await waitFor(() => {
+      expect(root?.getAttribute("data-radius")).toBe("rounded");
+      expect(root?.getAttribute("data-font-stack")).toBe("serif");
+      expect(root?.getAttribute("data-layout-sidebar")).toBe("floating");
+      expect(root?.getAttribute("data-layout-list-row")).toBe("card");
+      expect(root?.getAttribute("data-layout-reading-pane")).toBe("card");
+      expect(root?.getAttribute("data-layout-topbar")).toBe("merged");
+      expect(root?.getAttribute("data-layout-compose")).toBe("modal");
+    });
+
+    const styleEl = document.getElementById("urmail-theme-tokens");
+    expect(styleEl?.textContent).toContain("--brand-primary: #e11d48;");
+    expect(styleEl?.textContent).toContain("--brand-primary: #fb7185;");
   });
 });
