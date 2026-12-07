@@ -27,8 +27,8 @@ import (
 )
 
 const (
-	officialPluginPublisher = "urmail-official"
-	officialPluginPubKeyB64 = "7sW2q+1G8k2V2m0w6sF7j9v2y4L8n1p3q5r7t9v1x3Y="
+	officialPluginPublisher = plugin.OfficialPublisher
+	officialPluginPubKeyB64 = plugin.OfficialPublicKeyB64
 )
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
