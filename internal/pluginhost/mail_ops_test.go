@@ -383,6 +383,10 @@ func serveMockIMAP(conn net.Conn) {
 			_, _ = fmt.Fprintf(conn, "* STATUS \"INBOX\" (UIDVALIDITY 100 UIDNEXT 43 MESSAGES 1 UNSEEN 1)\r\n%s OK STATUS\r\n", tag)
 		case strings.HasPrefix(upper, "SELECT "):
 			_, _ = fmt.Fprintf(conn, "* 1 EXISTS\r\n* OK [UIDVALIDITY 100] UIDs valid\r\n%s OK SELECT\r\n", tag)
+		case strings.HasPrefix(upper, "UID SEARCH SINCE "):
+			_, _ = fmt.Fprintf(conn, "* SEARCH 42\r\n%s OK SEARCH\r\n", tag)
+		case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "(UID INTERNALDATE)"):
+			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 INTERNALDATE \"06-Dec-2026 15:20:00 +0800\")\r\n%s OK FETCH\r\n", tag)
 		case strings.HasPrefix(upper, "FETCH ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
 			hdr := "Subject: Hello WASM\r\nFrom: sender@example.com\r\nTo: alice@example.com\r\n\r\n"
 			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n%s OK FETCH\r\n", len(hdr), len(hdr), hdr, tag)
@@ -447,7 +451,7 @@ func serveMockSMTP(conn net.Conn, dataOut *strings.Builder) {
 
 func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 	ctx := context.Background()
-	var seenCmds []string
+	searchReturns := "* SEARCH" // 1st run: empty UID SEARCH SINCE -> sequence-number tail fallback
 	env := &HostEnv{
 		ApprovedHosts:            []string{"imap.example.com"},
 		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
@@ -474,7 +478,6 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 					}
 					tag, cmd := parts[0], parts[1]
 					upper := strings.ToUpper(cmd)
-					seenCmds = append(seenCmds, upper)
 					switch {
 					case upper == "CAPABILITY":
 						_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK CAPABILITY\r\n", tag)
@@ -482,9 +485,19 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 						_, _ = fmt.Fprintf(conn, "%s OK LOGIN\r\n", tag)
 					case strings.HasPrefix(upper, "SELECT "):
 						_, _ = fmt.Fprintf(conn, "* 10789 EXISTS\r\n* OK [UIDVALIDITY 200] UIDs valid\r\n%s OK SELECT\r\n", tag)
-					case strings.HasPrefix(upper, "UID SEARCH "):
-						t.Errorf("unexpected UID SEARCH command: %s", cmd)
-						_, _ = fmt.Fprintf(conn, "%s BAD should not use UID SEARCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID SEARCH SINCE "):
+						_, _ = fmt.Fprintf(conn, "%s\r\n%s OK SEARCH\r\n", searchReturns, tag)
+					case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "(UID INTERNALDATE)"):
+						_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 500 INTERNALDATE \"06-Dec-2026 15:20:00 +0800\")\r\n")
+						_, _ = fmt.Fprintf(conn, "* 2 FETCH (UID 420 INTERNALDATE \"03-Dec-2026 10:00:00 +0800\")\r\n")
+						_, _ = fmt.Fprintf(conn, "* 3 FETCH (UID 10880 INTERNALDATE \"14-Dec-2020 01:20:04 +0800\")\r\n")
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH 500,420 "):
+						for i, uid := range []int{500, 420} {
+							hdr := fmt.Sprintf("Subject: Recent %d\r\nFrom: s@example.com\r\n\r\n", uid)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", i+1, uid, len(hdr), len(hdr), hdr)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
 					case strings.HasPrefix(upper, "FETCH 10787:10789 ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
 						for i, uid := range []int{50030, 50040, 50050} {
 							hdr := fmt.Sprintf("Subject: Msg %d\r\nFrom: s@example.com\r\n\r\n", uid)
@@ -530,10 +543,10 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 		t.Fatalf("sync_uids failed: %+v", resp)
 	}
 	if len(resp.UIDs) != 3 || resp.UIDs[0] != 50030 || resp.UIDs[1] != 50040 || resp.UIDs[2] != 50050 {
-		t.Fatalf("expected newest 3 UIDs [50030 50040 50050], got %v", resp.UIDs)
+		t.Fatalf("expected fallback newest 3 UIDs [50030 50040 50050], got %v", resp.UIDs)
 	}
 
-	// Incremental sync with SinceUID=50030 should use FETCH 10787:10789 (UID) and fetch only 50040, 50050.
+	// Incremental fallback when UID SEARCH SINCE is empty.
 	rawInc, _ := json.Marshal(plugingo.IMAPOpRequest{
 		Host:        "imap.example.com",
 		Port:        143,
@@ -552,6 +565,29 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 	}
 	if len(respInc.UIDs) != 2 || respInc.UIDs[0] != 50040 || respInc.UIDs[1] != 50050 {
 		t.Fatalf("expected incremental UIDs [50040 50050], got %v", respInc.UIDs)
+	}
+
+	// Non-monotonic UIDs (QQ Mail case): UID SEARCH SINCE returns 500, 420, 10880;
+	// even with SinceUID=10880, newest 2 by INTERNALDATE [500, 420] must be returned.
+	searchReturns = "* SEARCH 500 420 10880"
+	rawRecent, _ := json.Marshal(plugingo.IMAPOpRequest{
+		Host:        "imap.example.com",
+		Port:        143,
+		TLSMode:     "plain",
+		Username:    "alice@example.com",
+		Password:    "pw",
+		Op:          "sync_uids",
+		Folder:      "INBOX",
+		SinceUID:    10880,
+		UIDValidity: 200,
+		Limit:       2,
+	})
+	respRecent := env.handleMailIMAPOp(ctx, rawRecent)
+	if !respRecent.OK {
+		t.Fatalf("recent date sync_uids failed: %+v", respRecent)
+	}
+	if len(respRecent.UIDs) != 2 || respRecent.UIDs[0] != 500 || respRecent.UIDs[1] != 420 {
+		t.Fatalf("expected newest 2 UIDs by INTERNALDATE [500 420], got %v", respRecent.UIDs)
 	}
 }
 

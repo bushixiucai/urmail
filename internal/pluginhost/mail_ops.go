@@ -288,25 +288,41 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 			if limit > maxMailFetchLimit {
 				limit = maxMailFetchLimit
 			}
-			endSeq := sel.Exists - max(req.Offset, 0)
-			if endSeq >= 1 {
-				startSeq := max(1, endSeq-limit+1)
-				fetched, err := ic.seqFetchHeaders(startSeq, endSeq)
-				if err != nil {
-					return plugingo.IMAPOpResponse{Error: err.Error()}
-				}
-				for _, fm := range fetched {
-					msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
-				}
-				slices.SortFunc(msgs, func(a, b plugingo.IMAPMessage) int {
-					if a.UID > b.UID {
-						return -1
+			usedSince := false
+			if req.Offset == 0 {
+				if recentUIDs, searchErr := ic.findRecentUIDsByDate(limit); searchErr == nil && len(recentUIDs) > 0 {
+					fetched, err := ic.uidFetchHeaders(recentUIDs)
+					if err != nil {
+						return plugingo.IMAPOpResponse{Error: err.Error()}
 					}
-					if a.UID < b.UID {
-						return 1
+					for _, fm := range fetched {
+						msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
 					}
-					return 0
-				})
+					sortHostIMAPMessagesByDateDesc(msgs)
+					usedSince = true
+				}
+			}
+			if !usedSince {
+				endSeq := sel.Exists - max(req.Offset, 0)
+				if endSeq >= 1 {
+					startSeq := max(1, endSeq-limit+1)
+					fetched, err := ic.seqFetchHeaders(startSeq, endSeq)
+					if err != nil {
+						return plugingo.IMAPOpResponse{Error: err.Error()}
+					}
+					for _, fm := range fetched {
+						msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+					}
+					slices.SortFunc(msgs, func(a, b plugingo.IMAPMessage) int {
+						if a.UID > b.UID {
+							return -1
+						}
+						if a.UID < b.UID {
+							return 1
+						}
+						return 0
+					})
+				}
 			}
 		}
 		return plugingo.IMAPOpResponse{
@@ -384,7 +400,31 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 			uids []uint32
 			msgs []plugingo.IMAPMessage
 		)
-		if req.SinceUID == 0 || (req.UIDValidity != 0 && req.UIDValidity != sel.UIDValidity) {
+		if recentUIDs, searchErr := ic.findRecentUIDsByDate(limit); searchErr == nil && len(recentUIDs) > 0 {
+			fetched, err := ic.uidFetchHeaders(recentUIDs)
+			if err != nil {
+				return plugingo.IMAPOpResponse{Error: err.Error()}
+			}
+			for _, fm := range fetched {
+				uids = append(uids, fm.UID)
+				msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+			}
+			sortHostIMAPMessagesByDateDesc(msgs)
+			var firstDate, lastDate string
+			if len(msgs) > 0 {
+				firstDate = msgs[0].InternalDate
+				lastDate = msgs[len(msgs)-1].InternalDate
+			}
+			e.logger().Info("imap sync_uids",
+				"host", host,
+				"folder", folder,
+				"exists", sel.Exists,
+				"mode", "since",
+				"matched_count", len(msgs),
+				"first_date", firstDate,
+				"last_date", lastDate,
+			)
+		} else if req.SinceUID == 0 || (req.UIDValidity != 0 && req.UIDValidity != sel.UIDValidity) {
 			fetched, err := ic.seqFetchHeaders(startSeq, sel.Exists)
 			if err != nil {
 				return plugingo.IMAPOpResponse{Error: err.Error()}
@@ -394,24 +434,8 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 				msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
 			}
 			slices.Sort(uids)
-			var firstUID, lastUID uint32
-			if len(uids) > 0 {
-				firstUID = uids[0]
-				lastUID = uids[len(uids)-1]
-			}
-			e.logger().Info("imap sync_uids initial",
-				"host", host,
-				"folder", folder,
-				"exists", sel.Exists,
-				"uid_validity", sel.UIDValidity,
-				"start_seq", startSeq,
-				"end_seq", sel.Exists,
-				"fetched_count", len(uids),
-				"first_uid", firstUID,
-				"last_uid", lastUID,
-			)
 		} else {
-			tailUIDs, rawLines, err := ic.seqFetchUIDs(startSeq, sel.Exists)
+			tailUIDs, err := ic.seqFetchUIDs(startSeq, sel.Exists)
 			if err != nil {
 				return plugingo.IMAPOpResponse{Error: err.Error()}
 			}
@@ -429,42 +453,6 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 					msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
 				}
 			}
-			var tailFirst, tailLast uint32
-			if len(tailUIDs) > 0 {
-				tailFirst = tailUIDs[0]
-				tailLast = tailUIDs[len(tailUIDs)-1]
-			}
-			var rawFirst, rawLast string
-			if len(rawLines) > 0 {
-				rawFirst = truncateDiagString(rawLines[0], 120)
-				rawLast = truncateDiagString(rawLines[len(rawLines)-1], 120)
-			}
-			var probeSeq1, probeSeqLast string
-			if len(uids) == 0 {
-				if p1, pErr := ic.cmd("FETCH 1:1 (UID INTERNALDATE)"); pErr == nil && len(p1) > 0 {
-					probeSeq1 = truncateDiagString(p1[0], 120)
-				}
-				if pN, pErr := ic.cmd(fmt.Sprintf("FETCH %d:%d (UID INTERNALDATE)", sel.Exists, sel.Exists)); pErr == nil && len(pN) > 0 {
-					probeSeqLast = truncateDiagString(pN[0], 120)
-				}
-			}
-			e.logger().Info("imap sync_uids diagnostic",
-				"host", host,
-				"folder", folder,
-				"exists", sel.Exists,
-				"uid_validity", sel.UIDValidity,
-				"since_uid", req.SinceUID,
-				"start_seq", startSeq,
-				"end_seq", sel.Exists,
-				"tail_count", len(tailUIDs),
-				"tail_first_uid", tailFirst,
-				"tail_last_uid", tailLast,
-				"matched_count", len(uids),
-				"raw_first", rawFirst,
-				"raw_last", rawLast,
-				"probe_seq1", probeSeq1,
-				"probe_seq_last", probeSeqLast,
-			)
 		}
 		return plugingo.IMAPOpResponse{
 			OK:          true,
@@ -896,20 +884,13 @@ func (c *hostIMAPConn) selectFolder(folder string) (hostIMAPSelect, error) {
 	return res, nil
 }
 
-func truncateDiagString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen]
-}
-
-func (c *hostIMAPConn) seqFetchUIDs(startSeq, endSeq int) ([]uint32, []string, error) {
+func (c *hostIMAPConn) seqFetchUIDs(startSeq, endSeq int) ([]uint32, error) {
 	if startSeq <= 0 || endSeq < startSeq {
-		return nil, nil, nil
+		return nil, nil
 	}
 	lines, err := c.cmd(fmt.Sprintf("FETCH %d:%d (UID)", startSeq, endSeq))
 	if err != nil {
-		return nil, lines, err
+		return nil, err
 	}
 	var uids []uint32
 	for _, line := range lines {
@@ -922,7 +903,150 @@ func (c *hostIMAPConn) seqFetchUIDs(startSeq, endSeq int) ([]uint32, []string, e
 		}
 	}
 	slices.Sort(uids)
-	return uids, lines, nil
+	return uids, nil
+}
+
+func (c *hostIMAPConn) uidSearchSince(since time.Time) ([]uint32, error) {
+	lines, err := c.cmd("UID SEARCH SINCE " + since.UTC().Format("02-Jan-2006"))
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[uint32]struct{})
+	var uids []uint32
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* SEARCH") {
+			continue
+		}
+		for _, tok := range strings.Fields(line[len("* SEARCH"):]) {
+			if v, err := strconv.ParseUint(tok, 10, 32); err == nil && v > 0 {
+				u := uint32(v)
+				if _, ok := seen[u]; !ok {
+					seen[u] = struct{}{}
+					uids = append(uids, u)
+				}
+			}
+		}
+	}
+	return uids, nil
+}
+
+func parseHostIMAPInternalDate(dt string) (time.Time, bool) {
+	for _, layout := range []string{
+		"02-Jan-2006 15:04:05 -0700",
+		"_2-Jan-2006 15:04:05 -0700",
+		"2-Jan-2006 15:04:05 -0700",
+	} {
+		if parsed, err := time.Parse(layout, dt); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (c *hostIMAPConn) uidFetchInternalDates(uids []uint32) (map[uint32]time.Time, error) {
+	dates := make(map[uint32]time.Time, len(uids))
+	const chunkSize = 200
+	for start := 0; start < len(uids); start += chunkSize {
+		end := min(start+chunkSize, len(uids))
+		lines, err := c.cmd(fmt.Sprintf("UID FETCH %s (UID INTERNALDATE)", joinHostUIDSet(uids[start:end])))
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range lines {
+			upper := strings.ToUpper(line)
+			if !strings.HasPrefix(upper, "* ") || !strings.Contains(upper, " FETCH (") {
+				continue
+			}
+			uid := extractHostFetchUint32(line, "UID ")
+			if uid == 0 {
+				continue
+			}
+			if dt := extractHostFetchQuoted(line, "INTERNALDATE "); dt != "" {
+				if parsed, ok := parseHostIMAPInternalDate(dt); ok {
+					dates[uid] = parsed
+				}
+			}
+		}
+	}
+	return dates, nil
+}
+
+func (c *hostIMAPConn) findRecentUIDsByDate(limit int) ([]uint32, error) {
+	now := time.Now().UTC()
+	uids, err := c.uidSearchSince(now.AddDate(0, 0, -30))
+	if err != nil || len(uids) < limit {
+		if uids90, err90 := c.uidSearchSince(now.AddDate(0, 0, -90)); err90 == nil && len(uids90) > len(uids) {
+			uids = uids90
+			err = nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	const maxDateProbeUIDs = 1000
+	if len(uids) > maxDateProbeUIDs {
+		uids = uids[len(uids)-maxDateProbeUIDs:]
+	}
+	dates, err := c.uidFetchInternalDates(uids)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(uids, func(a, b uint32) int {
+		da, db := dates[a], dates[b]
+		if !da.Equal(db) {
+			if da.After(db) {
+				return -1
+			}
+			return 1
+		}
+		if a > b {
+			return -1
+		}
+		if a < b {
+			return 1
+		}
+		return 0
+	})
+	if len(uids) > limit {
+		uids = uids[:limit]
+	}
+	return uids, nil
+}
+
+func sortHostIMAPMessagesByDateDesc(msgs []plugingo.IMAPMessage) {
+	msgTime := func(m plugingo.IMAPMessage) time.Time {
+		if m.InternalDate != "" {
+			if t, err := time.Parse(time.RFC3339, m.InternalDate); err == nil {
+				return t
+			}
+		}
+		if m.Date != "" {
+			if t, err := time.Parse(time.RFC3339, m.Date); err == nil {
+				return t
+			}
+		}
+		return time.Time{}
+	}
+	slices.SortFunc(msgs, func(a, b plugingo.IMAPMessage) int {
+		ta, tb := msgTime(a), msgTime(b)
+		if !ta.Equal(tb) {
+			if ta.After(tb) {
+				return -1
+			}
+			return 1
+		}
+		if a.UID > b.UID {
+			return -1
+		}
+		if a.UID < b.UID {
+			return 1
+		}
+		return 0
+	})
 }
 
 func (c *hostIMAPConn) seqFetchHeaders(startSeq, endSeq int) ([]hostIMAPFetched, error) {
