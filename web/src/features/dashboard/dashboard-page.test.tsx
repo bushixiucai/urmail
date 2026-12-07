@@ -239,4 +239,90 @@ describe("DashboardPage", () => {
       "1",
     );
   });
+
+  it("renders system health strip, core assets 2x2 summary, and quick actions with links", async () => {
+    mockRequest.mockResolvedValue(baseOverview);
+    renderDashboard();
+
+    await screen.findByText("v1.2.0");
+
+    // Health strip items
+    const healthStrip = screen.getByLabelText("系统健康状态栏");
+    expect(healthStrip).toBeTruthy();
+    expect(screen.getByText("数据库:")).toBeTruthy();
+    expect(screen.getByText("3")).toBeTruthy(); // queue_depth
+
+    // Core Assets 2x2 Summary
+    expect(screen.getByText("3 / 4")).toBeTruthy();
+    expect(screen.getByText("17 / 18")).toBeTruthy();
+    expect(screen.getByText("6")).toBeTruthy();
+
+    // Quick Actions links
+    expect(
+      screen.getByRole("link", { name: "添加域名" }).getAttribute("href"),
+    ).toBe("/console/domains");
+    expect(
+      screen.getByRole("link", { name: "创建邮箱" }).getAttribute("href"),
+    ).toBe("/console/mailboxes");
+    expect(
+      screen.getByRole("link", { name: "自定义外观" }).getAttribute("href"),
+    ).toBe("/console/appearance/customize");
+    expect(
+      screen
+        .getByRole("link", { name: "系统设置与诊断" })
+        .getAttribute("href"),
+    ).toBe("/console/system?tab=diagnostics");
+  });
+
+  it("shows calm all-clear summary when platform is completely healthy", async () => {
+    mockRequest.mockResolvedValue({
+      ...baseOverview,
+      health: {
+        ...baseOverview.health,
+        queue_depth: 0,
+      },
+    });
+    renderDashboard();
+
+    expect(
+      await screen.findByText(
+        "系统运行正常，核心服务、证书与投递通道均处于健康状态。",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("当前无未处理的系统告警或异常事件")).toBeTruthy();
+  });
+
+  it("surfaces actionable warnings in Attention card for critical/warning states", async () => {
+    mockRequest.mockResolvedValue({
+      ...baseOverview,
+      platform: {
+        ...baseOverview.platform,
+        db_ok: false,
+        quarantined: true,
+        workers_held: true,
+      },
+      assets: {
+        ...baseOverview.assets,
+        storage_error: "statfs permission denied",
+      },
+      health: {
+        ...baseOverview.health,
+        queue_depth: 25,
+        certificates: {
+          expiring_30d: 2,
+          error_count: 1,
+        },
+      },
+    });
+    renderDashboard();
+
+    expect(await screen.findByText("数据库连接异常")).toBeTruthy();
+    expect(screen.getByText("平台处于隔离保护模式")).toBeTruthy();
+    expect(screen.getByText("后台队列任务已暂停")).toBeTruthy();
+    expect(screen.getByText("投递队列存在待处理邮件")).toBeTruthy();
+    expect(screen.getByText("TLS 证书存在到期或签发预警")).toBeTruthy();
+    expect(screen.getByText("存储用量统计异常")).toBeTruthy();
+    expect(screen.getByText("statfs permission denied")).toBeTruthy();
+    expect(screen.getByText("3 项预警")).toBeTruthy();
+  });
 });
