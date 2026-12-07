@@ -16,6 +16,7 @@ export interface MailSourceAccount {
 export interface MailSourceFolder {
   id: string;
   name: string;
+  specialUse?: string;
   unreadCount: number;
   totalCount: number;
 }
@@ -95,10 +96,22 @@ export interface WebmailMailSourceContribution {
   listFolders: (accountId: string) => Promise<MailSourceFolder[]>;
   listMessages: (
     accountId: string,
-    params: { folder?: string; q?: string; limit?: number; offset?: number },
-  ) => Promise<{ messages: MailSourceMessageSummary[]; total: number }>;
+    params: {
+      folder?: string;
+      q?: string;
+      cursor?: string;
+      limit?: number;
+      offset?: number;
+    },
+  ) => Promise<{
+    messages: MailSourceMessageSummary[];
+    total: number;
+    nextCursor?: string;
+  }>;
   getUnifiedMessages?: (params: {
     q?: string;
+    unreadOnly?: boolean;
+    starredOnly?: boolean;
     limit?: number;
     offset?: number;
   }) => Promise<{

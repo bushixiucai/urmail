@@ -431,6 +431,8 @@ export async function getUnifiedMailSourceInbox(
   params: {
     folder?: string;
     q?: string;
+    unread_only?: boolean;
+    starred_only?: boolean;
     limit?: number;
     offset?: number;
   } = {},
@@ -438,6 +440,8 @@ export async function getUnifiedMailSourceInbox(
   const search = new URLSearchParams();
   if (params.folder) search.set("folder", params.folder);
   if (params.q) search.set("q", params.q);
+  if (params.unread_only) search.set("unread_only", "true");
+  if (params.starred_only) search.set("starred_only", "true");
   if (params.limit != null) search.set("limit", String(params.limit));
   if (params.offset != null) search.set("offset", String(params.offset));
   const qs = search.toString();

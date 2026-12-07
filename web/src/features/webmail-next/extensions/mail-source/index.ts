@@ -151,6 +151,7 @@ export function registerMailSourceExtension(): void {
           return folders.map((f) => ({
             id: f.id,
             name: f.name,
+            specialUse: f.special_use,
             unreadCount: f.unread_count,
             totalCount: f.total_count,
           }));
@@ -162,10 +163,17 @@ export function registerMailSourceExtension(): void {
               mapSummary({ ...m, account_id: m.account_id || accountId }),
             ),
             total: res.total,
+            nextCursor: res.next_cursor,
           };
         },
         getUnifiedMessages: async (params) => {
-          const res = await getUnifiedMailSourceInbox(params);
+          const res = await getUnifiedMailSourceInbox({
+            q: params.q,
+            unread_only: params.unreadOnly,
+            starred_only: params.starredOnly,
+            limit: params.limit,
+            offset: params.offset,
+          });
           return {
             messages: res.messages.map((m) => {
               const mapped = mapSummary(m);
