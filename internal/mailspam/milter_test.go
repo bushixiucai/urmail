@@ -453,3 +453,151 @@ func mustHex(s string) []byte {
 	}
 	return b
 }
+
+func (f *fakePostfix) deliverWire(from, rcpt string, headers [][2]string, body string) []struct {
+	cmd     byte
+	payload []byte
+} {
+	f.t.Helper()
+	f.sendMacro('M', "{auth_authen}", "user@example.test")
+	connect := append([]byte("client.example\x00"), '4', 0, 25, 192, 0, 2, 9)
+	f.send(append([]byte{cmdConnect}, connect...))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("CONNECT response %c", response)
+	}
+	f.send(pkt(cmdHelo, "client.example"))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("HELO response %c", response)
+	}
+	f.send(pkt(cmdMail, "<"+from+">"))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("MAIL response %c", response)
+	}
+	f.send(pkt(cmdRcpt, "<"+rcpt+">"))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("RCPT response %c", response)
+	}
+	f.send(pkt(cmdData))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("DATA response %c", response)
+	}
+	for _, h := range headers {
+		f.send(pkt(cmdHeader, h[0], h[1]))
+		if response, _ := f.readAction(); response != resContinue {
+			f.t.Fatalf("HEADER response %c", response)
+		}
+	}
+	f.send(pkt(cmdEOH))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("EOH response %c", response)
+	}
+	f.send(append([]byte{cmdBody}, body...))
+	if response, _ := f.readAction(); response != resContinue {
+		f.t.Fatalf("BODY response %c", response)
+	}
+	f.send([]byte{cmdEOB})
+	var out []struct {
+		cmd     byte
+		payload []byte
+	}
+	for {
+		response, payload := f.readAction()
+		out = append(out, struct {
+			cmd     byte
+			payload []byte
+		}{cmd: response, payload: payload})
+		if response == resContinue || response == resReject || response == resTempFail || response == resReplyCode {
+			return out
+		}
+	}
+}
+
+func startMilterPipe(t *testing.T, h VerdictHandler, cfg MilterConfig) *fakePostfix {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	go func() {
+		_ = serveConn(context.Background(), serverConn, cfg.withDefaults(), h)
+	}()
+	t.Cleanup(func() { _ = clientConn.Close(); _ = serverConn.Close() })
+	return newFakePostfix(t, clientConn)
+}
+
+func TestMilterTempFailRejectReasonAndDeleteHeaders(t *testing.T) {
+	t.Run("tempfail_with_reason", func(t *testing.T) {
+		sent := VerdictResponse{TempFail: true, TempFailReason: "plugin timeout\r\ntry later"}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts) != 1 || pkts[0].cmd != resReplyCode {
+			t.Fatalf("expected SMFIR_REPLYCODE, got %+v", pkts)
+		}
+		if got := string(pkts[0].payload); got != "451 4.7.1 plugin timeout try later\x00" {
+			t.Fatalf("replycode = %q", got)
+		}
+	})
+
+	t.Run("tempfail_without_reason", func(t *testing.T) {
+		sent := VerdictResponse{TempFail: true}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts) != 1 || pkts[0].cmd != resTempFail {
+			t.Fatalf("expected SMFIR_TEMPFAIL, got %+v", pkts)
+		}
+	})
+
+	t.Run("reject_with_reason", func(t *testing.T) {
+		sent := VerdictResponse{Reject: true, RejectReason: "blocked by policy"}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{DenyActions: true})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts) != 1 || pkts[0].cmd != resReplyCode {
+			t.Fatalf("expected SMFIR_REPLYCODE, got %+v", pkts)
+		}
+		if got := string(pkts[0].payload); got != "550 5.7.1 blocked by policy\x00" {
+			t.Fatalf("replycode = %q", got)
+		}
+	})
+
+	t.Run("delete_headers_strips_all_matching_occurrences", func(t *testing.T) {
+		sent := VerdictResponse{
+			DeleteHeaders: []string{"X-Urmail-Folder", "X-Urmail-Tags"},
+			InsertHeaders: [][2]string{{"X-Urmail-Folder", "Work"}},
+		}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", [][2]string{
+			{"From", "a@example.com"},
+			{"X-Urmail-Folder", "Inbox"},
+			{"x-urmail-folder", "Forged"},
+			{"X-Urmail-Tags", "vip"},
+		}, "body")
+		var chgNames []string
+		var insNames []string
+		for _, p := range pkts {
+			switch p.cmd {
+			case resChgHeader:
+				if len(p.payload) < 6 {
+					t.Fatalf("short CHGHEADER: %v", p.payload)
+				}
+				if idx := binary.BigEndian.Uint32(p.payload[0:4]); idx != 1 {
+					t.Fatalf("expected index 1 for DeleteHeaders, got %d", idx)
+				}
+				parts := strings.SplitN(string(p.payload[4:]), "\x00", 3)
+				if len(parts) < 2 || parts[1] != "" {
+					t.Fatalf("expected empty value for DeleteHeaders, got %q", parts)
+				}
+				chgNames = append(chgNames, parts[0])
+			case resInsHeader:
+				parts := strings.SplitN(string(p.payload[4:]), "\x00", 3)
+				insNames = append(insNames, parts[0])
+			}
+		}
+		if len(chgNames) != 3 {
+			t.Fatalf("expected 3 CHGHEADER deletions, got %v", chgNames)
+		}
+		if len(insNames) != 1 || insNames[0] != "X-Urmail-Folder" {
+			t.Fatalf("expected X-Urmail-Folder insert, got %v", insNames)
+		}
+	})
+}

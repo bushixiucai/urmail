@@ -48,6 +48,7 @@ var (
 	ErrCompatStoreUnsupported    = errors.New("plugin: store does not support v3 compatibility operations")
 	ErrPluginIncompatible        = errors.New("plugin: incompatible with core contracts")
 	ErrSafeModeStageNotFound     = errors.New("plugin: hook safe mode stage not found")
+	ErrInvalidDomainScope        = errors.New("plugin: domain scope must be all or selected")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
@@ -90,12 +91,24 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	CheckedCoreVersion       string                         `json:"checked_core_version,omitempty"`
 	WasEnabledBeforeIncompat bool                           `json:"was_enabled_before_incompat,omitempty"`
 	DomainScope              string                         `json:"domain_scope,omitempty"`
+	DomainIDs                []int64                        `json:"domain_ids,omitempty"`
 	AutoUpdate               bool                           `json:"auto_update,omitempty"`
 	SafeModeAckAt            *time.Time                     `json:"safe_mode_ack_at,omitempty"`
 	WarningUntested          bool                           `json:"warning_untested,omitempty"`
 	PendingPermissionDiff    *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
 	InstalledAt              time.Time                      `json:"installed_at"`
 	UpdatedAt                time.Time                      `json:"updated_at,omitempty"`
+}
+
+// CapabilityProviderRecord represents a plugin capability provider joined with plugin metadata.
+type CapabilityProviderRecord struct {
+	PluginID    string `json:"plugin_id"`
+	Version     string `json:"version"`
+	Capability  string `json:"capability"`
+	IsDefault   bool   `json:"is_default"`
+	Priority    int    `json:"priority"`
+	Enabled     bool   `json:"enabled"`
+	DomainScope string `json:"domain_scope"`
 }
 
 // HookStageSafeModeRecord represents a row in integration.hook_stage_safe_mode.
@@ -157,6 +170,11 @@ type CompatStore interface {
 	AckHookStageSafeMode(ctx context.Context, stage string, actorUserID int64) error
 	RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error)
 	SetPluginAutoUpdate(ctx context.Context, pluginID string, autoUpdate bool) (PluginRecord, error)
+	SetPluginDomainScope(ctx context.Context, pluginID, scope string, domainIDs []int64) (PluginRecord, error)
+	GetPluginDomainScope(ctx context.Context, pluginID string) (scope string, domainIDs []int64, err error)
+	IsPluginAllowedForDomain(ctx context.Context, pluginID string, domainID int64) (bool, error)
+	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]CapabilityProviderRecord, error)
+	SetDefaultCapabilityProvider(ctx context.Context, capability, pluginID string) error
 }
 
 // PackageRecord represents a row in integration.plugin_packages.
@@ -775,6 +793,70 @@ func (s *Service) SetPluginAutoUpdate(ctx context.Context, pluginID string, auto
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return cs.SetPluginAutoUpdate(ctx, pluginID, autoUpdate)
+}
+
+// SetPluginDomainScope updates a plugin's domain_scope ("all" or "selected") and domain allowlist.
+func (s *Service) SetPluginDomainScope(ctx context.Context, pluginID, scope string, domainIDs []int64) (PluginRecord, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	if scope != "all" && scope != "selected" {
+		return PluginRecord{}, ErrInvalidDomainScope
+	}
+	return cs.SetPluginDomainScope(ctx, pluginID, scope, domainIDs)
+}
+
+// GetPluginDomainScope returns a plugin's domain_scope and allowed domain IDs.
+func (s *Service) GetPluginDomainScope(ctx context.Context, pluginID string) (string, []int64, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return "", nil, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return "", nil, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return cs.GetPluginDomainScope(ctx, pluginID)
+}
+
+// IsPluginAllowedForDomain reports whether pluginID is permitted for domainID.
+func (s *Service) IsPluginAllowedForDomain(ctx context.Context, pluginID string, domainID int64) (bool, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return false, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return false, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return cs.IsPluginAllowedForDomain(ctx, pluginID, domainID)
+}
+
+// ListCapabilityProviders returns active capability providers filtered by optional capability and domainID.
+func (s *Service) ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]CapabilityProviderRecord, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return nil, err
+	}
+	return cs.ListCapabilityProviders(ctx, strings.TrimSpace(capability), domainID)
+}
+
+// SetDefaultCapabilityProvider sets pluginID as the default provider for capability.
+func (s *Service) SetDefaultCapabilityProvider(ctx context.Context, capability, pluginID string) error {
+	cs, err := s.compat()
+	if err != nil {
+		return err
+	}
+	capability = strings.TrimSpace(capability)
+	if capability == "" {
+		return fmt.Errorf("%w: capability is required", ErrInvalidManifest)
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return cs.SetDefaultCapabilityProvider(ctx, capability, pluginID)
 }
 
 // --- Trusted Publishers ---

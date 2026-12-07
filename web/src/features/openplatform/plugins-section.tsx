@@ -12,7 +12,9 @@ import {
   ArrowUpCircle,
   Blocks,
   CheckCircle2,
+  Globe,
   History,
+  Layers,
   Play,
   RefreshCw,
   RotateCcw,
@@ -59,6 +61,7 @@ import {
 import { JsonSchemaForm } from "./json-schema-form";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
+  CapabilityProviderRecord,
   CatalogSourceRecord,
   CatalogUpdateRecord,
   FailedContract,
@@ -267,6 +270,25 @@ export function PluginsSection() {
     useState<UpgradePreflightReport | null>(null);
   const [preflightError, setPreflightError] = useState<string | null>(null);
 
+  // Domain Scope Dialog
+  const [domainScopePlugin, setDomainScopePlugin] =
+    useState<PluginRecord | null>(null);
+  const [domainScopeValue, setDomainScopeValue] = useState<"all" | "selected">(
+    "all",
+  );
+  const [domainIdsInput, setDomainIdsInput] = useState("");
+  const [savingDomainScope, setSavingDomainScope] = useState(false);
+
+  // Capabilities Dialog
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [capabilities, setCapabilities] = useState<CapabilityProviderRecord[]>(
+    [],
+  );
+  const [loadingCapabilities, setLoadingCapabilities] = useState(false);
+  const [settingDefaultCapKey, setSettingDefaultCapKey] = useState<
+    string | null
+  >(null);
+
   // Step-up dialog state for privileged plugin lifecycle operations
   const [stepUpAction, setStepUpAction] = useState<StepUpTarget | null>(null);
 
@@ -346,6 +368,91 @@ export function PluginsSection() {
       setLoadingCatalogTrust(false);
     }
   }, []);
+
+  const loadCapabilities = useCallback(async () => {
+    setLoadingCapabilities(true);
+    try {
+      const res = await request<
+        | {
+            providers?: CapabilityProviderRecord[];
+            capabilities?: CapabilityProviderRecord[];
+          }
+        | CapabilityProviderRecord[]
+      >("/api/open/v1/plugins/capabilities", { cache: "no-store" });
+      const list = Array.isArray(res)
+        ? res
+        : (res.providers ?? res.capabilities ?? []);
+      setCapabilities(Array.isArray(list) ? list : []);
+    } catch {
+      // Gracefully ignore 404 or unavailable capabilities endpoint.
+      setCapabilities([]);
+    } finally {
+      setLoadingCapabilities(false);
+    }
+  }, []);
+
+  const openDomainScopeDialog = (plugin: PluginRecord) => {
+    setDomainScopePlugin(plugin);
+    setDomainScopeValue(plugin.domain_scope === "selected" ? "selected" : "all");
+    setDomainIdsInput((plugin.domain_ids ?? []).join(", "));
+  };
+
+  const handleSaveDomainScope = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!domainScopePlugin) return;
+    setSavingDomainScope(true);
+    try {
+      const pid = getPluginId(domainScopePlugin);
+      const parsedIds =
+        domainScopeValue === "selected"
+          ? Array.from(
+              new Set(
+                domainIdsInput
+                  .split(",")
+                  .map((s) => Number.parseInt(s.trim(), 10))
+                  .filter((n) => Number.isFinite(n) && n > 0),
+              ),
+            )
+          : [];
+      await request(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/domain-scope`,
+        {
+          method: "PUT",
+          body: {
+            domain_scope: domainScopeValue,
+            domain_ids: parsedIds,
+          },
+        },
+      );
+      setDomainScopePlugin(null);
+      toast.success(t("page.open_platform.plugins.domain_scope_saved"));
+      await loadPlugins();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSavingDomainScope(false);
+    }
+  };
+
+  const handleSetDefaultCapability = async (cap: string, pluginId: string) => {
+    const key = `${cap}:${pluginId}`;
+    setSettingDefaultCapKey(key);
+    try {
+      await request(
+        `/api/open/v1/plugins/capabilities/${encodeURIComponent(cap)}/default`,
+        {
+          method: "PUT",
+          body: { plugin_id: pluginId },
+        },
+      );
+      toast.success(t("page.open_platform.plugins.capability_default_saved"));
+      await loadCapabilities();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSettingDefaultCapKey(null);
+    }
+  };
 
   useEffect(() => {
     void loadPlugins();
@@ -1032,6 +1139,20 @@ export function PluginsSection() {
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
                 onClick={() => {
+                  setCapabilitiesOpen(true);
+                  void loadCapabilities();
+                }}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                {t("page.open_platform.plugins.capabilities")}
+              </Button>
+            )}
+            {canReadPlugins && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => {
                   setPreflightReport(null);
                   setPreflightError(null);
                   setPreflightOpen(true);
@@ -1390,6 +1511,17 @@ export function PluginsSection() {
                             >
                               <Settings2 className="h-3.5 w-3.5" />
                               {t("page.open_platform.plugins.configure")}
+                            </Button>
+                          )}
+                          {canWritePlugins && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
+                              onClick={() => openDomainScopeDialog(plugin)}
+                            >
+                              <Globe className="h-3.5 w-3.5" />
+                              {t("page.open_platform.plugins.domain_scope")}
                             </Button>
                           )}
                           {canReadPlugins && (
@@ -2356,6 +2488,207 @@ export function PluginsSection() {
               type="button"
               variant="outline"
               onClick={() => setCatalogTrustOpen(false)}
+            >
+              {t("action.close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(domainScopePlugin)}
+        onOpenChange={(open) => {
+          if (!open) setDomainScopePlugin(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.domain_scope_title", {
+                name: domainScopePlugin ? getPluginName(domainScopePlugin) : "",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.domain_scope_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleSaveDomainScope(e)} className="space-y-4">
+            <div className="flex flex-col gap-2">
+              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="plugin_domain_scope"
+                  value="all"
+                  checked={domainScopeValue === "all"}
+                  onChange={() => setDomainScopeValue("all")}
+                />
+                <span>{t("page.open_platform.plugins.domain_scope_all")}</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="plugin_domain_scope"
+                  value="selected"
+                  checked={domainScopeValue === "selected"}
+                  onChange={() => setDomainScopeValue("selected")}
+                />
+                <span>
+                  {t("page.open_platform.plugins.domain_scope_selected")}
+                </span>
+              </label>
+            </div>
+            {domainScopeValue === "selected" && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="plugin-domain-ids-input"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  {t("page.open_platform.plugins.domain_scope_ids_label")}
+                </label>
+                <Input
+                  id="plugin-domain-ids-input"
+                  value={domainIdsInput}
+                  onChange={(e) => setDomainIdsInput(e.target.value)}
+                  placeholder={t(
+                    "page.open_platform.plugins.domain_scope_ids_placeholder",
+                  )}
+                />
+              </div>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDomainScopePlugin(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit" disabled={savingDomainScope}>
+                {t("action.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={capabilitiesOpen}
+        onOpenChange={(open) => {
+          setCapabilitiesOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.capabilities_title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.capabilities_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          {loadingCapabilities ? (
+            <div className="space-y-2 py-2">
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-8 w-full" />
+            </div>
+          ) : capabilities.length === 0 ? (
+            <EmptyState
+              icon={<Layers className="h-6 w-6 text-muted-foreground" />}
+              title={t("page.open_platform.plugins.capabilities_empty")}
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>
+                    {t("page.open_platform.plugins.capability_col_capability")}
+                  </TableHead>
+                  <TableHead>
+                    {t("page.open_platform.plugins.capability_col_plugin")}
+                  </TableHead>
+                  <TableHead>
+                    {t("page.open_platform.plugins.capability_col_scope")}
+                  </TableHead>
+                  <TableHead>
+                    {t("page.open_platform.plugins.capability_col_priority")}
+                  </TableHead>
+                  <TableHead>
+                    {t("page.open_platform.plugins.capability_col_status")}
+                  </TableHead>
+                  <TableHead className="text-right" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {capabilities.map((cap) => {
+                  const key = `${cap.capability}:${cap.plugin_id}`;
+                  return (
+                    <TableRow key={key}>
+                      <TableCell className="font-mono text-xs">
+                        {cap.capability}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <span className="font-mono">{cap.plugin_id}</span>{" "}
+                        <span className="text-muted-foreground">
+                          v{cap.version}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {cap.domain_scope}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {cap.priority}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          {cap.is_default && (
+                            <Badge variant="default" className="text-[11px]">
+                              {t(
+                                "page.open_platform.plugins.capability_default_badge",
+                              )}
+                            </Badge>
+                          )}
+                          <Badge
+                            variant={cap.enabled ? "success" : "secondary"}
+                            className="text-[11px]"
+                          >
+                            {cap.enabled
+                              ? t("page.open_platform.plugins.status_running")
+                              : t("page.open_platform.plugins.status_stopped")}
+                          </Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {canWritePlugins && !cap.is_default && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            disabled={settingDefaultCapKey === key}
+                            onClick={() =>
+                              void handleSetDefaultCapability(
+                                cap.capability,
+                                cap.plugin_id,
+                              )
+                            }
+                          >
+                            {t(
+                              "page.open_platform.plugins.capability_set_default",
+                            )}
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCapabilitiesOpen(false)}
             >
               {t("action.close")}
             </Button>

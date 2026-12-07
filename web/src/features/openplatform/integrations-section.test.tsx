@@ -597,4 +597,127 @@ describe("IntegrationsSection", () => {
       );
     });
   });
+
+  it("updates per-plugin domain scope and domain IDs", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins/telegram-bot/domain-scope") {
+        return { ok: true };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.domain_scope"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("page.open_platform.plugins.domain_scope"));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.domain_scope_selected"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.domain_scope_selected"),
+    );
+
+    const idsInput = await screen.findByPlaceholderText(
+      "page.open_platform.plugins.domain_scope_ids_placeholder",
+    );
+    fireEvent.change(idsInput, { target: { value: "10, 20, 10" } });
+    fireEvent.click(screen.getByText("action.save"));
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/domain-scope",
+        {
+          method: "PUT",
+          body: {
+            domain_scope: "selected",
+            domain_ids: [10, 20],
+          },
+        },
+      );
+    });
+  });
+
+  it("lists capability providers and sets default provider", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins/capabilities") {
+        return {
+          providers: [
+            {
+              plugin_id: "alpha-ai",
+              version: "1.0.0",
+              capability: "ai.assistant@1",
+              is_default: true,
+              priority: 100,
+              enabled: true,
+              domain_scope: "all",
+            },
+            {
+              plugin_id: "beta-ai",
+              version: "1.2.0",
+              capability: "ai.assistant@1",
+              is_default: false,
+              priority: 50,
+              enabled: true,
+              domain_scope: "all",
+            },
+          ],
+        };
+      }
+      if (
+        path === "/api/open/v1/plugins/capabilities/ai.assistant%401/default"
+      ) {
+        return { ok: true };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.capabilities"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.capabilities"),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("beta-ai")).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.capability_set_default"),
+    );
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/capabilities/ai.assistant%401/default",
+        {
+          method: "PUT",
+          body: { plugin_id: "beta-ai" },
+        },
+      );
+    });
+  });
 });

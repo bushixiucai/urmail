@@ -30,6 +30,12 @@ func Validate(node NodeConfig) error {
 	if err := validateMasterUser(node); err != nil {
 		return err
 	}
+	if strings.ContainsAny(node.AuthPolicyServerURL, "\r\n") {
+		return fmt.Errorf("%w: auth policy server URL contains newline", ErrInvalidConfig)
+	}
+	if strings.ContainsAny(node.AuthPolicyServerAPIHeader, "\r\n") {
+		return fmt.Errorf("%w: auth policy server API header contains newline", ErrInvalidConfig)
+	}
 	return validateSpamPolicies(node.SpamPolicies)
 }
 

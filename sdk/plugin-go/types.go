@@ -186,19 +186,19 @@ type IMAPMessage struct {
 
 // IMAPOpRequest is passed as JSON to the mail_imap_op host function.
 type IMAPOpRequest struct {
-	Host        string   `json:"host"`
-	Port        int      `json:"port,omitempty"`
-	TLSMode     string   `json:"tls_mode,omitempty"`
-	Username    string   `json:"username"`
-	Password    string   `json:"password,omitempty"`
-	AccessToken string   `json:"access_token,omitempty"`
-	AuthMethod  string   `json:"auth_method,omitempty"`
-	Op          string   `json:"op"`
-	Folder      string   `json:"folder,omitempty"`
-	UID         uint32   `json:"uid,omitempty"`
-	UIDs        []uint32 `json:"uids,omitempty"`
-	SinceUID    uint32   `json:"since_uid,omitempty"`
-	UIDValidity uint32   `json:"uid_validity,omitempty"`
+	Host             string   `json:"host"`
+	Port             int      `json:"port,omitempty"`
+	TLSMode          string   `json:"tls_mode,omitempty"`
+	Username         string   `json:"username"`
+	Password         string   `json:"password,omitempty"`
+	AccessToken      string   `json:"access_token,omitempty"`
+	AuthMethod       string   `json:"auth_method,omitempty"`
+	Op               string   `json:"op"`
+	Folder           string   `json:"folder,omitempty"`
+	UID              uint32   `json:"uid,omitempty"`
+	UIDs             []uint32 `json:"uids,omitempty"`
+	SinceUID         uint32   `json:"since_uid,omitempty"`
+	UIDValidity      uint32   `json:"uid_validity,omitempty"`
 	Limit            int      `json:"limit,omitempty"`
 	Offset           int      `json:"offset,omitempty"`
 	Read             bool     `json:"read,omitempty"`
@@ -251,6 +251,55 @@ type SMTPSendRequest struct {
 
 // SMTPSendResponse is returned as JSON from the mail_smtp_send host function.
 type SMTPSendResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// HookRequest is passed as JSON to the plugin's on_hook export.
+type HookRequest struct {
+	Stage        string         `json:"stage"`
+	Domain       string         `json:"domain,omitempty"`
+	EnvelopeFrom string         `json:"envelope_from,omitempty"`
+	Recipients   []string       `json:"recipients,omitempty"`
+	ClientAddr   string         `json:"client_addr,omitempty"`
+	SASLUser     string         `json:"sasl_user,omitempty"`
+	Headers      [][2]string    `json:"headers,omitempty"`
+	BodySample   string         `json:"body_sample,omitempty"`
+	Metadata     map[string]any `json:"metadata,omitempty"`
+}
+
+// HookResponse is returned as JSON from the plugin's on_hook export.
+type HookResponse struct {
+	Action      string      `json:"action"`
+	Headers     [][2]string `json:"headers,omitempty"`
+	SetHeaders  [][2]string `json:"set_headers,omitempty"`
+	Tags        []string    `json:"tags,omitempty"`
+	Folder      string      `json:"folder,omitempty"`
+	Reason      string      `json:"reason,omitempty"`
+	ChallengeID string      `json:"challenge_id,omitempty"`
+}
+
+// HookPipelineResponse is the aggregated response returned by HostManager.ExecuteHookPipeline.
+type HookPipelineResponse struct {
+	Action           string      `json:"action"`
+	AddHeaders       [][2]string `json:"add_headers,omitempty"`
+	SetHeaders       [][2]string `json:"set_headers,omitempty"`
+	Tags             []string    `json:"tags,omitempty"`
+	Folder           string      `json:"folder,omitempty"`
+	Reason           string      `json:"reason,omitempty"`
+	ChallengeID      string      `json:"challenge_id,omitempty"`
+	ShortCircuitedBy string      `json:"short_circuited_by,omitempty"`
+	DegradedPlugins  []string    `json:"degraded_plugins,omitempty"`
+}
+
+// UpgradeRequest is passed as JSON to the plugin's on_upgrade export.
+type UpgradeRequest struct {
+	FromVersion string `json:"from_version"`
+	ToVersion   string `json:"to_version"`
+}
+
+// UpgradeResponse is returned as JSON from the plugin's on_upgrade export.
+type UpgradeResponse struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 }

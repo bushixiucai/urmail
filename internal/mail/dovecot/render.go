@@ -42,7 +42,17 @@ func renderDovecotConf(node NodeConfig) string {
 	// MAIL-003: slow repeated password guessing on IMAP/POP3. The delay is
 	// per authentication attempt failure and is part of the generated policy,
 	// so it is reinstated on every service restart (durable protection).
-	b.WriteString("auth_failure_delay = 2 secs\n\n")
+	b.WriteString("auth_failure_delay = 2 secs\n")
+	if node.AuthPolicyServerURL != "" {
+		fmt.Fprintf(&b, "auth_policy_server_url = %s\n", node.AuthPolicyServerURL)
+		if node.AuthPolicyServerAPIHeader != "" {
+			fmt.Fprintf(&b, "auth_policy_server_api_header = %s\n", node.AuthPolicyServerAPIHeader)
+		}
+		b.WriteString("auth_policy_server_timeout_msecs = 3000\n")
+		b.WriteString("auth_policy_check_before_auth = yes\n")
+		b.WriteString("auth_policy_check_after_auth = no\n")
+	}
+	b.WriteString("\n")
 
 	includeRoot := node.IncludePrefix
 	if includeRoot == "" {

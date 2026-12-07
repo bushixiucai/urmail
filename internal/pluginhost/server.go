@@ -67,6 +67,7 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
+	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
 	mux.HandleFunc("/", s.handlePluginRoute)
 	s.handler = mux
 	return s
@@ -232,6 +233,32 @@ func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	stage := r.PathValue("stage")
+	if stage == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing stage"})
+		return
+	}
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var req plugingo.HookRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid hook request JSON"})
+			return
+		}
+	}
+	resp := s.manager.ExecuteHookPipeline(r.Context(), stage, req)
 	writeJSON(w, http.StatusOK, resp)
 }
 

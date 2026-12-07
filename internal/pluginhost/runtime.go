@@ -317,6 +317,16 @@ func NewStaticFile(name string, data []byte) StaticFile {
 // StatusChangeCallback is invoked when a plugin transitions between running and degraded.
 type StatusChangeCallback func(pluginID, status, lastError string)
 
+// ApprovedHookSpec describes an enabled, admin-approved hook binding for a plugin.
+type ApprovedHookSpec struct {
+	Stage            string `json:"stage"`
+	Priority         int    `json:"priority"`
+	TimeoutMS        int    `json:"timeout_ms"`
+	FailPolicy       string `json:"fail_policy"`
+	SecurityCritical bool   `json:"security_critical"`
+	Enabled          bool   `json:"enabled"`
+}
+
 // PluginSpec describes the desired runtime configuration of an enabled plugin.
 type PluginSpec struct {
 	PluginID                 string
@@ -328,6 +338,9 @@ type PluginSpec struct {
 	Contents                 *URPlugContents // Optional pre-extracted contents
 	ApprovedHosts            []string
 	ApprovedHostCapabilities []string
+	DomainScope              string
+	AllowedDomains           []string
+	ApprovedHooks            []ApprovedHookSpec
 	ExplicitAllowedOrigins   []string
 	OAuthClientID            string
 	OAuthClientSecret        string
@@ -735,10 +748,12 @@ func (r *PluginRuntime) recordSuccess() {
 
 // HostManager manages all active PluginRuntime instances in urmail-plugin-host.
 type HostManager struct {
-	mu             sync.RWMutex
-	plugins        map[string]*PluginRuntime
-	logger         *slog.Logger
-	onStatusChange StatusChangeCallback
+	mu              sync.RWMutex
+	plugins         map[string]*PluginRuntime
+	logger          *slog.Logger
+	onStatusChange  StatusChangeCallback
+	safeModeChecker SafeModeChecker
+	hookInvoker     HookInvoker
 }
 
 // NewHostManager creates a new HostManager.
@@ -768,6 +783,9 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		existing.spec.Version == spec.Version &&
 		existing.spec.Digest == spec.Digest &&
 		existing.spec.ConfigDigest == spec.ConfigDigest &&
+		existing.spec.DomainScope == spec.DomainScope &&
+		slicesEqual(existing.spec.AllowedDomains, spec.AllowedDomains) &&
+		approvedHooksEqual(existing.spec.ApprovedHooks, spec.ApprovedHooks) &&
 		slicesEqual(existing.spec.ApprovedHosts, spec.ApprovedHosts) &&
 		slicesEqual(existing.spec.ApprovedHostCapabilities, spec.ApprovedHostCapabilities) &&
 		existing.spec.OAuthClientID == spec.OAuthClientID &&
@@ -775,9 +793,47 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		return nil
 	}
 
+	prevVersion := ""
+	if existing != nil {
+		prevVersion = existing.spec.Version
+	}
+
 	rt, err := NewPluginRuntime(ctx, spec, m.logger, m.onStatusChange)
 	if err != nil {
 		return err
+	}
+
+	if prevVersion != "" && prevVersion != spec.Version {
+		upgReqBytes, marshalErr := json.Marshal(plugingo.UpgradeRequest{
+			FromVersion: prevVersion,
+			ToVersion:   spec.Version,
+		})
+		if marshalErr != nil {
+			_ = rt.Close(ctx)
+			return marshalErr
+		}
+		out, upgErr := rt.Call(ctx, "on_upgrade", upgReqBytes, rt.callTimeout)
+		if upgErr != nil {
+			m.logger.Warn("on_upgrade skipped or failed",
+				"plugin_id", spec.PluginID,
+				"from_version", prevVersion,
+				"to_version", spec.Version,
+				"error", upgErr,
+			)
+		} else {
+			var upgResp plugingo.UpgradeResponse
+			if decErr := json.Unmarshal(out, &upgResp); decErr != nil {
+				m.logger.Warn("on_upgrade response decode failed",
+					"plugin_id", spec.PluginID,
+					"from_version", prevVersion,
+					"to_version", spec.Version,
+					"error", decErr,
+				)
+			} else if !upgResp.OK {
+				_ = rt.Close(ctx)
+				return fmt.Errorf("pluginhost: on_upgrade %s (%s -> %s) rejected: %s", spec.PluginID, prevVersion, spec.Version, upgResp.Error)
+			}
+		}
 	}
 
 	if len(spec.ConfigJSON) > 0 {
@@ -1007,6 +1063,18 @@ func matchPathPrefix(reqPath, prefix string) bool {
 }
 
 func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func approvedHooksEqual(a, b []ApprovedHookSpec) bool {
 	if len(a) != len(b) {
 		return false
 	}

@@ -502,3 +502,45 @@ func TestSubmissionMilterOverrideRemainsOneArgument(t *testing.T) {
 		}
 	}
 }
+
+func TestInboundPluginMilterAddr(t *testing.T) {
+	t.Run("omitted_by_default", func(t *testing.T) {
+		files, err := postfix.Generate(defaultNodeConfig(), postfix.Snapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(files[postfix.FileMainCF], "12303") {
+			t.Fatalf("unexpected inbound plugin milter in main.cf:\n%s", files[postfix.FileMainCF])
+		}
+	})
+
+	t.Run("node_config_adds_to_port25_smtpd_milters_only", func(t *testing.T) {
+		node := defaultNodeConfig()
+		node.InboundPluginMilterAddr = "127.0.0.1:12303"
+		files, err := postfix.Generate(node, postfix.Snapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mainCF := files[postfix.FileMainCF]
+		if !strings.Contains(mainCF, "smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:12303\n") {
+			t.Fatalf("main.cf missing inbound plugin milter in smtpd_milters:\n%s", mainCF)
+		}
+		if !strings.Contains(mainCF, "non_smtpd_milters = inet:127.0.0.1:12301\n") {
+			t.Fatalf("non_smtpd_milters should not include inbound plugin milter:\n%s", mainCF)
+		}
+		if strings.Contains(files[postfix.FileMasterCF], "12303") {
+			t.Fatalf("submission/smtps master.cf overrides should not include inbound plugin milter:\n%s", files[postfix.FileMasterCF])
+		}
+	})
+
+	t.Run("snapshot_config_also_supported", func(t *testing.T) {
+		snap := postfix.Snapshot{InboundPluginMilterAddr: "inet:127.0.0.1:12303"}
+		files, err := postfix.Generate(defaultNodeConfig(), snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(files[postfix.FileMainCF], "smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:12303\n") {
+			t.Fatalf("main.cf missing inbound plugin milter from snapshot:\n%s", files[postfix.FileMainCF])
+		}
+	})
+}

@@ -70,6 +70,8 @@ const (
 const (
 	resContinue  = 'c'
 	resReject    = 'r'
+	resTempFail  = 't'
+	resReplyCode = 'y'
 	resAccept    = 'a'
 	resInsHeader = 'i'
 	resChgHeader = 'm'
@@ -169,8 +171,12 @@ type VerdictRequest struct {
 // VerdictResponse is the classification outcome expressed as milter actions.
 // InsertHeaders are inserted at the top of the header block in slice order.
 type VerdictResponse struct {
-	InsertHeaders [][2]string
-	Reject        bool
+	InsertHeaders  [][2]string
+	DeleteHeaders  []string
+	Reject         bool
+	RejectReason   string
+	TempFail       bool
+	TempFailReason string
 }
 
 // VerdictHandler classifies one message. Implementations must never panic:
@@ -634,6 +640,22 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 			}
 		}
 	}
+	for _, name := range verdict.DeleteHeaders {
+		if name == "" {
+			continue
+		}
+		for _, hdr := range s.headers {
+			if strings.EqualFold(hdr.Name, name) {
+				payload := make([]byte, 4, 4+len(name)+2)
+				binary.BigEndian.PutUint32(payload, 1)
+				payload = append(payload, name...)
+				payload = append(payload, 0, 0)
+				if err := writePayload(w, resChgHeader, payload); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	s.resetMessage()
 	// Connection-level macros and the connection address survive: they
 	// describe the TCP peer, not this message (QA wiring-fix-2 S-2b).
@@ -641,7 +663,16 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 	s.messageMacroBytes = 0
 	if verdict.Reject {
 		recordVerdict(Verdict{Class: ClassSpam}, true)
+		if reason := sanitizeReplyReason(verdict.RejectReason); reason != "" {
+			return writePayload(w, resReplyCode, append([]byte("550 5.7.1 "+reason), 0))
+		}
 		return writeResponse(w, resReject)
+	}
+	if verdict.TempFail {
+		if reason := sanitizeReplyReason(verdict.TempFailReason); reason != "" {
+			return writePayload(w, resReplyCode, append([]byte("451 4.7.1 "+reason), 0))
+		}
+		return writeResponse(w, resTempFail)
 	}
 	// Insert at the top of the header block. Inserting in reverse order at
 	// index 0 yields the request order top-down in the final message (each
@@ -724,6 +755,15 @@ func (s *session) clientAddr() string {
 		return v
 	}
 	return s.messageMacros["{client_addr}"]
+}
+
+func sanitizeReplyReason(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "")
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 400 {
+		s = s[:400]
+	}
+	return s
 }
 
 func decideSafely(ctx context.Context, h VerdictHandler, req VerdictRequest) (resp VerdictResponse, err error) {

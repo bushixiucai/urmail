@@ -248,19 +248,42 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer).Resolve
 	}
 
-	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))}
+	primaryDomain := strings.TrimSpace(os.Getenv("URMAIL_PRIMARY_DOMAIN"))
+	myHostname := strings.TrimSpace(os.Getenv("URMAIL_MY_HOSTNAME"))
+	if myHostname == "" {
+		myHostname = strings.TrimSpace(os.Getenv("PRIMARY_HOSTNAME"))
+	}
+	siteBaseURL := strings.TrimRight(strings.TrimSpace(opts.MCPResourceBaseURL), "/")
+	if siteBaseURL == "" {
+		siteBaseURL = strings.TrimRight(strings.TrimSpace(os.Getenv("URMAIL_PUBLIC_BASE_URL")), "/")
+	}
+	if siteBaseURL == "" {
+		siteBaseURL = strings.TrimRight(strings.TrimSpace(os.Getenv("URMAIL_SITE_BASE_URL")), "/")
+	}
+	if siteBaseURL == "" && myHostname != "" {
+		siteBaseURL = "https://" + myHostname
+	}
+
+	pluginInternalSecretStr := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
 	pluginHostDeps := &PluginHostDeps{
-		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))},
+		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
 		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
 		Mail:          pluginMailProxy,
 		AI: &pluginHostAISummarizer{
 			plugins:           pluginSvc,
 			mail:              pluginMailProxy,
 			pluginHostBaseURL: pluginHostBaseURL,
-			internalSecret:    strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")),
+			internalSecret:    pluginInternalSecretStr,
 		},
-		Approvals: &pgPluginApprovalResponder{plugins: pluginSvc},
-		Ops:       &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
+		Approvals:            &pgPluginApprovalResponder{plugins: pluginSvc},
+		Ops:                  &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
+		Capabilities:         pluginSvc,
+		PluginHostBaseURL:    pluginHostBaseURL,
+		PluginInternalSecret: pluginInternalSecretStr,
+		SiteBaseURL:          siteBaseURL,
+		PrimaryDomain:        primaryDomain,
+		MyHostname:           myHostname,
 	}
 
 	deps := &OpenAPIDeps{

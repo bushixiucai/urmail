@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -71,6 +72,25 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			pkg.package_bytes,
 			COALESCE(p.approved_hosts, '{}'),
 			COALESCE(p.approved_host_capabilities, '{}'),
+			COALESCE(p.domain_scope, 'all'),
+			COALESCE((
+				SELECT array_agg(d.fqdn ORDER BY d.fqdn)
+				FROM integration.plugin_domain_scopes pds
+				JOIN public.domains d ON d.id = pds.domain_id
+				WHERE pds.plugin_id = p.id
+			), '{}'),
+			COALESCE((
+				SELECT json_agg(json_build_object(
+					'stage', h.stage,
+					'priority', h.priority,
+					'timeout_ms', h.timeout_ms,
+					'fail_policy', h.fail_policy,
+					'security_critical', h.security_critical,
+					'enabled', h.enabled
+				) ORDER BY h.priority ASC, h.stage ASC)
+				FROM integration.plugin_hooks h
+				WHERE h.plugin_id = p.id AND h.enabled = true
+			), '[]'::json)::text,
 			COALESCE(p.oauth_client_id, ''),
 			COALESCE(p.config_encrypted, '')::bytea
 		FROM integration.plugins p
@@ -94,14 +114,38 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			pkgBytes         []byte
 			approvedHosts    []string
 			approvedHostCaps []string
+			domainScope      string
+			allowedDomains   []string
+			approvedHooksRaw string
 			oauthClientID    string
 			configEnc        []byte
 		)
-		if err := rows.Scan(&id, &version, &digest, &pkgBytes, &approvedHosts, &approvedHostCaps, &oauthClientID, &configEnc); err != nil {
+		if err := rows.Scan(
+			&id,
+			&version,
+			&digest,
+			&pkgBytes,
+			&approvedHosts,
+			&approvedHostCaps,
+			&domainScope,
+			&allowedDomains,
+			&approvedHooksRaw,
+			&oauthClientID,
+			&configEnc,
+		); err != nil {
 			return nil, err
 		}
 		if len(approvedHostCaps) == 0 {
 			approvedHostCaps = nil
+		}
+
+		var approvedHooks []ApprovedHookSpec
+		if approvedHooksRaw != "" && approvedHooksRaw != "[]" {
+			if unmErr := json.Unmarshal([]byte(approvedHooksRaw), &approvedHooks); unmErr != nil {
+				if s.Logger != nil {
+					s.Logger.Warn("failed to decode approved plugin hooks", "plugin_id", id, "error", unmErr)
+				}
+			}
 		}
 
 		var configJSON []byte
@@ -130,6 +174,9 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			PackageBytes:             pkgBytes,
 			ApprovedHosts:            approvedHosts,
 			ApprovedHostCapabilities: approvedHostCaps,
+			DomainScope:              domainScope,
+			AllowedDomains:           allowedDomains,
+			ApprovedHooks:            approvedHooks,
 			ExplicitAllowedOrigins:   extractExplicitAllowedOrigins(configJSON),
 			OAuthClientID:            oauthClientID,
 			TokenProvider:            tp,
@@ -224,6 +271,25 @@ func normalizeOrigin(raw string) (string, bool) {
 		}
 	}
 	return fmt.Sprintf("%s://%s:%s", scheme, host, port), true
+}
+
+// IsStageInSafeMode reports whether stage currently has an unacknowledged safe-mode entry.
+func (s *PGPluginSource) IsStageInSafeMode(ctx context.Context, stage string) (active bool, reason string, err error) {
+	if s == nil || s.Pool == nil {
+		return false, "", nil
+	}
+	var reasonRaw string
+	err = s.Pool.QueryRow(ctx,
+		`SELECT COALESCE(reason::text, '{}') FROM integration.hook_stage_safe_mode WHERE stage = $1 AND acked_at IS NULL`,
+		stage,
+	).Scan(&reasonRaw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return true, reasonRaw, nil
 }
 
 // ReportStatus updates integration.plugins.status and last_error in PostgreSQL.

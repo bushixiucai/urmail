@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 type compatMemPluginStore struct {
@@ -26,6 +28,7 @@ type compatMemPluginStore struct {
 	packages       map[string][]plugin.PackageRecord
 	safeModeStages map[string]plugin.HookStageSafeModeRecord
 	publishers     map[string]plugin.TrustedPublisherRecord
+	capabilities   map[string][]plugin.CapabilityProviderRecord
 }
 
 var (
@@ -252,6 +255,87 @@ func (m *compatMemPluginStore) AckHookStageSafeMode(_ context.Context, stage str
 	sm.AckedBy = &actorUserID
 	sm.AckedAt = &now
 	m.safeModeStages[stage] = sm
+	return nil
+}
+
+func (m *compatMemPluginStore) SetPluginDomainScope(_ context.Context, pluginID, scope string, domainIDs []int64) (plugin.PluginRecord, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.DomainScope = scope
+	if scope == "selected" {
+		p.DomainIDs = slices.Clone(domainIDs)
+	} else {
+		p.DomainIDs = nil
+	}
+	m.plugins[pluginID] = p
+	return p, nil
+}
+
+func (m *compatMemPluginStore) GetPluginDomainScope(_ context.Context, pluginID string) (string, []int64, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return "", nil, plugin.ErrPluginNotFound
+	}
+	scope := p.DomainScope
+	if scope == "" {
+		scope = "all"
+	}
+	return scope, slices.Clone(p.DomainIDs), nil
+}
+
+func (m *compatMemPluginStore) IsPluginAllowedForDomain(_ context.Context, pluginID string, domainID int64) (bool, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return false, plugin.ErrPluginNotFound
+	}
+	if p.DomainScope != "selected" {
+		return true, nil
+	}
+	return slices.Contains(p.DomainIDs, domainID), nil
+}
+
+func (m *compatMemPluginStore) ListCapabilityProviders(_ context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error) {
+	var out []plugin.CapabilityProviderRecord
+	for capName, list := range m.capabilities {
+		if capability != "" && capName != capability {
+			continue
+		}
+		for _, rec := range list {
+			if !rec.Enabled {
+				continue
+			}
+			if domainID > 0 {
+				allowed, err := m.IsPluginAllowedForDomain(context.Background(), rec.PluginID, domainID)
+				if err != nil || !allowed {
+					continue
+				}
+			}
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (m *compatMemPluginStore) SetDefaultCapabilityProvider(_ context.Context, capability, pluginID string) error {
+	list, ok := m.capabilities[capability]
+	if !ok {
+		return plugin.ErrPluginNotFound
+	}
+	found := false
+	for i := range list {
+		if list[i].PluginID == pluginID {
+			list[i].IsDefault = true
+			found = true
+		} else {
+			list[i].IsDefault = false
+		}
+	}
+	if !found {
+		return plugin.ErrPluginNotFound
+	}
+	m.capabilities[capability] = list
 	return nil
 }
 
@@ -874,5 +958,147 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /catalog-sources/1 expected 204, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
+	store := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			plugins: map[string]plugin.PluginRecord{
+				"ai-alpha": {ID: "ai-alpha", Version: "1.0.0", Enabled: true, Status: plugin.StatusRunning, DomainScope: "all"},
+				"ai-beta":  {ID: "ai-beta", Version: "1.0.0", Enabled: true, Status: plugin.StatusRunning, DomainScope: "all"},
+			},
+			tenants: make(map[string]plugin.TenantPluginRecord),
+		},
+		packages:       make(map[string][]plugin.PackageRecord),
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+		publishers:     make(map[string]plugin.TrustedPublisherRecord),
+		capabilities: map[string][]plugin.CapabilityProviderRecord{
+			"ai.assistant@1": {
+				{PluginID: "ai-alpha", Version: "1.0.0", Capability: "ai.assistant@1", IsDefault: true, Priority: 1, Enabled: true, DomainScope: "all"},
+				{PluginID: "ai-beta", Version: "1.0.0", Capability: "ai.assistant@1", IsDefault: false, Priority: 2, Enabled: true, DomainScope: "all"},
+			},
+		},
+	}
+	pluginSvc, err := plugin.NewService(store, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+
+	var capCalledURL string
+	respBytes, _ := json.Marshal(plugingo.HTTPResponse{
+		Status:  http.StatusOK,
+		BodyB64: base64.StdEncoding.EncodeToString([]byte(`{"summary":"ok"}`)),
+	})
+
+	svc, err := New(Options{
+		OpenAPI: &OpenAPIDeps{
+			Plugins: pluginSvc,
+			SessionResolver: func(_ context.Context, r *http.Request) (*principal.Principal, error) {
+				if r.Header.Get("Authorization") != "Bearer admin-tok" {
+					return nil, errors.New("unauthorized")
+				}
+				return &principal.Principal{
+					UserID:   1,
+					TenantID: 1,
+					Role:     "platform_admin",
+					Scopes:   []string{"plugins:read", "plugins:write"},
+				}, nil
+			},
+			PluginHost: &PluginHostDeps{
+				Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{
+					"plug-tok": {PluginID: "telegram-bot", ApprovedScopes: []string{"capability:ai.assistant@1"}},
+				}},
+				Capabilities:         pluginSvc,
+				PluginHostBaseURL:    "http://plugin-host.invalid",
+				PluginInternalSecret: "sec-cap",
+				HTTPClient: &http.Client{
+					Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						capCalledURL = r.URL.String()
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body:       io.NopCloser(bytes.NewReader(respBytes)),
+							Header:     make(http.Header),
+						}, nil
+					}),
+				},
+				SiteBaseURL:   "https://mail.example.com",
+				PrimaryDomain: "example.com",
+				MyHostname:    "mail.example.com",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. PUT /plugins/:id/domain-scope
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/open/v1/plugins/ai-alpha/domain-scope",
+		bytes.NewBufferString(`{"domain_scope":"selected","domain_ids":[10,20]}`))
+	req.Header.Set("Authorization", "Bearer admin-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT domain-scope expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 2. GET /plugins/capabilities?domain_id=30 filters out ai-alpha (only allowed on 10,20)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/capabilities?capability=ai.assistant@1&domain_id=30", nil)
+	req.Header.Set("Authorization", "Bearer admin-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET capabilities expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var capList struct {
+		Providers []plugin.CapabilityProviderRecord `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &capList); err != nil {
+		t.Fatalf("unmarshal capabilities: %v", err)
+	}
+	if len(capList.Providers) != 1 || capList.Providers[0].PluginID != "ai-beta" {
+		t.Fatalf("expected only ai-beta for domain 30, got %+v", capList.Providers)
+	}
+
+	// 3. PUT /plugins/capabilities/:capability/default
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/open/v1/plugins/capabilities/ai.assistant@1/default",
+		bytes.NewBufferString(`{"plugin_id":"ai-beta"}`))
+	req.Header.Set("Authorization", "Bearer admin-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT default provider expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. GET /api/plugin/v1/self/site
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/plugin/v1/self/site", nil)
+	req.Header.Set("Authorization", "Bearer plug-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /self/site expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var site map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &site); err != nil {
+		t.Fatalf("unmarshal /self/site: %v", err)
+	}
+	if site["base_url"] != "https://mail.example.com" || site["primary_domain"] != "example.com" || site["my_hostname"] != "mail.example.com" {
+		t.Fatalf("unexpected /self/site payload: %+v", site)
+	}
+
+	// 5. ANY /api/plugin/v1/capabilities/:capability/*path routes to new default ai-beta
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/plugin/v1/capabilities/ai.assistant@1/summarize",
+		bytes.NewBufferString(`{"text":"hello"}`))
+	req.Header.Set("Authorization", "Bearer plug-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /capabilities/ai.assistant@1/summarize expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if capCalledURL != "http://plugin-host.invalid/_internal/call/ai-beta" {
+		t.Fatalf("expected default provider ai-beta to be called, got %q", capCalledURL)
 	}
 }

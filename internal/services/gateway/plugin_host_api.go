@@ -1,10 +1,14 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 const pluginIdentityContextKey = "urmail.plugin_identity"
@@ -328,14 +334,26 @@ type PluginOpsReader interface {
 	ListAlerts(ctx context.Context, limit int) ([]map[string]any, error)
 }
 
+// PluginCapabilityResolver resolves active capability providers for plugin-to-plugin calls.
+type PluginCapabilityResolver interface {
+	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error)
+}
+
 // PluginHostDeps bundles all dependencies required by /api/plugin/v1.
 type PluginHostDeps struct {
-	Authenticator PluginTokenAuthenticator
-	Store         PluginHostStore
-	Mail          PluginMailProxy
-	AI            PluginAISummarizer
-	Approvals     PluginApprovalResponder
-	Ops           PluginOpsReader
+	Authenticator        PluginTokenAuthenticator
+	Store                PluginHostStore
+	Mail                 PluginMailProxy
+	AI                   PluginAISummarizer
+	Approvals            PluginApprovalResponder
+	Ops                  PluginOpsReader
+	Capabilities         PluginCapabilityResolver
+	PluginHostBaseURL    string
+	PluginInternalSecret string
+	HTTPClient           *http.Client
+	SiteBaseURL          string
+	PrimaryDomain        string
+	MyHostname           string
 }
 
 // RegisterPluginHostRoutes mounts all /api/plugin/v1 endpoints onto rg.
@@ -347,6 +365,8 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.Use(h.authMiddleware())
 
 	rg.GET("/self/config", h.getSelfConfig)
+	rg.GET("/self/site", h.getSelfSite)
+	rg.Any("/capabilities/:capability/*path", h.callCapability)
 
 	rg.POST("/bind-tokens/preview", h.previewBindToken)
 	rg.POST("/bind-tokens/consume", h.consumeBindToken)
@@ -438,6 +458,190 @@ func (h *pluginHostHandler) getSelfConfig(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, cfg)
+}
+
+func (h *pluginHostHandler) getSelfSite(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"base_url":       h.deps.SiteBaseURL,
+		"primary_domain": h.deps.PrimaryDomain,
+		"my_hostname":    h.deps.MyHostname,
+	})
+}
+
+func (h *pluginHostHandler) callCapability(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	capability := strings.TrimSpace(c.Param("capability"))
+	if capability == "" {
+		problem.Write(c, problem.BadRequest("INVALID_CAPABILITY", "Bad Request", "capability is required"))
+		return
+	}
+
+	requiredScope := "capability:" + capability
+	hasScope := slices.Contains(ident.ApprovedScopes, requiredScope)
+	if !hasScope && capability == "ai.assistant@1" && slices.Contains(ident.ApprovedScopes, "ai:summarize") {
+		hasScope = true
+	}
+	if !hasScope {
+		problem.Write(c, problem.Forbidden("INSUFFICIENT_SCOPE", "Forbidden", "missing required scope "+requiredScope))
+		return
+	}
+
+	if h.deps.Capabilities == nil {
+		problem.Write(c, problem.NotFound("CAPABILITY_UNAVAILABLE", "Not Found", "capability resolver unavailable"))
+		return
+	}
+
+	var domainID int64
+	if rawDom := strings.TrimSpace(c.Query("domain_id")); rawDom != "" {
+		parsed, err := strconv.ParseInt(rawDom, 10, 64)
+		if err != nil || parsed < 0 {
+			problem.Write(c, problem.BadRequest("INVALID_DOMAIN_ID", "Bad Request", "invalid domain_id"))
+			return
+		}
+		domainID = parsed
+	}
+
+	providers, err := h.deps.Capabilities.ListCapabilityProviders(c.Request.Context(), capability, domainID)
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	var target *plugin.CapabilityProviderRecord
+	for i := range providers {
+		prov := &providers[i]
+		if !prov.Enabled {
+			continue
+		}
+		if prov.IsDefault {
+			target = prov
+			break
+		}
+		if target == nil {
+			target = prov
+		}
+	}
+	if target == nil {
+		problem.Write(c, problem.NotFound("CAPABILITY_UNAVAILABLE", "Not Found", "no enabled provider for capability"))
+		return
+	}
+
+	subPath := strings.TrimSpace(c.Param("path"))
+	if subPath == "" {
+		subPath = "/"
+	} else if !strings.HasPrefix(subPath, "/") {
+		subPath = "/" + subPath
+	}
+
+	var body []byte
+	if c.Request.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, (8<<20)+1))
+		if err != nil {
+			problem.Write(c, problem.BadRequest("INVALID_REQUEST_BODY", "Bad Request", err.Error()))
+			return
+		}
+		if int64(len(raw)) > 8<<20 {
+			problem.Write(c, problem.New(http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", "Payload Too Large", "request body exceeds 8 MiB"))
+			return
+		}
+		body = raw
+	}
+
+	headers := map[string]string{
+		"X-Urmail-Caller-Plugin": ident.PluginID,
+	}
+	if ct := strings.TrimSpace(c.GetHeader("Content-Type")); ct != "" {
+		headers["Content-Type"] = ct
+	}
+	if acc := strings.TrimSpace(c.GetHeader("Accept")); acc != "" {
+		headers["Accept"] = acc
+	}
+
+	var bodyB64 string
+	if len(body) > 0 {
+		bodyB64 = base64.StdEncoding.EncodeToString(body)
+	}
+	callReq := plugingo.HTTPRequest{
+		Method:  c.Request.Method,
+		Path:    subPath,
+		Query:   c.Request.URL.RawQuery,
+		Headers: headers,
+		BodyB64: bodyB64,
+	}
+	reqBytes, err := json.Marshal(callReq)
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", err.Error()))
+		return
+	}
+
+	baseURL := strings.TrimRight(strings.TrimSpace(h.deps.PluginHostBaseURL), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:18082"
+	}
+	targetURL := baseURL + "/_internal/call/" + url.PathEscape(target.PluginID)
+	httpReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, targetURL, bytes.NewReader(reqBytes))
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", err.Error()))
+		return
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if secret := strings.TrimSpace(h.deps.PluginInternalSecret); secret != "" {
+		httpReq.Header.Set("X-Internal-Secret", secret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", secret)
+	}
+	client := h.deps.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", err.Error()))
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE", "Bad Gateway", err.Error()))
+		return
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		problem.Write(c, problem.NotFound("PLUGIN_NOT_FOUND", "Not Found", "capability provider plugin not found"))
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", "plugin host error"))
+		return
+	}
+
+	var pluginResp plugingo.HTTPResponse
+	if err := json.Unmarshal(rawResp, &pluginResp); err != nil {
+		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE", "Bad Gateway", err.Error()))
+		return
+	}
+	status := pluginResp.Status
+	if status <= 0 {
+		status = http.StatusOK
+	}
+	contentType := "application/json"
+	for k, v := range pluginResp.Headers {
+		if strings.EqualFold(k, "Content-Type") && strings.TrimSpace(v) != "" {
+			contentType = v
+			continue
+		}
+		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Transfer-Encoding") {
+			continue
+		}
+		c.Header(k, v)
+	}
+	var respBody []byte
+	if pluginResp.BodyB64 != "" {
+		respBody, err = base64.StdEncoding.DecodeString(pluginResp.BodyB64)
+		if err != nil {
+			problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE", "Bad Gateway", err.Error()))
+			return
+		}
+	}
+	c.Data(status, contentType, respBody)
 }
 
 func (h *pluginHostHandler) previewBindToken(c *gin.Context) {

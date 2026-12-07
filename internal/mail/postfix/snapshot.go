@@ -16,6 +16,7 @@ type NodeConfig struct {
 	SignerMilterAddr         string // Phase 2: DKIM signer milter upstream (default urmail-signer:12301)
 	SpamMilterAddr           string // Phase 2: spam verdict milter upstream (default urmail-spam:11339)
 	ReceiveAuthMilterAddr    string // URMAIL_RECEIVE_AUTH_MILTER_LISTEN; empty keeps the receive-auth capture slot out of smtpd_milters (default off)
+	InboundPluginMilterAddr  string // URMAIL_INBOUND_MILTER_LISTEN; opt-in inbound plugin/before-store milter on port 25 (default off)
 	ArchiveEnabled           bool   // URMAIL_ARCHIVE_ENABLED, default false
 	ArchiveHMACKey           []byte // Derived 32-byte key for v3 archive recipient HMAC-SHA256
 	ArchiveSocket            string // default private/urmail-archive (relative to Postfix chroot)
@@ -75,7 +76,8 @@ type Alias struct {
 
 // Snapshot contains the platform-level mail domains, mailboxes, and aliases.
 type Snapshot struct {
-	Domains   []Domain
-	Mailboxes []Mailbox
-	Aliases   []Alias
+	Domains                 []Domain
+	Mailboxes               []Mailbox
+	Aliases                 []Alias
+	InboundPluginMilterAddr string // Optional opt-in inbound plugin milter address for port 25 smtpd_milters
 }

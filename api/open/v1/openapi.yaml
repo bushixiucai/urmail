@@ -1489,6 +1489,45 @@ paths:
         "200":
           description: Plugin upgraded from catalog
 
+  /plugins/{id}/domain-scope:
+    put:
+      operationId: setPluginDomainScope
+      summary: Update plugin domain scope (all or selected domain IDs)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin domain scope updated
+
+  /plugins/capabilities:
+    get:
+      operationId: listPluginCapabilityProviders
+      summary: List active capability providers filtered by capability and optional domain_id
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Capability providers listed
+
+  /plugins/capabilities/{capability}/default:
+    put:
+      operationId: setDefaultPluginCapabilityProvider
+      summary: Set default provider plugin for a capability
+      tags: [Plugins]
+      parameters:
+        - name: capability
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Default capability provider updated
+
 components:
   responses:
     BadRequest:

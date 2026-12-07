@@ -46,6 +46,7 @@ import (
 type signHandler struct {
 	store          *dkimsign.Store
 	senderLoginMap string
+	hooks          PluginHookInvoker
 }
 
 // Decide signs AUTHENTICATED LOCAL submissions only: the submission must
@@ -56,7 +57,7 @@ type signHandler struct {
 // put OUR key under an attacker-controlled identity (QA wiring-fix-2 item
 // 1). Unkeyed domains, foreign senders, unauthenticated external mail and
 // truncated messages all pass through unsigned.
-func (h *signHandler) Decide(_ context.Context, req mailspam.VerdictRequest) mailspam.VerdictResponse {
+func (h *signHandler) Decide(ctx context.Context, req mailspam.VerdictRequest) mailspam.VerdictResponse {
 	if req.PeerAddr != "" && !isTrustedMilterPeer(req.PeerAddr) {
 		return mailspam.VerdictResponse{}
 	}
@@ -91,9 +92,28 @@ func (h *signHandler) Decide(_ context.Context, req mailspam.VerdictRequest) mai
 		return mailspam.VerdictResponse{}
 	}
 	domain := strings.ToLower(address.Address[at+1:])
+	var hookInsertHeaders [][2]string
+	var hookDeleteHeaders []string
+	if h.hooks != nil {
+		hookResp, hookErr := h.hooks.InvokeHook(ctx, "smtp.submission@1", buildHookRequest("smtp.submission@1", domain, req))
+		if hookErr != nil {
+			fmt.Fprintf(os.Stderr, "urmail-milter: submission hook failed (fail-open): %v\n", hookErr)
+		} else {
+			switch strings.ToLower(strings.TrimSpace(hookResp.Action)) {
+			case "defer":
+				return mailspam.VerdictResponse{TempFail: true, TempFailReason: hookResp.Reason}
+			case "reject":
+				return mailspam.VerdictResponse{Reject: true, RejectReason: hookResp.Reason}
+			}
+			req.Headers, hookInsertHeaders, hookDeleteHeaders = applyHeaderMutations(req.Headers, hookResp.AddHeaders, hookResp.SetHeaders)
+		}
+	}
 	key, ok, err := h.store.KeyFor(domain)
 	if err != nil || !ok {
-		return mailspam.VerdictResponse{}
+		return mailspam.VerdictResponse{
+			InsertHeaders: hookInsertHeaders,
+			DeleteHeaders: hookDeleteHeaders,
+		}
 	}
 	message := append(append([]byte{}, headersBytes(req.Headers)...), req.FullBody...)
 	if !strings.HasSuffix(string(message), "\r\n") {
@@ -103,9 +123,18 @@ func (h *signHandler) Decide(_ context.Context, req mailspam.VerdictRequest) mai
 	if err != nil {
 		// Signing failure degrades to unsigned delivery: never block mail
 		// on the signer's own errors (the chain default is accept).
-		return mailspam.VerdictResponse{}
+		return mailspam.VerdictResponse{
+			InsertHeaders: hookInsertHeaders,
+			DeleteHeaders: hookDeleteHeaders,
+		}
 	}
-	return mailspam.VerdictResponse{InsertHeaders: [][2]string{{"DKIM-Signature", value}}}
+	insertHeaders := make([][2]string, 0, 1+len(hookInsertHeaders))
+	insertHeaders = append(insertHeaders, [2]string{"DKIM-Signature", value})
+	insertHeaders = append(insertHeaders, hookInsertHeaders...)
+	return mailspam.VerdictResponse{
+		InsertHeaders: insertHeaders,
+		DeleteHeaders: hookDeleteHeaders,
+	}
 }
 
 // headersBytes reassembles the milter header block in received order.
@@ -153,13 +182,15 @@ func isLoopbackClient(addr string) bool {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: urmail-milter sign|healthcheck")
+		fmt.Fprintln(os.Stderr, "usage: urmail-milter sign|inbound|healthcheck")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
 	case "sign":
 		err = runSign()
+	case "inbound":
+		err = runInbound()
 	case "healthcheck":
 		err = runHealthcheck(os.Getenv("URMAIL_MILTER_LISTEN"))
 	case "spam":
@@ -172,7 +203,7 @@ func main() {
 		// instead of binding a retired endpoint.
 		err = spamProfileGuardError(os.Getenv("URMAIL_RECEIVE_AUTH_MILTER_LISTEN"))
 	default:
-		err = fmt.Errorf("unknown subcommand %q (want sign|healthcheck)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (want sign|inbound|healthcheck)", os.Args[1])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "urmail-milter:", err)
@@ -201,9 +232,13 @@ func runSign() error {
 		fmt.Fprintf(os.Stderr, "urmail-milter: key dir %s unreadable: %v\n", keyDir, err)
 	}
 	server := &mailspam.Server{
-		Addr:    listen,
-		Handler: &signHandler{store: store, senderLoginMap: os.Getenv("URMAIL_SENDER_LOGIN_MAP")},
-		Config:  mailspam.MilterConfig{KeepFullBody: true, MaxFullBodyBytes: 32 << 20},
+		Addr: listen,
+		Handler: &signHandler{
+			store:          store,
+			senderLoginMap: os.Getenv("URMAIL_SENDER_LOGIN_MAP"),
+			hooks:          newPluginHookClientFromEnv(),
+		},
+		Config: mailspam.MilterConfig{KeepFullBody: true, MaxFullBodyBytes: 32 << 20, DenyActions: true},
 	}
 	// Graceful SIGTERM: stop accepting, let the in-flight milter session
 	// finish (Postfix retries on the next connection; the chain default is
@@ -212,6 +247,25 @@ func runSign() error {
 	defer stop()
 	if err := server.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("milter serve: %w", err)
+	}
+	return nil
+}
+
+// runInbound runs the inbound plugin/before-store milter until SIGTERM/SIGINT.
+func runInbound() error {
+	listen := os.Getenv("URMAIL_INBOUND_MILTER_LISTEN")
+	if listen == "" {
+		listen = "127.0.0.1:12303"
+	}
+	server := &mailspam.Server{
+		Addr:    listen,
+		Handler: &inboundHandler{hooks: newPluginHookClientFromEnv()},
+		Config:  mailspam.MilterConfig{DenyActions: true},
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("inbound milter serve: %w", err)
 	}
 	return nil
 }

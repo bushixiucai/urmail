@@ -606,6 +606,17 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
+			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
+			if bridgeSecret == "" {
+				bridgeSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+			}
+			mailboxPluginBridge := &handlers.MailboxPluginBridgeHandler{
+				PlatformPool:      opts.PlatformPool,
+				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+				InternalSecret:    bridgeSecret,
+			}
+			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
+			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
 			handlers.RegisterNativeMailboxExternalPluginProxy(mailboxAuthed, mailboxExternalProxy)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
@@ -649,6 +660,7 @@ func New(opts Options) *gin.Engine {
 			}
 			c.Redirect(http.StatusFound, target)
 		})
+		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
 		// Public Auth
 		authGroup := v1.Group("/auth")
@@ -774,6 +786,16 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.POST("/mailboxes/:id/send", pluginMailInternal.SendMessage)
 			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
 		}
+		authPolicySecret := strings.TrimSpace(opts.PluginInternalSecret)
+		if authPolicySecret == "" {
+			authPolicySecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+		}
+		authPolicyHook := &handlers.AuthPolicyHookHandler{
+			PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+			InternalSecret:    authPolicySecret,
+			AdminBypassToken:  os.Getenv("URMAIL_ADMIN_BYPASS_TOKEN"),
+		}
+		v1.POST("/internal/auth-policy", authPolicyHook.Handle)
 
 		// System-managed network/agent operations (no long-held DB transaction during external I/O)
 		systemProbes := v1.Group("")

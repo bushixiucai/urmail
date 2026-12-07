@@ -2343,6 +2343,91 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			c.JSON(http.StatusOK, gin.H{"plugin": updated})
 		})
+
+		authed.PUT("/plugins/:id/domain-scope", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			var req struct {
+				DomainScope string  `json:"domain_scope"`
+				DomainIDs   []int64 `json:"domain_ids"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rec, err := deps.Plugins.SetPluginDomainScope(c.Request.Context(), pluginID, strings.TrimSpace(req.DomainScope), req.DomainIDs)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "domain_scope_update", rec.ID, rec.ActiveVersion, "", rec.DomainScope)
+			}
+			c.JSON(http.StatusOK, gin.H{"plugin": rec})
+		})
+
+		authed.GET("/plugins/capabilities", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			var domainID int64
+			if rawDom := strings.TrimSpace(c.Query("domain_id")); rawDom != "" {
+				parsed, err := strconv.ParseInt(rawDom, 10, 64)
+				if err != nil || parsed < 0 {
+					problem.Write(c, problem.BadRequest("INVALID_DOMAIN_ID", "Bad Request", "invalid domain_id"))
+					return
+				}
+				domainID = parsed
+			}
+			providers, err := deps.Plugins.ListCapabilityProviders(c.Request.Context(), strings.TrimSpace(c.Query("capability")), domainID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if providers == nil {
+				providers = []plugin.CapabilityProviderRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"providers": providers})
+		})
+
+		authed.PUT("/plugins/capabilities/:capability/default", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			capability := strings.TrimSpace(c.Param("capability"))
+			if capability == "" {
+				problem.Write(c, problem.BadRequest("INVALID_CAPABILITY", "Bad Request", "capability is required"))
+				return
+			}
+			var req struct {
+				PluginID string `json:"plugin_id"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			pluginID := strings.TrimSpace(req.PluginID)
+			if err := deps.Plugins.SetDefaultCapabilityProvider(c.Request.Context(), capability, pluginID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "capability_default_set", pluginID, "", "", capability)
+			}
+			c.JSON(http.StatusOK, gin.H{"capability": capability, "plugin_id": pluginID})
+		})
 	}
 	if deps.Marketplace != nil {
 		authed.GET("/marketplace/catalog", func(c *gin.Context) {
@@ -2893,6 +2978,7 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, plugin.ErrPluginNotEnabled),
 		errors.Is(err, plugin.ErrPackageNotFound),
 		errors.Is(err, plugin.ErrInvalidApprovalDecision),
+		errors.Is(err, plugin.ErrInvalidDomainScope),
 		errors.Is(err, plugin.ErrUntrustedPublisher),
 		errors.Is(err, plugin.ErrPackageSignatureInvalid),
 		errors.Is(err, catalog.ErrInvalidSource),

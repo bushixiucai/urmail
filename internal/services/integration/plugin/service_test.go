@@ -26,6 +26,8 @@ type memoryStore struct {
 	challenges        map[string]ApprovalChallengeRecord
 	safeModes         map[string]HookStageSafeModeRecord
 	hookSyncEnabled   map[string]bool
+	domainScopes      map[string][]int64
+	capabilities      map[string]map[string]CapabilityProviderRecord
 	notifications     []string
 	nextID            int64
 }
@@ -43,6 +45,8 @@ func newMemoryStore() *memoryStore {
 		challenges:        make(map[string]ApprovalChallengeRecord),
 		safeModes:         make(map[string]HookStageSafeModeRecord),
 		hookSyncEnabled:   make(map[string]bool),
+		domainScopes:      make(map[string][]int64),
+		capabilities:      make(map[string]map[string]CapabilityProviderRecord),
 		nextID:            1,
 	}
 }
@@ -352,6 +356,7 @@ func (m *memoryStore) SetPluginEnabledV2(_ context.Context, pluginID string, ena
 		p.WasEnabledBeforeIncompat = false
 	}
 	m.hookSyncEnabled[pluginID] = enabled
+	m.syncCapabilitiesLocked(pluginID, p.Manifest.Provides, enabled)
 	p.UpdatedAt = time.Now().UTC()
 	m.plugins[pluginID] = p
 	m.notifications = append(m.notifications, pluginID)
@@ -991,6 +996,7 @@ func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, s
 	}
 	if state.SyncSubscriptionsAndHooks {
 		m.hookSyncEnabled[pluginID] = state.Enabled
+		m.syncCapabilitiesLocked(pluginID, p.Manifest.Provides, state.Enabled)
 	}
 	p.UpdatedAt = time.Now().UTC()
 	m.plugins[pluginID] = p
@@ -998,13 +1004,14 @@ func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, s
 	return p, nil
 }
 
-func (m *memoryStore) SyncPluginHooksAndCapabilities(_ context.Context, pluginID string, _ Manifest, enabled bool) error {
+func (m *memoryStore) SyncPluginHooksAndCapabilities(_ context.Context, pluginID string, manifest Manifest, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.plugins[pluginID]; !ok {
 		return ErrPluginNotFound
 	}
 	m.hookSyncEnabled[pluginID] = enabled
+	m.syncCapabilitiesLocked(pluginID, manifest.Provides, enabled)
 	m.notifications = append(m.notifications, pluginID)
 	return nil
 }
@@ -1077,6 +1084,7 @@ func (m *memoryStore) RevokeTrustedPublisher(_ context.Context, publisher string
 			p.UpdatedAt = now
 			m.plugins[id] = p
 			m.hookSyncEnabled[id] = false
+			m.syncCapabilitiesLocked(id, p.Manifest.Provides, false)
 			m.notifications = append(m.notifications, id)
 			disabledIDs = append(disabledIDs, id)
 		}
@@ -1096,6 +1104,151 @@ func (m *memoryStore) SetPluginAutoUpdate(_ context.Context, pluginID string, au
 	p.UpdatedAt = time.Now().UTC()
 	m.plugins[pluginID] = p
 	return p, nil
+}
+
+func (m *memoryStore) syncCapabilitiesLocked(pluginID string, provides []string, enabled bool) {
+	existing := m.capabilities[pluginID]
+	next := make(map[string]CapabilityProviderRecord, len(provides))
+	for _, capID := range provides {
+		rec := CapabilityProviderRecord{
+			PluginID:   pluginID,
+			Capability: capID,
+			Priority:   100,
+			Enabled:    enabled,
+		}
+		if prev, ok := existing[capID]; ok {
+			rec.IsDefault = prev.IsDefault
+			rec.Priority = prev.Priority
+		}
+		next[capID] = rec
+	}
+	m.capabilities[pluginID] = next
+}
+
+func (m *memoryStore) SetPluginDomainScope(_ context.Context, pluginID, scope string, domainIDs []int64) (PluginRecord, error) {
+	if scope != "all" && scope != "selected" {
+		return PluginRecord{}, ErrInvalidDomainScope
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	p.DomainScope = scope
+	if scope == "selected" {
+		clean := normalizeDomainIDs(domainIDs)
+		m.domainScopes[pluginID] = clean
+		p.DomainIDs = append([]int64(nil), clean...)
+	} else {
+		delete(m.domainScopes, pluginID)
+		p.DomainIDs = nil
+	}
+	p.UpdatedAt = time.Now().UTC()
+	m.plugins[pluginID] = p
+	m.notifications = append(m.notifications, pluginID)
+	return p, nil
+}
+
+func (m *memoryStore) GetPluginDomainScope(_ context.Context, pluginID string) (string, []int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return "", nil, ErrPluginNotFound
+	}
+	scope := p.DomainScope
+	if scope == "" {
+		scope = "all"
+	}
+	if scope != "selected" {
+		return scope, nil, nil
+	}
+	ids := append([]int64(nil), m.domainScopes[pluginID]...)
+	return scope, ids, nil
+}
+
+func (m *memoryStore) IsPluginAllowedForDomain(_ context.Context, pluginID string, domainID int64) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return false, ErrPluginNotFound
+	}
+	if p.DomainScope == "" || p.DomainScope == "all" {
+		return true, nil
+	}
+	if domainID <= 0 {
+		return false, nil
+	}
+	return slices.Contains(m.domainScopes[pluginID], domainID), nil
+}
+
+func (m *memoryStore) ListCapabilityProviders(_ context.Context, capability string, domainID int64) ([]CapabilityProviderRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []CapabilityProviderRecord
+	for pluginID, caps := range m.capabilities {
+		p, ok := m.plugins[pluginID]
+		if !ok || !p.Enabled || (p.Status != StatusRunning && p.Status != StatusDegraded) {
+			continue
+		}
+		scope := p.DomainScope
+		if scope == "" {
+			scope = "all"
+		}
+		if domainID > 0 && scope != "all" && !slices.Contains(m.domainScopes[pluginID], domainID) {
+			continue
+		}
+		version := p.ActiveVersion
+		if version == "" {
+			version = p.Version
+		}
+		for _, rec := range caps {
+			if !rec.Enabled {
+				continue
+			}
+			if capability != "" && rec.Capability != capability {
+				continue
+			}
+			rec.Version = version
+			rec.DomainScope = scope
+			out = append(out, rec)
+		}
+	}
+	slices.SortFunc(out, func(a, b CapabilityProviderRecord) int {
+		if a.IsDefault != b.IsDefault {
+			if a.IsDefault {
+				return -1
+			}
+			return 1
+		}
+		if a.Priority != b.Priority {
+			return a.Priority - b.Priority
+		}
+		return strings.Compare(a.PluginID, b.PluginID)
+	})
+	return out, nil
+}
+
+func (m *memoryStore) SetDefaultCapabilityProvider(_ context.Context, capability, pluginID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	caps, ok := m.capabilities[pluginID]
+	if !ok {
+		return ErrPluginNotFound
+	}
+	if _, ok := caps[capability]; !ok {
+		return ErrPluginNotFound
+	}
+	for pid, pcaps := range m.capabilities {
+		if rec, exists := pcaps[capability]; exists {
+			rec.IsDefault = (pid == pluginID)
+			pcaps[capability] = rec
+		}
+	}
+	m.notifications = append(m.notifications, pluginID)
+	return nil
 }
 
 func TestInstallPackageWithOptionsCheck1(t *testing.T) {
@@ -1391,5 +1544,207 @@ func TestPluginAutoUpdateDefaultsAndToggle(t *testing.T) {
 	afterOffUpgrade, err := svc.GetPlugin(ctx, "official-ext")
 	if err != nil || afterOffUpgrade.AutoUpdate {
 		t.Fatalf("expected AutoUpdate=false preserved across upgrade, got %+v err=%v", afterOffUpgrade, err)
+	}
+}
+
+func TestPluginDomainScopeAndAllowance(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	mRaw := []byte(`{
+		"schema_version": 3,
+		"id": "scoped-plugin",
+		"version": "1.0.0",
+		"compatibility": {
+			"host_abi": "^2.0.0",
+			"host_api": "^1.0.0",
+			"urmail_version": ">=1.0.0"
+		},
+		"scopes": ["ops:read"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`)
+	archive, _, _, err := PackArchive(PackageArchive{
+		ManifestRaw: mRaw,
+		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, archive, true); err != nil {
+		t.Fatalf("InstallPackage: %v", err)
+	}
+
+	// Default scope is "all".
+	scope, ids, err := svc.GetPluginDomainScope(ctx, "scoped-plugin")
+	if err != nil || scope != "all" || len(ids) != 0 {
+		t.Fatalf("GetPluginDomainScope default = (%q, %v, %v), want (all, [], nil)", scope, ids, err)
+	}
+	if allowed, err := svc.IsPluginAllowedForDomain(ctx, "scoped-plugin", 42); err != nil || !allowed {
+		t.Fatalf("IsPluginAllowedForDomain default = (%v, %v), want (true, nil)", allowed, err)
+	}
+
+	// Invalid scope and missing plugin errors.
+	if _, err := svc.SetPluginDomainScope(ctx, "scoped-plugin", "invalid", nil); !errors.Is(err, ErrInvalidDomainScope) {
+		t.Fatalf("expected ErrInvalidDomainScope, got %v", err)
+	}
+	if _, err := svc.SetPluginDomainScope(ctx, "missing-plugin", "all", nil); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound, got %v", err)
+	}
+
+	// Restrict to selected domains (deduplicates and sorts).
+	updated, err := svc.SetPluginDomainScope(ctx, "scoped-plugin", "selected", []int64{30, 10, 30, 0})
+	if err != nil {
+		t.Fatalf("SetPluginDomainScope(selected): %v", err)
+	}
+	if updated.DomainScope != "selected" || !slices.Equal(updated.DomainIDs, []int64{10, 30}) {
+		t.Fatalf("unexpected updated PluginRecord: scope=%q domain_ids=%v", updated.DomainScope, updated.DomainIDs)
+	}
+
+	scope, ids, err = svc.GetPluginDomainScope(ctx, "scoped-plugin")
+	if err != nil || scope != "selected" || !slices.Equal(ids, []int64{10, 30}) {
+		t.Fatalf("GetPluginDomainScope selected = (%q, %v, %v)", scope, ids, err)
+	}
+
+	for _, tc := range []struct {
+		domainID int64
+		want     bool
+	}{
+		{10, true},
+		{30, true},
+		{20, false},
+		{0, false},
+		{-5, false},
+	} {
+		allowed, err := svc.IsPluginAllowedForDomain(ctx, "scoped-plugin", tc.domainID)
+		if err != nil || allowed != tc.want {
+			t.Fatalf("IsPluginAllowedForDomain(%d) = (%v, %v), want (%v, nil)", tc.domainID, allowed, err, tc.want)
+		}
+	}
+
+	// Switch back to "all" clears domain allowlist.
+	reset, err := svc.SetPluginDomainScope(ctx, "scoped-plugin", "all", []int64{10})
+	if err != nil {
+		t.Fatalf("SetPluginDomainScope(all): %v", err)
+	}
+	if reset.DomainScope != "all" || len(reset.DomainIDs) != 0 {
+		t.Fatalf("expected cleared DomainIDs for all scope, got %+v", reset)
+	}
+	if allowed, err := svc.IsPluginAllowedForDomain(ctx, "scoped-plugin", 20); err != nil || !allowed {
+		t.Fatalf("IsPluginAllowedForDomain after reset = (%v, %v), want (true, nil)", allowed, err)
+	}
+}
+
+func TestCapabilityProvidersAndDefault(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	install := func(id, provides string, enable bool) {
+		mRaw := []byte(fmt.Sprintf(`{
+			"schema_version": 3,
+			"id": %q,
+			"version": "1.0.0",
+			"compatibility": {
+				"host_abi": "^2.0.0",
+				"host_api": "^1.0.0",
+				"urmail_version": ">=1.0.0"
+			},
+			"provides": [%q],
+			"scopes": [],
+			"events": [],
+			"config_schema": {"type": "object"}
+		}`, id, provides))
+		archive, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: mRaw,
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, nil)
+		if err != nil {
+			t.Fatalf("PackArchive %s: %v", id, err)
+		}
+		if _, err := svc.InstallPackage(ctx, archive, true); err != nil {
+			t.Fatalf("InstallPackage %s: %v", id, err)
+		}
+		if enable {
+			if _, err := svc.EnablePlugin(ctx, id, nil, nil); err != nil {
+				t.Fatalf("EnablePlugin %s: %v", id, err)
+			}
+		}
+	}
+
+	install("alpha-ai", "ai.assistant@1", true)
+	install("beta-ai", "ai.assistant@1", true)
+	install("disabled-ai", "ai.assistant@1", false)
+	install("gamma-spam", "mail.source@1", true)
+
+	providers, err := svc.ListCapabilityProviders(ctx, "ai.assistant@1", 0)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders(ai.assistant@1, 0): %v", err)
+	}
+	if len(providers) != 2 || providers[0].PluginID != "alpha-ai" || providers[1].PluginID != "beta-ai" {
+		t.Fatalf("unexpected ai.assistant@1 providers: %+v", providers)
+	}
+
+	allProviders, err := svc.ListCapabilityProviders(ctx, "", 0)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders('', 0): %v", err)
+	}
+	if len(allProviders) != 3 {
+		t.Fatalf("expected 3 enabled providers across all capabilities, got %d: %+v", len(allProviders), allProviders)
+	}
+
+	// Set default provider to beta-ai -> beta-ai sorts first.
+	if err := svc.SetDefaultCapabilityProvider(ctx, "ai.assistant@1", "beta-ai"); err != nil {
+		t.Fatalf("SetDefaultCapabilityProvider(beta-ai): %v", err)
+	}
+	providers, err = svc.ListCapabilityProviders(ctx, "ai.assistant@1", 0)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders after default: %v", err)
+	}
+	if providers[0].PluginID != "beta-ai" || !providers[0].IsDefault || providers[1].IsDefault {
+		t.Fatalf("expected beta-ai as sole default, got %+v", providers)
+	}
+
+	// Switch default to alpha-ai -> beta-ai default is cleared.
+	if err := svc.SetDefaultCapabilityProvider(ctx, "ai.assistant@1", "alpha-ai"); err != nil {
+		t.Fatalf("SetDefaultCapabilityProvider(alpha-ai): %v", err)
+	}
+	providers, err = svc.ListCapabilityProviders(ctx, "ai.assistant@1", 0)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders after switch: %v", err)
+	}
+	if providers[0].PluginID != "alpha-ai" || !providers[0].IsDefault || providers[1].IsDefault {
+		t.Fatalf("expected alpha-ai as sole default, got %+v", providers)
+	}
+
+	// Non-existent capability/plugin mapping returns ErrPluginNotFound.
+	if err := svc.SetDefaultCapabilityProvider(ctx, "ai.assistant@1", "gamma-spam"); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound for unprovided capability, got %v", err)
+	}
+
+	// Domain scope filtering on ListCapabilityProviders.
+	if _, err := svc.SetPluginDomainScope(ctx, "alpha-ai", "selected", []int64{100}); err != nil {
+		t.Fatalf("SetPluginDomainScope(alpha-ai): %v", err)
+	}
+	dom100, err := svc.ListCapabilityProviders(ctx, "ai.assistant@1", 100)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders(100): %v", err)
+	}
+	if len(dom100) != 2 {
+		t.Fatalf("expected 2 providers for domain 100, got %+v", dom100)
+	}
+	dom200, err := svc.ListCapabilityProviders(ctx, "ai.assistant@1", 200)
+	if err != nil {
+		t.Fatalf("ListCapabilityProviders(200): %v", err)
+	}
+	if len(dom200) != 1 || dom200[0].PluginID != "beta-ai" {
+		t.Fatalf("expected only beta-ai for domain 200, got %+v", dom200)
 	}
 }

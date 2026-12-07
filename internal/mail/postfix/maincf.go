@@ -158,6 +158,16 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 	if node.ReceiveAuthMilterAddr != "" && (node.V80Preserve || node.ConfigDir == "" || node.ReceiveAuthMilterAddr != "127.0.0.1:11339") {
 		smtpdMilters += ", inet:" + node.ReceiveAuthMilterAddr
 	}
+	inboundPluginMilter := strings.TrimSpace(node.InboundPluginMilterAddr)
+	if inboundPluginMilter == "" {
+		inboundPluginMilter = strings.TrimSpace(snap.InboundPluginMilterAddr)
+	}
+	if inboundPluginMilter != "" {
+		addr := strings.TrimPrefix(inboundPluginMilter, "inet:")
+		if addr != "" {
+			smtpdMilters += ", inet:" + addr
+		}
+	}
 	fmt.Fprintf(&b, "smtpd_milters = %s\n", smtpdMilters)
 	fmt.Fprintf(&b, "non_smtpd_milters = %s\n\n", nonSmtpdMilters)
 

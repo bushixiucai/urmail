@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1597,4 +1598,260 @@ func (s *PGStore) SetPluginAutoUpdate(ctx context.Context, pluginID string, auto
 		return PluginRecord{}, err
 	}
 	return rec, nil
+}
+
+func normalizeDomainIDs(domainIDs []int64) []int64 {
+	if len(domainIDs) == 0 {
+		return nil
+	}
+	seen := make(map[int64]struct{}, len(domainIDs))
+	out := make([]int64, 0, len(domainIDs))
+	for _, id := range domainIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SetPluginDomainScope updates a plugin's domain_scope and replaces its integration.plugin_domain_scopes rows.
+func (s *PGStore) SetPluginDomainScope(ctx context.Context, pluginID, scope string, domainIDs []int64) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	if scope != "all" && scope != "selected" {
+		return PluginRecord{}, ErrInvalidDomainScope
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rec, err := scanPluginRecord(tx.QueryRow(ctx,
+		`UPDATE integration.plugins
+		 SET domain_scope = $2,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING `+pluginSelectColumns,
+		pluginID, scope,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_domain_scopes WHERE plugin_id = $1`, pluginID); err != nil {
+		return PluginRecord{}, err
+	}
+
+	if scope == "selected" {
+		cleanIDs := normalizeDomainIDs(domainIDs)
+		for _, domainID := range cleanIDs {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO integration.plugin_domain_scopes (plugin_id, domain_id)
+				 VALUES ($1, $2)
+				 ON CONFLICT (plugin_id, domain_id) DO NOTHING`,
+				pluginID, domainID,
+			); err != nil {
+				return PluginRecord{}, err
+			}
+		}
+		rec.DomainIDs = cleanIDs
+	}
+
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+// GetPluginDomainScope returns a plugin's domain_scope and allowed domain IDs.
+func (s *PGStore) GetPluginDomainScope(ctx context.Context, pluginID string) (string, []int64, error) {
+	if err := s.checkPool(); err != nil {
+		return "", nil, err
+	}
+	var scope string
+	err := s.pool.QueryRow(ctx,
+		`SELECT COALESCE(NULLIF(domain_scope, ''), 'all')
+		 FROM integration.plugins
+		 WHERE id = $1`,
+		pluginID,
+	).Scan(&scope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrPluginNotFound
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if scope != "selected" {
+		return scope, nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx,
+		`SELECT domain_id
+		 FROM integration.plugin_domain_scopes
+		 WHERE plugin_id = $1
+		 ORDER BY domain_id ASC`,
+		pluginID,
+	)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+
+	var domainIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", nil, err
+		}
+		domainIDs = append(domainIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	return scope, domainIDs, nil
+}
+
+// IsPluginAllowedForDomain reports whether pluginID is allowed to operate on domainID.
+func (s *PGStore) IsPluginAllowedForDomain(ctx context.Context, pluginID string, domainID int64) (bool, error) {
+	if err := s.checkPool(); err != nil {
+		return false, err
+	}
+	var scope string
+	err := s.pool.QueryRow(ctx,
+		`SELECT COALESCE(NULLIF(domain_scope, ''), 'all')
+		 FROM integration.plugins
+		 WHERE id = $1`,
+		pluginID,
+	).Scan(&scope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrPluginNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	if scope == "" || scope == "all" {
+		return true, nil
+	}
+	if domainID <= 0 {
+		return false, nil
+	}
+	var allowed bool
+	err = s.pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM integration.plugin_domain_scopes
+			WHERE plugin_id = $1 AND domain_id = $2
+		)`,
+		pluginID, domainID,
+	).Scan(&allowed)
+	return allowed, err
+}
+
+// ListCapabilityProviders returns active capability providers filtered by optional capability and domainID.
+func (s *PGStore) ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]CapabilityProviderRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT c.plugin_id,
+		        COALESCE(NULLIF(p.active_version, ''), p.version),
+		        c.capability,
+		        c.is_default,
+		        c.priority,
+		        c.enabled,
+		        COALESCE(NULLIF(p.domain_scope, ''), 'all')
+		 FROM integration.plugin_capabilities c
+		 JOIN integration.plugins p ON p.id = c.plugin_id
+		 WHERE p.enabled = true
+		   AND p.status IN ('running', 'degraded')
+		   AND c.enabled = true
+		   AND ($1 = '' OR c.capability = $1)
+		   AND ($2 <= 0 OR COALESCE(NULLIF(p.domain_scope, ''), 'all') = 'all' OR EXISTS (
+		       SELECT 1 FROM integration.plugin_domain_scopes ds
+		       WHERE ds.plugin_id = p.id AND ds.domain_id = $2
+		   ))
+		 ORDER BY c.is_default DESC, c.priority ASC, p.id ASC`,
+		capability, domainID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []CapabilityProviderRecord
+	for rows.Next() {
+		var rec CapabilityProviderRecord
+		if err := rows.Scan(
+			&rec.PluginID,
+			&rec.Version,
+			&rec.Capability,
+			&rec.IsDefault,
+			&rec.Priority,
+			&rec.Enabled,
+			&rec.DomainScope,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// SetDefaultCapabilityProvider marks pluginID as the default provider for capability.
+func (s *PGStore) SetDefaultCapabilityProvider(ctx context.Context, capability, pluginID string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists int
+	err = tx.QueryRow(ctx,
+		`SELECT 1 FROM integration.plugin_capabilities WHERE plugin_id = $1 AND capability = $2`,
+		pluginID, capability,
+	).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrPluginNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.plugin_capabilities
+		 SET is_default = false
+		 WHERE capability = $1 AND plugin_id <> $2`,
+		capability, pluginID,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.plugin_capabilities
+		 SET is_default = true
+		 WHERE plugin_id = $1 AND capability = $2`,
+		pluginID, capability,
+	); err != nil {
+		return err
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

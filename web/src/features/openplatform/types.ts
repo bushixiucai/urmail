@@ -227,9 +227,20 @@ export interface PluginRecord {
   was_enabled_before_incompat?: boolean;
   approved_host_capabilities?: string[];
   domain_scope?: "all" | "selected";
+  domain_ids?: number[];
   auto_update?: boolean;
   warning_untested?: boolean;
   permission_diff?: PermissionDiff | null;
+}
+
+export interface CapabilityProviderRecord {
+  plugin_id: string;
+  version: string;
+  capability: string;
+  is_default: boolean;
+  priority: number;
+  enabled: boolean;
+  domain_scope: string;
 }
 
 export interface PluginPackageVersion {

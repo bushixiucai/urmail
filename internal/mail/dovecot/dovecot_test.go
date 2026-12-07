@@ -174,3 +174,54 @@ func TestErrorPaths(t *testing.T) {
 		}
 	})
 }
+
+func TestAuthPolicyServerConfig(t *testing.T) {
+	t.Run("omitted_by_default", func(t *testing.T) {
+		out, err := dovecot.Generate(defaultNodeConfig())
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		conf := out[dovecot.FileDovecotConf]
+		if strings.Contains(conf, "auth_policy_server_url") {
+			t.Fatalf("auth_policy_server_url must not be rendered when unset:\n%s", conf)
+		}
+	})
+
+	t.Run("rendered_with_api_header", func(t *testing.T) {
+		node := defaultNodeConfig()
+		node.AuthPolicyServerURL = "http://127.0.0.1:8080/_internal/dovecot/auth-policy"
+		node.AuthPolicyServerAPIHeader = "X-Urmail-Internal-Secret:secret123"
+		out, err := dovecot.Generate(node)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		conf := out[dovecot.FileDovecotConf]
+		for _, want := range []string{
+			"auth_policy_server_url = http://127.0.0.1:8080/_internal/dovecot/auth-policy\n",
+			"auth_policy_server_api_header = X-Urmail-Internal-Secret:secret123\n",
+			"auth_policy_server_timeout_msecs = 3000\n",
+			"auth_policy_check_before_auth = yes\n",
+			"auth_policy_check_after_auth = no\n",
+		} {
+			if !strings.Contains(conf, want) {
+				t.Errorf("dovecot.conf missing %q:\n%s", want, conf)
+			}
+		}
+	})
+
+	t.Run("rendered_without_api_header", func(t *testing.T) {
+		node := defaultNodeConfig()
+		node.AuthPolicyServerURL = "http://127.0.0.1:8080/_internal/dovecot/auth-policy"
+		out, err := dovecot.Generate(node)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		conf := out[dovecot.FileDovecotConf]
+		if strings.Contains(conf, "auth_policy_server_api_header") {
+			t.Errorf("unexpected auth_policy_server_api_header when unset:\n%s", conf)
+		}
+		if !strings.Contains(conf, "auth_policy_server_url = http://127.0.0.1:8080/_internal/dovecot/auth-policy\n") {
+			t.Errorf("missing auth_policy_server_url:\n%s", conf)
+		}
+	})
+}
