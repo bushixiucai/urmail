@@ -62,38 +62,11 @@ func TestRestoreRewindHoldsNewSideEffectsAndInvalidatesDerivedState(t *testing.T
 			t.Errorf("%s: %v %v", name, ok, err)
 		}
 	}
-	// The normal lease/uncertainty maintenance must not reactivate a restored
-	// flow or cause an outbound message after quarantine release.
-	if _, err = conn.Exec(ctx, `UPDATE marketing_flow_positions SET updated_at=now()-interval '1 hour'`); err != nil {
-		t.Fatal(err)
-	}
-	q := store.New(conn)
-	if _, err = q.PlatformRecoverMarketingFlowUncertain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := q.PlatformClaimMarketingFlowPositions(ctx, store.PlatformClaimMarketingFlowPositionsParams{Batch: 10, LeaseOwner: "new-worker", LeaseSeconds: 60})
-	if err != nil || len(claimed) != 0 {
-		t.Fatalf("restored flow became sendable: %d %v", len(claimed), err)
-	}
 	if err = db.HoldRestoredSideEffects(ctx, conn.Config().ConnConfig.ConnString(), "rewind-generation-1"); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := q.PlatformRestoreSyncEpoch(ctx)
+	resumed, err := store.New(conn).PlatformRestoreSyncEpoch(ctx)
 	if err != nil || resumed != epoch {
 		t.Fatalf("resumed restore changed epoch: %d %v", resumed, err)
 	}
-	// A legacy flow's uncertainty quiet period must not make an explicit
-	// flow-level reactivation release restored per-position side effects.
-	if _, err = conn.Exec(ctx, `UPDATE marketing_flow_positions SET updated_at=now()-interval '11 minutes'; UPDATE marketing_flows SET status='active' WHERE name='restore flow'`); err != nil {
-		t.Fatal(err)
-	}
-	q = store.New(conn)
-	if _, err = q.PlatformRecoverMarketingFlowUncertain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err = q.PlatformClaimMarketingFlowPositions(ctx, store.PlatformClaimMarketingFlowPositionsParams{Batch: 10, LeaseOwner: "post-restore-worker", LeaseSeconds: 60})
-	if err != nil || len(claimed) != 0 {
-		t.Fatalf("restored position replayed after aging and flow reactivation: %+v %v", claimed, err)
-	}
-
 }

@@ -41,11 +41,8 @@ export const consoleQueryKeys = {
     ["console", "ai", "usage", params ?? {}] as const,
   auditLogs: (params?: Record<string, unknown>) =>
     ["console", "audit", params ?? {}] as const,
-  archiveEntries: (params?: Record<string, unknown>) =>
-    ["console", "archive", params ?? {}] as const,
   notifications: (params?: Record<string, unknown>) =>
     ["console", "notifications", params ?? {}] as const,
-  marketing: ["console", "marketing"] as const,
   openPlatform: ["console", "open-platform"] as const,
   account: ["console", "account"] as const,
 };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure real installed mail paths, with actual AI APIs/marketing worker noise."""
+"""Measure real installed mail paths, with actual AI API noise."""
 import os,hashlib
 import argparse,concurrent.futures,email.message,http.cookiejar,imaplib,json,math,smtplib,ssl,subprocess,threading,time,urllib.request,uuid
 from pathlib import Path
@@ -20,13 +20,8 @@ def admin():
 if a.phase=='prepare':
  call=admin()
  call('/ai/configuration',{'mode':'local','provider':'ollama','endpoint':'http://127.0.0.1:11434','model':'bounded-fixture','enabled':True,'local_only':True},'PUT')
- channel=call('/platform/tenants/1/marketing/channel',{'name':'Core isolated TLS gateway','kind':'dedicated_gateway','enabled':True,'smtp':{'host':host,'port':1465,'from':f['address'],'dedicated':True,'implicit_tls':True,'feedback_key':'core-perf-fixture-key-000000000000000000'}})['channel']
- template=call('/marketing/templates',{'name':'Core bounded template','subject':'Core isolation sample','text_body':'Only the explicitly isolated TLS sink receives this fixture.'})['template']
- contacts=call('/marketing/lists',{'name':'Core consent fixture'})['list']
- call('/marketing/lists/'+str(contacts['id'])+'/contacts',{'contacts':[{'email':f'sample-{i}@core.perf.test','consent_source':'explicit disposable benchmark fixture','opted_in':True} for i in range(100)]})
- campaign=call('/marketing/campaigns',{'name':'Core worker budget','channel_id':channel['id'],'template_id':template['id'],'list_id':contacts['id']})['campaign']
- Path('/root/core-perf-state.json').write_text(json.dumps({'campaign':campaign['id']}));print('Prepared actual API configuration and draft campaign; no sends yet');raise SystemExit
-state=json.loads(Path('/root/core-perf-state.json').read_text())
+ Path('/root/core-perf-state.json').write_text(json.dumps({}));print('Prepared actual API configuration');raise SystemExit
+state=json.loads(Path('/root/core-perf-state.json').read_text()) if Path('/root/core-perf-state.json').exists() else {}
 token=api('/mailbox/session',{'email':f['address'],'password':f['password']})['token']
 ctx=ssl.create_default_context(cafile='/var/lib/urmail-agent/certs/mail/'+host+'.cert')
 stop=threading.Event();noise={'ok':0,'errors':[]};noise_lock=threading.Lock();raw={name:[] for name in ['smtp','imap','delivery','http_list','http_detail']};failures=[]
@@ -42,7 +37,6 @@ if a.phase=='noise':
     with noise_lock:noise['errors'].append(type(e).__name__)
     time.sleep(.1)
  pool=concurrent.futures.ThreadPoolExecutor(max_workers=4);futures=[pool.submit(ai_noise) for _ in range(4)]
- call=admin();call('/marketing/campaigns/'+str(state['campaign'])+'/confirm',{'confirm':True,'scheduled_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())})
 smtp_stages={key:[] for key in ('mail','rcpt','data')}
 class TimedSMTP(smtplib.SMTP):
  def mail(self,*args,**kwargs):
@@ -83,22 +77,11 @@ for name,values in raw.items():
  ordered=sorted(values);stats[name]={'samples':len(values),'p50_ms':ordered[math.ceil(.5*len(ordered))-1] if ordered else None,'p95_ms':ordered[math.ceil(.95*len(ordered))-1] if ordered else None,'max_ms':max(values) if values else None,'budget_ms':limits[name]}
 result={'phase':a.phase,'resources':resources,'cold_auth_ms':{'smtp_tls_auth':smtp_login_ms,'imap_auth_select':imap_login_ms},'smtp_stages_ms':smtp_stages,'elapsed_seconds':end-start,'stats':stats,'errors':failures,'ai_noise':noise,'standins_during_foreground':foreground_standins}
 result['pass']=not failures and all(v['samples']==100 and v['p95_ms']<=v['budget_ms'] for v in stats.values())
-if a.phase=='noise':result['pass']=result['pass'] and noise['ok']>=40 and result['standins_during_foreground'].get('marketing',0)>=40
+if a.phase=='noise':result['pass']=result['pass'] and noise['ok']>=40
 queue_deadline=time.monotonic()+30
 while True:
  queued=len(subprocess.run(['postqueue','-j'],check=True,capture_output=True,text=True).stdout.splitlines())
  if queued==0 or time.monotonic()>queue_deadline:break
  time.sleep(1)
 result['postfix_queue_after_grace']=queued;result['pass']=result['pass'] and queued==0
-if a.phase=='noise':
- deadline=time.monotonic()+180
- while True:
-  sql="SET ROLE urmail_platform; SELECT COALESCE(json_object_agg(status,n),'{}') FROM (SELECT status,count(*) n FROM marketing_recipients WHERE tenant_id=1 AND campaign_id="+str(int(state['campaign']))+" GROUP BY status)s;"
-  output=subprocess.run(['runuser','-u','postgres','--','psql','-d','urmail','-At','-c',sql],check=True,capture_output=True,text=True).stdout.strip().splitlines()[-1]
-  statuses=json.loads(output)
-  if statuses.get('sent')==100 or time.monotonic()>deadline:break
-  time.sleep(1)
- result['marketing_after_drain']=statuses
- sink=json.loads(Path('/root/core-standins.json').read_text());result['final_standins']=sink
- result['pass']=result['pass'] and statuses=={'sent':100} and sink['marketing']==100 and len(set(sink['marketing_ids']))==100 and sink['rejected']==0
 Path('/root/core-perf-'+a.phase+'.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2));raise SystemExit(0 if result['pass'] else 1)

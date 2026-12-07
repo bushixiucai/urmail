@@ -23,14 +23,12 @@ import (
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
-	archiveStore "github.com/bushixiucai/urmail/internal/archive"
 	"github.com/bushixiucai/urmail/internal/certs"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/dnsprovider"
-	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/logging"
 	"github.com/bushixiucai/urmail/internal/mail/forwardrelay"
@@ -41,7 +39,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailauth"
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailspam"
-	"github.com/bushixiucai/urmail/internal/marketing"
 	"github.com/bushixiucai/urmail/internal/notify"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
@@ -177,7 +174,6 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		telemetryStream = "local"
 	}
 	smtpAddr := "127.0.0.1:587"
-	tokenVerifier := marketingTokenManager(cfg)
 
 	var closers []func()
 	closeAll := func() {
@@ -210,21 +206,11 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		}
 	}
 
-	marketingPool, err := db.OpenPlatformBudgeted(ctx, cfg.DatabaseURLPlatform, "marketing-platform", cfg.DatabaseBudgets.Marketing)
-	if err != nil {
-		return fail(fmt.Errorf("open marketing database pool: %w", err))
-	}
-	closers = append(closers, marketingPool.Close)
 	backgroundPool, err := db.OpenPlatformBudgeted(ctx, cfg.DatabaseURLPlatform, "background", cfg.DatabaseBudgets.Background)
 	if err != nil {
 		return fail(fmt.Errorf("open background database pool: %w", err))
 	}
 	closers = append(closers, backgroundPool.Close)
-	marketingAppPool, err := db.OpenTenantBudgeted(ctx, cfg.DatabaseURL, "marketing-app", cfg.DatabaseBudgets.Marketing)
-	if err != nil {
-		return fail(fmt.Errorf("open marketing tenant pool: %w", err))
-	}
-	closers = append(closers, marketingAppPool.Close)
 
 	var dnsProvider dnsprovider.Provider
 	switch cfg.DNSProvider {
@@ -404,29 +390,9 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		go watchPluginChangedForReconcile(ctx, backgroundPool, reconcilePipeline, logger)
 	}
 
-	if cfg.BackgroundWorkersAllowed() {
-		archiveWorker := &archiveStore.Worker{Pool: backgroundPool}
-		go archiveWorker.Start(ctx, logger)
-	}
 	dnsPlans := startDomainOnboarding(ctx, cfg, platformPool, secretBox, reconcilePipeline, logger)
 	startMailTelemetry(ctx, cfg, backgroundPool, logger)
 	startMailObservability(ctx, cfg, backgroundPool, logger)
-	tokenManager, _ := tokenVerifier.(*domainMail.SuppressionManager)
-	marketingWorker, workerErr := marketing.NewWorker(marketing.Options{Pool: marketingPool, Secrets: secretBox, Tokens: tokenManager, Enabled: cfg.MarketingEnabled && cfg.BackgroundWorkersAllowed(), DevMode: cfg.DevMode, Quarantined: cfg.Quarantined,
-		Hostname: cfg.MyHostname, UnsubscribeURL: baseURL + "/api/v1/marketing/unsubscribe", Logger: logger})
-	if workerErr != nil {
-		return fail(fmt.Errorf("configure marketing worker: %w", workerErr))
-	}
-	startBackgroundWorker(ctx, cfg, marketingWorker.Run)
-	flowWorker, flowWorkerErr := marketing.NewFlowWorker(marketing.FlowOptions{
-		Pool:    marketingPool,
-		Sender:  (&marketing.FlowSender{Pool: marketingPool, Secrets: secretBox, Tokens: tokenManager, Hostname: cfg.MyHostname, UnsubscribeURL: baseURL + "/api/v1/marketing/unsubscribe", Content: marketing.TemplateFlowContent(marketingPool)}).Send,
-		Enabled: cfg.MarketingEnabled && cfg.BackgroundWorkersAllowed(), DevMode: cfg.DevMode, Quarantined: cfg.Quarantined, Logger: logger,
-	})
-	if flowWorkerErr != nil {
-		return fail(fmt.Errorf("configure marketing flow worker: %w", flowWorkerErr))
-	}
-	startBackgroundWorker(ctx, cfg, flowWorker.Run)
 	webmailVault := webmail.NewMemoryVault()
 	go webmailVault.Run(ctx, handlers.StoreMailboxNative{Q: db.Queries(backgroundPool)}.Get)
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() && secretBox != nil {
@@ -499,29 +465,25 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		TelemetryStream:       telemetryStream,
 		DevMode:               cfg.DevMode,
 		Logger:                logger,
-		AppPool:               appPool,
-		PlatformPool:          platformPool,
-		MarketingAppPool:      marketingAppPool,
-		MarketingPlatformPool: marketingPool,
-		Messages:              messages,
-		Version:               version,
-		AppName:               cfg.AppName,
-		MyHostname:            cfg.MyHostname,
-		PrimaryDomain:         cfg.PrimaryDomain,
-		Reconcile:             reconcilePipeline,
-		Audit:                 db.Querier(platformPool),
-		Secrets:               secretBox,
-		DNSProvider:           dnsProvider,
-		DNSManagedZones:       cfg.DNSManagedZones,
-		DNSPlans:              dnsPlans,
-		QuoteHMACKey:          cfg.QuoteHMACKey,
-		WebmailRenderKey:      webmailRenderKey,
-		BaseURL:               baseURL,
-		MarketingTokens:       tokenVerifier,
-		MarketingEnabled:      cfg.MarketingEnabled && !cfg.WorkersHeld,
-		RoundcubeBridgeKey:    cfg.RoundcubeBridgeKey,
-		ApprovalStore:         approvalStore,
-		PluginInternalSecret:  os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"),
+		AppPool:              appPool,
+		PlatformPool:         platformPool,
+		Messages:             messages,
+		Version:              version,
+		AppName:              cfg.AppName,
+		MyHostname:           cfg.MyHostname,
+		PrimaryDomain:        cfg.PrimaryDomain,
+		Reconcile:            reconcilePipeline,
+		Audit:                db.Querier(platformPool),
+		Secrets:              secretBox,
+		DNSProvider:          dnsProvider,
+		DNSManagedZones:      cfg.DNSManagedZones,
+		DNSPlans:             dnsPlans,
+		QuoteHMACKey:         cfg.QuoteHMACKey,
+		WebmailRenderKey:     webmailRenderKey,
+		BaseURL:              baseURL,
+		RoundcubeBridgeKey:   cfg.RoundcubeBridgeKey,
+		ApprovalStore:        approvalStore,
+		PluginInternalSecret: os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"),
 	})
 
 	server := &http.Server{

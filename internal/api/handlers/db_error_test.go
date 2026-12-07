@@ -93,16 +93,6 @@ func TestCatchAllDelegatesToTheSingleMapping(t *testing.T) {
 		t.Fatalf("recall no-rows: %d %s", recorder.Code, recorder.Body.String())
 	}
 	c, recorder = testGinContext(t)
-	archiveCaseError(c, pgx.ErrNoRows)
-	if recorder.Code != 404 || !strings.Contains(recorder.Body.String(), "NOT_FOUND") {
-		t.Fatalf("archive no-rows: %d %s", recorder.Code, recorder.Body.String())
-	}
-	c, recorder = testGinContext(t)
-	archiveCaseError(c, errors.New("opaque failure"))
-	if recorder.Code != 500 {
-		t.Fatalf("archive unclassified: %d %s", recorder.Code, recorder.Body.String())
-	}
-	c, recorder = testGinContext(t)
 	recallProductError(c, &pgconn.PgError{Code: "42501"})
 	if recorder.Code != 403 {
 		t.Fatalf("recall permission: %d %s", recorder.Code, recorder.Body.String())

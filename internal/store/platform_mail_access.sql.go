@@ -62,3 +62,23 @@ func (q *Queries) PlatformNextMailAccessBoundary(ctx context.Context) (int64, er
 	err := row.Scan(&next_boundary)
 	return next_boundary, err
 }
+
+const platformGetMailboxByAddress = `-- name: PlatformGetMailboxByAddress :one
+SELECT m.id, m.tenant_id, m.address
+FROM mailboxes m
+JOIN tenants t ON t.id = m.tenant_id
+WHERE m.address = $1 AND m.status = 'active' AND t.status = 'active'
+`
+
+type PlatformGetMailboxByAddressRow struct {
+	ID       int64  `json:"id"`
+	TenantID int64  `json:"tenant_id"`
+	Address  string `json:"address"`
+}
+
+func (q *Queries) PlatformGetMailboxByAddress(ctx context.Context, address string) (PlatformGetMailboxByAddressRow, error) {
+	row := q.db.QueryRow(ctx, platformGetMailboxByAddress, address)
+	var i PlatformGetMailboxByAddressRow
+	err := row.Scan(&i.ID, &i.TenantID, &i.Address)
+	return i, err
+}

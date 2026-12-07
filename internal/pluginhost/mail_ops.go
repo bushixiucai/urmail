@@ -1,0 +1,1073 @@
+package pluginhost
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/mail"
+	"net/smtp"
+	"net/textproto"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+)
+
+const (
+	defaultMailTimeout = 15 * time.Second
+	maxMailTimeout     = 60 * time.Second
+	maxMailFetchLimit  = 200
+)
+
+func (e *HostEnv) validateMailTarget(ctx context.Context, host string, port int) (bool, error) {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	if h == "" {
+		return false, errors.New("mail host is required")
+	}
+	if port <= 0 || port > 65535 {
+		return false, fmt.Errorf("invalid mail port %d", port)
+	}
+	if isHardDeniedHostOrPort(h, "0") {
+		return false, fmt.Errorf("target %s:%d is forbidden", h, port)
+	}
+
+	explicitAllowed := isExplicitMailTarget(h, port, e.ExplicitAllowedOrigins)
+	if !explicitAllowed {
+		if !isApprovedHost(h, e.ApprovedHosts) {
+			return false, fmt.Errorf("host %q is not in approved_hosts", h)
+		}
+		if err := ssrf.ValidateMailPort(port, e.ExtraMailPorts); err != nil {
+			return false, err
+		}
+	} else if isHardDeniedNonMailPort(port) {
+		return false, fmt.Errorf("target %s:%d is forbidden", h, port)
+	}
+
+	guard := e.mailSSRFGuard()
+	if ip := net.ParseIP(h); ip != nil {
+		if isHardDeniedIP(ip) {
+			return false, fmt.Errorf("target IP %s is forbidden", ip.String())
+		}
+		if !explicitAllowed && guard.IsBlockedIP(ip) {
+			return false, fmt.Errorf("%w: %s", ssrf.ErrBlockedIP, ip.String())
+		}
+		return explicitAllowed, nil
+	}
+
+	// Skip DNS pre-resolution if a custom MailDialContext is injected for tests
+	// and no LookupIP override is provided.
+	if e.MailDialContext != nil && (guard == nil || guard.LookupIP == nil) {
+		return explicitAllowed, nil
+	}
+
+	ips, err := lookupMailIPs(ctx, guard, h)
+	if err != nil || len(ips) == 0 {
+		return false, fmt.Errorf("failed to resolve mail host %s", h)
+	}
+	for _, ip := range ips {
+		if isHardDeniedIP(ip) {
+			return false, fmt.Errorf("%s resolved to forbidden IP %s", h, ip.String())
+		}
+		if !explicitAllowed && guard.IsBlockedIP(ip) {
+			return false, fmt.Errorf("%w: %s resolved to %s", ssrf.ErrBlockedIP, h, ip.String())
+		}
+	}
+	return explicitAllowed, nil
+}
+
+func (e *HostEnv) mailSSRFGuard() *ssrf.Guard {
+	if e.SSRFGuard == nil {
+		return &ssrf.Guard{}
+	}
+	cp := *e.SSRFGuard
+	cp.AllowHosts = nil
+	return &cp
+}
+
+func lookupMailIPs(ctx context.Context, guard *ssrf.Guard, host string) ([]net.IP, error) {
+	if guard != nil && guard.LookupIP != nil {
+		return guard.LookupIP(ctx, "ip", host)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+func isExplicitMailTarget(host string, port int, allowed []string) bool {
+	if len(allowed) == 0 {
+		return false
+	}
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	hp := net.JoinHostPort(h, strconv.Itoa(port))
+	for _, cand := range allowed {
+		c := strings.ToLower(strings.TrimSpace(cand))
+		if c == "" {
+			continue
+		}
+		c = strings.TrimPrefix(c, "imap://")
+		c = strings.TrimPrefix(c, "imaps://")
+		c = strings.TrimPrefix(c, "smtp://")
+		c = strings.TrimPrefix(c, "smtps://")
+		c = strings.TrimRight(c, "/")
+		if c == h || c == hp {
+			return true
+		}
+	}
+	return false
+}
+
+func isHardDeniedNonMailPort(port int) bool {
+	switch port {
+	case 5432, 8080, 8081, 12301, 18082:
+		return true
+	}
+	return (port >= 18100 && port <= 18199) || (port >= 19100 && port <= 19199)
+}
+
+func (e *HostEnv) dialMail(ctx context.Context, host string, port int, timeout time.Duration, explicitAllowed bool) (net.Conn, error) {
+	addr := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
+	if e.MailDialContext != nil {
+		return e.MailDialContext(ctx, "tcp", addr)
+	}
+	if explicitAllowed {
+		d := &net.Dialer{
+			Timeout:   timeout,
+			KeepAlive: 30 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				h, pStr, err := net.SplitHostPort(address)
+				if err != nil {
+					return err
+				}
+				if p, err := strconv.Atoi(pStr); err == nil && isHardDeniedNonMailPort(p) {
+					return fmt.Errorf("ssrf: target %s is forbidden", address)
+				}
+				if ip := net.ParseIP(h); ip != nil && isHardDeniedIP(ip) {
+					return fmt.Errorf("ssrf: target IP %s is forbidden", ip.String())
+				}
+				return nil
+			},
+		}
+		return d.DialContext(ctx, "tcp", addr)
+	}
+	return ssrf.NewSafeDialer(ssrf.DialerConfig{
+		Guard:        e.mailSSRFGuard(),
+		AllowedPorts: e.ExtraMailPorts,
+		Timeout:      timeout,
+	}).DialContext(ctx, "tcp", addr)
+}
+
+func (e *HostEnv) mailTLSConfig(host string) *tls.Config {
+	if e.MailTLSConfig != nil {
+		cfg := e.MailTLSConfig.Clone()
+		if cfg.ServerName == "" {
+			cfg.ServerName = host
+		}
+		return cfg
+	}
+	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+}
+
+func mailTimeout(timeoutMS int) time.Duration {
+	if timeoutMS <= 0 {
+		return defaultMailTimeout
+	}
+	d := time.Duration(timeoutMS) * time.Millisecond
+	if d > maxMailTimeout {
+		return maxMailTimeout
+	}
+	return d
+}
+
+func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMAPOpResponse {
+	var req plugingo.IMAPOpRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.IMAPOpResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	host := strings.TrimSpace(req.Host)
+	port := req.Port
+	if port == 0 {
+		port = 993
+	}
+	explicitAllowed, err := e.validateMailTarget(ctx, host, port)
+	if err != nil {
+		return plugingo.IMAPOpResponse{Error: err.Error()}
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		return plugingo.IMAPOpResponse{Error: "username is required"}
+	}
+	timeout := mailTimeout(req.TimeoutMS)
+
+	ic, err := e.openHostIMAP(ctx, req, host, port, timeout, explicitAllowed)
+	if err != nil {
+		return plugingo.IMAPOpResponse{Error: err.Error()}
+	}
+	defer func() { _ = ic.Close() }()
+
+	folder := strings.TrimSpace(req.Folder)
+	if folder == "" {
+		folder = "INBOX"
+	}
+
+	switch strings.ToLower(strings.TrimSpace(req.Op)) {
+	case "ping":
+		return plugingo.IMAPOpResponse{OK: true}
+
+	case "list_folders":
+		lines, err := ic.cmd(`LIST "" "*"`)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		var folders []plugingo.IMAPFolder
+		for _, line := range lines {
+			if !strings.HasPrefix(strings.ToUpper(line), "* LIST ") {
+				continue
+			}
+			f, ok := parseHostIMAPListLine(line)
+			if !ok {
+				continue
+			}
+			if st, stErr := ic.status(f.Name); stErr == nil {
+				f.Total = st.Messages
+				f.Unread = st.Unseen
+				f.UIDValidity = st.UIDValidity
+			}
+			folders = append(folders, f)
+		}
+		return plugingo.IMAPOpResponse{OK: true, Folders: folders}
+
+	case "fetch_headers":
+		sel, err := ic.selectFolder(folder)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		uids := req.UIDs
+		total := sel.Exists
+		if len(uids) == 0 {
+			allUIDs, err := ic.uidSearch("ALL")
+			if err != nil {
+				return plugingo.IMAPOpResponse{Error: err.Error()}
+			}
+			total = len(allUIDs)
+			slices.Reverse(allUIDs)
+			limit := req.Limit
+			if limit <= 0 {
+				limit = 50
+			}
+			if limit > maxMailFetchLimit {
+				limit = maxMailFetchLimit
+			}
+			start := max(req.Offset, 0)
+			if start < len(allUIDs) {
+				end := min(start+limit, len(allUIDs))
+				uids = allUIDs[start:end]
+			}
+		}
+		var msgs []plugingo.IMAPMessage
+		if len(uids) > 0 {
+			fetched, err := ic.uidFetchHeaders(uids)
+			if err != nil {
+				return plugingo.IMAPOpResponse{Error: err.Error()}
+			}
+			for _, fm := range fetched {
+				msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+			}
+		}
+		return plugingo.IMAPOpResponse{
+			OK:          true,
+			Messages:    msgs,
+			UIDValidity: sel.UIDValidity,
+			Total:       total,
+		}
+
+	case "fetch_body":
+		if req.UID == 0 {
+			return plugingo.IMAPOpResponse{Error: "uid is required for fetch_body"}
+		}
+		sel, err := ic.selectFolder(folder)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		fm, err := ic.uidFetchFull(req.UID)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		if int64(len(fm.Raw)) > e.maxRespBytes() {
+			return plugingo.IMAPOpResponse{Error: fmt.Sprintf("message body exceeded limit of %d bytes", e.maxRespBytes())}
+		}
+		msg := toHostIMAPMessage(*fm, sel.UIDValidity, true)
+		return plugingo.IMAPOpResponse{
+			OK:          true,
+			Messages:    []plugingo.IMAPMessage{msg},
+			BodyB64:     base64.StdEncoding.EncodeToString(fm.Raw),
+			UIDValidity: sel.UIDValidity,
+		}
+
+	case "mark_read":
+		if len(req.UIDs) == 0 {
+			return plugingo.IMAPOpResponse{OK: true}
+		}
+		if _, err := ic.selectFolder(folder); err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		op := "+FLAGS.SILENT"
+		if !req.Read {
+			op = "-FLAGS.SILENT"
+		}
+		if _, err := ic.cmd(fmt.Sprintf(`UID STORE %s %s (\Seen)`, joinHostUIDSet(req.UIDs), op)); err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		return plugingo.IMAPOpResponse{OK: true}
+
+	case "delete":
+		if len(req.UIDs) == 0 {
+			return plugingo.IMAPOpResponse{OK: true}
+		}
+		if _, err := ic.selectFolder(folder); err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		uidSet := joinHostUIDSet(req.UIDs)
+		if _, err := ic.cmd(fmt.Sprintf(`UID STORE %s +FLAGS.SILENT (\Deleted)`, uidSet)); err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		if ic.hasCap("UIDPLUS") {
+			_, _ = ic.cmd(fmt.Sprintf("UID EXPUNGE %s", uidSet))
+		} else {
+			_, _ = ic.cmd("EXPUNGE")
+		}
+		return plugingo.IMAPOpResponse{OK: true}
+
+	case "sync_uids":
+		sel, err := ic.selectFolder(folder)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		criteria := "ALL"
+		if req.SinceUID > 0 && (req.UIDValidity == 0 || req.UIDValidity == sel.UIDValidity) {
+			criteria = fmt.Sprintf("UID %d:*", req.SinceUID+1)
+		}
+		uids, err := ic.uidSearch(criteria)
+		if err != nil {
+			return plugingo.IMAPOpResponse{Error: err.Error()}
+		}
+		if req.SinceUID > 0 && (req.UIDValidity == 0 || req.UIDValidity == sel.UIDValidity) {
+			filtered := uids[:0]
+			for _, u := range uids {
+				if u > req.SinceUID {
+					filtered = append(filtered, u)
+				}
+			}
+			uids = filtered
+		}
+		limit := req.Limit
+		if limit <= 0 || limit > maxMailFetchLimit {
+			limit = maxMailFetchLimit
+		}
+		if len(uids) > limit {
+			uids = uids[:limit]
+		}
+		var msgs []plugingo.IMAPMessage
+		if len(uids) > 0 {
+			fetched, err := ic.uidFetchHeaders(uids)
+			if err != nil {
+				return plugingo.IMAPOpResponse{Error: err.Error()}
+			}
+			for _, fm := range fetched {
+				msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+			}
+		}
+		return plugingo.IMAPOpResponse{
+			OK:          true,
+			UIDs:        uids,
+			Messages:    msgs,
+			UIDValidity: sel.UIDValidity,
+			Total:       sel.Exists,
+		}
+
+	default:
+		return plugingo.IMAPOpResponse{Error: fmt.Sprintf("unsupported imap op %q", req.Op)}
+	}
+}
+
+func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.SMTPSendResponse {
+	var req plugingo.SMTPSendRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return plugingo.SMTPSendResponse{Error: "invalid request JSON: " + err.Error()}
+	}
+	host := strings.TrimSpace(req.Host)
+	port := req.Port
+	if port == 0 {
+		port = 465
+	}
+	explicitAllowed, err := e.validateMailTarget(ctx, host, port)
+	if err != nil {
+		return plugingo.SMTPSendResponse{Error: err.Error()}
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		return plugingo.SMTPSendResponse{Error: "username is required"}
+	}
+	if len(req.To) == 0 && len(req.Cc) == 0 && len(req.Bcc) == 0 {
+		return plugingo.SMTPSendResponse{Error: "at least one recipient is required"}
+	}
+	rawMsg, err := base64.StdEncoding.DecodeString(req.RawMessageB64)
+	if err != nil || len(rawMsg) == 0 {
+		return plugingo.SMTPSendResponse{Error: "invalid or empty raw_message_b64"}
+	}
+
+	timeout := mailTimeout(req.TimeoutMS)
+	conn, err := e.dialMail(ctx, host, port, timeout, explicitAllowed)
+	if err != nil {
+		return plugingo.SMTPSendResponse{Error: err.Error()}
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	mode := strings.ToLower(strings.TrimSpace(req.TLSMode))
+	if mode == "" {
+		if port == 465 {
+			mode = "tls"
+		} else {
+			mode = "starttls"
+		}
+	}
+	tlsCfg := e.mailTLSConfig(host)
+	if mode == "tls" {
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp tls handshake: %v", err)}
+		}
+		conn = tlsConn
+	}
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp client: %v", err)}
+	}
+	defer func() { _ = client.Close() }()
+
+	if mode == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp starttls: %v", err)}
+			}
+		}
+	}
+
+	authMethod := strings.ToLower(strings.TrimSpace(req.AuthMethod))
+	if authMethod == "xoauth2" || (authMethod == "" && req.AccessToken != "") {
+		if err := client.Auth(&hostSMTPXOAuth2Auth{user: req.Username, token: req.AccessToken}); err != nil {
+			return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp xoauth2: %v", err)}
+		}
+	} else {
+		if err := client.Auth(smtp.PlainAuth("", req.Username, req.Password, host)); err != nil {
+			return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp plain auth: %v", err)}
+		}
+	}
+
+	from := strings.TrimSpace(req.From)
+	if from == "" {
+		from = req.Username
+	}
+	parsedFrom, err := mail.ParseAddress(from)
+	if err != nil || parsedFrom.Address == "" {
+		return plugingo.SMTPSendResponse{Error: "invalid sender address"}
+	}
+	if err := client.Mail(parsedFrom.Address); err != nil {
+		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp MAIL FROM: %v", err)}
+	}
+
+	seen := make(map[string]struct{})
+	for _, list := range [][]string{req.To, req.Cc, req.Bcc} {
+		for _, rcpt := range list {
+			rcpt = strings.TrimSpace(rcpt)
+			if rcpt == "" {
+				continue
+			}
+			parsed, err := mail.ParseAddress(rcpt)
+			if err != nil || parsed.Address == "" {
+				return plugingo.SMTPSendResponse{Error: fmt.Sprintf("invalid recipient %q", rcpt)}
+			}
+			key := strings.ToLower(parsed.Address)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			if err := client.Rcpt(parsed.Address); err != nil {
+				return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp RCPT TO: %v", err)}
+			}
+		}
+	}
+
+	w, err := client.Data()
+	if err != nil {
+		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp DATA: %v", err)}
+	}
+	if _, err := w.Write(rawMsg); err != nil {
+		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp write DATA: %v", err)}
+	}
+	if err := w.Close(); err != nil {
+		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp close DATA: %v", err)}
+	}
+	_ = client.Quit()
+	return plugingo.SMTPSendResponse{OK: true}
+}
+
+type hostSMTPXOAuth2Auth struct {
+	user  string
+	token string
+}
+
+func (a *hostSMTPXOAuth2Auth) Start(_ *smtp.ServerInfo) (string, []byte, error) {
+	ir := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", a.user, a.token)
+	return "XOAUTH2", []byte(ir), nil
+}
+
+func (a *hostSMTPXOAuth2Auth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return []byte{}, nil
+	}
+	return nil, nil
+}
+
+func (e *HostEnv) openHostIMAP(ctx context.Context, req plugingo.IMAPOpRequest, host string, port int, timeout time.Duration, explicitAllowed bool) (*hostIMAPConn, error) {
+	conn, err := e.dialMail(ctx, host, port, timeout, explicitAllowed)
+	if err != nil {
+		return nil, err
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(req.TLSMode))
+	if mode == "" {
+		if port == 993 {
+			mode = "tls"
+		} else {
+			mode = "starttls"
+		}
+	}
+	tlsCfg := e.mailTLSConfig(host)
+	if mode == "tls" {
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("imap tls handshake: %w", err)
+		}
+		conn = tlsConn
+	}
+
+	ic := newHostIMAPConn(conn, timeout)
+	if err := ic.readGreeting(); err != nil {
+		_ = ic.Close()
+		return nil, err
+	}
+	if err := ic.fetchCapabilities(); err != nil {
+		_ = ic.Close()
+		return nil, err
+	}
+
+	if mode == "starttls" && ic.hasCap("STARTTLS") {
+		if _, err := ic.cmd("STARTTLS"); err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+		tlsConn := tls.Client(ic.rawConn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = ic.Close()
+			return nil, fmt.Errorf("imap starttls handshake: %w", err)
+		}
+		ic.resetConn(tlsConn)
+		if err := ic.fetchCapabilities(); err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+	}
+
+	authMethod := strings.ToLower(strings.TrimSpace(req.AuthMethod))
+	if authMethod == "xoauth2" || (authMethod == "" && req.AccessToken != "") {
+		ir := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", req.Username, req.AccessToken)
+		if _, err := ic.cmd("AUTHENTICATE XOAUTH2 " + base64.StdEncoding.EncodeToString([]byte(ir))); err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+	} else {
+		if _, err := ic.cmd("LOGIN " + quoteHostIMAPString(req.Username) + " " + quoteHostIMAPString(req.Password)); err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+	}
+	return ic, nil
+}
+
+type hostIMAPConn struct {
+	rawConn net.Conn
+	r       *bufio.Reader
+	w       *bufio.Writer
+	timeout time.Duration
+	tagSeq  int
+	caps    map[string]bool
+}
+
+func newHostIMAPConn(conn net.Conn, timeout time.Duration) *hostIMAPConn {
+	return &hostIMAPConn{
+		rawConn: conn,
+		r:       bufio.NewReaderSize(conn, 32*1024),
+		w:       bufio.NewWriterSize(conn, 16*1024),
+		timeout: timeout,
+		caps:    make(map[string]bool),
+	}
+}
+
+func (c *hostIMAPConn) resetConn(conn net.Conn) {
+	c.rawConn = conn
+	c.r = bufio.NewReaderSize(conn, 32*1024)
+	c.w = bufio.NewWriterSize(conn, 16*1024)
+}
+
+func (c *hostIMAPConn) Close() error {
+	_, _ = c.cmd("LOGOUT")
+	return c.rawConn.Close()
+}
+
+func (c *hostIMAPConn) readLine() (string, error) {
+	_ = c.rawConn.SetReadDeadline(time.Now().Add(c.timeout))
+	line, err := c.r.ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func (c *hostIMAPConn) readGreeting() error {
+	line, err := c.readLine()
+	if err != nil {
+		return fmt.Errorf("imap greeting: %w", err)
+	}
+	if !strings.HasPrefix(strings.ToUpper(line), "* OK") && !strings.HasPrefix(strings.ToUpper(line), "* PREAUTH") {
+		return fmt.Errorf("imap unexpected greeting: %s", line)
+	}
+	return nil
+}
+
+func (c *hostIMAPConn) fetchCapabilities() error {
+	lines, err := c.cmd("CAPABILITY")
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* CAPABILITY ") {
+			continue
+		}
+		for _, capName := range strings.Fields(upper[len("* CAPABILITY "):]) {
+			c.caps[capName] = true
+		}
+	}
+	return nil
+}
+
+func (c *hostIMAPConn) hasCap(name string) bool {
+	return c.caps[strings.ToUpper(name)]
+}
+
+func (c *hostIMAPConn) cmd(command string) ([]string, error) {
+	c.tagSeq++
+	tag := fmt.Sprintf("U%04d", c.tagSeq)
+	_ = c.rawConn.SetWriteDeadline(time.Now().Add(c.timeout))
+	if _, err := fmt.Fprintf(c.w, "%s %s\r\n", tag, command); err != nil {
+		return nil, fmt.Errorf("imap write %s: %w", tag, err)
+	}
+	if err := c.w.Flush(); err != nil {
+		return nil, fmt.Errorf("imap flush %s: %w", tag, err)
+	}
+
+	var lines []string
+	for {
+		line, err := c.readLine()
+		if err != nil {
+			return lines, fmt.Errorf("imap read %s: %w", tag, err)
+		}
+		if strings.HasPrefix(line, tag+" ") {
+			rest := strings.TrimSpace(line[len(tag)+1:])
+			upper := strings.ToUpper(rest)
+			if strings.HasPrefix(upper, "OK") {
+				return lines, nil
+			}
+			return lines, fmt.Errorf("imap command %s failed: %s", tag, rest)
+		}
+		lines = append(lines, line)
+		if litLen, ok := parseHostTrailingLiteralSize(line); ok {
+			buf := make([]byte, litLen)
+			_ = c.rawConn.SetReadDeadline(time.Now().Add(c.timeout))
+			if _, err := io.ReadFull(c.r, buf); err != nil {
+				return nil, fmt.Errorf("imap literal read: %w", err)
+			}
+			lines = append(lines, string(buf))
+			tail, err := c.readLine()
+			if err != nil {
+				return nil, fmt.Errorf("imap literal tail: %w", err)
+			}
+			if tail != "" {
+				lines = append(lines, tail)
+			}
+		}
+	}
+}
+
+type hostIMAPStatus struct {
+	UIDValidity uint32
+	UIDNext     uint32
+	Messages    int
+	Unseen      int
+}
+
+func (c *hostIMAPConn) status(folder string) (hostIMAPStatus, error) {
+	lines, err := c.cmd(fmt.Sprintf("STATUS %s (UIDVALIDITY UIDNEXT MESSAGES UNSEEN)", quoteHostIMAPString(folder)))
+	if err != nil {
+		return hostIMAPStatus{}, err
+	}
+	var out hostIMAPStatus
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* STATUS ") {
+			continue
+		}
+		lParen := strings.LastIndexByte(line, '(')
+		rParen := strings.LastIndexByte(line, ')')
+		if lParen < 0 || rParen <= lParen {
+			continue
+		}
+		fields := strings.Fields(line[lParen+1 : rParen])
+		for i := 0; i+1 < len(fields); i += 2 {
+			k := strings.ToUpper(fields[i])
+			v, _ := strconv.ParseUint(fields[i+1], 10, 64)
+			switch k {
+			case "UIDVALIDITY":
+				if v <= math.MaxUint32 {
+					out.UIDValidity = uint32(v)
+				}
+			case "UIDNEXT":
+				if v <= math.MaxUint32 {
+					out.UIDNext = uint32(v)
+				}
+			case "MESSAGES":
+				if v <= math.MaxInt {
+					out.Messages = int(v)
+				}
+			case "UNSEEN":
+				if v <= math.MaxInt {
+					out.Unseen = int(v)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+type hostIMAPSelect struct {
+	UIDValidity uint32
+	Exists      int
+}
+
+func (c *hostIMAPConn) selectFolder(folder string) (hostIMAPSelect, error) {
+	lines, err := c.cmd("SELECT " + quoteHostIMAPString(folder))
+	if err != nil {
+		return hostIMAPSelect{}, err
+	}
+	var res hostIMAPSelect
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if strings.HasSuffix(upper, " EXISTS") && strings.HasPrefix(upper, "* ") {
+			parts := strings.Fields(line)
+			if len(parts) >= 3 {
+				res.Exists, _ = strconv.Atoi(parts[1])
+			}
+		}
+		if idx := strings.Index(upper, "[UIDVALIDITY "); idx >= 0 {
+			rest := upper[idx+len("[UIDVALIDITY "):]
+			if end := strings.IndexByte(rest, ']'); end >= 0 {
+				v, _ := strconv.ParseUint(strings.TrimSpace(rest[:end]), 10, 32)
+				res.UIDValidity = uint32(v)
+			}
+		}
+	}
+	return res, nil
+}
+
+func (c *hostIMAPConn) uidSearch(criteria string) ([]uint32, error) {
+	lines, err := c.cmd("UID SEARCH " + criteria)
+	if err != nil {
+		return nil, err
+	}
+	var uids []uint32
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* SEARCH") {
+			continue
+		}
+		for _, tok := range strings.Fields(line[len("* SEARCH"):]) {
+			if v, err := strconv.ParseUint(tok, 10, 32); err == nil && v > 0 {
+				uids = append(uids, uint32(v))
+			}
+		}
+	}
+	return uids, nil
+}
+
+type hostIMAPFetched struct {
+	UID          uint32
+	Flags        []string
+	Size         int64
+	InternalDate *time.Time
+	Raw          []byte
+}
+
+func (c *hostIMAPConn) uidFetchHeaders(uids []uint32) ([]hostIMAPFetched, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	lines, err := c.cmd(fmt.Sprintf("UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])", joinHostUIDSet(uids)))
+	if err != nil {
+		return nil, err
+	}
+	return parseHostFetchMessages(lines), nil
+}
+
+func (c *hostIMAPConn) uidFetchFull(uid uint32) (*hostIMAPFetched, error) {
+	lines, err := c.cmd(fmt.Sprintf("UID FETCH %d (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])", uid))
+	if err != nil {
+		return nil, err
+	}
+	msgs := parseHostFetchMessages(lines)
+	if len(msgs) == 0 {
+		return nil, errors.New("imap message not found")
+	}
+	return &msgs[0], nil
+}
+
+func quoteHostIMAPString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return `"` + s + `"`
+}
+
+func joinHostUIDSet(uids []uint32) string {
+	parts := make([]string, 0, len(uids))
+	for _, u := range uids {
+		parts = append(parts, strconv.FormatUint(uint64(u), 10))
+	}
+	return strings.Join(parts, ",")
+}
+
+func parseHostTrailingLiteralSize(line string) (int, bool) {
+	if !strings.HasSuffix(line, "}") {
+		return 0, false
+	}
+	idx := strings.LastIndexByte(line, '{')
+	if idx < 0 {
+		return 0, false
+	}
+	numStr := strings.TrimSuffix(line[idx+1:len(line)-1], "+")
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func parseHostIMAPListLine(line string) (plugingo.IMAPFolder, bool) {
+	rest := strings.TrimSpace(line[len("* LIST "):])
+	if !strings.HasPrefix(rest, "(") {
+		return plugingo.IMAPFolder{}, false
+	}
+	closeIdx := strings.IndexByte(rest, ')')
+	if closeIdx < 0 {
+		return plugingo.IMAPFolder{}, false
+	}
+	flags := strings.Fields(rest[1:closeIdx])
+	after := strings.TrimSpace(rest[closeIdx+1:])
+	delim, after, ok := readHostIMAPToken(after)
+	if !ok {
+		return plugingo.IMAPFolder{}, false
+	}
+	if strings.EqualFold(delim, "NIL") {
+		delim = ""
+	}
+	name, _, ok := readHostIMAPToken(after)
+	if !ok || name == "" {
+		return plugingo.IMAPFolder{}, false
+	}
+	return plugingo.IMAPFolder{
+		Name:      name,
+		Delimiter: delim,
+		Flags:     flags,
+	}, true
+}
+
+func readHostIMAPToken(s string) (token string, rest string, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", "", false
+	}
+	if s[0] == '"' {
+		var b strings.Builder
+		escaped := false
+		for i := 1; i < len(s); i++ {
+			ch := s[i]
+			if escaped {
+				b.WriteByte(ch)
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				return b.String(), strings.TrimSpace(s[i+1:]), true
+			}
+			b.WriteByte(ch)
+		}
+		return "", "", false
+	}
+	if idx := strings.IndexByte(s, ' '); idx >= 0 {
+		return s[:idx], strings.TrimSpace(s[idx+1:]), true
+	}
+	return s, "", true
+}
+
+func parseHostFetchMessages(lines []string) []hostIMAPFetched {
+	var out []hostIMAPFetched
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* ") || !strings.Contains(upper, " FETCH (") {
+			continue
+		}
+		msg := hostIMAPFetched{
+			UID:   extractHostFetchUint32(line, "UID "),
+			Flags: extractHostFetchFlags(line),
+			Size:  int64(extractHostFetchUint32(line, "RFC822.SIZE ")),
+		}
+		if dt := extractHostFetchQuoted(line, "INTERNALDATE "); dt != "" {
+			if parsed, err := time.Parse("02-Jan-2006 15:04:05 -0700", dt); err == nil {
+				msg.InternalDate = &parsed
+			}
+		}
+		if _, hasLit := parseHostTrailingLiteralSize(line); hasLit && i+1 < len(lines) {
+			msg.Raw = []byte(lines[i+1])
+			i++
+		}
+		if msg.UID > 0 {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+func extractHostFetchUint32(line, key string) uint32 {
+	upper := strings.ToUpper(line)
+	idx := strings.Index(upper, key)
+	if idx < 0 {
+		return 0
+	}
+	rest := strings.TrimSpace(line[idx+len(key):])
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	v, _ := strconv.ParseUint(rest[:end], 10, 32)
+	return uint32(v)
+}
+
+func extractHostFetchFlags(line string) []string {
+	upper := strings.ToUpper(line)
+	idx := strings.Index(upper, "FLAGS (")
+	if idx < 0 {
+		return nil
+	}
+	rest := line[idx+len("FLAGS ("):]
+	end := strings.IndexByte(rest, ')')
+	if end < 0 {
+		return nil
+	}
+	return strings.Fields(rest[:end])
+}
+
+func extractHostFetchQuoted(line, key string) string {
+	upper := strings.ToUpper(line)
+	idx := strings.Index(upper, key)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimSpace(line[idx+len(key):])
+	if !strings.HasPrefix(rest, `"`) {
+		return ""
+	}
+	val, _, ok := readHostIMAPToken(rest)
+	if !ok {
+		return ""
+	}
+	return val
+}
+
+func toHostIMAPMessage(fm hostIMAPFetched, uidValidity uint32, includeRaw bool) plugingo.IMAPMessage {
+	out := plugingo.IMAPMessage{
+		UID:         fm.UID,
+		UIDValidity: uidValidity,
+		Flags:       fm.Flags,
+		SizeBytes:   fm.Size,
+		Read:        slices.Contains(fm.Flags, `\Seen`),
+		Starred:     slices.Contains(fm.Flags, `\Flagged`),
+	}
+	if fm.InternalDate != nil {
+		out.InternalDate = fm.InternalDate.UTC().Format(time.RFC3339)
+	}
+	if len(fm.Raw) > 0 {
+		if parsed, err := mail.ReadMessage(strings.NewReader(string(fm.Raw))); err == nil {
+			hdr := parsed.Header
+			out.Subject = hdr.Get("Subject")
+			out.MessageID = strings.TrimSpace(hdr.Get("Message-Id"))
+			out.InReplyTo = strings.TrimSpace(hdr.Get("In-Reply-To"))
+			out.From = hdr.Get("From")
+			if toList, err := hdr.AddressList("To"); err == nil {
+				for _, a := range toList {
+					out.To = append(out.To, a.Address)
+				}
+			}
+			if ccList, err := hdr.AddressList("Cc"); err == nil {
+				for _, a := range ccList {
+					out.Cc = append(out.Cc, a.Address)
+				}
+			}
+			if dt, err := hdr.Date(); err == nil {
+				out.Date = dt.UTC().Format(time.RFC3339)
+			}
+			ct := strings.ToLower(hdr.Get("Content-Type"))
+			if strings.Contains(ct, "multipart/mixed") {
+				out.HasAttachments = true
+			}
+			_ = textproto.MIMEHeader(hdr)
+		}
+		if includeRaw {
+			out.RawB64 = base64.StdEncoding.EncodeToString(fm.Raw)
+		}
+	}
+	return out
+}

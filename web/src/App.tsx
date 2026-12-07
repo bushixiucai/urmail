@@ -57,11 +57,6 @@ const AuditPage = lazyWithRetry(() =>
     default: m.AuditPage,
   })),
 );
-const ArchivePage = lazyWithRetry(() =>
-  import("@/features/archive/archive-page").then((m) => ({
-    default: m.ArchivePage,
-  })),
-);
 const DeliveryPage = lazyWithRetry(() =>
   import("@/features/delivery/delivery-page").then((m) => ({
     default: m.DeliveryPage,
@@ -100,11 +95,6 @@ const BackupPage = lazyWithRetry(() =>
 const AccountPage = lazyWithRetry(() =>
   import("@/features/account/account-page").then((m) => ({
     default: m.AccountPage,
-  })),
-);
-const MarketingPage = lazyWithRetry(() =>
-  import("@/features/marketing/marketing-page").then((m) => ({
-    default: m.MarketingPage,
   })),
 );
 const NotificationsPage = lazyWithRetry(() =>
@@ -503,39 +493,11 @@ export function App() {
                     }
                   />
                   <Route
-                    path="archive"
-                    element={
-                      <PermissionGate
-                        anyOf={[
-                          "archive:read",
-                          "archive:content",
-                          "archive:manage",
-                        ]}
-                      >
-                        <LazyPage>
-                          <ArchivePage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
-                  />
-                  <Route
                     path="audit"
                     element={
                       <PermissionGate anyOf={["audit:read", "audit:export"]}>
                         <LazyPage>
                           <AuditPage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
-                  />
-                  <Route
-                    path="marketing"
-                    element={
-                      <PermissionGate
-                        anyOf={["marketing:read", "marketing:write"]}
-                      >
-                        <LazyPage>
-                          <MarketingPage />
                         </LazyPage>
                       </PermissionGate>
                     }

@@ -56,14 +56,14 @@ func TestGRPCServerPingHealthAndSkeleton(t *testing.T) {
 		t.Fatalf("unexpected HealthCheckResponse: %+v", healthResp)
 	}
 
-	err = conn.Invoke(ctx, "/"+GRPCServiceName+"/SearchArchive", &SearchArchiveRequest{}, &SearchArchiveResponse{})
+	err = conn.Invoke(ctx, "/"+GRPCServiceName+"/AppendAuditLog", &AppendAuditLogRequest{}, &AuditLogEntryResponse{})
 	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("SearchArchive without principal code = %v, want Unauthenticated", status.Code(err))
+		t.Fatalf("AppendAuditLog without principal code = %v, want Unauthenticated", status.Code(err))
 	}
 
 	authCtx := principal.WithContext(ctx, principal.Principal{TenantID: 1, UserID: 2, SubType: principal.SubTypeAdmin})
-	err = conn.Invoke(authCtx, "/"+GRPCServiceName+"/SearchArchive", &SearchArchiveRequest{}, &SearchArchiveResponse{})
+	err = conn.Invoke(authCtx, "/"+GRPCServiceName+"/AppendAuditLog", &AppendAuditLogRequest{}, &AuditLogEntryResponse{})
 	if status.Code(err) != codes.Unimplemented {
-		t.Fatalf("SearchArchive with principal code = %v, want Unimplemented", status.Code(err))
+		t.Fatalf("AppendAuditLog with principal code = %v, want Unimplemented", status.Code(err))
 	}
 }

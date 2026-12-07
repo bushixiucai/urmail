@@ -38,7 +38,6 @@ const (
 	ScenarioMailboxListRead = "mailbox_metadata_read"
 	ScenarioContactCRUD     = "contact_crud_search"
 	ScenarioCalendarExpand  = "calendar_expansion"
-	ScenarioMarketingStep   = "marketing_claim_step"
 	ScenarioNotifyDrain     = "notification_outbox_drain"
 )
 
@@ -49,18 +48,5 @@ var Budgets = map[string]Budget{
 	ScenarioMailboxListRead: {P50Ms: 50, P95Ms: 250, P99Ms: 500, MinThroughput: 100, ErrorRateMax: 0.001},
 	ScenarioContactCRUD:     {P50Ms: 50, P95Ms: 250, P99Ms: 500, MinThroughput: 100, ErrorRateMax: 0.001},
 	ScenarioCalendarExpand:  {P50Ms: 50, P95Ms: 250, P99Ms: 500, MinThroughput: 100, ErrorRateMax: 0.001},
-	// Marketing claims serialize per tenant on an advisory lock and honor
-	// SKIP LOCKED leases; the throughput floor is intentionally lower.
-	ScenarioMarketingStep: {P50Ms: 150, P95Ms: 250, P99Ms: 500, MinThroughput: 15, ErrorRateMax: 0.001},
-	ScenarioNotifyDrain:   {P50Ms: 50, P95Ms: 250, P99Ms: 500, MinThroughput: 50, ErrorRateMax: 0.001},
+	ScenarioNotifyDrain:     {P50Ms: 50, P95Ms: 250, P99Ms: 500, MinThroughput: 50, ErrorRateMax: 0.001},
 }
-
-// MarketingVUs is the corrected reference concurrency for the standalone
-// marketing step profile: the claim/authorize/finish path serializes per
-// tenant by design, so more VUs measure lock queueing, not step health.
-const MarketingVUs = 2
-
-// IsolationBudget is the frozen ceiling for mailbox list/read p95 while a
-// marketing claim burst runs concurrently. This is the resource-isolation
-// proof budget: the marketing path must not push normal mail reads past it.
-var IsolationBudget = Budget{P50Ms: 50, P95Ms: 300, P99Ms: 800, MinThroughput: 50, ErrorRateMax: 0.001}

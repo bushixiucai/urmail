@@ -63,6 +63,12 @@ func hostNowUnix() uint64
 //go:wasmimport extism:host/user random_bytes
 func hostRandomBytes(n uint64) uint64
 
+//go:wasmimport extism:host/user mail_imap_op
+func hostMailIMAPOp(reqOffset uint64) uint64
+
+//go:wasmimport extism:host/user mail_smtp_send
+func hostMailSMTPSend(reqOffset uint64) uint64
+
 // InputBytes reads the raw input bytes passed to the current WASM export.
 func InputBytes() []byte {
 	n := extismInputLength()
@@ -186,6 +192,16 @@ func KVDelete(key string) (KVDeleteResponse, error) {
 // KVList lists keys matching prefix in the plugin-scoped host KV store.
 func KVList(req KVListRequest) (KVListResponse, error) {
 	return callHostJSON[KVListRequest, KVListResponse](hostKVList, req)
+}
+
+// MailIMAPOp executes a restricted, SSRF-guarded IMAP operation via the plugin host.
+func MailIMAPOp(req IMAPOpRequest) (IMAPOpResponse, error) {
+	return callHostJSON[IMAPOpRequest, IMAPOpResponse](hostMailIMAPOp, req)
+}
+
+// MailSMTPSend sends an email through a restricted, SSRF-guarded SMTP connection via the plugin host.
+func MailSMTPSend(req SMTPSendRequest) (SMTPSendResponse, error) {
+	return callHostJSON[SMTPSendRequest, SMTPSendResponse](hostMailSMTPSend, req)
 }
 
 // Log emits a structured log entry to the plugin host.

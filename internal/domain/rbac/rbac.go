@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Granular permission constants across 16 resource groups (32 permissions).
+// Granular permission constants across 15 resource groups (27 permissions).
 const (
 	PermDomainsRead    = "domains:read"
 	PermDomainsWrite   = "domains:write"
@@ -19,13 +19,6 @@ const (
 
 	PermDeliveryRead   = "delivery:read"
 	PermDeliveryManage = "delivery:manage"
-
-	PermArchiveRead    = "archive:read"
-	PermArchiveContent = "archive:content"
-	PermArchiveManage  = "archive:manage"
-
-	PermMarketingRead  = "marketing:read"
-	PermMarketingWrite = "marketing:write"
 
 	PermAuditRead   = "audit:read"
 	PermAuditExport = "audit:export"
@@ -60,7 +53,6 @@ const (
 	PresetMailAdmin       = "mail_admin"
 	PresetOpsAdmin        = "ops_admin"
 	PresetSecurityAuditor = "security_auditor"
-	PresetMarketingAdmin  = "marketing_admin"
 	PresetCustom          = "custom"
 )
 
@@ -79,11 +71,6 @@ var allPermissions = []string{
 	PermAliasesWrite,
 	PermDeliveryRead,
 	PermDeliveryManage,
-	PermArchiveRead,
-	PermArchiveContent,
-	PermArchiveManage,
-	PermMarketingRead,
-	PermMarketingWrite,
 	PermAuditRead,
 	PermAuditExport,
 	PermOpenAPIRead,
@@ -132,19 +119,12 @@ var presetPermissionsMap = map[string][]string{
 		PermMonitoringRead,
 	},
 	PresetSecurityAuditor: {
-		PermArchiveRead, PermArchiveContent, PermArchiveManage,
 		PermAuditRead, PermAuditExport,
-		PermNotificationsRead,
-	},
-	PresetMarketingAdmin: {
-		PermDomainsRead,
-		PermMarketingRead, PermMarketingWrite,
-		PermDeliveryRead,
 		PermNotificationsRead,
 	},
 }
 
-// AllPermissions returns a copy of all 32 granular permissions in canonical order.
+// AllPermissions returns a copy of all 25 granular permissions in canonical order.
 func AllPermissions() []string {
 	out := make([]string, len(allPermissions))
 	copy(out, allPermissions)
@@ -154,7 +134,7 @@ func AllPermissions() []string {
 // ValidPreset reports whether preset is a recognized role preset name.
 func ValidPreset(preset string) bool {
 	switch preset {
-	case PresetSuperAdmin, PresetMailAdmin, PresetOpsAdmin, PresetSecurityAuditor, PresetMarketingAdmin, PresetCustom:
+	case PresetSuperAdmin, PresetMailAdmin, PresetOpsAdmin, PresetSecurityAuditor, PresetCustom:
 		return true
 	default:
 		return false
@@ -320,13 +300,6 @@ func AllowedOpenAPIScopes(isSuperAdmin bool, perms []string) []string {
 	if has(PermSSOWrite) {
 		add("sso:read")
 		add("sso:write")
-	}
-	if has(PermArchiveRead) || has(PermArchiveContent) {
-		add("compliance:read")
-	}
-	if has(PermArchiveManage) {
-		add("compliance:read")
-		add("compliance:write")
 	}
 	if has(PermDeliveryRead) || has(PermMonitoringRead) || has(PermSystemRead) || has(PermBackupRead) {
 		add("ops:read")

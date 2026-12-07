@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -142,14 +143,17 @@ type HostEnv struct {
 	TokenProvider          TokenProvider
 	ApprovedHosts          []string
 	ExplicitAllowedOrigins []string
+	ExtraMailPorts         []int
 	ProxyURL               string
-	AllowHTTP        bool // For testing only; production requires HTTPS
-	SSRFGuard        *ssrf.Guard
-	GatewayClient    *http.Client
-	OutboundClient   *http.Client
-	KVStore          KVStore
-	MaxResponseBytes int64
-	Logger           *slog.Logger
+	AllowHTTP              bool // For testing only; production requires HTTPS
+	SSRFGuard              *ssrf.Guard
+	GatewayClient          *http.Client
+	OutboundClient         *http.Client
+	MailDialContext        func(ctx context.Context, network, addr string) (net.Conn, error)
+	MailTLSConfig          *tls.Config
+	KVStore                KVStore
+	MaxResponseBytes       int64
+	Logger                 *slog.Logger
 }
 
 func (e *HostEnv) maxRespBytes() int64 {
@@ -248,6 +252,12 @@ func BuildHostFunctions(env *HostEnv) []extism.HostFunction {
 		}),
 		newJSONHostFunc("kv_list", func(ctx context.Context, raw []byte) any {
 			return env.handleKVList(ctx, raw)
+		}),
+		newJSONHostFunc("mail_imap_op", func(ctx context.Context, raw []byte) any {
+			return env.handleMailIMAPOp(ctx, raw)
+		}),
+		newJSONHostFunc("mail_smtp_send", func(ctx context.Context, raw []byte) any {
+			return env.handleMailSMTPSend(ctx, raw)
 		}),
 		extism.NewHostFunctionWithStack(
 			"log",

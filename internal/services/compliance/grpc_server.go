@@ -62,15 +62,6 @@ type ListAuditLogsRequest struct {
 // ListAuditLogsResponse is the skeleton response for ListAuditLogs.
 type ListAuditLogsResponse struct{}
 
-// SearchArchiveRequest is the skeleton request for SearchArchive.
-type SearchArchiveRequest struct {
-	Query    string `json:"query"`
-	DomainID int64  `json:"domain_id,omitempty"`
-}
-
-// SearchArchiveResponse is the skeleton response for SearchArchive.
-type SearchArchiveResponse struct{}
-
 // RecallMessageRequest is the skeleton request for RecallMessage.
 type RecallMessageRequest struct {
 	MessageID string `json:"message_id"`
@@ -89,7 +80,6 @@ type GRPCServer interface {
 	HealthCheck(ctx context.Context, req *HealthCheckRequest) (*HealthCheckResponse, error)
 	AppendAuditLog(ctx context.Context, req *AppendAuditLogRequest) (*AuditLogEntryResponse, error)
 	ListAuditLogs(ctx context.Context, req *ListAuditLogsRequest) (*ListAuditLogsResponse, error)
-	SearchArchive(ctx context.Context, req *SearchArchiveRequest) (*SearchArchiveResponse, error)
 	RecallMessage(ctx context.Context, req *RecallMessageRequest) (*RecallMessageResponse, error)
 }
 
@@ -109,9 +99,6 @@ var ServiceDesc = grpc.ServiceDesc{
 		}),
 		unaryMethod("ListAuditLogs", func() any { return new(ListAuditLogsRequest) }, func(srv any, ctx context.Context, req any) (any, error) {
 			return srv.(GRPCServer).ListAuditLogs(ctx, req.(*ListAuditLogsRequest))
-		}),
-		unaryMethod("SearchArchive", func() any { return new(SearchArchiveRequest) }, func(srv any, ctx context.Context, req any) (any, error) {
-			return srv.(GRPCServer).SearchArchive(ctx, req.(*SearchArchiveRequest))
 		}),
 		unaryMethod("RecallMessage", func() any { return new(RecallMessageRequest) }, func(srv any, ctx context.Context, req any) (any, error) {
 			return srv.(GRPCServer).RecallMessage(ctx, req.(*RecallMessageRequest))
@@ -193,14 +180,6 @@ func (s *Service) ListAuditLogs(ctx context.Context, _ *ListAuditLogsRequest) (*
 		return nil, err
 	}
 	return nil, status.Error(codes.Unimplemented, "compliance.ListAuditLogs not implemented")
-}
-
-// SearchArchive is the gRPC skeleton for searching the email archive.
-func (s *Service) SearchArchive(ctx context.Context, _ *SearchArchiveRequest) (*SearchArchiveResponse, error) {
-	if err := s.requirePrincipal(ctx); err != nil {
-		return nil, err
-	}
-	return nil, status.Error(codes.Unimplemented, "compliance.SearchArchive not implemented")
 }
 
 // RecallMessage is the gRPC skeleton for recalling a delivered message.

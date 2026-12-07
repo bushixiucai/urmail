@@ -24,11 +24,6 @@ func runRestore(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "mailbox" {
 		return runMailboxRestore(ctx, args[1:])
 	}
-	if _, selected, err := selectedFileProfile(args); err != nil {
-		return err
-	} else if selected {
-		return runV80Restore(ctx, args, os.Stdout)
-	}
 	dumpPath, configPath, databaseURL := "", "", ""
 	mailPath, queuePath, manifestPath, resumeID := "", "", "", ""
 	storageRoot, masterKeyPath, targetRootOverride := "", "", ""
@@ -118,9 +113,6 @@ func runRestore(ctx context.Context, args []string) error {
 				legacySlotMap[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
 			}
 		}
-	}
-	if err := rejectV80BundleAsDatabase(dumpPath); err != nil {
-		return err
 	}
 	var resumedURLs map[string]string
 	if resumeID != "" {

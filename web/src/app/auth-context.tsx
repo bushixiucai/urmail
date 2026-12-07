@@ -36,7 +36,6 @@ export interface AdminAccess {
     | "mail_admin"
     | "ops_admin"
     | "security_auditor"
-    | "marketing_admin"
     | "custom";
   is_super_admin: boolean;
   permissions: string[];
