@@ -3508,13 +3508,14 @@ export function WebmailNextWorkbench({
       conversation?.uid ?? selectedRow?.thread_id ?? selectedRow?.uid ?? null,
     anchorUid: conversation?.uid ?? selectedRow?.uid ?? null,
     enabled: Boolean(
-      conversation ||
-      (!messageListData?.conversation_mode &&
-        !opened?.conversationAnchor &&
-        !derivedUnknown &&
-        selectedRow &&
-        (selectedRow.thread_id != null ||
-          (selectedRowAnchoredByOrigin && stackOrigin?.fromStack))),
+      !activeSourceFolder &&
+      (conversation ||
+        (!messageListData?.conversation_mode &&
+          !opened?.conversationAnchor &&
+          !derivedUnknown &&
+          selectedRow &&
+          (selectedRow.thread_id != null ||
+            (selectedRowAnchoredByOrigin && stackOrigin?.fromStack)))),
     ),
   });
   const useApiMembers = threadApi.members.length > 0;
