@@ -1,4 +1,3 @@
-import "@/features/webmail-next/theme-vellum.css";
 import {
   type ComponentType,
   type ReactNode,
@@ -34,6 +33,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
+import { ConsoleProvider, useConsoleContext } from "@/app/console-context";
 import { request } from "@/lib/api/client";
 import { consoleQueryKeys } from "@/lib/query/keys";
 import { cn } from "@/lib/utils";
@@ -50,6 +50,13 @@ import {
 } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Sheet,
   SheetContent,
@@ -89,20 +96,47 @@ interface ConsoleThemeOverview {
     logo_url?: string | null;
     primary_color?: string | null;
   } | null;
+  platform?: {
+    quarantined?: boolean;
+    workers_held?: boolean;
+    db_ok?: boolean;
+    agent?: {
+      status?: "synced" | "pending" | "degraded" | "unknown";
+      degraded?: boolean;
+    };
+  };
+  assets?: {
+    domains_attention?: number;
+  };
+  health?: {
+    certificates?: {
+      expiring_30d?: number;
+      error_count?: number;
+    };
+  };
 }
 
 export function ConsoleLayout({ children }: ConsoleLayoutProps) {
+  return (
+    <ConsoleProvider>
+      <ConsoleLayoutInner>{children}</ConsoleLayoutInner>
+    </ConsoleProvider>
+  );
+}
+
+function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   const location = useLocation();
   const publicStatus = usePublicStatus();
   const publicBrand = usePublicBrand();
   const { t } = useTranslation();
+  const { hasAnyPermission, domainScope, allowedDomainIds } = useAuth();
   const {
-    admin,
-    isSuperAdmin,
-    hasAnyPermission,
-    domainScope,
-    allowedDomainIds,
-  } = useAuth();
+    domains,
+    selectedDomainId,
+    setSelectedDomainId,
+    entityLabel,
+    fullBleed,
+  } = useConsoleContext();
   const { native: webmailNative } = useMailboxNative();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -158,67 +192,113 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
       }
     : undefined;
 
+  const healthStatus = useMemo(() => {
+    if (
+      publicStatus.quarantined ||
+      overviewData?.platform?.quarantined ||
+      overviewData?.platform?.db_ok === false ||
+      overviewData?.platform?.agent?.status === "degraded" ||
+      overviewData?.platform?.agent?.degraded ||
+      (overviewData?.health?.certificates?.error_count ?? 0) > 0
+    ) {
+      return "error" as const;
+    }
+    if (
+      overviewData?.platform?.workers_held ||
+      overviewData?.platform?.agent?.status === "pending" ||
+      (overviewData?.health?.certificates?.expiring_30d ?? 0) > 0 ||
+      (overviewData?.assets?.domains_attention ?? 0) > 0
+    ) {
+      return "degraded" as const;
+    }
+    return "healthy" as const;
+  }, [overviewData, publicStatus.quarantined]);
+
+  const healthConfig = useMemo(() => {
+    if (healthStatus === "error") {
+      return {
+        dotClass: "bg-destructive",
+        label: t("console.health.error", { defaultValue: "系统异常" }),
+        href: "/console/system?tab=diagnostics",
+      };
+    }
+    if (healthStatus === "degraded") {
+      return {
+        dotClass: "bg-amber-500",
+        label: t("console.health.degraded", { defaultValue: "需关注" }),
+        href: "/console/system?tab=diagnostics",
+      };
+    }
+    return {
+      dotClass: "bg-emerald-500",
+      label: t("console.health.healthy", { defaultValue: "运行正常" }),
+      href: "/console",
+    };
+  }, [healthStatus, t]);
+
   const rawGroups: NavGroup[] = useMemo(
     () => [
       {
         title: t("nav.group_overview", { defaultValue: "概览" }),
         items: [
           {
-            name: t("layout.dashboard", { defaultValue: "控制台总览" }),
+            name: t("layout.dashboard", { defaultValue: "总览" }),
             href: "/console",
             icon: LayoutDashboard,
           },
         ],
       },
       {
-        title: t("nav.group_assets", { defaultValue: "邮件资产" }),
+        title: t("nav.group_mail", { defaultValue: "邮件服务" }),
         items: [
           {
-            name: t("layout.domains", { defaultValue: "域名管理" }),
+            name: t("layout.domains", { defaultValue: "域名" }),
             href: "/console/domains",
             icon: Globe,
             permissions: ["domains:read", "domains:write"],
             matchPrefix: true,
           },
           {
-            name: t("layout.mailboxes", { defaultValue: "邮箱管理" }),
+            name: t("layout.mailboxes", { defaultValue: "邮箱" }),
             href: "/console/mailboxes",
             icon: Inbox,
             permissions: ["mailboxes:read", "mailboxes:write"],
           },
           {
-            name: t("layout.aliases", { defaultValue: "邮件别名" }),
+            name: t("layout.aliases", { defaultValue: "别名" }),
             href: "/console/aliases",
             icon: AtSign,
             permissions: ["aliases:read", "aliases:write"],
           },
-        ],
-      },
-      {
-        title: t("nav.group_compliance", { defaultValue: "投递与合规" }),
-        items: [
           {
             name: t("delivery.title", { defaultValue: "投递与队列" }),
             href: "/console/delivery",
             icon: SendHorizontal,
             permissions: ["delivery:read", "delivery:manage"],
           },
+        ],
+      },
+      {
+        title: t("nav.group_appearance", { defaultValue: "外观" }),
+        items: [
           {
-            name: t("nav.audit", { defaultValue: "审计日志" }),
-            href: "/console/audit",
-            icon: ScrollText,
-            permissions: ["audit:read", "audit:export"],
+            name: t("nav.appearance", { defaultValue: "外观" }),
+            href: "/console/appearance",
+            icon: Palette,
+            permissions: ["appearance:read", "appearance:write"],
+            matchPrefix: true,
           },
         ],
       },
       {
-        title: t("nav.group_infra", { defaultValue: "基础设施与运维" }),
+        title: t("nav.group_infra", { defaultValue: "基础设施" }),
         items: [
           {
-            name: t("system.tab_sites", { defaultValue: "Web 站点 (Caddy)" }),
+            name: t("system.tab_sites", { defaultValue: "站点与主机" }),
             href: "/console/sites",
             icon: Server,
             permissions: ["system:read", "system:manage"],
+            matchPrefix: true,
           },
           {
             name: t("system.tab_certificates", { defaultValue: "证书与 ACME" }),
@@ -233,19 +313,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             permissions: ["backup:read", "backup:manage"],
           },
           {
-            name: t("nav.appearance", { defaultValue: "外观与主题" }),
-            href: "/console/appearance/themes",
-            icon: Palette,
-            permissions: ["appearance:read", "appearance:write"],
-          },
-          {
-            name: t("nav.appearance_customize", { defaultValue: "自定义外观" }),
-            href: "/console/appearance/customize",
-            icon: Palette,
-            permissions: ["appearance:read", "appearance:write"],
-          },
-          {
-            name: t("nav.system", { defaultValue: "系统设置与诊断" }),
+            name: t("nav.system", { defaultValue: "系统设置" }),
             href: "/console/system",
             icon: ServerCog,
             permissions: ["system:read", "system:manage"],
@@ -253,7 +321,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
         ],
       },
       {
-        title: t("nav.group_capabilities", { defaultValue: "能力与权限" }),
+        title: t("nav.group_capabilities", { defaultValue: "扩展与安全" }),
         items: [
           {
             name: t("nav.open_platform_plugins", {
@@ -266,6 +334,15 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
               "open_api:write",
               "plugins:read",
               "plugins:write",
+            ],
+          },
+          {
+            name: t("nav.admins", { defaultValue: "身份与权限" }),
+            href: "/console/admins",
+            icon: Users,
+            permissions: [
+              "admins:read",
+              "admins:manage",
               "sso:read",
               "sso:write",
             ],
@@ -277,10 +354,10 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             permissions: ["notifications:read", "notifications:manage"],
           },
           {
-            name: t("nav.admins", { defaultValue: "管理员与权限" }),
-            href: "/console/admins",
-            icon: Users,
-            permissions: ["admins:read", "admins:manage"],
+            name: t("nav.audit", { defaultValue: "审计日志" }),
+            href: "/console/audit",
+            icon: ScrollText,
+            permissions: ["audit:read", "audit:export"],
           },
         ],
       },
@@ -386,20 +463,11 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
     }
     return {
       group: t("nav.group_overview", { defaultValue: "概览" }),
-      name: t("layout.dashboard", { defaultValue: "控制台总览" }),
+      name: t("layout.dashboard", { defaultValue: "总览" }),
       href: "/console",
       isDetail: false,
     };
   }, [location.pathname, navGroups, t]);
-
-  const presetKey = admin?.role_preset
-    ? `admins.preset_${admin.role_preset}`
-    : isSuperAdmin
-      ? "admins.preset_super_admin"
-      : "layout.console_admin";
-  const presetLabel = t(presetKey, {
-    defaultValue: admin?.role_preset ?? "Admin",
-  });
 
   const isNavActive = (item: NavItem) =>
     item.matchPrefix
@@ -409,11 +477,11 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav
-      className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4"
+      className="flex-1 overflow-y-auto px-2 py-2.5 space-y-3"
       aria-label={t("layout.admin_console", { defaultValue: "管理控制台" })}
     >
       {navGroups.map((group) => (
-        <div key={group.title} className="space-y-1">
+        <div key={group.title} className="space-y-0.5">
           {!isCollapsed && (
             <div className="px-2.5 py-1 text-[11px] font-semibold text-muted-foreground/75 uppercase tracking-wider">
               {group.title}
@@ -428,13 +496,23 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
                 to={item.href}
                 onClick={onNavigate}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-md text-sm font-medium transition-colors",
-                  isCollapsed ? "justify-center px-2 py-2" : "px-2.5 py-1.5",
+                  "relative flex h-8 items-center gap-2.5 rounded-md text-sm transition-colors",
+                  isCollapsed ? "justify-center px-2" : "px-2.5",
                   active
-                    ? "bg-primary text-primary-foreground shadow-xs"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "bg-accent text-foreground font-medium"
+                    : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full"
+                    style={{
+                      backgroundColor:
+                        "var(--console-brand-accent, var(--primary))",
+                    }}
+                  />
+                )}
                 <Icon className="h-4 w-4 shrink-0" />
                 {!isCollapsed && <span className="truncate">{item.name}</span>}
               </Link>
@@ -453,7 +531,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
         </div>
       ))}
 
-      <div className="pt-2 border-t border-[var(--console-sidebar-border,var(--border))] space-y-1">
+      <div className="pt-2 border-t border-[var(--console-sidebar-border,var(--border))] space-y-0.5">
         {!isCollapsed && (
           <div className="px-2.5 py-1 text-[11px] font-semibold text-muted-foreground/75 uppercase tracking-wider">
             {t("nav.group_external", { defaultValue: "工作区与监控" })}
@@ -467,8 +545,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
               href={item.href}
               onClick={onNavigate}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-md text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors",
-                isCollapsed ? "justify-center px-2 py-2" : "px-2.5 py-1.5",
+                "flex h-8 items-center justify-between gap-2 rounded-md text-sm font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors",
+                isCollapsed ? "justify-center px-2" : "px-2.5",
               )}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -503,24 +581,24 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
     <>
       <div
         className={cn(
-          "h-14 border-b border-[var(--console-sidebar-border,var(--border))] flex items-center shrink-0",
-          isCollapsed ? "justify-center px-2" : "justify-between px-4",
+          "h-12 border-b border-[var(--console-sidebar-border,var(--border))] flex items-center shrink-0",
+          isCollapsed ? "justify-center px-2" : "justify-between px-3.5",
         )}
       >
         <Link
           to="/console"
           onClick={onNavigate}
-          className="flex items-center gap-2.5 min-w-0"
+          className="flex items-center gap-2 min-w-0"
         >
           {brandLogo ? (
             <img
               src={brandLogo}
               alt=""
-              className="h-7 max-w-[110px] object-contain shrink-0"
+              className="h-6 max-w-[104px] object-contain shrink-0"
             />
           ) : (
             <div
-              className="h-7 w-7 rounded-md flex items-center justify-center font-bold text-xs shrink-0"
+              className="h-6 w-6 rounded-md flex items-center justify-center font-bold text-xs shrink-0"
               style={{
                 backgroundColor: "var(--console-brand-accent, var(--primary))",
                 color:
@@ -560,7 +638,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
 
       {renderNavLinks(isCollapsed, onNavigate)}
 
-      <div className="p-2.5 border-t border-[var(--console-sidebar-border,var(--border))] space-y-1.5 shrink-0">
+      <div className="p-2 border-t border-[var(--console-sidebar-border,var(--border))] space-y-1 shrink-0">
         {showCollapseButton && isCollapsed && (
           <Button
             type="button"
@@ -588,14 +666,14 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
   );
 
   return (
-    <div className="vellum-shell flex min-h-screen bg-background text-foreground">
+    <div className="console-shell flex min-h-screen bg-[var(--console-canvas,var(--background))] text-foreground">
       <BrandAppearance brand={publicBrand} applyTheme={false} />
       <ThemeInjector theme={brandTheme} />
 
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetContent
           side="left"
-          className="p-0 flex flex-col w-72 bg-[var(--console-sidebar,var(--card))]"
+          className="p-0 flex flex-col w-64 bg-[var(--console-sidebar,var(--card))]"
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{publicBrand?.name ?? "urMail"}</SheetTitle>
@@ -609,14 +687,14 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
       <aside
         className={cn(
           "hidden md:flex flex-col shrink-0 border-r border-[var(--console-sidebar-border,var(--border))] bg-[var(--console-sidebar,var(--card))] transition-[width] duration-150",
-          collapsed ? "w-16" : "w-60",
+          collapsed ? "w-14" : "w-56",
         )}
       >
         {renderSidebarBody(collapsed, undefined, true)}
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 border-b border-border bg-card/80 backdrop-blur-xs flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
+        <header className="h-12 border-b border-border bg-card/80 backdrop-blur-xs flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               variant="ghost"
@@ -646,7 +724,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
                   </Link>
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
                   <span className="font-medium text-foreground truncate">
-                    {t("console.breadcrumb.detail", { defaultValue: "详情" })}
+                    {entityLabel ||
+                      t("console.breadcrumb.detail", { defaultValue: "详情" })}
                   </span>
                 </>
               ) : (
@@ -658,6 +737,67 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to={healthConfig.href}
+              aria-label={healthConfig.label}
+              title={healthConfig.label}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "h-2 w-2 rounded-full shrink-0",
+                  healthConfig.dotClass,
+                )}
+              />
+              <span className="hidden sm:inline">{healthConfig.label}</span>
+            </Link>
+
+            {domainScope === "selected" && (
+              <Badge variant="outline" className="h-7 text-xs font-medium">
+                {t("admins.domain_scope_limited", {
+                  count: allowedDomainIds.length,
+                  defaultValue: `限 ${allowedDomainIds.length} 个域名`,
+                })}
+              </Badge>
+            )}
+
+            {domains.length > 0 && (
+              <Select
+                value={
+                  selectedDomainId != null ? String(selectedDomainId) : "all"
+                }
+                onValueChange={(value) =>
+                  setSelectedDomainId(value === "all" ? null : Number(value))
+                }
+              >
+                <SelectTrigger
+                  aria-label={t("console.domain_context.label", {
+                    defaultValue: "域名上下文",
+                  })}
+                  className="h-8 w-[150px] sm:w-[180px] text-xs"
+                >
+                  <SelectValue
+                    placeholder={t("console.domain_context.all", {
+                      defaultValue: "全部域名",
+                    })}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("console.domain_context.all", {
+                      defaultValue: "全部域名",
+                    })}
+                  </SelectItem>
+                  {domains.map((domain) => (
+                    <SelectItem key={domain.id} value={String(domain.id)}>
+                      {domain.fqdn}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
             <Button
               type="button"
               variant="outline"
@@ -673,35 +813,27 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
                 ⌘K
               </kbd>
             </Button>
-
-            {domainScope === "selected" && (
-              <Badge variant="outline" className="text-xs font-medium">
-                {t("admins.domain_scope_limited", {
-                  count: allowedDomainIds.length,
-                  defaultValue: `限 ${allowedDomainIds.length} 个域名`,
-                })}
-              </Badge>
-            )}
-
-            <Badge variant="warning" className="gap-1">
-              <ShieldCheck className="h-3 w-3" />
-              <span>{presetLabel}</span>
-            </Badge>
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto">
-          <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            {publicStatus.quarantined && (
-              <InlineAlert
-                variant="destructive"
-                className="mb-5"
-                message={t("restore.quarantine_banner")}
-              />
-            )}
+        {fullBleed ? (
+          <main className="flex-1 overflow-hidden h-[calc(100vh-3rem)]">
             {children ?? <Outlet />}
-          </div>
-        </main>
+          </main>
+        ) : (
+          <main className="flex-1 overflow-y-auto">
+            <div className="max-w-[1400px] w-full mx-auto px-5 sm:px-6 py-5">
+              {publicStatus.quarantined && (
+                <InlineAlert
+                  variant="destructive"
+                  className="mb-5"
+                  message={t("restore.quarantine_banner")}
+                />
+              )}
+              {children ?? <Outlet />}
+            </div>
+          </main>
+        )}
       </div>
 
       <CommandPalette

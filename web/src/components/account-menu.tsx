@@ -136,11 +136,22 @@ export function AccountMenu({
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
             {initials}
           </span>
-          {!compact && displayName && (
-            <span className="hidden max-w-[10rem] truncate sm:inline">
-              {displayName}
-            </span>
-          )}
+          {!compact &&
+            displayName &&
+            (isConsoleSurface && roleLabel ? (
+              <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                <span className="truncate text-sm font-medium">
+                  {displayName}
+                </span>
+                <span className="text-[11px] text-muted-foreground truncate">
+                  {roleLabel}
+                </span>
+              </span>
+            ) : (
+              <span className="hidden max-w-[10rem] truncate sm:inline">
+                {displayName}
+              </span>
+            ))}
           {!compact && (
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           )}
