@@ -1,7 +1,7 @@
 import "@/features/webmail-next/theme-vellum.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Languages, Mail, Settings2 } from "lucide-react";
+import { ArrowRight, Languages, Layers, Settings2 } from "lucide-react";
 import {
   BrandAppearance,
   safeBrandURL,
@@ -18,7 +18,7 @@ export function HomePage() {
   const { locale, setLocale } = useI18nLocale();
   const brandName = brand?.name?.trim() || t("home.brand_fallback");
   const logo = safeBrandURL(brand?.logo_url);
-  const consoleHref = isAuthenticated ? "/console" : "/console/login";
+  const consoleHref = isAuthenticated ? "/console" : "/login?next=/console";
 
   return (
     <div className="vellum-shell home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
@@ -100,7 +100,7 @@ export function HomePage() {
             size="sm"
             className="bg-[var(--home-accent)] text-[var(--home-accent-fg)] hover:opacity-90"
           >
-            <Link to={consoleHref}>{t("home.nav_login")}</Link>
+            <Link to="/login">{t("home.nav_login")}</Link>
           </Button>
         </nav>
       </header>
@@ -124,7 +124,7 @@ export function HomePage() {
               size="lg"
               className="h-12 rounded-md bg-[var(--home-accent)] px-6 text-[var(--home-accent-fg)] hover:opacity-90"
             >
-              <Link to={consoleHref}>
+              <Link to="/login">
                 {t("home.nav_login")}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Link>
@@ -135,7 +135,7 @@ export function HomePage() {
               variant="outline"
               className="h-12 rounded-md border-[var(--home-ink)]/25 bg-transparent px-6 text-[var(--home-ink)] hover:bg-[var(--home-ink)]/5"
             >
-              <a href="/webmail/">{t("home.cta_webmail")}</a>
+              <Link to="/workspace">{t("home.cta_workspace")}</Link>
             </Button>
           </div>
         </div>
@@ -151,12 +151,12 @@ export function HomePage() {
         <div className="grid gap-0 border-y border-[var(--home-line)] md:grid-cols-2">
           {[
             {
-              icon: Mail,
-              title: t("home.entry_webmail_title"),
-              body: t("home.entry_webmail_body"),
-              cta: t("home.entry_webmail_cta"),
-              to: "/webmail/",
-              external: true,
+              icon: Layers,
+              title: t("home.entry_workspace_title"),
+              body: t("home.entry_workspace_body"),
+              cta: t("home.entry_workspace_cta"),
+              to: "/workspace",
+              external: false,
             },
             {
               icon: Settings2,
@@ -225,16 +225,28 @@ export function HomePage() {
           <ul className="grid gap-10 md:grid-cols-3">
             {[
               {
-                title: t("home.cap_domain_title"),
-                body: t("home.cap_domain_body"),
-              },
-              {
-                title: t("home.cap_tenant_title"),
-                body: t("home.cap_tenant_body"),
-              },
-              {
                 title: t("home.cap_webmail_title"),
                 body: t("home.cap_webmail_body"),
+              },
+              {
+                title: t("home.cap_calendar_title"),
+                body: t("home.cap_calendar_body"),
+              },
+              {
+                title: t("home.cap_directory_title"),
+                body: t("home.cap_directory_body"),
+              },
+              {
+                title: t("home.cap_tasks_title"),
+                body: t("home.cap_tasks_body"),
+              },
+              {
+                title: t("home.cap_plugins_title"),
+                body: t("home.cap_plugins_body"),
+              },
+              {
+                title: t("home.cap_domain_title"),
+                body: t("home.cap_domain_body"),
               },
             ].map((item) => (
               <li
@@ -257,8 +269,11 @@ export function HomePage() {
         <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-10">
           <p className="home-display text-sm font-semibold">{brandName}</p>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--home-mute)]">
-            <Link to={consoleHref} className="hover:text-[var(--home-ink)]">
+            <Link to="/login" className="hover:text-[var(--home-ink)]">
               {t("home.nav_login")}
+            </Link>
+            <Link to="/workspace" className="hover:text-[var(--home-ink)]">
+              {t("home.cta_workspace")}
             </Link>
             <Link to="/guides/clients" className="hover:text-[var(--home-ink)]">
               {t("home.footer_guides")}

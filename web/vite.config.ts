@@ -6,7 +6,9 @@ import path from "node:path";
 const webRoot = import.meta.dirname;
 const appName = process.env.URMAIL_APP;
 const validApp =
-  appName === "console" || appName === "webmail" ? appName : undefined;
+  appName === "console" || appName === "webmail" || appName === "workspace"
+    ? appName
+    : undefined;
 
 // The dev server proxies the API to a locally running urmaild so that the
 // frontend and the backend share an origin during development, which keeps

@@ -20,6 +20,13 @@ func (s *stubAdminStore) LoadAdminAccess(_ context.Context, _ int64) (*AdminAcce
 	return s.access, nil
 }
 
+func (s *stubAdminStore) LoadAdminAccessByMailboxID(_ context.Context, mailboxID int64) (*AdminAccess, error) {
+	if s.access != nil && s.access.MailboxID == mailboxID {
+		return s.access, nil
+	}
+	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+}
+
 func (s *stubAdminStore) PrimaryTenantID(_ context.Context) (int64, error) {
 	return s.tenantID, nil
 }

@@ -38,23 +38,213 @@ afterEach(() => {
 });
 
 describe("LoginPage", () => {
-  it("renders remember me checkbox and employee webmail link", async () => {
+  it("renders remember me checkbox and never fetches external theme bootstrap (W-15)", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({})));
+    vi.stubGlobal("fetch", fetcher);
+
     render(
       <MemoryRouter>
         <LoginPage />
       </MemoryRouter>,
     );
 
-    const webmailLink = screen.getByRole("link", {
-      name: "login.switch_to_webmail",
-    });
-    expect(webmailLink.getAttribute("href")).toBe("/webmail/login");
-
     const rememberCheck = screen.getByLabelText(
       "login.remember_me",
     ) as HTMLInputElement;
     expect(rememberCheck).not.toBeNull();
     expect(rememberCheck.checked).toBe(true);
+    expect(
+      fetcher.mock.calls.some(([url]) =>
+        String(url).includes("/theme/bootstrap"),
+      ),
+    ).toBe(false);
+  });
+
+  it("navigates regular member to /workspace/mail via unified-login", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "member-jwt",
+            csrf_token: "member-csrf",
+            user: {
+              id: 2,
+              email: "member@example.com",
+              display_name: "Member",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login?next=/console"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "member@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "MemberPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+  });
+
+  it("navigates admin with MFA satisfied to ?next=/console* or /workspace/mail", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "admin-jwt",
+            csrf_token: "admin-csrf",
+            user: {
+              id: 1,
+              email: "admin@example.com",
+              display_name: "Admin",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login?next=/console/domains"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "admin@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "AdminPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    expect(await screen.findByText("/console/domains")).toBeTruthy();
+  });
+
+  it("prompts MFA setup for admin needing MFA setup while allowing /workspace/mail", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "admin-jwt",
+            csrf_token: "admin-csrf",
+            user: {
+              id: 1,
+              email: "admin@example.com",
+              display_name: "Admin",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: true,
+            mfa_setup_required: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "admin@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "AdminPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    const prompt = await screen.findByTestId("mfa-setup-prompt");
+    expect(prompt).toBeTruthy();
+    fireEvent.click(
+      within(prompt).getByRole("button", {
+        name: "login.mfa_setup_workspace_cta",
+      }),
+    );
+    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+  });
+
+  it("falls back to /api/v1/auth/login when unified-login returns 404", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({ error: { code: "NOT_FOUND" } }),
+          { status: 404 },
+        );
+      }
+      if (url === "/api/v1/auth/login") {
+        return new Response(
+          JSON.stringify({
+            token: "fallback-jwt",
+            csrf_token: "fallback-csrf",
+            user: {
+              id: 1,
+              email: "admin@example.com",
+              display_name: "Admin",
+              locale: "zh-CN",
+            },
+            tenants: [],
+            is_admin: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "admin@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "SuperPassword123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+    expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 
   it("submits login with remember option and saves credentials", async () => {
@@ -148,7 +338,7 @@ describe("LoginPage", () => {
     const webmailLink = within(notice).getByRole("link", {
       name: "login.switch_to_webmail",
     });
-    expect(webmailLink.getAttribute("href")).toBe("/webmail/login");
+    expect(webmailLink.getAttribute("href")).toBe("/workspace/mail");
     expect(screen.queryByText("error.LOGIN_FAILED")).toBeNull();
     expect(mockLogin).not.toHaveBeenCalled();
   });
@@ -170,7 +360,7 @@ describe("Dashboard login return", () => {
     ["two-step", target, target],
     ["password", "https://outside.test/", "/dashboard/"],
     ["two-step", "/dashboard/../login", "/dashboard/"],
-    ["password", null, "/console"],
+    ["password", null, "/workspace/mail"],
   ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
     const payload = {
       token: "fixture",
@@ -181,7 +371,8 @@ describe("Dashboard login return", () => {
     };
     const fetcher = vi.fn(async (url: string) => {
       const data =
-        url === "/api/v1/auth/login" && mode === "two-step"
+        (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") &&
+        mode === "two-step"
           ? { mfa_required: true, mfa_token: "fixture-challenge" }
           : payload;
       return new Response(JSON.stringify(data));
@@ -225,7 +416,7 @@ describe("LoginPage Telegram Push MFA", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let pollCount = 0;
     const fetcher = vi.fn(async (url: string) => {
-      if (url === "/api/v1/auth/login") {
+      if (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") {
         return new Response(
           JSON.stringify({
             mfa_required: true,
@@ -312,7 +503,7 @@ describe("LoginPage Telegram Push MFA", () => {
   it("shows error when Telegram push is denied and keeps TOTP usable", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetcher = vi.fn(async (url: string) => {
-      if (url === "/api/v1/auth/login") {
+      if (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") {
         return new Response(
           JSON.stringify({
             mfa_required: true,

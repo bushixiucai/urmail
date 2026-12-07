@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("HomePage", () => {
-  it("renders public CTAs to login and webmail", () => {
+  it("renders public CTAs to /login and /workspace", () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -44,19 +44,19 @@ describe("HomePage", () => {
     );
     expect(hrefs("/register")).toEqual([]);
     expect(hrefs("/pricing")).toEqual([]);
-    expect(hrefs("/console/login").length).toBeGreaterThan(0);
-    expect(hrefs("/webmail/").length).toBeGreaterThan(0);
+    expect(hrefs("/login").length).toBeGreaterThan(0);
+    expect(hrefs("/workspace").length).toBeGreaterThan(0);
     expect(screen.getByText("home.headline")).toBeTruthy();
   });
 
-  it("points console entry at login when signed out", () => {
+  it("points console entry at /login?next=/console when signed out", () => {
     render(
       <MemoryRouter>
         <HomePage />
       </MemoryRouter>,
     );
     const entry = screen.getByText("home.entry_console_cta").closest("a");
-    expect(entry?.getAttribute("href")).toBe("/console/login");
+    expect(entry?.getAttribute("href")).toBe("/login?next=/console");
   });
 
   it("points console entry at /console when signed in", () => {

@@ -6,13 +6,21 @@ import {
 import { useState, useEffect, useRef, FormEvent } from "react";
 import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Mail, Lock, AlertCircle, ArrowRight, Info, Send } from "lucide-react";
+import {
+  Mail,
+  Lock,
+  AlertCircle,
+  ArrowRight,
+  Info,
+  Send,
+  ShieldAlert,
+} from "lucide-react";
 import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, request } from "@/lib/api/client";
-import "@/features/webmail-next/theme-vellum.css";
+import { setMailboxSession } from "@/features/webmail/mailbox-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -26,12 +34,15 @@ import {
 interface LoginResponse {
   token: string;
   csrf_token: string;
+  mailbox_token?: string;
+  expires_at?: string;
   user: User;
-  tenants: TenantInfo[];
+  tenants?: TenantInfo[];
   is_admin: boolean;
   admin?: AdminAccess | null;
   current_tenant_id?: number | null;
   mfa_required?: boolean;
+  mfa_setup_required?: boolean;
   mfa_token?: string;
   telegram_push_available?: boolean;
 }
@@ -45,6 +56,19 @@ type PushPollResponse =
   | { status: "pending" | "denied" | "expired" }
   | ({ status: "approved" } & LoginResponse);
 
+function isSafeConsoleNext(next: string | null): next is string {
+  return Boolean(
+    next &&
+      (next === "/console" || next.startsWith("/console/")) &&
+      !next.startsWith("//"),
+  );
+}
+
+/**
+ * Unified /login page for both regular members and administrators.
+ * W-15: Never loads external theme CSS/JS; renders only core built-in site
+ * identity (name, logo, favicon, primary color, tagline).
+ */
 export function LoginPage() {
   const navigate = useNavigate();
   const publicStatus = usePublicStatus();
@@ -56,14 +80,11 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // slice-1 platform gate (QA qa-def-console-gate): /auth/login answers 503
-  // FEATURE_UNAVAILABLE before credential checks when the console door is
-  // intentionally closed — a status notice, not a credential failure.
   const [consoleGateNotice, setConsoleGateNotice] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  // Second MFA login leg: set once the first leg returns mfa_required.
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [mfaSetupPrompt, setMfaSetupPrompt] = useState(false);
   const [telegramPushAvailable, setTelegramPushAvailable] = useState(false);
   const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
   const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
@@ -71,26 +92,57 @@ export function LoginPage() {
   const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
-  const finishLogin = (data: LoginResponse) => {
+
+  const persistSession = (data: LoginResponse) => {
+    const tenants = data.tenants ?? [];
     login(
       data.token,
       data.csrf_token,
       data.user,
-      data.tenants,
+      tenants,
       data.is_admin,
       data.current_tenant_id,
       remember,
       data.admin ?? null,
     );
-    setLocale(data.user.locale || "zh-CN");
+    const mbToken = data.mailbox_token || data.token;
+    if (mbToken && data.user?.email) {
+      setMailboxSession(
+        {
+          token: mbToken,
+          address: data.user.email,
+          expires_at: data.expires_at ?? "",
+        },
+        remember,
+      );
+    }
+    setLocale(data.user?.locale || "zh-CN");
+  };
+
+  const finishLogin = (data: LoginResponse) => {
+    persistSession(data);
+
+    if (data.mfa_setup_required) {
+      setMfaSetupPrompt(true);
+      return;
+    }
+
     if (params.has("returnTo")) {
       navigate(monitoringTarget(params.get("returnTo")), {
         replace: true,
         state: { dashboardLogin: true },
       });
-    } else {
-      navigate("/console");
+      return;
     }
+
+    const isAdminUser = Boolean(data.is_admin || data.admin?.is_super_admin);
+    const nextParam = params.get("next");
+    if (isAdminUser && isSafeConsoleNext(nextParam)) {
+      navigate(nextParam, { replace: true });
+      return;
+    }
+
+    navigate("/workspace/mail", { replace: true });
   };
   finishLoginRef.current = finishLogin;
 
@@ -165,6 +217,26 @@ export function LoginPage() {
     }
   };
 
+  const authenticate = async (): Promise<LoginResponse> => {
+    try {
+      return await request<LoginResponse>("/api/v1/auth/unified-login", {
+        method: "POST",
+        body: { email, password },
+      });
+    } catch (err: unknown) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.status === 404 || err.status === 405 || err.status === 501)
+      ) {
+        return await request<LoginResponse>("/api/v1/auth/login", {
+          method: "POST",
+          body: { email, password },
+        });
+      }
+      throw err;
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -172,10 +244,7 @@ export function LoginPage() {
     setIsLoading(true);
 
     try {
-      const data = await request<LoginResponse>("/api/v1/auth/login", {
-        method: "POST",
-        body: { email, password },
-      });
+      const data = await authenticate();
 
       if (data.mfa_required && data.mfa_token) {
         setMfaToken(data.mfa_token);
@@ -191,7 +260,6 @@ export function LoginPage() {
         err instanceof ApiRequestError &&
         err.code === "FEATURE_UNAVAILABLE"
       ) {
-        // Console door closed by the slice-1 gate (fail-closed by design).
         setConsoleGateNotice(true);
       } else if (err instanceof ApiRequestError) {
         setError(
@@ -233,9 +301,9 @@ export function LoginPage() {
   };
 
   return (
-    <div className="vellum-shell min-h-screen bg-background flex items-center justify-center p-4">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
       <BrandAppearance brand={brand} />
-      <Card className="w-full max-w-md shadow-lg border-muted">
+      <Card className="w-full max-w-md shadow-lg border-border">
         <CardHeader className="space-y-1 text-center">
           {safeBrandURL(brand?.logo_url) ? (
             <img
@@ -273,17 +341,49 @@ export function LoginPage() {
                 <span>{t("login.console_gate_notice")}</span>
               </p>
               <p className="mt-2">
-                <a
-                  href="/webmail/login"
+                <Link
+                  to="/workspace/mail"
                   className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
                 >
                   <Mail className="h-4 w-4" />
                   {t("login.switch_to_webmail")}
-                </a>
+                </Link>
               </p>
             </div>
           )}
-          {mfaToken ? (
+          {mfaSetupPrompt ? (
+            <div className="space-y-4" data-testid="mfa-setup-prompt">
+              <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-2">
+                <div className="flex items-center gap-2 font-medium text-sm">
+                  <ShieldAlert className="h-4 w-4 text-primary shrink-0" />
+                  <span>{t("login.mfa_setup_title")}</span>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {t("login.mfa_setup_desc")}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Button
+                  type="button"
+                  className="w-full"
+                  onClick={() => navigate("/workspace/mail", { replace: true })}
+                >
+                  {t("login.mfa_setup_workspace_cta")}
+                  <ArrowRight className="h-4 w-4 ml-2" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() =>
+                    navigate("/console/account", { replace: true })
+                  }
+                >
+                  {t("login.mfa_setup_console_cta")}
+                </Button>
+              </div>
+            </div>
+          ) : mfaToken ? (
             <form onSubmit={handleMfaVerify} className="space-y-4">
               {error && (
                 <div className="p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2">
@@ -312,7 +412,7 @@ export function LoginPage() {
                 </p>
               </div>
               {telegramPushAvailable && (
-                <div className="rounded-md border bg-muted/30 p-3 space-y-2">
+                <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -418,7 +518,7 @@ export function LoginPage() {
                   htmlFor="remember"
                   className="text-sm font-medium leading-none cursor-pointer text-muted-foreground select-none"
                 >
-                  {t("login.remember_me", { defaultValue: "记住登录状态" })}
+                  {t("login.remember_me")}
                 </label>
               </div>
 
@@ -427,22 +527,10 @@ export function LoginPage() {
                 {!isLoading && <ArrowRight className="h-4 w-4 ml-2" />}
               </Button>
               <p className="text-xs text-muted-foreground text-center">
-                {t("login.password_reset_admin_hint", {
-                  defaultValue: "忘记密码？请联系租户或平台管理员协助重置。",
-                })}
+                {t("login.password_reset_admin_hint")}
               </p>
             </form>
           )}
-
-          <div className="mt-4 pt-4 border-t space-y-2 text-center text-sm">
-            <a
-              href="/webmail/login"
-              className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
-            >
-              <Mail className="h-4 w-4" />
-              {t("login.switch_to_webmail", { defaultValue: "员工邮箱登录" })}
-            </a>
-          </div>
         </CardContent>
       </Card>
     </div>

@@ -350,12 +350,21 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 		fmt.Fprintf(b, "    file_server\n")
 		fmt.Fprintf(b, "  }\n")
 	}
-	for _, app := range []string{"console", "webmail"} {
+	for _, app := range []string{"console", "workspace"} {
 		fmt.Fprintf(b, "  redir /%s /%s/ 301\n", app, app)
 		fmt.Fprintf(b, "  handle_path /%s/* {\n", app)
 		writeFE001StaticApp(b, "    ", path.Join(webRoot, app), app)
 		b.WriteString("  }\n")
 	}
+	b.WriteString("  redir /webmail/login /login 301\n")
+	b.WriteString("  redir /webmail /workspace/mail 301\n")
+	b.WriteString("  redir /webmail/ /workspace/mail 301\n")
+	b.WriteString("  redir /webmail/inbox /workspace/mail 301\n")
+	b.WriteString("  redir /webmail/calendar /workspace/calendar 301\n")
+	b.WriteString("  redir /webmail/contacts /workspace/contacts 301\n")
+	b.WriteString("  handle_path /webmail/* {\n")
+	b.WriteString("    redir * /workspace/mail{uri} 301\n")
+	b.WriteString("  }\n")
 }
 
 func writeIsolatedSubdomainSite(

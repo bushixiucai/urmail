@@ -442,6 +442,13 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		sieveActivator = sieveClient
 		go handlers.RunSieveReconciler(ctx, platformPool, sieveClient, logger)
 	}
+	if setupTok, generated, tokErr := handlers.EnsureStartupSetupToken(ctx, platformPool); tokErr != nil {
+		logger.Warn("failed to check cold-start setup token", zap.Error(tokErr))
+	} else if generated {
+		logger.Warn("instance is not initialized; generated one-time setup token (pass as X-Setup-Token to /api/v1/setup/bootstrap)",
+			zap.String("setup_token", setupTok),
+		)
+	}
 	engine := api.New(api.Options{
 		RoundcubeEnabled:     cfg.RoundcubeEnabled,
 		WebmailNative:        cfg.WebmailNative,

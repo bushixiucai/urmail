@@ -1,4 +1,4 @@
-import { Suspense, useRef } from "react";
+import { Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   BrowserRouter,
@@ -6,7 +6,9 @@ import {
   Route,
   Routes,
   Navigate,
+  useLocation,
   useMatch,
+  useParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { I18nProvider } from "@/app/providers";
@@ -149,9 +151,27 @@ const ClientGuidesPage = lazyWithRetry(() =>
     default: m.ClientGuidesPage,
   })),
 );
-const MailboxLoginPage = lazyWithRetry(() =>
-  import("@/features/webmail/mailbox-login-page").then((m) => ({
-    default: m.MailboxLoginPage,
+const SetupPage = lazyWithRetry(() =>
+  import("@/features/setup/setup-page").then((m) => ({ default: m.SetupPage })),
+);
+const WorkspaceShell = lazyWithRetry(() =>
+  import("@/features/workspace/workspace-shell").then((m) => ({
+    default: m.WorkspaceShell,
+  })),
+);
+const WorkspaceTasksPlaceholder = lazyWithRetry(() =>
+  import("@/features/workspace/workspace-placeholders").then((m) => ({
+    default: m.WorkspaceTasksPlaceholder,
+  })),
+);
+const WorkspaceNotesPlaceholder = lazyWithRetry(() =>
+  import("@/features/workspace/workspace-placeholders").then((m) => ({
+    default: m.WorkspaceNotesPlaceholder,
+  })),
+);
+const WorkspaceAppsPlaceholder = lazyWithRetry(() =>
+  import("@/features/workspace/workspace-placeholders").then((m) => ({
+    default: m.WorkspaceAppsPlaceholder,
   })),
 );
 const WebmailNextEntry = lazyWithRetry(() =>
@@ -200,7 +220,7 @@ function LazyPage({ children }: { children: React.ReactNode }) {
 function WebmailHelpRoute() {
   return (
     <Navigate
-      to={hasMailboxSession() ? "/webmail/inbox?guides=1" : "/guides/clients"}
+      to={hasMailboxSession() ? "/workspace/mail?guides=1" : "/guides/clients"}
       replace
     />
   );
@@ -273,41 +293,47 @@ function PermissionGate({
 function MailAliasRoute() {
   const search = window.location.search || "";
   if (hasMailboxSession()) {
-    return <Navigate to={`/webmail/inbox${search}`} replace />;
+    return <Navigate to={`/workspace/mail${search}`} replace />;
   }
-  return <Navigate to={`/webmail/login${search}`} replace />;
+  return <Navigate to={`/login${search}`} replace />;
 }
 
-function WebmailRoute() {
-  const search = window.location.search || "";
+function WorkspaceGuard() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const { t } = useTranslation();
   if (hasMailboxSession()) {
+    return <WorkspaceShell />;
+  }
+  if (isLoading) {
     return (
-      <Navigate
-        to={{
-          pathname: "/webmail/inbox",
-          search,
-        }}
-        replace
-      />
+      <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
+        {t("state.loading")}
+      </div>
     );
   }
-  return <MailboxLoginPage />;
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return <WorkspaceShell />;
 }
 
-function WebmailInboxRoute() {
-  const mountedWithSessionRef = useRef(hasMailboxSession());
-  if (!mountedWithSessionRef.current) {
-    return <Navigate to="/webmail/login" replace />;
-  }
-  return <WebmailNextEntry />;
+function WebmailFolderRedirect() {
+  const { folderEnc } = useParams<{ folderEnc?: string }>();
+  const target = folderEnc
+    ? `/workspace/mail/folder/${encodeURIComponent(folderEnc)}`
+    : "/workspace/mail";
+  return <Navigate to={target} replace />;
+}
+
+function WebmailSearchRedirect({ to }: { to: string }) {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} replace />;
 }
 
 function PeopleRedirect() {
   const tab = new URLSearchParams(window.location.search).get("tab");
   const target =
-    tab === "calendar"
-      ? "/webmail/inbox?module=calendar"
-      : "/webmail/inbox?module=contacts";
+    tab === "calendar" ? "/workspace/calendar" : "/workspace/contacts";
   return <Navigate to={target} replace />;
 }
 
@@ -333,9 +359,17 @@ export function App() {
                   }
                 />
                 <Route
+                  path="/setup"
+                  element={
+                    <LazyPage>
+                      <SetupPage />
+                    </LazyPage>
+                  }
+                />
+                <Route
                   path="/mailbox/sieve"
                   element={
-                    <Navigate to="/webmail/inbox?settings=rules" replace />
+                    <Navigate to="/workspace/mail?settings=rules" replace />
                   }
                 />
                 <Route
@@ -348,48 +382,28 @@ export function App() {
                 />
                 <Route
                   path="/webmail/login"
-                  element={
-                    <LazyPage>
-                      <MailboxLoginPage />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/login" replace />}
                 />
                 <Route
                   path="/webmail/inbox"
-                  element={
-                    <LazyPage>
-                      <WebmailInboxRoute />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/workspace/mail" replace />}
                 />
                 <Route
                   path="/webmail/folder/:folderEnc"
-                  element={
-                    <LazyPage>
-                      <WebmailInboxRoute />
-                    </LazyPage>
-                  }
+                  element={<WebmailFolderRedirect />}
                 />
                 <Route
                   path="/webmail/calendar"
-                  element={
-                    <LazyPage>
-                      <WebmailInboxRoute />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/workspace/calendar" replace />}
                 />
                 <Route
                   path="/webmail/contacts"
-                  element={
-                    <LazyPage>
-                      <WebmailInboxRoute />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/workspace/contacts" replace />}
                 />
                 <Route
                   path="/webmail/settings"
                   element={
-                    <Navigate to="/webmail/inbox?settings=account" replace />
+                    <Navigate to="/workspace/mail?settings=account" replace />
                   }
                 />
                 <Route path="/webmail/people" element={<PeopleRedirect />} />
@@ -397,17 +411,13 @@ export function App() {
                 <Route
                   path="/webmail/read"
                   element={
-                    <LazyPage>
-                      <MailboxStandaloneRead />
-                    </LazyPage>
+                    <WebmailSearchRedirect to="/workspace/mail/read" />
                   }
                 />
                 <Route
                   path="/webmail/compose"
                   element={
-                    <LazyPage>
-                      <MailboxStandaloneCompose />
-                    </LazyPage>
+                    <WebmailSearchRedirect to="/workspace/mail/compose" />
                   }
                 />
                 <Route
@@ -417,6 +427,10 @@ export function App() {
                       <WebmailOAuthAuthorizePage />
                     </LazyPage>
                   }
+                />
+                <Route
+                  path="/webmail/*"
+                  element={<Navigate to="/workspace/mail" replace />}
                 />
                 <Route
                   path="/guides/clients"
@@ -438,11 +452,7 @@ export function App() {
                 />
                 <Route
                   path="/console/login"
-                  element={
-                    <LazyPage>
-                      <LoginPage />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/login?next=/console" replace />}
                 />
                 <Route
                   path="/"
@@ -454,12 +464,103 @@ export function App() {
                 />
                 <Route
                   path="/webmail"
+                  element={<Navigate to="/workspace" replace />}
+                />
+
+                {/* Unified Workspace (/workspace/*) */}
+                <Route
+                  path="/workspace"
                   element={
                     <LazyPage>
-                      <WebmailRoute />
+                      <WorkspaceGuard />
                     </LazyPage>
                   }
-                />
+                >
+                  <Route
+                    index
+                    element={<Navigate to="/workspace/mail" replace />}
+                  />
+                  <Route
+                    path="mail"
+                    element={
+                      <LazyPage>
+                        <WebmailNextEntry />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="mail/folder/:folderEnc"
+                    element={
+                      <LazyPage>
+                        <WebmailNextEntry />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="mail/read"
+                    element={
+                      <LazyPage>
+                        <MailboxStandaloneRead />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="mail/compose"
+                    element={
+                      <LazyPage>
+                        <MailboxStandaloneCompose />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="calendar"
+                    element={
+                      <LazyPage>
+                        <WebmailNextEntry />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="contacts"
+                    element={
+                      <LazyPage>
+                        <WebmailNextEntry />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="tasks"
+                    element={
+                      <LazyPage>
+                        <WorkspaceTasksPlaceholder />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="notes"
+                    element={
+                      <LazyPage>
+                        <WorkspaceNotesPlaceholder />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="apps"
+                    element={
+                      <LazyPage>
+                        <WorkspaceAppsPlaceholder />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="apps/:pluginId"
+                    element={
+                      <LazyPage>
+                        <WorkspaceAppsPlaceholder />
+                      </LazyPage>
+                    }
+                  />
+                </Route>
 
                 <Route
                   path="/console/appearance/preview-frame"

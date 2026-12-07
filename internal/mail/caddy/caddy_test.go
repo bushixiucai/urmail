@@ -525,9 +525,17 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 	for _, want := range []string{
 		// Static app directories
 		"  handle_path /console/* {\n    root * /srv/urmail/web/console\n",
-		"  handle_path /webmail/* {\n    root * /srv/urmail/web/webmail\n",
+		"  handle_path /workspace/* {\n    root * /srv/urmail/web/workspace\n",
 		"  redir /console /console/ 301\n",
-		"  redir /webmail /webmail/ 301\n",
+		"  redir /workspace /workspace/ 301\n",
+		// Legacy webmail 301 redirects (W-03)
+		"  redir /webmail/login /login 301\n",
+		"  redir /webmail /workspace/mail 301\n",
+		"  redir /webmail/ /workspace/mail 301\n",
+		"  redir /webmail/inbox /workspace/mail 301\n",
+		"  redir /webmail/calendar /workspace/calendar 301\n",
+		"  redir /webmail/contacts /workspace/contacts 301\n",
+		"  handle_path /webmail/* {\n    redir * /workspace/mail{uri} 301\n  }\n",
 		// Default root landing page (serves homepage directly without redirecting)
 		"  @root_landing path / /guides/clients\n",
 		"  handle @root_landing {\n    root * /srv/urmail/web/console\n    rewrite * /index.html\n    header Cache-Control \"no-cache\"\n    file_server\n  }\n",

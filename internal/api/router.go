@@ -661,6 +661,22 @@ func New(opts Options) *gin.Engine {
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
+		// Cold-start setup & unified auth
+		setupBootstrapHandler := &handlers.SetupBootstrapHandler{
+			Store:      &handlers.PGSetupBootstrapStore{Pool: opts.PlatformPool},
+			Secrets:    opts.Secrets,
+			SetupToken: os.Getenv("URMAIL_SETUP_TOKEN"),
+		}
+		setupBootstrapHandler.RegisterRoutes(v1)
+
+		unifiedAuthHandler := &handlers.UnifiedAuthHandler{
+			PlatformPool: opts.PlatformPool,
+			Auth:         authHandler,
+			Mailbox:      mailboxNative,
+			AdminStore:   adminAccessStore,
+			Secrets:      opts.Secrets,
+		}
+
 		// Public Auth
 		authGroup := v1.Group("/auth")
 		// b7（pm-fe-b7-recover-existing-implementation-1）: per-route 拆分——login/check/mfa-verify
@@ -668,6 +684,7 @@ func New(opts Options) *gin.Engine {
 		// 未迁移认证面在 userLevelGated 保持 503 fail-closed。PG 模式行为零改动。
 		{
 			authGroup.POST("/login", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), authHandler.Login)
+			authGroup.POST("/unified-login", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), unifiedAuthHandler.UnifiedLogin)
 			// Grafana AuthProxy chain (GRAFANA-DESIGN §4): Caddy forward_auth
 			// calls this with the browser's parent-domain cookie. Fail-closed
 			// for any non-platform-admin credential; no session is created.
@@ -691,11 +708,13 @@ func New(opts Options) *gin.Engine {
 			metrics.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 			// Multi-admin management & granular RBAC routes.
+			enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") || strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
 			adminHandler := handlers.NewAdminsHandler(opts.PlatformPool)
 			admins := v1.Group("/admins")
 			admins.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
 			admins.Use(middleware.RequireAuth(authStore))
 			admins.Use(middleware.AttachAdminAccess(adminAccessStore))
+			admins.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			admins.Use(middleware.RequireCSRF())
 			{
 				admins.GET("", middleware.RequirePermission(rbac.PermAdminsRead, rbac.PermAdminsManage), adminHandler.List)
@@ -995,12 +1014,21 @@ func New(opts Options) *gin.Engine {
 		}
 	}
 
-	// Webmail SPA entrypoint (with optional type=app theme replacement; /console, /login, /api/* remain untouched).
-	webmailSPA := themeServeHandler.WrapWebmail(web.ServeIndex)
-	engine.GET("/webmail", webmailSPA)
-	engine.HEAD("/webmail", webmailSPA)
-	engine.GET("/webmail/*filepath", webmailSPA)
-	engine.HEAD("/webmail/*filepath", webmailSPA)
+	// Workspace SPA entrypoint (/workspace and /workspace/*filepath).
+	workspaceSPA := themeServeHandler.WrapWebmail(web.ServeIndex)
+	engine.GET("/workspace", workspaceSPA)
+	engine.HEAD("/workspace", workspaceSPA)
+	engine.GET("/workspace/*filepath", workspaceSPA)
+	engine.HEAD("/workspace/*filepath", workspaceSPA)
+
+	// Legacy /webmail* permanent 301 redirects (W-03).
+	webmailRedirect := func(c *gin.Context) {
+		c.Redirect(http.StatusMovedPermanently, webmailRedirectTarget(c.Param("filepath"), c.Request.URL.RawQuery))
+	}
+	engine.GET("/webmail", webmailRedirect)
+	engine.HEAD("/webmail", webmailRedirect)
+	engine.GET("/webmail/*filepath", webmailRedirect)
+	engine.HEAD("/webmail/*filepath", webmailRedirect)
 
 	// Single-Page Application Fallback
 	engine.NoRoute(func(c *gin.Context) {
@@ -1018,6 +1046,29 @@ func New(opts Options) *gin.Engine {
 	})
 
 	return engine
+}
+
+func webmailRedirectTarget(filepathParam, rawQuery string) string {
+	var target string
+	switch filepathParam {
+	case "", "/", "/inbox":
+		target = "/workspace/mail"
+	case "/login":
+		target = "/login"
+	case "/calendar":
+		target = "/workspace/calendar"
+	case "/contacts":
+		target = "/workspace/contacts"
+	default:
+		if !strings.HasPrefix(filepathParam, "/") {
+			filepathParam = "/" + filepathParam
+		}
+		target = "/workspace/mail" + filepathParam
+	}
+	if rawQuery != "" {
+		target += "?" + rawQuery
+	}
+	return target
 }
 
 // healthz reports whether the process can serve requests.

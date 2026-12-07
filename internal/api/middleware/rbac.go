@@ -19,6 +19,7 @@ const ContextAdminAccess = "urmail.admin_access"
 // and domain scope for the single-platform console.
 type AdminAccess struct {
 	UserID           int64    `json:"user_id,omitempty"`
+	MailboxID        int64    `json:"mailbox_id,omitempty"`
 	RolePreset       string   `json:"role_preset"`
 	IsSuperAdmin     bool     `json:"is_super_admin"`
 	Permissions      []string `json:"permissions"`
@@ -29,6 +30,7 @@ type AdminAccess struct {
 // AdminAccessStore loads single-platform RBAC and primary workspace metadata.
 type AdminAccessStore interface {
 	LoadAdminAccess(ctx context.Context, userID int64) (*AdminAccess, error)
+	LoadAdminAccessByMailboxID(ctx context.Context, mailboxID int64) (*AdminAccess, error)
 	PrimaryTenantID(ctx context.Context) (int64, error)
 }
 
@@ -78,48 +80,18 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 	}
 
+	var mailboxID int64
 	var preset, domainScope string
 	var isSuper bool
 	var perms []string
 	err := s.Pool.QueryRow(ctx,
-		`SELECT role_preset, is_super_admin, permissions, domain_scope
+		`SELECT COALESCE(mailbox_id, 0), role_preset, is_super_admin, permissions, domain_scope
 		 FROM identity.admin_profiles
 		 WHERE user_id = $1`,
 		userID,
-	).Scan(&preset, &isSuper, &perms, &domainScope)
+	).Scan(&mailboxID, &preset, &isSuper, &perms, &domainScope)
 	if err == nil {
-		var domainIDs []int64
-		if domainScope == rbac.DomainScopeSelected && !isSuper {
-			rows, qErr := s.Pool.Query(ctx,
-				`SELECT domain_id FROM identity.admin_domain_scopes WHERE user_id = $1 ORDER BY domain_id ASC`,
-				userID,
-			)
-			if qErr != nil {
-				return nil, qErr
-			}
-			for rows.Next() {
-				var did int64
-				if scanErr := rows.Scan(&did); scanErr == nil {
-					domainIDs = append(domainIDs, did)
-				}
-			}
-			rows.Close()
-		}
-		if domainIDs == nil {
-			domainIDs = []int64{}
-		}
-		effective := rbac.EffectivePermissions(isSuper, perms)
-		if !isSuper && len(effective) == 0 {
-			return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
-		}
-		return &AdminAccess{
-			UserID:           userID,
-			RolePreset:       preset,
-			IsSuperAdmin:     isSuper,
-			Permissions:      effective,
-			DomainScope:      domainScope,
-			AllowedDomainIDs: domainIDs,
-		}, nil
+		return s.buildAdminAccess(ctx, userID, mailboxID, preset, isSuper, perms, domainScope)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
@@ -154,6 +126,69 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 		}, nil
 	}
 	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+}
+
+// LoadAdminAccessByMailboxID loads the active admin profile bound to mailboxID.
+// Returns (nil, nil) if the mailbox is not bound to an active administrator.
+func (s *PGAdminAccessStore) LoadAdminAccessByMailboxID(ctx context.Context, mailboxID int64) (*AdminAccess, error) {
+	if s == nil || s.Pool == nil || mailboxID <= 0 {
+		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+	}
+	var userID, boundMailboxID int64
+	var preset, domainScope string
+	var isSuper bool
+	var perms []string
+	err := s.Pool.QueryRow(ctx,
+		`SELECT ap.user_id, COALESCE(ap.mailbox_id, 0), ap.role_preset, ap.is_super_admin, ap.permissions, ap.domain_scope
+		 FROM identity.admin_profiles ap
+		 JOIN public.users u ON u.id = ap.user_id
+		 JOIN public.mailboxes m ON m.id = ap.mailbox_id
+		 WHERE ap.mailbox_id = $1 AND u.status = 'active' AND m.status = 'active'`,
+		mailboxID,
+	).Scan(&userID, &boundMailboxID, &preset, &isSuper, &perms, &domainScope)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+		}
+		return nil, err
+	}
+	return s.buildAdminAccess(ctx, userID, boundMailboxID, preset, isSuper, perms, domainScope)
+}
+
+func (s *PGAdminAccessStore) buildAdminAccess(ctx context.Context, userID, mailboxID int64, preset string, isSuper bool, perms []string, domainScope string) (*AdminAccess, error) {
+	var domainIDs []int64
+	if domainScope == rbac.DomainScopeSelected && !isSuper {
+		rows, qErr := s.Pool.Query(ctx,
+			`SELECT domain_id FROM identity.admin_domain_scopes WHERE user_id = $1 ORDER BY domain_id ASC`,
+			userID,
+		)
+		if qErr != nil {
+			return nil, qErr
+		}
+		for rows.Next() {
+			var did int64
+			if scanErr := rows.Scan(&did); scanErr == nil {
+				domainIDs = append(domainIDs, did)
+			}
+		}
+		rows.Close()
+	}
+	if domainIDs == nil {
+		domainIDs = []int64{}
+	}
+	effective := rbac.EffectivePermissions(isSuper, perms)
+	if !isSuper && len(effective) == 0 {
+		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+	}
+	return &AdminAccess{
+		UserID:           userID,
+		MailboxID:        mailboxID,
+		RolePreset:       preset,
+		IsSuperAdmin:     isSuper,
+		Permissions:      effective,
+		DomainScope:      domainScope,
+		AllowedDomainIDs: domainIDs,
+	}, nil
 }
 
 // AttachAdminAccess resolves the authenticated user's AdminAccess and primary
