@@ -92,3 +92,59 @@ func TestNewCompatWrapsPostgresDialect(t *testing.T) {
 		t.Fatalf("ListPlatformDNSCredentials err=%v, want %v", err, sentinel)
 	}
 }
+
+type captureQueryProbe struct {
+	dialectProbe
+	err error
+}
+
+func (p *captureQueryProbe) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
+	p.query, p.args = query, append([]any(nil), args...)
+	return nil, p.err
+}
+
+func TestPostgresCompatibleDBTXAdaptsConversationReadTimestamps(t *testing.T) {
+	ctx := context.Background()
+	sentinel := errors.New("captured query")
+	probe := &captureQueryProbe{err: sentinel}
+	q := NewCompat(probe)
+	micros := time.Date(2026, time.December, 7, 10, 3, 41, 0, time.UTC).UnixMicro()
+
+	_, err := q.ConversationReadWindow(ctx, ConversationReadWindowParams{
+		Direction:      "AtOrAfter",
+		PointDate:      micros,
+		PointFolder:    "INBOX",
+		PointUid:       38770,
+		RowLimit:       20,
+		TenantID:       1,
+		MailboxID:      1,
+		ConversationID: "conv-1",
+		Folders:        []string{"INBOX"},
+		Validities:     []int64{1},
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("ConversationReadWindow err=%v, want %v", err, sentinel)
+	}
+	gotWin, ok := probe.args[1].(time.Time)
+	if !ok || !gotWin.Equal(time.UnixMicro(micros).UTC()) {
+		t.Fatalf("ConversationReadWindow args[1] = %#v, want time.Time for %d micros", probe.args[1], micros)
+	}
+
+	_, err = q.ConversationReadOlderCount(ctx, ConversationReadOlderCountParams{
+		TenantID:       1,
+		MailboxID:      1,
+		ConversationID: "conv-1",
+		Folders:        []string{"INBOX"},
+		Validities:     []int64{1},
+		PointDate:      micros,
+		PointFolder:    "INBOX",
+		PointUid:       38770,
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("ConversationReadOlderCount err=%v, want %v", err, sentinel)
+	}
+	gotOlder, ok := probe.args[5].(time.Time)
+	if !ok || !gotOlder.Equal(time.UnixMicro(micros).UTC()) {
+		t.Fatalf("ConversationReadOlderCount args[5] = %#v, want time.Time for %d micros", probe.args[5], micros)
+	}
+}

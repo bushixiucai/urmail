@@ -22,6 +22,8 @@ var errNilPGXRows = errors.New("store: PostgreSQL dialect received a nil rows ha
 var postgresTimestampArgIndexes = map[string][]int{
 	"ListAuditLogsByTenant":                  {5, 6, 8},
 	"ExportAuditLogsByTenant":                {5, 6},
+	"ConversationReadOlderCount":             {5},
+	"ConversationReadWindow":                 {1},
 	"CountDeliveryEventsByStatus":            {1},
 	"CreateComplianceGrant":                  {3},
 	"CreateSession":                          {5},
