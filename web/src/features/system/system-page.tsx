@@ -239,7 +239,10 @@ export function SystemPage() {
                           method: "POST",
                           body: {
                             brand_id: null,
-                            title: { "zh-CN": data.title_zh, en: data.title_en },
+                            title: {
+                              "zh-CN": data.title_zh,
+                              en: data.title_en,
+                            },
                             body: { "zh-CN": data.body_zh, en: data.body_en },
                             state: annState,
                             published_at:

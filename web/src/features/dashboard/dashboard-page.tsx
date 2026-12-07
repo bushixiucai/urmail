@@ -852,7 +852,11 @@ export function DashboardPage() {
                         </>
                       );
                       return step.external ? (
-                        <a key={step.label} href={step.to} className={cardClass}>
+                        <a
+                          key={step.label}
+                          href={step.to}
+                          className={cardClass}
+                        >
                           {inner}
                         </a>
                       ) : (

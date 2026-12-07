@@ -68,9 +68,9 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
   const canFetchDomains = Boolean(
     auth &&
-      auth.isAuthenticated !== false &&
-      (auth.admin || auth.isAdmin || auth.isSuperAdmin) &&
-      auth.hasAnyPermission(...DOMAIN_CONTEXT_PERMISSIONS),
+    auth.isAuthenticated !== false &&
+    (auth.admin || auth.isAdmin || auth.isSuperAdmin) &&
+    auth.hasAnyPermission(...DOMAIN_CONTEXT_PERMISSIONS),
   );
 
   const { data: domainsResponse, isLoading: domainsLoading } = useQuery({

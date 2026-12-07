@@ -268,9 +268,7 @@ describe("DashboardPage", () => {
       screen.getByRole("link", { name: "自定义外观" }).getAttribute("href"),
     ).toBe("/console/appearance/customize");
     expect(
-      screen
-        .getByRole("link", { name: "系统设置与诊断" })
-        .getAttribute("href"),
+      screen.getByRole("link", { name: "系统设置与诊断" }).getAttribute("href"),
     ).toBe("/console/system?tab=diagnostics");
   });
 

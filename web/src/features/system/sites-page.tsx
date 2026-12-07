@@ -38,7 +38,9 @@ export function SitesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t("system.sites_and_hosts_title", { defaultValue: "站点与主机" })}
+        title={t("system.sites_and_hosts_title", {
+          defaultValue: "站点与主机",
+        })}
         description={t("caddy_sites.description", {
           defaultValue:
             "直接复用系统 Caddy 托管静态网站、反向代理或混合路径站点，联动平台 DNS 与统一 ACME 证书。",

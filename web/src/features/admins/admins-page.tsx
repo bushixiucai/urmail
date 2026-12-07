@@ -482,152 +482,157 @@ export function AdminsPage() {
 
       {activeTab === "admins" && canAdmins && (
         <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <StatCard
+              title={t("admins.stat_active", { defaultValue: "活跃管理员" })}
+              value={isLoading ? "—" : activeCount}
+              icon={Users}
+            />
+            <StatCard
+              title={t("admins.stat_super", { defaultValue: "超级管理员" })}
+              value={isLoading ? "—" : superAdminCount}
+              icon={ShieldCheck}
+              hint={
+                superAdminCount <= 1 ? (
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldAlert className="h-3 w-3" />
+                    {t("admins.min_one_super", {
+                      defaultValue: "至少保留 1 名活跃超管",
+                    })}
+                  </span>
+                ) : undefined
+              }
+            />
+            <StatCard
+              title={t("admins.stat_mfa", { defaultValue: "已启用 MFA" })}
+              value={isLoading ? "—" : mfaCount}
+              icon={UserCheck}
+            />
+          </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard
-          title={t("admins.stat_active", { defaultValue: "活跃管理员" })}
-          value={isLoading ? "—" : activeCount}
-          icon={Users}
-        />
-        <StatCard
-          title={t("admins.stat_super", { defaultValue: "超级管理员" })}
-          value={isLoading ? "—" : superAdminCount}
-          icon={ShieldCheck}
-          hint={
-            superAdminCount <= 1 ? (
-              <span className="inline-flex items-center gap-1">
-                <ShieldAlert className="h-3 w-3" />
-                {t("admins.min_one_super", {
-                  defaultValue: "至少保留 1 名活跃超管",
-                })}
-              </span>
-            ) : undefined
-          }
-        />
-        <StatCard
-          title={t("admins.stat_mfa", { defaultValue: "已启用 MFA" })}
-          value={isLoading ? "—" : mfaCount}
-          icon={UserCheck}
-        />
-      </div>
-
-      <FilterBar
-        search={search}
-        onSearchChange={(val) => {
-          setSearch(val);
-          setPage(1);
-        }}
-        searchPlaceholder={t("action.search", {
-          defaultValue: "搜索管理员邮箱或名称...",
-        })}
-        hasActiveFilters={Boolean(search || statusFilter !== "all")}
-        onReset={() => {
-          setSearch("");
-          setStatusFilter("all");
-          setPage(1);
-        }}
-        onRefresh={() => void refetch()}
-        refreshing={isFetching}
-        filters={
-          <Select
-            value={statusFilter}
-            onValueChange={(v) => {
-              setStatusFilter(v);
+          <FilterBar
+            search={search}
+            onSearchChange={(val) => {
+              setSearch(val);
               setPage(1);
             }}
-          >
-            <SelectTrigger className="h-8 w-32 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">
-                {t("filter.all_status", { defaultValue: "全部状态" })}
-              </SelectItem>
-              <SelectItem value="active">{t("status.active")}</SelectItem>
-              <SelectItem value="disabled">{t("status.disabled")}</SelectItem>
-            </SelectContent>
-          </Select>
-        }
-      />
+            searchPlaceholder={t("action.search", {
+              defaultValue: "搜索管理员邮箱或名称...",
+            })}
+            hasActiveFilters={Boolean(search || statusFilter !== "all")}
+            onReset={() => {
+              setSearch("");
+              setStatusFilter("all");
+              setPage(1);
+            }}
+            onRefresh={() => void refetch()}
+            refreshing={isFetching}
+            filters={
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => {
+                  setStatusFilter(v);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 w-32 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("filter.all_status", { defaultValue: "全部状态" })}
+                  </SelectItem>
+                  <SelectItem value="active">{t("status.active")}</SelectItem>
+                  <SelectItem value="disabled">
+                    {t("status.disabled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          />
 
-      {error && (
-        <InlineAlert
-          variant="destructive"
-          message={errorMessage(error)}
-          action={
-            <Button size="sm" variant="outline" onClick={() => void refetch()}>
-              {t("action.retry")}
-            </Button>
-          }
-        />
-      )}
+          {error && (
+            <InlineAlert
+              variant="destructive"
+              message={errorMessage(error)}
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetch()}
+                >
+                  {t("action.retry")}
+                </Button>
+              }
+            />
+          )}
 
-      <DataTable
-        columns={columns}
-        data={admins}
-        getRowId={(a) => String(a.id)}
-        loading={isLoading}
-        emptyIcon={<Users className="h-5 w-5" />}
-        emptyTitle={t("admins.empty", { defaultValue: "暂无管理员" })}
-        pagination={{
-          page,
-          pageSize: PAGE_SIZE,
-          total,
-          onPageChange: setPage,
-        }}
-      />
+          <DataTable
+            columns={columns}
+            data={admins}
+            getRowId={(a) => String(a.id)}
+            loading={isLoading}
+            emptyIcon={<Users className="h-5 w-5" />}
+            emptyTitle={t("admins.empty", { defaultValue: "暂无管理员" })}
+            pagination={{
+              page,
+              pageSize: PAGE_SIZE,
+              total,
+              onPageChange: setPage,
+            }}
+          />
 
-      <AdminEditorDrawer
-        open={editorOpen}
-        onOpenChange={(open) => {
-          setEditorOpen(open);
-          if (!open) setEditingAdmin(null);
-        }}
-        editingAdmin={editingAdmin}
-        presets={presets}
-        permissionGroups={permissionGroups}
-        allPermissions={ALL_PERMISSIONS}
-        domains={domains}
-        saving={saveMutation.isPending}
-        onSave={(payload) =>
-          saveMutation.mutateAsync(payload).then(() => undefined)
-        }
-      />
+          <AdminEditorDrawer
+            open={editorOpen}
+            onOpenChange={(open) => {
+              setEditorOpen(open);
+              if (!open) setEditingAdmin(null);
+            }}
+            editingAdmin={editingAdmin}
+            presets={presets}
+            permissionGroups={permissionGroups}
+            allPermissions={ALL_PERMISSIONS}
+            domains={domains}
+            saving={saveMutation.isPending}
+            onSave={(payload) =>
+              saveMutation.mutateAsync(payload).then(() => undefined)
+            }
+          />
 
-      <AdminSecurityDialogs
-        passwordTarget={passwordTarget}
-        onClosePassword={() => setPasswordTarget(null)}
-        onResetPassword={(id, password) =>
-          actionMutation
-            .mutateAsync({
-              url: `/api/v1/admins/${id}/password`,
-              body: { password },
-            })
-            .then(() => undefined)
-        }
-        resetMfaTarget={resetMfaTarget}
-        onCloseResetMfa={() => setResetMfaTarget(null)}
-        onResetMfa={(id) =>
-          actionMutation
-            .mutateAsync({ url: `/api/v1/admins/${id}/reset-mfa` })
-            .then(() => undefined)
-        }
-        revokeTarget={revokeTarget}
-        onCloseRevoke={() => setRevokeTarget(null)}
-        onRevokeSessions={(id) =>
-          actionMutation
-            .mutateAsync({ url: `/api/v1/admins/${id}/revoke-sessions` })
-            .then(() => undefined)
-        }
-        deleteTarget={deleteTarget}
-        onCloseDelete={() => setDeleteTarget(null)}
-        onDeleteAdmin={(id) =>
-          actionMutation
-            .mutateAsync({ url: `/api/v1/admins/${id}`, method: "DELETE" })
-            .then(() => undefined)
-        }
-        busy={actionMutation.isPending}
-      />
+          <AdminSecurityDialogs
+            passwordTarget={passwordTarget}
+            onClosePassword={() => setPasswordTarget(null)}
+            onResetPassword={(id, password) =>
+              actionMutation
+                .mutateAsync({
+                  url: `/api/v1/admins/${id}/password`,
+                  body: { password },
+                })
+                .then(() => undefined)
+            }
+            resetMfaTarget={resetMfaTarget}
+            onCloseResetMfa={() => setResetMfaTarget(null)}
+            onResetMfa={(id) =>
+              actionMutation
+                .mutateAsync({ url: `/api/v1/admins/${id}/reset-mfa` })
+                .then(() => undefined)
+            }
+            revokeTarget={revokeTarget}
+            onCloseRevoke={() => setRevokeTarget(null)}
+            onRevokeSessions={(id) =>
+              actionMutation
+                .mutateAsync({ url: `/api/v1/admins/${id}/revoke-sessions` })
+                .then(() => undefined)
+            }
+            deleteTarget={deleteTarget}
+            onCloseDelete={() => setDeleteTarget(null)}
+            onDeleteAdmin={(id) =>
+              actionMutation
+                .mutateAsync({ url: `/api/v1/admins/${id}`, method: "DELETE" })
+                .then(() => undefined)
+            }
+            busy={actionMutation.isPending}
+          />
         </>
       )}
 

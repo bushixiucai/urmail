@@ -55,7 +55,12 @@ describe("AccountMenu", () => {
         domain_scope: "all",
         allowed_domain_ids: [],
       },
-      user: { id: 1, email: "admin@example.test", display_name: "Admin", locale: "zh-CN" },
+      user: {
+        id: 1,
+        email: "admin@example.test",
+        display_name: "Admin",
+        locale: "zh-CN",
+      },
       hasAnyPermission: () => true,
     };
 
