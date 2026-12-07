@@ -49,6 +49,7 @@ Usage:
   urmailctl upgrade fence|hold|release|status|resume|rollback|run-installer|check-installer-lease [OPTIONS]
   urmailctl upgrade-check --target VER [--contracts-file JSON] [--json]
   urmailctl plugin pack|install|seed|list|enable|disable|rollback|remove|trust|catalog [OPTIONS]
+  urmailctl theme pack|install|list|assign|remove [OPTIONS]
   urmailctl apikey create|list|revoke [OPTIONS]
   urmailctl auth|login|logout|profile [OPTIONS]
 `
@@ -129,6 +130,8 @@ func run(args []string) error {
 		return runV2Migrate(ctx, args[1:])
 	case "plugin":
 		return runPlugin(ctx, args[1:])
+	case "theme":
+		return runTheme(ctx, args[1:])
 	case "apikey":
 		return runAPIKey(ctx, args[1:])
 	case "auth":

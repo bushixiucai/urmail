@@ -122,6 +122,24 @@ describe("ThemesSection", () => {
         publisher: "third-party",
       },
     },
+    {
+      id: "horizon-app",
+      theme_type: "app",
+      active_version: "1.0.0",
+      publisher: "urmail-official",
+      is_builtin: false,
+      auto_update: false,
+      status: "running",
+      manifest: {
+        schema_version: 1,
+        kind: "theme",
+        theme_type: "app",
+        id: "horizon-app",
+        name: "Horizon App SPA",
+        version: "1.0.0",
+        publisher: "urmail-official",
+      },
+    },
   ];
 
   const sampleAssignments: ThemeAssignmentRecord[] = [
@@ -327,6 +345,101 @@ describe("ThemesSection", () => {
         {
           method: "DELETE",
           headers: { "X-UrMail-Step-Up": "stepup-tok-123" },
+        },
+      );
+    });
+  });
+
+  it("renders app theme screenshot preview, fallback placeholder, and triggers sandbox preview session", async () => {
+    const openSpy = vi
+      .spyOn(window, "open")
+      .mockImplementation(() => null);
+
+    try {
+      render(
+        <MemoryRouter>
+          <ThemesSection />
+        </MemoryRouter>,
+      );
+
+      await screen.findByTestId("theme-row-horizon-app");
+      fireEvent.click(screen.getByTestId("theme-preview-btn-horizon-app"));
+
+      const img = (await screen.findByTestId(
+        "theme-preview-screenshot-horizon-app",
+      )) as HTMLImageElement;
+      expect(img.getAttribute("src")).toBe(
+        "/api/v1/console/themes/horizon-app/preview.png",
+      );
+      expect(
+        screen.getByText("page.open_platform.themes.preview_sandbox_notice"),
+      ).toBeTruthy();
+
+      // Trigger screenshot onError fallback placeholder
+      fireEvent.error(img);
+      expect(
+        await screen.findByTestId(
+          "theme-preview-screenshot-fallback-horizon-app",
+        ),
+      ).toBeTruthy();
+
+      // Trigger Try in My Session (Sandbox Preview)
+      fireEvent.click(
+        screen.getByTestId("theme-preview-session-btn-horizon-app"),
+      );
+
+      await waitFor(() => {
+        expect(mockedRequest).toHaveBeenCalledWith(
+          "/api/v1/console/themes/horizon-app/preview-session",
+          { method: "POST" },
+        );
+      });
+      await waitFor(() => {
+        expect(openSpy).toHaveBeenCalledWith("/webmail/", "_blank", "noopener");
+      });
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it("shows explicit high-risk confirmation note in Step-up MFA dialog when assigning an app theme", async () => {
+    render(
+      <MemoryRouter>
+        <ThemesSection />
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId("theme-row-horizon-app");
+    fireEvent.click(screen.getByTestId("theme-assign-btn-horizon-app"));
+    expect(
+      await screen.findByText("page.open_platform.themes.app_spa_warning"),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByText("page.open_platform.themes.assign_proceed"),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.themes.step_up_app_assign_title"),
+      ).toBeTruthy();
+      expect(
+        screen.getByText("page.open_platform.themes.step_up_app_assign_desc"),
+      ).toBeTruthy();
+    });
+
+    const pwInput = document.querySelector(
+      'input[type="password"]',
+    ) as HTMLInputElement;
+    fireEvent.change(pwInput, { target: { value: "secret-pass" } });
+    fireEvent.click(screen.getByText("page.open_platform.step_up.confirm"));
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/open/v1/themes/horizon-app/assign",
+        {
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": "stepup-tok-123" },
+          body: { scope: "platform" },
         },
       );
     });

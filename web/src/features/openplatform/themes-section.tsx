@@ -13,7 +13,9 @@ import {
   ExternalLink,
   Eye,
   Globe,
+  ImageOff,
   Palette,
+  Play,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -190,12 +192,14 @@ export function ThemesSection() {
     string | null
   >(null);
 
-  // Live Skin Preview modal
+  // Live Skin / App Preview modal
   const [previewTheme, setPreviewTheme] = useState<ThemeRecord | null>(null);
   const [previewTokens, setPreviewTokens] = useState<Record<string, string>>(
     {},
   );
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewImageError, setPreviewImageError] = useState(false);
+  const [startingPreviewSession, setStartingPreviewSession] = useState(false);
 
   // Step-up dialog state
   const [stepUpAction, setStepUpAction] = useState<ThemeStepUpTarget | null>(
@@ -340,9 +344,15 @@ export function ThemesSection() {
 
   const openPreviewDialog = async (theme: ThemeRecord) => {
     setPreviewTheme(theme);
+    setPreviewImageError(false);
+    setStartingPreviewSession(false);
     const initialTokens = sanitizeSkinTokens(theme.tokens);
     setPreviewTokens(initialTokens);
-    if (Object.keys(initialTokens).length > 0 || isBuiltinTheme(theme)) {
+    if (
+      theme.theme_type === "app" ||
+      Object.keys(initialTokens).length > 0 ||
+      isBuiltinTheme(theme)
+    ) {
       setLoadingPreview(false);
       return;
     }
@@ -357,6 +367,21 @@ export function ThemesSection() {
       // Keep fallback tokens cleanly if detail endpoint does not expose tokens.
     } finally {
       setLoadingPreview(false);
+    }
+  };
+
+  const handleTryPreviewSession = async (theme: ThemeRecord) => {
+    setStartingPreviewSession(true);
+    try {
+      await request(
+        `/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview-session`,
+        { method: "POST" },
+      );
+      window.open("/webmail/", "_blank", "noopener");
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setStartingPreviewSession(false);
     }
   };
 
@@ -949,13 +974,14 @@ export function ThemesSection() {
         </DialogContent>
       </Dialog>
 
-      {/* Live Skin Preview Modal */}
+      {/* Live Skin / App Preview Modal */}
       <Dialog
         open={Boolean(previewTheme)}
         onOpenChange={(open) => {
           if (!open) {
             setPreviewTheme(null);
             setPreviewTokens({});
+            setPreviewImageError(false);
           }
         }}
       >
@@ -976,17 +1002,70 @@ export function ThemesSection() {
             <div className="space-y-4">
               {loadingPreview ? (
                 <Skeleton className="h-48 w-full" />
+              ) : previewTheme.theme_type === "app" ? (
+                <>
+                  <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-start gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                      {t("page.open_platform.themes.preview_app_notice")}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      {t("page.open_platform.themes.preview_screenshot_title")}
+                    </div>
+                    {!previewImageError ? (
+                      <img
+                        src={`/api/v1/console/themes/${encodeURIComponent(previewTheme.id)}/preview.png`}
+                        alt={t(
+                          "page.open_platform.themes.preview_screenshot_alt",
+                          {
+                            name: getThemeName(previewTheme),
+                          },
+                        )}
+                        onError={() => setPreviewImageError(true)}
+                        data-testid={`theme-preview-screenshot-${previewTheme.id}`}
+                        className="w-full max-h-80 object-contain rounded-md border bg-muted/20"
+                      />
+                    ) : (
+                      <div
+                        data-testid={`theme-preview-screenshot-fallback-${previewTheme.id}`}
+                        className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 py-10 px-4 text-xs text-muted-foreground text-center"
+                      >
+                        <ImageOff className="h-6 w-6 opacity-60" />
+                        <span>
+                          {t(
+                            "page.open_platform.themes.preview_screenshot_unavailable",
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-md border bg-muted/20 p-3 space-y-2.5">
+                    <p className="text-xs text-muted-foreground">
+                      {t("page.open_platform.themes.preview_sandbox_notice")}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5 text-xs"
+                      disabled={startingPreviewSession}
+                      onClick={() => void handleTryPreviewSession(previewTheme)}
+                      data-testid={`theme-preview-session-btn-${previewTheme.id}`}
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {startingPreviewSession
+                        ? t(
+                            "page.open_platform.themes.preview_try_session_loading",
+                          )
+                        : t("page.open_platform.themes.preview_try_session")}
+                    </Button>
+                  </div>
+                </>
               ) : (
                 <>
-                  {previewTheme.theme_type === "app" && (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-start gap-2">
-                      <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-                      <span>
-                        {t("page.open_platform.themes.preview_app_notice")}
-                      </span>
-                    </div>
-                  )}
-
                   {/* Live Vellum Preview Card applying CSS tokens */}
                   <div
                     data-testid={`theme-preview-card-${previewTheme.id}`}
@@ -1100,7 +1179,7 @@ export function ThemesSection() {
           )}
 
           <DialogFooter className="flex flex-wrap items-center justify-between gap-2 sm:justify-between">
-            {previewTheme ? (
+            {previewTheme && previewTheme.theme_type !== "app" ? (
               <a
                 href={`/webmail/?preview_theme=${encodeURIComponent(previewTheme.id)}`}
                 target="_blank"
@@ -1120,6 +1199,7 @@ export function ThemesSection() {
               onClick={() => {
                 setPreviewTheme(null);
                 setPreviewTokens({});
+                setPreviewImageError(false);
               }}
             >
               {t("action.close")}
@@ -1133,7 +1213,20 @@ export function ThemesSection() {
         onOpenChange={(open) => {
           if (!open) setStepUpAction(null);
         }}
-        description={t("page.open_platform.themes.step_up_desc")}
+        title={
+          stepUpAction?.kind === "assign" &&
+          stepUpAction.theme.theme_type === "app"
+            ? t("page.open_platform.themes.step_up_app_assign_title")
+            : undefined
+        }
+        description={
+          stepUpAction?.kind === "assign" &&
+          stepUpAction.theme.theme_type === "app"
+            ? t("page.open_platform.themes.step_up_app_assign_desc", {
+                name: getThemeName(stepUpAction.theme),
+              })
+            : t("page.open_platform.themes.step_up_desc")
+        }
         onVerified={(tok) => void handleStepUpVerified(tok)}
       />
     </div>

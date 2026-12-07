@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, RotateCcw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 export interface WebmailErrorBoundaryProps {
@@ -22,6 +22,7 @@ class ErrorBoundaryClass extends Component<
     defaultTitle?: string;
     defaultDescription?: string;
     retryLabel?: string;
+    fallbackThemeLabel?: string;
   },
   State
 > {
@@ -30,6 +31,7 @@ class ErrorBoundaryClass extends Component<
       defaultTitle?: string;
       defaultDescription?: string;
       retryLabel?: string;
+      fallbackThemeLabel?: string;
     },
   ) {
     super(props);
@@ -53,6 +55,25 @@ class ErrorBoundaryClass extends Component<
     this.setState({ hasError: false, error: null });
   };
 
+  switchToFallbackTheme = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("fallback_theme", "1");
+      if (typeof window.location.assign === "function") {
+        window.location.assign(url.toString());
+      } else {
+        window.location.href = url.toString();
+      }
+    } catch {
+      if (typeof window.location.assign === "function") {
+        window.location.assign("?fallback_theme=1");
+      } else {
+        window.location.href = "?fallback_theme=1";
+      }
+    }
+  };
+
   render() {
     if (this.state.hasError) {
       if (typeof this.props.fallback === "function") {
@@ -72,6 +93,8 @@ class ErrorBoundaryClass extends Component<
         this.props.defaultDescription ||
         "An unexpected error occurred while rendering this section. Your data is safe.";
       const retryText = this.props.retryLabel || "Try Again";
+      const fallbackThemeText =
+        this.props.fallbackThemeLabel || "Switch to Built-in Vellum Fallback";
 
       return (
         <div
@@ -94,7 +117,7 @@ class ErrorBoundaryClass extends Component<
               </p>
             )}
           </div>
-          <div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               data-testid="btn-error-boundary-retry"
               type="button"
@@ -103,6 +126,15 @@ class ErrorBoundaryClass extends Component<
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{retryText}</span>
+            </button>
+            <button
+              data-testid="btn-error-boundary-fallback-theme"
+              type="button"
+              onClick={this.switchToFallbackTheme}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-semibold rounded-md shadow-xs hover:bg-[var(--vellum-surface-muted)] transition-all"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{fallbackThemeText}</span>
             </button>
           </div>
         </div>
@@ -127,6 +159,10 @@ export function WebmailErrorBoundary(props: WebmailErrorBoundaryProps) {
         "An unexpected error occurred while rendering this section. Your data is safe.",
       )}
       retryLabel={t("webmail_next.error_boundary.retry", "Try Again")}
+      fallbackThemeLabel={t(
+        "webmail_next.error_boundary.fallback_theme",
+        "Switch to Built-in Vellum Fallback",
+      )}
     />
   );
 }

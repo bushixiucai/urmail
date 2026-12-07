@@ -222,6 +222,22 @@ func New(opts Options) *gin.Engine {
 	engine.GET("/_plugin-ui/:plugin_id", themeBootstrapHandler.ProxyPluginUI)
 	engine.GET("/_plugin-ui/:plugin_id/*path", themeBootstrapHandler.ProxyPluginUI)
 
+	themePreviewKey := []byte(firstNonEmptyEnv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	if len(themePreviewKey) == 0 {
+		themePreviewKey = []byte(strings.TrimSpace(opts.PluginInternalSecret))
+	}
+	if len(themePreviewKey) == 0 {
+		themePreviewKey = opts.WebmailRenderKey
+	}
+	if len(themePreviewKey) == 0 {
+		themePreviewKey = []byte(strings.TrimSpace(opts.QuoteHMACKey))
+	}
+	themeServeHandler := &handlers.ThemeServeHandler{
+		PlatformPool: opts.PlatformPool,
+		SigningKey:   themePreviewKey,
+		CoreVersion:  opts.Version,
+	}
+
 	// Authentication runs against the platform pool: users, sessions and
 	// tenants are covered by RLS, and the platform role bypasses it. All
 	// tenant-scoped handlers run inside the RequireTenantTx transaction
@@ -814,6 +830,8 @@ func New(opts Options) *gin.Engine {
 		platformOps.Use(middleware.RequireAuth(authStore))
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
 		platformOps.Use(middleware.RequireCSRF())
+		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
+		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {
@@ -952,6 +970,13 @@ func New(opts Options) *gin.Engine {
 
 		}
 	}
+
+	// Webmail SPA entrypoint (with optional type=app theme replacement; /console, /login, /api/* remain untouched).
+	webmailSPA := themeServeHandler.WrapWebmail(web.ServeIndex)
+	engine.GET("/webmail", webmailSPA)
+	engine.HEAD("/webmail", webmailSPA)
+	engine.GET("/webmail/*filepath", webmailSPA)
+	engine.HEAD("/webmail/*filepath", webmailSPA)
 
 	// Single-Page Application Fallback
 	engine.NoRoute(func(c *gin.Context) {
