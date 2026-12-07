@@ -187,6 +187,9 @@ func (h *PlatformDNSCredentialHandler) Delete(c *gin.Context) {
 
 // MatchZone probes fqdn and its parent labels using the stored platform credential.
 func (h *PlatformDNSCredentialHandler) MatchZone(c *gin.Context) {
+	if !requirePlatformDNSCredentialWriteAccess(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return

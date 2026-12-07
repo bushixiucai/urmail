@@ -818,6 +818,65 @@ func TestV2ConfigMaskingAndEncryption(t *testing.T) {
 	}
 }
 
+func TestUpdatePluginConfigLegacyCiphertextFallback(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	mRaw := []byte(`{
+		"id": "legacy-cfg-plugin",
+		"version": "1.0.0",
+		"scopes": [],
+		"events": [],
+		"config_schema": {
+			"type": "object",
+			"properties": {
+				"api_key": {"type": "string", "format": "password"},
+				"mode": {"type": "string"}
+			}
+		}
+	}`)
+	archive, _, _, err := PackArchive(PackageArchive{
+		ManifestRaw: mRaw,
+		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, archive, true); err != nil {
+		t.Fatalf("InstallPackage: %v", err)
+	}
+
+	// Simulate legacy ciphertext encrypted with an old pepper or corrupted envelope.
+	if err := store.SetConfigEncryptedV2(ctx, "legacy-cfg-plugin", "v1:legacy-unreadable-ciphertext"); err != nil {
+		t.Fatalf("SetConfigEncryptedV2: %v", err)
+	}
+
+	pepper := "new-pepper-456"
+	masked, configured, err := svc.UpdatePluginConfig(ctx, "legacy-cfg-plugin", pepper, json.RawMessage(`{"api_key":"fresh-secret","mode":"webhook"}`))
+	if err != nil {
+		t.Fatalf("UpdatePluginConfig on legacy ciphertext failed: %v", err)
+	}
+	if !configured["api_key"] {
+		t.Fatalf("expected api_key configured=true")
+	}
+	if !strings.Contains(string(masked), MaskedPasswordValue) {
+		t.Fatalf("expected masked password in %s", masked)
+	}
+	plain, err := svc.GetPluginConfigDecrypted(ctx, "legacy-cfg-plugin", pepper)
+	if err != nil {
+		t.Fatalf("GetPluginConfigDecrypted after re-seal: %v", err)
+	}
+	var got map[string]any
+	_ = json.Unmarshal(plain, &got)
+	if got["api_key"] != "fresh-secret" || got["mode"] != "webhook" {
+		t.Fatalf("unexpected re-sealed config: %v", got)
+	}
+}
+
 func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
 	ctx := context.Background()
 	store := newMemoryStore()

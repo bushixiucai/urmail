@@ -29,10 +29,11 @@ import (
 
 type compatMemPluginStore struct {
 	*memPluginStore
-	packages       map[string][]plugin.PackageRecord
-	safeModeStages map[string]plugin.HookStageSafeModeRecord
-	publishers     map[string]plugin.TrustedPublisherRecord
-	capabilities   map[string][]plugin.CapabilityProviderRecord
+	packages         map[string][]plugin.PackageRecord
+	safeModeStages   map[string]plugin.HookStageSafeModeRecord
+	publishers       map[string]plugin.TrustedPublisherRecord
+	capabilities     map[string][]plugin.CapabilityProviderRecord
+	configsEncrypted map[string]string
 }
 
 var (
@@ -101,10 +102,17 @@ func (m *compatMemPluginStore) SetPluginEnabledV2(_ context.Context, pluginID st
 	m.plugins[pluginID] = p
 	return p, nil
 }
-func (m *compatMemPluginStore) GetConfigEncryptedV2(_ context.Context, _ string) (string, error) {
-	return "", nil
+func (m *compatMemPluginStore) GetConfigEncryptedV2(_ context.Context, pluginID string) (string, error) {
+	if m.configsEncrypted == nil {
+		return "", nil
+	}
+	return m.configsEncrypted[pluginID], nil
 }
-func (m *compatMemPluginStore) SetConfigEncryptedV2(_ context.Context, _, _ string) error {
+func (m *compatMemPluginStore) SetConfigEncryptedV2(_ context.Context, pluginID, encrypted string) error {
+	if m.configsEncrypted == nil {
+		m.configsEncrypted = make(map[string]string)
+	}
+	m.configsEncrypted[pluginID] = encrypted
 	return nil
 }
 func (m *compatMemPluginStore) UpsertTrustedPublisher(_ context.Context, rec plugin.TrustedPublisherRecord) (plugin.TrustedPublisherRecord, error) {

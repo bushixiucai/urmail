@@ -76,6 +76,7 @@ type OpenAPIDeps struct {
 	Ops                  *opsopenapi.Service
 	RateLimiter          *ratelimit.DualLimiter
 	SessionResolver      func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	AdminScopeResolver   func(ctx context.Context, userID int64) (isSuperAdmin bool, domainScope string, allowedDomainIDs []int64, err error)
 	StepUpVerifier       func(ctx context.Context, r *http.Request, stepUpToken string) (authMethod string, err error)
 	PluginAuditor        PluginAuditor
 	PluginConfigCipher   sso.ConfigCipher
@@ -731,6 +732,28 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
+			if len(req.Scopes) == 0 {
+				problem.Write(c, problem.BadRequest("INVALID_SCOPES", "Bad Request", "scopes must not be empty"))
+				return
+			}
+			cleanScopes := make([]string, 0, len(req.Scopes))
+			for _, rawScope := range req.Scopes {
+				s := strings.TrimSpace(rawScope)
+				if s == "" || s == "*" {
+					problem.Write(c, problem.BadRequest("INVALID_SCOPES", "Bad Request", "invalid or wildcard scope"))
+					return
+				}
+				if !p.HasScope(s) {
+					problem.Write(c, problem.Forbidden("FORBIDDEN_SCOPE", "Forbidden", "cannot grant scope not held by caller"))
+					return
+				}
+				if p.Role == "mailbox_user" && !isMailboxSafePATScope(s) {
+					problem.Write(c, problem.Forbidden("FORBIDDEN_SCOPE", "Forbidden", "scope not allowed for mailbox_user"))
+					return
+				}
+				cleanScopes = append(cleanScopes, s)
+			}
+			req.Scopes = cleanScopes
 			var tenantID, mailboxID, userID int64
 			switch p.Role {
 			case "mailbox_user":
@@ -1907,21 +1930,31 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			plainCfg, err := deps.Plugins.GetPluginConfigDecrypted(c.Request.Context(), pluginID, deps.PluginConfigPepper)
-			if err != nil {
-				writeDomainError(c, err)
-				return
+			plainCfg, decErr := deps.Plugins.GetPluginConfigDecrypted(c.Request.Context(), pluginID, deps.PluginConfigPepper)
+			if decErr != nil {
+				plainCfg = json.RawMessage(`{}`)
+				if deps.PluginHost != nil && deps.PluginHost.Store != nil {
+					if selfCfg, sErr := deps.PluginHost.Store.GetPluginConfig(c.Request.Context(), pluginID); sErr == nil && selfCfg.Config != nil {
+						if raw, mErr := json.Marshal(selfCfg.Config); mErr == nil {
+							plainCfg = raw
+						}
+					}
+				}
 			}
 			masked, configured, err := plugin.MaskConfigSecrets(rec.Manifest.ConfigSchema, plainCfg)
 			if err != nil {
 				masked = json.RawMessage(`{}`)
 				configured = map[string]bool{}
 			}
-			c.JSON(http.StatusOK, gin.H{
+			resp := gin.H{
 				"plugin_id":          pluginID,
 				"config":             masked,
 				"configured_secrets": configured,
-			})
+			}
+			if decErr != nil {
+				resp["decryption_reset_required"] = true
+			}
+			c.JSON(http.StatusOK, resp)
 		})
 
 		authed.PUT("/plugins/:id/config", func(c *gin.Context) {
@@ -3062,6 +3095,17 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 				AuthType: "api_key",
 				JTI:      "urk:" + key.Prefix,
 			}
+			if deps.AdminScopeResolver != nil && key.CreatedByUserID > 0 {
+				isSuperAdmin, domainScope, allowedIDs, resErr := deps.AdminScopeResolver(c.Request.Context(), key.CreatedByUserID)
+				if resErr != nil {
+					problem.Write(c, problem.Unauthorized("INVALID_API_KEY", "Unauthorized", "api key owner inactive or unavailable"))
+					c.Abort()
+					return
+				}
+				p.IsSuperAdmin = isSuperAdmin
+				p.DomainScope = domainScope
+				p.AllowedDomainIDs = allowedIDs
+			}
 
 		case strings.HasPrefix(rawToken, "urp_"):
 			if deps.PATs == nil {
@@ -3453,6 +3497,7 @@ func writeDomainError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, principal.ErrTenantMismatch),
 		errors.Is(err, principal.ErrPlatformRequired),
+		errors.Is(err, admin.ErrForbidden),
 		errors.Is(err, admin.ErrForbiddenScope),
 		errors.Is(err, opsopenapi.ErrForbiddenScope),
 		errors.Is(err, apikey.ErrForbiddenScope),
@@ -3782,4 +3827,20 @@ func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principa
 		return
 	}
 	c.Data(resp.StatusCode, "application/json", respBody)
+}
+
+func isMailboxSafePATScope(scope string) bool {
+	switch scope {
+	case "mail:read", "mail:write", "mail:send",
+		"calendar:read", "calendar:write",
+		"contacts:read", "contacts:write",
+		"tasks:read", "tasks:write",
+		"notes:read", "notes:write",
+		"pats:read", "pats:write",
+		"ai:summarize",
+		"profile:read", "profile:write":
+		return true
+	default:
+		return false
+	}
 }

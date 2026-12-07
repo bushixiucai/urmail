@@ -214,8 +214,19 @@ preflight_check_resources "$DATA_ROOT" "$MEM_MIB" "$SWAP_MIB"
 # ---- 4. port checks & random IP admin port -------------------------------
 port_in_use() {
     local p=$1
-    command -v ss >/dev/null 2>&1 || return 1
-    ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${p}\$"
+    if command -v ss >/dev/null 2>&1; then
+        ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${p}\$"
+        return $?
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${p}\$"
+        return $?
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import socket,sys; s=socket.socket(); rc=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); sys.exit(0 if rc==0 else 1)' "$p" 2>/dev/null
+        return $?
+    fi
+    return 1
 }
 
 preflight_check_ports
@@ -543,14 +554,19 @@ else
 fi
 
 # Wait up to 60s for urmail-agent to report ready in manifest.json (initial reconcile)
+manifest_ready=0
 manifest_deadline=$(( $(date +%s) + 60 ))
 while [ "$(date +%s)" -lt "$manifest_deadline" ]; do
     if [ -s "$DATA_ROOT/agent-state/manifest.json" ] && grep -q '"ready":true' "$DATA_ROOT/agent-state/manifest.json"; then
+        manifest_ready=1
         sleep 2
         break
     fi
     sleep 2
 done
+if [ "$manifest_ready" != 1 ]; then
+    warn "urmail-agent did not report ready in $DATA_ROOT/agent-state/manifest.json within 60s; check 'docker compose logs urmail-agent'"
+fi
 
 # ---- 10. optional ACME TLS certificate -----------------------------------
 if [ "$SKIP_ACME" != 1 ] && [ -n "$PUBLIC_IPV4" ]; then

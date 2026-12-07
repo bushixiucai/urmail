@@ -2,7 +2,9 @@ package agentd
 
 import (
 	"context"
+	"errors"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,4 +184,87 @@ func TestBackupSchedulerStartupTriggerRespectsLastRunAt(t *testing.T) {
 			t.Fatalf("LastRunAt = %v, want preserved %v", h.LastRunAt, now.Add(-10*time.Minute))
 		}
 	})
+
+	t.Run("failed previous run triggers immediate startup retry", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		seed := &BackupScheduler{
+			StateRoot: stateRoot,
+			Interval:  time.Hour,
+			Clock:     func() time.Time { return now.Add(-10 * time.Minute) },
+			RunBackup: func(context.Context) error { return errors.New("boom") },
+		}
+		if err := seed.RunOnce(t.Context(), "timer"); err == nil {
+			t.Fatal("expected seed RunOnce to fail")
+		}
+
+		var startupRuns atomic.Int32
+		sched := &BackupScheduler{
+			StateRoot: stateRoot,
+			Interval:  time.Hour,
+			Clock:     func() time.Time { return now },
+			RunBackupWithTrigger: func(_ context.Context, trigger string) error {
+				if trigger == "startup" {
+					startupRuns.Add(1)
+				}
+				return nil
+			},
+		}
+		stop := sched.Start(t.Context())
+		defer stop()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for startupRuns.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if startupRuns.Load() != 1 {
+			t.Fatalf("expected 1 startup retry after failed previous run, got %d", startupRuns.Load())
+		}
+	})
+}
+
+func TestBackupSchedulerSerializesConcurrentRunOnce(t *testing.T) {
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+
+	sched := &BackupScheduler{
+		StateRoot: t.TempDir(),
+		RunBackupWithTrigger: func(ctx context.Context, _ string) error {
+			cur := active.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			active.Add(-1)
+			return nil
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = sched.RunOnce(t.Context(), "timer")
+	}()
+	<-entered
+	go func() {
+		defer wg.Done()
+		_ = sched.RunOnce(t.Context(), "manual")
+	}()
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	<-entered
+	wg.Wait()
+
+	if maxActive.Load() != 1 {
+		t.Fatalf("expected serialized RunOnce (maxActive=1), got %d", maxActive.Load())
+	}
 }

@@ -227,7 +227,9 @@ export function ImportMigrationSection() {
               className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             >
               <option value="vcf">vCard (.vcf)</option>
-              <option value="csv">CSV Contacts (.csv)</option>
+              <option value="csv">
+                {t("settings.import.format_csv", "CSV Contacts (.csv)")}
+              </option>
               <option value="ics">iCalendar (.ics)</option>
             </select>
           </div>

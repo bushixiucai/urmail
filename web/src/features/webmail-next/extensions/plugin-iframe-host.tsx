@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
@@ -140,6 +140,11 @@ function collectThemeTokens(): Record<string, string> {
   return tokens;
 }
 
+function getResolvedThemeMode(): "light" | "dark" {
+  if (typeof document === "undefined") return "light";
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
 function postReply(
   source: MessageEventSource | null,
   payload: { id: string; result?: unknown; error?: { message: string } },
@@ -183,6 +188,98 @@ export function PluginIframeHost({
     const cleanEntry = sanitizePluginEntry(entry);
     return `/_plugin-ui/${encodeURIComponent(pluginId)}/${cleanEntry}`;
   }, [pluginId, entry]);
+
+  const pushThemeChanged = useCallback(() => {
+    const iframeWindow = iframeRef.current?.contentWindow;
+    if (!iframeWindow || typeof iframeWindow.postMessage !== "function") {
+      return;
+    }
+    iframeWindow.postMessage(
+      {
+        channel: BRIDGE_CHANNEL,
+        event: "themeChanged",
+        theme_mode: getResolvedThemeMode(),
+        tokens: collectThemeTokens(),
+      },
+      "*",
+    );
+  }, []);
+
+  useEffect(() => {
+    if (
+      typeof document === "undefined" ||
+      typeof MutationObserver === "undefined"
+    ) {
+      return;
+    }
+    let rafId = 0;
+    const schedulePush = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        pushThemeChanged();
+      });
+    };
+
+    const rootObserver = new MutationObserver(() => {
+      schedulePush();
+    });
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-urmail-skin"],
+    });
+
+    const headObserver = new MutationObserver((mutations) => {
+      const touchesThemeTokens = mutations.some((mutation) => {
+        const targetEl =
+          mutation.target instanceof Element
+            ? mutation.target
+            : mutation.target.parentElement;
+        if (targetEl?.id === "urmail-theme-tokens") {
+          return true;
+        }
+        for (const node of mutation.addedNodes) {
+          if (
+            node instanceof Element &&
+            (node.id === "urmail-theme-tokens" ||
+              Boolean(node.querySelector("#urmail-theme-tokens")))
+          ) {
+            return true;
+          }
+        }
+        for (const node of mutation.removedNodes) {
+          if (
+            node instanceof Element &&
+            (node.id === "urmail-theme-tokens" ||
+              Boolean(node.querySelector("#urmail-theme-tokens")))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (touchesThemeTokens) {
+        schedulePush();
+      }
+    });
+    if (document.head) {
+      headObserver.observe(document.head, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+
+    return () => {
+      rootObserver.disconnect();
+      headObserver.disconnect();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [pushThemeChanged]);
 
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
@@ -313,6 +410,7 @@ export function PluginIframeHost({
       src={src}
       sandbox="allow-scripts allow-forms"
       referrerPolicy="no-referrer"
+      onLoad={pushThemeChanged}
       style={{ height: `${height}px` }}
       className={cn(
         "w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)]",

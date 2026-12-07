@@ -37,6 +37,7 @@ export interface PluginVisibilityPolicy {
 export interface PluginVisibilityPanelProps {
   pluginId: string;
   pluginName?: string;
+  canWrite?: boolean;
   onSaved?: (policy: PluginVisibilityPolicy) => void;
   className?: string;
 }
@@ -72,6 +73,7 @@ function parseTargetIdsInput(raw: string): string[] {
 export function PluginVisibilityPanel({
   pluginId,
   pluginName,
+  canWrite = true,
   onSaved,
   className,
 }: PluginVisibilityPanelProps) {
@@ -140,6 +142,7 @@ export function PluginVisibilityPanel({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canWrite) return;
     setSaving(true);
     try {
       const pendingTargets = parseTargetIdsInput(draftTarget);
@@ -236,6 +239,7 @@ export function PluginVisibilityPanel({
               </label>
               <Select
                 value={mode}
+                disabled={!canWrite}
                 onValueChange={(value) =>
                   setMode(normalizeVisibilityMode(value))
                 }
@@ -275,6 +279,7 @@ export function PluginVisibilityPanel({
                   <Input
                     id={`visibility-targets-${pluginId}`}
                     value={draftTarget}
+                    disabled={!canWrite}
                     onChange={(e) => setDraftTarget(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -291,6 +296,7 @@ export function PluginVisibilityPanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={!canWrite}
                     onClick={handleAddTargets}
                     data-testid="plugin-visibility-add-target-btn"
                   >
@@ -311,18 +317,20 @@ export function PluginVisibilityPanel({
                         className="gap-1 font-mono text-xs"
                       >
                         <span>{targetId}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTarget(targetId)}
-                          aria-label={t(
-                            "page.open_platform.plugins.visibility_remove_target",
-                            { targetId },
-                          )}
-                          data-testid={`plugin-visibility-remove-${targetId}`}
-                          className="rounded-sm text-muted-foreground hover:text-foreground"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTarget(targetId)}
+                            aria-label={t(
+                              "page.open_platform.plugins.visibility_remove_target",
+                              { targetId },
+                            )}
+                            data-testid={`plugin-visibility-remove-${targetId}`}
+                            className="rounded-sm text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
                       </Badge>
                     ))}
                   </div>
@@ -335,19 +343,21 @@ export function PluginVisibilityPanel({
             )}
           </CardContent>
 
-          <CardFooter className="justify-end border-t border-border pt-4">
-            <Button
-              type="submit"
-              size="sm"
-              disabled={saving}
-              data-testid="plugin-visibility-save-btn"
-            >
-              <Save className="mr-1.5 h-4 w-4" />
-              {saving
-                ? t("page.open_platform.plugins.visibility_saving")
-                : t("page.open_platform.plugins.visibility_save")}
-            </Button>
-          </CardFooter>
+          {canWrite && (
+            <CardFooter className="justify-end border-t border-border pt-4">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={saving}
+                data-testid="plugin-visibility-save-btn"
+              >
+                <Save className="mr-1.5 h-4 w-4" />
+                {saving
+                  ? t("page.open_platform.plugins.visibility_saving")
+                  : t("page.open_platform.plugins.visibility_save")}
+              </Button>
+            </CardFooter>
+          )}
         </form>
       )}
     </Card>

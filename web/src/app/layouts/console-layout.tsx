@@ -301,7 +301,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         title: t("nav.group_appearance", { defaultValue: "外观" }),
         items: [
           {
-            name: t("nav.appearance", { defaultValue: "外观" }),
+            name: t("nav.appearance", { defaultValue: "外观与主题" }),
             href: "/console/appearance",
             icon: Palette,
             permissions: ["appearance:read", "appearance:write"],

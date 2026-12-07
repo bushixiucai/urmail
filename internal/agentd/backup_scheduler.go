@@ -46,6 +46,7 @@ type BackupScheduler struct {
 	Logger               *slog.Logger
 
 	triggerCh chan struct{}
+	runMu     sync.Mutex
 	mu        sync.Mutex
 	health    BackupSchedulerHealth
 }
@@ -113,7 +114,7 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 		prevTrigger = prev.Trigger
 	}
 	now := s.now().UTC()
-	overdue := prevLastRunAt.IsZero() || now.Sub(prevLastRunAt) >= interval
+	overdue := prevLastRunAt.IsZero() || prevLastError != "" || now.Sub(prevLastRunAt) >= interval
 
 	s.mu.Lock()
 	s.health = BackupSchedulerHealth{
@@ -179,6 +180,9 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 // RunOnce executes one backup pass, updates the scheduler health file, and
 // returns any execution error.
 func (s *BackupScheduler) RunOnce(ctx context.Context, trigger string) error {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+
 	interval := s.interval(ctx)
 	var runErr error
 	switch {

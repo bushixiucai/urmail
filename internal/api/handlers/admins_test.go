@@ -213,3 +213,57 @@ func TestAdminsHandlerGuards(t *testing.T) {
 		t.Fatalf("expected 403 for privilege escalation, got %d (%s)", wEsc.Code, wEsc.Body.String())
 	}
 }
+
+func TestAdminsHandlerNonSuperCannotModifySuperAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newMemoryAdminStore()
+	h := &AdminsHandler{Store: store}
+
+	caller := &middleware.AdminAccess{
+		UserID:       2,
+		IsSuperAdmin: false,
+		Permissions:  []string{rbac.PermAdminsManage},
+		DomainScope:  rbac.DomainScopeAll,
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserID, caller.UserID)
+		c.Set(middleware.ContextAdminAccess, caller)
+		c.Next()
+	})
+	r.PATCH("/admins/:id", h.Update)
+	r.POST("/admins/:id/reset-password", h.ResetPassword)
+	r.POST("/admins/:id/reset-mfa", h.ResetMFA)
+	r.POST("/admins/:id/revoke-sessions", h.RevokeSessions)
+	r.DELETE("/admins/:id", h.Delete)
+
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPatch, "/admins/1", `{"display_name":"Hacked"}`},
+		{http.MethodPost, "/admins/1/reset-password", `{"password":"StrongPassw0rd!!"}`},
+		{http.MethodPost, "/admins/1/reset-mfa", ``},
+		{http.MethodPost, "/admins/1/revoke-sessions", ``},
+		{http.MethodDelete, "/admins/1", ``},
+	}
+	for _, tc := range cases {
+		var bodyReader *bytes.Reader
+		if tc.body != "" {
+			bodyReader = bytes.NewReader([]byte(tc.body))
+		} else {
+			bodyReader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, bodyReader)
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s %s: expected 403 when non-super_admin targets super_admin, got %d (%s)", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+}

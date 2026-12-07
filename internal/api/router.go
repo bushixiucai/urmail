@@ -945,7 +945,7 @@ func New(opts Options) *gin.Engine {
 			protected.GET("/console/search", consoleHandler.Search)
 
 			// Onboarding & DNS plans
-			protected.GET("/onboarding/tasks", onboardingHandler.List)
+			protected.GET("/onboarding/tasks", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), onboardingHandler.List)
 			protected.GET("/domains/:id/dns/credentials", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), dnsPlanHandler.Credentials)
 			protected.DELETE("/domains/:id/dns/credentials", middleware.RequirePermission(rbac.PermDomainsWrite), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.RevokeCredential)
 			protected.GET("/domains/:id/dns/plans", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), dnsPlanHandler.Plans)

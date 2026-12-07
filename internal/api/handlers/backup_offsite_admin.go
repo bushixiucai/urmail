@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/backupauto"
+	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -79,6 +82,12 @@ func (h *BackupOffsiteAdminHandler) loadDestination(c *gin.Context) (backupauto.
 // destination is an explicit disabled state, never an error.
 func (h *BackupOffsiteAdminHandler) Get(c *gin.Context) {
 	destination, configured, err := h.loadDestination(c)
+	if err == nil && !configured {
+		if envStatus, ok := envOffsiteBackupStatus(); ok {
+			c.JSON(http.StatusOK, envStatus)
+			return
+		}
+	}
 	if err != nil || !configured {
 		summary := map[string]bool{}
 		if err != nil {
@@ -90,6 +99,113 @@ func (h *BackupOffsiteAdminHandler) Get(c *gin.Context) {
 	status := destination.StatusOf()
 	status.CredentialSummary = h.credentialSummary(destination)
 	c.JSON(http.StatusOK, status)
+}
+
+func envOffsiteBackupStatus() (gin.H, bool) {
+	var fileValues map[string]string
+	get := func(key string) string {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+		if fileValues == nil {
+			if envPath := strings.TrimSpace(os.Getenv("URMAIL_ENV_FILE")); envPath != "" {
+				if loaded, err := config.LoadEnvFile(envPath); err == nil {
+					fileValues = loaded
+				} else {
+					fileValues = map[string]string{}
+				}
+			} else {
+				fileValues = map[string]string{}
+			}
+		}
+		return strings.TrimSpace(fileValues[key])
+	}
+
+	rawURI := get("URMAIL_BACKUP_OFFSITE_URI")
+	if rawURI == "" {
+		return nil, false
+	}
+	parsed, err := url.Parse(rawURI)
+	if err != nil || strings.TrimSpace(parsed.Scheme) == "" {
+		return nil, false
+	}
+
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	ageRecipient := get("URMAIL_BACKUP_AGE_RECIPIENT")
+	s3Endpoint := get("URMAIL_BACKUP_S3_ENDPOINT")
+	s3Region := get("URMAIL_BACKUP_S3_REGION")
+
+	var (
+		typ         string
+		endpoint    string
+		bucket      string
+		prefix      = strings.TrimPrefix(strings.TrimSpace(parsed.Path), "/")
+		hasCreds    bool
+		credSummary = map[string]bool{}
+	)
+
+	switch scheme {
+	case "s3":
+		typ = "s3"
+		bucket = strings.TrimSpace(parsed.Host)
+		endpoint = s3Endpoint
+		hasAccess := get("URMAIL_BACKUP_S3_ACCESS_KEY_ID") != "" || get("AWS_ACCESS_KEY_ID") != ""
+		hasSecret := get("URMAIL_BACKUP_S3_SECRET_ACCESS_KEY") != "" || get("AWS_SECRET_ACCESS_KEY") != ""
+		credSummary["access_key"] = hasAccess
+		credSummary["secret_key"] = hasSecret
+		hasCreds = hasAccess && hasSecret
+	case "sftp":
+		typ = "sftp"
+		endpoint = parsed.Host
+		hasUser := parsed.User != nil && parsed.User.Username() != ""
+		uriPass := false
+		if parsed.User != nil {
+			_, uriPass = parsed.User.Password()
+		}
+		hasPass := uriPass || get("URMAIL_BACKUP_SFTP_PASSWORD") != ""
+		hasKey := get("URMAIL_BACKUP_SFTP_PRIVATE_KEY") != "" || get("URMAIL_BACKUP_SFTP_PRIVATE_KEY_PATH") != ""
+		hasHostKey := get("URMAIL_BACKUP_SFTP_HOST_KEY") != "" || get("URMAIL_BACKUP_SFTP_HOST_KEY_FINGERPRINT") != ""
+		credSummary["username"] = hasUser
+		credSummary["password"] = hasPass
+		credSummary["private_key"] = hasKey
+		credSummary["host_key_pinned"] = hasHostKey
+		hasCreds = hasUser && (hasPass || hasKey)
+	case "webdav", "http", "https":
+		typ = "webdav"
+		cleanScheme := scheme
+		if cleanScheme == "webdav" {
+			cleanScheme = "https"
+		}
+		endpoint = cleanScheme + "://" + parsed.Host
+		hasUser := get("URMAIL_BACKUP_WEBDAV_USERNAME") != "" || (parsed.User != nil && parsed.User.Username() != "")
+		uriPass := false
+		if parsed.User != nil {
+			_, uriPass = parsed.User.Password()
+		}
+		hasPass := uriPass || get("URMAIL_BACKUP_WEBDAV_PASSWORD") != ""
+		credSummary["username"] = hasUser
+		credSummary["password"] = hasPass
+		hasCreds = hasUser || hasPass
+	default:
+		return nil, false
+	}
+
+	resp := gin.H{
+		"configured":         true,
+		"enabled":            true,
+		"source":             "env",
+		"type":               typ,
+		"endpoint":           endpoint,
+		"bucket":             bucket,
+		"prefix":             prefix,
+		"age_recipient":      ageRecipient,
+		"has_credentials":    hasCreds,
+		"credential_summary": credSummary,
+	}
+	if s3Region != "" {
+		resp["region"] = s3Region
+	}
+	return resp, true
 }
 
 // credentialSummary decrypts the stored blob to report which credential

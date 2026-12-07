@@ -13,6 +13,7 @@ import {
   Blocks,
   CheckCircle2,
   Download,
+  Eye,
   Globe,
   History,
   Layers,
@@ -63,6 +64,7 @@ import {
 } from "@/components/ui/table";
 import { PluginIframeHost } from "@/features/webmail-next/extensions/plugin-iframe-host";
 import { JsonSchemaForm } from "./json-schema-form";
+import { PluginVisibilityPanel } from "./plugin-visibility-panel";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
   CapabilityProviderRecord,
@@ -274,7 +276,13 @@ export function PluginsSection() {
   const [configSecrets, setConfigSecrets] = useState<Record<string, boolean>>(
     {},
   );
+  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
+  const [configDecryptionResetRequired, setConfigDecryptionResetRequired] =
+    useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [visibilityPlugin, setVisibilityPlugin] = useState<PluginRecord | null>(
+    null,
+  );
 
   // Scope & Host Approval Dialog
   const [approvalTarget, setApprovalTarget] = useState<ApprovalTarget | null>(
@@ -591,10 +599,13 @@ export function PluginsSection() {
     setConfigPlugin(plugin);
     setConfigDraft(plugin.config ?? {});
     setConfigSecrets({});
+    setConfigLoadError(null);
+    setConfigDecryptionResetRequired(false);
     try {
       const res = await request<{
         config?: Record<string, unknown>;
         configured_secrets?: Record<string, boolean>;
+        decryption_reset_required?: boolean;
       }>(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
         cache: "no-store",
       });
@@ -602,8 +613,13 @@ export function PluginsSection() {
         setConfigDraft(res.config);
       }
       setConfigSecrets(res.configured_secrets ?? {});
-    } catch {
-      // Keep fallback plugin.config already set above.
+      if (res.decryption_reset_required) {
+        setConfigDecryptionResetRequired(true);
+      }
+    } catch (err: unknown) {
+      setConfigLoadError(
+        errorMessage(err) || t("page.open_platform.plugins.config_load_error"),
+      );
     }
   };
 
@@ -1920,6 +1936,17 @@ export function PluginsSection() {
                               variant="outline"
                               size="sm"
                               className="h-7 text-xs gap-1"
+                              onClick={() => setVisibilityPlugin(plugin)}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              {t("page.open_platform.plugins.visibility_title")}
+                            </Button>
+                          )}
+                          {canReadPlugins && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
                               onClick={() => void openVersionsDialog(plugin)}
                             >
                               <History className="h-3.5 w-3.5" />
@@ -2013,6 +2040,28 @@ export function PluginsSection() {
                 onSubmit={(e) => void handleSavePluginConfig(e)}
                 className="space-y-4"
               >
+                {configLoadError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{configLoadError}</span>
+                  </div>
+                )}
+                {configDecryptionResetRequired && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                      {t(
+                        "page.open_platform.plugins.config_decryption_reset_required",
+                      )}
+                    </span>
+                  </div>
+                )}
                 <JsonSchemaForm
                   schema={configPlugin?.manifest?.config_schema}
                   value={configDraft}
@@ -2264,6 +2313,31 @@ export function PluginsSection() {
               {t("page.open_platform.plugins.approval_proceed")}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Workspace Visibility Dialog */}
+      <Dialog
+        open={Boolean(visibilityPlugin)}
+        onOpenChange={(open) => {
+          if (!open) setVisibilityPlugin(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto p-0 border-0 bg-transparent shadow-none">
+          <DialogHeader className="sr-only">
+            <DialogTitle>
+              {t("page.open_platform.plugins.visibility_title")}
+            </DialogTitle>
+          </DialogHeader>
+          {visibilityPlugin && (
+            <PluginVisibilityPanel
+              pluginId={getPluginId(visibilityPlugin)}
+              pluginName={t(`plugin.${getPluginId(visibilityPlugin)}.name`, {
+                defaultValue: getPluginName(visibilityPlugin),
+              })}
+              canWrite={canWritePlugins}
+            />
+          )}
         </DialogContent>
       </Dialog>
 

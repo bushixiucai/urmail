@@ -46,6 +46,9 @@ func NewAuditHandler(s AuditStore) *AuditHandler {
 // and keyset filters are optional. Opaque cursors bind the complete ordering
 // tuple to the tenant and filter scope. Legacy before_id uses its row timestamp.
 func (h *AuditHandler) List(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := middleware.GetTenantID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
@@ -166,6 +169,9 @@ func auditCursorScope(tenantID int64, filters ...string) string {
 func (h *AuditHandler) Export(c *gin.Context) {
 	if !middleware.HasPermission(c, rbac.PermAuditExport) {
 		authError(c, 403, "FORBIDDEN_PERMISSION")
+		return
+	}
+	if !requireAllDomainsScope(c) {
 		return
 	}
 	c.Set("urmail.audit_export", true)

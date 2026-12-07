@@ -10,9 +10,16 @@ name: urmail
 
 x-data-root: &data_root ${URMAIL_DATA_ROOT:-./data}
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   pg:
     image: postgres:16-alpine
+    logging: *default-logging
     restart: unless-stopped
     ports:
       - "127.0.0.1:${URMAIL_PG_HOST_PORT:-5432}:5432"
@@ -43,6 +50,7 @@ services:
       - urmail-plugins
 
   urmaild:
+    logging: *default-logging
     build:
       context: .
       args:
@@ -156,6 +164,7 @@ services:
 
   urmail-plugin-host:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     profiles: ["plugins"]
     entrypoint: ["/usr/local/bin/urmail-plugin-host"]
     restart: unless-stopped
@@ -196,6 +205,7 @@ services:
   # DKIM 签名 milter（§1.1）：默认随主栈启动，仅监听宿主回环 127.0.0.1:12301。
   urmail-signer:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     command: ["urmail-milter", "sign"]
     restart: unless-stopped
     # Loopback-only publish (pm-signer-wiring-1 Option Y): the host-network
@@ -223,9 +233,15 @@ services:
   # 内嵌 loopback 版本（main.go spamMilter），独立服务待二进制拆出后启用。
   urmail-spam:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     profiles: ["milter"]
     command: ["urmail-milter", "spam"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "urmail-milter", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       URMAIL_MILTER_LISTEN: 0.0.0.0:11339
       # Mutual exclusion is enforced at the startup entry: when the deployment
@@ -236,6 +252,7 @@ services:
   # 特权代理（§1.1）：只写配置卷与私有状态目录，绝不挂 docker sock。
   urmail-agent:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     command: ["urmaild-agent"]
     # §1.1: the agent is the privileged helper; it refuses to start unless
     # euid==0 (cmd/urmaild-agent/main.go) and writes rendered config only.
@@ -310,6 +327,7 @@ services:
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     network_mode: host
     restart: unless-stopped
     environment:
@@ -340,6 +358,7 @@ services:
   # host network；使用 agent 渲染配置卷，并通过 extra_hosts 访问 PG。
   dovecot:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
     network_mode: host
     extra_hosts:
       - "pg:127.0.0.1"
@@ -372,6 +391,7 @@ services:
   # host network；等待 agent 渲染 Caddyfile 并开启 --watch 热重载。
   caddy:
     image: ${URMAIL_CADDY_IMAGE:-urmail-caddy:local}
+    logging: *default-logging
     build:
       context: .
       dockerfile: Dockerfile.caddy
@@ -403,6 +423,7 @@ services:
 
   node-exporter:
     image: prom/node-exporter:v1.8.2
+    logging: *default-logging
     profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
@@ -421,6 +442,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.53.0
+    logging: *default-logging
     profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
@@ -461,6 +483,12 @@ services:
   # approved start. Image pinned by digest (v1.9.0, amd64).
   pushgateway:
     image: prom/pushgateway@sha256:d6ae80de97616fa4ad4f82bb0adbecdc06282ffff857a87b389486fb49f34400
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9091/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     # Single explicit option alignment (QA 4791885f ①): BOTH the write
     # endpoint and the read-only collection entry share the w3monitor
     # profile — one opt-in renders the complete two-service pair; default
@@ -487,6 +515,12 @@ services:
     # validates its own configuration and exits non-zero when the collector
     # CIDR is empty (fail-closed, no listen, no upstream contact).
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sS -o /dev/null http://127.0.0.1:9091/metrics || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     profiles: ["w3monitor"]
     command:
       - urmail-readproxy
@@ -503,6 +537,7 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
+    logging: *default-logging
     profiles: ["observability"]
     restart: unless-stopped
     network_mode: host
@@ -529,6 +564,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.0
+    logging: *default-logging
     profiles: ["observability"]
     restart: unless-stopped
     network_mode: host

@@ -456,4 +456,78 @@ describe("WorkspaceAppFrame", () => {
       );
     });
   });
+
+  it("pushes themeChanged on iframe load and on root/head theme mutations", async () => {
+    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    // 1. Pushes on iframe load
+    fireEvent.load(iframe);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "urmail:plugin-ui-bridge",
+        event: "themeChanged",
+        theme_mode: "light",
+        tokens: expect.objectContaining({
+          "--primary": "220 90% 56%",
+        }),
+      }),
+      "*",
+    );
+
+    postMessageSpy.mockClear();
+
+    // 2. Pushes on documentElement class/style/data-urmail-skin mutation
+    document.documentElement.classList.add("dark");
+    document.documentElement.style.setProperty("--primary", "160 80% 40%");
+    document.documentElement.setAttribute("data-urmail-skin", "ocean");
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: "urmail:plugin-ui-bridge",
+          event: "themeChanged",
+          theme_mode: "dark",
+          tokens: expect.objectContaining({
+            "--primary": "160 80% 40%",
+          }),
+        }),
+        "*",
+      );
+    });
+
+    postMessageSpy.mockClear();
+    document.documentElement.removeAttribute("data-urmail-skin");
+
+    // 3. Pushes on #urmail-theme-tokens style element mutation in document.head
+    const styleEl = document.createElement("style");
+    styleEl.id = "urmail-theme-tokens";
+    styleEl.textContent = ":root { --accent: #ff0000; }";
+    document.head.appendChild(styleEl);
+
+    try {
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            channel: "urmail:plugin-ui-bridge",
+            event: "themeChanged",
+          }),
+          "*",
+        );
+      });
+    } finally {
+      styleEl.remove();
+    }
+  });
 });

@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import {
+  useConsoleBreadcrumb,
   useConsoleFullBleed,
   useOptionalConsoleDomain,
 } from "@/app/console-context";
@@ -200,6 +201,9 @@ export function CustomizerPage() {
   const { isSuperAdmin, domainScope, allowedDomainIds } = useAuth();
   const consoleDomain = useOptionalConsoleDomain();
   useConsoleFullBleed(true);
+  useConsoleBreadcrumb(
+    t("nav.appearance_customize", { defaultValue: "自定义外观" }),
+  );
 
   const canManagePlatform = isSuperAdmin || domainScope === "all";
   const userOverrodeScopeRef = useRef(false);

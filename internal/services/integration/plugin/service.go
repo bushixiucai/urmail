@@ -754,7 +754,8 @@ func (s *Service) UpdatePluginConfig(ctx context.Context, pluginID, pepper strin
 	}
 	existingPlain, err := DecryptPluginConfig(pepper, existingEnc)
 	if err != nil {
-		return nil, nil, err
+		// Legacy ciphertext encrypted with a rotated/mismatched pepper should not block re-saving.
+		existingPlain = json.RawMessage(`{}`)
 	}
 	merged, err := MergeConfigSecrets(p.Manifest.ConfigSchema, existingPlain, incomingJSON)
 	if err != nil {

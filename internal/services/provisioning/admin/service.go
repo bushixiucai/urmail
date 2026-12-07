@@ -40,6 +40,7 @@ var (
 	ErrNotFound       = errors.New("provisioning/admin: not found")
 	ErrConflict       = errors.New("provisioning/admin: conflict")
 	ErrETagMismatch   = errors.New("provisioning/admin: etag mismatch")
+	ErrForbidden      = errors.New("provisioning/admin: forbidden")
 	ErrForbiddenScope = errors.New("provisioning/admin: missing required scope")
 )
 
@@ -377,6 +378,32 @@ func requireTenantOp(p principal.Principal, tenantID int64, scopes ...string) er
 	return requireScope(p, scopes...)
 }
 
+func isSelectedDomainScope(p principal.Principal) bool {
+	return !p.IsSuperAdmin && strings.EqualFold(strings.TrimSpace(p.DomainScope), "selected")
+}
+
+func isDomainAllowed(p principal.Principal, domainID int64) bool {
+	if !isSelectedDomainScope(p) {
+		return true
+	}
+	for _, id := range p.AllowedDomainIDs {
+		if id == domainID {
+			return true
+		}
+	}
+	return false
+}
+
+func allowedDomainIDSet(p principal.Principal) map[int64]struct{} {
+	set := make(map[int64]struct{}, len(p.AllowedDomainIDs))
+	for _, id := range p.AllowedDomainIDs {
+		if id > 0 {
+			set[id] = struct{}{}
+		}
+	}
+	return set
+}
+
 func normalizeLimit(limit int) (int, error) {
 	if limit < 0 {
 		return 0, fmt.Errorf("%w: limit must be non-negative", ErrInvalidInput)
@@ -532,6 +559,9 @@ func (s *Service) CreateDomain(ctx context.Context, p principal.Principal, in Cr
 	if err := requireTenantOp(p, in.TenantID, ScopeDomainsWrite); err != nil {
 		return Domain{}, err
 	}
+	if isSelectedDomainScope(p) {
+		return Domain{}, fmt.Errorf("%w: domain_scope=selected cannot create domains", ErrForbidden)
+	}
 	fqdn := strings.ToLower(strings.TrimSpace(in.FQDN))
 	mode := strings.TrimSpace(in.Mode)
 	if mode == "" {
@@ -571,6 +601,43 @@ func (s *Service) ListDomains(ctx context.Context, p principal.Principal, tenant
 	if err != nil {
 		return ListDomainsResult{}, err
 	}
+	if isSelectedDomainScope(p) {
+		allowed := allowedDomainIDSet(p)
+		var matched []Domain
+		curAfter := afterID
+		for len(matched) <= limit {
+			batch, err := s.store.ListDomains(ctx, tenantID, curAfter, maxPageLimit)
+			if err != nil {
+				return ListDomainsResult{}, err
+			}
+			if len(batch) == 0 {
+				break
+			}
+			for _, d := range batch {
+				if _, ok := allowed[d.ID]; ok {
+					matched = append(matched, d)
+					if len(matched) > limit {
+						break
+					}
+				}
+			}
+			if len(batch) < maxPageLimit {
+				break
+			}
+			curAfter = batch[len(batch)-1].ID
+		}
+		var res ListDomainsResult
+		if len(matched) > limit {
+			res.Items = matched[:limit]
+			res.Page = PageInfo{
+				NextCursor: encodeCursor(matched[limit-1].ID),
+				HasMore:    true,
+			}
+		} else {
+			res.Items = matched
+		}
+		return res, nil
+	}
 	rows, err := s.store.ListDomains(ctx, tenantID, afterID, limit+1)
 	if err != nil {
 		return ListDomainsResult{}, err
@@ -595,6 +662,9 @@ func (s *Service) VerifyDomain(ctx context.Context, p principal.Principal, in Ve
 	}
 	if in.DomainID <= 0 {
 		return Domain{}, fmt.Errorf("%w: domain_id must be positive", ErrInvalidInput)
+	}
+	if !isDomainAllowed(p, in.DomainID) {
+		return Domain{}, fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, in.DomainID)
 	}
 	cur, err := s.store.GetDomain(ctx, in.TenantID, in.DomainID)
 	if err != nil {
@@ -632,6 +702,9 @@ func (s *Service) CreateMailbox(ctx context.Context, p principal.Principal, in C
 	if in.DomainID <= 0 || localPart == "" || in.QuotaBytes < -1 {
 		return Mailbox{}, fmt.Errorf("%w: domain_id, local_part, and quota_bytes >= -1 are required", ErrInvalidInput)
 	}
+	if !isDomainAllowed(p, in.DomainID) {
+		return Mailbox{}, fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, in.DomainID)
+	}
 	dom, err := s.store.GetDomain(ctx, in.TenantID, in.DomainID)
 	if err != nil {
 		return Mailbox{}, err
@@ -665,6 +738,43 @@ func (s *Service) ListMailboxes(ctx context.Context, p principal.Principal, tena
 	if err != nil {
 		return ListMailboxesResult{}, err
 	}
+	if isSelectedDomainScope(p) {
+		allowed := allowedDomainIDSet(p)
+		var matched []Mailbox
+		curAfter := afterID
+		for len(matched) <= limit {
+			batch, err := s.store.ListMailboxes(ctx, tenantID, curAfter, maxPageLimit)
+			if err != nil {
+				return ListMailboxesResult{}, err
+			}
+			if len(batch) == 0 {
+				break
+			}
+			for _, m := range batch {
+				if _, ok := allowed[m.DomainID]; ok {
+					matched = append(matched, m)
+					if len(matched) > limit {
+						break
+					}
+				}
+			}
+			if len(batch) < maxPageLimit {
+				break
+			}
+			curAfter = batch[len(batch)-1].ID
+		}
+		var res ListMailboxesResult
+		if len(matched) > limit {
+			res.Items = matched[:limit]
+			res.Page = PageInfo{
+				NextCursor: encodeCursor(matched[limit-1].ID),
+				HasMore:    true,
+			}
+		} else {
+			res.Items = matched
+		}
+		return res, nil
+	}
 	rows, err := s.store.ListMailboxes(ctx, tenantID, afterID, limit+1)
 	if err != nil {
 		return ListMailboxesResult{}, err
@@ -693,6 +803,9 @@ func (s *Service) UpdateMailbox(ctx context.Context, p principal.Principal, in U
 	cur, err := s.store.GetMailbox(ctx, in.TenantID, in.MailboxID)
 	if err != nil {
 		return Mailbox{}, err
+	}
+	if !isDomainAllowed(p, cur.DomainID) {
+		return Mailbox{}, fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, cur.DomainID)
 	}
 	if cur.ETag != in.ETag {
 		return Mailbox{}, ErrETagMismatch
@@ -752,6 +865,9 @@ func (s *Service) CreateAlias(ctx context.Context, p principal.Principal, in Cre
 	if in.DomainID <= 0 || target == "" || (kind != AliasKindCatchall && localPart == "") {
 		return Alias{}, fmt.Errorf("%w: domain_id, local_part, and target are required", ErrInvalidInput)
 	}
+	if !isDomainAllowed(p, in.DomainID) {
+		return Alias{}, fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, in.DomainID)
+	}
 	if _, err := s.store.GetDomain(ctx, in.TenantID, in.DomainID); err != nil {
 		return Alias{}, err
 	}
@@ -782,6 +898,43 @@ func (s *Service) ListAliases(ctx context.Context, p principal.Principal, tenant
 	limit, err := normalizeLimit(page.Limit)
 	if err != nil {
 		return ListAliasesResult{}, err
+	}
+	if isSelectedDomainScope(p) {
+		allowed := allowedDomainIDSet(p)
+		var matched []Alias
+		curAfter := afterID
+		for len(matched) <= limit {
+			batch, err := s.store.ListAliases(ctx, tenantID, curAfter, maxPageLimit)
+			if err != nil {
+				return ListAliasesResult{}, err
+			}
+			if len(batch) == 0 {
+				break
+			}
+			for _, a := range batch {
+				if _, ok := allowed[a.DomainID]; ok {
+					matched = append(matched, a)
+					if len(matched) > limit {
+						break
+					}
+				}
+			}
+			if len(batch) < maxPageLimit {
+				break
+			}
+			curAfter = batch[len(batch)-1].ID
+		}
+		var res ListAliasesResult
+		if len(matched) > limit {
+			res.Items = matched[:limit]
+			res.Page = PageInfo{
+				NextCursor: encodeCursor(matched[limit-1].ID),
+				HasMore:    true,
+			}
+		} else {
+			res.Items = matched
+		}
+		return res, nil
 	}
 	rows, err := s.store.ListAliases(ctx, tenantID, afterID, limit+1)
 	if err != nil {
@@ -815,6 +968,9 @@ func (s *Service) DeleteAlias(ctx context.Context, p principal.Principal, tenant
 func (s *Service) SyncDirectory(ctx context.Context, p principal.Principal, in SyncDirectoryInput) (SyncDirectoryResult, error) {
 	if err := requireTenantOp(p, in.TenantID, ScopeDirectorySync); err != nil {
 		return SyncDirectoryResult{}, err
+	}
+	if isSelectedDomainScope(p) {
+		return SyncDirectoryResult{}, fmt.Errorf("%w: domain_scope=selected cannot sync directory", ErrForbidden)
 	}
 	if in.DomainID <= 0 {
 		return SyncDirectoryResult{}, fmt.Errorf("%w: domain_id must be positive", ErrInvalidInput)

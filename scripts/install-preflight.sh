@@ -199,18 +199,37 @@ PY
 preflight_check_ports() {
     local required_ports="25 80 443 465 587 993"
     local conflicts=""
-    local ss_out=""
+    local port_out=""
 
-    if ! command -v ss >/dev/null 2>&1; then
-        warn "ss not found; cannot verify host ports ($required_ports) are free"
+    if command -v ss >/dev/null 2>&1; then
+        port_out=$(ss -tlnp 2>/dev/null || ss -tln 2>/dev/null || true)
+    elif command -v netstat >/dev/null 2>&1; then
+        port_out=$(netstat -tln 2>/dev/null || true)
+    elif command -v python3 >/dev/null 2>&1; then
+        local port desc
+        for port in $required_ports; do
+            if python3 -c 'import socket,sys; s=socket.socket(); rc=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); sys.exit(0 if rc==0 else 1)' "$port" 2>/dev/null; then
+                desc="port $port"
+                if [ -n "$conflicts" ]; then
+                    conflicts="$conflicts, $desc"
+                else
+                    conflicts="$desc"
+                fi
+            fi
+        done
+        if [ -n "$conflicts" ]; then
+            die "required ports already in use: $conflicts. Stop the conflicting service(s) (e.g. systemctl stop nginx apache2 caddy postfix dovecot) so ports 25/80/443/465/587/993 are free"
+        fi
+        log "ports 25/80/443/465/587/993 are free"
+        return 0
+    else
+        warn "neither ss, netstat, nor python3 found; cannot verify host ports ($required_ports) are free"
         return 0
     fi
 
-    ss_out=$(ss -tlnp 2>/dev/null || ss -tln 2>/dev/null || true)
-
     local port line proc desc
     for port in $required_ports; do
-        line=$(printf '%s\n' "$ss_out" | awk -v p=":$port" '$4 ~ (p "$") {print; exit}')
+        line=$(printf '%s\n' "$port_out" | awk -v p=":$port" '$4 ~ (p "$") {print; exit}')
         if [ -n "$line" ]; then
             proc=$(printf '%s\n' "$line" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p')
             if [ -n "$proc" ]; then

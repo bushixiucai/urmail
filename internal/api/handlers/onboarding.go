@@ -51,6 +51,9 @@ func (h *OnboardingHandler) List(c *gin.Context) {
 	}
 	response := make([]OnboardingTaskResponse, 0, len(tasks))
 	for _, task := range tasks {
+		if task.DomainID.Valid && !domainAllowed(c, task.DomainID.Int64) {
+			continue
+		}
 		item := OnboardingTaskResponse{ID: task.ID, Status: task.Status, Step: task.Step, Attempts: task.Attempts, MaxAttempts: task.MaxAttempts, NextAttemptAt: timeutil.FromMicro(task.NextAttemptAt), ErrorCode: task.LastErrorCode.String, DesiredGeneration: task.DesiredGeneration.String}
 		if task.DomainID.Valid {
 			value := task.DomainID.Int64

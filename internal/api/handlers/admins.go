@@ -271,6 +271,9 @@ func (h *AdminsHandler) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !h.callerMayModifyTargetAdmin(c, targetID) {
+		return
+	}
 	var req updateAdminRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
@@ -363,6 +366,9 @@ func (h *AdminsHandler) ResetPassword(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !h.callerMayModifyTargetAdmin(c, targetID) {
+		return
+	}
 	var req struct {
 		Password string `json:"password" binding:"required"`
 	}
@@ -406,6 +412,9 @@ func (h *AdminsHandler) ResetMFA(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !h.callerMayModifyTargetAdmin(c, targetID) {
+		return
+	}
 	err := h.Store.ResetAdminMFA(c.Request.Context(), targetID)
 	if errors.Is(err, errAdminNotFound) {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
@@ -428,6 +437,9 @@ func (h *AdminsHandler) RevokeSessions(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !h.callerMayModifyTargetAdmin(c, targetID) {
+		return
+	}
 	err := h.Store.RevokeAdminSessions(c.Request.Context(), targetID)
 	if errors.Is(err, errAdminNotFound) {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
@@ -448,6 +460,9 @@ func (h *AdminsHandler) Delete(c *gin.Context) {
 	}
 	targetID, ok := parseAdminIDParam(c)
 	if !ok {
+		return
+	}
+	if !h.callerMayModifyTargetAdmin(c, targetID) {
 		return
 	}
 	actorID, _ := middleware.GetUserID(c)
@@ -556,6 +571,25 @@ func callerMayGrant(c *gin.Context, targetSuper bool, targetPerms []string) bool
 			return false
 		}
 		if !rbac.HasPermission(false, access.Permissions, perm) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *AdminsHandler) callerMayModifyTargetAdmin(c *gin.Context, targetID int64) bool {
+	access := middleware.GetAdminAccess(c)
+	if access == nil || access.IsSuperAdmin {
+		return true
+	}
+	admins, _, err := h.Store.ListAdmins(c.Request.Context(), true)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return false
+	}
+	for _, a := range admins {
+		if a.ID == targetID && a.IsSuperAdmin {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
 			return false
 		}
 	}

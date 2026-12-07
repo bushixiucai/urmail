@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -92,6 +94,43 @@ func TestTenantAndPlatformAuditHTTPReturnOutcomeObjects(t *testing.T) {
 		}
 		if !found || strings.Contains(w.Body.String(), "DO_NOT_RETURN") || strings.Contains(w.Body.String(), "private_payload") {
 			t.Fatalf("audit%s exposed extras/lost row%s", path, w.Body)
+		}
+	}
+}
+
+func TestAuditAndDNSMatchZoneDomainScopeSelectedRejected(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextTenantID, int64(1))
+		c.Set(middleware.ContextUserID, int64(5))
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+			UserID:           5,
+			IsSuperAdmin:     false,
+			Permissions:      []string{rbac.PermAuditRead, rbac.PermAuditExport, rbac.PermDomainsWrite},
+			DomainScope:      rbac.DomainScopeSelected,
+			AllowedDomainIDs: []int64{10},
+		})
+		c.Next()
+	})
+	auditH := NewAuditHandler(nil)
+	dnsH := &PlatformDNSCredentialHandler{}
+	r.GET("/audit", auditH.List)
+	r.GET("/audit/export", auditH.Export)
+	r.POST("/dns/credentials/:cred_id/match-zone", dnsH.MatchZone)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/audit"},
+		{http.MethodGet, "/audit/export"},
+		{http.MethodPost, "/dns/credentials/1/match-zone"},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s %s: expected 403 for domain_scope=selected, got %d (%s)", tc.method, tc.path, w.Code, w.Body.String())
 		}
 	}
 }

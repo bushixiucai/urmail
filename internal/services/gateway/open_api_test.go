@@ -847,7 +847,9 @@ func (memPluginBinder) BindClient(_ context.Context, _ int64, pluginID string, _
 }
 
 type memAdminStore struct {
-	nextAlias int64
+	nextAlias  int64
+	nextDomain int64
+	domains    []admin.Domain
 }
 
 func (m *memAdminStore) CreateTenant(_ context.Context, t admin.Tenant) (admin.Tenant, error) {
@@ -864,14 +866,30 @@ func (m *memAdminStore) UpdateTenant(_ context.Context, t admin.Tenant, _ string
 	return t, nil
 }
 func (m *memAdminStore) CreateDomain(_ context.Context, d admin.Domain) (admin.Domain, error) {
+	m.nextDomain++
+	d.ID = m.nextDomain
+	m.domains = append(m.domains, d)
 	return d, nil
 }
 func (m *memAdminStore) GetDomain(_ context.Context, tenantID, domainID int64) (admin.Domain, error) {
+	for _, d := range m.domains {
+		if d.ID == domainID && d.TenantID == tenantID {
+			return d, nil
+		}
+	}
 	return admin.Domain{ID: domainID, TenantID: tenantID, FQDN: "example.com", Status: admin.DomainStatusActive}, nil
 }
-func (m *memAdminStore) ListDomains(_ context.Context, _, _ int64, _ int) ([]admin.Domain, error) {
-	//nolint:nilnil // nil grant and nil error indicates no active grant found
-	return nil, nil
+func (m *memAdminStore) ListDomains(_ context.Context, tenantID, afterID int64, limit int) ([]admin.Domain, error) {
+	var out []admin.Domain
+	for _, d := range m.domains {
+		if d.TenantID == tenantID && d.ID > afterID {
+			out = append(out, d)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 func (m *memAdminStore) UpdateDomain(_ context.Context, d admin.Domain, _ string) (admin.Domain, error) {
 	return d, nil
@@ -1183,5 +1201,258 @@ func TestSessionResolverRBACAdminObject(t *testing.T) {
 	}
 	if !p2.HasScope("plugins:write") || p2.HasScope("tenants:read") || p2.HasScope("tenants:write") {
 		t.Fatalf("unexpected super-admin scopes: %v", p2.Scopes)
+	}
+}
+
+func TestOpenAPIPluginConfigLegacyCiphertextFallback(t *testing.T) {
+	ctx := context.Background()
+	plugStore := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			plugins: make(map[string]plugin.PluginRecord),
+			tenants: make(map[string]plugin.TenantPluginRecord),
+		},
+		packages:       make(map[string][]plugin.PackageRecord),
+		publishers:     make(map[string]plugin.TrustedPublisherRecord),
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+		capabilities:   make(map[string][]plugin.CapabilityProviderRecord),
+	}
+	plugSvc, err := plugin.NewService(plugStore, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	mRaw := []byte(`{
+		"id": "legacy-cfg",
+		"version": "1.0.0",
+		"scopes": [],
+		"events": [],
+		"config_schema": {
+			"type": "object",
+			"properties": {
+				"api_key": {"type": "string", "format": "password"},
+				"mode": {"type": "string"}
+			}
+		}
+	}`)
+	archive, _, _, err := plugin.PackArchive(plugin.PackageArchive{
+		ManifestRaw: mRaw,
+		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := plugSvc.InstallPackage(ctx, archive, true); err != nil {
+		t.Fatalf("InstallPackage: %v", err)
+	}
+	// Seal config with old pepper so decryption with new pepper fails.
+	if _, _, err := plugSvc.UpdatePluginConfig(ctx, "legacy-cfg", "old-pepper", json.RawMessage(`{"api_key":"old-secret","mode":"polling"}`)); err != nil {
+		t.Fatalf("seed UpdatePluginConfig: %v", err)
+	}
+
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			Plugins:            plugSvc,
+			PluginConfigPepper: "new-pepper",
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					TenantID: 1,
+					UserID:   1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"plugins:read", "plugins:write"},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// GET /plugins/:id/config should return 200 with decryption_reset_required: true instead of 500.
+	reqGet := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/plugins/legacy-cfg/config", nil)
+	reqGet.Header.Set("Authorization", "Bearer admin-tok")
+	wGet := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wGet, reqGet)
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("GET /plugins/legacy-cfg/config: expected 200, got %d: %s", wGet.Code, wGet.Body.String())
+	}
+	var getResp map[string]any
+	if err := json.Unmarshal(wGet.Body.Bytes(), &getResp); err != nil {
+		t.Fatalf("unmarshal GET response: %v", err)
+	}
+	if getResp["decryption_reset_required"] != true {
+		t.Fatalf("expected decryption_reset_required=true, got %v", getResp)
+	}
+
+	// PUT /plugins/:id/config should succeed and re-seal under new pepper.
+	reqPut := httptest.NewRequestWithContext(ctx, http.MethodPut, "/api/open/v1/plugins/legacy-cfg/config", strings.NewReader(`{"api_key":"new-secret","mode":"webhook"}`))
+	reqPut.Header.Set("Authorization", "Bearer admin-tok")
+	reqPut.Header.Set("Content-Type", "application/json")
+	wPut := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wPut, reqPut)
+	if wPut.Code != http.StatusOK {
+		t.Fatalf("PUT /plugins/legacy-cfg/config: expected 200, got %d: %s", wPut.Code, wPut.Body.String())
+	}
+
+	// Subsequent GET should return 200 without decryption_reset_required.
+	reqGet2 := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/plugins/legacy-cfg/config", nil)
+	reqGet2.Header.Set("Authorization", "Bearer admin-tok")
+	wGet2 := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wGet2, reqGet2)
+	if wGet2.Code != http.StatusOK {
+		t.Fatalf("second GET /plugins/legacy-cfg/config: expected 200, got %d: %s", wGet2.Code, wGet2.Body.String())
+	}
+	var getResp2 map[string]any
+	if err := json.Unmarshal(wGet2.Body.Bytes(), &getResp2); err != nil {
+		t.Fatalf("unmarshal second GET response: %v", err)
+	}
+	if _, hasReset := getResp2["decryption_reset_required"]; hasReset {
+		t.Fatalf("expected decryption_reset_required to be absent after re-save, got %v", getResp2)
+	}
+}
+
+func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
+	ctx := context.Background()
+	apiKeyStore := newMemAPIKeyStore()
+	apiKeySvc, err := apikey.NewService(apiKeyStore, "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	patStore := newMemPATStore()
+	patSvc, err := pat.NewService(patStore, "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+	adminSvc, err := admin.New(&memAdminStore{})
+	if err != nil {
+		t.Fatalf("admin.New: %v", err)
+	}
+
+	// Seed domains 1 and 2 via platform admin.
+	plat := principal.Principal{TenantID: 1, Role: "platform_admin", IsSuperAdmin: true, Scopes: []string{"domains:write", "domains:read"}}
+	d1, err := adminSvc.CreateDomain(ctx, plat, admin.CreateDomainInput{TenantID: 1, FQDN: "allowed.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d1: %v", err)
+	}
+	d2, err := adminSvc.CreateDomain(ctx, plat, admin.CreateDomainInput{TenantID: 1, FQDN: "blocked.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d2: %v", err)
+	}
+
+	// Create an API key owned by user 77 (who has domain_scope=selected, allowed=[d1.ID]).
+	tid := int64(1)
+	createdKey, err := apiKeySvc.Create(ctx, apikey.CreateParams{
+		TenantID:        &tid,
+		ScopeLevel:      apikey.ScopeLevelTenant,
+		CreatedByUserID: 77,
+		Name:            "scoped-admin-key",
+		Scopes:          []string{"domains:read", "domains:write", "mailboxes:read", "mailboxes:write"},
+	})
+	if err != nil {
+		t.Fatalf("apiKeySvc.Create: %v", err)
+	}
+
+	var callerRole string
+	var callerScopes []string
+	svc, err := New(Options{
+		PrincipalSecret: "test-principal-secret-32-bytes-ok",
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeySvc,
+			PATs:    patSvc,
+			Admin:   adminSvc,
+			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, error) {
+				if userID == 77 {
+					return false, "selected", []int64{d1.ID}, nil
+				}
+				return true, "all", nil, nil
+			},
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					TenantID:  1,
+					UserID:    10,
+					MailboxID: 20,
+					Role:      callerRole,
+					AuthType:  principal.AuthTypeSession,
+					Scopes:    callerScopes,
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. POST /pats: empty scopes -> 400 INVALID_SCOPES.
+	callerRole = "mailbox_user"
+	callerScopes = []string{"pats:write", "mail:read", "domains:write"}
+	reqEmpty := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"empty","scopes":[]}`))
+	reqEmpty.Header.Set("Cookie", "urmail_session=valid")
+	reqEmpty.Header.Set("Content-Type", "application/json")
+	wEmpty := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wEmpty, reqEmpty)
+	if wEmpty.Code != http.StatusBadRequest {
+		t.Fatalf("empty scopes: expected 400, got %d: %s", wEmpty.Code, wEmpty.Body.String())
+	}
+
+	// 2. POST /pats: wildcard "*" -> 400 INVALID_SCOPES.
+	reqWild := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"wild","scopes":["*"]}`))
+	reqWild.Header.Set("Cookie", "urmail_session=valid")
+	reqWild.Header.Set("Content-Type", "application/json")
+	wWild := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wWild, reqWild)
+	if wWild.Code != http.StatusBadRequest {
+		t.Fatalf("wildcard scope: expected 400, got %d: %s", wWild.Code, wWild.Body.String())
+	}
+
+	// 3. POST /pats: unheld scope -> 403 FORBIDDEN_SCOPE.
+	reqUnheld := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"unheld","scopes":["mail:send"]}`))
+	reqUnheld.Header.Set("Cookie", "urmail_session=valid")
+	reqUnheld.Header.Set("Content-Type", "application/json")
+	wUnheld := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wUnheld, reqUnheld)
+	if wUnheld.Code != http.StatusForbidden {
+		t.Fatalf("unheld scope: expected 403, got %d: %s", wUnheld.Code, wUnheld.Body.String())
+	}
+
+	// 4. POST /pats: mailbox_user requesting admin scope even if held -> 403 FORBIDDEN_SCOPE.
+	reqAdminScope := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"admin-esc","scopes":["domains:write"]}`))
+	reqAdminScope.Header.Set("Cookie", "urmail_session=valid")
+	reqAdminScope.Header.Set("Content-Type", "application/json")
+	wAdminScope := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wAdminScope, reqAdminScope)
+	if wAdminScope.Code != http.StatusForbidden {
+		t.Fatalf("mailbox_user admin scope: expected 403, got %d: %s", wAdminScope.Code, wAdminScope.Body.String())
+	}
+
+	// 5. POST /pats: mailbox_user requesting held mailbox-safe scope -> 201.
+	reqOK := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"ok-pat","scopes":["mail:read"]}`))
+	reqOK.Header.Set("Cookie", "urmail_session=valid")
+	reqOK.Header.Set("Content-Type", "application/json")
+	wOK := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wOK, reqOK)
+	if wOK.Code != http.StatusCreated {
+		t.Fatalf("valid mailbox_user pat: expected 201, got %d: %s", wOK.Code, wOK.Body.String())
+	}
+
+	// 6. urk_ API key with domain_scope=selected: GET /domains only returns d1.
+	reqDoms := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/domains", nil)
+	reqDoms.Header.Set("Authorization", "Bearer "+createdKey.Plaintext)
+	wDoms := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wDoms, reqDoms)
+	if wDoms.Code != http.StatusOK {
+		t.Fatalf("GET /domains with scoped urk_: expected 200, got %d: %s", wDoms.Code, wDoms.Body.String())
+	}
+	if !strings.Contains(wDoms.Body.String(), "allowed.example") || strings.Contains(wDoms.Body.String(), "blocked.example") {
+		t.Fatalf("GET /domains should only return allowed.example, got: %s", wDoms.Body.String())
+	}
+
+	// 7. urk_ API key with domain_scope=selected: POST /mailboxes on d2 -> 403.
+	reqMB := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/mailboxes", strings.NewReader(`{"domain_id":`+strconv.FormatInt(d2.ID, 10)+`,"local_part":"bob"}`))
+	reqMB.Header.Set("Authorization", "Bearer "+createdKey.Plaintext)
+	reqMB.Header.Set("Content-Type", "application/json")
+	wMB := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wMB, reqMB)
+	if wMB.Code != http.StatusForbidden {
+		t.Fatalf("POST /mailboxes out-of-scope domain: expected 403, got %d: %s", wMB.Code, wMB.Body.String())
 	}
 }

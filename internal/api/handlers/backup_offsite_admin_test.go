@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -158,4 +161,59 @@ func TestOffsiteTestConnectionFailureIsObservable(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "destination not configured") {
 		t.Fatalf("unconfigured test-connection %d %s", w.Code, w.Body.String())
 	}
+}
+
+func TestEnvOffsiteBackupStatus(t *testing.T) {
+	t.Run("s3 from env file without leaking secrets", func(t *testing.T) {
+		envPath := filepath.Join(t.TempDir(), "agent.env")
+		content := strings.Join([]string{
+			"URMAIL_BACKUP_OFFSITE_URI=s3://my-bucket/urmail-backups",
+			"URMAIL_BACKUP_S3_ENDPOINT=https://s3.example.com",
+			"URMAIL_BACKUP_S3_REGION=us-west-2",
+			"URMAIL_BACKUP_S3_ACCESS_KEY_ID=" + offsiteTestSecret,
+			"URMAIL_BACKUP_S3_SECRET_ACCESS_KEY=very-secret-key",
+			"URMAIL_BACKUP_AGE_RECIPIENT=age1testrecipient",
+		}, "\n")
+		if err := os.WriteFile(envPath, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("URMAIL_ENV_FILE", envPath)
+		t.Setenv("URMAIL_BACKUP_OFFSITE_URI", "")
+
+		status, ok := envOffsiteBackupStatus()
+		if !ok {
+			t.Fatal("expected envOffsiteBackupStatus to return ok=true")
+		}
+		raw, err := json.Marshal(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(raw)
+		if strings.Contains(body, offsiteTestSecret) || strings.Contains(body, "very-secret-key") {
+			t.Fatalf("envOffsiteBackupStatus leaked secrets: %s", body)
+		}
+		if status["configured"] != true || status["enabled"] != true || status["source"] != "env" {
+			t.Fatalf("unexpected status flags: %v", status)
+		}
+		if status["type"] != "s3" || status["bucket"] != "my-bucket" || status["prefix"] != "urmail-backups" || status["endpoint"] != "https://s3.example.com" || status["region"] != "us-west-2" || status["age_recipient"] != "age1testrecipient" {
+			t.Fatalf("unexpected s3 metadata: %v", status)
+		}
+		if status["has_credentials"] != true {
+			t.Fatalf("expected has_credentials=true, got %v", status)
+		}
+	})
+
+	t.Run("sftp without userinfo in URI does not panic", func(t *testing.T) {
+		t.Setenv("URMAIL_ENV_FILE", "")
+		t.Setenv("URMAIL_BACKUP_OFFSITE_URI", "sftp://backup.example.com:22/srv/backups")
+		t.Setenv("URMAIL_BACKUP_AGE_RECIPIENT", "")
+
+		status, ok := envOffsiteBackupStatus()
+		if !ok {
+			t.Fatal("expected ok=true for sftp URI")
+		}
+		if status["type"] != "sftp" || status["endpoint"] != "backup.example.com:22" || status["prefix"] != "srv/backups" {
+			t.Fatalf("unexpected sftp status: %v", status)
+		}
+	})
 }

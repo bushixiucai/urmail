@@ -552,3 +552,98 @@ func TestDomainVerifyAliasAndSyncDirectory(t *testing.T) {
 		t.Fatalf("unexpected SyncDirectory 2 result: %+v", res2)
 	}
 }
+
+func TestSelectedDomainScopeEnforcement(t *testing.T) {
+	ctx := context.Background()
+	svc, err := New(newMemStore(), WithDNSVerifier(stubDNSVerifier{ok: true}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	plat := platformPrincipal(ScopeTenantsWrite)
+	ten, err := svc.CreateTenant(ctx, plat, CreateTenantInput{BrandID: 1, Name: "Corp", Slug: "corp", QuotaBytes: 10000})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	fullAdmin := tenantPrincipal(ten.ID, ScopeDomainsWrite, ScopeMailboxesWrite, ScopeAliasesWrite, ScopeDirectorySync)
+	d1, err := svc.CreateDomain(ctx, fullAdmin, CreateDomainInput{TenantID: ten.ID, FQDN: "d1.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d1: %v", err)
+	}
+	d2, err := svc.CreateDomain(ctx, fullAdmin, CreateDomainInput{TenantID: ten.ID, FQDN: "d2.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d2: %v", err)
+	}
+	m1, err := svc.CreateMailbox(ctx, fullAdmin, CreateMailboxInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "a1", QuotaBytes: 100})
+	if err != nil {
+		t.Fatalf("CreateMailbox m1: %v", err)
+	}
+	m2, err := svc.CreateMailbox(ctx, fullAdmin, CreateMailboxInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "a2", QuotaBytes: 100})
+	if err != nil {
+		t.Fatalf("CreateMailbox m2: %v", err)
+	}
+	al1, err := svc.CreateAlias(ctx, fullAdmin, CreateAliasInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "s1", Target: "a1@d1.example", Kind: AliasKindAlias, Active: true})
+	if err != nil {
+		t.Fatalf("CreateAlias al1: %v", err)
+	}
+	if _, err := svc.CreateAlias(ctx, fullAdmin, CreateAliasInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "s2", Target: "a2@d2.example", Kind: AliasKindAlias, Active: true}); err != nil {
+		t.Fatalf("CreateAlias al2: %v", err)
+	}
+
+	scoped := principal.Principal{
+		TenantID:         ten.ID,
+		UserID:           42,
+		Role:             "admin",
+		DomainScope:      "selected",
+		AllowedDomainIDs: []int64{d1.ID},
+		Scopes:           []string{ScopeDomainsRead, ScopeDomainsWrite, ScopeMailboxesRead, ScopeMailboxesWrite, ScopeAliasesRead, ScopeAliasesWrite, ScopeDirectorySync},
+	}
+
+	// CreateDomain and SyncDirectory must be rejected with ErrForbidden.
+	if _, err := svc.CreateDomain(ctx, scoped, CreateDomainInput{TenantID: ten.ID, FQDN: "d3.example"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateDomain scoped err = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.SyncDirectory(ctx, scoped, SyncDirectoryInput{TenantID: ten.ID, DomainID: d1.ID}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("SyncDirectory scoped err = %v, want ErrForbidden", err)
+	}
+
+	// ListDomains, ListMailboxes, ListAliases must filter to d1 only.
+	doms, err := svc.ListDomains(ctx, scoped, ten.ID, PageRequest{})
+	if err != nil || len(doms.Items) != 1 || doms.Items[0].ID != d1.ID {
+		t.Fatalf("ListDomains scoped got (%+v, %v), want only d1", doms, err)
+	}
+	mbs, err := svc.ListMailboxes(ctx, scoped, ten.ID, PageRequest{})
+	if err != nil || len(mbs.Items) != 1 || mbs.Items[0].ID != m1.ID {
+		t.Fatalf("ListMailboxes scoped got (%+v, %v), want only m1", mbs, err)
+	}
+	als, err := svc.ListAliases(ctx, scoped, ten.ID, PageRequest{})
+	if err != nil || len(als.Items) != 1 || als.Items[0].ID != al1.ID {
+		t.Fatalf("ListAliases scoped got (%+v, %v), want only al1", als, err)
+	}
+
+	// Out-of-scope domain operations must fail with ErrForbidden.
+	if _, err := svc.VerifyDomain(ctx, scoped, VerifyDomainInput{TenantID: ten.ID, DomainID: d2.ID}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("VerifyDomain out-of-scope err = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.CreateMailbox(ctx, scoped, CreateMailboxInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "x", QuotaBytes: 100}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateMailbox out-of-scope err = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.CreateAlias(ctx, scoped, CreateAliasInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "x", Target: "a2@d2.example", Kind: AliasKindAlias}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateAlias out-of-scope err = %v, want ErrForbidden", err)
+	}
+	newName := "Updated"
+	if _, err := svc.UpdateMailbox(ctx, scoped, UpdateMailboxInput{TenantID: ten.ID, MailboxID: m2.ID, DisplayName: &newName, ETag: m2.ETag}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("UpdateMailbox out-of-scope err = %v, want ErrForbidden", err)
+	}
+
+	// In-scope domain operations succeed.
+	if _, err := svc.VerifyDomain(ctx, scoped, VerifyDomainInput{TenantID: ten.ID, DomainID: d1.ID}); err != nil {
+		t.Fatalf("VerifyDomain in-scope failed: %v", err)
+	}
+	if _, err := svc.CreateMailbox(ctx, scoped, CreateMailboxInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "inscope", QuotaBytes: 100}); err != nil {
+		t.Fatalf("CreateMailbox in-scope failed: %v", err)
+	}
+	if _, err := svc.CreateAlias(ctx, scoped, CreateAliasInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "inscope-al", Target: "a1@d1.example", Kind: AliasKindAlias}); err != nil {
+		t.Fatalf("CreateAlias in-scope failed: %v", err)
+	}
+}
