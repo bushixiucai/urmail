@@ -87,6 +87,7 @@ const DEFAULT_PERMISSION_GROUPS: { group: string; perms: string[] }[] = [
   { group: "audit", perms: ["audit:read", "audit:export"] },
   { group: "open_api", perms: ["open_api:read", "open_api:write"] },
   { group: "plugins", perms: ["plugins:read", "plugins:write"] },
+  { group: "appearance", perms: ["appearance:read", "appearance:write"] },
   { group: "sso", perms: ["sso:read", "sso:write"] },
   {
     group: "notifications",

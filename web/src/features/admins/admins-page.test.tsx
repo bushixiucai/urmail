@@ -118,4 +118,28 @@ describe("AdminsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
     expect(screen.getByText("admins:manage")).toBeTruthy();
   });
+
+  it("includes appearance permissions in default permission groups", async () => {
+    mocks.request.mockResolvedValueOnce({
+      admins: [],
+      presets: [],
+      permissions: [],
+      domains: [],
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <AdminsPage />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "新增管理员" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
+    expect(screen.getByText("appearance:read")).toBeTruthy();
+    expect(screen.getByText("appearance:write")).toBeTruthy();
+  });
 });
