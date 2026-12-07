@@ -1475,24 +1475,35 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				if maskedCfg == nil {
 					maskedCfg = map[string]any{}
 				}
-				out = append(out, gin.H{
-					"id":                   pl.ID,
-					"plugin_id":            pl.ID,
-					"version":              pl.Version,
-					"active_version":       pl.ActiveVersion,
-					"publisher":            pl.Publisher,
-					"image_digest":         pl.ImageDigest,
-					"manifest":             pl.Manifest,
-					"config":               maskedCfg,
-					"approved_by_operator": pl.ApprovedByOperator,
-					"enabled":              pl.Enabled,
-					"approved_scopes":      pl.ApprovedScopes,
-					"approved_hosts":       pl.ApprovedHosts,
-					"status":               pl.Status,
-					"last_error":           pl.LastError,
-					"installed_at":         pl.InstalledAt,
-					"updated_at":           pl.UpdatedAt,
-				})
+				item := gin.H{
+					"id":                          pl.ID,
+					"plugin_id":                   pl.ID,
+					"version":                     pl.Version,
+					"active_version":              pl.ActiveVersion,
+					"publisher":                   pl.Publisher,
+					"image_digest":                pl.ImageDigest,
+					"manifest":                    pl.Manifest,
+					"config":                      maskedCfg,
+					"approved_by_operator":        pl.ApprovedByOperator,
+					"enabled":                     pl.Enabled,
+					"approved_scopes":             pl.ApprovedScopes,
+					"approved_hosts":              pl.ApprovedHosts,
+					"approved_host_capabilities":  pl.ApprovedHostCapabilities,
+					"status":                      pl.Status,
+					"last_error":                  pl.LastError,
+					"incompatible_reason":         pl.IncompatibleReason,
+					"checked_core_version":        pl.CheckedCoreVersion,
+					"was_enabled_before_incompat": pl.WasEnabledBeforeIncompat,
+					"domain_scope":                pl.DomainScope,
+					"auto_update":                 pl.AutoUpdate,
+					"warning_untested":            pl.WarningUntested,
+					"installed_at":                pl.InstalledAt,
+					"updated_at":                  pl.UpdatedAt,
+				}
+				if pl.PendingPermissionDiff != nil {
+					item["permission_diff"] = pl.PendingPermissionDiff
+				}
+				out = append(out, item)
 			}
 			c.JSON(http.StatusOK, gin.H{"plugins": out})
 		})
@@ -1508,13 +1519,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
-				PackageB64    string          `json:"package_b64"`
-				AllowUnsigned bool            `json:"allow_unsigned"`
-				PluginID      string          `json:"plugin_id"`
-				Version       string          `json:"version"`
-				Digest        string          `json:"digest"`
-				Manifest      plugin.Manifest `json:"manifest"`
-				ImageDigest   string          `json:"image_digest"`
+				PackageB64           string          `json:"package_b64"`
+				AllowUnsigned        bool            `json:"allow_unsigned"`
+				ForceInstallDisabled bool            `json:"force_install_disabled"`
+				PluginID             string          `json:"plugin_id"`
+				Version              string          `json:"version"`
+				Digest               string          `json:"digest"`
+				Manifest             plugin.Manifest `json:"manifest"`
+				ImageDigest          string          `json:"image_digest"`
 			}
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
@@ -1526,7 +1538,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "invalid base64 package_b64"))
 					return
 				}
-				pkg, err := deps.Plugins.InstallPackage(c.Request.Context(), archiveBytes, req.AllowUnsigned)
+				pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
+					AllowUnsigned:        req.AllowUnsigned,
+					ForceInstallDisabled: req.ForceInstallDisabled,
+				})
 				if err != nil {
 					writeDomainError(c, err)
 					return
@@ -1588,10 +1603,16 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
-				ApprovedScopes []string `json:"approved_scopes"`
-				ApprovedHosts  []string `json:"approved_hosts"`
+				ApprovedScopes           []string `json:"approved_scopes"`
+				ApprovedHosts            []string `json:"approved_hosts"`
+				ApprovedHostCapabilities []string `json:"approved_host_capabilities"`
 			}
 			_ = c.ShouldBindJSON(&req)
+			if len(req.ApprovedHostCapabilities) == 0 {
+				if pl, gErr := deps.Plugins.GetPlugin(c.Request.Context(), pluginID); gErr == nil {
+					req.ApprovedHostCapabilities = pl.Manifest.EffectiveHostCapabilities()
+				}
+			}
 			rec, err := deps.Plugins.EnablePlugin(c.Request.Context(), pluginID, req.ApprovedScopes, req.ApprovedHosts)
 			if err != nil {
 				writeDomainError(c, err)
@@ -1601,6 +1622,114 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "enable", rec.ID, rec.ActiveVersion, authMethod, "")
 			}
 			c.JSON(http.StatusOK, gin.H{"plugin": rec})
+		})
+
+		authed.POST("/plugins/:id/restore", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			pl, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			var req struct {
+				ApproveExpanded          bool     `json:"approve_expanded"`
+				ApprovedScopes           []string `json:"approved_scopes"`
+				ApprovedHosts            []string `json:"approved_hosts"`
+				ApprovedHostCapabilities []string `json:"approved_host_capabilities"`
+			}
+			if c.Request.Body != nil && c.Request.ContentLength != 0 {
+				if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+					return
+				}
+			}
+			var authMethod string
+			switch pl.Status {
+			case plugin.StatusPendingReapproval:
+				var ok bool
+				authMethod, ok = requireStepUp(c, deps)
+				if !ok {
+					return
+				}
+				if !req.ApproveExpanded {
+					problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
+					return
+				}
+			case plugin.StatusReadyToRestore:
+				// One-click restore permitted without step-up when no permissions expanded.
+			}
+			approvedScopes := req.ApprovedScopes
+			if len(approvedScopes) == 0 {
+				approvedScopes = pl.Manifest.Scopes
+			}
+			approvedHosts := req.ApprovedHosts
+			if len(approvedHosts) == 0 {
+				approvedHosts = pl.Manifest.AllowedHosts
+			}
+			approvedHostCaps := req.ApprovedHostCapabilities
+			if len(approvedHostCaps) == 0 {
+				approvedHostCaps = pl.Manifest.EffectiveHostCapabilities()
+			}
+			rec, err := deps.Plugins.RestorePlugin(c.Request.Context(), pluginID, req.ApproveExpanded, approvedScopes, approvedHosts, approvedHostCaps)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "restore", rec.ID, rec.ActiveVersion, authMethod, "")
+			}
+			c.JSON(http.StatusOK, gin.H{"plugin": rec})
+		})
+
+		authed.GET("/plugins/safe-mode", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			stages, err := deps.Plugins.ListHookStageSafeModes(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if stages == nil {
+				stages = []plugin.HookStageSafeModeRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"stages": stages})
+		})
+
+		authed.POST("/plugins/safe-mode/:stage/ack", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			stage := strings.TrimSpace(c.Param("stage"))
+			if stage == "" {
+				problem.Write(c, problem.BadRequest("INVALID_STAGE", "Bad Request", "stage is required"))
+				return
+			}
+			if err := deps.Plugins.AckHookStageSafeMode(c.Request.Context(), stage, p.UserID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "safe_mode_ack", stage, "", authMethod, "")
+			}
+			c.JSON(http.StatusOK, gin.H{"stage": stage, "acked": true})
 		})
 
 		authed.POST("/plugins/:id/disable", func(c *gin.Context) {
@@ -2356,6 +2485,19 @@ func parseIDQuery(c *gin.Context, name string) (int64, bool) {
 }
 
 func writeDomainError(c *gin.Context, err error) {
+	var compatErr *plugin.CompatibilityError
+	if errors.As(err, &compatErr) {
+		problem.Write(c, problem.New(
+			http.StatusUnprocessableEntity,
+			"PLUGIN_INCOMPATIBLE",
+			"Unprocessable Entity",
+			compatErr.Error(),
+		).WithI18n("plugin.incompatible", map[string]any{
+			"plugin_id":            compatErr.PluginID,
+			"compatibility_report": compatErr.Report,
+		}))
+		return
+	}
 	switch {
 	case errors.Is(err, principal.ErrTenantMismatch),
 		errors.Is(err, principal.ErrPlatformRequired),
@@ -2378,6 +2520,7 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, oauth.ErrNotFound),
 		errors.Is(err, opsopenapi.ErrNotFound),
 		errors.Is(err, plugin.ErrPluginNotFound),
+		errors.Is(err, plugin.ErrSafeModeStageNotFound),
 		errors.Is(err, webhook.ErrEndpointNotFound),
 		errors.Is(err, webhook.ErrDeliveryNotFound):
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))

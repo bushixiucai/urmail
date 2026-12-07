@@ -124,6 +124,53 @@ export interface PluginManifest {
 
 export type PluginRuntimeStatus = "running" | "degraded" | "stopped";
 
+export interface FailedContract {
+  kind: string;
+  id: string;
+  required: string;
+  actual: string;
+}
+
+export interface CompatibilityReport {
+  compatible: boolean;
+  warning_untested?: boolean;
+  failed_contracts?: FailedContract[];
+  checked_core_ver?: string;
+  checked_at?: string;
+}
+
+export interface PermissionDiff {
+  added_scopes?: string[];
+  added_delegated_scopes?: string[];
+  added_host_capabilities?: string[];
+  added_allowed_hosts?: string[];
+  added_routes?: string[];
+  elevated_hooks?: string[];
+}
+
+export interface HookStageSafeMode {
+  stage: string;
+  reason: unknown;
+  entered_at: string;
+  acked_by?: number | null;
+  acked_at?: string | null;
+}
+
+export interface UpgradePreflightItem {
+  id: string;
+  name?: string;
+  current_version?: string;
+  compatible_version?: string;
+  failed_contracts?: FailedContract[];
+}
+
+export interface UpgradePreflightReport {
+  target_version: string;
+  compatible: UpgradePreflightItem[];
+  will_disable: UpgradePreflightItem[];
+  available_updates: UpgradePreflightItem[];
+}
+
 export interface PluginRecord {
   id: string | number;
   plugin_id?: string;
@@ -144,6 +191,14 @@ export interface PluginRecord {
   installed_at?: string;
   updated_at?: string;
   created_at?: string;
+  incompatible_reason?: CompatibilityReport | null;
+  checked_core_version?: string;
+  was_enabled_before_incompat?: boolean;
+  approved_host_capabilities?: string[];
+  domain_scope?: "all" | "selected";
+  auto_update?: boolean;
+  warning_untested?: boolean;
+  permission_diff?: PermissionDiff | null;
 }
 
 export interface PluginPackageVersion {

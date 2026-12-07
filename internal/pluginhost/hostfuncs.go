@@ -139,22 +139,41 @@ type KVStore interface {
 
 // HostEnv holds per-plugin dependencies exposed to WASM host functions.
 type HostEnv struct {
-	PluginID               string
-	GatewayURL             string
-	TokenProvider          TokenProvider
-	ApprovedHosts          []string
-	ExplicitAllowedOrigins []string
-	ExtraMailPorts         []int
-	ProxyURL               string
-	AllowHTTP              bool // For testing only; production requires HTTPS
-	SSRFGuard              *ssrf.Guard
-	GatewayClient          *http.Client
-	OutboundClient         *http.Client
-	MailDialContext        func(ctx context.Context, network, addr string) (net.Conn, error)
-	MailTLSConfig          *tls.Config
-	KVStore                KVStore
-	MaxResponseBytes       int64
-	Logger                 *slog.Logger
+	PluginID                 string
+	GatewayURL               string
+	TokenProvider            TokenProvider
+	ApprovedHosts            []string
+	ApprovedHostCapabilities []string
+	ExplicitAllowedOrigins   []string
+	ExtraMailPorts           []int
+	ProxyURL                 string
+	AllowHTTP                bool // For testing only; production requires HTTPS
+	SSRFGuard                *ssrf.Guard
+	GatewayClient            *http.Client
+	OutboundClient           *http.Client
+	MailDialContext          func(ctx context.Context, network, addr string) (net.Conn, error)
+	MailTLSConfig            *tls.Config
+	KVStore                  KVStore
+	MaxResponseBytes         int64
+	Logger                   *slog.Logger
+}
+
+// HasHostCapability reports whether the given host capability is approved
+// for this plugin environment.
+func (e *HostEnv) HasHostCapability(capability string) bool {
+	if e == nil || capability == "" {
+		return false
+	}
+	for _, c := range e.ApprovedHostCapabilities {
+		if c == capability {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *HostEnv) hostCapabilityDeniedError(capability string) string {
+	return fmt.Sprintf("%s: %s", ErrHostCapabilityDenied.Error(), capability)
 }
 
 func (e *HostEnv) maxRespBytes() int64 {
@@ -340,6 +359,9 @@ func writeJSONResult(p *extism.CurrentPlugin, v any) uint64 {
 }
 
 func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.HostAPICallResponse {
+	if !e.HasHostCapability("core:api@1") {
+		return plugingo.HostAPICallResponse{Error: e.hostCapabilityDeniedError("core:api@1")}
+	}
 	var req plugingo.HostAPICallRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.HostAPICallResponse{Error: "invalid request JSON: " + err.Error()}
@@ -435,6 +457,9 @@ func normalizePluginAPIPath(rawPath string) (string, error) {
 }
 
 func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.OutboundHTTPResponse {
+	if !e.HasHostCapability("net:http@1") {
+		return plugingo.OutboundHTTPResponse{Error: e.hostCapabilityDeniedError("net:http@1")}
+	}
 	var req plugingo.OutboundHTTPRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.OutboundHTTPResponse{Error: "invalid request JSON: " + err.Error()}
@@ -681,6 +706,9 @@ func (e *HostEnv) explicitOriginClient(timeout time.Duration) (*http.Client, err
 }
 
 func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetResponse {
+	if !e.HasHostCapability("core:kv@1") {
+		return plugingo.KVGetResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
+	}
 	var req plugingo.KVGetRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVGetResponse{Error: "invalid request JSON: " + err.Error()}
@@ -723,6 +751,9 @@ func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetRes
 }
 
 func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutResponse {
+	if !e.HasHostCapability("core:kv@1") {
+		return plugingo.KVPutResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
+	}
 	var req plugingo.KVPutRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVPutResponse{Error: "invalid request JSON: " + err.Error()}
@@ -756,6 +787,9 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 }
 
 func (e *HostEnv) handleKVDelete(ctx context.Context, raw []byte) plugingo.KVDeleteResponse {
+	if !e.HasHostCapability("core:kv@1") {
+		return plugingo.KVDeleteResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
+	}
 	var req plugingo.KVDeleteRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVDeleteResponse{Error: "invalid request JSON: " + err.Error()}
@@ -781,6 +815,9 @@ func (e *HostEnv) handleKVDelete(ctx context.Context, raw []byte) plugingo.KVDel
 }
 
 func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListResponse {
+	if !e.HasHostCapability("core:kv@1") {
+		return plugingo.KVListResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
+	}
 	var req plugingo.KVListRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVListResponse{Error: "invalid request JSON: " + err.Error()}

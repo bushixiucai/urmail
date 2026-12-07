@@ -47,6 +47,7 @@ type Options struct {
 	ClientBFF           *ClientBFFHandler
 	MCP                 *mcp.Server
 	MCPResourceBaseURL  string
+	CoreVersion         string
 	UrmaildTransport    http.RoundTripper
 }
 
@@ -63,6 +64,7 @@ type Service struct {
 	clientBFF          *ClientBFFHandler
 	mcpServer          *mcp.Server
 	mcpResourceBaseURL string
+	coreVersion        string
 	pool               *pgxpool.Pool
 	platformPool       *pgxpool.Pool
 	relay              *outbox.Relay
@@ -90,6 +92,9 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 
+	coreVer := normalizeCoreVersion(opts.CoreVersion)
+	opts.CoreVersion = coreVer
+
 	openAPI := opts.OpenAPI
 	var (
 		pool         *pgxpool.Pool
@@ -104,6 +109,9 @@ func New(opts Options) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if openAPI != nil && openAPI.Plugins != nil {
+		openAPI.Plugins.SetCoreVersion(coreVer)
 	}
 
 	oauthBrowser := opts.OAuthBrowser
@@ -144,6 +152,7 @@ func New(opts Options) (*Service, error) {
 		clientBFF:          clientBFF,
 		mcpServer:          mcpServer,
 		mcpResourceBaseURL: opts.MCPResourceBaseURL,
+		coreVersion:        coreVer,
 		urmaildTransport:   opts.UrmaildTransport,
 		pool:               pool,
 		platformPool:       platformPool,

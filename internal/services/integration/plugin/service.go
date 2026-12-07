@@ -11,6 +11,18 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+// Plugin lifecycle status values in integration.plugins.status.
+const (
+	StatusStopped              = "stopped"
+	StatusRunning              = "running"
+	StatusDegraded             = "degraded"
+	StatusDisabledIncompatible = "disabled_incompatible"
+	StatusReadyToRestore       = "ready_to_restore"
+	StatusPendingReapproval    = "pending_reapproval"
 )
 
 // Plugin service sentinel errors.
@@ -32,27 +44,116 @@ var (
 	ErrApprovalChallengeInvalid  = errors.New("plugin: approval challenge is invalid, expired, or already responded")
 	ErrInvalidApprovalDecision   = errors.New("plugin: approval decision must be approved or denied")
 	ErrV2StoreUnsupported        = errors.New("plugin: store does not support v2 operations")
+	ErrCompatStoreUnsupported    = errors.New("plugin: store does not support v3 compatibility operations")
+	ErrPluginIncompatible        = errors.New("plugin: incompatible with core contracts")
+	ErrSafeModeStageNotFound     = errors.New("plugin: hook safe mode stage not found")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
 
+// CompatibilityError is returned when a plugin package is incompatible with core contracts.
+type CompatibilityError struct {
+	PluginID string                        `json:"plugin_id"`
+	Report   contracts.CompatibilityReport `json:"report"`
+}
+
+func (e *CompatibilityError) Error() string {
+	if e == nil {
+		return ErrPluginIncompatible.Error()
+	}
+	return fmt.Sprintf("%s: plugin %q incompatible with core %s", ErrPluginIncompatible, e.PluginID, e.Report.CheckedCoreVer)
+}
+
+func (e *CompatibilityError) Unwrap() error {
+	return ErrPluginIncompatible
+}
+
 // PluginRecord represents a row in integration.plugins.
 type PluginRecord struct { //nolint:revive // public API type name kept for compatibility
-	ID                 string    `json:"id"`
-	Version            string    `json:"version"`
-	ActiveVersion      string    `json:"active_version,omitempty"`
-	ImageDigest        string    `json:"image_digest"`
-	Manifest           Manifest  `json:"manifest"`
-	Publisher          string    `json:"publisher,omitempty"`
-	ApprovedByOperator bool      `json:"approved_by_operator"`
-	Enabled            bool      `json:"enabled"`
-	ApprovedScopes     []string  `json:"approved_scopes,omitempty"`
-	ApprovedHosts      []string  `json:"approved_hosts,omitempty"`
-	OAuthClientID      string    `json:"oauth_client_id,omitempty"`
-	Status             string    `json:"status,omitempty"`
-	LastError          string    `json:"last_error,omitempty"`
-	InstalledAt        time.Time `json:"installed_at"`
-	UpdatedAt          time.Time `json:"updated_at,omitempty"`
+	ID                       string                         `json:"id"`
+	Version                  string                         `json:"version"`
+	ActiveVersion            string                         `json:"active_version,omitempty"`
+	ImageDigest              string                         `json:"image_digest"`
+	Manifest                 Manifest                       `json:"manifest"`
+	Publisher                string                         `json:"publisher,omitempty"`
+	ApprovedByOperator       bool                           `json:"approved_by_operator"`
+	Enabled                  bool                           `json:"enabled"`
+	ApprovedScopes           []string                       `json:"approved_scopes,omitempty"`
+	ApprovedHosts            []string                       `json:"approved_hosts,omitempty"`
+	ApprovedHostCapabilities []string                       `json:"approved_host_capabilities,omitempty"`
+	ApprovedHooks            []HookManifest                 `json:"approved_hooks,omitempty"`
+	OAuthClientID            string                         `json:"oauth_client_id,omitempty"`
+	Status                   string                         `json:"status,omitempty"`
+	LastError                string                         `json:"last_error,omitempty"`
+	IncompatibleReason       *contracts.CompatibilityReport `json:"incompatible_reason,omitempty"`
+	CheckedCoreVersion       string                         `json:"checked_core_version,omitempty"`
+	WasEnabledBeforeIncompat bool                           `json:"was_enabled_before_incompat,omitempty"`
+	DomainScope              string                         `json:"domain_scope,omitempty"`
+	AutoUpdate               bool                           `json:"auto_update,omitempty"`
+	SafeModeAckAt            *time.Time                     `json:"safe_mode_ack_at,omitempty"`
+	WarningUntested          bool                           `json:"warning_untested,omitempty"`
+	PendingPermissionDiff    *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
+	InstalledAt              time.Time                      `json:"installed_at"`
+	UpdatedAt                time.Time                      `json:"updated_at,omitempty"`
+}
+
+// HookStageSafeModeRecord represents a row in integration.hook_stage_safe_mode.
+type HookStageSafeModeRecord struct {
+	Stage     string          `json:"stage"`
+	Reason    json.RawMessage `json:"reason"`
+	EnteredAt time.Time       `json:"entered_at"`
+	AckedBy   *int64          `json:"acked_by,omitempty"`
+	AckedAt   *time.Time      `json:"acked_at,omitempty"`
+}
+
+// UpgradePreflightItem describes compatibility impact on a single installed plugin for a target core version.
+type UpgradePreflightItem struct {
+	PluginID         string                        `json:"plugin_id"`
+	Version          string                        `json:"version"`
+	CurrentStatus    string                        `json:"current_status"`
+	Report           contracts.CompatibilityReport `json:"report"`
+	AvailableVersion string                        `json:"available_version,omitempty"`
+}
+
+// UpgradePreflightReport summarizes plugin compatibility for a planned core upgrade.
+type UpgradePreflightReport struct {
+	TargetVersion    string                 `json:"target_version"`
+	Compatible       []UpgradePreflightItem `json:"compatible,omitempty"`
+	WillDisable      []UpgradePreflightItem `json:"will_disable,omitempty"`
+	AvailableUpdates []UpgradePreflightItem `json:"available_updates,omitempty"`
+}
+
+// InstallPackageOptions controls compatibility enforcement during package installation.
+type InstallPackageOptions struct {
+	AllowUnsigned        bool
+	ForceInstallDisabled bool
+}
+
+// CompatStateUpdate holds v3 compatibility state fields persisted on integration.plugins.
+type CompatStateUpdate struct {
+	Status                    string
+	Enabled                   bool
+	ApprovedByOperator        *bool
+	IncompatibleReason        *contracts.CompatibilityReport
+	CheckedCoreVersion        string
+	WasEnabledBeforeIncompat  bool
+	ApprovedScopes            []string
+	ApprovedHosts             []string
+	ApprovedHostCapabilities  []string
+	ApprovedHooks             []HookManifest
+	UpdateApprovedPermissions bool
+	SyncSubscriptionsAndHooks bool
+}
+
+// CompatStore is an optional Store extension for v3 compatibility, hook stage safe mode,
+// and four-layer hook/capability registry synchronization.
+type CompatStore interface {
+	SetPluginCompatState(ctx context.Context, pluginID string, state CompatStateUpdate) (PluginRecord, error)
+	SyncPluginHooksAndCapabilities(ctx context.Context, pluginID string, manifest Manifest, enabled bool) error
+	UpsertHookStageSafeMode(ctx context.Context, stage string, reason json.RawMessage) error
+	DeleteHookStageSafeMode(ctx context.Context, stage string) error
+	ListHookStageSafeModes(ctx context.Context) ([]HookStageSafeModeRecord, error)
+	AckHookStageSafeMode(ctx context.Context, stage string, actorUserID int64) error
 }
 
 // PackageRecord represents a row in integration.plugin_packages.
@@ -228,8 +329,9 @@ type V2Store interface {
 
 // Service manages operator plugin lifecycle and tenant enablement/configuration.
 type Service struct {
-	store  Store
-	binder ClientBinder
+	store       Store
+	binder      ClientBinder
+	coreVersion string
 }
 
 // NewService constructs a plugin Service.
@@ -241,9 +343,38 @@ func NewService(store Store, binder ClientBinder) (*Service, error) {
 		return nil, ErrNilClientBinder
 	}
 	return &Service{
-		store:  store,
-		binder: binder,
+		store:       store,
+		binder:      binder,
+		coreVersion: "1.0.0",
 	}, nil
+}
+
+// SetCoreVersion sets the running urMail core version used for compatibility evaluation.
+func (s *Service) SetCoreVersion(v string) {
+	if s == nil {
+		return
+	}
+	s.coreVersion = strings.TrimSpace(v)
+}
+
+// CoreContracts returns the core contract registry for the configured core version (defaulting to "1.0.0").
+func (s *Service) CoreContracts() contracts.CoreContracts {
+	ver := "1.0.0"
+	if s != nil && strings.TrimSpace(s.coreVersion) != "" {
+		ver = strings.TrimSpace(s.coreVersion)
+	}
+	return contracts.CurrentCoreContracts(ver)
+}
+
+func (s *Service) compat() (CompatStore, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	cs, ok := s.store.(CompatStore)
+	if !ok {
+		return nil, ErrCompatStoreUnsupported
+	}
+	return cs, nil
 }
 
 func (s *Service) v2() (V2Store, error) {
@@ -340,9 +471,17 @@ func (s *Service) SavePlatformConfig(ctx context.Context, pluginID, encrypted st
 // --- V2 WASM Plugin Lifecycle ---
 
 // InstallPackage unpacks a .urplug archive, verifies its Ed25519 signature
-// against trusted publishers (unless allowUnsigned is true), and stores the
-// versioned package in integration.plugin_packages + integration.plugins.
+// against trusted publishers (unless allowUnsigned is true), checks compatibility
+// against core contracts, and stores the versioned package.
 func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allowUnsigned bool) (PackageRecord, error) {
+	return s.InstallPackageWithOptions(ctx, archiveBytes, InstallPackageOptions{
+		AllowUnsigned: allowUnsigned,
+	})
+}
+
+// InstallPackageWithOptions unpacks a .urplug archive, verifies its signature,
+// evaluates Check 1 compatibility against CoreContracts, and persists the package.
+func (s *Service) InstallPackageWithOptions(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions) (PackageRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PackageRecord{}, err
@@ -353,7 +492,7 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 	}
 
 	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
-	if !allowUnsigned {
+	if !opts.AllowUnsigned {
 		if strings.TrimSpace(pkg.Signature) == "" {
 			return PackageRecord{}, ErrPackageUnsigned
 		}
@@ -369,7 +508,22 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 		}
 	}
 
-	return vs.SavePackage(ctx, PackageRecord{
+	core := s.CoreContracts()
+	report := evaluateManifestCompat(core, pkg.Manifest)
+	if !report.Compatible && !opts.ForceInstallDisabled {
+		return PackageRecord{}, &CompatibilityError{
+			PluginID: pkg.Manifest.ID,
+			Report:   report,
+		}
+	}
+
+	prev, prevErr := vs.GetPluginV2(ctx, pkg.Manifest.ID)
+	hasPrev := prevErr == nil
+	if prevErr != nil && !errors.Is(prevErr, ErrPluginNotFound) {
+		return PackageRecord{}, prevErr
+	}
+
+	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
 		PluginID:     pkg.Manifest.ID,
 		Version:      pkg.Manifest.Version,
 		Digest:       pkg.Digest,
@@ -379,6 +533,64 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 		Manifest:     pkg.Manifest,
 		InstalledAt:  time.Now().UTC(),
 	})
+	if err != nil {
+		return PackageRecord{}, err
+	}
+
+	cs, compatErr := s.compat()
+	hasCompatStore := compatErr == nil
+	if !report.Compatible {
+		if hasCompatStore {
+			wasEnabled := hasPrev && (prev.Enabled || prev.WasEnabledBeforeIncompat)
+			repCopy := report
+			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
+				Status:                    StatusDisabledIncompatible,
+				Enabled:                   false,
+				IncompatibleReason:        &repCopy,
+				CheckedCoreVersion:        core.UrmailVersion,
+				WasEnabledBeforeIncompat:  wasEnabled,
+				SyncSubscriptionsAndHooks: true,
+			}); err != nil {
+				return PackageRecord{}, err
+			}
+		}
+		return savedPkg, nil
+	}
+
+	if hasPrev && prev.WasEnabledBeforeIncompat &&
+		(prev.Status == StatusDisabledIncompatible || prev.Status == StatusReadyToRestore || prev.Status == StatusPendingReapproval) {
+		if hasCompatStore {
+			diff := contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
+			nextStatus := StatusReadyToRestore
+			if diff.HasExpansion() {
+				nextStatus = StatusPendingReapproval
+			}
+			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
+				Status:                    nextStatus,
+				Enabled:                   false,
+				IncompatibleReason:        nil,
+				CheckedCoreVersion:        core.UrmailVersion,
+				WasEnabledBeforeIncompat:  true,
+				SyncSubscriptionsAndHooks: true,
+			}); err != nil {
+				return PackageRecord{}, err
+			}
+		}
+	} else if hasPrev && prev.Enabled && hasCompatStore {
+		if err := cs.SyncPluginHooksAndCapabilities(ctx, pkg.Manifest.ID, pkg.Manifest, true); err != nil {
+			return PackageRecord{}, err
+		}
+	}
+
+	return savedPkg, nil
+}
+
+func evaluateManifestCompat(core contracts.CoreContracts, m Manifest) contracts.CompatibilityReport {
+	in := m.EffectiveCompatibility()
+	if strings.TrimSpace(in.UrmailVersion) == "" {
+		in.UrmailVersion = "*"
+	}
+	return contracts.EvaluatePlugin(core, in)
 }
 
 func (s *Service) resolvePublisherKey(ctx context.Context, vs V2Store, publisher string) (string, error) {

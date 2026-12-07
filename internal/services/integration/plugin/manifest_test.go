@@ -135,3 +135,150 @@ func TestParseManifestAllowsWildcardHosts(t *testing.T) {
 		t.Fatalf("AllowedHosts = %v, want %v", m.AllowedHosts, want)
 	}
 }
+
+func TestParseManifestV3Valid(t *testing.T) {
+	raw := []byte(`{
+		"schema_version": 3,
+		"kind": "plugin",
+		"id": "ai-assistant",
+		"name": "AI Assistant",
+		"version": "1.2.0",
+		"publisher": "urmail-official",
+		"compatibility": {
+			"host_abi": "^2.0.0",
+			"host_api": "^1.0.0",
+			"urmail_version": ">=1.0.0",
+			"tested_up_to": "1.2.0"
+		},
+		"wasm": {
+			"hook_timeout_ms": 800
+		},
+		"host_capabilities": ["core:api@1", "net:http@1"],
+		"provides": ["ai.assistant@1"],
+		"scopes": ["mail:read"],
+		"events": ["message.received.v1"],
+		"hooks": [
+			{
+				"stage": "smtp.inbound@1",
+				"priority": 10,
+				"timeout_ms": 500,
+				"fail_policy": "fail-closed",
+				"security_critical": true
+			}
+		],
+		"ui_slots": [
+			{
+				"id": "ai-nav",
+				"slot": "webmail.sidebar.nav@1",
+				"kind": "nav_item",
+				"label_key": "plugin.ai.nav",
+				"icon": "sparkles",
+				"action": {"type": "open_panel"},
+				"visible_when": {"has_capability": "ai.assistant@1"}
+			}
+		],
+		"config_schema": {"type": "object"}
+	}`)
+
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest v3 unexpected error: %v", err)
+	}
+	if m.SchemaVersion != 3 || m.Kind != "plugin" {
+		t.Fatalf("unexpected v3 header: schema=%d kind=%q", m.SchemaVersion, m.Kind)
+	}
+	compat := m.EffectiveCompatibility()
+	if compat.HostABI != "^2.0.0" || compat.TestedUpTo != "1.2.0" || len(compat.Hooks) != 1 || len(compat.UISlots) != 1 {
+		t.Fatalf("unexpected EffectiveCompatibility: %+v", compat)
+	}
+	snap := m.PermissionSnapshot()
+	if len(snap.HostCapabilities) != 2 || len(snap.Hooks) != 1 || snap.Hooks[0].FailPolicy != "fail_closed" {
+		t.Fatalf("unexpected PermissionSnapshot: %+v", snap)
+	}
+}
+
+func TestParseManifestV3ValidationErrors(t *testing.T) {
+	cases := map[string]string{
+		"fail-closed without security_critical": `{
+			"schema_version": 3,
+			"id": "sec-plugin",
+			"version": "1.0.0",
+			"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+			"scopes": [],
+			"events": [],
+			"hooks": [{"stage": "smtp.inbound@1", "timeout_ms": 500, "fail_policy": "fail-closed"}],
+			"config_schema": {}
+		}`,
+		"hook timeout_ms > 1500": `{
+			"schema_version": 3,
+			"id": "slow-hook",
+			"version": "1.0.0",
+			"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+			"scopes": [],
+			"events": [],
+			"hooks": [{"stage": "smtp.inbound@1", "timeout_ms": 1501}],
+			"config_schema": {}
+		}`,
+		"wasm hook_timeout_ms > 1500": `{
+			"schema_version": 3,
+			"id": "slow-wasm-hook",
+			"version": "1.0.0",
+			"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+			"wasm": {"hook_timeout_ms": 1501},
+			"scopes": [],
+			"events": [],
+			"config_schema": {}
+		}`,
+		"invalid kind": `{
+			"schema_version": 3,
+			"kind": "theme",
+			"id": "bad-kind",
+			"version": "1.0.0",
+			"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+			"scopes": [],
+			"events": [],
+			"config_schema": {}
+		}`,
+		"empty ui_slot slot": `{
+			"schema_version": 3,
+			"id": "bad-slot",
+			"version": "1.0.0",
+			"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+			"scopes": [],
+			"events": [],
+			"ui_slots": [{"slot": ""}],
+			"config_schema": {}
+		}`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(raw)); !errors.Is(err, ErrInvalidManifest) {
+				t.Fatalf("%s: expected ErrInvalidManifest, got %v", name, err)
+			}
+		})
+	}
+}
+
+func TestV2EffectiveHostCapabilitiesAndCompatibility(t *testing.T) {
+	raw := []byte(`{
+		"id": "legacy-v2",
+		"version": "1.0.0",
+		"min_host_version": "1.1.0",
+		"scopes": ["ops:read"],
+		"events": ["message.received.v1"],
+		"config_schema": {}
+	}`)
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest v2: %v", err)
+	}
+	caps := m.EffectiveHostCapabilities()
+	wantCaps := []string{"core:api@1", "core:kv@1", "net:http@1"}
+	if !reflect.DeepEqual(caps, wantCaps) {
+		t.Fatalf("EffectiveHostCapabilities = %v, want %v", caps, wantCaps)
+	}
+	compat := m.EffectiveCompatibility()
+	if compat.HostABI != ">=1.0.0" || compat.HostAPI != ">=1.0.0" || compat.UrmailVersion != ">=1.1.0" {
+		t.Fatalf("unexpected v2 EffectiveCompatibility: %+v", compat)
+	}
+}

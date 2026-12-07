@@ -29,6 +29,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/config"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 const (
@@ -66,6 +68,7 @@ type urplugPackage struct {
 	SignatureB64 string
 	Digest       string
 	ArchiveBytes []byte
+	CompatReport *contracts.CompatibilityReport
 }
 
 type pluginCLISummary struct {
@@ -232,11 +235,12 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 	fsFlags := flag.NewFlagSet("plugin install", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
 	allowUnsigned := fsFlags.Bool("allow-unsigned", false, "allow installing an unsigned .urplug package")
+	forceInstallDisabled := fsFlags.Bool("force-install-disabled", false, "install incompatible package in disabled_incompatible state")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
 	if fsFlags.NArg() != 1 {
-		return fmt.Errorf("usage: urmailctl plugin install [--allow-unsigned] <file.urplug>")
+		return fmt.Errorf("usage: urmailctl plugin install [--allow-unsigned] [--force-install-disabled] <file.urplug>")
 	}
 
 	raw, err := os.ReadFile(fsFlags.Arg(0))
@@ -260,8 +264,38 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 		}
 	}
 
+	var fullManifest plugin.Manifest
+	if err := json.Unmarshal(pkg.ManifestRaw, &fullManifest); err != nil {
+		return fmt.Errorf("parse manifest.json for compatibility check: %w", err)
+	}
+	compatIn := fullManifest.EffectiveCompatibility()
+	if strings.TrimSpace(compatIn.UrmailVersion) == "" {
+		compatIn.UrmailVersion = "*"
+	}
+	coreVer := strings.TrimPrefix(strings.TrimSpace(os.Getenv("URMAIL_CORE_VERSION")), "v")
+	if coreVer == "" || strings.EqualFold(coreVer, "dev") {
+		coreVer = "1.0.0"
+	} else if _, err := contracts.ParseSemVer(coreVer); err != nil {
+		coreVer = "1.0.0"
+	}
+	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), compatIn)
+	if !report.Compatible {
+		if !*forceInstallDisabled {
+			return &plugin.CompatibilityError{
+				PluginID: pkg.Manifest.ID,
+				Report:   report,
+			}
+		}
+		repCopy := report
+		pkg.CompatReport = &repCopy
+	}
+
 	if err := store.InstallPackage(ctx, pkg, *allowUnsigned); err != nil {
 		return err
+	}
+	if pkg.CompatReport != nil {
+		_, _ = fmt.Fprintf(out, "installed plugin %s@%s (%s, disabled_incompatible)\n", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest)
+		return nil
 	}
 	_, _ = fmt.Fprintf(out, "installed plugin %s@%s (%s)\n", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest)
 	return nil
@@ -753,21 +787,48 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	}
 
 	var isEnabled bool
-	err = tx.QueryRow(ctx, `
-		INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, updated_at)
-		VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'stopped', NOW())
-		ON CONFLICT (id) DO UPDATE
-		SET version = EXCLUDED.version,
-		    active_version = EXCLUDED.active_version,
-		    image_digest = EXCLUDED.image_digest,
-		    manifest = EXCLUDED.manifest,
-		    publisher = EXCLUDED.publisher,
-		    approved_scopes = EXCLUDED.approved_scopes,
-		    approved_hosts = EXCLUDED.approved_hosts,
-		    approved_by_operator = TRUE,
-		    updated_at = NOW()
-		RETURNING enabled
-	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts).Scan(&isEnabled)
+	if pkg.CompatReport != nil {
+		reasonJSON, mErr := json.Marshal(pkg.CompatReport)
+		if mErr != nil {
+			return mErr
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'disabled_incompatible', $8, $9, FALSE, NOW())
+			ON CONFLICT (id) DO UPDATE
+			SET version = EXCLUDED.version,
+			    active_version = EXCLUDED.active_version,
+			    image_digest = EXCLUDED.image_digest,
+			    manifest = EXCLUDED.manifest,
+			    publisher = EXCLUDED.publisher,
+			    approved_scopes = EXCLUDED.approved_scopes,
+			    approved_hosts = EXCLUDED.approved_hosts,
+			    approved_by_operator = TRUE,
+			    enabled = FALSE,
+			    status = 'disabled_incompatible',
+			    incompatible_reason = EXCLUDED.incompatible_reason,
+			    checked_core_version = EXCLUDED.checked_core_version,
+			    was_enabled_before_incompat = integration.plugins.enabled OR integration.plugins.was_enabled_before_incompat,
+			    updated_at = NOW()
+			RETURNING enabled
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
+	} else {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'stopped', NOW())
+			ON CONFLICT (id) DO UPDATE
+			SET version = EXCLUDED.version,
+			    active_version = EXCLUDED.active_version,
+			    image_digest = EXCLUDED.image_digest,
+			    manifest = EXCLUDED.manifest,
+			    publisher = EXCLUDED.publisher,
+			    approved_scopes = EXCLUDED.approved_scopes,
+			    approved_hosts = EXCLUDED.approved_hosts,
+			    approved_by_operator = TRUE,
+			    updated_at = NOW()
+			RETURNING enabled
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts).Scan(&isEnabled)
+	}
 	if err != nil {
 		return err
 	}

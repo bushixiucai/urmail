@@ -202,6 +202,9 @@ func mailTimeout(timeoutMS int) time.Duration {
 }
 
 func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMAPOpResponse {
+	if !e.HasHostCapability("net:imap_smtp@1") {
+		return plugingo.IMAPOpResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
+	}
 	var req plugingo.IMAPOpRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.IMAPOpResponse{Error: "invalid request JSON: " + err.Error()}
@@ -402,6 +405,9 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 }
 
 func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.SMTPSendResponse {
+	if !e.HasHostCapability("net:imap_smtp@1") {
+		return plugingo.SMTPSendResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
+	}
 	var req plugingo.SMTPSendRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.SMTPSendResponse{Error: "invalid request JSON: " + err.Error()}

@@ -47,6 +47,7 @@ Usage:
   urmailctl restore --dump FILE --force [--config FILE --mail FILE --queue FILE --manifest FILE] [--database-url URL]
   urmailctl recover-pending        recover a private pending agent journal while fenced (no service restart)
   urmailctl upgrade fence|hold|release|status|resume|rollback|run-installer|check-installer-lease [OPTIONS]
+  urmailctl upgrade-check --target VER [--contracts-file JSON] [--json]
   urmailctl apikey create|list|revoke [OPTIONS]
   urmailctl auth|login|logout|profile [OPTIONS]
 `
@@ -121,6 +122,8 @@ func run(args []string) error {
 		return runRecoverPendingOffline(ctx, args[1:])
 	case "upgrade":
 		return runUpgrade(ctx, args[1:])
+	case "upgrade-check":
+		return runUpgradeCheck(ctx, args[1:])
 	case "v2-migrate":
 		return runV2Migrate(ctx, args[1:])
 	case "plugin":

@@ -57,10 +57,13 @@ import {
 import { JsonSchemaForm } from "./json-schema-form";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
+  FailedContract,
+  HookStageSafeMode,
   PluginActionManifest,
   PluginActionResult,
   PluginPackageVersion,
   PluginRecord,
+  UpgradePreflightReport,
 } from "./types";
 
 const KNOWN_HIGH_RISK_SCOPES = new Set(["auth:challenge:respond", "mail:send"]);
@@ -133,7 +136,9 @@ type StepUpTarget =
     }
   | { kind: "enable"; plugin: PluginRecord }
   | { kind: "uninstall"; plugin: PluginRecord }
-  | { kind: "upload"; file: File };
+  | { kind: "upload"; file: File }
+  | { kind: "ack_safe_mode"; stage: string }
+  | { kind: "restore_reapproval"; plugin: PluginRecord };
 
 export function PluginsSection() {
   const { t } = useTranslation();
@@ -187,12 +192,49 @@ export function PluginsSection() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingPackage, setUploadingPackage] = useState(false);
+  const [uploadIncompatible, setUploadIncompatible] = useState<{
+    message: string;
+    failedContracts: FailedContract[];
+  } | null>(null);
+
+  // Hook stage safe mode banner state (D-E11)
+  const [safeModeStages, setSafeModeStages] = useState<HookStageSafeMode[]>([]);
+
+  // Restore & Re-approval state (D-E08)
+  const [restoringPluginId, setRestoringPluginId] = useState<string | null>(
+    null,
+  );
+  const [reapprovalPlugin, setReapprovalPlugin] = useState<PluginRecord | null>(
+    null,
+  );
+  const [reapprovalConfirmed, setReapprovalConfirmed] = useState(false);
+
+  // Upgrade Pre-flight Check Dialog
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [preflightTargetVersion, setPreflightTargetVersion] = useState("1.1.0");
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [preflightReport, setPreflightReport] =
+    useState<UpgradePreflightReport | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
 
   // Step-up dialog state for privileged plugin lifecycle operations
   const [stepUpAction, setStepUpAction] = useState<StepUpTarget | null>(null);
 
   // CLI fallback modal when agent socket is unavailable (503 AGENT_UNAVAILABLE)
   const [cliFallbackCmd, setCliFallbackCmd] = useState<string | null>(null);
+
+  const loadSafeMode = useCallback(async () => {
+    try {
+      const res = await request<
+        { stages?: HookStageSafeMode[] } | HookStageSafeMode[]
+      >("/api/open/v1/plugins/safe-mode", { cache: "no-store" });
+      const list = Array.isArray(res) ? res : (res.stages ?? []);
+      setSafeModeStages(Array.isArray(list) ? list : []);
+    } catch {
+      // Gracefully ignore 404 or unavailable safe-mode endpoint.
+      setSafeModeStages([]);
+    }
+  }, []);
 
   const loadPlugins = useCallback(async () => {
     setLoadingPlugins(true);
@@ -212,7 +254,8 @@ export function PluginsSection() {
 
   useEffect(() => {
     void loadPlugins();
-  }, [loadPlugins]);
+    void loadSafeMode();
+  }, [loadPlugins, loadSafeMode]);
 
   const openApprovalDialog = (target: ApprovalTarget) => {
     setApprovalTarget(target);
@@ -398,6 +441,54 @@ export function PluginsSection() {
     }
   };
 
+  const handleOneClickRestore = async (plugin: PluginRecord) => {
+    const pid = getPluginId(plugin);
+    setRestoringPluginId(pid);
+    try {
+      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
+        method: "POST",
+        body: {},
+      });
+      toast.success(t("page.open_platform.plugins.restore_succeeded"));
+      await loadPlugins();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setRestoringPluginId(null);
+    }
+  };
+
+  const handleConfirmReapproval = () => {
+    if (!reapprovalPlugin || !reapprovalConfirmed) return;
+    const plugin = reapprovalPlugin;
+    setReapprovalPlugin(null);
+    setReapprovalConfirmed(false);
+    setStepUpAction({ kind: "restore_reapproval", plugin });
+  };
+
+  const handleRunPreflightCheck = async (e: FormEvent) => {
+    e.preventDefault();
+    const targetVersion = preflightTargetVersion.trim();
+    if (!targetVersion) return;
+    setPreflightLoading(true);
+    setPreflightError(null);
+    try {
+      const res = await request<UpgradePreflightReport>(
+        "/api/v1/console/system/upgrade-check",
+        {
+          method: "POST",
+          body: { target_version: targetVersion },
+        },
+      );
+      setPreflightReport(res);
+    } catch (err: unknown) {
+      setPreflightError(errorMessage(err));
+      setPreflightReport(null);
+    } finally {
+      setPreflightLoading(false);
+    }
+  };
+
   const handleUploadPackageSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!uploadFile) return;
@@ -448,6 +539,7 @@ export function PluginsSection() {
       }
     } else if (action.kind === "upload") {
       setUploadingPackage(true);
+      setUploadIncompatible(null);
       try {
         const packageB64 = encodeArrayBufferToBase64(
           await action.file.arrayBuffer(),
@@ -460,9 +552,67 @@ export function PluginsSection() {
         toast.success(t("page.open_platform.plugins.upload_succeeded"));
         await loadPlugins();
       } catch (err: unknown) {
-        toast.error(errorMessage(err));
+        if (
+          err instanceof ApiRequestError &&
+          (err.status === 422 || err.code === "PLUGIN_INCOMPATIBLE")
+        ) {
+          const paramsObj = err.params as
+            | {
+                failed_contracts?: FailedContract[];
+                report?: { failed_contracts?: FailedContract[] };
+              }
+            | undefined;
+          const failedContracts = Array.isArray(paramsObj?.failed_contracts)
+            ? paramsObj.failed_contracts
+            : Array.isArray(paramsObj?.report?.failed_contracts)
+              ? paramsObj.report.failed_contracts
+              : [];
+          const msg = errorMessage(err);
+          setUploadIncompatible({ message: msg, failedContracts });
+          toast.error(msg);
+        } else {
+          toast.error(errorMessage(err));
+        }
       } finally {
         setUploadingPackage(false);
+      }
+    } else if (action.kind === "ack_safe_mode") {
+      try {
+        await request(
+          `/api/open/v1/plugins/safe-mode/${encodeURIComponent(action.stage)}/ack`,
+          {
+            method: "POST",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+            body: {},
+          },
+        );
+        toast.success(
+          t("page.open_platform.plugins.ack_safe_mode_succeeded", {
+            stage: action.stage,
+          }),
+        );
+        await Promise.all([loadSafeMode(), loadPlugins()]);
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+    } else if (action.kind === "restore_reapproval") {
+      const pid = getPluginId(action.plugin);
+      setRestoringPluginId(pid);
+      try {
+        await request(
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`,
+          {
+            method: "POST",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+            body: { approve_expanded: true },
+          },
+        );
+        toast.success(t("page.open_platform.plugins.restore_succeeded"));
+        await loadPlugins();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      } finally {
+        setRestoringPluginId(null);
       }
     } else {
       const pid = getPluginId(action.plugin);
@@ -509,8 +659,67 @@ export function PluginsSection() {
     };
   }, [approvalTarget]);
 
+  const unackedSafeModeStages = useMemo(
+    () => safeModeStages.filter((s) => !s.acked_at),
+    [safeModeStages],
+  );
+
   return (
     <div className="space-y-6">
+      {unackedSafeModeStages.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-destructive space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1">
+              <div className="text-sm font-semibold">
+                {t("page.open_platform.plugins.safe_mode_banner_title")}
+              </div>
+              <p className="text-xs text-destructive/90">
+                {t("page.open_platform.plugins.safe_mode_banner_desc")}
+              </p>
+            </div>
+          </div>
+          <div className="space-y-2 pl-7">
+            {unackedSafeModeStages.map((stageItem) => (
+              <div
+                key={stageItem.stage}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/30 bg-background/60 px-3 py-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-mono font-semibold">
+                    {stageItem.stage}
+                  </div>
+                  {stageItem.entered_at && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {formatH23DateTime(stageItem.entered_at)}
+                    </div>
+                  )}
+                </div>
+                {canWritePlugins && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() =>
+                      setStepUpAction({
+                        kind: "ack_safe_mode",
+                        stage: stageItem.stage,
+                      })
+                    }
+                  >
+                    {t("page.open_platform.plugins.ack_safe_mode")}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Installed Plugins */}
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
@@ -523,7 +732,22 @@ export function PluginsSection() {
               {t("page.open_platform.plugins.desc")}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canReadPlugins && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => {
+                  setPreflightReport(null);
+                  setPreflightError(null);
+                  setPreflightOpen(true);
+                }}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {t("page.open_platform.plugins.upgrade_preflight")}
+              </Button>
+            )}
             {canWritePlugins && (
               <Button
                 variant="outline"
@@ -540,7 +764,10 @@ export function PluginsSection() {
               variant="outline"
               size="sm"
               className="h-8 gap-1.5 text-xs"
-              onClick={() => void loadPlugins()}
+              onClick={() => {
+                void loadPlugins();
+                void loadSafeMode();
+              }}
               disabled={loadingPlugins}
             >
               <RefreshCw
@@ -551,6 +778,37 @@ export function PluginsSection() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {uploadIncompatible && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-2">
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4" />
+                  {t("page.open_platform.plugins.upload_incompatible_title")}
+                </span>
+                <button
+                  type="button"
+                  className="text-xs underline cursor-pointer"
+                  onClick={() => setUploadIncompatible(null)}
+                >
+                  {t("action.close")}
+                </button>
+              </div>
+              <p>{uploadIncompatible.message}</p>
+              {uploadIncompatible.failedContracts.length > 0 && (
+                <div className="space-y-1">
+                  {uploadIncompatible.failedContracts.map((fc, idx) => (
+                    <div
+                      key={`${fc.kind}-${fc.id}-${idx}`}
+                      className="font-mono text-[11px] rounded bg-background/60 px-2 py-1 border border-destructive/20"
+                    >
+                      {fc.kind} · {fc.id}: {fc.required} ({fc.actual})
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {lastActionResult && (
             <div
               className={`rounded-md border p-2.5 text-xs flex items-center justify-between gap-2 ${
@@ -641,7 +899,28 @@ export function PluginsSection() {
                       <TableCell>
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {!isActive ? (
+                            {plugin.status === "disabled_incompatible" ? (
+                              <Badge variant="destructive">
+                                {t(
+                                  "page.open_platform.plugins.status_disabled_incompatible",
+                                )}
+                              </Badge>
+                            ) : plugin.status === "ready_to_restore" ? (
+                              <Badge variant="default">
+                                {t(
+                                  "page.open_platform.plugins.status_ready_to_restore",
+                                )}
+                              </Badge>
+                            ) : plugin.status === "pending_reapproval" ? (
+                              <Badge
+                                variant="outline"
+                                className="border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]"
+                              >
+                                {t(
+                                  "page.open_platform.plugins.status_pending_reapproval",
+                                )}
+                              </Badge>
+                            ) : !isActive ? (
                               <Badge variant="secondary">
                                 {t("status.disabled")}
                               </Badge>
@@ -661,6 +940,13 @@ export function PluginsSection() {
                                 )}
                               </Badge>
                             )}
+                            {plugin.warning_untested && (
+                              <Badge variant="warning">
+                                {t(
+                                  "page.open_platform.plugins.warning_untested",
+                                )}
+                              </Badge>
+                            )}
                             {plugin.approved_by_operator === false && (
                               <Badge variant="outline">
                                 {t(
@@ -669,6 +955,28 @@ export function PluginsSection() {
                               </Badge>
                             )}
                           </div>
+                          {plugin.incompatible_reason?.failed_contracts &&
+                            plugin.incompatible_reason.failed_contracts.length >
+                              0 && (
+                              <div className="rounded border border-destructive/30 bg-destructive/5 p-1.5 space-y-1 text-[11px] text-destructive">
+                                <div className="font-medium">
+                                  {t(
+                                    "page.open_platform.plugins.incompatible_diagnostics_title",
+                                  )}
+                                </div>
+                                {plugin.incompatible_reason.failed_contracts.map(
+                                  (fc, idx) => (
+                                    <div
+                                      key={`${fc.kind}-${fc.id}-${idx}`}
+                                      className="font-mono"
+                                    >
+                                      {fc.kind} · {fc.id}: {fc.required} (
+                                      {fc.actual})
+                                    </div>
+                                  ),
+                                )}
+                              </div>
+                            )}
                           {plugin.last_error && (
                             <div className="text-[11px] text-destructive max-w-xs truncate">
                               {plugin.last_error}
@@ -678,6 +986,39 @@ export function PluginsSection() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {canWritePlugins &&
+                            plugin.status === "ready_to_restore" && (
+                              <Button
+                                variant="default"
+                                size="sm"
+                                className="h-7 text-xs gap-1"
+                                disabled={restoringPluginId === pid}
+                                onClick={() =>
+                                  void handleOneClickRestore(plugin)
+                                }
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                {t("page.open_platform.plugins.restore")}
+                              </Button>
+                            )}
+                          {canWritePlugins &&
+                            plugin.status === "pending_reapproval" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1 border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]"
+                                disabled={restoringPluginId === pid}
+                                onClick={() => {
+                                  setReapprovalPlugin(plugin);
+                                  setReapprovalConfirmed(false);
+                                }}
+                              >
+                                <ShieldAlert className="h-3.5 w-3.5" />
+                                {t(
+                                  "page.open_platform.plugins.review_and_restore",
+                                )}
+                              </Button>
+                            )}
                           {canWritePlugins &&
                             plugin.approved_by_operator === false && (
                               <Button
@@ -1136,6 +1477,266 @@ export function PluginsSection() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Re-approval & Restore Dialog (D-E08) */}
+      <Dialog
+        open={Boolean(reapprovalPlugin)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReapprovalPlugin(null);
+            setReapprovalConfirmed(false);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-600" />
+              {t("page.open_platform.plugins.reapproval_title", {
+                name: reapprovalPlugin ? getPluginName(reapprovalPlugin) : "",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.reapproval_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          {reapprovalPlugin && (
+            <div className="space-y-3 text-xs">
+              {(
+                [
+                  [
+                    "diff_added_scopes",
+                    reapprovalPlugin.permission_diff?.added_scopes,
+                  ],
+                  [
+                    "diff_added_delegated_scopes",
+                    reapprovalPlugin.permission_diff?.added_delegated_scopes,
+                  ],
+                  [
+                    "diff_added_host_capabilities",
+                    reapprovalPlugin.permission_diff?.added_host_capabilities,
+                  ],
+                  [
+                    "diff_added_allowed_hosts",
+                    reapprovalPlugin.permission_diff?.added_allowed_hosts,
+                  ],
+                  [
+                    "diff_added_routes",
+                    reapprovalPlugin.permission_diff?.added_routes,
+                  ],
+                  [
+                    "diff_elevated_hooks",
+                    reapprovalPlugin.permission_diff?.elevated_hooks,
+                  ],
+                ] as const
+              )
+                .filter(([, list]) => Array.isArray(list) && list.length > 0)
+                .map(([labelKey, list]) => (
+                  <div key={labelKey} className="space-y-1">
+                    <div className="font-medium">
+                      {t(`page.open_platform.plugins.${labelKey}`)}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {list!.map((item) => (
+                        <Badge
+                          key={item}
+                          variant="secondary"
+                          className="font-mono text-[10px]"
+                        >
+                          {item}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+              <label className="flex items-start gap-2 pt-2 border-t cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={reapprovalConfirmed}
+                  onChange={(e) => setReapprovalConfirmed(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  {t("page.open_platform.plugins.reapproval_confirm")}
+                </span>
+              </label>
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setReapprovalPlugin(null);
+                setReapprovalConfirmed(false);
+              }}
+            >
+              {t("action.cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={!reapprovalConfirmed}
+              onClick={handleConfirmReapproval}
+            >
+              {t("page.open_platform.plugins.reapproval_proceed")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Upgrade Pre-flight Check Dialog */}
+      <Dialog
+        open={preflightOpen}
+        onOpenChange={(open) => {
+          setPreflightOpen(open);
+          if (!open) {
+            setPreflightError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {t("page.open_platform.plugins.upgrade_preflight_title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.upgrade_preflight_desc")}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => void handleRunPreflightCheck(e)}
+            className="space-y-4"
+          >
+            <div className="flex items-end gap-2">
+              <div className="flex-1 space-y-1">
+                <label
+                  htmlFor="upgrade-preflight-target-version"
+                  className="text-xs font-medium"
+                >
+                  {t(
+                    "page.open_platform.plugins.upgrade_preflight_target_version",
+                  )}
+                </label>
+                <Input
+                  id="upgrade-preflight-target-version"
+                  value={preflightTargetVersion}
+                  onChange={(e) => setPreflightTargetVersion(e.target.value)}
+                  placeholder="1.1.0"
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={preflightLoading}>
+                {t("page.open_platform.plugins.upgrade_preflight_check")}
+              </Button>
+            </div>
+
+            {preflightError && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                {preflightError}
+              </div>
+            )}
+
+            {preflightReport && (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-md border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] p-3 space-y-1.5">
+                  <div className="font-semibold text-[var(--vellum-success-text)]">
+                    {t(
+                      "page.open_platform.plugins.upgrade_preflight_compatible",
+                    )}{" "}
+                    ({preflightReport.compatible.length})
+                  </div>
+                  {preflightReport.compatible.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      {t("page.open_platform.plugins.upgrade_preflight_empty")}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1 font-mono">
+                      {preflightReport.compatible.map((item) => (
+                        <li key={item.id}>
+                          {item.name ?? item.id}
+                          {item.current_version
+                            ? ` (v${item.current_version})`
+                            : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 space-y-1.5">
+                  <div className="font-semibold text-destructive">
+                    {t(
+                      "page.open_platform.plugins.upgrade_preflight_will_disable",
+                    )}{" "}
+                    ({preflightReport.will_disable.length})
+                  </div>
+                  {preflightReport.will_disable.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      {t("page.open_platform.plugins.upgrade_preflight_empty")}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 font-mono">
+                      {preflightReport.will_disable.map((item) => (
+                        <li key={item.id} className="space-y-0.5">
+                          <div>
+                            {item.name ?? item.id}
+                            {item.current_version
+                              ? ` (v${item.current_version})`
+                              : ""}
+                          </div>
+                          {item.failed_contracts?.map((fc, idx) => (
+                            <div
+                              key={`${fc.kind}-${fc.id}-${idx}`}
+                              className="text-[11px] text-destructive/90 pl-2"
+                            >
+                              {fc.kind} · {fc.id}: {fc.required} ({fc.actual})
+                            </div>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-md border border-blue-500/30 bg-blue-500/10 p-3 space-y-1.5">
+                  <div className="font-semibold text-blue-700">
+                    {t(
+                      "page.open_platform.plugins.upgrade_preflight_available_updates",
+                    )}{" "}
+                    ({preflightReport.available_updates.length})
+                  </div>
+                  {preflightReport.available_updates.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      {t("page.open_platform.plugins.upgrade_preflight_empty")}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1 font-mono">
+                      {preflightReport.available_updates.map((item) => (
+                        <li key={item.id}>
+                          {item.name ?? item.id}
+                          {item.current_version && item.compatible_version
+                            ? ` (v${item.current_version} -> v${item.compatible_version})`
+                            : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </form>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPreflightOpen(false)}
+            >
+              {t("action.close")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

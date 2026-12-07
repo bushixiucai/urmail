@@ -25,6 +25,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
@@ -180,6 +181,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
+	pluginSvc.SetCoreVersion(normalizeCoreVersion(opts.CoreVersion))
 	autoImportBundledPlugins(ctx, logger, pluginSvc)
 
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
@@ -1268,6 +1270,118 @@ func (a *pgPluginAuditor) LogPluginAction(ctx context.Context, actorUserID, tena
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		actorUserID, tenantID, action, pluginID, digest, authMethod, detail,
 	)
+}
+
+func normalizeCoreVersion(v string) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" || strings.EqualFold(trimmed, "dev") {
+		return "1.0.0"
+	}
+	if _, err := contracts.ParseSemVer(trimmed); err != nil {
+		return "1.0.0"
+	}
+	return strings.TrimPrefix(trimmed, "v")
+}
+
+// RunBootCompatibilityCheck evaluates installed plugins against the running core
+// contracts, disabling incompatible plugins (and activating hook safe mode where
+// required) or auto-restoring previously disabled plugins after a core rollback.
+func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(context.Context)) error {
+	if s == nil || s.openAPI == nil || s.openAPI.Plugins == nil {
+		return nil
+	}
+	coreVer := normalizeCoreVersion(s.coreVersion)
+	hooks := &bootCompatHooks{
+		pool:      s.platformPool,
+		auditor:   s.openAPI.PluginAuditor,
+		logger:    s.logger,
+		onChanged: onChanged,
+	}
+	res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, contracts.CurrentCoreContracts(coreVer), hooks)
+	if err != nil {
+		return err
+	}
+	if s.logger != nil && (len(res.DisabledIDs) > 0 || len(res.RestoredIDs) > 0 || len(res.SafeModeStages) > 0) {
+		s.logger.Info("boot plugin compatibility check completed",
+			zap.String("core_version", coreVer),
+			zap.Int("checked", res.CheckedCount),
+			zap.Strings("disabled", res.DisabledIDs),
+			zap.Strings("restored", res.RestoredIDs),
+			zap.Strings("safe_mode_stages", res.SafeModeStages),
+		)
+	}
+	return nil
+}
+
+type bootCompatHooks struct {
+	pool      *pgxpool.Pool
+	auditor   PluginAuditor
+	logger    *zap.Logger
+	onChanged func(context.Context)
+}
+
+func (h *bootCompatHooks) UpsertAlert(ctx context.Context, alertKey, _ /* severity */, _ /* summary */ string, _ any) error {
+	if h == nil || h.pool == nil {
+		return nil
+	}
+	kind := "plugin_compatibility"
+	if strings.HasPrefix(alertKey, "hook_stage_safe_mode:") {
+		kind = "hook_stage_safe_mode"
+	} else if strings.HasPrefix(alertKey, "plugin_incompatible:") {
+		kind = "plugin_incompatible"
+	}
+	_, err := h.pool.Exec(ctx,
+		`INSERT INTO public.operational_alerts (alert_key, kind, state)
+		 VALUES ($1, $2, 'firing')
+		 ON CONFLICT (alert_key) DO UPDATE
+		 SET kind = EXCLUDED.kind,
+		     state = 'firing',
+		     first_seen_at = CASE WHEN public.operational_alerts.state = 'resolved' THEN now() ELSE public.operational_alerts.first_seen_at END,
+		     last_seen_at = now(),
+		     resolved_at = NULL`,
+		alertKey, kind,
+	)
+	if err != nil && h.logger != nil {
+		h.logger.Warn("upsert boot compat operational alert failed", zap.String("alert_key", alertKey), zap.Error(err))
+	}
+	return err
+}
+
+func (h *bootCompatHooks) ResolveAlert(ctx context.Context, alertKey string) error {
+	if h == nil || h.pool == nil {
+		return nil
+	}
+	_, err := h.pool.Exec(ctx,
+		`UPDATE public.operational_alerts
+		 SET state = 'resolved', last_seen_at = now(), resolved_at = now()
+		 WHERE alert_key = $1`,
+		alertKey,
+	)
+	if err != nil && h.logger != nil {
+		h.logger.Warn("resolve boot compat operational alert failed", zap.String("alert_key", alertKey), zap.Error(err))
+	}
+	return err
+}
+
+func (h *bootCompatHooks) WriteAuditLog(ctx context.Context, action, targetID string, details any) error {
+	if h == nil || h.auditor == nil {
+		return nil
+	}
+	var detailStr string
+	if details != nil {
+		if raw, err := json.Marshal(details); err == nil {
+			detailStr = string(raw)
+		}
+	}
+	h.auditor.LogPluginAction(ctx, 0, 1, action, targetID, "", "system:compat-reconciler", detailStr)
+	return nil
+}
+
+func (h *bootCompatHooks) OnPluginsChanged(ctx context.Context, pluginIDs []string) error {
+	if h != nil && h.onChanged != nil && len(pluginIDs) > 0 {
+		h.onChanged(ctx)
+	}
+	return nil
 }
 
 func newUrmaildStepUpVerifier(baseURL string) func(ctx context.Context, r *http.Request, stepUpToken string) (string, error) {

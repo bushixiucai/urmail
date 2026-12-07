@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 // Plugin manifest constants for hook stages, fail policies, UI slots, WASM limits, and routes.
@@ -22,7 +25,8 @@ const (
 	FailPolicyOpen   = "fail-open"
 	FailPolicyClosed = "fail-closed"
 
-	MaxHookTimeoutMS = 3000
+	MaxHookTimeoutMS   = 3000
+	MaxV3HookTimeoutMS = 1500
 
 	SlotNavMenu        = "nav_menu"
 	SlotTenantSettings = "tenant_settings"
@@ -36,6 +40,7 @@ const (
 	MaxWasmCallTimeoutMS     = 60000
 	DefaultWasmTickTimeoutMS = 5000
 	MaxWasmTickTimeoutMS     = 60000
+	MaxWasmHookTimeoutMS     = 1500
 	DefaultWasmMaxInstances  = 4
 	MaxWasmMaxInstances      = 64
 
@@ -51,12 +56,13 @@ var (
 	ErrInvalidManifest       = errors.New("plugin: invalid manifest")
 	ErrReservedFieldNonEmpty = fmt.Errorf("%w: reserved field must be empty", ErrInvalidManifest)
 
-	pluginIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
-	publisherPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-	versionPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
-	tokenPattern        = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
-	hostPattern         = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
-	wildcardHostPattern = regexp.MustCompile(`^\*\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
+	pluginIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+	publisherPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	versionPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+	tokenPattern         = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+	contractTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]+$`)
+	hostPattern          = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
+	wildcardHostPattern  = regexp.MustCompile(`^\*\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 
 	highRiskScopeSet = map[string]struct{}{
 		"auth:challenge:respond": {},
@@ -73,11 +79,20 @@ type RuntimeManifest struct {
 	EventsPath string `json:"events_path,omitempty"`
 }
 
+// CompatibilityManifest declares the core platform version ranges required by a v3 plugin.
+type CompatibilityManifest struct {
+	HostABI       string `json:"host_abi"`
+	HostAPI       string `json:"host_api"`
+	UrmailVersion string `json:"urmail_version,omitempty"`
+	TestedUpTo    string `json:"tested_up_to,omitempty"`
+}
+
 // WasmManifest declares resource quotas for a WASM plugin in urmail-plugin-host.
 type WasmManifest struct {
 	MemoryMaxMB   int `json:"memory_max_mb,omitempty"`
 	CallTimeoutMS int `json:"call_timeout_ms,omitempty"`
 	TickTimeoutMS int `json:"tick_timeout_ms,omitempty"`
+	HookTimeoutMS int `json:"hook_timeout_ms,omitempty"`
 	MaxInstances  int `json:"max_instances,omitempty"`
 }
 
@@ -101,49 +116,60 @@ type ActionManifest struct {
 	Kind     string `json:"kind,omitempty"`
 }
 
-// HookManifest declares a reserved SMTP synchronous hook in manifest.json.
+// HookManifest declares an SMTP/auth/message lifecycle hook in manifest.json.
 type HookManifest struct {
-	Stage      string `json:"stage"`
-	Endpoint   string `json:"endpoint"`
-	TimeoutMS  int    `json:"timeout_ms,omitempty"`
-	FailPolicy string `json:"fail_policy,omitempty"`
+	Stage            string `json:"stage"`
+	Endpoint         string `json:"endpoint,omitempty"`
+	Priority         int    `json:"priority,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
+	FailPolicy       string `json:"fail_policy,omitempty"`
+	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
-// UISlotManifest declares a reserved sandboxed iframe UI slot in manifest.json.
+// UISlotManifest declares a UI slot contribution in manifest.json.
 type UISlotManifest struct {
-	ID        string   `json:"id,omitempty"`
-	Slot      string   `json:"slot"`
-	LabelKey  string   `json:"label_key,omitempty"`
-	TitleKey  string   `json:"title_key,omitempty"`
-	IframeURL string   `json:"iframe_url,omitempty"`
-	Path      string   `json:"path,omitempty"`
-	Sandbox   []string `json:"sandbox,omitempty"`
+	ID          string          `json:"id,omitempty"`
+	Slot        string          `json:"slot"`
+	Kind        string          `json:"kind,omitempty"`
+	LabelKey    string          `json:"label_key,omitempty"`
+	TitleKey    string          `json:"title_key,omitempty"`
+	Icon        string          `json:"icon,omitempty"`
+	IframeURL   string          `json:"iframe_url,omitempty"`
+	Path        string          `json:"path,omitempty"`
+	Sandbox     []string        `json:"sandbox,omitempty"`
+	Action      json.RawMessage `json:"action,omitempty"`
+	VisibleWhen json.RawMessage `json:"visible_when,omitempty"`
 }
 
-// Manifest describes a urMail.cn plugin (Manifest v2).
+// Manifest describes a urMail.cn plugin (Manifest v2 or v3).
 type Manifest struct {
-	ID                   string           `json:"id"`
-	Name                 string           `json:"name,omitempty"`
-	Version              string           `json:"version"`
-	Publisher            string           `json:"publisher,omitempty"`
-	Description          string           `json:"description,omitempty"`
-	Author               string           `json:"author,omitempty"`
-	License              string           `json:"license,omitempty"`
-	MinHostVersion       string           `json:"min_host_version,omitempty"`
-	Runtime              *RuntimeManifest `json:"runtime,omitempty"`
-	Wasm                 *WasmManifest    `json:"wasm,omitempty"`
-	Scopes               []string         `json:"scopes"`
-	AccountLinking       *bool            `json:"account_linking,omitempty"`
-	DelegatedScopes      []string         `json:"delegated_scopes,omitempty"`
-	Events               []string         `json:"events"`
-	Routes               []RouteManifest  `json:"routes,omitempty"`
-	AllowedHosts         []string         `json:"allowed_hosts,omitempty"`
-	Ticks                []TickManifest   `json:"ticks,omitempty"`
-	Actions              []ActionManifest `json:"actions,omitempty"`
-	Hooks                []HookManifest   `json:"hooks,omitempty"`
-	UISlots              []UISlotManifest `json:"ui_slots,omitempty"`
-	PlatformConfigSchema json.RawMessage  `json:"platform_config_schema,omitempty"`
-	ConfigSchema         json.RawMessage  `json:"config_schema"`
+	SchemaVersion        int                    `json:"schema_version,omitempty"`
+	Kind                 string                 `json:"kind,omitempty"`
+	ID                   string                 `json:"id"`
+	Name                 string                 `json:"name,omitempty"`
+	Version              string                 `json:"version"`
+	Publisher            string                 `json:"publisher,omitempty"`
+	Description          string                 `json:"description,omitempty"`
+	Author               string                 `json:"author,omitempty"`
+	License              string                 `json:"license,omitempty"`
+	MinHostVersion       string                 `json:"min_host_version,omitempty"`
+	Compatibility        *CompatibilityManifest `json:"compatibility,omitempty"`
+	Runtime              *RuntimeManifest       `json:"runtime,omitempty"`
+	Wasm                 *WasmManifest          `json:"wasm,omitempty"`
+	HostCapabilities     []string               `json:"host_capabilities,omitempty"`
+	Provides             []string               `json:"provides,omitempty"`
+	Scopes               []string               `json:"scopes"`
+	AccountLinking       *bool                  `json:"account_linking,omitempty"`
+	DelegatedScopes      []string               `json:"delegated_scopes,omitempty"`
+	Events               []string               `json:"events"`
+	Routes               []RouteManifest        `json:"routes,omitempty"`
+	AllowedHosts         []string               `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest         `json:"ticks,omitempty"`
+	Actions              []ActionManifest       `json:"actions,omitempty"`
+	Hooks                []HookManifest         `json:"hooks,omitempty"`
+	UISlots              []UISlotManifest       `json:"ui_slots,omitempty"`
+	PlatformConfigSchema json.RawMessage        `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage        `json:"config_schema"`
 }
 
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
@@ -175,12 +201,22 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: invalid min_host_version %q", ErrInvalidManifest, m.MinHostVersion)
 	}
 
-	// Reserved fields must remain empty in this release.
-	if len(m.Hooks) > 0 {
-		return Manifest{}, fmt.Errorf("%w: hooks must be empty", ErrReservedFieldNonEmpty)
+	if m.SchemaVersion != 0 && m.SchemaVersion != 2 && m.SchemaVersion != 3 {
+		return Manifest{}, fmt.Errorf("%w: unsupported schema_version %d", ErrInvalidManifest, m.SchemaVersion)
 	}
-	if len(m.UISlots) > 0 {
-		return Manifest{}, fmt.Errorf("%w: ui_slots must be empty", ErrReservedFieldNonEmpty)
+
+	if m.SchemaVersion < 3 {
+		// Reserved fields must remain empty in legacy v2 manifests.
+		if len(m.Hooks) > 0 {
+			return Manifest{}, fmt.Errorf("%w: hooks must be empty", ErrReservedFieldNonEmpty)
+		}
+		if len(m.UISlots) > 0 {
+			return Manifest{}, fmt.Errorf("%w: ui_slots must be empty", ErrReservedFieldNonEmpty)
+		}
+	} else {
+		if err := validateManifestV3(&m); err != nil {
+			return Manifest{}, err
+		}
 	}
 
 	for _, scope := range m.Scopes {
@@ -275,6 +311,9 @@ func normalizeAndValidateWasm(w *WasmManifest) error {
 		w.TickTimeoutMS = DefaultWasmTickTimeoutMS
 	} else if w.TickTimeoutMS < 0 || w.TickTimeoutMS > MaxWasmTickTimeoutMS {
 		return fmt.Errorf("%w: wasm.tick_timeout_ms %d must be in (0, %d]", ErrInvalidManifest, w.TickTimeoutMS, MaxWasmTickTimeoutMS)
+	}
+	if w.HookTimeoutMS < 0 || w.HookTimeoutMS > MaxWasmHookTimeoutMS {
+		return fmt.Errorf("%w: wasm.hook_timeout_ms %d must be in [0, %d]", ErrInvalidManifest, w.HookTimeoutMS, MaxWasmHookTimeoutMS)
 	}
 	if w.MaxInstances == 0 {
 		w.MaxInstances = DefaultWasmMaxInstances
@@ -397,4 +436,157 @@ func collectPasswordFields(prefix string, node map[string]any, out *[]string) {
 			collectPasswordFields(fullPath, propMap, out)
 		}
 	}
+}
+
+func validateManifestV3(m *Manifest) error {
+	if m.Kind != "" && m.Kind != "plugin" {
+		return fmt.Errorf("%w: kind %q must be \"plugin\" or empty", ErrInvalidManifest, m.Kind)
+	}
+	if m.Compatibility == nil {
+		return fmt.Errorf("%w: compatibility block is required for schema_version 3", ErrInvalidManifest)
+	}
+	if err := contracts.ValidateRange(m.Compatibility.HostABI); err != nil {
+		return fmt.Errorf("%w: compatibility.host_abi %q: %w", ErrInvalidManifest, m.Compatibility.HostABI, err)
+	}
+	if err := contracts.ValidateRange(m.Compatibility.HostAPI); err != nil {
+		return fmt.Errorf("%w: compatibility.host_api %q: %w", ErrInvalidManifest, m.Compatibility.HostAPI, err)
+	}
+	if strings.TrimSpace(m.Compatibility.UrmailVersion) != "" {
+		if err := contracts.ValidateRange(m.Compatibility.UrmailVersion); err != nil {
+			return fmt.Errorf("%w: compatibility.urmail_version %q: %w", ErrInvalidManifest, m.Compatibility.UrmailVersion, err)
+		}
+	}
+	if strings.TrimSpace(m.Compatibility.TestedUpTo) != "" {
+		if _, err := contracts.ParseSemVer(m.Compatibility.TestedUpTo); err != nil {
+			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
+		}
+	}
+
+	for i, capID := range m.HostCapabilities {
+		if !contractTokenPattern.MatchString(capID) {
+			return fmt.Errorf("%w: host_capabilities[%d] invalid %q", ErrInvalidManifest, i, capID)
+		}
+	}
+	for i, prov := range m.Provides {
+		if !contractTokenPattern.MatchString(prov) {
+			return fmt.Errorf("%w: provides[%d] invalid %q", ErrInvalidManifest, i, prov)
+		}
+	}
+
+	for i, h := range m.Hooks {
+		if strings.TrimSpace(h.Stage) == "" || !contractTokenPattern.MatchString(h.Stage) {
+			return fmt.Errorf("%w: hooks[%d] invalid stage %q", ErrInvalidManifest, i, h.Stage)
+		}
+		if h.TimeoutMS < 0 || h.TimeoutMS > MaxV3HookTimeoutMS {
+			return fmt.Errorf("%w: hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxV3HookTimeoutMS)
+		}
+		switch h.FailPolicy {
+		case "", FailPolicyOpen:
+		case FailPolicyClosed:
+			if !h.SecurityCritical {
+				return fmt.Errorf("%w: hooks[%d] fail-closed requires security_critical: true", ErrInvalidManifest, i)
+			}
+		default:
+			return fmt.Errorf("%w: hooks[%d] invalid fail_policy %q", ErrInvalidManifest, i, h.FailPolicy)
+		}
+	}
+
+	for i, slot := range m.UISlots {
+		if strings.TrimSpace(slot.Slot) == "" || !contractTokenPattern.MatchString(slot.Slot) {
+			return fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
+		}
+	}
+	return nil
+}
+
+// EffectiveHostCapabilities returns the host capabilities declared by the manifest,
+// or the safe legacy v2 default subset (excluding net:imap_smtp@1) for v2 manifests
+// that do not declare host_capabilities.
+func (m Manifest) EffectiveHostCapabilities() []string {
+	if len(m.HostCapabilities) > 0 || m.SchemaVersion >= 3 {
+		return slices.Clone(m.HostCapabilities)
+	}
+	return []string{"core:api@1", "core:kv@1", "net:http@1"}
+}
+
+// EffectiveCompatibility converts a v2 or v3 Manifest into contracts.PluginCompatInput.
+func (m Manifest) EffectiveCompatibility() contracts.PluginCompatInput {
+	if m.SchemaVersion >= 3 {
+		var hostABI, hostAPI, urmailVer, testedUpTo string
+		if m.Compatibility != nil {
+			hostABI = m.Compatibility.HostABI
+			hostAPI = m.Compatibility.HostAPI
+			urmailVer = m.Compatibility.UrmailVersion
+			testedUpTo = m.Compatibility.TestedUpTo
+		}
+		uiSlots := make([]string, 0, len(m.UISlots))
+		for _, s := range m.UISlots {
+			uiSlots = append(uiSlots, s.Slot)
+		}
+		return contracts.PluginCompatInput{
+			HostABI:          hostABI,
+			HostAPI:          hostAPI,
+			UrmailVersion:    urmailVer,
+			TestedUpTo:       testedUpTo,
+			Hooks:            toHookCompatSpecs(m.Hooks),
+			Provides:         slices.Clone(m.Provides),
+			Events:           slices.Clone(m.Events),
+			HostCapabilities: m.EffectiveHostCapabilities(),
+			UISlots:          uiSlots,
+		}
+	}
+
+	var urmailVer string
+	if mh := strings.TrimSpace(m.MinHostVersion); mh != "" {
+		if _, err := contracts.ParseSemVer(mh); err == nil {
+			urmailVer = ">=" + mh
+		}
+	}
+	return contracts.PluginCompatInput{
+		HostABI:          ">=1.0.0",
+		HostAPI:          ">=1.0.0",
+		UrmailVersion:    urmailVer,
+		Hooks:            nil,
+		Provides:         nil,
+		Events:           slices.Clone(m.Events),
+		HostCapabilities: m.EffectiveHostCapabilities(),
+		UISlots:          nil,
+	}
+}
+
+// PermissionSnapshot returns the security-sensitive permissions declared by this manifest
+// for upgrade permission diffing.
+func (m Manifest) PermissionSnapshot() contracts.PermissionSnapshot {
+	routes := make([]string, 0, len(m.Routes))
+	for _, r := range m.Routes {
+		routes = append(routes, r.PathPrefix)
+	}
+	return contracts.PermissionSnapshot{
+		Scopes:           slices.Clone(m.Scopes),
+		DelegatedScopes:  slices.Clone(m.DelegatedScopes),
+		HostCapabilities: m.EffectiveHostCapabilities(),
+		AllowedHosts:     slices.Clone(m.AllowedHosts),
+		Routes:           routes,
+		Hooks:            toHookCompatSpecs(m.Hooks),
+	}
+}
+
+func toHookCompatSpecs(hooks []HookManifest) []contracts.HookCompatSpec {
+	if len(hooks) == 0 {
+		return nil
+	}
+	out := make([]contracts.HookCompatSpec, 0, len(hooks))
+	for _, h := range hooks {
+		fp := h.FailPolicy
+		if fp == FailPolicyClosed {
+			fp = "fail_closed"
+		}
+		out = append(out, contracts.HookCompatSpec{
+			Stage:            h.Stage,
+			TimeoutMS:        h.TimeoutMS,
+			FailPolicy:       fp,
+			SecurityCritical: h.SecurityCritical,
+		})
+	}
+	return out
 }

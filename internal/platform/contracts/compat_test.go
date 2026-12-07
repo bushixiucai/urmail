@@ -1,0 +1,202 @@
+package contracts
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestEvaluatePlugin(t *testing.T) {
+	core := CurrentCoreContracts("1.2.0")
+
+	t.Run("compatible plugin", func(t *testing.T) {
+		rep := EvaluatePlugin(core, PluginCompatInput{
+			HostABI:          "^2.0.0",
+			HostAPI:          "^1.0.0",
+			UrmailVersion:    ">=1.0.0 <2.0.0",
+			TestedUpTo:       "1.2.0",
+			Hooks:            []HookCompatSpec{{Stage: "smtp.inbound@1", TimeoutMS: 500}},
+			Provides:         []string{"ai.assistant@1"},
+			Events:           []string{"message.received.v1"},
+			HostCapabilities: []string{"core:api@1", "net:http@1"},
+			UISlots:          []string{"webmail.sidebar.nav@1"},
+		})
+		if !rep.Compatible {
+			t.Fatalf("expected compatible, failed: %+v", rep.FailedContracts)
+		}
+		if rep.WarningUntested {
+			t.Fatal("expected WarningUntested=false")
+		}
+		if rep.CheckedCoreVer != "1.2.0" || rep.CheckedAt.IsZero() {
+			t.Fatalf("unexpected metadata: %+v", rep)
+		}
+	})
+
+	t.Run("deprecated contract remains compatible and untested sets warning", func(t *testing.T) {
+		depCore := CurrentCoreContracts("1.3.0")
+		h := depCore.Hooks["auth.before_login@1"]
+		h.State = StateDeprecated
+		h.ReplacedBy = "auth.before_login@2"
+		depCore.Hooks["auth.before_login@1"] = h
+
+		rep := EvaluatePlugin(depCore, PluginCompatInput{
+			HostABI:       "^2.0.0",
+			HostAPI:       "^1.0.0",
+			UrmailVersion: ">=1.0.0 <2.0.0",
+			TestedUpTo:    "1.2.0",
+			Hooks:         []HookCompatSpec{{Stage: "auth.before_login@1"}},
+		})
+		if !rep.Compatible {
+			t.Fatalf("expected compatible with deprecated hook, failed: %+v", rep.FailedContracts)
+		}
+		if !rep.WarningUntested {
+			t.Fatal("expected WarningUntested=true when core > tested_up_to")
+		}
+	})
+
+	t.Run("version and contract failures", func(t *testing.T) {
+		remCore := CurrentCoreContracts("2.0.0")
+		ev := remCore.Events["backup.failed.v1"]
+		ev.State = StateRemoved
+		remCore.Events["backup.failed.v1"] = ev
+
+		rep := EvaluatePlugin(remCore, PluginCompatInput{
+			HostABI:          "^1.0.0",
+			HostAPI:          "^2.0.0",
+			UrmailVersion:    "^1.0.0",
+			Hooks:            []HookCompatSpec{{Stage: "missing.hook@1"}},
+			Provides:         []string{"missing.cap@1"},
+			Events:           []string{"backup.failed.v1"},
+			HostCapabilities: []string{"missing:cap@1"},
+			UISlots:          []string{"missing.slot@1"},
+		})
+		if rep.Compatible {
+			t.Fatal("expected incompatible")
+		}
+		if len(rep.FailedContracts) != 8 {
+			t.Fatalf("expected 8 failed contracts, got %d: %+v", len(rep.FailedContracts), rep.FailedContracts)
+		}
+	})
+}
+
+func TestEvaluateTheme(t *testing.T) {
+	core := CurrentCoreContracts("1.1.0")
+
+	t.Run("skin theme without theme_sdk is compatible", func(t *testing.T) {
+		rep := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:        "skin",
+			WebmailAPI:       "^1.0.0",
+			UrmailVersion:    ">=1.0.0 <2.0.0",
+			SupportedUISlots: []string{"webmail.sidebar.nav@1"},
+		})
+		if !rep.Compatible {
+			t.Fatalf("expected skin theme compatible, failed: %+v", rep.FailedContracts)
+		}
+	})
+
+	t.Run("app theme without theme_sdk fails", func(t *testing.T) {
+		rep := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:     "app",
+			WebmailAPI:    "^1.0.0",
+			UrmailVersion: ">=1.0.0 <2.0.0",
+		})
+		if rep.Compatible {
+			t.Fatal("expected app theme without theme_sdk to fail")
+		}
+		if len(rep.FailedContracts) != 1 || rep.FailedContracts[0].Kind != "theme_sdk" {
+			t.Fatalf("expected theme_sdk failure, got %+v", rep.FailedContracts)
+		}
+	})
+
+	t.Run("app theme with valid theme_sdk and capabilities", func(t *testing.T) {
+		rep := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:             "app",
+			WebmailAPI:            "^1.0.0",
+			ThemeSDK:              "^1.0.0",
+			UrmailVersion:         "^1.0.0",
+			TestedUpTo:            "1.0.0",
+			SupportedUISlots:      []string{"webmail.message.toolbar@1"},
+			SupportedCapabilities: []string{"ai.assistant@1"},
+		})
+		if !rep.Compatible {
+			t.Fatalf("expected app theme compatible, failed: %+v", rep.FailedContracts)
+		}
+		if !rep.WarningUntested {
+			t.Fatal("expected WarningUntested=true")
+		}
+	})
+}
+
+func TestComputePermissionDiff(t *testing.T) {
+	t.Run("no expansion when identical or narrowed", func(t *testing.T) {
+		oldSnap := PermissionSnapshot{
+			Scopes:           []string{"mail:read", "mail:send"},
+			DelegatedScopes:  []string{"user:profile"},
+			HostCapabilities: []string{"core:api@1"},
+			AllowedHosts:     []string{"api.example.com"},
+			Routes:           []string{"/ext/a"},
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 500, FailPolicy: "fail_open", SecurityCritical: false},
+			},
+		}
+		newSnap := PermissionSnapshot{
+			Scopes:           []string{"mail:read"},
+			HostCapabilities: []string{"core:api@1"},
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 300, FailPolicy: "fail_open", SecurityCritical: false},
+			},
+		}
+
+		diff := ComputePermissionDiff(oldSnap, newSnap)
+		if diff.HasExpansion() {
+			t.Fatalf("expected HasExpansion=false, got %+v", diff)
+		}
+	})
+
+	t.Run("detects all added permissions and elevated hooks", func(t *testing.T) {
+		oldSnap := PermissionSnapshot{
+			Scopes: []string{"mail:read"},
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 500, FailPolicy: "fail_open", SecurityCritical: false},
+				{Stage: "smtp.submission@1", TimeoutMS: 500, FailPolicy: "fail_open", SecurityCritical: false},
+				{Stage: "message.before_store@1", TimeoutMS: 500, FailPolicy: "fail_closed", SecurityCritical: true},
+			},
+		}
+		newSnap := PermissionSnapshot{
+			Scopes:           []string{"mail:read", "mail:write"},
+			DelegatedScopes:  []string{"user:send"},
+			HostCapabilities: []string{"net:http@1"},
+			AllowedHosts:     []string{"hooks.example.com"},
+			Routes:           []string{"/ext/webhook"},
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 500, FailPolicy: "fail_closed", SecurityCritical: false},
+				{Stage: "smtp.submission@1", TimeoutMS: 1000, FailPolicy: "fail_open", SecurityCritical: false},
+				{Stage: "message.before_store@1", TimeoutMS: 500, FailPolicy: "fail_closed", SecurityCritical: true},
+				{Stage: "auth.before_login@1", TimeoutMS: 200, FailPolicy: "fail_open", SecurityCritical: true},
+			},
+		}
+
+		diff := ComputePermissionDiff(oldSnap, newSnap)
+		if !diff.HasExpansion() {
+			t.Fatal("expected HasExpansion=true")
+		}
+		if !slices.Equal(diff.AddedScopes, []string{"mail:write"}) {
+			t.Fatalf("AddedScopes = %v", diff.AddedScopes)
+		}
+		if !slices.Equal(diff.AddedDelegatedScopes, []string{"user:send"}) {
+			t.Fatalf("AddedDelegatedScopes = %v", diff.AddedDelegatedScopes)
+		}
+		if !slices.Equal(diff.AddedHostCapabilities, []string{"net:http@1"}) {
+			t.Fatalf("AddedHostCapabilities = %v", diff.AddedHostCapabilities)
+		}
+		if !slices.Equal(diff.AddedAllowedHosts, []string{"hooks.example.com"}) {
+			t.Fatalf("AddedAllowedHosts = %v", diff.AddedAllowedHosts)
+		}
+		if !slices.Equal(diff.AddedRoutes, []string{"/ext/webhook"}) {
+			t.Fatalf("AddedRoutes = %v", diff.AddedRoutes)
+		}
+		wantElevated := []string{"auth.before_login@1", "smtp.inbound@1", "smtp.submission@1"}
+		if !slices.Equal(diff.ElevatedHooks, wantElevated) {
+			t.Fatalf("ElevatedHooks = %v, want %v", diff.ElevatedHooks, wantElevated)
+		}
+	})
+}

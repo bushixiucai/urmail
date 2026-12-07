@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 const (
@@ -32,6 +34,11 @@ type PluginSource interface {
 // StatusReporter persists plugin runtime status transitions.
 type StatusReporter interface {
 	ReportStatus(ctx context.Context, pluginID, status, lastError string) error
+}
+
+// IncompatibleStatusReporter persists plugin incompatibility auto-disable transitions.
+type IncompatibleStatusReporter interface {
+	ReportIncompatible(ctx context.Context, pluginID string, report contracts.CompatibilityReport) error
 }
 
 // SecretDecryptor decrypts encrypted plugin config or OAuth client secrets.
@@ -63,6 +70,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			pkg.digest,
 			pkg.package_bytes,
 			COALESCE(p.approved_hosts, '{}'),
+			COALESCE(p.approved_host_capabilities, '{}'),
 			COALESCE(p.oauth_client_id, ''),
 			COALESCE(p.config_encrypted, '')::bytea
 		FROM integration.plugins p
@@ -80,16 +88,20 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 	var specs []PluginSpec
 	for rows.Next() {
 		var (
-			id            string
-			version       string
-			digest        string
-			pkgBytes      []byte
-			approvedHosts []string
-			oauthClientID string
-			configEnc     []byte
+			id               string
+			version          string
+			digest           string
+			pkgBytes         []byte
+			approvedHosts    []string
+			approvedHostCaps []string
+			oauthClientID    string
+			configEnc        []byte
 		)
-		if err := rows.Scan(&id, &version, &digest, &pkgBytes, &approvedHosts, &oauthClientID, &configEnc); err != nil {
+		if err := rows.Scan(&id, &version, &digest, &pkgBytes, &approvedHosts, &approvedHostCaps, &oauthClientID, &configEnc); err != nil {
 			return nil, err
+		}
+		if len(approvedHostCaps) == 0 {
+			approvedHostCaps = nil
 		}
 
 		var configJSON []byte
@@ -111,21 +123,22 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 
 		cfgSum := sha256.Sum256(configJSON)
 		specs = append(specs, PluginSpec{
-			PluginID:               id,
-			Version:                version,
-			Digest:                 digest,
-			Enabled:                true,
-			PackageBytes:           pkgBytes,
-			ApprovedHosts:          approvedHosts,
-			ExplicitAllowedOrigins: extractExplicitAllowedOrigins(configJSON),
-			OAuthClientID:          oauthClientID,
-			TokenProvider:          tp,
-			GatewayURL:             s.GatewayURL,
-			ProxyURL:               s.ProxyURL,
-			AllowHTTP:              s.AllowHTTP,
-			EventSecret:            s.DefaultEventSec,
-			ConfigJSON:             configJSON,
-			ConfigDigest:           hex.EncodeToString(cfgSum[:]),
+			PluginID:                 id,
+			Version:                  version,
+			Digest:                   digest,
+			Enabled:                  true,
+			PackageBytes:             pkgBytes,
+			ApprovedHosts:            approvedHosts,
+			ApprovedHostCapabilities: approvedHostCaps,
+			ExplicitAllowedOrigins:   extractExplicitAllowedOrigins(configJSON),
+			OAuthClientID:            oauthClientID,
+			TokenProvider:            tp,
+			GatewayURL:               s.GatewayURL,
+			ProxyURL:                 s.ProxyURL,
+			AllowHTTP:                s.AllowHTTP,
+			EventSecret:              s.DefaultEventSec,
+			ConfigJSON:               configJSON,
+			ConfigDigest:             hex.EncodeToString(cfgSum[:]),
 		})
 	}
 	return specs, rows.Err()
@@ -225,6 +238,24 @@ func (s *PGPluginSource) ReportStatus(ctx context.Context, pluginID, status, las
 	return err
 }
 
+// ReportIncompatible disables an incompatible plugin and persists its
+// compatibility failure report in PostgreSQL.
+func (s *PGPluginSource) ReportIncompatible(ctx context.Context, pluginID string, report contracts.CompatibilityReport) error {
+	if s == nil || s.Pool == nil {
+		return nil
+	}
+	reasonJSON, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	lastErr := (&IncompatibleLoadError{PluginID: pluginID, Report: report}).Error()
+	_, err = s.Pool.Exec(ctx,
+		`UPDATE integration.plugins SET enabled = false, status = 'disabled_incompatible', was_enabled_before_incompat = true, incompatible_reason = $2, last_error = $3 WHERE id = $1`,
+		pluginID, string(reasonJSON), lastErr,
+	)
+	return err
+}
+
 // Watcher reconciles enabled plugins via PG LISTEN/NOTIFY and periodic fallback polling.
 type Watcher struct {
 	source            PluginSource
@@ -276,6 +307,27 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 		desired[spec.PluginID] = struct{}{}
 		if loadErr := w.manager.LoadOrUpdate(ctx, spec); loadErr != nil {
 			w.logger.Error("failed to load plugin", "plugin_id", spec.PluginID, "version", spec.Version, "error", loadErr)
+			var incompatErr *IncompatibleLoadError
+			if errors.As(loadErr, &incompatErr) {
+				if incompatReporter, ok := w.source.(IncompatibleStatusReporter); ok {
+					if repErr := incompatReporter.ReportIncompatible(ctx, spec.PluginID, incompatErr.Report); repErr != nil {
+						w.logger.Warn("failed to report incompatible plugin status", "plugin_id", spec.PluginID, "error", repErr)
+					}
+				} else if reporter, ok := w.source.(StatusReporter); ok {
+					if repErr := reporter.ReportStatus(ctx, spec.PluginID, StatusDisabledIncompatible, loadErr.Error()); repErr != nil {
+						w.logger.Warn("failed to report incompatible plugin status", "plugin_id", spec.PluginID, "error", repErr)
+					}
+				}
+				continue
+			}
+			if errors.Is(loadErr, ErrPluginIncompatible) {
+				if reporter, ok := w.source.(StatusReporter); ok {
+					if repErr := reporter.ReportStatus(ctx, spec.PluginID, StatusDisabledIncompatible, loadErr.Error()); repErr != nil {
+						w.logger.Warn("failed to report incompatible plugin status", "plugin_id", spec.PluginID, "error", repErr)
+					}
+				}
+				continue
+			}
 			if reporter, ok := w.source.(StatusReporter); ok {
 				if repErr := reporter.ReportStatus(ctx, spec.PluginID, StatusDegraded, loadErr.Error()); repErr != nil {
 					w.logger.Warn("failed to report degraded plugin status", "plugin_id", spec.PluginID, "error", repErr)

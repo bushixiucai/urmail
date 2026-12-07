@@ -32,49 +32,49 @@ func TestMailOpsSSRFAndHostValidation(t *testing.T) {
 	}{
 		{
 			name:    "unapproved host rejected",
-			env:     &HostEnv{ApprovedHosts: []string{"imap.gmail.com"}},
+			env:     &HostEnv{ApprovedHosts: []string{"imap.gmail.com"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "imap.evil.com",
 			port:    993,
 			wantErr: "not in approved_hosts",
 		},
 		{
 			name:    "hard denied internal host dovecot",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "dovecot",
 			port:    993,
 			wantErr: "forbidden",
 		},
 		{
 			name:    "hard denied internal host postfix",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "postfix",
 			port:    587,
 			wantErr: "forbidden",
 		},
 		{
 			name:    "hard denied metadata host",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "metadata.google.internal",
 			port:    993,
 			wantErr: "forbidden",
 		},
 		{
 			name:    "hard denied link-local IP",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "169.254.169.254",
 			port:    993,
 			wantErr: "forbidden",
 		},
 		{
 			name:    "private RFC1918 IP blocked by SSRFGuard",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "10.0.0.5",
 			port:    993,
 			wantErr: "blocked",
 		},
 		{
 			name:    "loopback IP blocked by SSRFGuard",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "127.0.0.1",
 			port:    993,
 			wantErr: "blocked",
@@ -82,7 +82,8 @@ func TestMailOpsSSRFAndHostValidation(t *testing.T) {
 		{
 			name: "DNS resolving to private IP blocked",
 			env: &HostEnv{
-				ApprovedHosts: []string{"*"},
+				ApprovedHosts:            []string{"*"},
+				ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
 				SSRFGuard: &ssrf.Guard{
 					LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
 						return []net.IP{net.ParseIP("192.168.1.10")}, nil
@@ -95,7 +96,7 @@ func TestMailOpsSSRFAndHostValidation(t *testing.T) {
 		},
 		{
 			name:    "non-mail port rejected",
-			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			env:     &HostEnv{ApprovedHosts: []string{"*"}, ApprovedHostCapabilities: []string{"net:imap_smtp@1"}},
 			host:    "93.184.216.34",
 			port:    8080,
 			wantErr: "not allowed",
@@ -156,7 +157,8 @@ func TestMailOpsSSRFAndHostValidation(t *testing.T) {
 func TestMailIMAPOpMockServer(t *testing.T) {
 	ctx := context.Background()
 	env := &HostEnv{
-		ApprovedHosts: []string{"imap.example.com"},
+		ApprovedHosts:            []string{"imap.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
 		SSRFGuard: &ssrf.Guard{
 			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil
@@ -228,7 +230,8 @@ func TestMailSMTPSendMockServer(t *testing.T) {
 	cert := generateSelfSignedCert(t, "smtp.example.com")
 	var receivedData strings.Builder
 	env := &HostEnv{
-		ApprovedHosts: []string{"smtp.example.com"},
+		ApprovedHosts:            []string{"smtp.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
 		SSRFGuard: &ssrf.Guard{
 			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil

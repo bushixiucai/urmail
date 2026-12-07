@@ -656,9 +656,10 @@ func (s *stubPluginSource) ListEnabledPlugins(context.Context) ([]PluginSpec, er
 
 func TestHostEnvHTTPKVGetAndList(t *testing.T) {
 	env := &HostEnv{
-		PluginID:      "test-plugin",
-		GatewayURL:    "http://gateway.local",
-		TokenProvider: StaticTokenProvider{AccessToken: "tok"},
+		PluginID:                 "test-plugin",
+		ApprovedHostCapabilities: []string{"core:kv@1", "core:api@1"},
+		GatewayURL:               "http://gateway.local",
+		TokenProvider:            StaticTokenProvider{AccessToken: "tok"},
 		GatewayClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/api/plugin/v1/kv/secret" {
@@ -688,8 +689,9 @@ func TestHostEnvHTTPKVGetAndList(t *testing.T) {
 func TestHostEnvWildcardAndExplicitPrivateOrigins(t *testing.T) {
 	// 1. Wildcard "*" allows public HTTPS host via OutboundClient/SSRFGuard.
 	envWildcard := &HostEnv{
-		PluginID:      "urmail-ai",
-		ApprovedHosts: []string{"*"},
+		PluginID:                 "urmail-ai",
+		ApprovedHosts:            []string{"*"},
+		ApprovedHostCapabilities: []string{"net:http@1"},
 		SSRFGuard: &ssrf.Guard{
 			LookupIP: func(_ context.Context, _, host string) ([]net.IP, error) {
 				if host == "api.deepseek.com" {
@@ -727,9 +729,10 @@ func TestHostEnvWildcardAndExplicitPrivateOrigins(t *testing.T) {
 	origins := extractExplicitAllowedOrigins(cfgJSON)
 
 	envPrivate := &HostEnv{
-		PluginID:               "urmail-ai",
-		ApprovedHosts:          []string{"*"},
-		ExplicitAllowedOrigins: origins,
+		PluginID:                 "urmail-ai",
+		ApprovedHosts:            []string{"*"},
+		ApprovedHostCapabilities: []string{"net:http@1"},
+		ExplicitAllowedOrigins:   origins,
 		OutboundClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil

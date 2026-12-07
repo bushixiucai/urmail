@@ -25,15 +25,17 @@ import (
 	extism "github.com/extism/go-sdk"
 	"github.com/tetratelabs/wazero"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 // Plugin runtime status constants.
 const (
-	StatusRunning  = "running"
-	StatusDegraded = "degraded"
-	StatusStopped  = "stopped"
+	StatusRunning              = "running"
+	StatusDegraded             = "degraded"
+	StatusStopped              = "stopped"
+	StatusDisabledIncompatible = "disabled_incompatible"
 
 	defaultMemoryMaxMB  = 64
 	maxMemoryMaxMB      = 256
@@ -49,11 +51,39 @@ const (
 
 // Sentinel errors returned by the pluginhost runtime.
 var (
-	ErrPluginNotFound    = errors.New("pluginhost: plugin not found")
-	ErrPluginDegraded    = errors.New("pluginhost: plugin is in crash-loop backoff")
-	ErrPoolClosed        = errors.New("pluginhost: plugin pool closed")
-	ErrFunctionNotExport = errors.New("pluginhost: exported function not found")
+	ErrPluginNotFound       = errors.New("pluginhost: plugin not found")
+	ErrPluginDegraded       = errors.New("pluginhost: plugin is in crash-loop backoff")
+	ErrPoolClosed           = errors.New("pluginhost: plugin pool closed")
+	ErrFunctionNotExport    = errors.New("pluginhost: exported function not found")
+	ErrPluginIncompatible   = errors.New("pluginhost: plugin incompatible with core contracts")
+	ErrHostCapabilityDenied = errors.New("pluginhost: host capability denied")
 )
+
+// IncompatibleLoadError describes a contract compatibility failure encountered
+// while loading a plugin.
+type IncompatibleLoadError struct {
+	PluginID string
+	Report   contracts.CompatibilityReport
+}
+
+func (e *IncompatibleLoadError) Error() string {
+	if e == nil {
+		return ErrPluginIncompatible.Error()
+	}
+	parts := make([]string, 0, len(e.Report.FailedContracts))
+	for _, fc := range e.Report.FailedContracts {
+		parts = append(parts, fmt.Sprintf("%s %s (required=%s actual=%s)", fc.Kind, fc.ID, fc.Required, fc.Actual))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("%s: plugin %s", ErrPluginIncompatible.Error(), e.PluginID)
+	}
+	return fmt.Sprintf("%s: plugin %s: %s", ErrPluginIncompatible.Error(), e.PluginID, strings.Join(parts, "; "))
+}
+
+// Unwrap returns ErrPluginIncompatible.
+func (e *IncompatibleLoadError) Unwrap() error {
+	return ErrPluginIncompatible
+}
 
 // WasmConfig mirrors the wasm section of manifest.json v2.
 type WasmConfig struct {
@@ -83,23 +113,97 @@ type ActionSpec struct {
 	Kind     string `json:"kind,omitempty"`
 }
 
-// ManifestV2 is the subset of manifest.json v2 needed by the WASM host.
+// ManifestV2 is the subset of manifest.json v2/v3 needed by the WASM host.
 type ManifestV2 struct {
-	ID             string       `json:"id"`
-	Name           string       `json:"name,omitempty"`
-	Version        string       `json:"version"`
-	Publisher      string       `json:"publisher,omitempty"`
-	Description    string       `json:"description,omitempty"`
-	License        string       `json:"license,omitempty"`
-	MinHostVersion string       `json:"min_host_version,omitempty"`
-	Wasm           WasmConfig   `json:"wasm,omitempty"`
-	Scopes         []string     `json:"scopes,omitempty"`
-	Delegated      []string     `json:"delegated_scopes,omitempty"`
-	Events         []string     `json:"events,omitempty"`
-	Routes         []RouteSpec  `json:"routes,omitempty"`
-	AllowedHosts   []string     `json:"allowed_hosts,omitempty"`
-	Ticks          []TickSpec   `json:"ticks,omitempty"`
-	Actions        []ActionSpec `json:"actions,omitempty"`
+	SchemaVersion    int                          `json:"schema_version,omitempty"`
+	Kind             string                       `json:"kind,omitempty"`
+	ID               string                       `json:"id"`
+	Name             string                       `json:"name,omitempty"`
+	Version          string                       `json:"version"`
+	Publisher        string                       `json:"publisher,omitempty"`
+	Description      string                       `json:"description,omitempty"`
+	License          string                       `json:"license,omitempty"`
+	MinHostVersion   string                       `json:"min_host_version,omitempty"`
+	Compatibility    *contracts.PluginCompatInput `json:"compatibility,omitempty"`
+	Wasm             WasmConfig                   `json:"wasm,omitempty"`
+	Scopes           []string                     `json:"scopes,omitempty"`
+	Delegated        []string                     `json:"delegated_scopes,omitempty"`
+	HostCapabilities []string                     `json:"host_capabilities,omitempty"`
+	Provides         []string                     `json:"provides,omitempty"`
+	Hooks            []contracts.HookCompatSpec   `json:"hooks,omitempty"`
+	UISlots          []struct {
+		Slot string `json:"slot"`
+	} `json:"ui_slots,omitempty"`
+	Events       []string     `json:"events,omitempty"`
+	Routes       []RouteSpec  `json:"routes,omitempty"`
+	AllowedHosts []string     `json:"allowed_hosts,omitempty"`
+	Ticks        []TickSpec   `json:"ticks,omitempty"`
+	Actions      []ActionSpec `json:"actions,omitempty"`
+}
+
+var defaultV2HostCapabilities = []string{
+	"core:api@1",
+	"core:kv@1",
+	"net:http@1",
+}
+
+// EffectiveHostCapabilities returns the host capabilities declared by the
+// manifest, or the legacy v2 defaults when SchemaVersion < 3 and
+// HostCapabilities is empty (never auto-granting net:imap_smtp@1).
+func (m ManifestV2) EffectiveHostCapabilities() []string {
+	if len(m.HostCapabilities) > 0 {
+		return append([]string(nil), m.HostCapabilities...)
+	}
+	if m.SchemaVersion < 3 {
+		return append([]string(nil), defaultV2HostCapabilities...)
+	}
+	return nil
+}
+
+// EffectiveCompatibility builds a contracts.PluginCompatInput from the manifest,
+// supplying legacy v2 defaults when SchemaVersion < 3.
+func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
+	var in contracts.PluginCompatInput
+	if m.Compatibility != nil {
+		in = *m.Compatibility
+	}
+	if m.SchemaVersion < 3 {
+		if in.HostABI == "" {
+			in.HostABI = ">=" + contracts.CurrentPluginHostABI
+		}
+		if in.HostAPI == "" {
+			in.HostAPI = ">=" + contracts.CurrentPluginHostAPI
+		}
+		if in.UrmailVersion == "" {
+			if m.MinHostVersion != "" {
+				in.UrmailVersion = ">=" + m.MinHostVersion
+			} else {
+				in.UrmailVersion = ">=1.0.0"
+			}
+		}
+	}
+	if len(in.Hooks) == 0 && len(m.Hooks) > 0 {
+		in.Hooks = append([]contracts.HookCompatSpec(nil), m.Hooks...)
+	}
+	if len(in.Provides) == 0 && len(m.Provides) > 0 {
+		in.Provides = append([]string(nil), m.Provides...)
+	}
+	if len(in.Events) == 0 && len(m.Events) > 0 {
+		in.Events = append([]string(nil), m.Events...)
+	}
+	if len(in.HostCapabilities) == 0 {
+		in.HostCapabilities = m.EffectiveHostCapabilities()
+	}
+	if len(in.UISlots) == 0 && len(m.UISlots) > 0 {
+		slots := make([]string, 0, len(m.UISlots))
+		for _, s := range m.UISlots {
+			if s.Slot != "" {
+				slots = append(slots, s.Slot)
+			}
+		}
+		in.UISlots = slots
+	}
+	return in
 }
 
 // StaticFile holds an extracted static asset in memory.
@@ -215,31 +319,33 @@ type StatusChangeCallback func(pluginID, status, lastError string)
 
 // PluginSpec describes the desired runtime configuration of an enabled plugin.
 type PluginSpec struct {
-	PluginID               string
-	Version                string
-	Digest                 string
-	Enabled                bool
-	PackageBytes           []byte
-	Contents               *URPlugContents // Optional pre-extracted contents
-	ApprovedHosts          []string
-	ExplicitAllowedOrigins []string
-	OAuthClientID          string
-	OAuthClientSecret      string
-	TokenProvider          TokenProvider
-	TokenURL               string
-	GatewayURL             string
-	GatewayClient          *http.Client
-	OutboundClient         *http.Client
-	MailDialContext        func(ctx context.Context, network, addr string) (net.Conn, error)
-	MailTLSConfig          *tls.Config
-	ExtraMailPorts         []int
-	ProxyURL               string
-	AllowHTTP              bool
-	SSRFGuard              *ssrf.Guard
-	KVStore                KVStore
-	EventSecret            []byte
-	ConfigJSON             []byte
-	ConfigDigest           string
+	PluginID                 string
+	Version                  string
+	Digest                   string
+	CoreVersion              string
+	Enabled                  bool
+	PackageBytes             []byte
+	Contents                 *URPlugContents // Optional pre-extracted contents
+	ApprovedHosts            []string
+	ApprovedHostCapabilities []string
+	ExplicitAllowedOrigins   []string
+	OAuthClientID            string
+	OAuthClientSecret        string
+	TokenProvider            TokenProvider
+	TokenURL                 string
+	GatewayURL               string
+	GatewayClient            *http.Client
+	OutboundClient           *http.Client
+	MailDialContext          func(ctx context.Context, network, addr string) (net.Conn, error)
+	MailTLSConfig            *tls.Config
+	ExtraMailPorts           []int
+	ProxyURL                 string
+	AllowHTTP                bool
+	SSRFGuard                *ssrf.Guard
+	KVStore                  KVStore
+	EventSecret              []byte
+	ConfigJSON               []byte
+	ConfigDigest             string
 }
 
 // PluginStatus summarizes the live runtime state of a loaded plugin.
@@ -296,6 +402,25 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		spec.Digest = hex.EncodeToString(sum[:])
 	}
 
+	coreVer := spec.CoreVersion
+	if coreVer == "" {
+		coreVer = "1.0.0"
+	}
+	compatReport := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), contents.Manifest.EffectiveCompatibility())
+	if !compatReport.Compatible {
+		return nil, &IncompatibleLoadError{
+			PluginID: spec.PluginID,
+			Report:   compatReport,
+		}
+	}
+
+	var approvedHostCaps []string
+	if spec.ApprovedHostCapabilities != nil {
+		approvedHostCaps = append([]string(nil), spec.ApprovedHostCapabilities...)
+	} else if contents.Manifest.SchemaVersion < 3 && len(contents.Manifest.HostCapabilities) == 0 {
+		approvedHostCaps = contents.Manifest.EffectiveHostCapabilities()
+	}
+
 	memMB := contents.Manifest.Wasm.MemoryMaxMB
 	if memMB <= 0 {
 		memMB = defaultMemoryMaxMB
@@ -338,21 +463,22 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	}
 
 	env := &HostEnv{
-		PluginID:               spec.PluginID,
-		GatewayURL:             spec.GatewayURL,
-		GatewayClient:          spec.GatewayClient,
-		OutboundClient:         spec.OutboundClient,
-		MailDialContext:        spec.MailDialContext,
-		MailTLSConfig:          spec.MailTLSConfig,
-		ExtraMailPorts:         append([]int(nil), spec.ExtraMailPorts...),
-		TokenProvider:          tokenProvider,
-		ApprovedHosts:          append([]string(nil), spec.ApprovedHosts...),
-		ExplicitAllowedOrigins: append([]string(nil), spec.ExplicitAllowedOrigins...),
-		ProxyURL:               spec.ProxyURL,
-		AllowHTTP:              spec.AllowHTTP,
-		SSRFGuard:              spec.SSRFGuard,
-		KVStore:                spec.KVStore,
-		Logger:                 logger,
+		PluginID:                 spec.PluginID,
+		GatewayURL:               spec.GatewayURL,
+		GatewayClient:            spec.GatewayClient,
+		OutboundClient:           spec.OutboundClient,
+		MailDialContext:          spec.MailDialContext,
+		MailTLSConfig:            spec.MailTLSConfig,
+		ExtraMailPorts:           append([]int(nil), spec.ExtraMailPorts...),
+		TokenProvider:            tokenProvider,
+		ApprovedHosts:            append([]string(nil), spec.ApprovedHosts...),
+		ApprovedHostCapabilities: approvedHostCaps,
+		ExplicitAllowedOrigins:   append([]string(nil), spec.ExplicitAllowedOrigins...),
+		ProxyURL:                 spec.ProxyURL,
+		AllowHTTP:                spec.AllowHTTP,
+		SSRFGuard:                spec.SSRFGuard,
+		KVStore:                  spec.KVStore,
+		Logger:                   logger,
 	}
 	hostFuncs := BuildHostFunctions(env)
 
@@ -377,6 +503,35 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	compiled, err := extism.NewCompiledPlugin(ctx, extismManifest, pluginCfg, hostFuncs)
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: compile wasm for %s: %w", spec.PluginID, err)
+	}
+
+	if len(contents.Manifest.Hooks) > 0 {
+		probeInst, probeErr := compiled.Instance(ctx, extism.PluginInstanceConfig{})
+		if probeErr != nil {
+			_ = compiled.Close(context.Background())
+			return nil, fmt.Errorf("pluginhost: instantiate %s for hook probe: %w", spec.PluginID, probeErr)
+		}
+		hasOnHook := probeInst.FunctionExists("on_hook")
+		_ = probeInst.Close(context.Background())
+		if !hasOnHook {
+			_ = compiled.Close(context.Background())
+			return nil, &IncompatibleLoadError{
+				PluginID: spec.PluginID,
+				Report: contracts.CompatibilityReport{
+					Compatible:     false,
+					CheckedCoreVer: coreVer,
+					CheckedAt:      time.Now().UTC(),
+					FailedContracts: []contracts.FailedContract{
+						{
+							Kind:     "hook_export",
+							ID:       "on_hook",
+							Required: "exported",
+							Actual:   "missing",
+						},
+					},
+				},
+			}
+		}
 	}
 
 	if logger == nil {
@@ -614,6 +769,7 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		existing.spec.Digest == spec.Digest &&
 		existing.spec.ConfigDigest == spec.ConfigDigest &&
 		slicesEqual(existing.spec.ApprovedHosts, spec.ApprovedHosts) &&
+		slicesEqual(existing.spec.ApprovedHostCapabilities, spec.ApprovedHostCapabilities) &&
 		existing.spec.OAuthClientID == spec.OAuthClientID &&
 		existing.spec.OAuthClientSecret == spec.OAuthClientSecret {
 		return nil

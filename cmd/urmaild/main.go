@@ -498,9 +498,17 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		Logger:              logger.Named("gateway"),
 		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
 		MCPResourceBaseURL:  baseURL,
+		CoreVersion:         version,
 	})
 	if gwErr != nil {
 		return fail(fmt.Errorf("initialize gateway: %w", gwErr))
+	}
+	if err := gw.RunBootCompatibilityCheck(ctx, func(_ context.Context) {
+		if reconcilePipeline != nil {
+			reconcilePipeline.Trigger()
+		}
+	}); err != nil {
+		return fail(fmt.Errorf("run boot plugin compatibility check: %w", err))
 	}
 	gw.MountRoutes(engine)
 	gw.StartBackground(ctx)

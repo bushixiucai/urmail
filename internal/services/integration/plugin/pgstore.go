@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 const pluginChangedChannel = "urmail_plugin_changed"
@@ -26,9 +28,88 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 }
 
 var (
-	_ Store   = (*PGStore)(nil)
-	_ V2Store = (*PGStore)(nil)
+	_ Store       = (*PGStore)(nil)
+	_ V2Store     = (*PGStore)(nil)
+	_ CompatStore = (*PGStore)(nil)
 )
+
+const pluginSelectColumns = `id,
+		        COALESCE(NULLIF(active_version, ''), version),
+		        COALESCE(active_version, ''),
+		        COALESCE(publisher, ''),
+		        image_digest,
+		        manifest,
+		        approved_by_operator,
+		        enabled,
+		        COALESCE(approved_scopes, '{}'),
+		        COALESCE(approved_hosts, '{}'),
+		        COALESCE(approved_host_capabilities, '{}'),
+		        COALESCE(approved_hooks, '[]'::jsonb),
+		        COALESCE(oauth_client_id, ''),
+		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
+		        COALESCE(last_error, ''),
+		        incompatible_reason,
+		        COALESCE(checked_core_version, ''),
+		        COALESCE(was_enabled_before_incompat, false),
+		        COALESCE(NULLIF(domain_scope, ''), 'all'),
+		        COALESCE(auto_update, false),
+		        safe_mode_ack_at,
+		        installed_at,
+		        COALESCE(updated_at, installed_at)`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanPluginRecord(row rowScanner) (PluginRecord, error) {
+	var rec PluginRecord
+	var manifestBytes []byte
+	var approvedHooksBytes []byte
+	var incompatBytes []byte
+	if err := row.Scan(
+		&rec.ID,
+		&rec.Version,
+		&rec.ActiveVersion,
+		&rec.Publisher,
+		&rec.ImageDigest,
+		&manifestBytes,
+		&rec.ApprovedByOperator,
+		&rec.Enabled,
+		&rec.ApprovedScopes,
+		&rec.ApprovedHosts,
+		&rec.ApprovedHostCapabilities,
+		&approvedHooksBytes,
+		&rec.OAuthClientID,
+		&rec.Status,
+		&rec.LastError,
+		&incompatBytes,
+		&rec.CheckedCoreVersion,
+		&rec.WasEnabledBeforeIncompat,
+		&rec.DomainScope,
+		&rec.AutoUpdate,
+		&rec.SafeModeAckAt,
+		&rec.InstalledAt,
+		&rec.UpdatedAt,
+	); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+	}
+	if len(approvedHooksBytes) > 0 && string(approvedHooksBytes) != "null" {
+		if err := json.Unmarshal(approvedHooksBytes, &rec.ApprovedHooks); err != nil {
+			return PluginRecord{}, fmt.Errorf("plugin: unmarshal approved_hooks: %w", err)
+		}
+	}
+	if len(incompatBytes) > 0 && string(incompatBytes) != "null" {
+		var rep contracts.CompatibilityReport
+		if err := json.Unmarshal(incompatBytes, &rep); err != nil {
+			return PluginRecord{}, fmt.Errorf("plugin: unmarshal incompatible_reason: %w", err)
+		}
+		rec.IncompatibleReason = &rep
+	}
+	return rec, nil
+}
 
 func (s *PGStore) checkPool() error {
 	if s == nil || s.pool == nil {
@@ -81,6 +162,69 @@ func syncEventSubscriptionsTx(ctx context.Context, tx pgx.Tx, pluginID string, e
 	return nil
 }
 
+func syncPluginHooksTx(ctx context.Context, tx pgx.Tx, pluginID string, hooks []HookManifest, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_hooks WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, h := range hooks {
+		priority := h.Priority
+		if priority == 0 {
+			priority = 100
+		}
+		timeoutMS := h.TimeoutMS
+		if timeoutMS <= 0 {
+			timeoutMS = 1000
+		}
+		failPolicy := h.FailPolicy
+		if failPolicy == "" {
+			failPolicy = FailPolicyOpen
+		}
+		contractVer := parseContractVersion(h.Stage)
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_hooks
+			 (plugin_id, stage, contract_version, priority, timeout_ms, fail_policy, security_critical, enabled)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			 ON CONFLICT (plugin_id, stage) DO UPDATE SET
+			   contract_version = EXCLUDED.contract_version,
+			   priority = EXCLUDED.priority,
+			   timeout_ms = EXCLUDED.timeout_ms,
+			   fail_policy = EXCLUDED.fail_policy,
+			   security_critical = EXCLUDED.security_critical,
+			   enabled = EXCLUDED.enabled`,
+			pluginID, h.Stage, contractVer, priority, timeoutMS, failPolicy, h.SecurityCritical, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncPluginCapabilitiesTx(ctx context.Context, tx pgx.Tx, pluginID string, provides []string, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, capID := range provides {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_capabilities (plugin_id, capability, is_default, priority, enabled)
+			 VALUES ($1, $2, false, 100, $3)
+			 ON CONFLICT (plugin_id, capability) DO UPDATE SET enabled = EXCLUDED.enabled`,
+			pluginID, capID, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseContractVersion(id string) int {
+	if idx := strings.LastIndexByte(id, '@'); idx >= 0 && idx+1 < len(id) {
+		if v, err := strconv.Atoi(id[idx+1:]); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 1
+}
+
 // UpsertPlugin inserts or updates a plugin record and replaces its declared hooks and UI slots.
 func (s *PGStore) UpsertPlugin(ctx context.Context, rec PluginRecord) error {
 	if err := s.checkPool(); err != nil {
@@ -124,40 +268,17 @@ func (s *PGStore) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 	if err := s.checkPool(); err != nil {
 		return PluginRecord{}, err
 	}
-	var rec PluginRecord
-	var manifestBytes []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT id,
-		        COALESCE(NULLIF(active_version, ''), version),
-		        COALESCE(active_version, ''),
-		        COALESCE(publisher, ''),
-		        image_digest,
-		        manifest,
-		        approved_by_operator,
-		        enabled,
-		        COALESCE(approved_scopes, '{}'),
-		        COALESCE(approved_hosts, '{}'),
-		        COALESCE(oauth_client_id, ''),
-		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
-		        COALESCE(last_error, ''),
-		        installed_at,
-		        COALESCE(updated_at, installed_at)
+	rec, err := scanPluginRecord(s.pool.QueryRow(ctx,
+		`SELECT `+pluginSelectColumns+`
 		 FROM integration.plugins
 		 WHERE id = $1`,
 		pluginID,
-	).Scan(
-		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.Publisher, &rec.ImageDigest, &manifestBytes,
-		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts, &rec.OAuthClientID,
-		&rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-	)
+	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PluginRecord{}, ErrPluginNotFound
 	}
 	if err != nil {
 		return PluginRecord{}, err
-	}
-	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 	}
 	return rec, nil
 }
@@ -168,21 +289,7 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id,
-		        COALESCE(NULLIF(active_version, ''), version),
-		        COALESCE(active_version, ''),
-		        COALESCE(publisher, ''),
-		        image_digest,
-		        manifest,
-		        approved_by_operator,
-		        enabled,
-		        COALESCE(approved_scopes, '{}'),
-		        COALESCE(approved_hosts, '{}'),
-		        COALESCE(oauth_client_id, ''),
-		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
-		        COALESCE(last_error, ''),
-		        installed_at,
-		        COALESCE(updated_at, installed_at)
+		`SELECT `+pluginSelectColumns+`
 		 FROM integration.plugins
 		 ORDER BY id ASC`,
 	)
@@ -193,17 +300,9 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 
 	var out []PluginRecord
 	for rows.Next() {
-		var rec PluginRecord
-		var manifestBytes []byte
-		if err := rows.Scan(
-			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.Publisher, &rec.ImageDigest, &manifestBytes,
-			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts, &rec.OAuthClientID,
-			&rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-		); err != nil {
+		rec, err := scanPluginRecord(rows)
+		if err != nil {
 			return nil, err
-		}
-		if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-			return nil, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 		}
 		out = append(out, rec)
 	}
@@ -437,35 +536,9 @@ func (s *PGStore) GetPackage(ctx context.Context, pluginID, version string) (Pac
 	return rec, nil
 }
 
-// GetPluginV2 returns a plugin with all v2 runtime/security columns.
+// GetPluginV2 returns a plugin with all v2/v3 runtime, compatibility, and security columns.
 func (s *PGStore) GetPluginV2(ctx context.Context, pluginID string) (PluginRecord, error) {
-	if err := s.checkPool(); err != nil {
-		return PluginRecord{}, err
-	}
-	var rec PluginRecord
-	var manifestBytes []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, version, active_version, image_digest, manifest, publisher,
-		        approved_by_operator, enabled, approved_scopes, approved_hosts,
-		        oauth_client_id, status, last_error, installed_at, updated_at
-		 FROM integration.plugins
-		 WHERE id = $1`,
-		pluginID,
-	).Scan(
-		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
-		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
-		&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PluginRecord{}, ErrPluginNotFound
-	}
-	if err != nil {
-		return PluginRecord{}, err
-	}
-	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
-	}
-	return rec, nil
+	return s.GetPlugin(ctx, pluginID)
 }
 
 // RollbackPlugin switches integration.plugins to a previously installed package version.
@@ -499,9 +572,7 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 	}
 
-	var rec PluginRecord
-	var outManifestBytes []byte
-	err = tx.QueryRow(ctx,
+	rec, err := scanPluginRecord(tx.QueryRow(ctx,
 		`UPDATE integration.plugins
 		 SET version = $2,
 		     active_version = $2,
@@ -510,15 +581,9 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 		     manifest = $5,
 		     updated_at = now()
 		 WHERE id = $1
-		 RETURNING id, version, active_version, image_digest, manifest, publisher,
-		           approved_by_operator, enabled, approved_scopes, approved_hosts,
-		           oauth_client_id, status, last_error, installed_at, updated_at`,
+		 RETURNING `+pluginSelectColumns,
 		pluginID, targetVersion, pkgDigest, pkgPublisher, pkgManifestBytes,
-	).Scan(
-		&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &outManifestBytes, &rec.Publisher,
-		&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
-		&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-	)
+	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PluginRecord{}, ErrPluginNotFound
 	}
@@ -528,6 +593,12 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	rec.Manifest = manifest
 
 	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, rec.Enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := syncPluginHooksTx(ctx, tx, pluginID, manifest.Hooks, rec.Enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, manifest.Provides, rec.Enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
@@ -564,9 +635,8 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 	}
 
 	var rec PluginRecord
-	var manifestBytes []byte
 	if enabled {
-		err = tx.QueryRow(ctx,
+		rec, err = scanPluginRecord(tx.QueryRow(ctx,
 			`UPDATE integration.plugins
 			 SET approved_by_operator = true,
 			     enabled = true,
@@ -575,33 +645,24 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 			     oauth_client_id = CASE WHEN $4 <> '' THEN $4 ELSE oauth_client_id END,
 			     status = $5,
 			     last_error = '',
+			     incompatible_reason = NULL,
+			     was_enabled_before_incompat = false,
 			     updated_at = now()
 			 WHERE id = $1
-			 RETURNING id, version, active_version, image_digest, manifest, publisher,
-			           approved_by_operator, enabled, approved_scopes, approved_hosts,
-			           oauth_client_id, status, last_error, installed_at, updated_at`,
+			 RETURNING `+pluginSelectColumns,
 			pluginID, approvedScopes, approvedHosts, oauthClientID, status,
-		).Scan(
-			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
-			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
-			&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-		)
+		))
 	} else {
-		err = tx.QueryRow(ctx,
+		rec, err = scanPluginRecord(tx.QueryRow(ctx,
 			`UPDATE integration.plugins
 			 SET enabled = false,
 			     status = 'stopped',
+			     was_enabled_before_incompat = false,
 			     updated_at = now()
 			 WHERE id = $1
-			 RETURNING id, version, active_version, image_digest, manifest, publisher,
-			           approved_by_operator, enabled, approved_scopes, approved_hosts,
-			           oauth_client_id, status, last_error, installed_at, updated_at`,
+			 RETURNING `+pluginSelectColumns,
 			pluginID,
-		).Scan(
-			&rec.ID, &rec.Version, &rec.ActiveVersion, &rec.ImageDigest, &manifestBytes, &rec.Publisher,
-			&rec.ApprovedByOperator, &rec.Enabled, &rec.ApprovedScopes, &rec.ApprovedHosts,
-			&rec.OAuthClientID, &rec.Status, &rec.LastError, &rec.InstalledAt, &rec.UpdatedAt,
-		)
+		))
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PluginRecord{}, ErrPluginNotFound
@@ -609,11 +670,39 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+
+	if enabled {
+		approvedCaps := rec.Manifest.EffectiveHostCapabilities()
+		if approvedCaps == nil {
+			approvedCaps = []string{}
+		}
+		hooksJSON, err := json.Marshal(rec.Manifest.Hooks)
+		if err != nil {
+			return PluginRecord{}, err
+		}
+		if len(rec.Manifest.Hooks) == 0 {
+			hooksJSON = []byte("[]")
+		}
+		rec, err = scanPluginRecord(tx.QueryRow(ctx,
+			`UPDATE integration.plugins
+			 SET approved_host_capabilities = $2,
+			     approved_hooks = $3
+			 WHERE id = $1
+			 RETURNING `+pluginSelectColumns,
+			pluginID, approvedCaps, hooksJSON,
+		))
+		if err != nil {
+			return PluginRecord{}, err
+		}
 	}
 
 	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := syncPluginHooksTx(ctx, tx, pluginID, rec.Manifest.Hooks, enabled); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, rec.Manifest.Provides, enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
@@ -1183,4 +1272,214 @@ func (s *PGStore) RespondApprovalChallenge(ctx context.Context, challengeID, tok
 		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
 	}
 	return out, err
+}
+
+// --- CompatStore implementation ---
+
+// SetPluginCompatState updates v3 compatibility state, optional approved permissions,
+// and optionally synchronizes event subscriptions, hooks, and capabilities.
+func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, state CompatStateUpdate) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	var incompatParam any
+	if state.IncompatibleReason != nil {
+		b, err := json.Marshal(state.IncompatibleReason)
+		if err != nil {
+			return PluginRecord{}, fmt.Errorf("plugin: marshal incompatible_reason: %w", err)
+		}
+		incompatParam = b
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var rec PluginRecord
+	if state.UpdateApprovedPermissions {
+		scopes := state.ApprovedScopes
+		if scopes == nil {
+			scopes = []string{}
+		}
+		hosts := state.ApprovedHosts
+		if hosts == nil {
+			hosts = []string{}
+		}
+		hostCaps := state.ApprovedHostCapabilities
+		if hostCaps == nil {
+			hostCaps = []string{}
+		}
+		hooksJSON := []byte("[]")
+		if len(state.ApprovedHooks) > 0 {
+			hooksJSON, err = json.Marshal(state.ApprovedHooks)
+			if err != nil {
+				return PluginRecord{}, fmt.Errorf("plugin: marshal approved_hooks: %w", err)
+			}
+		}
+		rec, err = scanPluginRecord(tx.QueryRow(ctx,
+			`UPDATE integration.plugins
+			 SET status = $2,
+			     enabled = $3,
+			     approved_by_operator = COALESCE($4, approved_by_operator),
+			     incompatible_reason = $5,
+			     checked_core_version = $6,
+			     was_enabled_before_incompat = $7,
+			     approved_scopes = $8,
+			     approved_hosts = $9,
+			     approved_host_capabilities = $10,
+			     approved_hooks = $11,
+			     updated_at = now()
+			 WHERE id = $1
+			 RETURNING `+pluginSelectColumns,
+			pluginID, state.Status, state.Enabled, state.ApprovedByOperator,
+			incompatParam, state.CheckedCoreVersion, state.WasEnabledBeforeIncompat,
+			scopes, hosts, hostCaps, hooksJSON,
+		))
+	} else {
+		rec, err = scanPluginRecord(tx.QueryRow(ctx,
+			`UPDATE integration.plugins
+			 SET status = $2,
+			     enabled = $3,
+			     approved_by_operator = COALESCE($4, approved_by_operator),
+			     incompatible_reason = $5,
+			     checked_core_version = $6,
+			     was_enabled_before_incompat = $7,
+			     updated_at = now()
+			 WHERE id = $1
+			 RETURNING `+pluginSelectColumns,
+			pluginID, state.Status, state.Enabled, state.ApprovedByOperator,
+			incompatParam, state.CheckedCoreVersion, state.WasEnabledBeforeIncompat,
+		))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
+	if state.SyncSubscriptionsAndHooks {
+		if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, state.Enabled); err != nil {
+			return PluginRecord{}, err
+		}
+		if err := syncPluginHooksTx(ctx, tx, pluginID, rec.Manifest.Hooks, state.Enabled); err != nil {
+			return PluginRecord{}, err
+		}
+		if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, rec.Manifest.Provides, state.Enabled); err != nil {
+			return PluginRecord{}, err
+		}
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return PluginRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+// SyncPluginHooksAndCapabilities synchronizes integration.plugin_hooks and integration.plugin_capabilities.
+func (s *PGStore) SyncPluginHooksAndCapabilities(ctx context.Context, pluginID string, manifest Manifest, enabled bool) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, enabled); err != nil {
+		return err
+	}
+	if err := syncPluginHooksTx(ctx, tx, pluginID, manifest.Hooks, enabled); err != nil {
+		return err
+	}
+	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, manifest.Provides, enabled); err != nil {
+		return err
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// UpsertHookStageSafeMode activates or updates safe mode for a hook stage (D-E11).
+func (s *PGStore) UpsertHookStageSafeMode(ctx context.Context, stage string, reason json.RawMessage) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	if len(reason) == 0 {
+		reason = json.RawMessage(`{}`)
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO integration.hook_stage_safe_mode (stage, reason, entered_at, acked_by, acked_at)
+		 VALUES ($1, $2, now(), NULL, NULL)
+		 ON CONFLICT (stage) DO UPDATE SET
+		   reason = EXCLUDED.reason,
+		   entered_at = now(),
+		   acked_by = NULL,
+		   acked_at = NULL`,
+		stage, []byte(reason),
+	)
+	return err
+}
+
+// DeleteHookStageSafeMode clears safe mode for a hook stage.
+func (s *PGStore) DeleteHookStageSafeMode(ctx context.Context, stage string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM integration.hook_stage_safe_mode WHERE stage = $1`, stage)
+	return err
+}
+
+// ListHookStageSafeModes returns all hook stages currently in safe mode.
+func (s *PGStore) ListHookStageSafeModes(ctx context.Context) ([]HookStageSafeModeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT stage, reason, entered_at, acked_by, acked_at
+		 FROM integration.hook_stage_safe_mode
+		 ORDER BY stage ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []HookStageSafeModeRecord
+	for rows.Next() {
+		var rec HookStageSafeModeRecord
+		var reasonBytes []byte
+		if err := rows.Scan(&rec.Stage, &reasonBytes, &rec.EnteredAt, &rec.AckedBy, &rec.AckedAt); err != nil {
+			return nil, err
+		}
+		rec.Reason = json.RawMessage(reasonBytes)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// AckHookStageSafeMode records operator acknowledgement of a hook stage safe mode.
+func (s *PGStore) AckHookStageSafeMode(ctx context.Context, stage string, actorUserID int64) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE integration.hook_stage_safe_mode
+		 SET acked_by = $2, acked_at = now()
+		 WHERE stage = $1`,
+		stage, actorUserID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrSafeModeStageNotFound
+	}
+	return nil
 }

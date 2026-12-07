@@ -812,6 +812,8 @@ func New(opts Options) *gin.Engine {
 		systemProbes.GET("/system/caddy-sites/:id/releases", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ListReleases)
 		systemProbes.POST("/system/caddy-sites/:id/releases/rollback", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.RollbackRelease)
 		systemProbes.GET("/system/caddy-sites/:id/logs", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.QueryLogs)
+		upgradeCheckHandler := &handlers.UpgradeCheckHandler{PlatformPool: opts.PlatformPool}
+		systemProbes.POST("/console/system/upgrade-check", middleware.RequirePermission(rbac.PermPluginsRead), upgradeCheckHandler.Post)
 
 		platformOps := v1.Group("")
 		if opts.Audit != nil {

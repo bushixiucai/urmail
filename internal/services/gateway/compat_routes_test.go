@@ -1,0 +1,482 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+)
+
+type compatMemPluginStore struct {
+	*memPluginStore
+	packages       map[string][]plugin.PackageRecord
+	safeModeStages map[string]plugin.HookStageSafeModeRecord
+}
+
+var (
+	_ plugin.Store       = (*compatMemPluginStore)(nil)
+	_ plugin.V2Store     = (*compatMemPluginStore)(nil)
+	_ plugin.CompatStore = (*compatMemPluginStore)(nil)
+)
+
+func (m *compatMemPluginStore) SavePackage(_ context.Context, pkg plugin.PackageRecord) (plugin.PackageRecord, error) {
+	m.packages[pkg.PluginID] = append(m.packages[pkg.PluginID], pkg)
+	return pkg, nil
+}
+func (m *compatMemPluginStore) ListPackages(_ context.Context, pluginID string) ([]plugin.PackageRecord, error) {
+	return m.packages[pluginID], nil
+}
+func (m *compatMemPluginStore) GetPackage(_ context.Context, pluginID, version string) (plugin.PackageRecord, error) {
+	for _, pkg := range m.packages[pluginID] {
+		if pkg.Version == version {
+			return pkg, nil
+		}
+	}
+	return plugin.PackageRecord{}, plugin.ErrPackageNotFound
+}
+func (m *compatMemPluginStore) RollbackPlugin(_ context.Context, pluginID, targetVersion string) (plugin.PluginRecord, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.Version = targetVersion
+	p.ActiveVersion = targetVersion
+	m.plugins[pluginID] = p
+	return p, nil
+}
+func (m *compatMemPluginStore) GetPluginV2(ctx context.Context, pluginID string) (plugin.PluginRecord, error) {
+	return m.GetPlugin(ctx, pluginID)
+}
+func (m *compatMemPluginStore) SetPluginEnabledV2(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (plugin.PluginRecord, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.Enabled = enabled
+	p.ApprovedScopes = slices.Clone(approvedScopes)
+	p.ApprovedHosts = slices.Clone(approvedHosts)
+	if oauthClientID != "" {
+		p.OAuthClientID = oauthClientID
+	}
+	if enabled {
+		p.Status = plugin.StatusRunning
+		p.ApprovedByOperator = true
+	} else {
+		p.Status = plugin.StatusStopped
+	}
+	m.plugins[pluginID] = p
+	return p, nil
+}
+func (m *compatMemPluginStore) GetConfigEncryptedV2(_ context.Context, _ string) (string, error) {
+	return "", nil
+}
+func (m *compatMemPluginStore) SetConfigEncryptedV2(_ context.Context, _, _ string) error {
+	return nil
+}
+func (m *compatMemPluginStore) UpsertTrustedPublisher(_ context.Context, rec plugin.TrustedPublisherRecord) (plugin.TrustedPublisherRecord, error) {
+	return rec, nil
+}
+func (m *compatMemPluginStore) ListTrustedPublishers(_ context.Context) ([]plugin.TrustedPublisherRecord, error) {
+	return nil, nil
+}
+func (m *compatMemPluginStore) GetTrustedPublisher(_ context.Context, _ string) (plugin.TrustedPublisherRecord, error) {
+	return plugin.TrustedPublisherRecord{}, plugin.ErrUntrustedPublisher
+}
+func (m *compatMemPluginStore) DeleteTrustedPublisher(_ context.Context, _ string) error {
+	return nil
+}
+func (m *compatMemPluginStore) UpsertAccountLink(_ context.Context, rec plugin.AccountLinkRecord) (plugin.AccountLinkRecord, error) {
+	return rec, nil
+}
+func (m *compatMemPluginStore) GetAccountLink(_ context.Context, _, _ int64) (plugin.AccountLinkRecord, error) {
+	return plugin.AccountLinkRecord{}, plugin.ErrAccountLinkNotFound
+}
+func (m *compatMemPluginStore) ListAccountLinks(_ context.Context, _ int64, _ plugin.AccountLinkFilter) ([]plugin.AccountLinkRecord, error) {
+	return nil, nil
+}
+func (m *compatMemPluginStore) UpdateAccountLink(_ context.Context, _, _ int64, _ json.RawMessage, _ *bool) (plugin.AccountLinkRecord, error) {
+	return plugin.AccountLinkRecord{}, nil
+}
+func (m *compatMemPluginStore) RevokeAccountLink(_ context.Context, _, _ int64) error {
+	return nil
+}
+func (m *compatMemPluginStore) CreateBindToken(_ context.Context, rec plugin.BindTokenRecord) (plugin.BindTokenRecord, error) {
+	return rec, nil
+}
+func (m *compatMemPluginStore) GetBindToken(_ context.Context, _ int64, _ string) (plugin.BindTokenRecord, error) {
+	return plugin.BindTokenRecord{}, plugin.ErrBindTokenInvalid
+}
+func (m *compatMemPluginStore) ConsumeBindToken(_ context.Context, _ int64, _, _ string, _ *int64, _ json.RawMessage) (plugin.AccountLinkRecord, error) {
+	return plugin.AccountLinkRecord{}, nil
+}
+func (m *compatMemPluginStore) CancelBindToken(_ context.Context, _ int64, _ string) error {
+	return nil
+}
+func (m *compatMemPluginStore) KVGet(_ context.Context, _, _ string) (plugin.KVRecord, error) {
+	return plugin.KVRecord{}, plugin.ErrKVNotFound
+}
+func (m *compatMemPluginStore) KVPut(_ context.Context, _, _ string, _ []byte, _ *time.Time) error {
+	return nil
+}
+func (m *compatMemPluginStore) KVDelete(_ context.Context, _, _ string) error { return nil }
+func (m *compatMemPluginStore) KVList(_ context.Context, _, _ string, _ int) ([]plugin.KVRecord, error) {
+	return nil, nil
+}
+func (m *compatMemPluginStore) CreateApprovalChallenge(_ context.Context, rec plugin.ApprovalChallengeRecord) (plugin.ApprovalChallengeRecord, error) {
+	return rec, nil
+}
+func (m *compatMemPluginStore) RespondApprovalChallenge(_ context.Context, _, _, _ string) (plugin.ApprovalChallengeRecord, error) {
+	return plugin.ApprovalChallengeRecord{}, nil
+}
+func (m *compatMemPluginStore) SetPluginCompatState(_ context.Context, pluginID string, state plugin.CompatStateUpdate) (plugin.PluginRecord, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.Status = state.Status
+	p.Enabled = state.Enabled
+	if state.ApprovedByOperator != nil {
+		p.ApprovedByOperator = *state.ApprovedByOperator
+	}
+	p.IncompatibleReason = state.IncompatibleReason
+	p.CheckedCoreVersion = state.CheckedCoreVersion
+	p.WasEnabledBeforeIncompat = state.WasEnabledBeforeIncompat
+	if state.UpdateApprovedPermissions {
+		p.ApprovedScopes = slices.Clone(state.ApprovedScopes)
+		p.ApprovedHosts = slices.Clone(state.ApprovedHosts)
+		p.ApprovedHostCapabilities = slices.Clone(state.ApprovedHostCapabilities)
+		p.ApprovedHooks = slices.Clone(state.ApprovedHooks)
+	}
+	m.plugins[pluginID] = p
+	return p, nil
+}
+func (m *compatMemPluginStore) SyncPluginHooksAndCapabilities(_ context.Context, _ string, _ plugin.Manifest, _ bool) error {
+	return nil
+}
+func (m *compatMemPluginStore) UpsertHookStageSafeMode(_ context.Context, stage string, reason json.RawMessage) error {
+	m.safeModeStages[stage] = plugin.HookStageSafeModeRecord{Stage: stage, Reason: reason, EnteredAt: time.Now().UTC()}
+	return nil
+}
+func (m *compatMemPluginStore) DeleteHookStageSafeMode(_ context.Context, stage string) error {
+	delete(m.safeModeStages, stage)
+	return nil
+}
+func (m *compatMemPluginStore) ListHookStageSafeModes(_ context.Context) ([]plugin.HookStageSafeModeRecord, error) {
+	out := make([]plugin.HookStageSafeModeRecord, 0, len(m.safeModeStages))
+	for _, sm := range m.safeModeStages {
+		out = append(out, sm)
+	}
+	return out, nil
+}
+func (m *compatMemPluginStore) AckHookStageSafeMode(_ context.Context, stage string, actorUserID int64) error {
+	sm, ok := m.safeModeStages[stage]
+	if !ok {
+		return plugin.ErrSafeModeStageNotFound
+	}
+	now := time.Now().UTC()
+	sm.AckedBy = &actorUserID
+	sm.AckedAt = &now
+	m.safeModeStages[stage] = sm
+	return nil
+}
+
+func buildCompatTestArchive(t *testing.T, manifest plugin.Manifest, wasmBytes []byte) []byte {
+	t.Helper()
+	manifestRaw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	b, _, _, err := plugin.PackArchive(plugin.PackageArchive{
+		ManifestRaw: manifestRaw,
+		WasmBytes:   wasmBytes,
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	return b
+}
+
+func TestNormalizeCoreVersion(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "1.0.0"},
+		{"dev", "1.0.0"},
+		{"DEV", "1.0.0"},
+		{"not-semver", "1.0.0"},
+		{"1.2.3", "1.2.3"},
+		{"v2.1.0", "2.1.0"},
+	}
+	for _, tc := range cases {
+		if got := normalizeCoreVersion(tc.in); got != tc.want {
+			t.Errorf("normalizeCoreVersion(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRunBootCompatibilityCheck_NilSafe(t *testing.T) {
+	svc, err := New(Options{CoreVersion: "dev"})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+	if err := svc.RunBootCompatibilityCheck(context.Background(), nil); err != nil {
+		t.Fatalf("expected nil error when plugins service is nil, got %v", err)
+	}
+}
+
+func TestOpenAPIPluginCompatRoutes(t *testing.T) {
+	store := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: map[string]plugin.PluginRecord{
+				"ready-plugin": {
+					ID:                       "ready-plugin",
+					Version:                  "1.0.0",
+					ActiveVersion:            "1.0.0",
+					Status:                   plugin.StatusReadyToRestore,
+					ApprovedByOperator:       true,
+					WasEnabledBeforeIncompat: true,
+					ApprovedScopes:           []string{"mail:read"},
+					ApprovedHosts:            []string{"api.example.com"},
+					ApprovedHostCapabilities: []string{"core:api@1"},
+					DomainScope:              "all",
+					AutoUpdate:               true,
+					WarningUntested:          true,
+					CheckedCoreVersion:       "1.0.0",
+					Manifest: plugin.Manifest{
+						SchemaVersion:    3,
+						ID:               "ready-plugin",
+						Version:          "1.0.0",
+						Scopes:           []string{"mail:read"},
+						AllowedHosts:     []string{"api.example.com"},
+						HostCapabilities: []string{"core:api@1"},
+						Compatibility: &plugin.CompatibilityManifest{
+							HostABI:       ">=2.0.0 <3.0.0",
+							HostAPI:       ">=1.0.0 <2.0.0",
+							UrmailVersion: ">=1.0.0",
+						},
+					},
+				},
+				"reapprove-plugin": {
+					ID:                       "reapprove-plugin",
+					Version:                  "2.0.0",
+					ActiveVersion:            "2.0.0",
+					Status:                   plugin.StatusPendingReapproval,
+					WasEnabledBeforeIncompat: true,
+					ApprovedScopes:           []string{"mail:read"},
+					Manifest: plugin.Manifest{
+						SchemaVersion: 3,
+						ID:            "reapprove-plugin",
+						Version:       "2.0.0",
+						Scopes:        []string{"mail:read", "mail:send"},
+						AllowedHosts:  []string{"api.example.com"},
+						Compatibility: &plugin.CompatibilityManifest{
+							HostABI:       ">=2.0.0 <3.0.0",
+							HostAPI:       ">=1.0.0 <2.0.0",
+							UrmailVersion: ">=1.0.0",
+						},
+					},
+				},
+			},
+		},
+		packages: make(map[string][]plugin.PackageRecord),
+		safeModeStages: map[string]plugin.HookStageSafeModeRecord{
+			"smtp.inbound@1": {
+				Stage:  "smtp.inbound@1",
+				Reason: json.RawMessage(`{"plugin_id":"broken"}`),
+			},
+		},
+	}
+	store.plugins["broken-incompat"] = plugin.PluginRecord{
+		ID:     "broken-incompat",
+		Status: plugin.StatusDisabledIncompatible,
+		ApprovedHooks: []plugin.HookManifest{
+			{Stage: "smtp.inbound@1", SecurityCritical: true, FailPolicy: plugin.FailPolicyClosed},
+		},
+	}
+	pluginSvc, err := plugin.NewService(store, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Plugins: pluginSvc,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:   1,
+					TenantID: 1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"plugins:read", "plugins:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	t.Run("GET /plugins includes v3 compat fields", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins", nil)
+		req.Header.Set("Authorization", "Bearer session-tok")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var body struct {
+			Plugins []map[string]any `json:"plugins"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(body.Plugins) != 3 {
+			t.Fatalf("expected 3 plugins, got %d", len(body.Plugins))
+		}
+		var foundReady bool
+		for _, pl := range body.Plugins {
+			if pl["id"] == "ready-plugin" {
+				foundReady = true
+				if pl["checked_core_version"] != "1.0.0" {
+					t.Fatalf("expected checked_core_version 1.0.0, got %v", pl["checked_core_version"])
+				}
+				if pl["was_enabled_before_incompat"] != true {
+					t.Fatalf("expected was_enabled_before_incompat=true, got %v", pl["was_enabled_before_incompat"])
+				}
+				if pl["domain_scope"] != "all" {
+					t.Fatalf("expected domain_scope=all, got %v", pl["domain_scope"])
+				}
+				if pl["auto_update"] != true || pl["warning_untested"] != true {
+					t.Fatalf("expected auto_update & warning_untested true, got %v / %v", pl["auto_update"], pl["warning_untested"])
+				}
+			}
+		}
+		if !foundReady {
+			t.Fatal("ready-plugin missing from GET /plugins")
+		}
+	})
+
+	t.Run("POST /plugins/:id/restore ready_to_restore without step-up", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/ready-plugin/restore", nil)
+		req.Header.Set("Authorization", "Bearer session-tok")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("POST /plugins/:id/restore pending_reapproval requires step-up and approve_expanded", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/reapprove-plugin/restore", bytes.NewBufferString(`{"approve_expanded":true}`))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 without step-up, got %d: %s", w.Code, w.Body.String())
+		}
+
+		req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/reapprove-plugin/restore", bytes.NewBufferString(`{"approve_expanded":false}`))
+		req2.Header.Set("Authorization", "Bearer session-tok")
+		req2.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w2 := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w2, req2)
+		if w2.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 without approve_expanded, got %d: %s", w2.Code, w2.Body.String())
+		}
+
+		req3 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/reapprove-plugin/restore", bytes.NewBufferString(`{"approve_expanded":true}`))
+		req3.Header.Set("Authorization", "Bearer session-tok")
+		req3.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w3 := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w3, req3)
+		if w3.Code != http.StatusOK {
+			t.Fatalf("expected 200 with step-up and approve_expanded, got %d: %s", w3.Code, w3.Body.String())
+		}
+	})
+
+	t.Run("GET /plugins/safe-mode and POST /plugins/safe-mode/:stage/ack", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/safe-mode", nil)
+		req.Header.Set("Authorization", "Bearer session-tok")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Stages []plugin.HookStageSafeModeRecord `json:"stages"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(resp.Stages) != 1 || resp.Stages[0].Stage != "smtp.inbound@1" {
+			t.Fatalf("unexpected stages: %+v", resp.Stages)
+		}
+
+		ackReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/safe-mode/smtp.inbound@1/ack", nil)
+		ackReq.Header.Set("Authorization", "Bearer session-tok")
+		ackReq.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		ackW := httptest.NewRecorder()
+		svc.Router().ServeHTTP(ackW, ackReq)
+		if ackW.Code != http.StatusOK {
+			t.Fatalf("expected 200 on ack, got %d: %s", ackW.Code, ackW.Body.String())
+		}
+	})
+
+	t.Run("POST /plugins returns 422 PLUGIN_INCOMPATIBLE for incompatible archive", func(t *testing.T) {
+		archive := buildCompatTestArchive(t, plugin.Manifest{
+			SchemaVersion: 3,
+			ID:            "future-bot",
+			Name:          "Future Bot",
+			Version:       "1.0.0",
+			Publisher:     "acme",
+			Compatibility: &plugin.CompatibilityManifest{
+				HostABI:       ">=99.0.0",
+				HostAPI:       ">=1.0.0 <2.0.0",
+				UrmailVersion: ">=1.0.0",
+			},
+			ConfigSchema: json.RawMessage(`{"type":"object"}`),
+		}, []byte("\x00asm\x01\x00\x00\x00"))
+		payload, _ := json.Marshal(map[string]any{
+			"package_b64":    base64.StdEncoding.EncodeToString(archive),
+			"allow_unsigned": true,
+		})
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
+		}
+		var prob map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &prob); err != nil {
+			t.Fatalf("unmarshal problem: %v", err)
+		}
+		if prob["code"] != "PLUGIN_INCOMPATIBLE" {
+			t.Fatalf("expected code PLUGIN_INCOMPATIBLE, got %v", prob["code"])
+		}
+		params, _ := prob["i18n_params"].(map[string]any)
+		if params == nil || params["compatibility_report"] == nil {
+			t.Fatalf("expected compatibility_report in i18n_params, got %v", prob["i18n_params"])
+		}
+	})
+}

@@ -6,12 +6,15 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 type memPluginCLIStore struct {
@@ -31,14 +34,22 @@ func newMemPluginCLIStore() *memPluginCLIStore {
 func (m *memPluginCLIStore) InstallPackage(_ context.Context, pkg *urplugPackage, _ bool) error {
 	id := pkg.Manifest.ID
 	m.versions[id] = append(m.versions[id], pkg.Manifest.Version)
+	status := "stopped"
+	if pkg.CompatReport != nil {
+		status = plugin.StatusDisabledIncompatible
+	}
 	if existing, ok := m.plugins[id]; ok {
 		existing.ActiveVersion = pkg.Manifest.Version
+		if pkg.CompatReport != nil {
+			existing.Enabled = false
+			existing.Status = status
+		}
 	} else {
 		m.plugins[id] = &pluginCLISummary{
 			PluginID:      id,
 			ActiveVersion: pkg.Manifest.Version,
 			Enabled:       false,
-			Status:        "stopped",
+			Status:        status,
 		}
 	}
 	return nil
@@ -313,5 +324,57 @@ func TestPluginCLI_RejectsInvalidManifestAndArgs(t *testing.T) {
 		if err := runPluginWithStore(ctx, args, &out, store); err == nil {
 			t.Fatalf("expected error for args %v", args)
 		}
+	}
+}
+
+func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	tmp := t.TempDir()
+
+	srcDir := filepath.Join(tmp, "incompat-src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+  "schema_version": 3,
+  "id": "future-plugin",
+  "name": "Future Plugin",
+  "version": "1.0.0",
+  "publisher": "acme-plugins",
+  "compatibility": {
+    "host_abi": ">=99.0.0",
+    "host_api": ">=1.0.0 <2.0.0",
+    "urmail_version": ">=1.0.0"
+  }
+}`
+	if err := os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "plugin.wasm"), []byte("\x00asm\x01\x00\x00\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(tmp, "future-plugin-1.0.0.urplug")
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", pkgPath}, &out, store); err != nil {
+		t.Fatalf("pack failed: %v", err)
+	}
+
+	out.Reset()
+	err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", pkgPath}, &out, store)
+	var compatErr *plugin.CompatibilityError
+	if !errors.As(err, &compatErr) {
+		t.Fatalf("expected CompatibilityError without --force-install-disabled, got %v", err)
+	}
+
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", "--force-install-disabled", pkgPath}, &out, store); err != nil {
+		t.Fatalf("install --force-install-disabled failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "disabled_incompatible") {
+		t.Fatalf("expected disabled_incompatible in output, got %q", out.String())
+	}
+	if got := store.plugins["future-plugin"].Status; got != plugin.StatusDisabledIncompatible {
+		t.Fatalf("expected status %q, got %q", plugin.StatusDisabledIncompatible, got)
 	}
 }

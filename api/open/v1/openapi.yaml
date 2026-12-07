@@ -1332,6 +1332,45 @@ paths:
         "200":
           description: Plugin action result
 
+  /plugins/{id}/restore:
+    post:
+      operationId: restorePlugin
+      summary: Restore a plugin from disabled_incompatible, ready_to_restore, or pending_reapproval (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin restored
+
+  /plugins/safe-mode:
+    get:
+      operationId: listPluginSafeModes
+      summary: List hook stages currently in safe mode (platform admin)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Active hook stage safe modes
+
+  /plugins/safe-mode/{stage}/ack:
+    post:
+      operationId: ackPluginSafeMode
+      summary: Acknowledge a hook stage safe mode entry (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Safe mode acknowledged
+
 components:
   responses:
     BadRequest:

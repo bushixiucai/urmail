@@ -320,4 +320,145 @@ describe("IntegrationsSection", () => {
       );
     });
   });
+
+  it("displays disabled_incompatible diagnostics and failed contracts", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "legacy-sync",
+              plugin_id: "legacy-sync",
+              name: "Legacy Sync",
+              version: "1.0.0",
+              active_version: "1.0.0",
+              status: "disabled_incompatible",
+              approved_by_operator: true,
+              enabled: false,
+              incompatible_reason: {
+                compatible: false,
+                failed_contracts: [
+                  {
+                    kind: "core_api",
+                    id: "mail.send",
+                    required: ">=2.0.0",
+                    actual: "1.5.0",
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "page.open_platform.plugins.status_disabled_incompatible",
+        ),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        "page.open_platform.plugins.incompatible_diagnostics_title",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/core_api · mail\.send: >=2\.0\.0 \(1\.5\.0\)/),
+    ).toBeTruthy();
+  });
+
+  it("triggers one-click restore for ready_to_restore plugins", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "telegram-bot",
+              plugin_id: "telegram-bot",
+              name: "Telegram Bot",
+              version: "2.2.0",
+              active_version: "2.2.0",
+              status: "ready_to_restore",
+              approved_by_operator: true,
+              enabled: false,
+            },
+          ],
+        };
+      }
+      if (path === "/api/open/v1/plugins/telegram-bot/restore") {
+        return { ok: true };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.restore"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("page.open_platform.plugins.restore"));
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/restore",
+        {
+          method: "POST",
+          body: {},
+        },
+      );
+    });
+  });
+
+  it("renders safe-mode alert banner when unacked stages exist", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins/safe-mode") {
+        return {
+          stages: [
+            {
+              stage: "inbound.filter",
+              reason: "repeated_panics",
+              entered_at: "2026-12-07T08:00:00Z",
+              acked_at: null,
+            },
+          ],
+        };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.safe_mode_banner_title"),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText("inbound.filter")).toBeTruthy();
+    expect(
+      screen.getByText("page.open_platform.plugins.ack_safe_mode"),
+    ).toBeTruthy();
+  });
 });

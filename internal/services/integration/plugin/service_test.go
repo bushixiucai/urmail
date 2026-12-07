@@ -23,6 +23,8 @@ type memoryStore struct {
 	bindTokens        map[string]BindTokenRecord
 	kv                map[string]KVRecord
 	challenges        map[string]ApprovalChallengeRecord
+	safeModes         map[string]HookStageSafeModeRecord
+	hookSyncEnabled   map[string]bool
 	notifications     []string
 	nextID            int64
 }
@@ -38,6 +40,8 @@ func newMemoryStore() *memoryStore {
 		bindTokens:        make(map[string]BindTokenRecord),
 		kv:                make(map[string]KVRecord),
 		challenges:        make(map[string]ApprovalChallengeRecord),
+		safeModes:         make(map[string]HookStageSafeModeRecord),
+		hookSyncEnabled:   make(map[string]bool),
 		nextID:            1,
 	}
 }
@@ -331,15 +335,21 @@ func (m *memoryStore) SetPluginEnabledV2(_ context.Context, pluginID string, ena
 		p.Enabled = true
 		p.ApprovedScopes = approvedScopes
 		p.ApprovedHosts = approvedHosts
+		p.ApprovedHostCapabilities = p.Manifest.EffectiveHostCapabilities()
+		p.ApprovedHooks = append([]HookManifest(nil), p.Manifest.Hooks...)
 		if oauthClientID != "" {
 			p.OAuthClientID = oauthClientID
 		}
-		p.Status = "running"
+		p.Status = StatusRunning
 		p.LastError = ""
+		p.IncompatibleReason = nil
+		p.WasEnabledBeforeIncompat = false
 	} else {
 		p.Enabled = false
-		p.Status = "stopped"
+		p.Status = StatusStopped
+		p.WasEnabledBeforeIncompat = false
 	}
+	m.hookSyncEnabled[pluginID] = enabled
 	p.UpdatedAt = time.Now().UTC()
 	m.plugins[pluginID] = p
 	m.notifications = append(m.notifications, pluginID)
@@ -947,5 +957,224 @@ func TestEnablePluginPreservesDelegatedScopesAndExistingApprovals(t *testing.T) 
 	}
 	if len(reEnabled.ApprovedScopes) != 3 || len(reEnabled.ApprovedHosts) != 1 {
 		t.Fatalf("expected preserved scopes/hosts on re-enable, got scopes=%v hosts=%v", reEnabled.ApprovedScopes, reEnabled.ApprovedHosts)
+	}
+}
+
+// --- CompatStore implementation on memoryStore ---
+
+func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, state CompatStateUpdate) (PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	p.Status = state.Status
+	p.Enabled = state.Enabled
+	if state.ApprovedByOperator != nil {
+		p.ApprovedByOperator = *state.ApprovedByOperator
+	}
+	p.IncompatibleReason = state.IncompatibleReason
+	p.CheckedCoreVersion = state.CheckedCoreVersion
+	p.WasEnabledBeforeIncompat = state.WasEnabledBeforeIncompat
+	if state.UpdateApprovedPermissions {
+		p.ApprovedScopes = append([]string(nil), state.ApprovedScopes...)
+		p.ApprovedHosts = append([]string(nil), state.ApprovedHosts...)
+		p.ApprovedHostCapabilities = append([]string(nil), state.ApprovedHostCapabilities...)
+		p.ApprovedHooks = append([]HookManifest(nil), state.ApprovedHooks...)
+	}
+	if state.SyncSubscriptionsAndHooks {
+		m.hookSyncEnabled[pluginID] = state.Enabled
+	}
+	p.UpdatedAt = time.Now().UTC()
+	m.plugins[pluginID] = p
+	m.notifications = append(m.notifications, pluginID)
+	return p, nil
+}
+
+func (m *memoryStore) SyncPluginHooksAndCapabilities(_ context.Context, pluginID string, _ Manifest, enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.plugins[pluginID]; !ok {
+		return ErrPluginNotFound
+	}
+	m.hookSyncEnabled[pluginID] = enabled
+	m.notifications = append(m.notifications, pluginID)
+	return nil
+}
+
+func (m *memoryStore) UpsertHookStageSafeMode(_ context.Context, stage string, reason json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.safeModes[stage] = HookStageSafeModeRecord{
+		Stage:     stage,
+		Reason:    reason,
+		EnteredAt: time.Now().UTC(),
+	}
+	return nil
+}
+
+func (m *memoryStore) DeleteHookStageSafeMode(_ context.Context, stage string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.safeModes, stage)
+	return nil
+}
+
+func (m *memoryStore) ListHookStageSafeModes(_ context.Context) ([]HookStageSafeModeRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]HookStageSafeModeRecord, 0, len(m.safeModes))
+	for _, rec := range m.safeModes {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (m *memoryStore) AckHookStageSafeMode(_ context.Context, stage string, actorUserID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.safeModes[stage]
+	if !ok {
+		return ErrSafeModeStageNotFound
+	}
+	now := time.Now().UTC()
+	rec.AckedBy = &actorUserID
+	rec.AckedAt = &now
+	m.safeModes[stage] = rec
+	return nil
+}
+
+func TestInstallPackageWithOptionsCheck1(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetCoreVersion("1.2.0")
+
+	buildArchive := func(manifestJSON string) []byte {
+		b, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: []byte(manifestJSON),
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, nil)
+		if err != nil {
+			t.Fatalf("PackArchive: %v", err)
+		}
+		return b
+	}
+
+	incompatArchive := buildArchive(`{
+		"schema_version": 3,
+		"id": "compat-test",
+		"version": "1.0.0",
+		"compatibility": {
+			"host_abi": "^2.0.0",
+			"host_api": "^1.0.0",
+			"urmail_version": ">=2.0.0"
+		},
+		"scopes": ["ops:read"],
+		"events": ["message.received.v1"],
+		"config_schema": {"type": "object"}
+	}`)
+
+	// 1. Default InstallPackage rejects incompatible package with CompatibilityError.
+	_, err = svc.InstallPackage(ctx, incompatArchive, true)
+	if !errors.Is(err, ErrPluginIncompatible) {
+		t.Fatalf("expected ErrPluginIncompatible, got %v", err)
+	}
+	var compatErr *CompatibilityError
+	if !errors.As(err, &compatErr) || compatErr.PluginID != "compat-test" || compatErr.Report.Compatible {
+		t.Fatalf("unexpected CompatibilityError: %+v", err)
+	}
+
+	// 2. ForceInstallDisabled persists package with status = disabled_incompatible.
+	if _, err := svc.InstallPackageWithOptions(ctx, incompatArchive, InstallPackageOptions{
+		AllowUnsigned:        true,
+		ForceInstallDisabled: true,
+	}); err != nil {
+		t.Fatalf("ForceInstallDisabled: %v", err)
+	}
+	p, err := svc.GetPlugin(ctx, "compat-test")
+	if err != nil {
+		t.Fatalf("GetPlugin: %v", err)
+	}
+	if p.Status != StatusDisabledIncompatible || p.Enabled || p.IncompatibleReason == nil || p.CheckedCoreVersion != "1.2.0" {
+		t.Fatalf("unexpected disabled_incompatible record: %+v", p)
+	}
+
+	// Simulate that plugin was previously enabled before becoming incompatible,
+	// and has saved config + KV.
+	if err := store.SetConfigEncryptedV2(ctx, "compat-test", "sealed-secret"); err != nil {
+		t.Fatalf("SetConfigEncryptedV2: %v", err)
+	}
+	if err := svc.KVPut(ctx, "compat-test", "k1", []byte("v1"), 0); err != nil {
+		t.Fatalf("KVPut: %v", err)
+	}
+	if _, err := store.SetPluginCompatState(ctx, "compat-test", CompatStateUpdate{
+		Status:                   StatusDisabledIncompatible,
+		Enabled:                  false,
+		IncompatibleReason:       p.IncompatibleReason,
+		CheckedCoreVersion:       "1.2.0",
+		WasEnabledBeforeIncompat: true,
+	}); err != nil {
+		t.Fatalf("SetPluginCompatState: %v", err)
+	}
+
+	// 3. Upgrade with compatible package and NO permission expansion -> ready_to_restore.
+	compatSamePerms := buildArchive(`{
+		"schema_version": 3,
+		"id": "compat-test",
+		"version": "1.1.0",
+		"compatibility": {
+			"host_abi": "^2.0.0",
+			"host_api": "^1.0.0",
+			"urmail_version": ">=1.0.0"
+		},
+		"scopes": ["ops:read"],
+		"events": ["message.received.v1"],
+		"config_schema": {"type": "object"}
+	}`)
+	if _, err := svc.InstallPackage(ctx, compatSamePerms, true); err != nil {
+		t.Fatalf("InstallPackage compatSamePerms: %v", err)
+	}
+	p, err = svc.GetPlugin(ctx, "compat-test")
+	if err != nil {
+		t.Fatalf("GetPlugin after compatSamePerms: %v", err)
+	}
+	if p.Status != StatusReadyToRestore || p.Enabled || p.IncompatibleReason != nil || !p.WasEnabledBeforeIncompat {
+		t.Fatalf("expected ready_to_restore, got %+v", p)
+	}
+	if cfg, err := store.GetConfigEncryptedV2(ctx, "compat-test"); err != nil || cfg != "sealed-secret" {
+		t.Fatalf("expected preserved config, got %q err=%v", cfg, err)
+	}
+	if kv, err := svc.KVGet(ctx, "compat-test", "k1"); err != nil || string(kv.Value) != "v1" {
+		t.Fatalf("expected preserved kv, got %+v err=%v", kv, err)
+	}
+
+	// 4. Upgrade with compatible package and expanded permissions -> pending_reapproval.
+	compatExpandedPerms := buildArchive(`{
+		"schema_version": 3,
+		"id": "compat-test",
+		"version": "1.2.0",
+		"compatibility": {
+			"host_abi": "^2.0.0",
+			"host_api": "^1.0.0",
+			"urmail_version": ">=1.0.0"
+		},
+		"scopes": ["ops:read", "mail:send"],
+		"events": ["message.received.v1"],
+		"config_schema": {"type": "object"}
+	}`)
+	if _, err := svc.InstallPackage(ctx, compatExpandedPerms, true); err != nil {
+		t.Fatalf("InstallPackage compatExpandedPerms: %v", err)
+	}
+	p, err = svc.GetPlugin(ctx, "compat-test")
+	if err != nil {
+		t.Fatalf("GetPlugin after compatExpandedPerms: %v", err)
+	}
+	if p.Status != StatusPendingReapproval || p.Enabled {
+		t.Fatalf("expected pending_reapproval, got %+v", p)
 	}
 }
