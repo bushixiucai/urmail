@@ -21,6 +21,7 @@ const (
 	maxBackoff  = 1 * time.Hour
 )
 
+// Sentinel errors returned by webhook signing and verification.
 var (
 	ErrEmptySecret      = errors.New("webhooks: empty secret")
 	ErrEmptyMessageID   = errors.New("webhooks: empty message id")

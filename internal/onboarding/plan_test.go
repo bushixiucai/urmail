@@ -110,7 +110,7 @@ func TestBuildChangesWithOptions(t *testing.T) {
 	fullMsgChanges, err := BuildChangesWithOptions("example.test", before, wanted, PlanOptions{
 		IncludeOptional: map[string]bool{"autoconfig": false, "autodiscover": false},
 		ConflictResolutions: map[string]string{
-			"MX example.test requires manual resolution":               "overwrite",
+			"MX example.test requires manual resolution":                 "overwrite",
 			"TXT _dmarc.example.test has duplicate incompatible records": "skip",
 		},
 	})

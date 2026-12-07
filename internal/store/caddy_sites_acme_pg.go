@@ -1,12 +1,19 @@
+// Package store provides PostgreSQL sqlc queries and compatibility aliases.
 package store
 
-// Compatibility type aliases for PostgreSQL sqlc structs.
 type (
-	ACMESettings                         = AcmeSettings
-	TLSCertificate                       = TlsCertificates
-	TLSCertificateListItem               = ListTLSCertificatesRow
-	PlatformUpdateTLSCertificateParams   = PlatformUpdateTLSCertificateStatusParams
-	CaddySite                            = CaddySites
-	CaddySiteRoute                       = CaddySiteRoutes
+	// ACMESettings aliases sqlc AcmeSettings.
+	ACMESettings = AcmeSettings
+	// TLSCertificate aliases sqlc TlsCertificates.
+	TLSCertificate = TlsCertificates
+	// TLSCertificateListItem aliases sqlc ListTLSCertificatesRow.
+	TLSCertificateListItem = ListTLSCertificatesRow
+	// PlatformUpdateTLSCertificateParams aliases sqlc PlatformUpdateTLSCertificateStatusParams.
+	PlatformUpdateTLSCertificateParams = PlatformUpdateTLSCertificateStatusParams
+	// CaddySite aliases sqlc CaddySites.
+	CaddySite = CaddySites
+	// CaddySiteRoute aliases sqlc CaddySiteRoutes.
+	CaddySiteRoute = CaddySiteRoutes
+	// PlatformListCaddySiteRoutesBySiteRow aliases sqlc CaddySiteRoutes.
 	PlatformListCaddySiteRoutesBySiteRow = CaddySiteRoutes
 )

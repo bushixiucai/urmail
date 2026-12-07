@@ -107,7 +107,7 @@ func (s *Service) StartOIDCLogin(ctx context.Context, tenantID, providerID int64
 
 	authURL, err := url.Parse(cfg.AuthEndpoint)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid auth_endpoint: %v", ErrInvalidInput, err)
+		return nil, fmt.Errorf("%w: invalid auth_endpoint: %w", ErrInvalidInput, err)
 	}
 	q := authURL.Query()
 	q.Set("response_type", "code")

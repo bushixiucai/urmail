@@ -323,17 +323,17 @@ func TestMigrationJobTenantIsolationAndLifecycle(t *testing.T) {
 		t.Fatalf("GetMigrationJob: got=%+v err=%v", got, err)
 	}
 
-	cancelled, err := svc.CancelMigrationJob(ctx, t1Write, 1, job.ID)
+	canceled, err := svc.CancelMigrationJob(ctx, t1Write, 1, job.ID)
 	if err != nil {
 		t.Fatalf("CancelMigrationJob: %v", err)
 	}
-	if cancelled.Status != MigrationStatusCancelled || cancelled.CompletedAt == nil {
-		t.Fatalf("expected cancelled job with completed_at, got %+v", cancelled)
+	if canceled.Status != MigrationStatusCancelled || canceled.CompletedAt == nil {
+		t.Fatalf("expected canceled job with completed_at, got %+v", canceled)
 	}
 
-	// Cancelling an already cancelled job returns ErrConflict.
+	// Canceling an already canceled job returns ErrConflict.
 	if _, err := svc.CancelMigrationJob(ctx, t1Write, 1, job.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("CancelMigrationJob already cancelled err = %v, want ErrConflict", err)
+		t.Fatalf("CancelMigrationJob already canceled err = %v, want ErrConflict", err)
 	}
 
 	// Create a calendar export job, transition to running, then cancel.

@@ -21,6 +21,7 @@ import (
 
 const challengeTTL = 60 * time.Second
 
+// Approval challenge sentinel errors.
 var (
 	ErrNilStore          = errors.New("approval: store or pool unavailable")
 	ErrChallengeNotFound = errors.New("approval: challenge not found")

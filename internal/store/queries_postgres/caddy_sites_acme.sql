@@ -100,6 +100,7 @@ FROM tls_certificates
 WHERE id = $1;
 
 -- name: PlatformUpdateTLSCertificateStatus :exec
+-- sqllint:ignore-tenant
 UPDATE tls_certificates
 SET issuer = $2,
     not_before = $3,

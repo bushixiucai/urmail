@@ -191,6 +191,7 @@ func (s *PGStore) ListTenantOAuthApps(ctx context.Context, tenantID string) ([]O
 	return out, err
 }
 
+// ListRemoteIndexes returns all subscribed remote marketplace indexes.
 func (s *PGStore) ListRemoteIndexes(ctx context.Context) ([]RemoteIndexSubscription, error) {
 	if err := s.checkPool(); err != nil {
 		return nil, err
@@ -223,6 +224,7 @@ func (s *PGStore) ListRemoteIndexes(ctx context.Context) ([]RemoteIndexSubscript
 	return out, rows.Err()
 }
 
+// AddRemoteIndex subscribes to a new remote marketplace index.
 func (s *PGStore) AddRemoteIndex(ctx context.Context, name, indexURL, publicKeyB64 string, entries []IndexEntry) (RemoteIndexSubscription, error) {
 	if err := s.checkPool(); err != nil {
 		return RemoteIndexSubscription{}, err
@@ -255,6 +257,7 @@ func (s *PGStore) AddRemoteIndex(ctx context.Context, name, indexURL, publicKeyB
 	return sub, nil
 }
 
+// GetRemoteIndex fetches a remote index subscription by ID.
 func (s *PGStore) GetRemoteIndex(ctx context.Context, id int64) (RemoteIndexSubscription, error) {
 	if err := s.checkPool(); err != nil {
 		return RemoteIndexSubscription{}, err
@@ -280,6 +283,7 @@ func (s *PGStore) GetRemoteIndex(ctx context.Context, id int64) (RemoteIndexSubs
 	return sub, nil
 }
 
+// UpdateRemoteIndexSync updates cached entries and sync status for a remote index.
 func (s *PGStore) UpdateRemoteIndexSync(ctx context.Context, id int64, entries []IndexEntry, syncErr string, syncedAt time.Time) (RemoteIndexSubscription, error) {
 	if err := s.checkPool(); err != nil {
 		return RemoteIndexSubscription{}, err
@@ -316,6 +320,7 @@ func (s *PGStore) UpdateRemoteIndexSync(ctx context.Context, id int64, entries [
 	return sub, nil
 }
 
+// DeleteRemoteIndex removes a remote index subscription by ID.
 func (s *PGStore) DeleteRemoteIndex(ctx context.Context, id int64) error {
 	if err := s.checkPool(); err != nil {
 		return err

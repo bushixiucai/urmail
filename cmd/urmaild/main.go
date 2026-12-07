@@ -443,29 +443,29 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		go handlers.RunSieveReconciler(ctx, platformPool, sieveClient, logger)
 	}
 	engine := api.New(api.Options{
-		RoundcubeEnabled:      cfg.RoundcubeEnabled,
-		WebmailNative:         cfg.WebmailNative,
-		CardDAVEnabled:        &cfg.CardDAVEnabled,
-		CalDAVEnabled:         &cfg.CalDAVEnabled,
-		EASEnabled:            &cfg.EASEnabled,
-		IMAPAddr:              cfg.IMAPAddr,
-		SMTPAddr:              smtpAddr,
-		WebmailVault:          webmailVault,
-		MetricsToken:          cfg.MetricsToken,
-		SieveActivator:        sieveActivator,
-		StorageRoot:           cfg.StorageRoot,
-		Quarantined:           cfg.Quarantined,
-		WorkersHeld:           cfg.WorkersHeld,
-		SieveGateReady:        sieveGateReady,
-		DNSAuthorityAgent:     agent.NewClient(cfg.AgentSocket),
-		AgentSocket:           cfg.AgentSocket,
-		PublicIPv4:            cfg.PublicIPv4,
-		GrafanaHostname:       cfg.GrafanaHostname,
-		Recall:                recallClient,
-		Queue:                 queueReader,
-		TelemetryStream:       telemetryStream,
-		DevMode:               cfg.DevMode,
-		Logger:                logger,
+		RoundcubeEnabled:     cfg.RoundcubeEnabled,
+		WebmailNative:        cfg.WebmailNative,
+		CardDAVEnabled:       &cfg.CardDAVEnabled,
+		CalDAVEnabled:        &cfg.CalDAVEnabled,
+		EASEnabled:           &cfg.EASEnabled,
+		IMAPAddr:             cfg.IMAPAddr,
+		SMTPAddr:             smtpAddr,
+		WebmailVault:         webmailVault,
+		MetricsToken:         cfg.MetricsToken,
+		SieveActivator:       sieveActivator,
+		StorageRoot:          cfg.StorageRoot,
+		Quarantined:          cfg.Quarantined,
+		WorkersHeld:          cfg.WorkersHeld,
+		SieveGateReady:       sieveGateReady,
+		DNSAuthorityAgent:    agent.NewClient(cfg.AgentSocket),
+		AgentSocket:          cfg.AgentSocket,
+		PublicIPv4:           cfg.PublicIPv4,
+		GrafanaHostname:      cfg.GrafanaHostname,
+		Recall:               recallClient,
+		Queue:                queueReader,
+		TelemetryStream:      telemetryStream,
+		DevMode:              cfg.DevMode,
+		Logger:               logger,
 		AppPool:              appPool,
 		PlatformPool:         platformPool,
 		Messages:             messages,
@@ -496,7 +496,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		CosignPublicKey:     os.Getenv("URMAIL_COSIGN_PUBLIC_KEY"),
 		CosignStrict:        strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_COSIGN_STRICT")), "true"),
 		Logger:              logger.Named("gateway"),
-		UrmaildBaseURL:      "",
+		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
 		MCPResourceBaseURL:  baseURL,
 	})
 	if gwErr != nil {
@@ -507,12 +507,12 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	closers = append(closers, gw.Close)
 
 	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
-		_ = os.Remove(sockPath)
-		ln, lerr := net.Listen("unix", sockPath)
+		_ = os.Remove(sockPath) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
+		ln, lerr := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 		if lerr != nil {
 			return fail(fmt.Errorf("listen gateway plugin unix socket %s: %w", sockPath, lerr))
 		}
-		_ = os.Chmod(sockPath, 0o660)
+		_ = os.Chmod(sockPath, 0o660) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
 		unixSrv := &http.Server{
 			Handler:           engine,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -525,7 +525,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			defer cancel()
 			_ = unixSrv.Shutdown(shutdownCtx)
 			_ = ln.Close()
-			_ = os.Remove(sockPath)
+			_ = os.Remove(sockPath) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
 		})
 		go func() {
 			logger.Info("gateway plugin unix socket listening", zap.String("path", sockPath))
@@ -682,4 +682,15 @@ func watchPluginChangedForReconcile(ctx context.Context, pool *db.Pool, pipeline
 		}
 		conn.Release()
 	}
+}
+
+func localLoopbackBaseURL(listenAddr string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil || port == "" {
+		return "http://127.0.0.1:8080"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

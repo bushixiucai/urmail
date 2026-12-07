@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Compliance grant service sentinel errors.
 var (
 	ErrMissingStore  = errors.New("grants: store must not be nil")
 	ErrInvalidInput  = errors.New("grants: invalid grant input")
@@ -128,7 +129,7 @@ func (s *Service) RequestAndApprove(ctx context.Context, params RequestAndApprov
 		Reason:          reason,
 		CreatedAt:       now,
 	}); err != nil {
-		return Grant{}, fmt.Errorf("%w: %v", ErrAuditFailed, err)
+		return Grant{}, fmt.Errorf("%w: %w", ErrAuditFailed, err)
 	}
 
 	return created, nil
@@ -153,7 +154,7 @@ func (s *Service) Revoke(ctx context.Context, tenantID, grantID, actorUserID int
 		Reason:      strings.TrimSpace(reason),
 		CreatedAt:   now,
 	}); err != nil {
-		return fmt.Errorf("%w: %v", ErrAuditFailed, err)
+		return fmt.Errorf("%w: %w", ErrAuditFailed, err)
 	}
 	return nil
 }
@@ -183,7 +184,7 @@ func (s *Service) AuthorizeRead(ctx context.Context, tenantID, targetMailboxID, 
 
 	switch {
 	case err != nil:
-		denyErr = fmt.Errorf("%w: %v", ErrGrantRequired, err)
+		denyErr = fmt.Errorf("%w: %w", ErrGrantRequired, err)
 		denyReason = "lookup error"
 	case grant == nil:
 		denyErr = ErrGrantRequired
@@ -210,7 +211,7 @@ func (s *Service) AuthorizeRead(ctx context.Context, tenantID, targetMailboxID, 
 			Reason:          denyReason,
 			CreatedAt:       now,
 		}); auditErr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrAuditFailed, auditErr)
+			return nil, fmt.Errorf("%w: %w", ErrAuditFailed, auditErr)
 		}
 		return nil, denyErr
 	}
@@ -226,7 +227,7 @@ func (s *Service) AuthorizeRead(ctx context.Context, tenantID, targetMailboxID, 
 		Reason:          grant.Reason,
 		CreatedAt:       now,
 	}); auditErr != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAuditFailed, auditErr)
+		return nil, fmt.Errorf("%w: %w", ErrAuditFailed, auditErr)
 	}
 
 	cp := *grant

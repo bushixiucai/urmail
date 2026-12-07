@@ -24,7 +24,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -240,7 +239,7 @@ func (h *MailboxNativeHandler) returnScheduleReplay(c *gin.Context, row store.Ma
 	c.JSON(http.StatusOK, scheduledSendJSON(row))
 }
 
-func scheduledSendFromPG(v storepg.MailboxScheduledSends) store.MailboxScheduledSends {
+func scheduledSendFromPG(v store.MailboxScheduledSends) store.MailboxScheduledSends {
 	return v
 }
 
@@ -281,14 +280,14 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.NewCompat(tx).PlatformListMailboxScheduledSendsEnriched(ctx, storepg.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
+	rows, err := store.NewCompat(tx).PlatformListMailboxScheduledSendsEnriched(ctx, store.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		item := scheduledSendJSON(scheduledSendFromPG(storepg.MailboxScheduledSends{
+		item := scheduledSendJSON(scheduledSendFromPG(store.MailboxScheduledSends{
 			ID: row.ID, TenantID: row.TenantID, MailboxID: row.MailboxID, DraftFolder: row.DraftFolder, DraftUid: row.DraftUid,
 			SendAt: row.SendAt, Status: row.Status, Attempts: row.Attempts, LastError: row.LastError, SmtpSecret: row.SmtpSecret,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, DraftUidvalidity: row.DraftUidvalidity, IdempotencyKey: row.IdempotencyKey,
@@ -346,15 +345,15 @@ func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.NewCompat(tx)
-	row, err := q.PlatformRescheduleMailboxScheduledSend(ctx, storepg.PlatformRescheduleMailboxScheduledSendParams{
+	q := store.NewCompat(tx)
+	row, err := q.PlatformRescheduleMailboxScheduledSend(ctx, store.PlatformRescheduleMailboxScheduledSendParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
 		SendAt:    timeutil.Micro(sendAt),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		_, getErr := q.PlatformGetMailboxScheduledSend(ctx, storepg.PlatformGetMailboxScheduledSendParams{TenantID: session.TenantID, MailboxID: session.MailboxID, ID: id})
+		_, getErr := q.PlatformGetMailboxScheduledSend(ctx, store.PlatformGetMailboxScheduledSendParams{TenantID: session.TenantID, MailboxID: session.MailboxID, ID: id})
 		if errors.Is(getErr, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "NOT_FOUND")
 			return
@@ -371,7 +370,7 @@ func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
 		return
 	}
 	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID, "send_at": sendAt.Format(time.RFC3339Nano)})
-	if _, err = q.CreateAuditLog(ctx, storepg.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.rescheduled", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
+	if _, err = q.CreateAuditLog(ctx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.rescheduled", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
 		middleware.RecordAuditFailure(true)
 	}
 	if err = tx.Commit(ctx); err != nil {

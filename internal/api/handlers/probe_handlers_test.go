@@ -38,6 +38,7 @@ func probeRouter(handler gin.HandlerFunc) *gin.Engine {
 	r.POST("/", handler)
 	return r
 }
+
 type blockedDomainProbe struct {
 	domainStoreProbeFake
 	completeErr error

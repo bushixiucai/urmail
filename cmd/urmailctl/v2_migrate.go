@@ -10,10 +10,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/maintenance"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (

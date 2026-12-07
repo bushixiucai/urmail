@@ -17,10 +17,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {

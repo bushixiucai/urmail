@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/platform/problem"
 )
 
 func TestCredentialLimitHit(t *testing.T) {
@@ -112,7 +114,7 @@ func TestGinMiddlewareHeadersAndProblem429(t *testing.T) {
 
 	// 1st request -> 200 OK, Remaining=1
 	w1 := httptest.NewRecorder()
-	req1 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/domains", nil)
 	req1.Header.Set("X-Cred", "urk_abc")
 	req1.Header.Set("X-Tenant", "10")
 	r.ServeHTTP(w1, req1)
@@ -132,7 +134,7 @@ func TestGinMiddlewareHeadersAndProblem429(t *testing.T) {
 
 	// 2nd request -> 200 OK, Remaining=0
 	w2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/domains", nil)
 	req2.Header.Set("X-Cred", "urk_abc")
 	req2.Header.Set("X-Tenant", "10")
 	r.ServeHTTP(w2, req2)
@@ -145,7 +147,7 @@ func TestGinMiddlewareHeadersAndProblem429(t *testing.T) {
 
 	// 3rd request -> 429 Too Many Requests with RFC 9457 Problem JSON and Retry-After
 	w3 := httptest.NewRecorder()
-	req3 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/domains", nil)
 	req3.Header.Set("X-Cred", "urk_abc")
 	req3.Header.Set("X-Tenant", "10")
 	r.ServeHTTP(w3, req3)

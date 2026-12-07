@@ -14,6 +14,7 @@ import (
 // Category identifies one of the five supported compile-time provider categories.
 type Category string
 
+// Supported compile-time provider categories.
 const (
 	CategoryDNS     Category = "dns"
 	CategoryStorage Category = "storage"

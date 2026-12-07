@@ -30,7 +30,7 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 	r := newOAuthBrowserTestRouter(h)
 
 	// Default -> /console/oauth/authorize
-	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb&state=xyz&code_challenge=abc&code_challenge_method=S256", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb&state=xyz&code_challenge=abc&code_challenge_method=S256", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
@@ -41,7 +41,7 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 	}
 
 	// Mailbox cookie -> /webmail/oauth/authorize
-	reqMail := httptest.NewRequest(http.MethodGet, "/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb", nil)
+	reqMail := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb", nil)
 	reqMail.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: "mail-sid"})
 	recMail := httptest.NewRecorder()
 	r.ServeHTTP(recMail, reqMail)
@@ -53,7 +53,7 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 	}
 
 	// Missing client_id -> 400
-	reqBad := httptest.NewRequest(http.MethodGet, "/oauth/authorize?response_type=code&redirect_uri=https://app.example.com/cb", nil)
+	reqBad := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/oauth/authorize?response_type=code&redirect_uri=https://app.example.com/cb", nil)
 	recBad := httptest.NewRecorder()
 	r.ServeHTTP(recBad, reqBad)
 	if recBad.Code != http.StatusBadRequest {
@@ -66,7 +66,7 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 	r := newOAuthBrowserTestRouter(h)
 
 	// RFC 8414
-	reqAS := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
+	reqAS := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-authorization-server", nil)
 	recAS := httptest.NewRecorder()
 	r.ServeHTTP(recAS, reqAS)
 	if recAS.Code != http.StatusOK {
@@ -81,7 +81,7 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 	}
 
 	// RFC 9728
-	reqPR := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource", nil)
+	reqPR := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-protected-resource", nil)
 	recPR := httptest.NewRecorder()
 	r.ServeHTTP(recPR, reqPR)
 	if recPR.Code != http.StatusOK {
@@ -105,7 +105,7 @@ func TestOAuthDeviceCodeAndApprove(t *testing.T) {
 	})
 	r := newOAuthBrowserTestRouter(h)
 
-	codeReq := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/device/code", bytes.NewBufferString(`{"client_id":"cli-dev","scope":"openmail:read"}`))
+	codeReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/code", bytes.NewBufferString(`{"client_id":"cli-dev","scope":"openmail:read"}`))
 	codeReq.Header.Set("Content-Type", "application/json")
 	codeRec := httptest.NewRecorder()
 	r.ServeHTTP(codeRec, codeReq)
@@ -121,7 +121,7 @@ func TestOAuthDeviceCodeAndApprove(t *testing.T) {
 		t.Fatalf("missing codes in response: %+v", codeResp)
 	}
 
-	approveReq := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/device/approve", bytes.NewBufferString(`{"user_code":"`+userCode+`","approved":true}`))
+	approveReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/approve", bytes.NewBufferString(`{"user_code":"`+userCode+`","approved":true}`))
 	approveReq.Header.Set("Content-Type", "application/json")
 	approveRec := httptest.NewRecorder()
 	r.ServeHTTP(approveRec, approveReq)

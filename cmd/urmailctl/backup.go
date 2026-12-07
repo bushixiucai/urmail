@@ -322,8 +322,6 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-type backupArtifact = backupauto.Artifact
-
 func writeBackupManifest(path, scope string, consistent bool, files []string, slots ...map[string]backupauto.Slot) error {
 	var sMap map[string]backupauto.Slot
 	if len(slots) > 0 && slots[0] != nil {

@@ -139,7 +139,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	var actionForwarded bool
 	httpClient := &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if strings.HasSuffix(r.URL.Path, "/internal/plugins/demo-bot/actions/test") {
+			if strings.HasSuffix(r.URL.Path, "/_internal/actions/demo-bot/test") {
 				actionForwarded = true
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -179,7 +179,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	}
 
 	// 1. Missing X-UrMail-Step-Up must return 401 STEP_UP_REQUIRED.
-	reqNoStepUp := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"demo-bot","version":"1.0.0","actions":[{"id":"test","label_key":"k","kind":"primary"}],"config_schema":{"type":"object"}}}`))
+	reqNoStepUp := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"demo-bot","version":"1.0.0","actions":[{"id":"test","label_key":"k","kind":"primary"}],"config_schema":{"type":"object"}}}`))
 	reqNoStepUp.Header.Set("Authorization", "Bearer session-tok")
 	reqNoStepUp.Header.Set("Content-Type", "application/json")
 	rec1 := httptest.NewRecorder()
@@ -189,7 +189,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	}
 
 	// 2. Valid step-up installs generic manifest.
-	reqInstall := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{
+	reqInstall := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{
 		"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"manifest":{"id":"demo-bot","version":"1.0.0","actions":[{"id":"test","label_key":"k","kind":"primary"}],"config_schema":{"type":"object"}}
 	}`))
@@ -203,7 +203,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	}
 
 	// 3. GET /plugins/:id/status returns generic status.
-	reqStatus := httptest.NewRequest(http.MethodGet, "/api/open/v1/plugins/demo-bot/status", nil)
+	reqStatus := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/demo-bot/status", nil)
 	reqStatus.Header.Set("Authorization", "Bearer session-tok")
 	recStatus := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recStatus, reqStatus)
@@ -212,7 +212,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	}
 
 	// 4. POST /plugins/:id/actions/:action_id forwards to urmail-plugin-host.
-	reqAction := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins/demo-bot/actions/test", strings.NewReader(`{}`))
+	reqAction := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/demo-bot/actions/test", strings.NewReader(`{}`))
 	reqAction.Header.Set("Authorization", "Bearer session-tok")
 	reqAction.Header.Set("Content-Type", "application/json")
 	recAction := httptest.NewRecorder()
@@ -223,7 +223,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 
 	// 5. Non-admin role is forbidden.
 	role = "tenant_admin"
-	reqForbidden := httptest.NewRequest(http.MethodGet, "/api/open/v1/plugins/demo-bot/status", nil)
+	reqForbidden := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/demo-bot/status", nil)
 	reqForbidden.Header.Set("Authorization", "Bearer session-tok")
 	recForbidden := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recForbidden, reqForbidden)

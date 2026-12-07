@@ -13,12 +13,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/ssrf"
-	"github.com/bushixiucai/urmail/internal/platform/webhooks"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	"github.com/bushixiucai/urmail/internal/platform/webhooks"
 )
 
+// Webhook delivery statuses.
 const (
 	StatusPending   = "pending"
 	StatusDelivered = "delivered"
@@ -28,6 +30,7 @@ const (
 	defaultMaxConsecutiveFailures = 10
 )
 
+// Webhook dispatcher sentinel errors.
 var (
 	ErrNilStore         = errors.New("webhook: nil store")
 	ErrDeliveryNotFound = errors.New("webhook: delivery not found")
@@ -255,7 +258,7 @@ func (d *Dispatcher) DeliverAttempt(ctx context.Context, ep Endpoint, del Delive
 	if err != nil {
 		return d.recordFailure(ctx, ep, del, now, nil, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -306,7 +309,7 @@ func (d *Dispatcher) recordFailure(ctx context.Context, ep Endpoint, del Deliver
 		disable,
 		disabledReason,
 	); err != nil {
-		return fmt.Errorf("webhook: mark failed (%v): %w", cause, err)
+		return fmt.Errorf("webhook: mark failed (%w): %w", cause, err)
 	}
 
 	return cause
@@ -339,6 +342,7 @@ func (s *PGStore) withTenantTx(ctx context.Context, tenantID int64, fn func(tx p
 	return tx.Commit(ctx)
 }
 
+// ListEnabledEndpoints returns enabled webhook endpoints subscribed to eventType.
 func (s *PGStore) ListEnabledEndpoints(ctx context.Context, tenantID int64, eventType string) ([]Endpoint, error) {
 	var out []Endpoint
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -372,6 +376,7 @@ func (s *PGStore) ListEnabledEndpoints(ctx context.Context, tenantID int64, even
 	return out, err
 }
 
+// GetEndpoint fetches a webhook endpoint by tenantID and endpointID.
 func (s *PGStore) GetEndpoint(ctx context.Context, tenantID, endpointID int64) (Endpoint, error) {
 	var ep Endpoint
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -393,6 +398,7 @@ func (s *PGStore) GetEndpoint(ctx context.Context, tenantID, endpointID int64) (
 	return ep, err
 }
 
+// CreateDelivery inserts a new webhook delivery record and returns its ID.
 func (s *PGStore) CreateDelivery(ctx context.Context, d Delivery) (int64, error) {
 	var id int64
 	err := s.withTenantTx(ctx, d.TenantID, func(tx pgx.Tx) error {
@@ -407,6 +413,7 @@ func (s *PGStore) CreateDelivery(ctx context.Context, d Delivery) (int64, error)
 	return id, err
 }
 
+// GetDelivery fetches a webhook delivery and its outbox event payload.
 func (s *PGStore) GetDelivery(ctx context.Context, tenantID, deliveryID int64) (Delivery, []byte, error) {
 	var d Delivery
 	var payload []byte
@@ -432,6 +439,7 @@ func (s *PGStore) GetDelivery(ctx context.Context, tenantID, deliveryID int64) (
 	return d, payload, err
 }
 
+// MarkDeliverySucceeded marks a webhook delivery as delivered and resets failure count.
 func (s *PGStore) MarkDeliverySucceeded(ctx context.Context, tenantID, deliveryID, endpointID int64, httpStatus int, deliveredAt time.Time) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
@@ -457,6 +465,7 @@ func (s *PGStore) MarkDeliverySucceeded(ctx context.Context, tenantID, deliveryI
 	})
 }
 
+// MarkDeliveryFailed records a failed delivery attempt and optionally disables the endpoint.
 func (s *PGStore) MarkDeliveryFailed(ctx context.Context, tenantID, deliveryID, endpointID int64, attempt int, httpStatus *int, errMsg string, nextRetryAt *time.Time, firstFailedAt time.Time, disableEndpoint bool, disabledReason string) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,

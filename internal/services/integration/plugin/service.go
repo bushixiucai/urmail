@@ -13,30 +13,31 @@ import (
 	"time"
 )
 
+// Plugin service sentinel errors.
 var (
-	ErrNilStore                 = errors.New("plugin: nil store")
-	ErrNilClientBinder          = errors.New("plugin: nil client binder")
-	ErrInvalidTenantID          = errors.New("plugin: invalid tenant id")
-	ErrInvalidDigest            = errors.New("plugin: invalid image digest")
-	ErrInvalidConfig            = errors.New("plugin: config must be a JSON object")
-	ErrPluginNotFound           = errors.New("plugin: plugin not found")
-	ErrPluginNotApproved        = errors.New("plugin: plugin is not approved by operator")
-	ErrPluginNotEnabled         = errors.New("plugin: plugin is not enabled by operator")
-	ErrTenantNotEnabled         = errors.New("plugin: plugin is not enabled for tenant")
-	ErrPackageNotFound          = errors.New("plugin: package version not found")
+	ErrNilStore                  = errors.New("plugin: nil store")
+	ErrNilClientBinder           = errors.New("plugin: nil client binder")
+	ErrInvalidTenantID           = errors.New("plugin: invalid tenant id")
+	ErrInvalidDigest             = errors.New("plugin: invalid image digest")
+	ErrInvalidConfig             = errors.New("plugin: config must be a JSON object")
+	ErrPluginNotFound            = errors.New("plugin: plugin not found")
+	ErrPluginNotApproved         = errors.New("plugin: plugin is not approved by operator")
+	ErrPluginNotEnabled          = errors.New("plugin: plugin is not enabled by operator")
+	ErrTenantNotEnabled          = errors.New("plugin: plugin is not enabled for tenant")
+	ErrPackageNotFound           = errors.New("plugin: package version not found")
 	ErrBuiltinPublisherImmutable = errors.New("plugin: built-in publisher cannot be removed")
-	ErrAccountLinkNotFound      = errors.New("plugin: account link not found")
-	ErrBindTokenInvalid         = errors.New("plugin: bind token is invalid, expired, or already consumed")
-	ErrKVNotFound               = errors.New("plugin: kv key not found")
-	ErrApprovalChallengeInvalid = errors.New("plugin: approval challenge is invalid, expired, or already responded")
-	ErrInvalidApprovalDecision  = errors.New("plugin: approval decision must be approved or denied")
-	ErrV2StoreUnsupported       = errors.New("plugin: store does not support v2 operations")
+	ErrAccountLinkNotFound       = errors.New("plugin: account link not found")
+	ErrBindTokenInvalid          = errors.New("plugin: bind token is invalid, expired, or already consumed")
+	ErrKVNotFound                = errors.New("plugin: kv key not found")
+	ErrApprovalChallengeInvalid  = errors.New("plugin: approval challenge is invalid, expired, or already responded")
+	ErrInvalidApprovalDecision   = errors.New("plugin: approval decision must be approved or denied")
+	ErrV2StoreUnsupported        = errors.New("plugin: store does not support v2 operations")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
 
 // PluginRecord represents a row in integration.plugins.
-type PluginRecord struct {
+type PluginRecord struct { //nolint:revive // public API type name kept for compatibility
 	ID                 string    `json:"id"`
 	Version            string    `json:"version"`
 	ActiveVersion      string    `json:"active_version,omitempty"`
@@ -538,6 +539,7 @@ func (s *Service) GetPluginConfigDecrypted(ctx context.Context, pluginID, pepper
 
 // --- Trusted Publishers ---
 
+// AddTrustedPublisher registers or updates a trusted plugin publisher.
 func (s *Service) AddTrustedPublisher(ctx context.Context, publisher, pubKeyB64 string, builtin bool) (TrustedPublisherRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -558,6 +560,7 @@ func (s *Service) AddTrustedPublisher(ctx context.Context, publisher, pubKeyB64 
 	})
 }
 
+// RemoveTrustedPublisher removes a non-builtin trusted plugin publisher.
 func (s *Service) RemoveTrustedPublisher(ctx context.Context, publisher string) error {
 	vs, err := s.v2()
 	if err != nil {
@@ -566,6 +569,7 @@ func (s *Service) RemoveTrustedPublisher(ctx context.Context, publisher string) 
 	return vs.DeleteTrustedPublisher(ctx, publisher)
 }
 
+// GetTrustedPublisher fetches a trusted publisher by name.
 func (s *Service) GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -574,6 +578,7 @@ func (s *Service) GetTrustedPublisher(ctx context.Context, publisher string) (Tr
 	return vs.GetTrustedPublisher(ctx, publisher)
 }
 
+// ListTrustedPublishers returns all trusted plugin publishers.
 func (s *Service) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisherRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -584,6 +589,7 @@ func (s *Service) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisher
 
 // --- Account Links & Bind Tokens ---
 
+// UpsertAccountLink creates or updates a tenant's external account link.
 func (s *Service) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) (AccountLinkRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -595,6 +601,7 @@ func (s *Service) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) 
 	return vs.UpsertAccountLink(ctx, rec)
 }
 
+// GetAccountLink fetches an external account link by tenantID and linkID.
 func (s *Service) GetAccountLink(ctx context.Context, tenantID, linkID int64) (AccountLinkRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -606,6 +613,7 @@ func (s *Service) GetAccountLink(ctx context.Context, tenantID, linkID int64) (A
 	return vs.GetAccountLink(ctx, tenantID, linkID)
 }
 
+// ListAccountLinks returns external account links matching filter for tenantID.
 func (s *Service) ListAccountLinks(ctx context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -617,6 +625,7 @@ func (s *Service) ListAccountLinks(ctx context.Context, tenantID int64, filter A
 	return vs.ListAccountLinks(ctx, tenantID, filter)
 }
 
+// UpdateAccountLink updates preferences and active selection for an account link.
 func (s *Service) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -635,6 +644,7 @@ func (s *Service) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 	return vs.UpdateAccountLink(ctx, tenantID, linkID, preferences, isActiveSelection)
 }
 
+// RevokeAccountLink revokes an external account link for tenantID.
 func (s *Service) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
 	vs, err := s.v2()
 	if err != nil {
@@ -646,6 +656,7 @@ func (s *Service) RevokeAccountLink(ctx context.Context, tenantID, linkID int64)
 	return vs.RevokeAccountLink(ctx, tenantID, linkID)
 }
 
+// CreateBindToken creates a short-lived account bind token.
 func (s *Service) CreateBindToken(ctx context.Context, rec BindTokenRecord) (BindTokenRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -657,6 +668,7 @@ func (s *Service) CreateBindToken(ctx context.Context, rec BindTokenRecord) (Bin
 	return vs.CreateBindToken(ctx, rec)
 }
 
+// PreviewBindToken returns bind token metadata without consuming it.
 func (s *Service) PreviewBindToken(ctx context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -675,6 +687,7 @@ func (s *Service) PreviewBindToken(ctx context.Context, tenantID int64, tokenHas
 	return tok, nil
 }
 
+// ConsumeBindToken consumes a bind token and links the external account.
 func (s *Service) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -689,6 +702,7 @@ func (s *Service) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 	return vs.ConsumeBindToken(ctx, tenantID, tokenHash, externalSubject, externalChatID, preferences)
 }
 
+// CancelBindToken cancels an unconsumed bind token.
 func (s *Service) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
 	vs, err := s.v2()
 	if err != nil {
@@ -702,6 +716,7 @@ func (s *Service) CancelBindToken(ctx context.Context, tenantID int64, tokenHash
 
 // --- Plugin KV ---
 
+// KVGet fetches a plugin KV value by pluginID and key.
 func (s *Service) KVGet(ctx context.Context, pluginID, key string) (KVRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -710,6 +725,7 @@ func (s *Service) KVGet(ctx context.Context, pluginID, key string) (KVRecord, er
 	return vs.KVGet(ctx, pluginID, key)
 }
 
+// KVPut stores a plugin KV value with an optional TTL in seconds.
 func (s *Service) KVPut(ctx context.Context, pluginID, key string, value []byte, ttlSeconds int64) error {
 	vs, err := s.v2()
 	if err != nil {
@@ -723,6 +739,7 @@ func (s *Service) KVPut(ctx context.Context, pluginID, key string, value []byte,
 	return vs.KVPut(ctx, pluginID, key, value, expiresAt)
 }
 
+// KVDelete deletes a plugin KV entry.
 func (s *Service) KVDelete(ctx context.Context, pluginID, key string) error {
 	vs, err := s.v2()
 	if err != nil {
@@ -731,6 +748,7 @@ func (s *Service) KVDelete(ctx context.Context, pluginID, key string) error {
 	return vs.KVDelete(ctx, pluginID, key)
 }
 
+// KVList lists plugin KV entries matching prefix up to limit.
 func (s *Service) KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -741,6 +759,7 @@ func (s *Service) KVList(ctx context.Context, pluginID, prefix string, limit int
 
 // --- Approval Challenges ---
 
+// CreateApprovalChallenge creates a new approval challenge for a plugin action.
 func (s *Service) CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
@@ -749,6 +768,7 @@ func (s *Service) CreateApprovalChallenge(ctx context.Context, rec ApprovalChall
 	return vs.CreateApprovalChallenge(ctx, rec)
 }
 
+// RespondApprovalChallenge records an approval or denial decision for a challenge.
 func (s *Service) RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
 	vs, err := s.v2()
 	if err != nil {

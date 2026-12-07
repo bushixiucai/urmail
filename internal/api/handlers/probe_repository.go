@@ -2,14 +2,12 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -105,10 +103,4 @@ func (r *domainVerificationRepository) CompleteVerification(ctx context.Context,
 		return q.RecordTenantAudit(ctx, store.RecordTenantAuditParams{TenantID: actor.TenantID, UserID: actor.UserID, Action: "POST /domains/:id/verify", Target: strconv.FormatInt(snapshot.ID, 10), Status: 200})
 	})
 	return
-}
-func probeAudit(ctx context.Context, q *store.Queries, actor ProbeActor, action, target, outcome string) error {
-	detail, _ := json.Marshal(map[string]string{"outcome": outcome})
-	platCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: actor.UserID})
-	_, err := q.CreateAuditLog(platCtx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: actor.TenantID, Valid: true}, ActorUserID: pgtype.Int8{Int64: actor.UserID, Valid: true}, Action: action, TargetType: pgtype.Text{String: target, Valid: true}, Detail: detail})
-	return err
 }

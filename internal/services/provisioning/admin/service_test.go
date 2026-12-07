@@ -313,7 +313,7 @@ func TestTenantCursorPagination(t *testing.T) {
 		t.Fatalf("unexpected page3: %+v", page3)
 	}
 
-	var got []string
+	got := make([]string, 0, len(page1.Items)+len(page2.Items)+len(page3.Items))
 	for _, it := range append(append(page1.Items, page2.Items...), page3.Items...) {
 		got = append(got, it.Slug)
 	}

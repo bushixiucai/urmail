@@ -19,12 +19,14 @@ import (
 // Protocol identifies an SSO or directory provider protocol.
 type Protocol string
 
+// Supported SSO and directory protocols.
 const (
 	ProtocolOIDC Protocol = "oidc"
 	ProtocolSAML Protocol = "saml"
 	ProtocolLDAP Protocol = "ldap"
 )
 
+// SSO service sentinel errors.
 var (
 	ErrInvalidInput          = errors.New("invalid sso input")
 	ErrNotFound              = errors.New("sso resource not found")
@@ -238,7 +240,7 @@ func (s *Service) RegisterProvider(ctx context.Context, tenantID int64, name str
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: marshal config: %v", ErrInvalidInput, err)
+		return nil, fmt.Errorf("%w: marshal config: %w", ErrInvalidInput, err)
 	}
 	enc, err := s.cipher.Encrypt(raw)
 	if err != nil {
@@ -285,7 +287,7 @@ func (s *Service) decryptConfig(p *Provider, dst any) error {
 		return err
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("%w: decode provider config: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w: decode provider config: %w", ErrInvalidInput, err)
 	}
 	return nil
 }
@@ -368,7 +370,7 @@ func (s *Service) UpdateProviderConfig(ctx context.Context, tenantID, providerID
 	if cfg != nil {
 		raw, err := json.Marshal(cfg)
 		if err != nil {
-			return nil, fmt.Errorf("%w: marshal config: %v", ErrInvalidInput, err)
+			return nil, fmt.Errorf("%w: marshal config: %w", ErrInvalidInput, err)
 		}
 		enc, err := s.cipher.Encrypt(raw)
 		if err != nil {

@@ -24,8 +24,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -525,7 +523,7 @@ func (m *ApplyManager) CaddyCapabilities(_ json.RawMessage) (string, string, err
 		})
 		return string(out), "", nil
 	}
-	corazaOK := validateCaddyAdmin([]byte(":80 {\n\tcoraza_waf {\n\t\tdirectives `SecRuleEngine DetectionOnly`\n\t}\n}\n")) == nil
+	corazaOK := validateCaddyAdmin([]byte("{\n\torder coraza_waf first\n}\n:80 {\n\tcoraza_waf {\n\t\tdirectives `SecRuleEngine DetectionOnly`\n\t}\n}\n")) == nil
 	rateLimitOK := validateCaddyAdmin([]byte(":80 {\n\trate_limit {\n\t\tzone static_zone {\n\t\t\tkey {remote_host}\n\t\t\tevents 100\n\t\t\twindow 1m\n\t\t}\n\t}\n}\n")) == nil
 	out, _ := json.Marshal(map[string]any{
 		"coraza":                corazaOK,
@@ -863,13 +861,6 @@ func parseLeafCertificate(pemBytes []byte) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("invalid certificate PEM")
 	}
 	return x509.ParseCertificate(block.Bytes)
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	if t.IsZero() {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }
 
 func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefore time.Duration) {

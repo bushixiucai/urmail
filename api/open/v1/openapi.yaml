@@ -1180,19 +1180,6 @@ paths:
           description: LDAP sync run history
 
   /plugins/{id}:
-    patch:
-      operationId: updatePluginState
-      summary: Approve, enable/disable, or configure a plugin
-      tags: [Plugins]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Updated plugin state
     delete:
       operationId: uninstallPlugin
       summary: Uninstall a plugin container via agent allowlist (requires step-up)
@@ -1222,10 +1209,10 @@ paths:
         "200":
           description: Plugin approved
 
-  /plugins/{id}/platform-config:
+  /plugins/{id}/config:
     get:
-      operationId: getPluginPlatformConfig
-      summary: Get masked platform-wide plugin configuration (platform admin)
+      operationId: getPluginConfig
+      summary: Get masked plugin configuration (platform admin)
       tags: [Plugins]
       parameters:
         - name: id
@@ -1235,10 +1222,10 @@ paths:
             type: string
       responses:
         "200":
-          description: Masked platform-wide plugin configuration
+          description: Masked plugin configuration
     put:
-      operationId: updatePluginPlatformConfig
-      summary: Save encrypted platform-wide plugin configuration (platform admin)
+      operationId: updatePluginConfig
+      summary: Save encrypted plugin configuration (platform admin)
       tags: [Plugins]
       parameters:
         - name: id
@@ -1248,12 +1235,12 @@ paths:
             type: string
       responses:
         "200":
-          description: Updated masked platform-wide plugin configuration
+          description: Updated masked plugin configuration
 
-  /plugins/{id}/test:
-    post:
-      operationId: testPluginPlatformConfig
-      summary: Test platform-wide plugin connection and sync Telegram webhook (platform admin)
+  /plugins/{id}/status:
+    get:
+      operationId: getPluginStatus
+      summary: Get plugin runtime status (platform admin)
       tags: [Plugins]
       parameters:
         - name: id
@@ -1263,7 +1250,87 @@ paths:
             type: string
       responses:
         "200":
-          description: Plugin connection test result
+          description: Plugin runtime status
+
+  /plugins/{id}/packages:
+    get:
+      operationId: listPluginPackages
+      summary: List installed/archived plugin package versions (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin package versions
+
+  /plugins/{id}/enable:
+    post:
+      operationId: enablePlugin
+      summary: Enable a plugin (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin enabled
+
+  /plugins/{id}/disable:
+    post:
+      operationId: disablePlugin
+      summary: Disable a plugin (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin disabled
+
+  /plugins/{id}/rollback:
+    post:
+      operationId: rollbackPlugin
+      summary: Rollback a plugin to a previous package version (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin rolled back
+
+  /plugins/{id}/actions/{action_id}:
+    post:
+      operationId: executePluginAction
+      summary: Execute a declared plugin action via urmail-plugin-host (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: action_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin action result
 
   /marketplace/indexes:
     get:

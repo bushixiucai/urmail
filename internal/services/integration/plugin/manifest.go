@@ -14,6 +14,7 @@ import (
 	"time"
 )
 
+// Plugin manifest constants for hook stages, fail policies, UI slots, WASM limits, and routes.
 const (
 	StageSMTPInbound    = "smtp.inbound"
 	StageSMTPSubmission = "smtp.submission"
@@ -45,26 +46,21 @@ const (
 	RouteAuthPluginSession = "plugin_session"
 )
 
+// Plugin manifest validation sentinel errors and patterns.
 var (
 	ErrInvalidManifest       = errors.New("plugin: invalid manifest")
 	ErrReservedFieldNonEmpty = fmt.Errorf("%w: reserved field must be empty", ErrInvalidManifest)
 
-	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
-	publisherPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-	versionPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
-	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+	pluginIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+	publisherPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	versionPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+	tokenPattern        = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 	hostPattern         = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 	wildcardHostPattern = regexp.MustCompile(`^\*\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 
 	highRiskScopeSet = map[string]struct{}{
 		"auth:challenge:respond": {},
 		"mail:send":              {},
-	}
-
-	// Retained for hooks.go compatibility until Wave 3 cleanup.
-	validHookStages = map[string]struct{}{
-		StageSMTPInbound:    {},
-		StageSMTPSubmission: {},
 	}
 )
 

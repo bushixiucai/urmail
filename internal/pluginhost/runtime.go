@@ -22,12 +22,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/ssrf"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 	extism "github.com/extism/go-sdk"
 	"github.com/tetratelabs/wazero"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
+// Plugin runtime status constants.
 const (
 	StatusRunning  = "running"
 	StatusDegraded = "degraded"
@@ -45,6 +47,7 @@ const (
 	maxExtractTotalBytes    = 64 << 20 // 64 MiB
 )
 
+// Sentinel errors returned by the pluginhost runtime.
 var (
 	ErrPluginNotFound    = errors.New("pluginhost: plugin not found")
 	ErrPluginDegraded    = errors.New("pluginhost: plugin is in crash-loop backoff")
@@ -125,7 +128,7 @@ func ExtractURPlug(pkgBytes []byte) (*URPlugContents, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: open gzip: %w", err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 
 	tr := tar.NewReader(gz)
 	out := &URPlugContents{
@@ -212,31 +215,31 @@ type StatusChangeCallback func(pluginID, status, lastError string)
 
 // PluginSpec describes the desired runtime configuration of an enabled plugin.
 type PluginSpec struct {
-	PluginID          string
-	Version           string
-	Digest            string
-	Enabled           bool
-	PackageBytes      []byte
-	Contents          *URPlugContents // Optional pre-extracted contents
+	PluginID               string
+	Version                string
+	Digest                 string
+	Enabled                bool
+	PackageBytes           []byte
+	Contents               *URPlugContents // Optional pre-extracted contents
 	ApprovedHosts          []string
 	ExplicitAllowedOrigins []string
 	OAuthClientID          string
-	OAuthClientSecret string
-	TokenProvider     TokenProvider
-	TokenURL          string
-	GatewayURL        string
-	GatewayClient     *http.Client
-	OutboundClient    *http.Client
-	MailDialContext   func(ctx context.Context, network, addr string) (net.Conn, error)
-	MailTLSConfig     *tls.Config
-	ExtraMailPorts    []int
-	ProxyURL          string
-	AllowHTTP         bool
-	SSRFGuard         *ssrf.Guard
-	KVStore           KVStore
-	EventSecret       []byte
-	ConfigJSON        []byte
-	ConfigDigest      string
+	OAuthClientSecret      string
+	TokenProvider          TokenProvider
+	TokenURL               string
+	GatewayURL             string
+	GatewayClient          *http.Client
+	OutboundClient         *http.Client
+	MailDialContext        func(ctx context.Context, network, addr string) (net.Conn, error)
+	MailTLSConfig          *tls.Config
+	ExtraMailPorts         []int
+	ProxyURL               string
+	AllowHTTP              bool
+	SSRFGuard              *ssrf.Guard
+	KVStore                KVStore
+	EventSecret            []byte
+	ConfigJSON             []byte
+	ConfigDigest           string
 }
 
 // PluginStatus summarizes the live runtime state of a loaded plugin.
@@ -335,8 +338,8 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	}
 
 	env := &HostEnv{
-		PluginID:      spec.PluginID,
-		GatewayURL:     spec.GatewayURL,
+		PluginID:               spec.PluginID,
+		GatewayURL:             spec.GatewayURL,
 		GatewayClient:          spec.GatewayClient,
 		OutboundClient:         spec.OutboundClient,
 		MailDialContext:        spec.MailDialContext,
@@ -346,10 +349,10 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		ApprovedHosts:          append([]string(nil), spec.ApprovedHosts...),
 		ExplicitAllowedOrigins: append([]string(nil), spec.ExplicitAllowedOrigins...),
 		ProxyURL:               spec.ProxyURL,
-		AllowHTTP:     spec.AllowHTTP,
-		SSRFGuard:     spec.SSRFGuard,
-		KVStore:       spec.KVStore,
-		Logger:        logger,
+		AllowHTTP:              spec.AllowHTTP,
+		SSRFGuard:              spec.SSRFGuard,
+		KVStore:                spec.KVStore,
+		Logger:                 logger,
 	}
 	hostFuncs := BuildHostFunctions(env)
 
@@ -458,6 +461,7 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// Sentinel errors returned by the pluginhost runtime.
 	var (
 		out     []byte
 		callErr error
@@ -478,6 +482,9 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 	if callErr != nil || callCtx.Err() != nil {
 		// Never return a tainted/timed-out/trapped instance to the pool.
 		_ = inst.Close(context.Background())
+		if r.closed.Load() {
+			return nil, ErrPoolClosed
+		}
 		if callErr == nil {
 			callErr = callCtx.Err()
 		}
@@ -806,6 +813,7 @@ func (m *HostManager) MatchRoute(reqPath string) (RouteMatch, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
+	// Sentinel errors returned by the pluginhost runtime.
 	var (
 		best    RouteMatch
 		bestLen int

@@ -201,6 +201,7 @@ func (s *memGrantStore) FindActiveGrant(_ context.Context, tenantID, targetMailb
 			return &cp, nil
 		}
 	}
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 
@@ -229,12 +230,14 @@ func (m memOpenMailStore) ListFolders(_ context.Context, tenantID, mailboxID int
 	return []openmail.Folder{{Name: "INBOX", UnreadCount: 1, TotalCount: 1}}, nil
 }
 func (m memOpenMailStore) ListThreads(_ context.Context, _, _ int64, _ openmail.ListOptions) ([]openmail.Thread, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m memOpenMailStore) GetThread(_ context.Context, _, _, _ int64) (*openmail.Thread, error) {
 	return nil, errors.New("not found")
 }
 func (m memOpenMailStore) ListMessages(_ context.Context, _, _ int64, _ openmail.ListOptions) ([]openmail.Message, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m memOpenMailStore) GetMessage(_ context.Context, tenantID, mailboxID, messageID int64) (*openmail.Message, error) {
@@ -250,12 +253,14 @@ func (m memOpenMailStore) UpdateMessageFlags(_ context.Context, _, _, _ int64, _
 	return nil, openmail.ErrNotFound
 }
 func (m memOpenMailStore) ListContacts(_ context.Context, _, _ int64, _ openmail.ListOptions) ([]openmail.Contact, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m memOpenMailStore) CreateContact(_ context.Context, _, _ int64, c openmail.Contact) (openmail.Contact, error) {
 	return c, nil
 }
 func (m memOpenMailStore) ListCalendarEvents(_ context.Context, _, _ int64, _ openmail.ListOptions) ([]openmail.CalendarEvent, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m memOpenMailStore) CreateCalendarEvent(_ context.Context, _, _ int64, ev openmail.CalendarEvent) (openmail.CalendarEvent, error) {
@@ -348,7 +353,7 @@ func TestOpenAPIAuthIsolationAndCompliance(t *testing.T) {
 		if body != nil {
 			_ = json.NewEncoder(&buf).Encode(body)
 		}
-		req := httptest.NewRequest(method, path, &buf)
+		req := httptest.NewRequestWithContext(context.Background(), method, path, &buf)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -455,7 +460,7 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 	}
 
 	// 1. Invalid session cookie -> 401.
-	reqBad := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqBad := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/api-keys", nil)
 	reqBad.Header.Set("Cookie", "urmail_session=expired")
 	recBad := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recBad, reqBad)
@@ -464,7 +469,7 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 	}
 
 	// 2. Valid session cookie -> 200 on GET /api-keys.
-	reqList := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqList := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/api-keys", nil)
 	reqList.Header.Set("Cookie", "urmail_session=valid")
 	recList := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recList, reqList)
@@ -473,7 +478,7 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 	}
 
 	// 3. POST /api-keys with session cookie -> 201 + plaintext token.
-	reqCreate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["api_keys:read"]}`))
+	reqCreate := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["api_keys:read"]}`))
 	reqCreate.Header.Set("Cookie", "urmail_session=valid")
 	reqCreate.Header.Set("Content-Type", "application/json")
 	recCreate := httptest.NewRecorder()
@@ -546,7 +551,7 @@ func TestOpenAPISessionBearerAndRoleIsolation(t *testing.T) {
 		{http.MethodDelete, "/api/open/v1/api-keys/1", ""},
 		{http.MethodPost, "/api/open/v1/compliance/grants", `{"target_mailbox_id":1,"reason":"test","expires_at":"2099-01-01T00:00:00Z"}`},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer session-member")
 		if tc.body != "" {
 			req.Header.Set("Content-Type", "application/json")
@@ -559,7 +564,7 @@ func TestOpenAPISessionBearerAndRoleIsolation(t *testing.T) {
 	}
 
 	// Admin session via Authorization: Bearer succeeds on GET /api-keys -> 200.
-	reqAdmin := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	reqAdmin := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/api-keys", nil)
 	reqAdmin.Header.Set("Authorization", "Bearer session-admin")
 	wAdmin := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wAdmin, reqAdmin)
@@ -568,7 +573,7 @@ func TestOpenAPISessionBearerAndRoleIsolation(t *testing.T) {
 	}
 
 	// POST /compliance/grants forces ApprovedByUserID and GrantedToUserID to p.UserID (88).
-	reqGrant := httptest.NewRequest(http.MethodPost, "/api/open/v1/compliance/grants", strings.NewReader(`{
+	reqGrant := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/compliance/grants", strings.NewReader(`{
 		"tenant_id": 999,
 		"target_mailbox_id": 100,
 		"granted_to_user_id": 1,
@@ -659,7 +664,7 @@ func TestOpenAPICrossTenantIDORRejection(t *testing.T) {
 	}
 
 	// Tenant 10 admin cannot delete Tenant 20 API key -> 404.
-	reqDelKey := httptest.NewRequest(http.MethodDelete, "/api/open/v1/api-keys/"+strconv.FormatInt(key20.Key.ID, 10), nil)
+	reqDelKey := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/api-keys/"+strconv.FormatInt(key20.Key.ID, 10), nil)
 	reqDelKey.Header.Set("Authorization", "Bearer "+key10.Plaintext)
 	wDelKey := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wDelKey, reqDelKey)
@@ -668,7 +673,7 @@ func TestOpenAPICrossTenantIDORRejection(t *testing.T) {
 	}
 
 	// Mailbox 100 PAT cannot delete Mailbox 101 PAT -> 404.
-	reqDelPAT := httptest.NewRequest(http.MethodDelete, "/api/open/v1/pats/"+strconv.FormatInt(pat101.Token.ID, 10), nil)
+	reqDelPAT := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/pats/"+strconv.FormatInt(pat101.Token.ID, 10), nil)
 	reqDelPAT.Header.Set("Authorization", "Bearer "+pat100.Plaintext)
 	wDelPAT := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wDelPAT, reqDelPAT)
@@ -677,7 +682,7 @@ func TestOpenAPICrossTenantIDORRejection(t *testing.T) {
 	}
 
 	// Mailbox 100 PAT GET /pats only sees mailbox 100's PAT.
-	reqListPAT := httptest.NewRequest(http.MethodGet, "/api/open/v1/pats", nil)
+	reqListPAT := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/pats", nil)
 	reqListPAT.Header.Set("Authorization", "Bearer "+pat100.Plaintext)
 	wListPAT := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wListPAT, reqListPAT)
@@ -695,6 +700,7 @@ type memWebhookStore struct {
 }
 
 func (m *memWebhookStore) ListEnabledEndpoints(_ context.Context, _ int64, _ string) ([]webhook.Endpoint, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m *memWebhookStore) GetEndpoint(_ context.Context, tenantID, endpointID int64) (webhook.Endpoint, error) {
@@ -754,7 +760,7 @@ func (m *memPluginStore) GetPlugin(_ context.Context, pluginID string) (plugin.P
 func (m *memPluginStore) ListPlugins(_ context.Context) ([]plugin.PluginRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []plugin.PluginRecord
+	out := make([]plugin.PluginRecord, 0, len(m.plugins))
 	for _, p := range m.plugins {
 		out = append(out, p)
 	}
@@ -830,6 +836,7 @@ func (m *memPluginStore) UpdateTenantPluginConfig(_ context.Context, tenantID in
 	return r, nil
 }
 func (m *memPluginStore) ListEnabledHooksByStage(_ context.Context, _ string) ([]plugin.HookRecord, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 
@@ -850,6 +857,7 @@ func (m *memAdminStore) GetTenant(_ context.Context, _ int64) (admin.Tenant, err
 	return admin.Tenant{}, admin.ErrNotFound
 }
 func (m *memAdminStore) ListTenants(_ context.Context, _ int64, _ int) ([]admin.Tenant, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m *memAdminStore) UpdateTenant(_ context.Context, t admin.Tenant, _ string) (admin.Tenant, error) {
@@ -862,6 +870,7 @@ func (m *memAdminStore) GetDomain(_ context.Context, tenantID, domainID int64) (
 	return admin.Domain{ID: domainID, TenantID: tenantID, FQDN: "example.com", Status: admin.DomainStatusActive}, nil
 }
 func (m *memAdminStore) ListDomains(_ context.Context, _, _ int64, _ int) ([]admin.Domain, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m *memAdminStore) UpdateDomain(_ context.Context, d admin.Domain, _ string) (admin.Domain, error) {
@@ -874,6 +883,7 @@ func (m *memAdminStore) GetMailbox(_ context.Context, _, _ int64) (admin.Mailbox
 	return admin.Mailbox{}, admin.ErrNotFound
 }
 func (m *memAdminStore) ListMailboxes(_ context.Context, _, _ int64, _ int) ([]admin.Mailbox, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m *memAdminStore) UpdateMailbox(_ context.Context, mb admin.Mailbox, _ string) (admin.Mailbox, error) {
@@ -886,6 +896,7 @@ func (m *memAdminStore) CreateAlias(_ context.Context, a admin.Alias) (admin.Ali
 	return a, nil
 }
 func (m *memAdminStore) ListAliases(_ context.Context, _, _ int64, _ int) ([]admin.Alias, error) {
+	//nolint:nilnil // nil grant and nil error indicates no active grant found
 	return nil, nil
 }
 func (m *memAdminStore) DeleteAlias(_ context.Context, _, _ int64) error { return nil }
@@ -965,7 +976,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	}
 
 	// 1. PATCH /webhooks/:id
-	reqPatchWH := httptest.NewRequest(http.MethodPatch, "/api/open/v1/webhooks/1?tenant_id=10", strings.NewReader(`{"enabled":false}`))
+	reqPatchWH := httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/open/v1/webhooks/1?tenant_id=10", strings.NewReader(`{"enabled":false}`))
 	reqPatchWH.Header.Set("Authorization", "Bearer admin-tok")
 	reqPatchWH.Header.Set("Content-Type", "application/json")
 	wPatchWH := httptest.NewRecorder()
@@ -976,7 +987,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 
 	// 2. POST /plugins & PATCH /plugins/:id
 	digest := "sha256:" + strings.Repeat("a", 64)
-	reqInstall := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"spam-filter","version":"1.0.0","scopes":["mail:read"],"events":[]},"image_digest":"`+digest+`"}`))
+	reqInstall := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"spam-filter","version":"1.0.0","scopes":["mail:read"],"events":[]},"image_digest":"`+digest+`"}`))
 	reqInstall.Header.Set("Authorization", "Bearer admin-tok")
 	reqInstall.Header.Set("Content-Type", "application/json")
 	wInstall := httptest.NewRecorder()
@@ -985,7 +996,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 		t.Fatalf("POST /plugins: code=%d body=%s", wInstall.Code, wInstall.Body.String())
 	}
 
-	reqApprove := httptest.NewRequest(http.MethodPost, "/api/open/v1/plugins/spam-filter/approve", strings.NewReader(`{"enabled":true,"approved_scopes":["mail:read"]}`))
+	reqApprove := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/spam-filter/approve", strings.NewReader(`{"enabled":true,"approved_scopes":["mail:read"]}`))
 	reqApprove.Header.Set("Authorization", "Bearer admin-tok")
 	reqApprove.Header.Set("Content-Type", "application/json")
 	wApprove := httptest.NewRecorder()
@@ -995,7 +1006,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	}
 
 	// 3. GET /marketplace/catalog with TenantID=0
-	reqMkt := httptest.NewRequest(http.MethodGet, "/api/open/v1/marketplace/catalog", nil)
+	reqMkt := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/marketplace/catalog", nil)
 	reqMkt.Header.Set("Authorization", "Bearer admin-tok")
 	wMkt := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wMkt, reqMkt)
@@ -1004,7 +1015,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	}
 
 	// 4. POST /aliases
-	reqAlias := httptest.NewRequest(http.MethodPost, "/api/open/v1/aliases", strings.NewReader(`{"tenant_id":10,"domain_id":1,"local_part":"sales","target":"team@example.com","kind":"alias","active":true}`))
+	reqAlias := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/aliases", strings.NewReader(`{"tenant_id":10,"domain_id":1,"local_part":"sales","target":"team@example.com","kind":"alias","active":true}`))
 	reqAlias.Header.Set("Authorization", "Bearer tenant-admin-tok")
 	reqAlias.Header.Set("Content-Type", "application/json")
 	wAlias := httptest.NewRecorder()
@@ -1053,7 +1064,7 @@ func TestSessionResolverPreservesHost(t *testing.T) {
 	defer srv.Close()
 
 	resolver := newUrmaildSessionResolver(srv.URL)
-	req := httptest.NewRequest(http.MethodGet, "/api/open/v1/api-keys", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/api-keys", nil)
 	req.Host = "box.urmail.cn"
 	req.Header.Set("Authorization", "Bearer session-tok")
 
@@ -1074,7 +1085,7 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apikey.NewService: %v", err)
 	}
-	callerScopes := []string{"api_keys:read", "api_keys:write", "domains:read"}
+	callerScopes := append(make([]string, 0, 4), "api_keys:read", "api_keys:write", "domains:read")
 	svc, err := New(Options{
 		PrincipalSecret: "test-principal-secret-32-bytes-ok",
 		OpenAPI: &OpenAPIDeps{
@@ -1095,7 +1106,7 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 	}
 
 	// 1. Requesting a scope the caller does not hold -> 403.
-	reqEscalate := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"bad-key","scopes":["domains:write"]}`))
+	reqEscalate := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"bad-key","scopes":["domains:write"]}`))
 	reqEscalate.Header.Set("Cookie", "urmail_session=valid")
 	reqEscalate.Header.Set("Content-Type", "application/json")
 	recEscalate := httptest.NewRecorder()
@@ -1106,7 +1117,7 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 
 	// 2. Requesting removed multi-tenant scope -> 403 even if held.
 	callerScopes = append(callerScopes, "tenants:read")
-	reqTenant := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"tenant-scope-key","scopes":["tenants:read"]}`))
+	reqTenant := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"tenant-scope-key","scopes":["tenants:read"]}`))
 	reqTenant.Header.Set("Cookie", "urmail_session=valid")
 	reqTenant.Header.Set("Content-Type", "application/json")
 	recTenant := httptest.NewRecorder()
@@ -1116,7 +1127,7 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 	}
 
 	// 3. Requesting held non-tenant scope -> 201.
-	reqOK := httptest.NewRequest(http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"ok-key","scopes":["domains:read"]}`))
+	reqOK := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"ok-key","scopes":["domains:read"]}`))
 	reqOK.Header.Set("Cookie", "urmail_session=valid")
 	reqOK.Header.Set("Content-Type", "application/json")
 	recOK := httptest.NewRecorder()
@@ -1138,7 +1149,7 @@ func TestSessionResolverRBACAdminObject(t *testing.T) {
 
 	// 1. Sub-admin with granular permissions -> role "admin", tenantID defaults to 1.
 	payload = `{"user":{"id":7},"is_admin":false,"current_tenant_id":null,"tenants":[],"admin":{"role_preset":"mail_admin","is_super_admin":false,"permissions":["domains:read","mailboxes:read"],"domain_scope":"all","allowed_domain_ids":[]}}`
-	req1 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/domains", nil)
 	req1.Header.Set("Authorization", "Bearer tok")
 	p1, err := resolver(context.Background(), req1)
 	if err != nil {
@@ -1153,7 +1164,7 @@ func TestSessionResolverRBACAdminObject(t *testing.T) {
 
 	// 2. Super admin -> role "platform_admin", no tenants:read/write scopes.
 	payload = `{"user":{"id":1},"is_admin":true,"current_tenant_id":null,"tenants":[],"admin":{"role_preset":"super_admin","is_super_admin":true,"permissions":[],"domain_scope":"all","allowed_domain_ids":[]}}`
-	req2 := httptest.NewRequest(http.MethodGet, "/api/open/v1/domains", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/domains", nil)
 	req2.Header.Set("Authorization", "Bearer tok")
 	p2, err := resolver(context.Background(), req2)
 	if err != nil {

@@ -190,7 +190,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 1. Start RFC 8628 Device Flow.
-	dcReq := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/device/code", strings.NewReader(`{
+	dcReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/code", strings.NewReader(`{
 		"client_id": "`+oauth.OfficialPublicClientID+`",
 		"scope": "mail:read offline_access",
 		"sub_type": "mailbox",
@@ -219,7 +219,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 		"client_id":   oauth.OfficialPublicClientID,
 		"device_code": dcResp.DeviceCode,
 	})
-	pollReq := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/token", bytes.NewReader(pollBody))
+	pollReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/token", bytes.NewReader(pollBody))
 	pollReq.Header.Set("Content-Type", "application/json")
 	pollRec := httptest.NewRecorder()
 	svc.Router().ServeHTTP(pollRec, pollReq)
@@ -232,7 +232,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 		"user_code": dcResp.UserCode,
 		"approved":  true,
 	})
-	appReq := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/device/approve", bytes.NewReader(approveBody))
+	appReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/approve", bytes.NewReader(approveBody))
 	appReq.Header.Set("Content-Type", "application/json")
 	appReq.Header.Set("Authorization", "Bearer mailbox-session-tok")
 	appRec := httptest.NewRecorder()
@@ -242,7 +242,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 4. Poll after approval -> 200 OK with access_token.
-	pollReq2 := httptest.NewRequest(http.MethodPost, "/api/open/v1/oauth/token", bytes.NewReader(pollBody))
+	pollReq2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/token", bytes.NewReader(pollBody))
 	pollReq2.Header.Set("Content-Type", "application/json")
 	pollRec2 := httptest.NewRecorder()
 	svc.Router().ServeHTTP(pollRec2, pollReq2)
@@ -261,7 +261,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 5. POST /mcp without token -> 401 with WWW-Authenticate resource_metadata.
-	mcpUnauthReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	mcpUnauthReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	mcpUnauthReq.Header.Set("Content-Type", "application/json")
 	mcpUnauthRec := httptest.NewRecorder()
 	svc.Router().ServeHTTP(mcpUnauthRec, mcpUnauthReq)
@@ -274,7 +274,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 6. POST /mcp with Device Flow access token -> 200 OK.
-	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`))
+	mcpReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`))
 	mcpReq.Header.Set("Content-Type", "application/json")
 	mcpReq.Header.Set("Authorization", "Bearer "+tokenPair.AccessToken)
 	mcpRec := httptest.NewRecorder()
@@ -284,7 +284,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 7. GET /api/client/v1/sync/delta with Device Flow access token -> 200 OK.
-	bffReq := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta", nil)
+	bffReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta", nil)
 	bffReq.Header.Set("Authorization", "Bearer "+tokenPair.AccessToken)
 	bffRec := httptest.NewRecorder()
 	svc.Router().ServeHTTP(bffRec, bffReq)
@@ -293,7 +293,7 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 	}
 
 	// 8. GET /api/v1/healthz proxied to urmaild with signed X-UrMail-Principal.
-	proxyReq := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil)
+	proxyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/healthz", nil)
 	proxyReq.Header.Set("Authorization", "Bearer "+tokenPair.AccessToken)
 	proxyRec := httptest.NewRecorder()
 	svc.Router().ServeHTTP(proxyRec, proxyReq)

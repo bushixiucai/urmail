@@ -40,7 +40,7 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 func (s *PGStore) LookupMailbox(ctx context.Context, tenantID int64, address string) (*MailboxRecord, error) {
 	addr := strings.ToLower(strings.TrimSpace(address))
 	if addr == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty address means no mailbox match
 	}
 	var rec MailboxRecord
 	var found bool
@@ -95,7 +95,7 @@ func (s *PGStore) withTenantTx(ctx context.Context, tenantID int64, fn func(tx p
 func (s *PGStore) LookupTransactionalSender(ctx context.Context, tenantID int64, address string) (*TransactionalSenderRecord, error) {
 	addr := strings.ToLower(strings.TrimSpace(address))
 	if addr == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty address means no transactional sender match
 	}
 	var rec TransactionalSenderRecord
 	var found bool

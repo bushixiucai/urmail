@@ -23,11 +23,13 @@ const (
 // Mode identifies which sending pipeline handled a request.
 type Mode string
 
+// Supported outbound send modes.
 const (
 	ModeMailbox       Mode = "mailbox"
 	ModeTransactional Mode = "transactional"
 )
 
+// Send service sentinel errors.
 var (
 	ErrInvalidRequest             = errors.New("send: invalid send request")
 	ErrUnauthorized               = errors.New("send: unauthorized principal")
@@ -285,7 +287,7 @@ func (s *Service) checkSuppressions(ctx context.Context, tenantID int64, recipie
 	for _, rcpt := range recipients {
 		suppressed, err := s.suppression.IsSuppressed(ctx, tenantID, rcpt)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSuppressedRecipient, err)
+			return fmt.Errorf("%w: %w", ErrSuppressedRecipient, err)
 		}
 		if suppressed {
 			return fmt.Errorf("%w: %s", ErrSuppressedRecipient, rcpt)

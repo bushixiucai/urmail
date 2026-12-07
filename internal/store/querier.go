@@ -25,7 +25,6 @@ type Querier interface {
 	ChangeSupportTicketStatus(ctx context.Context, arg ChangeSupportTicketStatusParams) (Tickets, error)
 	CheckPlatformAdmin(ctx context.Context, userID int64) (bool, error)
 	ClaimEASSend(ctx context.Context, arg ClaimEASSendParams) (int64, error)
-	ClearArchiveEntryLegalHold(ctx context.Context, arg ClearArchiveEntryLegalHoldParams) (ArchiveEntries, error)
 	ClearExpiredMailboxImportPayloads(ctx context.Context, tenantID int64) error
 	ConfirmDNSPlan(ctx context.Context, arg ConfirmDNSPlanParams) error
 	ConfirmRecallReview(ctx context.Context, arg ConfirmRecallReviewParams) (ConfirmRecallReviewRow, error)
@@ -113,7 +112,7 @@ type Querier interface {
 	GetACMESettings(ctx context.Context, tenantID int64) (AcmeSettings, error)
 	GetAliasByDomainAndLocalPart(ctx context.Context, arg GetAliasByDomainAndLocalPartParams) (GetAliasByDomainAndLocalPartRow, error)
 	GetAliasByID(ctx context.Context, arg GetAliasByIDParams) (GetAliasByIDRow, error)
-	GetArchiveEntryByID(ctx context.Context, arg GetArchiveEntryByIDParams) (ArchiveEntries, error)
+	// Archive / legal hold (tenant-scoped).
 	GetArchiveEntryLegalHold(ctx context.Context, arg GetArchiveEntryLegalHoldParams) (bool, error)
 	GetAuditCursorAnchor(ctx context.Context, arg GetAuditCursorAnchorParams) (int64, error)
 	GetBillingBusinessTimezone(ctx context.Context, dollar_1 int64) (string, error)
@@ -182,12 +181,8 @@ type Querier interface {
 	// below the daily limit ($3); returns pgx.ErrNoRows when the limit is
 	// already reached.
 	IncrementMailboxDailySent(ctx context.Context, arg IncrementMailboxDailySentParams) (int32, error)
-	// Archive / legal hold (tenant-scoped). M3 review P2-3: the tables existed
-	// without any queries; writes are wired by the platform side later.
-	InsertArchiveEntry(ctx context.Context, arg InsertArchiveEntryParams) (ArchiveEntries, error)
 	InsertCaddySiteRoute(ctx context.Context, arg InsertCaddySiteRouteParams) (CaddySiteRoutes, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
-	ListArchiveEntriesByTenant(ctx context.Context, arg ListArchiveEntriesByTenantParams) ([]ArchiveEntries, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
 	// several audit rows can share the same timestamp (M6 review D11).
 	// The remaining filters are optional (NULL = unfiltered) so the tenant UI can
@@ -700,12 +695,10 @@ type Querier interface {
 	RotateDomainChallenge(ctx context.Context, arg RotateDomainChallengeParams) (RotateDomainChallengeRow, error)
 	SaveDNSCredential(ctx context.Context, arg SaveDNSCredentialParams) (int64, error)
 	SavePlatformDNSCredential(ctx context.Context, arg SavePlatformDNSCredentialParams) (int64, error)
-	SetArchiveEntryLegalHold(ctx context.Context, arg SetArchiveEntryLegalHoldParams) (ArchiveEntries, error)
 	SetMFASecret(ctx context.Context, arg SetMFASecretParams) error
 	SetMailboxEASPingConfig(ctx context.Context, arg SetMailboxEASPingConfigParams) (int64, error)
 	SetMailboxImportItem(ctx context.Context, arg SetMailboxImportItemParams) (int64, error)
 	SetMailboxImportJob(ctx context.Context, arg SetMailboxImportJobParams) (MailboxImportJobs, error)
-	SoftDeleteArchiveEntry(ctx context.Context, arg SoftDeleteArchiveEntryParams) (int64, error)
 	StoreRecallReviewPreview(ctx context.Context, arg StoreRecallReviewPreviewParams) (StoreRecallReviewPreviewRow, error)
 	SupportDiagnosticMailboxCounts(ctx context.Context, tenantID int64) (SupportDiagnosticMailboxCountsRow, error)
 	// Tenant outcomes use the last observation per queue lifecycle/recipient,

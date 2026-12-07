@@ -129,7 +129,7 @@ type alertEventCandidate struct {
 	Payload   map[string]any
 }
 
-func mapOperationalAlertEvent(alertKey, kind string) (eventType string, ok bool) {
+func mapOperationalAlertEvent(_, kind string) (eventType string, ok bool) {
 	k := strings.ToLower(strings.TrimSpace(kind))
 	switch {
 	case strings.Contains(k, "dns"):

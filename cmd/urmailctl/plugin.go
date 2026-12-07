@@ -25,9 +25,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/config"
 )
 
 const (
@@ -94,10 +95,6 @@ type pluginCLIStore interface {
 
 func runPlugin(ctx context.Context, args []string) error {
 	return runPluginWithStore(ctx, args, os.Stdout, nil)
-}
-
-func runPluginWithWriter(ctx context.Context, args []string, out io.Writer) error {
-	return runPluginWithStore(ctx, args, out, nil)
 }
 
 func runPluginWithStore(ctx context.Context, args []string, out io.Writer, store pluginCLIStore) error {
@@ -435,7 +432,7 @@ func collectSubdirFiles(dir string, jsonOnly bool) (map[string][]byte, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // absent optional subdir is not an error
 		}
 		return nil, err
 	}
@@ -458,7 +455,7 @@ func collectSubdirFiles(dir string, jsonOnly bool) (map[string][]byte, error) {
 		if jsonOnly && !strings.HasSuffix(rel, ".json") {
 			return fmt.Errorf("file %q must end with .json", rel)
 		}
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) //nolint:gosec // CLI pack reads user-specified plugin subdir
 		if err != nil {
 			return err
 		}
@@ -471,7 +468,7 @@ func collectSubdirFiles(dir string, jsonOnly bool) (map[string][]byte, error) {
 func loadEd25519PrivateKey(spec string) (ed25519.PrivateKey, error) {
 	rawText := spec
 	if info, err := os.Stat(spec); err == nil && !info.IsDir() {
-		data, err := os.ReadFile(spec)
+		data, err := os.ReadFile(spec) //nolint:gosec // CLI pack reads user-specified signing key file
 		if err != nil {
 			return nil, fmt.Errorf("read signing key file: %w", err)
 		}
@@ -566,7 +563,7 @@ func unpackUrplugArchive(raw []byte) (*urplugPackage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open .urplug gzip: %w", err)
 	}
-	defer gr.Close()
+	defer func() { _ = gr.Close() }()
 
 	tr := tar.NewReader(gr)
 	entries := make(map[string][]byte)

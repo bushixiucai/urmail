@@ -23,13 +23,13 @@ func (r mockRow) Scan(dest ...any) error {
 
 type mockTx struct {
 	pgx.Tx
-	insertID   int64
-	insertErr  error
-	notifyErr  error
-	queries    []string
-	queryArgs  [][]any
-	execs      []string
-	execArgs   [][]any
+	insertID  int64
+	insertErr error
+	notifyErr error
+	queries   []string
+	queryArgs [][]any
+	execs     []string
+	execArgs  [][]any
 }
 
 func (m *mockTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {

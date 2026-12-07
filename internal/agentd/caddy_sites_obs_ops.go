@@ -67,7 +67,7 @@ func (m *ApplyManager) detectCaddyCapabilities() (corazaOK, rateLimitOK bool) {
 			return false, false
 		}
 	}
-	corazaOK = validateCaddyAdmin([]byte(":0 {\n  coraza_waf\n}\n")) == nil
+	corazaOK = validateCaddyAdmin([]byte("{\n  order coraza_waf first\n}\n:0 {\n  coraza_waf\n}\n")) == nil
 	rateLimitOK = validateCaddyAdmin([]byte(":0 {\n  rate_limit {\n    zone cap {\n      key {remote_host}\n      events 10\n      window 10s\n    }\n  }\n}\n")) == nil
 	return corazaOK, rateLimitOK
 }

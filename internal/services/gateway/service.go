@@ -174,7 +174,7 @@ func (s *Service) Router() *gin.Engine {
 	return s.router
 }
 
-// Run starts the HTTP server and blocks until ctx is cancelled or the server fails.
+// Run starts the HTTP server and blocks until ctx is canceled or the server fails.
 func (s *Service) Run(ctx context.Context) error {
 	defer s.Close()
 	s.StartBackground(ctx)
@@ -197,11 +197,13 @@ func (s *Service) Run(ctx context.Context) error {
 
 	var unixSrv *http.Server
 	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
+		//nolint:gosec // sockPath is operator-configured via URMAIL_GATEWAY_PLUGIN_SOCKET
 		_ = os.Remove(sockPath)
-		ln, lerr := net.Listen("unix", sockPath)
+		ln, lerr := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 		if lerr != nil {
 			return lerr
 		}
+		//nolint:gosec // sockPath is operator-configured via URMAIL_GATEWAY_PLUGIN_SOCKET
 		_ = os.Chmod(sockPath, 0o660)
 		unixSrv = &http.Server{Handler: s.router, ReadHeaderTimeout: 10 * time.Second}
 		go func() {
@@ -312,17 +314,19 @@ func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 
 	if includeProxyAndNoRoute && s.urmaildBaseURL != "" {
 		if targetURL, err := url.Parse(s.urmaildBaseURL); err == nil {
-			proxy := httputil.NewSingleHostReverseProxy(targetURL)
+			proxy := &httputil.ReverseProxy{
+				Rewrite: func(pr *httputil.ProxyRequest) {
+					origHost := pr.In.Host
+					pr.SetURL(targetURL)
+					pr.SetXForwarded()
+					pr.Out.Host = origHost
+					if origHost != "" && pr.Out.Header.Get("X-Forwarded-Host") == "" {
+						pr.Out.Header.Set("X-Forwarded-Host", origHost)
+					}
+				},
+			}
 			if s.urmaildTransport != nil {
 				proxy.Transport = s.urmaildTransport
-			}
-			origDirector := proxy.Director
-			proxy.Director = func(req *http.Request) {
-				origHost := req.Host
-				origDirector(req)
-				if origHost != "" && req.Header.Get("X-Forwarded-Host") == "" {
-					req.Header.Set("X-Forwarded-Host", origHost)
-				}
 			}
 			proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, proxyErr error) {
 				s.logger.Warn("urmaild proxy error", zap.Error(proxyErr))

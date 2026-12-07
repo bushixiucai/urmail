@@ -60,6 +60,7 @@ func normalizeOffset(offset int) int {
 	return offset
 }
 
+// ListFolders returns folders belonging to mailboxID.
 func (s *PGStore) ListFolders(ctx context.Context, tenantID, mailboxID int64) ([]Folder, error) {
 	var out []Folder
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -86,6 +87,7 @@ func (s *PGStore) ListFolders(ctx context.Context, tenantID, mailboxID int64) ([
 	return out, err
 }
 
+// ListThreads lists message threads in mailboxID.
 func (s *PGStore) ListThreads(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Thread, error) {
 	var out []Thread
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -113,6 +115,7 @@ func (s *PGStore) ListThreads(ctx context.Context, tenantID, mailboxID int64, op
 	return out, err
 }
 
+// GetThread fetches a single thread by ID from mailboxID.
 func (s *PGStore) GetThread(ctx context.Context, tenantID, mailboxID, threadID int64) (*Thread, error) {
 	var t Thread
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -133,6 +136,7 @@ func (s *PGStore) GetThread(ctx context.Context, tenantID, mailboxID, threadID i
 	return &t, nil
 }
 
+// ListMessages lists messages in mailboxID matching opts.
 func (s *PGStore) ListMessages(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Message, error) {
 	var out []Message
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -165,6 +169,7 @@ func (s *PGStore) ListMessages(ctx context.Context, tenantID, mailboxID int64, o
 	return out, err
 }
 
+// GetMessage fetches a single message by ID from mailboxID.
 func (s *PGStore) GetMessage(ctx context.Context, tenantID, mailboxID, messageID int64) (*Message, error) {
 	var m Message
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -190,6 +195,7 @@ func (s *PGStore) GetMessage(ctx context.Context, tenantID, mailboxID, messageID
 	return &m, nil
 }
 
+// GetAttachment fetches a message attachment by ID from mailboxID.
 func (s *PGStore) GetAttachment(ctx context.Context, tenantID, mailboxID, messageID, attachmentID int64) (*Attachment, error) {
 	var a Attachment
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -210,6 +216,7 @@ func (s *PGStore) GetAttachment(ctx context.Context, tenantID, mailboxID, messag
 	return &a, nil
 }
 
+// UpdateMessageFlags updates flags on a message in mailboxID.
 func (s *PGStore) UpdateMessageFlags(ctx context.Context, tenantID, mailboxID, messageID int64, flags FlagsUpdate) (*Message, error) {
 	var m Message
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -262,6 +269,7 @@ func (s *PGStore) UpdateMessageFlags(ctx context.Context, tenantID, mailboxID, m
 	return &m, nil
 }
 
+// ListContacts lists contacts belonging to mailboxID.
 func (s *PGStore) ListContacts(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]Contact, error) {
 	var out []Contact
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -289,6 +297,7 @@ func (s *PGStore) ListContacts(ctx context.Context, tenantID, mailboxID int64, o
 	return out, err
 }
 
+// CreateContact creates a new contact in mailboxID.
 func (s *PGStore) CreateContact(ctx context.Context, tenantID, mailboxID int64, c Contact) (Contact, error) {
 	var out Contact
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -302,6 +311,7 @@ func (s *PGStore) CreateContact(ctx context.Context, tenantID, mailboxID int64, 
 	return out, err
 }
 
+// ListCalendarEvents lists calendar events belonging to mailboxID.
 func (s *PGStore) ListCalendarEvents(ctx context.Context, tenantID, mailboxID int64, opts ListOptions) ([]CalendarEvent, error) {
 	var out []CalendarEvent
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -329,6 +339,7 @@ func (s *PGStore) ListCalendarEvents(ctx context.Context, tenantID, mailboxID in
 	return out, err
 }
 
+// CreateCalendarEvent creates a new calendar event in mailboxID.
 func (s *PGStore) CreateCalendarEvent(ctx context.Context, tenantID, mailboxID int64, ev CalendarEvent) (CalendarEvent, error) {
 	var out CalendarEvent
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {

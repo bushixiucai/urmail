@@ -18,18 +18,22 @@ import (
 const (
 	defaultPageLimit = 50
 	maxPageLimit     = 200
-
-	ScopeTenantsRead   = "tenants:read"
-	ScopeTenantsWrite  = "tenants:write"
-	ScopeDomainsRead   = "domains:read"
-	ScopeDomainsWrite  = "domains:write"
-	ScopeMailboxesRead = "mailboxes:read"
-	ScopeMailboxesWrite = "mailboxes:write"
-	ScopeAliasesRead   = "aliases:read"
-	ScopeAliasesWrite  = "aliases:write"
-	ScopeDirectorySync = "directory:sync"
 )
 
+// Required Open API scopes for provisioning admin endpoints.
+const (
+	ScopeTenantsRead    = "tenants:read"
+	ScopeTenantsWrite   = "tenants:write"
+	ScopeDomainsRead    = "domains:read"
+	ScopeDomainsWrite   = "domains:write"
+	ScopeMailboxesRead  = "mailboxes:read"
+	ScopeMailboxesWrite = "mailboxes:write"
+	ScopeAliasesRead    = "aliases:read"
+	ScopeAliasesWrite   = "aliases:write"
+	ScopeDirectorySync  = "directory:sync"
+)
+
+// Provisioning admin sentinel errors.
 var (
 	ErrNilStore       = errors.New("provisioning/admin: store must not be nil")
 	ErrInvalidInput   = errors.New("provisioning/admin: invalid input")
@@ -42,6 +46,7 @@ var (
 // TenantStatus represents the lifecycle state of a tenant.
 type TenantStatus string
 
+// Tenant lifecycle statuses.
 const (
 	TenantStatusPending   TenantStatus = "pending"
 	TenantStatusActive    TenantStatus = "active"
@@ -52,6 +57,7 @@ const (
 // DomainStatus represents the verification/operational state of a domain.
 type DomainStatus string
 
+// Domain verification statuses.
 const (
 	DomainStatusPendingDNS DomainStatus = "pending_dns"
 	DomainStatusActive     DomainStatus = "active"
@@ -62,6 +68,7 @@ const (
 // MailboxStatus represents the operational state of a mailbox.
 type MailboxStatus string
 
+// Mailbox operational statuses.
 const (
 	MailboxStatusActive   MailboxStatus = "active"
 	MailboxStatusDisabled MailboxStatus = "disabled"
@@ -72,6 +79,7 @@ const (
 // AliasKind represents the routing type of an alias.
 type AliasKind string
 
+// Alias routing kinds.
 const (
 	AliasKindAlias    AliasKind = "alias"
 	AliasKindCatchall AliasKind = "catchall"

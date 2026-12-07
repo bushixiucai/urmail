@@ -17,18 +17,24 @@ import (
 const (
 	// NotifyChannel is the PostgreSQL LISTEN/NOTIFY channel used to wake relays.
 	NotifyChannel = "urmail_outbox"
+)
 
+// Outbox event dispatch statuses.
+const (
 	StatusPending    = "pending"
 	StatusProcessing = "processing"
 	StatusDispatched = "dispatched"
 	StatusFailed     = "failed"
+)
 
+const (
 	defaultBatchSize     = 50
 	defaultLeaseDuration = 30 * time.Second
 	defaultPollInterval  = 5 * time.Second
 	defaultMaxAttempts   = 10
 )
 
+// Outbox service sentinel errors.
 var (
 	ErrNilTx          = errors.New("outbox: nil transaction")
 	ErrEmptyEventType = errors.New("outbox: empty event type")

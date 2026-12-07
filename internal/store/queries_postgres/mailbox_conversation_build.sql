@@ -6,6 +6,7 @@ WHERE m.tenant_id=$1 AND m.id=$2 AND m.status='active' AND d.status='active' AND
 FOR SHARE OF m,d,t;
 
 -- name: ConversationLockMailbox :exec
+-- sqllint:ignore-tenant
 SELECT pg_advisory_xact_lock(hashtextextended('conversation-index:' || sqlc.arg(mailbox_id)::bigint::text,0));
 
 -- name: ConversationFolderStates :many

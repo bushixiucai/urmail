@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+// Inbound route actions, event types, and token defaults.
 const (
 	ActionWebhookOnly       = "webhook_only"
 	ActionWebhookAndDeliver = "webhook_and_deliver"
@@ -26,6 +27,7 @@ const (
 	DefaultRawURLTTL = 15 * time.Minute
 )
 
+// Inbound routing sentinel errors.
 var (
 	ErrMissingStore     = errors.New("inbound: route store must not be nil")
 	ErrEmptySigningKey  = errors.New("inbound: raw url signing key must not be empty")
@@ -52,7 +54,7 @@ type RouteStore interface {
 }
 
 // InboundMessage represents a parsed inbound email awaiting route evaluation.
-type InboundMessage struct {
+type InboundMessage struct { //nolint:revive // public API type name kept for compatibility
 	TenantID     int64
 	MessageID    string
 	From         string
@@ -163,7 +165,7 @@ func (r *Router) Route(ctx context.Context, msg InboundMessage) (RouteResult, er
 	}
 	recipient, err := normalizeRecipient(msg.To)
 	if err != nil {
-		return RouteResult{}, fmt.Errorf("%w: %v", ErrInvalidMessage, err)
+		return RouteResult{}, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
 	}
 
 	routes, err := r.store.ListEnabledRoutes(ctx, msg.TenantID)

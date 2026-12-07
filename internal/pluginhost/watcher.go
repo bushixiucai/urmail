@@ -41,13 +41,13 @@ type SecretDecryptor interface {
 
 // PGPluginSource reads enabled plugins and .urplug packages from PostgreSQL.
 type PGPluginSource struct {
-	Pool             *pgxpool.Pool
-	GatewayURL       string
-	ProxyURL         string
-	Decryptor        SecretDecryptor
-	DefaultEventSec  []byte
-	AllowHTTP        bool
-	Logger           *slog.Logger
+	Pool            *pgxpool.Pool
+	GatewayURL      string
+	ProxyURL        string
+	Decryptor       SecretDecryptor
+	DefaultEventSec []byte
+	AllowHTTP       bool
+	Logger          *slog.Logger
 }
 
 // ListEnabledPlugins queries enabled plugins joined with their active .urplug package.
@@ -119,13 +119,13 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			ApprovedHosts:          approvedHosts,
 			ExplicitAllowedOrigins: extractExplicitAllowedOrigins(configJSON),
 			OAuthClientID:          oauthClientID,
-			TokenProvider: tp,
-			GatewayURL:    s.GatewayURL,
-			ProxyURL:      s.ProxyURL,
-			AllowHTTP:     s.AllowHTTP,
-			EventSecret:   s.DefaultEventSec,
-			ConfigJSON:    configJSON,
-			ConfigDigest:  hex.EncodeToString(cfgSum[:]),
+			TokenProvider:          tp,
+			GatewayURL:             s.GatewayURL,
+			ProxyURL:               s.ProxyURL,
+			AllowHTTP:              s.AllowHTTP,
+			EventSecret:            s.DefaultEventSec,
+			ConfigJSON:             configJSON,
+			ConfigDigest:           hex.EncodeToString(cfgSum[:]),
 		})
 	}
 	return specs, rows.Err()

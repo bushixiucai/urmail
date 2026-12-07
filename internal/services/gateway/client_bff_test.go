@@ -342,7 +342,7 @@ func TestClientBFFConformance_CursorTamperRejected(t *testing.T) {
 	tok, _ := codec.Encode(cur)
 	tampered := tok[:len(tok)-2] + "XX"
 
-	req := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta?cursor="+tampered, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta?cursor="+tampered, nil)
 	req.Header.Set("X-Test-Profile-ID", "10")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -359,7 +359,7 @@ func TestClientBFFConformance_DeltaIdempotentAndResume(t *testing.T) {
 	r, backend, _, _ := setupClientBFFRouter(t)
 
 	// 1. Initial sync (no cursor) returns all 2 messages across local_dovecot + gmail.
-	req1 := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta", nil)
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta", nil)
 	req1.Header.Set("X-Test-Profile-ID", "10")
 	w1 := httptest.NewRecorder()
 	r.ServeHTTP(w1, req1)
@@ -375,7 +375,7 @@ func TestClientBFFConformance_DeltaIdempotentAndResume(t *testing.T) {
 	}
 
 	// 2. Re-fetching with next_cursor is idempotent (0 changes).
-	req2 := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta?cursor="+resp1.NextCursor, nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta?cursor="+resp1.NextCursor, nil)
 	req2.Header.Set("X-Test-Profile-ID", "10")
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
@@ -402,7 +402,7 @@ func TestClientBFFConformance_DeltaIdempotentAndResume(t *testing.T) {
 	}
 	backend.mu.Unlock()
 
-	req3 := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta?cursor="+resp2.NextCursor, nil)
+	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta?cursor="+resp2.NextCursor, nil)
 	req3.Header.Set("X-Test-Profile-ID", "10")
 	w3 := httptest.NewRecorder()
 	r.ServeHTTP(w3, req3)
@@ -419,7 +419,7 @@ func TestClientBFFConformance_BatchIdempotencyReplay(t *testing.T) {
 	payload := `{"operations":[{"op_id":"op-1","linked_account_id":1001,"message_id":"m1","action":"mark_read"}]}`
 
 	// Missing Idempotency-Key -> 400.
-	reqMissing := httptest.NewRequest(http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
+	reqMissing := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
 	reqMissing.Header.Set("X-Test-Profile-ID", "10")
 	reqMissing.Header.Set("Content-Type", "application/json")
 	wMissing := httptest.NewRecorder()
@@ -429,7 +429,7 @@ func TestClientBFFConformance_BatchIdempotencyReplay(t *testing.T) {
 	}
 
 	// First call executes mutation.
-	req1 := httptest.NewRequest(http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
 	req1.Header.Set("X-Test-Profile-ID", "10")
 	req1.Header.Set("Content-Type", "application/json")
 	req1.Header.Set("Idempotency-Key", "batch-key-1")
@@ -440,7 +440,7 @@ func TestClientBFFConformance_BatchIdempotencyReplay(t *testing.T) {
 	}
 
 	// Second call with same Idempotency-Key replays without executing backend again.
-	req2 := httptest.NewRequest(http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
 	req2.Header.Set("X-Test-Profile-ID", "10")
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Idempotency-Key", "batch-key-1")
@@ -462,7 +462,7 @@ func TestClientBFFConformance_BatchConflictLWWServerAuthority(t *testing.T) {
 
 	// Stale expected_modseq=5 (server has 10) -> conflict with authoritative state.
 	payload := `{"operations":[{"op_id":"op-conflict","linked_account_id":1001,"message_id":"m1","action":"archive","expected_modseq":5}]}`
-	req := httptest.NewRequest(http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(payload))
 	req.Header.Set("X-Test-Profile-ID", "10")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "batch-conflict-1")
@@ -490,7 +490,7 @@ func TestClientBFFConformance_CrossProfileForbidden(t *testing.T) {
 	})
 	tok, _ := codec.Encode(cur)
 
-	reqDelta := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta?cursor="+tok, nil)
+	reqDelta := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta?cursor="+tok, nil)
 	reqDelta.Header.Set("X-Test-Profile-ID", "20")
 	wDelta := httptest.NewRecorder()
 	r.ServeHTTP(wDelta, reqDelta)
@@ -499,7 +499,7 @@ func TestClientBFFConformance_CrossProfileForbidden(t *testing.T) {
 	}
 
 	// 2. Batch targeting profile 10 while authenticated as profile 20 -> 403.
-	reqBatch := httptest.NewRequest(http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(`{"account_profile_id":10,"operations":[{"op_id":"1","linked_account_id":1001,"message_id":"m1","action":"mark_read"}]}`))
+	reqBatch := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/sync/batch", bytes.NewBufferString(`{"account_profile_id":10,"operations":[{"op_id":"1","linked_account_id":1001,"message_id":"m1","action":"mark_read"}]}`))
 	reqBatch.Header.Set("X-Test-Profile-ID", "20")
 	reqBatch.Header.Set("Content-Type", "application/json")
 	reqBatch.Header.Set("Idempotency-Key", "cross-profile-1")
@@ -514,7 +514,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 	r, _, _, _ := setupClientBFFRouter(t)
 
 	// 1. Issue ticket bound to https://app.urmail.cn
-	reqTicket := httptest.NewRequest(http.MethodPost, "/api/client/v1/events/ticket", bytes.NewBufferString(`{"transport":"sse"}`))
+	reqTicket := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/events/ticket", bytes.NewBufferString(`{"transport":"sse"}`))
 	reqTicket.Header.Set("X-Test-Profile-ID", "10")
 	reqTicket.Header.Set("Origin", "https://app.urmail.cn")
 	wTicket := httptest.NewRecorder()
@@ -526,7 +526,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 	_ = json.Unmarshal(wTicket.Body.Bytes(), &tResp)
 
 	// 2. Wrong Origin -> 403 Forbidden (ticket is NOT consumed on origin mismatch).
-	reqWrongOrigin := httptest.NewRequest(http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
+	reqWrongOrigin := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
 	reqWrongOrigin.Header.Set("Origin", "https://evil.example")
 	wWrong := httptest.NewRecorder()
 	r.ServeHTTP(wWrong, reqWrongOrigin)
@@ -535,7 +535,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 	}
 
 	// 3. Matching Origin -> 200 text/event-stream.
-	reqOK := httptest.NewRequest(http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
+	reqOK := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
 	reqOK.Header.Set("Origin", "https://app.urmail.cn")
 	wOK := httptest.NewRecorder()
 	r.ServeHTTP(wOK, reqOK)
@@ -544,7 +544,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 	}
 
 	// 4. Replaying same ticket -> 401 Unauthorized.
-	reqReplay := httptest.NewRequest(http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
+	reqReplay := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
 	reqReplay.Header.Set("Origin", "https://app.urmail.cn")
 	wReplay := httptest.NewRecorder()
 	r.ServeHTTP(wReplay, reqReplay)
@@ -557,7 +557,7 @@ func TestClientBFFConformance_MinClientVersionNegotiation(t *testing.T) {
 	r, _, _, _ := setupClientBFFRouter(t)
 
 	// Client version 1.1.0 < MinClientVersion 1.2.0 -> 426 Upgrade Required.
-	req := httptest.NewRequest(http.MethodGet, "/api/client/v1/sync/delta", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/sync/delta", nil)
 	req.Header.Set("X-Test-Profile-ID", "10")
 	req.Header.Set("X-Client-Version", "1.1.0")
 	w := httptest.NewRecorder()
@@ -575,7 +575,7 @@ func TestClientBFFConformance_DeviceLifecycle(t *testing.T) {
 	r, _, _, _ := setupClientBFFRouter(t)
 
 	body := `{"device_id":"ios-dev-1","platform":"ios","push_provider":"` + push.ProviderRelay + `","push_token":"apns-tok"}`
-	reqReg := httptest.NewRequest(http.MethodPost, "/api/client/v1/devices", bytes.NewBufferString(body))
+	reqReg := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/devices", bytes.NewBufferString(body))
 	reqReg.Header.Set("X-Test-Profile-ID", "10")
 	reqReg.Header.Set("Content-Type", "application/json")
 	wReg := httptest.NewRecorder()
@@ -585,7 +585,7 @@ func TestClientBFFConformance_DeviceLifecycle(t *testing.T) {
 	}
 
 	// Cross-profile delete -> 404.
-	reqOtherDel := httptest.NewRequest(http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
+	reqOtherDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
 	reqOtherDel.Header.Set("X-Test-Profile-ID", "20")
 	wOtherDel := httptest.NewRecorder()
 	r.ServeHTTP(wOtherDel, reqOtherDel)
@@ -594,7 +594,7 @@ func TestClientBFFConformance_DeviceLifecycle(t *testing.T) {
 	}
 
 	// Owner delete -> 204, second delete -> 404.
-	reqDel := httptest.NewRequest(http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
+	reqDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
 	reqDel.Header.Set("X-Test-Profile-ID", "10")
 	wDel := httptest.NewRecorder()
 	r.ServeHTTP(wDel, reqDel)
@@ -602,7 +602,7 @@ func TestClientBFFConformance_DeviceLifecycle(t *testing.T) {
 		t.Fatalf("expected 204 on owner delete, got %d", wDel.Code)
 	}
 
-	reqDel2 := httptest.NewRequest(http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
+	reqDel2 := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/client/v1/devices/ios-dev-1", nil)
 	reqDel2.Header.Set("X-Test-Profile-ID", "10")
 	wDel2 := httptest.NewRecorder()
 	r.ServeHTTP(wDel2, reqDel2)

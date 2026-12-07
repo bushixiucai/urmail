@@ -56,7 +56,7 @@ func (m *memoryStore) FindActiveGrant(_ context.Context, tenantID, targetMailbox
 			return &cp, nil
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // FindActiveGrant returns (nil, nil) when no active grant exists
 }
 
 func (m *memoryStore) AppendAudit(_ context.Context, entry AuditEntry) error {

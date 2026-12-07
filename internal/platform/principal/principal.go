@@ -21,28 +21,35 @@ const (
 	DefaultTTL = 60 * time.Second
 
 	// AuthType values carried in Principal.AuthType.
-	AuthTypeSession = "session"
-	AuthTypeAPIKey  = "api_key"
-	AuthTypePAT     = "pat"
-	AuthTypeOAuth   = "oauth"
 
-	// SubType values carried in Principal.SubType.
-	SubTypeAdmin   = "admin"
+	// AuthTypeSession identifies a cookie-based session principal.
+	AuthTypeSession = "session"
+	// AuthTypeAPIKey identifies an API key principal.
+	AuthTypeAPIKey = "api_key"
+	// AuthTypePAT identifies a personal access token principal.
+	AuthTypePAT = "pat"
+	// AuthTypeOAuth identifies an OAuth 2.1 access token principal.
+	AuthTypeOAuth = "oauth"
+
+	// SubTypeAdmin identifies an admin console principal.
+	SubTypeAdmin = "admin"
+	// SubTypeMailbox identifies a mailbox user principal.
 	SubTypeMailbox = "mailbox"
 
 	// RolePlatformAdmin identifies a platform-level administrator principal.
 	RolePlatformAdmin = "platform_admin"
 )
 
+// Sentinel errors returned during principal token signing and verification.
 var (
-	ErrInvalidToken      = errors.New("principal: invalid token")
-	ErrExpiredToken      = errors.New("principal: token expired")
-	ErrNotYetValid       = errors.New("principal: token not yet valid")
-	ErrInvalidSignature  = errors.New("principal: invalid signature")
-	ErrUnknownKeyID      = errors.New("principal: unknown key id")
-	ErrInvalidSigner     = errors.New("principal: invalid signer configuration")
-	ErrTenantMismatch    = errors.New("principal: tenant mismatch")
-	ErrPlatformRequired  = errors.New("principal: platform role required")
+	ErrInvalidToken     = errors.New("principal: invalid token")
+	ErrExpiredToken     = errors.New("principal: token expired")
+	ErrNotYetValid      = errors.New("principal: token not yet valid")
+	ErrInvalidSignature = errors.New("principal: invalid signature")
+	ErrUnknownKeyID     = errors.New("principal: unknown key id")
+	ErrInvalidSigner    = errors.New("principal: invalid signer configuration")
+	ErrTenantMismatch   = errors.New("principal: tenant mismatch")
+	ErrPlatformRequired = errors.New("principal: platform role required")
 )
 
 // Principal represents the authenticated identity propagated from the gateway

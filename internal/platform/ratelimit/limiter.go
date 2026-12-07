@@ -9,13 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/platform/problem"
 )
 
 // Dimension identifies which rate-limit dimension constrained a request.
 type Dimension string
 
+// Supported rate-limit dimensions.
 const (
 	DimensionCredential Dimension = "credential"
 	DimensionTenant     Dimension = "tenant"

@@ -151,7 +151,7 @@ func TestPrincipal_ContextAndAuthorization(t *testing.T) {
 	if _, ok := FromContext(context.Background()); ok {
 		t.Fatal("expected no principal in empty context")
 	}
-	if _, ok := FromContext(nil); ok {
+	if _, ok := FromContext(nil); ok { //nolint:staticcheck // intentionally testing nil context
 		t.Fatal("expected no principal in nil context")
 	}
 

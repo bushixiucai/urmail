@@ -20,7 +20,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
@@ -237,7 +236,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 	if hasAnyPerm(c, rbac.PermBackupRead, rbac.PermBackupManage) && h.PlatformPool != nil {
 		if tx, txErr := h.PlatformPool.PlatformTx(c.Request.Context()); txErr == nil {
 			defer func() { _ = tx.Rollback(c.Request.Context()) }()
-			if runs, err := storepg.NewCompat(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
+			if runs, err := store.NewCompat(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
 				latest := runs[0]
 				var finishedAt any
 				if latest.FinishedAt != 0 {

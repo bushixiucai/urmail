@@ -302,7 +302,7 @@ func doPluginReq(r *gin.Engine, method, path, token string, body any) *httptest.
 	} else {
 		bodyReader = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, "/api/plugin/v1"+path, bodyReader)
+	req := httptest.NewRequestWithContext(context.Background(), method, "/api/plugin/v1"+path, bodyReader)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -48,7 +48,7 @@ type watchedMailbox struct {
 	SealedSecret string
 }
 
-// Run starts the polling loop until ctx is cancelled.
+// Run starts the polling loop until ctx is canceled.
 func (w *Watcher) Run(ctx context.Context) {
 	if w == nil || w.PlatformPool == nil || w.AppPool == nil {
 		return

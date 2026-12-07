@@ -1,4 +1,5 @@
 -- name: GetChannelByCode :one
+-- sqllint:ignore-tenant
 SELECT id, brand_id, code, name, kind, commission_bps, parent_id, contact, active, created_at
 FROM channels
 WHERE code = $1 AND active = true;

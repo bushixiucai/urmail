@@ -17,13 +17,17 @@ import (
 const (
 	defaultPageLimit = 50
 	maxPageLimit     = 200
+)
 
+// Required Open API scopes for ops and migration endpoints.
+const (
 	ScopeOpsRead         = "ops:read"
 	ScopeOpsWrite        = "ops:write"
 	ScopeMigrationsRead  = "migrations:read"
 	ScopeMigrationsWrite = "migrations:write"
 )
 
+// Ops Open API sentinel errors.
 var (
 	ErrNilStore       = errors.New("ops/openapi: store must not be nil")
 	ErrInvalidInput   = errors.New("ops/openapi: invalid input")
@@ -66,6 +70,7 @@ type HealthAndQueues struct {
 // BackupStatus represents the lifecycle state of a backup job.
 type BackupStatus string
 
+// Backup job lifecycle statuses.
 const (
 	BackupStatusPending   BackupStatus = "pending"
 	BackupStatusRunning   BackupStatus = "running"
@@ -96,6 +101,7 @@ type TriggerBackupInput struct {
 // AlertSeverity classifies operational alerts.
 type AlertSeverity string
 
+// Operational alert severity levels.
 const (
 	AlertSeverityInfo     AlertSeverity = "info"
 	AlertSeverityWarning  AlertSeverity = "warning"
@@ -130,6 +136,7 @@ type AlertPage struct {
 // MigrationKind identifies the data domain of a bulk migration job.
 type MigrationKind string
 
+// Migration job data domains.
 const (
 	MigrationKindMail     MigrationKind = "mail"
 	MigrationKindContacts MigrationKind = "contacts"
@@ -139,6 +146,7 @@ const (
 // MigrationDirection identifies whether a migration imports or exports data.
 type MigrationDirection string
 
+// Migration job directions.
 const (
 	MigrationDirectionImport MigrationDirection = "import"
 	MigrationDirectionExport MigrationDirection = "export"
@@ -147,12 +155,13 @@ const (
 // MigrationStatus represents the lifecycle state of a migration job.
 type MigrationStatus string
 
+// Migration job lifecycle statuses.
 const (
 	MigrationStatusQueued    MigrationStatus = "queued"
 	MigrationStatusRunning   MigrationStatus = "running"
 	MigrationStatusCompleted MigrationStatus = "completed"
 	MigrationStatusFailed    MigrationStatus = "failed"
-	MigrationStatusCancelled MigrationStatus = "cancelled"
+	MigrationStatusCancelled MigrationStatus = "cancelled" //nolint:misspell // matches persisted DB/API status value
 )
 
 // MigrationJob represents a tenant-scoped bulk import/export job.

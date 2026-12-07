@@ -48,6 +48,7 @@ func (s *PGStore) withTx(ctx context.Context, tenantID *int64, fn func(tx pgx.Tx
 	return tx.Commit(ctx)
 }
 
+// Create inserts a new API key record into PostgreSQL.
 func (s *PGStore) Create(ctx context.Context, rec *Record) (*Record, error) {
 	if rec == nil {
 		return nil, ErrInvalidInput
@@ -115,6 +116,7 @@ func (s *PGStore) Create(ctx context.Context, rec *Record) (*Record, error) {
 	return &out, nil
 }
 
+// GetByPrefix fetches an API key record by its public prefix.
 func (s *PGStore) GetByPrefix(ctx context.Context, prefix string) (*Record, error) {
 	if s == nil || s.pool == nil {
 		return nil, errors.New("apikey: nil pgx pool")
@@ -152,6 +154,7 @@ func (s *PGStore) GetByPrefix(ctx context.Context, prefix string) (*Record, erro
 	return &out, nil
 }
 
+// Revoke marks an API key as revoked at revokedAt.
 func (s *PGStore) Revoke(ctx context.Context, id int64, revokedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("apikey: nil pgx pool")
@@ -199,6 +202,7 @@ func (s *PGStore) RevokeForTenant(ctx context.Context, tenantID, id int64, revok
 	return nil
 }
 
+// TouchLastUsed updates the last_used_at timestamp for an API key.
 func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("apikey: nil pgx pool")

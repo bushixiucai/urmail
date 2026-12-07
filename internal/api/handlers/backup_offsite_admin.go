@@ -17,7 +17,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
@@ -318,7 +317,7 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.NewCompat(tx).PlatformListBackupRuns(ctx)
+	rows, err := store.NewCompat(tx).PlatformListBackupRuns(ctx)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return

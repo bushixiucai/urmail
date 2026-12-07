@@ -51,6 +51,7 @@ func (s *PGStore) withTenantTx(ctx context.Context, tenantID, mailboxID int64, f
 	return tx.Commit(ctx)
 }
 
+// Create inserts a new personal access token record into PostgreSQL.
 func (s *PGStore) Create(ctx context.Context, rec *Record) (*Record, error) {
 	if rec == nil || rec.TenantID <= 0 {
 		return nil, ErrInvalidInput
@@ -106,6 +107,7 @@ func (s *PGStore) Create(ctx context.Context, rec *Record) (*Record, error) {
 	return &out, nil
 }
 
+// GetByPrefix fetches a personal access token record by its public prefix.
 func (s *PGStore) GetByPrefix(ctx context.Context, prefix string) (*Record, error) {
 	if s == nil || s.pool == nil {
 		return nil, errors.New("pat: nil pgx pool")
@@ -140,6 +142,7 @@ func (s *PGStore) GetByPrefix(ctx context.Context, prefix string) (*Record, erro
 	return &out, nil
 }
 
+// Revoke marks a personal access token as revoked at revokedAt.
 func (s *PGStore) Revoke(ctx context.Context, id int64, revokedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("pat: nil pgx pool")
@@ -215,6 +218,7 @@ func (s *PGStore) RevokeForMailbox(ctx context.Context, tenantID, mailboxID, id 
 	return nil
 }
 
+// TouchLastUsed updates the last_used_at timestamp for a personal access token.
 func (s *PGStore) TouchLastUsed(ctx context.Context, id int64, usedAt time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("pat: nil pgx pool")

@@ -29,20 +29,22 @@ const (
 // ScopeLevel identifies whether an API key is platform-wide or tenant-scoped.
 type ScopeLevel string
 
+// Scope levels for API keys.
 const (
 	ScopeLevelPlatform ScopeLevel = "platform"
 	ScopeLevelTenant   ScopeLevel = "tenant"
 )
 
+// API key service sentinel errors.
 var (
-	ErrInvalidInput          = errors.New("invalid api key input")
-	ErrInvalidToken          = errors.New("invalid api key")
-	ErrKeyRevoked            = errors.New("api key revoked")
-	ErrKeyExpired            = errors.New("api key expired")
-	ErrForbiddenScope        = errors.New("api key cannot request mailbox body read scopes")
-	ErrNotFound              = errors.New("api key not found")
-	ErrMissingPepper         = errors.New("server pepper must not be empty")
-	ErrNilStore              = errors.New("store must not be nil")
+	ErrInvalidInput   = errors.New("invalid api key input")
+	ErrInvalidToken   = errors.New("invalid api key")
+	ErrKeyRevoked     = errors.New("api key revoked")
+	ErrKeyExpired     = errors.New("api key expired")
+	ErrForbiddenScope = errors.New("api key cannot request mailbox body read scopes")
+	ErrNotFound       = errors.New("api key not found")
+	ErrMissingPepper  = errors.New("server pepper must not be empty")
+	ErrNilStore       = errors.New("store must not be nil")
 )
 
 // forbiddenBodyReadScopes lists scopes that grant mailbox body/attachment read access.
@@ -382,7 +384,7 @@ func parseTokenPrefix(raw string) (string, bool) {
 func isAlnum(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+		if (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
 			return false
 		}
 	}
@@ -397,9 +399,9 @@ func hashToken(token, pepper string) string {
 func randomAlnum(length int) (string, error) {
 	var b strings.Builder
 	b.Grow(length)
-	max := big.NewInt(int64(len(tokenAlphabet)))
+	alphabetLen := big.NewInt(int64(len(tokenAlphabet)))
 	for i := 0; i < length; i++ {
-		n, err := rand.Int(rand.Reader, max)
+		n, err := rand.Int(rand.Reader, alphabetLen)
 		if err != nil {
 			return "", err
 		}

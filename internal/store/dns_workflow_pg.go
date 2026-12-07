@@ -1,10 +1,14 @@
 package store
 
-// Compatibility type aliases for PostgreSQL sqlc structs.
 type (
-	DomainWorkflowFields        = ListDomainsWorkflowFieldsRow
-	DomainWorkflowDetail        = GetDomainWorkflowFieldsRow
-	PlatformDNSCredential       = ListPlatformDNSCredentialsRow
+	// DomainWorkflowFields aliases sqlc ListDomainsWorkflowFieldsRow.
+	DomainWorkflowFields = ListDomainsWorkflowFieldsRow
+	// DomainWorkflowDetail aliases sqlc GetDomainWorkflowFieldsRow.
+	DomainWorkflowDetail = GetDomainWorkflowFieldsRow
+	// PlatformDNSCredential aliases sqlc ListPlatformDNSCredentialsRow.
+	PlatformDNSCredential = ListPlatformDNSCredentialsRow
+	// PlatformDNSCredentialSecret aliases sqlc PlatformDnsCredentials.
 	PlatformDNSCredentialSecret = PlatformDnsCredentials
-	PlatformDNSDomainWorkflow   = PlatformGetDNSDomainWorkflowRow
+	// PlatformDNSDomainWorkflow aliases sqlc PlatformGetDNSDomainWorkflowRow.
+	PlatformDNSDomainWorkflow = PlatformGetDNSDomainWorkflowRow
 )

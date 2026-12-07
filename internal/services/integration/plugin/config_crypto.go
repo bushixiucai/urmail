@@ -20,6 +20,7 @@ const (
 	MaskedPasswordValue = "********"
 )
 
+// Plugin config encryption sentinel errors.
 var (
 	ErrMissingConfigPepper = errors.New("plugin: missing config encryption key")
 	ErrDecryptConfigFailed = errors.New("plugin: failed to decrypt plugin config")

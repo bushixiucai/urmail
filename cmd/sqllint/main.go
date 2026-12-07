@@ -76,7 +76,7 @@ func lintDirs(dirs []string, requireExisting bool) ([]Violation, error) {
 	var violations []Violation
 
 	for _, dir := range dirs {
-		info, err := os.Stat(dir)
+		info, err := os.Stat(dir) //nolint:gosec // CLI tool inspects user-specified SQL directories
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && !requireExisting {
 				continue
@@ -88,7 +88,7 @@ func lintDirs(dirs []string, requireExisting bool) ([]Violation, error) {
 		}
 
 		var sqlFiles []string
-		err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error { //nolint:gosec // CLI tool walks user-specified SQL directories
 			if walkErr != nil {
 				return walkErr
 			}
@@ -122,7 +122,7 @@ func lintDirs(dirs []string, requireExisting bool) ([]Violation, error) {
 }
 
 func lintFile(path string) ([]Violation, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // CLI tool reads SQL files from walked directories
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}

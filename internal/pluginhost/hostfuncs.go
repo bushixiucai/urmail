@@ -22,13 +22,14 @@ import (
 	"sync"
 	"time"
 
+	extism "github.com/extism/go-sdk"
+
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
-	extism "github.com/extism/go-sdk"
 )
 
 const (
-	defaultMaxResponseBytes int64 = 4 << 20 // 4 MiB
+	defaultMaxResponseBytes int64  = 4 << 20 // 4 MiB
 	defaultMaxRandomBytes   uint64 = 1 << 20 // 1 MiB
 	defaultOutboundTimeout         = 15 * time.Second
 	defaultGatewayTimeout          = 15 * time.Second
@@ -99,7 +100,7 @@ func (m *OAuthTokenManager) Token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pluginhost: fetch oauth token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
@@ -138,7 +139,7 @@ type KVStore interface {
 
 // HostEnv holds per-plugin dependencies exposed to WASM host functions.
 type HostEnv struct {
-	PluginID         string
+	PluginID               string
 	GatewayURL             string
 	TokenProvider          TokenProvider
 	ApprovedHosts          []string
@@ -278,7 +279,7 @@ func BuildHostFunctions(env *HostEnv) []extism.HostFunction {
 		extism.NewHostFunctionWithStack(
 			"now_unix",
 			func(_ context.Context, _ *extism.CurrentPlugin, stack []uint64) {
-				stack[0] = uint64(time.Now().Unix())
+				stack[0] = uint64(time.Now().Unix()) //nolint:gosec // Unix timestamp is non-negative
 			},
 			nil,
 			[]extism.ValueType{extism.ValueTypeI64},
@@ -394,7 +395,7 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 	if err != nil {
 		return plugingo.HostAPICallResponse{Error: "gateway request failed: " + err.Error()}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := readCapped(resp.Body, e.maxRespBytes())
 	if err != nil {
@@ -540,7 +541,7 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 	if err != nil {
 		return plugingo.OutboundHTTPResponse{Error: "http request failed: " + err.Error()}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := readCapped(resp.Body, e.maxRespBytes())
 	if err != nil {

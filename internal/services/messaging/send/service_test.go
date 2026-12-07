@@ -11,14 +11,14 @@ import (
 )
 
 type stubDirectory struct {
-	mailboxes  map[string]MailboxRecord
-	txSenders  map[string]TransactionalSenderRecord
+	mailboxes map[string]MailboxRecord
+	txSenders map[string]TransactionalSenderRecord
 }
 
 func (d *stubDirectory) LookupMailbox(_ context.Context, tenantID int64, address string) (*MailboxRecord, error) {
 	mb, ok := d.mailboxes[address]
 	if !ok || mb.TenantID != tenantID {
-		return nil, nil
+		return nil, nil //nolint:nilnil // LookupMailbox returns (nil, nil) when not found
 	}
 	cp := mb
 	return &cp, nil
@@ -27,7 +27,7 @@ func (d *stubDirectory) LookupMailbox(_ context.Context, tenantID int64, address
 func (d *stubDirectory) LookupTransactionalSender(_ context.Context, tenantID int64, address string) (*TransactionalSenderRecord, error) {
 	tx, ok := d.txSenders[address]
 	if !ok || tx.TenantID != tenantID {
-		return nil, nil
+		return nil, nil //nolint:nilnil // LookupTransactionalSender returns (nil, nil) when not found
 	}
 	cp := tx
 	return &cp, nil

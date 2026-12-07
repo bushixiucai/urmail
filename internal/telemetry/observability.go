@@ -275,14 +275,15 @@ func Conditions(o Observation, t Thresholds) (map[string]bool, map[string]float6
 				}
 			}
 		}
-		if o.Host.CertificateExpiresAt != nil && !o.Host.CertificateUnavailable {
+		switch {
+		case o.Host.CertificateExpiresAt != nil && !o.Host.CertificateUnavailable:
 			remaining := o.Host.CertificateExpiresAt.Sub(o.Now).Seconds()
 			values["certificate_remaining_seconds"] = remaining
 			conditions["telemetry_certificate_expiring"] = remaining <= float64(t.CertificateDays)*86400
-		} else if o.CertificateProbedDays != nil {
+		case o.CertificateProbedDays != nil:
 			values["certificate_remaining_seconds"] = *o.CertificateProbedDays * 86400
 			conditions["telemetry_certificate_expiring"] = *o.CertificateProbedDays <= float64(t.CertificateDays)
-		} else {
+		default:
 			conditions["telemetry_certificate_expiring"] = true
 		}
 	}

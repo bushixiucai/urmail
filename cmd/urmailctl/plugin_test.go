@@ -107,11 +107,12 @@ func (m *memPluginCLIStore) AddTrustedPublisher(_ context.Context, publisher, pu
 }
 
 func (m *memPluginCLIStore) ListTrustedPublishers(_ context.Context) ([]trustedPublisherEntry, error) {
-	out := []trustedPublisherEntry{{
+	out := make([]trustedPublisherEntry, 0, 1+len(m.publishers))
+	out = append(out, trustedPublisherEntry{
 		Publisher: officialPluginPublisher,
 		PublicKey: officialPluginPubKeyB64,
 		BuiltIn:   true,
-	}}
+	})
 	for pub, key := range m.publishers {
 		out = append(out, trustedPublisherEntry{Publisher: pub, PublicKey: key})
 	}

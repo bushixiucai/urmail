@@ -244,7 +244,7 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 	if err != nil {
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -292,7 +292,7 @@ func (d *PluginDispatcher) recordFailure(ctx context.Context, sub PluginSubscrip
 		deadLetter,
 		deadLetterReason,
 	); err != nil {
-		return fmt.Errorf("webhook: mark plugin delivery failed (%v): %w", cause, err)
+		return fmt.Errorf("webhook: mark plugin delivery failed (%w): %w", cause, err)
 	}
 
 	return cause

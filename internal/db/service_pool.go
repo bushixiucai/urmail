@@ -14,6 +14,7 @@ import (
 // ServiceName identifies one of the v2 stateful PostgreSQL service schemas.
 type ServiceName string
 
+// Supported v2 stateful PostgreSQL service names.
 const (
 	ServiceIdentity     ServiceName = "identity"
 	ServiceProvisioning ServiceName = "provisioning"

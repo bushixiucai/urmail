@@ -299,6 +299,7 @@ func autoImportBundledPlugins(ctx context.Context, logger *zap.Logger, pluginSvc
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".urplug") {
 			continue
 		}
+		//nolint:gosec // dir is operator-configured plugin root and entry.Name() is a single directory entry
 		archiveBytes, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			if logger != nil {
@@ -792,7 +793,7 @@ func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string,
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
@@ -1106,7 +1107,7 @@ func (p *pgSSOProvisioner) DisableUser(ctx context.Context, tenantID, userID int
 	return nil
 }
 
-func (p *pgSSOProvisioner) SetAppPasswordOnly(ctx context.Context, tenantID, userID int64, enabled bool) error {
+func (p *pgSSOProvisioner) SetAppPasswordOnly(_ context.Context, _, _ int64, _ bool) error {
 	return nil
 }
 
@@ -1305,7 +1306,7 @@ func newUrmaildStepUpVerifier(baseURL string) func(ctx context.Context, r *http.
 		if err != nil {
 			return "", err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("step-up verification failed with status %d", resp.StatusCode)
 		}
@@ -1392,7 +1393,7 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			if authHeader != "" {
 				mbReq, mbErr := http.NewRequestWithContext(ctx, http.MethodGet, targetBase+"/api/v1/mailbox/me", nil)
@@ -1403,7 +1404,7 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 						mbReq.Header.Set("X-Forwarded-Host", r.Host)
 					}
 					if mbResp, doErr := client.Do(mbReq); doErr == nil {
-						defer mbResp.Body.Close()
+						defer func() { _ = mbResp.Body.Close() }()
 						if mbResp.StatusCode == http.StatusOK {
 							var mb struct {
 								TenantID  int64 `json:"tenant_id"`
@@ -1732,7 +1733,7 @@ func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID
 	if err != nil {
 		return PluginSummarizeResult{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

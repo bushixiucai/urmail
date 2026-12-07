@@ -55,7 +55,7 @@ func TestLocalSessionResolver_AdminCookieAndSign(t *testing.T) {
 	}
 	resolver := NewLocalSessionResolver(lookup, signer, WithSessionClock(func() time.Time { return now }))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
 	req.Host = "mail.example.com"
 	req.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: rawToken})
 
@@ -94,7 +94,7 @@ func TestLocalSessionResolver_MailboxCookieAndBearer(t *testing.T) {
 	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
 
 	// Via __Host-urmail_mail_sid cookie
-	reqCookie := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	reqCookie := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
 	reqCookie.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: rawMailToken})
 	p, err := resolver.Resolve(context.Background(), reqCookie)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestLocalSessionResolver_MailboxCookieAndBearer(t *testing.T) {
 	}
 
 	// Via Bearer fallback
-	reqBearer := httptest.NewRequest(http.MethodGet, "/api/open/v1/meta", nil)
+	reqBearer := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
 	reqBearer.Header.Set("Authorization", "Bearer "+rawMailToken)
 	p2, err := resolver.Resolve(context.Background(), reqBearer)
 	if err != nil {
@@ -137,13 +137,13 @@ func TestLocalSessionResolver_ExpiredAndOriginMismatch(t *testing.T) {
 	}
 	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
 
-	reqExpired := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqExpired := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	reqExpired.AddCookie(&http.Cookie{Name: CookieAdminSID, Value: expiredToken})
 	if _, err := resolver.Resolve(context.Background(), reqExpired); !errors.Is(err, ErrSessionExpired) {
 		t.Fatalf("expired error = %v, want ErrSessionExpired", err)
 	}
 
-	reqMismatch := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqMismatch := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	reqMismatch.Host = "evil.example.com"
 	reqMismatch.AddCookie(&http.Cookie{Name: CookieAdminSID, Value: boundToken})
 	if _, err := resolver.Resolve(context.Background(), reqMismatch); !errors.Is(err, ErrSessionOriginMismatch) {

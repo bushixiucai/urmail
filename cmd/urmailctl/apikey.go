@@ -14,9 +14,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/services/identity/apikey"
 )
 
 func runAPIKey(ctx context.Context, args []string) error {

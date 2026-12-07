@@ -15,6 +15,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/mailbox/provider"
 )
 
+// OpenMail service sentinel errors.
 var (
 	ErrMissingStore            = errors.New("openmail: store must not be nil")
 	ErrUnauthorized            = errors.New("openmail: unauthorized principal")
@@ -210,7 +211,7 @@ func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targ
 			return ErrComplianceGrantRequired
 		}
 		if _, err := s.authorizer.AuthorizeRead(ctx, p.TenantID, targetMailboxID, p.UserID, resource); err != nil {
-			return fmt.Errorf("%w: %v", ErrComplianceGrantRequired, err)
+			return fmt.Errorf("%w: %w", ErrComplianceGrantRequired, err)
 		}
 		return nil
 	default:
@@ -236,6 +237,7 @@ func (s *Service) authorizeWrite(p principal.Principal, targetMailboxID int64) e
 	}
 }
 
+// ListFolders returns folders belonging to mailboxID.
 func (s *Service) ListFolders(ctx context.Context, p principal.Principal, mailboxID int64) ([]Folder, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "folders:list"); err != nil {
 		return nil, err
@@ -246,6 +248,7 @@ func (s *Service) ListFolders(ctx context.Context, p principal.Principal, mailbo
 	return s.store.ListFolders(ctx, p.TenantID, mailboxID)
 }
 
+// ListThreads lists message threads in mailboxID.
 func (s *Service) ListThreads(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Thread, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "threads:list"); err != nil {
 		return nil, err
@@ -256,6 +259,7 @@ func (s *Service) ListThreads(ctx context.Context, p principal.Principal, mailbo
 	return s.store.ListThreads(ctx, p.TenantID, mailboxID, opts)
 }
 
+// GetThread fetches a single thread by ID from mailboxID.
 func (s *Service) GetThread(ctx context.Context, p principal.Principal, mailboxID, threadID int64) (*Thread, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("threads:get:%d", threadID)); err != nil {
 		return nil, err
@@ -269,6 +273,7 @@ func (s *Service) GetThread(ctx context.Context, p principal.Principal, mailboxI
 	return s.store.GetThread(ctx, p.TenantID, mailboxID, threadID)
 }
 
+// ListMessages lists messages in mailboxID matching opts.
 func (s *Service) ListMessages(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Message, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "messages:list"); err != nil {
 		return nil, err
@@ -279,6 +284,7 @@ func (s *Service) ListMessages(ctx context.Context, p principal.Principal, mailb
 	return s.store.ListMessages(ctx, p.TenantID, mailboxID, opts)
 }
 
+// GetMessage fetches a single message by ID from mailboxID.
 func (s *Service) GetMessage(ctx context.Context, p principal.Principal, mailboxID, messageID int64) (*Message, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("messages:get:%d", messageID)); err != nil {
 		return nil, err
@@ -292,6 +298,7 @@ func (s *Service) GetMessage(ctx context.Context, p principal.Principal, mailbox
 	return s.store.GetMessage(ctx, p.TenantID, mailboxID, messageID)
 }
 
+// GetAttachment fetches a message attachment by ID from mailboxID.
 func (s *Service) GetAttachment(ctx context.Context, p principal.Principal, mailboxID, messageID, attachmentID int64) (*Attachment, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, fmt.Sprintf("attachments:get:%d:%d", messageID, attachmentID)); err != nil {
 		return nil, err
@@ -305,6 +312,7 @@ func (s *Service) GetAttachment(ctx context.Context, p principal.Principal, mail
 	return s.store.GetAttachment(ctx, p.TenantID, mailboxID, messageID, attachmentID)
 }
 
+// UpdateFlags updates flags on a message in mailboxID.
 func (s *Service) UpdateFlags(ctx context.Context, p principal.Principal, mailboxID, messageID int64, flags FlagsUpdate) (*Message, error) {
 	if err := s.authorizeWrite(p, mailboxID); err != nil {
 		return nil, err
@@ -332,6 +340,7 @@ func (s *Service) SendMessage(ctx context.Context, p principal.Principal, mailbo
 	return s.bridge.SendMessage(ctx, p, mailboxID, req)
 }
 
+// ListContacts lists contacts belonging to mailboxID.
 func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]Contact, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "contacts:list"); err != nil {
 		return nil, err
@@ -342,6 +351,7 @@ func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailb
 	return s.store.ListContacts(ctx, p.TenantID, mailboxID, opts)
 }
 
+// CreateContact creates a new contact in mailboxID.
 func (s *Service) CreateContact(ctx context.Context, p principal.Principal, mailboxID int64, c Contact) (Contact, error) {
 	if err := s.authorizeWrite(p, mailboxID); err != nil {
 		return Contact{}, err
@@ -359,6 +369,7 @@ func (s *Service) CreateContact(ctx context.Context, p principal.Principal, mail
 	return s.store.CreateContact(ctx, p.TenantID, mailboxID, c)
 }
 
+// ListCalendarEvents lists calendar events belonging to mailboxID.
 func (s *Service) ListCalendarEvents(ctx context.Context, p principal.Principal, mailboxID int64, opts ListOptions) ([]CalendarEvent, error) {
 	if err := s.authorizeRead(ctx, p, mailboxID, "calendar:list"); err != nil {
 		return nil, err
@@ -369,6 +380,7 @@ func (s *Service) ListCalendarEvents(ctx context.Context, p principal.Principal,
 	return s.store.ListCalendarEvents(ctx, p.TenantID, mailboxID, opts)
 }
 
+// CreateCalendarEvent creates a new calendar event in mailboxID.
 func (s *Service) CreateCalendarEvent(ctx context.Context, p principal.Principal, mailboxID int64, ev CalendarEvent) (CalendarEvent, error) {
 	if err := s.authorizeWrite(p, mailboxID); err != nil {
 		return CalendarEvent{}, err

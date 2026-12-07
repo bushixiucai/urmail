@@ -13,21 +13,21 @@ const samlAssertionReplayTTL = 24 * time.Hour
 type SAMLConfig struct {
 	SPEntityID           string `json:"sp_entity_id"`
 	ACSURL               string `json:"acs_url"`
-	IdPEntityID          string `json:"idp_entity_id"`
-	IdPSSOURL            string `json:"idp_sso_url"`
-	IdPCertificatePEM    string `json:"idp_certificate_pem"`
+	IdPEntityID          string `json:"idp_entity_id"`       //nolint:revive // public API field name kept for compatibility
+	IdPSSOURL            string `json:"idp_sso_url"`         //nolint:revive // public API field name kept for compatibility
+	IdPCertificatePEM    string `json:"idp_certificate_pem"` //nolint:revive // public API field name kept for compatibility
 	WantAssertionsSigned bool   `json:"want_assertions_signed"`
 }
 
 // SAMLAssertion represents a verified SAML 2.0 assertion extracted from a SAMLResponse.
 type SAMLAssertion struct {
-	AssertionID string
-	Issuer      string
-	Audience    string
-	Subject     string
-	Email       string
-	DisplayName string
-	NotBefore   time.Time
+	AssertionID  string
+	Issuer       string
+	Audience     string
+	Subject      string
+	Email        string
+	DisplayName  string
+	NotBefore    time.Time
 	NotOnOrAfter time.Time
 	// TenantID, when non-zero, must match the authenticating tenant.
 	TenantID int64
@@ -45,11 +45,11 @@ type samlEntityDescriptor struct {
 }
 
 type samlSPSSODescriptor struct {
-	AuthnRequestsSigned        bool                       `xml:"AuthnRequestsSigned,attr"`
-	WantAssertionsSigned       bool                       `xml:"WantAssertionsSigned,attr"`
-	ProtocolSupportEnumeration string                     `xml:"protocolSupportEnumeration,attr"`
-	NameIDFormat               string                     `xml:"NameIDFormat"`
-	AssertionConsumerService   samlAssertionConsumerSvc   `xml:"AssertionConsumerService"`
+	AuthnRequestsSigned        bool                     `xml:"AuthnRequestsSigned,attr"`
+	WantAssertionsSigned       bool                     `xml:"WantAssertionsSigned,attr"`
+	ProtocolSupportEnumeration string                   `xml:"protocolSupportEnumeration,attr"`
+	NameIDFormat               string                   `xml:"NameIDFormat"`
+	AssertionConsumerService   samlAssertionConsumerSvc `xml:"AssertionConsumerService"`
 }
 
 type samlAssertionConsumerSvc struct {

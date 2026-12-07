@@ -20,6 +20,7 @@ import (
 // EntryKind distinguishes operator-installed plugins from external OAuth apps.
 type EntryKind string
 
+// Marketplace entry kinds.
 const (
 	KindPlugin   EntryKind = "plugin"
 	KindOAuthApp EntryKind = "oauth_app"
@@ -289,7 +290,7 @@ func (s *Service) VerifyAndLoadIndex(indexJSON []byte, sigBase64 string, pubKey 
 
 	var idx RemoteIndex
 	if err := json.Unmarshal(indexJSON, &idx); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidIndex, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidIndex, err)
 	}
 	if strings.TrimSpace(idx.Version) == "" {
 		return nil, fmt.Errorf("%w: missing version", ErrInvalidIndex)
@@ -305,7 +306,7 @@ func (s *Service) VerifyAndLoadIndex(indexJSON []byte, sigBase64 string, pubKey 
 	for _, rawEntry := range idx.Entries {
 		entry, err := validateEntry(rawEntry)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidIndex, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidIndex, err)
 		}
 		if _, dup := seen[entry.ID]; dup {
 			return nil, fmt.Errorf("%w: duplicate entry id %q", ErrInvalidIndex, entry.ID)
@@ -612,7 +613,7 @@ func (s *Service) RefreshRemoteIndex(ctx context.Context, id int64) (RemoteIndex
 		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, err.Error(), s.now())
 		return RemoteIndexSubscription{}, err
 	}
-	defer payloadResp.Body.Close()
+	defer func() { _ = payloadResp.Body.Close() }()
 	if payloadResp.StatusCode != http.StatusOK {
 		syncErr := fmt.Sprintf("index fetch status %d", payloadResp.StatusCode)
 		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, syncErr, s.now())
@@ -633,7 +634,7 @@ func (s *Service) RefreshRemoteIndex(ctx context.Context, id int64) (RemoteIndex
 		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, err.Error(), s.now())
 		return RemoteIndexSubscription{}, err
 	}
-	defer sigResp.Body.Close()
+	defer func() { _ = sigResp.Body.Close() }()
 	if sigResp.StatusCode != http.StatusOK {
 		syncErr := fmt.Sprintf("signature fetch status %d", sigResp.StatusCode)
 		_, _ = ris.UpdateRemoteIndexSync(ctx, id, sub.CachedEntries, syncErr, s.now())

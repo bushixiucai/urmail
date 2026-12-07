@@ -673,6 +673,7 @@ func (s *PGStore) SetConfigEncryptedV2(ctx context.Context, pluginID, encrypted 
 
 // --- Trusted Publishers ---
 
+// UpsertTrustedPublisher inserts or updates a trusted plugin publisher key.
 func (s *PGStore) UpsertTrustedPublisher(ctx context.Context, rec TrustedPublisherRecord) (TrustedPublisherRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return TrustedPublisherRecord{}, err
@@ -693,6 +694,7 @@ func (s *PGStore) UpsertTrustedPublisher(ctx context.Context, rec TrustedPublish
 	return out, err
 }
 
+// GetTrustedPublisher fetches a trusted publisher record by publisher name.
 func (s *PGStore) GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return TrustedPublisherRecord{}, err
@@ -710,6 +712,7 @@ func (s *PGStore) GetTrustedPublisher(ctx context.Context, publisher string) (Tr
 	return out, err
 }
 
+// ListTrustedPublishers returns all trusted plugin publishers.
 func (s *PGStore) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisherRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return nil, err
@@ -735,6 +738,7 @@ func (s *PGStore) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisher
 	return out, rows.Err()
 }
 
+// DeleteTrustedPublisher deletes a non-builtin trusted publisher.
 func (s *PGStore) DeleteTrustedPublisher(ctx context.Context, publisher string) error {
 	if err := s.checkPool(); err != nil {
 		return err
@@ -759,6 +763,7 @@ func (s *PGStore) DeleteTrustedPublisher(ctx context.Context, publisher string) 
 
 // --- Account Links (RLS) ---
 
+// UpsertAccountLink inserts or updates an external account link for a tenant.
 func (s *PGStore) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) (AccountLinkRecord, error) {
 	prefs := rec.Preferences
 	if len(prefs) == 0 {
@@ -794,6 +799,7 @@ func (s *PGStore) UpsertAccountLink(ctx context.Context, rec AccountLinkRecord) 
 	return out, err
 }
 
+// GetAccountLink fetches an external account link by tenantID and linkID.
 func (s *PGStore) GetAccountLink(ctx context.Context, tenantID, linkID int64) (AccountLinkRecord, error) {
 	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -815,6 +821,7 @@ func (s *PGStore) GetAccountLink(ctx context.Context, tenantID, linkID int64) (A
 	return out, err
 }
 
+// ListAccountLinks returns external account links matching filter for tenantID.
 func (s *PGStore) ListAccountLinks(ctx context.Context, tenantID int64, filter AccountLinkFilter) ([]AccountLinkRecord, error) {
 	var out []AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -850,6 +857,7 @@ func (s *PGStore) ListAccountLinks(ctx context.Context, tenantID int64, filter A
 	return out, err
 }
 
+// UpdateAccountLink updates preferences and active selection for an account link.
 func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
 	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -904,6 +912,7 @@ func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 	return out, err
 }
 
+// RevokeAccountLink revokes an external account link for tenantID.
 func (s *PGStore) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -924,6 +933,7 @@ func (s *PGStore) RevokeAccountLink(ctx context.Context, tenantID, linkID int64)
 
 // --- Bind Tokens (RLS) ---
 
+// CreateBindToken inserts a short-lived account bind token.
 func (s *PGStore) CreateBindToken(ctx context.Context, rec BindTokenRecord) (BindTokenRecord, error) {
 	scopes := rec.DelegatedScopes
 	if scopes == nil {
@@ -945,6 +955,7 @@ func (s *PGStore) CreateBindToken(ctx context.Context, rec BindTokenRecord) (Bin
 	return out, err
 }
 
+// GetBindToken fetches an unconsumed bind token by hash.
 func (s *PGStore) GetBindToken(ctx context.Context, tenantID int64, tokenHash string) (BindTokenRecord, error) {
 	var out BindTokenRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -965,6 +976,7 @@ func (s *PGStore) GetBindToken(ctx context.Context, tenantID int64, tokenHash st
 	return out, err
 }
 
+// ConsumeBindToken atomically consumes a bind token and creates the account link.
 func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHash, externalSubject string, externalChatID *int64, preferences json.RawMessage) (AccountLinkRecord, error) {
 	if len(preferences) == 0 {
 		preferences = json.RawMessage(`{}`)
@@ -1017,6 +1029,7 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 	return out, err
 }
 
+// CancelBindToken cancels an unconsumed bind token.
 func (s *PGStore) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -1036,6 +1049,7 @@ func (s *PGStore) CancelBindToken(ctx context.Context, tenantID int64, tokenHash
 
 // --- Plugin KV ---
 
+// KVGet fetches a plugin KV entry by pluginID and key.
 func (s *PGStore) KVGet(ctx context.Context, pluginID, key string) (KVRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return KVRecord{}, err
@@ -1054,6 +1068,7 @@ func (s *PGStore) KVGet(ctx context.Context, pluginID, key string) (KVRecord, er
 	return rec, err
 }
 
+// KVPut inserts or updates a plugin KV entry with an optional expiration.
 func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time) error {
 	if err := s.checkPool(); err != nil {
 		return err
@@ -1070,6 +1085,7 @@ func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte,
 	return err
 }
 
+// KVDelete removes a plugin KV entry.
 func (s *PGStore) KVDelete(ctx context.Context, pluginID, key string) error {
 	if err := s.checkPool(); err != nil {
 		return err
@@ -1081,6 +1097,7 @@ func (s *PGStore) KVDelete(ctx context.Context, pluginID, key string) error {
 	return err
 }
 
+// KVList lists plugin KV entries matching prefix up to limit.
 func (s *PGStore) KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return nil, err
@@ -1116,6 +1133,7 @@ func (s *PGStore) KVList(ctx context.Context, pluginID, prefix string, limit int
 
 // --- Approval Challenges ---
 
+// CreateApprovalChallenge inserts a new approval challenge for a plugin action.
 func (s *PGStore) CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return ApprovalChallengeRecord{}, err
@@ -1141,6 +1159,7 @@ func (s *PGStore) CreateApprovalChallenge(ctx context.Context, rec ApprovalChall
 	return out, err
 }
 
+// RespondApprovalChallenge records an approval or denial decision for a challenge.
 func (s *PGStore) RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return ApprovalChallengeRecord{}, err

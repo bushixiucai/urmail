@@ -204,7 +204,7 @@ func buildTestWasm(t *testing.T, source string) []byte {
 	}
 
 	outWasm := filepath.Join(dir, "plugin.wasm")
-	cmd := exec.Command("go", "build", "-mod=mod", "-buildmode=c-shared", "-o", outWasm, ".")
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-mod=mod", "-buildmode=c-shared", "-o", outWasm, ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -391,18 +391,18 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 1. Healthz
-	rec := doReq(httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	rec := doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz status = %d, want 200", rec.Code)
 	}
 
 	// 2. Static route serving + ETag 304
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/static/", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/static/", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>Mini App</h1>" {
 		t.Fatalf("static index = (%d, %q)", rec.Code, rec.Body.String())
 	}
 	etag := rec.Header().Get("ETag")
-	req304 := httptest.NewRequest(http.MethodGet, "/p/static/", nil)
+	req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/static/", nil)
 	req304.Header.Set("If-None-Match", etag)
 	rec304 := doReq(req304)
 	if rec304.Code != http.StatusNotModified {
@@ -410,13 +410,13 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 3. handle_http + log + now_unix + random_bytes
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/api/ping", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/ping", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rnd_len":8`) {
 		t.Fatalf("ping = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// 4. host_api_call with OAuth Bearer injection
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/api/host-call", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/host-call", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"configured":true`) {
 		t.Fatalf("host-call = (%d, %s)", rec.Code, rec.Body.String())
 	}
@@ -425,19 +425,19 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 5. KV operations
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/api/kv", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/kv", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"found":true`) {
 		t.Fatalf("kv = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// 6. SSRF & unapproved host rejection
-	rec = doReq(httptest.NewRequest(http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://evil.example.test/steal"}`)))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://evil.example.test/steal"}`)))
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not in approved_hosts") {
 		t.Fatalf("unapproved host = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// Even though 127.0.0.1 is in ApprovedHosts, SSRF guard must still block loopback!
-	rec = doReq(httptest.NewRequest(http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://127.0.0.1:18080/secret"}`)))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://127.0.0.1:18080/secret"}`)))
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "blocked") {
 		t.Fatalf("ssrf loopback = (%d, %s)", rec.Code, rec.Body.String())
 	}
@@ -452,7 +452,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign event: %v", err)
 	}
-	evReq := httptest.NewRequest(http.MethodPost, "/_internal/events/test-plugin", bytes.NewReader(evPayload))
+	evReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/events/test-plugin", bytes.NewReader(evPayload))
 	evReq.Header.Set("webhook-id", "msg_1")
 	evReq.Header.Set("webhook-timestamp", fmt.Sprintf("%d", now.Unix()))
 	evReq.Header.Set("webhook-signature", sig)
@@ -461,7 +461,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 		t.Fatalf("event status = %d, want 200", evRec.Code)
 	}
 
-	badEvReq := httptest.NewRequest(http.MethodPost, "/_internal/events/test-plugin", bytes.NewReader(evPayload))
+	badEvReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/events/test-plugin", bytes.NewReader(evPayload))
 	badEvReq.Header.Set("webhook-id", "msg_1")
 	badEvReq.Header.Set("webhook-timestamp", fmt.Sprintf("%d", now.Unix()))
 	badEvReq.Header.Set("webhook-signature", "v1,bad")
@@ -471,14 +471,14 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 8. on_action with valid & invalid internal secret
-	actReq := httptest.NewRequest(http.MethodPost, "/_internal/actions/test-plugin/test_conn", strings.NewReader(`{}`))
+	actReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/actions/test-plugin/test_conn", strings.NewReader(`{}`))
 	actReq.Header.Set("X-Internal-Secret", string(internalSecret))
 	actRec := doReq(actReq)
 	if actRec.Code != http.StatusOK || !strings.Contains(actRec.Body.String(), `"message_key":"plugin.test.ok"`) {
 		t.Fatalf("action = (%d, %s)", actRec.Code, actRec.Body.String())
 	}
 
-	badActReq := httptest.NewRequest(http.MethodPost, "/_internal/actions/test-plugin/test_conn", strings.NewReader(`{}`))
+	badActReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/actions/test-plugin/test_conn", strings.NewReader(`{}`))
 	badActReq.Header.Set("X-Internal-Secret", "wrong")
 	badActRec := doReq(badActReq)
 	if badActRec.Code != http.StatusUnauthorized {
@@ -486,7 +486,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 9. Timeout cancellation & instance disposal (pool stays healthy afterwards)
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/api/spin", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/spin", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("spin timeout status = %d, want 502", rec.Code)
 	}
@@ -496,7 +496,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	rt.backoffUntil = time.Time{}
 	rt.mu.Unlock()
 
-	rec = doReq(httptest.NewRequest(http.MethodGet, "/p/api/ping", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/ping", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ping after spin status = %d, want 200", rec.Code)
 	}
@@ -656,20 +656,20 @@ func (s *stubPluginSource) ListEnabledPlugins(context.Context) ([]PluginSpec, er
 
 func TestHostEnvHTTPKVGetAndList(t *testing.T) {
 	env := &HostEnv{
-		PluginID:   "test-plugin",
-		GatewayURL: "http://gateway.local",
+		PluginID:      "test-plugin",
+		GatewayURL:    "http://gateway.local",
 		TokenProvider: StaticTokenProvider{AccessToken: "tok"},
 		GatewayClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/api/plugin/v1/kv/secret" {
 					body := `{"key":"secret","value_b64":"` + base64.StdEncoding.EncodeToString([]byte("abc123")) + `"}`
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				}
 				if r.URL.Path == "/api/plugin/v1/kv" {
 					body := `{"entries":[{"key":"k1"},{"key":"k2"}]}`
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				}
-				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}),
 		},
 	}
@@ -700,7 +700,7 @@ func TestHostEnvWildcardAndExplicitPrivateOrigins(t *testing.T) {
 		},
 		OutboundClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Header: make(http.Header)}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Header: make(http.Header)}, nil
 			}),
 		},
 	}
@@ -732,7 +732,7 @@ func TestHostEnvWildcardAndExplicitPrivateOrigins(t *testing.T) {
 		ExplicitAllowedOrigins: origins,
 		OutboundClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
 			}),
 		},
 	}
@@ -798,7 +798,7 @@ func TestServerInternalCallAuthAndDispatch(t *testing.T) {
 	})
 
 	// Unauthorized without secret
-	unauthReq := httptest.NewRequest(http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
+	unauthReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
 	unauthRec := httptest.NewRecorder()
 	srv.ServeHTTP(unauthRec, unauthReq)
 	if unauthRec.Code != http.StatusUnauthorized {
@@ -806,7 +806,7 @@ func TestServerInternalCallAuthAndDispatch(t *testing.T) {
 	}
 
 	// Authorized with X-Internal-Secret
-	authReq := httptest.NewRequest(http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
+	authReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/call/test-call", bytes.NewReader(callBody))
 	authReq.Header.Set("X-Internal-Secret", "top-secret")
 	authRec := httptest.NewRecorder()
 	srv.ServeHTTP(authRec, authReq)
@@ -850,5 +850,75 @@ func TestHostManagerEmitsStatusOnLoadAndUnload(t *testing.T) {
 
 	if len(events) != 2 || events[0] != "status-test:running" || events[1] != "status-test:stopped" {
 		t.Fatalf("unexpected status events: %v", events)
+	}
+}
+
+func TestClosedRuntimeCallDoesNotRecordFailure(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	wasmBytes := buildTestWasm(t, testPluginSource)
+	pkgBytes := buildTestURPlug(t, ManifestV2{
+		ID:      "close-test",
+		Version: "1.0.0",
+		Wasm: WasmConfig{
+			CallTimeoutMS: 5000,
+			TickTimeoutMS: 5000,
+		},
+	}, wasmBytes, nil)
+
+	var statusChanges int
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	rt, err := NewPluginRuntime(ctx, PluginSpec{
+		PluginID:      "close-test",
+		Version:       "1.0.0",
+		Enabled:       true,
+		PackageBytes:  pkgBytes,
+		ApprovedHosts: []string{"tick.example.test"},
+		AllowHTTP:     true,
+		SSRFGuard: &ssrf.Guard{
+			AllowHTTP: true,
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		OutboundClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+					return nil, context.Canceled
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			}),
+		},
+	}, logger, func(_, _, _ string) {
+		statusChanges++
+	})
+	if err != nil {
+		t.Fatalf("NewPluginRuntime: %v", err)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, callErr := rt.Call(ctx, "on_tick", []byte(`{"tick_name":"slow","now_unix":1}`), 5*time.Second)
+		errCh <- callErr
+	}()
+
+	<-started
+	_ = rt.Close(ctx)
+	close(release)
+
+	callErr := <-errCh
+	if !errors.Is(callErr, ErrPoolClosed) {
+		t.Fatalf("expected ErrPoolClosed when runtime closed mid-call, got %v", callErr)
+	}
+	st := rt.Status()
+	if st.ConsecutiveFailures != 0 || statusChanges != 0 {
+		t.Fatalf("expected 0 failures and 0 status changes on closed runtime, got failures=%d changes=%d", st.ConsecutiveFailures, statusChanges)
 	}
 }

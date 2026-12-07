@@ -106,63 +106,76 @@ func (p *MailboxExternalPluginProxy) requireEnabled(c *gin.Context) bool {
 	return true
 }
 
+// OAuthStart forwards the external mailbox OAuth initiation request to the plugin.
 func (p *MailboxExternalPluginProxy) OAuthStart(c *gin.Context) {
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/oauth/start", "", 64<<10)
 }
 
+// OAuthCallback forwards the external mailbox OAuth callback request to the plugin.
 func (p *MailboxExternalPluginProxy) OAuthCallback(c *gin.Context) {
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/oauth/callback", "", 64<<10)
 }
 
+// ListAccounts lists connected external mailbox accounts for the current mailbox.
 func (p *MailboxExternalPluginProxy) ListAccounts(c *gin.Context) {
 	p.forwardNoBody(c, http.MethodGet, "/v1/external/accounts", "")
 }
 
+// CreateAccount creates a new external mailbox account connection via the plugin.
 func (p *MailboxExternalPluginProxy) CreateAccount(c *gin.Context) {
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/accounts", "", 128<<10)
 }
 
+// DeleteAccount disconnects and removes an external mailbox account.
 func (p *MailboxExternalPluginProxy) DeleteAccount(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardNoBody(c, http.MethodDelete, "/v1/external/accounts/"+id, "")
 }
 
+// SyncAccount triggers an immediate sync for an external mailbox account.
 func (p *MailboxExternalPluginProxy) SyncAccount(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardNoBody(c, http.MethodPost, "/v1/external/accounts/"+id+"/sync", "")
 }
 
+// ListFolders lists folders for an external mailbox account.
 func (p *MailboxExternalPluginProxy) ListFolders(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardNoBody(c, http.MethodGet, "/v1/external/accounts/"+id+"/folders", "")
 }
 
+// ListMessages lists messages in an external mailbox account.
 func (p *MailboxExternalPluginProxy) ListMessages(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardNoBody(c, http.MethodGet, "/v1/external/accounts/"+id+"/messages", c.Request.URL.RawQuery)
 }
 
+// GetMessage retrieves a single message from an external mailbox account.
 func (p *MailboxExternalPluginProxy) GetMessage(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	msgID := url.PathEscape(strings.TrimSpace(c.Param("msg_id")))
 	p.forwardNoBody(c, http.MethodGet, "/v1/external/accounts/"+id+"/messages/"+msgID, "")
 }
 
+// MarkRead updates the read status of messages in an external mailbox account.
 func (p *MailboxExternalPluginProxy) MarkRead(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/accounts/"+id+"/messages/read", "", 64<<10)
 }
 
+// DeleteMessages deletes messages from an external mailbox account.
 func (p *MailboxExternalPluginProxy) DeleteMessages(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/accounts/"+id+"/messages/delete", "", 64<<10)
 }
 
+// SendMessage sends an email through an external mailbox account.
 func (p *MailboxExternalPluginProxy) SendMessage(c *gin.Context) {
 	id := url.PathEscape(strings.TrimSpace(c.Param("id")))
 	p.forwardWithBody(c, http.MethodPost, "/v1/external/accounts/"+id+"/send", "", 4<<20)
 }
 
+// UnifiedInbox returns the aggregated unified inbox across connected external accounts.
 func (p *MailboxExternalPluginProxy) UnifiedInbox(c *gin.Context) {
 	p.forwardNoBody(c, http.MethodGet, "/v1/external/unified-inbox", c.Request.URL.RawQuery)
 }

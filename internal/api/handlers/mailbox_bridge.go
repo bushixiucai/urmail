@@ -32,21 +32,21 @@ type MailboxBridgeHandler struct {
 }
 
 type mailboxBridgeRequest struct {
-	Action              string            `json:"action"`
-	Address             string            `json:"address,omitempty"`
-	Session             string            `json:"session,omitempty"`
-	Ticket              string            `json:"ticket,omitempty"`
-	Scope               string            `json:"scope,omitempty"`
-	Folder              string            `json:"folder,omitempty"`
-	UID                 int64             `json:"uid,omitempty"`
-	UIDValidity         int64             `json:"uid_validity,omitempty"`
+	Action              string       `json:"action"`
+	Address             string       `json:"address,omitempty"`
+	Session             string       `json:"session,omitempty"`
+	Ticket              string       `json:"ticket,omitempty"`
+	Scope               string       `json:"scope,omitempty"`
+	Folder              string       `json:"folder,omitempty"`
+	UID                 int64        `json:"uid,omitempty"`
+	UIDValidity         int64        `json:"uid_validity,omitempty"`
 	RequestKey          string       `json:"request_key,omitempty"`
 	Rules               *sieve.Rules `json:"rules,omitempty"`
-	Confirmed           bool              `json:"confirmed,omitempty"`
-	ConfigurationDigest string            `json:"configuration_digest,omitempty"`
-	OldPassword         string            `json:"old_password,omitempty"`
-	NewPassword         string            `json:"new_password,omitempty"`
-	ExpectedVersion     string            `json:"expected_version,omitempty"`
+	Confirmed           bool         `json:"confirmed,omitempty"`
+	ConfigurationDigest string       `json:"configuration_digest,omitempty"`
+	OldPassword         string       `json:"old_password,omitempty"`
+	NewPassword         string       `json:"new_password,omitempty"`
+	ExpectedVersion     string       `json:"expected_version,omitempty"`
 }
 
 // Bridge verifies the service proof before resolving a mailbox principal.

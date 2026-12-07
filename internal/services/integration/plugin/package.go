@@ -31,6 +31,7 @@ const (
 	maxArchiveTotalBytes = 64 << 20 // 64 MiB total uncompressed
 )
 
+// Plugin package parsing and signature verification sentinel errors.
 var (
 	ErrInvalidPackage          = errors.New("plugin: invalid .urplug package")
 	ErrPackageSignatureInvalid = errors.New("plugin: package signature verification failed")

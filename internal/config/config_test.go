@@ -247,13 +247,3 @@ func TestDNSListenersExcludeWildcardResolverStubAndDeduplicate(t *testing.T) {
 		}
 	}
 }
-
-func unsetEnvForTest(t *testing.T, keys ...string) {
-	t.Helper()
-	for _, key := range keys {
-		t.Setenv(key, "")
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatalf("unsetenv %s: %v", key, err)
-		}
-	}
-}

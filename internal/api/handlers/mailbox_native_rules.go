@@ -18,7 +18,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -100,7 +99,7 @@ func (h *MailboxNativeHandler) lockMailboxRuleWrites(c *gin.Context, session web
 	ctx := c.Request.Context()
 	tx, err := h.Pool.PlatformTx(ctx)
 	if err == nil {
-		_, err = storepg.NewCompat(tx).PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
+		_, err = store.NewCompat(tx).PlatformLockMailboxForwardingRules(ctx, store.PlatformLockMailboxForwardingRulesParams{
 			TenantID: session.TenantID, MailboxID: session.MailboxID,
 		})
 	}

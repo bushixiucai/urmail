@@ -1,10 +1,12 @@
 -- name: GetUserByEmail :one
+-- sqllint:ignore-tenant
 SELECT id, email, password_hash, display_name, locale, timezone, status,
        mfa_secret, mfa_recovery_codes, mfa_enabled, created_at, credential_version
 FROM users
 WHERE email = $1 AND status = 'active';
 
 -- name: GetUserByID :one
+-- sqllint:ignore-tenant
 SELECT id, email, password_hash, display_name, locale, timezone, status,
        mfa_secret, mfa_recovery_codes, mfa_enabled, created_at, credential_version
 FROM users
@@ -18,6 +20,7 @@ WHERE r.user_id = $1 AND t.status IN ('active', 'pending')
 ORDER BY t.name ASC;
 
 -- name: CheckPlatformAdmin :one
+-- sqllint:ignore-tenant
 SELECT EXISTS (
     SELECT 1 FROM platform_admins WHERE user_id = $1
 ) AS is_admin;
@@ -44,10 +47,12 @@ WHERE s.id = $1 AND s.kind = 'panel'
   AND (s.tenant_id IS NULL OR t.status IN ('active', 'pending'));
 
 -- name: DeleteSession :exec
+-- sqllint:ignore-tenant
 DELETE FROM sessions
 WHERE id = $1;
 
 -- name: DeleteExpiredSessions :exec
+-- sqllint:ignore-tenant
 DELETE FROM sessions
 WHERE expires_at <= now();
 
@@ -63,21 +68,25 @@ SET tenant_id = $2
 WHERE id = $1;
 
 -- name: SetMFASecret :exec
+-- sqllint:ignore-tenant
 UPDATE users
 SET mfa_secret = $2
 WHERE id = $1;
 
 -- name: EnableUserMFA :exec
+-- sqllint:ignore-tenant
 UPDATE users
 SET mfa_enabled = true, mfa_recovery_codes = $2
 WHERE id = $1;
 
 -- name: DisableUserMFA :exec
+-- sqllint:ignore-tenant
 UPDATE users
 SET mfa_enabled = false, mfa_secret = NULL, mfa_recovery_codes = '[]'::jsonb
 WHERE id = $1;
 
 -- name: ConsumeRecoveryCode :execrows
+-- sqllint:ignore-tenant
 -- Removes one recovery code (given as its stored SHA-256 hex hash) from the
 -- user's code list. Zero rows affected means the code did not match.
 UPDATE users
@@ -90,9 +99,11 @@ WHERE id = $1 AND mfa_recovery_codes @> to_jsonb($2::text);
 
 
 -- name: UpdateUserPassword :exec
+-- sqllint:ignore-tenant
 UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1;
 
 -- name: DeleteOtherUserSessions :exec
+-- sqllint:ignore-tenant
 DELETE FROM sessions WHERE user_id = $1 AND id <> $2;
 
 
@@ -103,8 +114,10 @@ WHERE user_id = $1 AND expires_at > now()
 ORDER BY created_at DESC;
 
 -- name: DeleteUserSession :execrows
+-- sqllint:ignore-tenant
 DELETE FROM sessions WHERE user_id = $1 AND id = $2;
 
 
 -- name: MarkSessionMFAVerified :exec
+-- sqllint:ignore-tenant
 UPDATE sessions SET mfa_verified_at = now() WHERE id = $1;

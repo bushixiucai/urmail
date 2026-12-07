@@ -27,10 +27,14 @@ const (
 )
 
 var (
+	// ErrMissingSessionCredentials is returned when no session cookie or bearer token is present.
 	ErrMissingSessionCredentials = errors.New("gateway: missing session credentials")
-	ErrSessionNotFound           = errors.New("gateway: session not found")
-	ErrSessionExpired            = errors.New("gateway: session expired or revoked")
-	ErrSessionOriginMismatch     = errors.New("gateway: session origin host mismatch")
+	// ErrSessionNotFound is returned when the session ID cannot be found in storage.
+	ErrSessionNotFound = errors.New("gateway: session not found")
+	// ErrSessionExpired is returned when the session has expired or been revoked.
+	ErrSessionExpired = errors.New("gateway: session expired or revoked")
+	// ErrSessionOriginMismatch is returned when the request origin host does not match the session.
+	ErrSessionOriginMismatch = errors.New("gateway: session origin host mismatch")
 )
 
 // AdminSessionRecord represents a locally-resolved panel admin session.

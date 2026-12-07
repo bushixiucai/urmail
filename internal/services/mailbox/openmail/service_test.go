@@ -190,7 +190,7 @@ func (s *stubGrantStore) FindActiveGrant(_ context.Context, tenantID, targetMail
 			return &cp, nil
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // FindActiveGrant returns (nil, nil) when no active grant exists
 }
 
 func (s *stubGrantStore) AppendAudit(_ context.Context, entry grants.AuditEntry) error {

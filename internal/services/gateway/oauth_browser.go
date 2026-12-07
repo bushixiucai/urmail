@@ -18,8 +18,10 @@ import (
 )
 
 var (
+	// ErrDeviceCodeNotFound is returned when a device authorization code does not exist.
 	ErrDeviceCodeNotFound = errors.New("gateway: device code not found")
-	ErrDeviceCodeExpired  = errors.New("gateway: device code expired")
+	// ErrDeviceCodeExpired is returned when a device authorization code has expired.
+	ErrDeviceCodeExpired = errors.New("gateway: device code expired")
 )
 
 // DeviceCodeRecord stores an RFC 8628 device authorization session.

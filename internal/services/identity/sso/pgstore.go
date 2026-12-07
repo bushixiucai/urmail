@@ -47,6 +47,7 @@ func (s *PGStore) withTenantTx(ctx context.Context, tenantID int64, fn func(tx p
 	return tx.Commit(ctx)
 }
 
+// CreateProvider inserts a new SSO/LDAP provider for tenantID.
 func (s *PGStore) CreateProvider(ctx context.Context, tenantID int64, p Provider) (*Provider, error) {
 	now := time.Now().UTC()
 	createdAt := p.CreatedAt
@@ -96,6 +97,7 @@ func (s *PGStore) CreateProvider(ctx context.Context, tenantID int64, p Provider
 	return &out, nil
 }
 
+// GetProvider fetches an SSO/LDAP provider by tenantID and providerID.
 func (s *PGStore) GetProvider(ctx context.Context, tenantID, providerID int64) (*Provider, error) {
 	var out Provider
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -130,6 +132,7 @@ func (s *PGStore) GetProvider(ctx context.Context, tenantID, providerID int64) (
 	return &out, nil
 }
 
+// ListProviders returns all SSO/LDAP providers for tenantID.
 func (s *PGStore) ListProviders(ctx context.Context, tenantID int64) ([]Provider, error) {
 	var out []Provider
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -168,6 +171,7 @@ func (s *PGStore) ListProviders(ctx context.Context, tenantID int64) ([]Provider
 	return out, err
 }
 
+// UpdateProvider updates an existing SSO/LDAP provider for tenantID.
 func (s *PGStore) UpdateProvider(ctx context.Context, tenantID int64, p Provider) (*Provider, error) {
 	updatedAt := p.UpdatedAt
 	if updatedAt.IsZero() {
@@ -218,6 +222,7 @@ func (s *PGStore) UpdateProvider(ctx context.Context, tenantID int64, p Provider
 	return &out, nil
 }
 
+// DeleteProvider removes an SSO/LDAP provider by tenantID and providerID.
 func (s *PGStore) DeleteProvider(ctx context.Context, tenantID, providerID int64) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -234,6 +239,7 @@ func (s *PGStore) DeleteProvider(ctx context.Context, tenantID, providerID int64
 	})
 }
 
+// BindIdentity links an external SSO subject to a local user and optional mailbox.
 func (s *PGStore) BindIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string, userID int64, mailboxID *int64) (*Identity, error) {
 	var out Identity
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -267,6 +273,7 @@ func (s *PGStore) BindIdentity(ctx context.Context, tenantID, providerID int64, 
 	return &out, nil
 }
 
+// GetIdentity looks up a bound external SSO identity by provider and subject.
 func (s *PGStore) GetIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string) (*Identity, error) {
 	var out Identity
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -295,6 +302,7 @@ func (s *PGStore) GetIdentity(ctx context.Context, tenantID, providerID int64, e
 	return &out, nil
 }
 
+// RecordLDAPSyncRun persists an LDAP directory sync run record.
 func (s *PGStore) RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDAPSyncRun) (*LDAPSyncRun, error) {
 	startedAt := run.StartedAt
 	if startedAt.IsZero() {
@@ -339,6 +347,7 @@ func (s *PGStore) RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDA
 	return &out, nil
 }
 
+// ListLDAPSyncRuns returns recent LDAP sync runs for a provider.
 func (s *PGStore) ListLDAPSyncRuns(ctx context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20

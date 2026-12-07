@@ -988,7 +988,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			c.Data(http.StatusOK, "application/samlmetadata+xml", []byte(meta))
+			c.Data(http.StatusOK, "application/samlmetadata+xml", meta)
 		})
 		authed.POST("/sso/providers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -1222,11 +1222,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			req.TenantID = p.TenantID
 			if strings.TrimSpace(req.SubType) == "" {
-				if p.SubType != "" {
+				switch {
+				case p.SubType != "":
 					req.SubType = p.SubType
-				} else if isAdminRole(p) && p.UserID > 0 && p.MailboxID <= 0 {
+				case isAdminRole(p) && p.UserID > 0 && p.MailboxID <= 0:
 					req.SubType = oauth.SubTypeAdmin
-				} else {
+				default:
 					req.SubType = oauth.SubTypeMailbox
 				}
 			}
@@ -2363,6 +2364,7 @@ func parseExpiration(expiresAtRaw string, expiresInDays int) (*time.Time, error)
 		t := time.Now().UTC().Add(time.Duration(expiresInDays) * 24 * time.Hour)
 		return &t, nil
 	}
+	//nolint:nilnil // nil time and nil error indicates no expiration was requested
 	return nil, nil
 }
 
@@ -2649,7 +2651,7 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, 0, err
@@ -2692,7 +2694,7 @@ func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principa
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", err.Error()))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))

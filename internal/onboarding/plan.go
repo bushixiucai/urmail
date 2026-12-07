@@ -98,9 +98,10 @@ func unquoteTXT(raw string) string {
 func canonical(record dnsprovider.Record) dnsprovider.Record {
 	record.Name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Name), "."))
 	record.Type = dnsprovider.RecordType(strings.ToUpper(string(record.Type)))
-	if record.Type == dnsprovider.RecordTypeMX || record.Type == dnsprovider.RecordTypeCNAME || record.Type == "NS" {
+	switch record.Type {
+	case dnsprovider.RecordTypeMX, dnsprovider.RecordTypeCNAME, "NS":
 		record.Value = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Value), "."))
-	} else if record.Type == dnsprovider.RecordTypeTXT {
+	case dnsprovider.RecordTypeTXT:
 		record.Value = unquoteTXT(record.Value)
 	}
 	return record

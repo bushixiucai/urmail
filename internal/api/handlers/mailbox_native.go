@@ -26,7 +26,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -350,7 +349,7 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 				}
 			} else if recoveryCode != "" {
 				if remaining, matched := consumeMailboxRecoveryCode(mfaState.MfaRecoveryCodes, recoveryCode); matched {
-					if saveErr := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+					if saveErr := h.setMailboxMFA(c.Request.Context(), store.PlatformSetMailboxMFAConfigParams{
 						MfaEnabled:                true,
 						MfaSecret:                 mfaState.MfaSecret,
 						MfaRecoveryCodes:          remaining,

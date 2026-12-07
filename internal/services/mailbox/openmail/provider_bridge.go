@@ -105,13 +105,13 @@ func mapProviderErr(err error) error {
 	}
 	switch {
 	case errors.Is(err, provider.ErrForbiddenMailboxAccess):
-		return fmt.Errorf("%w: %v", ErrForbiddenMailboxAccess, err)
+		return fmt.Errorf("%w: %w", ErrForbiddenMailboxAccess, err)
 	case errors.Is(err, provider.ErrUnauthorized):
-		return fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	case errors.Is(err, provider.ErrInvalidInput):
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	case errors.Is(err, provider.ErrNotFound):
-		return fmt.Errorf("%w: %v", ErrNotFound, err)
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
 	default:
 		return err
 	}

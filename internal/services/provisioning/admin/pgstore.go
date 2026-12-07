@@ -57,6 +57,7 @@ func mapPGError(err error) error {
 	return err
 }
 
+// CreateTenant inserts a new tenant record.
 func (s *PGStore) CreateTenant(ctx context.Context, t Tenant) (Tenant, error) {
 	var out Tenant
 	err := s.withTx(ctx, 0, func(tx pgx.Tx) error {
@@ -74,6 +75,7 @@ func (s *PGStore) CreateTenant(ctx context.Context, t Tenant) (Tenant, error) {
 	return out, nil
 }
 
+// GetTenant fetches a tenant by ID.
 func (s *PGStore) GetTenant(ctx context.Context, tenantID int64) (Tenant, error) {
 	var out Tenant
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -91,6 +93,7 @@ func (s *PGStore) GetTenant(ctx context.Context, tenantID int64) (Tenant, error)
 	return out, nil
 }
 
+// ListTenants lists tenants with cursor pagination after afterID.
 func (s *PGStore) ListTenants(ctx context.Context, afterID int64, limit int) ([]Tenant, error) {
 	var out []Tenant
 	err := s.withTx(ctx, 0, func(tx pgx.Tx) error {
@@ -122,6 +125,7 @@ func (s *PGStore) ListTenants(ctx context.Context, afterID int64, limit int) ([]
 	return out, nil
 }
 
+// UpdateTenant updates a tenant using optimistic concurrency with expectedETag.
 func (s *PGStore) UpdateTenant(ctx context.Context, t Tenant, expectedETag string) (Tenant, error) {
 	var out Tenant
 	err := s.withTx(ctx, t.ID, func(tx pgx.Tx) error {
@@ -150,6 +154,7 @@ func (s *PGStore) UpdateTenant(ctx context.Context, t Tenant, expectedETag strin
 	return out, nil
 }
 
+// CreateDomain inserts a new domain for a tenant.
 func (s *PGStore) CreateDomain(ctx context.Context, d Domain) (Domain, error) {
 	var out Domain
 	var dnsProv sql.NullString
@@ -174,6 +179,7 @@ func (s *PGStore) CreateDomain(ctx context.Context, d Domain) (Domain, error) {
 	return out, nil
 }
 
+// GetDomain fetches a domain by tenantID and domainID.
 func (s *PGStore) GetDomain(ctx context.Context, tenantID, domainID int64) (Domain, error) {
 	var out Domain
 	var dnsProv sql.NullString
@@ -198,6 +204,7 @@ func (s *PGStore) GetDomain(ctx context.Context, tenantID, domainID int64) (Doma
 	return out, nil
 }
 
+// ListDomains lists domains for tenantID with cursor pagination after afterID.
 func (s *PGStore) ListDomains(ctx context.Context, tenantID, afterID int64, limit int) ([]Domain, error) {
 	var out []Domain
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -236,6 +243,7 @@ func (s *PGStore) ListDomains(ctx context.Context, tenantID, afterID int64, limi
 	return out, nil
 }
 
+// UpdateDomain updates a domain using optimistic concurrency with expectedETag.
 func (s *PGStore) UpdateDomain(ctx context.Context, d Domain, expectedETag string) (Domain, error) {
 	var out Domain
 	var dnsProv sql.NullString
@@ -271,6 +279,7 @@ func (s *PGStore) UpdateDomain(ctx context.Context, d Domain, expectedETag strin
 	return out, nil
 }
 
+// CreateMailbox inserts a new mailbox for a tenant.
 func (s *PGStore) CreateMailbox(ctx context.Context, m Mailbox) (Mailbox, error) {
 	var out Mailbox
 	var displayName sql.NullString
@@ -291,6 +300,7 @@ func (s *PGStore) CreateMailbox(ctx context.Context, m Mailbox) (Mailbox, error)
 	return out, nil
 }
 
+// GetMailbox fetches a mailbox by tenantID and mailboxID.
 func (s *PGStore) GetMailbox(ctx context.Context, tenantID, mailboxID int64) (Mailbox, error) {
 	var out Mailbox
 	var displayName sql.NullString
@@ -310,6 +320,7 @@ func (s *PGStore) GetMailbox(ctx context.Context, tenantID, mailboxID int64) (Ma
 	return out, nil
 }
 
+// ListMailboxes lists mailboxes for tenantID with cursor pagination after afterID.
 func (s *PGStore) ListMailboxes(ctx context.Context, tenantID, afterID int64, limit int) ([]Mailbox, error) {
 	var out []Mailbox
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -343,6 +354,7 @@ func (s *PGStore) ListMailboxes(ctx context.Context, tenantID, afterID int64, li
 	return out, nil
 }
 
+// UpdateMailbox updates a mailbox using optimistic concurrency with expectedETag.
 func (s *PGStore) UpdateMailbox(ctx context.Context, m Mailbox, expectedETag string) (Mailbox, error) {
 	var out Mailbox
 	var displayName sql.NullString
@@ -373,6 +385,7 @@ func (s *PGStore) UpdateMailbox(ctx context.Context, m Mailbox, expectedETag str
 	return out, nil
 }
 
+// DeleteMailbox deletes a mailbox by tenantID and mailboxID.
 func (s *PGStore) DeleteMailbox(ctx context.Context, tenantID, mailboxID int64) error {
 	return s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM public.mailboxes WHERE tenant_id = $1 AND id = $2`, tenantID, mailboxID)
@@ -386,6 +399,7 @@ func (s *PGStore) DeleteMailbox(ctx context.Context, tenantID, mailboxID int64) 
 	})
 }
 
+// CreateAlias inserts a new mail alias for a tenant.
 func (s *PGStore) CreateAlias(ctx context.Context, a Alias) (Alias, error) {
 	var out Alias
 	senderLogins := a.SenderLogins
@@ -408,6 +422,7 @@ func (s *PGStore) CreateAlias(ctx context.Context, a Alias) (Alias, error) {
 	return out, nil
 }
 
+// ListAliases lists aliases for tenantID with cursor pagination after afterID.
 func (s *PGStore) ListAliases(ctx context.Context, tenantID, afterID int64, limit int) ([]Alias, error) {
 	var out []Alias
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -439,6 +454,7 @@ func (s *PGStore) ListAliases(ctx context.Context, tenantID, afterID int64, limi
 	return out, nil
 }
 
+// DeleteAlias deletes an alias by tenantID and aliasID.
 func (s *PGStore) DeleteAlias(ctx context.Context, tenantID, aliasID int64) error {
 	return s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM public.mailbox_aliases WHERE tenant_id = $1 AND id = $2`, tenantID, aliasID)

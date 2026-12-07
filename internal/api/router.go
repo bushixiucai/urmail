@@ -141,15 +141,6 @@ func workloadPoolDefaults(opts Options) Options {
 	return opts
 }
 
-func workloadTenantGroup(v1 *gin.RouterGroup, opts Options, auth middleware.SessionStore, adminStore middleware.AdminAccessStore, pool *db.Pool) *gin.RouterGroup {
-	group := v1.Group("")
-	if opts.Audit != nil {
-		group.Use(middleware.Audit(opts.Audit, opts.Logger))
-	}
-	group.Use(middleware.RequireAuth(auth), middleware.AttachAdminAccess(adminStore), middleware.RequireTenantTx(pool, opts.Logger), middleware.RequireCSRF())
-	return group
-}
-
 // New builds the gin engine with all middleware and routes attached.
 func New(opts Options) *gin.Engine {
 	opts = workloadPoolDefaults(opts)

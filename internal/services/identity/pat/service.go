@@ -25,6 +25,7 @@ const (
 	tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
+// Personal access token service sentinel errors.
 var (
 	ErrInvalidInput  = errors.New("invalid personal access token input")
 	ErrInvalidToken  = errors.New("invalid personal access token")
@@ -364,7 +365,7 @@ func parseTokenPrefix(raw string) (string, bool) {
 func isAlnum(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+		if (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
 			return false
 		}
 	}
@@ -379,9 +380,9 @@ func hashToken(token, pepper string) string {
 func randomAlnum(length int) (string, error) {
 	var b strings.Builder
 	b.Grow(length)
-	max := big.NewInt(int64(len(tokenAlphabet)))
+	alphabetLen := big.NewInt(int64(len(tokenAlphabet)))
 	for i := 0; i < length; i++ {
-		n, err := rand.Int(rand.Reader, max)
+		n, err := rand.Int(rand.Reader, alphabetLen)
 		if err != nil {
 			return "", err
 		}
