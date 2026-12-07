@@ -132,7 +132,7 @@ func (m *ApplyManager) loadACMEConfig(ctx context.Context) resolvedACMEConfig {
 	if m.pool == nil {
 		return out
 	}
-	q := store.New(m.pool.Pool)
+	q := store.NewCompat(m.pool.Pool)
 	row, err := q.PlatformGetACMESettings(ctx, 1)
 	if err != nil {
 		return out
@@ -284,7 +284,7 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 	if err != nil {
 		return fmt.Errorf("compute dns-01 record: %w", err)
 	}
-	q := store.New(store.PostgresCompatibleDBTX(m.pool.Pool))
+	q := store.NewCompat(store.PostgresCompatibleDBTX(m.pool.Pool))
 	credRow, err := q.PlatformGetPlatformDNSCredential(ctx, store.PlatformGetPlatformDNSCredentialParams{TenantID: 1, ID: platformCredID.Int64})
 	if err != nil {
 		return fmt.Errorf("load platform DNS credential: %w", err)

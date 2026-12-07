@@ -79,3 +79,16 @@ func TestPGDBTXExecutesDNSWorkflowWithoutManifestError(t *testing.T) {
 		t.Fatalf("ListPlatformDNSCredentials err=%v, want %v", err, sentinel)
 	}
 }
+
+func TestNewCompatWrapsPostgresDialect(t *testing.T) {
+	sentinel := errors.New("reached inner pg dbtx")
+	probe := &errReachProbe{err: sentinel}
+	q := NewCompat(probe)
+	if _, ok := q.db.(postgresDialectMarker); !ok {
+		t.Fatalf("NewCompat did not wrap DBTX with postgresDialectMarker: %T", q.db)
+	}
+	_, err := q.ListPlatformDNSCredentials(context.Background(), 1)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("ListPlatformDNSCredentials err=%v, want %v", err, sentinel)
+	}
+}

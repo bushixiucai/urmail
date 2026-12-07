@@ -35,7 +35,7 @@ var errMailboxMFAChanged = errors.New("mailbox MFA configuration changed")
 func (h *MailboxNativeHandler) mailboxMFAState(ctx context.Context, tenantID, mailboxID int64) (state storepg.PlatformGetMailboxMFAStateRow, err error) {
 	err = runMailboxPlatformTx(ctx, h.Pool, func(tx pgx.Tx) error {
 		var lookupErr error
-		state, lookupErr = storepg.New(tx).PlatformGetMailboxMFAState(ctx, storepg.PlatformGetMailboxMFAStateParams{
+		state, lookupErr = storepg.NewCompat(tx).PlatformGetMailboxMFAState(ctx, storepg.PlatformGetMailboxMFAStateParams{
 			TenantID: tenantID, MailboxID: mailboxID,
 		})
 		return lookupErr
@@ -45,7 +45,7 @@ func (h *MailboxNativeHandler) mailboxMFAState(ctx context.Context, tenantID, ma
 
 func (h *MailboxNativeHandler) setMailboxMFA(ctx context.Context, params storepg.PlatformSetMailboxMFAConfigParams) error {
 	return runMailboxPlatformTx(ctx, h.Pool, func(tx pgx.Tx) error {
-		updated, err := storepg.New(tx).PlatformSetMailboxMFAConfig(ctx, params)
+		updated, err := storepg.NewCompat(tx).PlatformSetMailboxMFAConfig(ctx, params)
 		if err == nil && updated != 1 {
 			return errMailboxMFAChanged
 		}

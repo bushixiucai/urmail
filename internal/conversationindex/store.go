@@ -102,7 +102,7 @@ func inMailbox(ctx context.Context, p *db.Pool, o Owner, fn func(*storepg.Querie
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	if err = fn(q); err != nil {
 		return err
 	}

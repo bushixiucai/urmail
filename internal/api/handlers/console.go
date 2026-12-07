@@ -237,7 +237,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 	if hasAnyPerm(c, rbac.PermBackupRead, rbac.PermBackupManage) && h.PlatformPool != nil {
 		if tx, txErr := h.PlatformPool.PlatformTx(c.Request.Context()); txErr == nil {
 			defer func() { _ = tx.Rollback(c.Request.Context()) }()
-			if runs, err := storepg.New(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
+			if runs, err := storepg.NewCompat(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
 				latest := runs[0]
 				var finishedAt any
 				if latest.FinishedAt != 0 {

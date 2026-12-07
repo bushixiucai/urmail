@@ -76,7 +76,7 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 			var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
 			err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
 				var lookupErr error
-				row, lookupErr = storepg.New(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
+				row, lookupErr = storepg.NewCompat(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
 					TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
 				})
 				return lookupErr
@@ -111,7 +111,7 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 		}
 		if usedAppPasswordID > 0 && h.Pool != nil {
 			_ = runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-				return storepg.New(tx).PlatformTouchMailboxAppPasswordLastUsed(c.Request.Context(), storepg.PlatformTouchMailboxAppPasswordLastUsedParams{
+				return storepg.NewCompat(tx).PlatformTouchMailboxAppPasswordLastUsed(c.Request.Context(), storepg.PlatformTouchMailboxAppPasswordLastUsedParams{
 					TenantID:  tenantID,
 					MailboxID: mailboxID,
 					ID:        usedAppPasswordID,

@@ -318,7 +318,7 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListBackupRuns(ctx)
+	rows, err := storepg.NewCompat(tx).PlatformListBackupRuns(ctx)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return

@@ -98,7 +98,7 @@ func (h *MailboxNativeHandler) ListMailboxAppPasswords(c *gin.Context) {
 	var rows []storepg.PlatformListMailboxAppPasswordsRow
 	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
 		var err error
-		rows, err = storepg.New(tx).PlatformListMailboxAppPasswords(c.Request.Context(), storepg.PlatformListMailboxAppPasswordsParams{
+		rows, err = storepg.NewCompat(tx).PlatformListMailboxAppPasswords(c.Request.Context(), storepg.PlatformListMailboxAppPasswordsParams{
 			TenantID:  session.TenantID,
 			MailboxID: session.MailboxID,
 		})
@@ -167,7 +167,7 @@ func (h *MailboxNativeHandler) CreateMailboxAppPassword(c *gin.Context) {
 	var created storepg.PlatformCreateMailboxAppPasswordRow
 	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
 		var err error
-		created, err = storepg.New(tx).PlatformCreateMailboxAppPassword(c.Request.Context(), storepg.PlatformCreateMailboxAppPasswordParams{
+		created, err = storepg.NewCompat(tx).PlatformCreateMailboxAppPassword(c.Request.Context(), storepg.PlatformCreateMailboxAppPasswordParams{
 			TenantID:     session.TenantID,
 			MailboxID:    session.MailboxID,
 			Name:         name,
@@ -216,7 +216,7 @@ func (h *MailboxNativeHandler) RevokeMailboxAppPassword(c *gin.Context) {
 	var affected int64
 	if err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
 		var err error
-		affected, err = storepg.New(tx).PlatformRevokeMailboxAppPassword(c.Request.Context(), storepg.PlatformRevokeMailboxAppPasswordParams{
+		affected, err = storepg.NewCompat(tx).PlatformRevokeMailboxAppPassword(c.Request.Context(), storepg.PlatformRevokeMailboxAppPasswordParams{
 			TenantID:  session.TenantID,
 			MailboxID: session.MailboxID,
 			ID:        id,

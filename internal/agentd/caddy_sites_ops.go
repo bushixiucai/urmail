@@ -712,7 +712,7 @@ func (m *ApplyManager) ManageCertificate(raw json.RawMessage) (string, string, e
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	q := store.New(m.pool.Pool)
+	q := store.NewCompat(m.pool.Pool)
 
 	customDir := filepath.Join(m.root, "certs", "custom")
 	certPath := filepath.Join(customDir, fmt.Sprintf("cert-%d.pem", p.CertificateID))
@@ -878,7 +878,7 @@ func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	q := store.New(store.PostgresCompatibleDBTX(m.pool.Pool))
+	q := store.NewCompat(store.PostgresCompatibleDBTX(m.pool.Pool))
 	rows, err := q.PlatformListRenewableTLSCertificates(ctx)
 	if err != nil {
 		return

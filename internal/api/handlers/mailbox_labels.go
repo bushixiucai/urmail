@@ -60,7 +60,7 @@ func (h *MailboxNativeHandler) ListMailboxLabels(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
+	rows, err := storepg.NewCompat(tx).PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 	})
@@ -119,7 +119,7 @@ func (h *MailboxNativeHandler) CreateMailboxLabel(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	existing, err := q.PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
@@ -188,7 +188,7 @@ func (h *MailboxNativeHandler) UpdateMailboxLabel(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	existing, err := q.PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
@@ -273,7 +273,7 @@ func (h *MailboxNativeHandler) DeleteMailboxLabel(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	n, err := storepg.New(tx).PlatformDeleteMailboxLabel(ctx, storepg.PlatformDeleteMailboxLabelParams{
+	n, err := storepg.NewCompat(tx).PlatformDeleteMailboxLabel(ctx, storepg.PlatformDeleteMailboxLabelParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,

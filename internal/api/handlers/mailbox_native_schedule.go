@@ -281,7 +281,7 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListMailboxScheduledSendsEnriched(ctx, storepg.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
+	rows, err := storepg.NewCompat(tx).PlatformListMailboxScheduledSendsEnriched(ctx, storepg.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -346,7 +346,7 @@ func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	row, err := q.PlatformRescheduleMailboxScheduledSend(ctx, storepg.PlatformRescheduleMailboxScheduledSendParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,

@@ -93,7 +93,7 @@ func (h *MailboxNativeHandler) ListMailboxSnoozes(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListMailboxSnoozesEnriched(ctx, storepg.PlatformListMailboxSnoozesEnrichedParams{
+	rows, err := storepg.NewCompat(tx).PlatformListMailboxSnoozesEnriched(ctx, storepg.PlatformListMailboxSnoozesEnrichedParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 	})
@@ -179,7 +179,7 @@ func (h *MailboxNativeHandler) CreateMailboxSnooze(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	row, err := storepg.New(tx).PlatformUpsertMailboxSnooze(ctx, storepg.PlatformUpsertMailboxSnoozeParams{
+	row, err := storepg.NewCompat(tx).PlatformUpsertMailboxSnooze(ctx, storepg.PlatformUpsertMailboxSnoozeParams{
 		TenantID:    session.TenantID,
 		MailboxID:   session.MailboxID,
 		Folder:      snoozedFolderName,
@@ -226,7 +226,7 @@ func (h *MailboxNativeHandler) CancelMailboxSnooze(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	rows, err := q.PlatformListMailboxSnoozes(ctx, storepg.PlatformListMailboxSnoozesParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
@@ -274,7 +274,7 @@ func (h *MailboxNativeHandler) wakeDueSnoozes(ctx context.Context, session webma
 	}
 	defer func() { _ = tx.Rollback(pctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	rows, err := q.PlatformListMailboxSnoozes(pctx, storepg.PlatformListMailboxSnoozesParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,

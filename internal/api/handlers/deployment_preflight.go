@@ -95,7 +95,7 @@ func (h *DeploymentPreflightHandler) Get(c *gin.Context) {
 		tx, err := h.Pool.TenantTx(c.Request.Context(), tenant)
 		if err == nil {
 			defer func() { _ = tx.Rollback(c.Request.Context()) }()
-			q := store.New(tx)
+			q := store.NewCompat(tx)
 			if domains, listErr := q.ListDomainsByTenant(c.Request.Context(), tenant); listErr == nil {
 				domainsTotal = int64(len(domains))
 				for _, d := range domains {

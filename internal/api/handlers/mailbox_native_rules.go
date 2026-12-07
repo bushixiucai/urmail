@@ -100,7 +100,7 @@ func (h *MailboxNativeHandler) lockMailboxRuleWrites(c *gin.Context, session web
 	ctx := c.Request.Context()
 	tx, err := h.Pool.PlatformTx(ctx)
 	if err == nil {
-		_, err = storepg.New(tx).PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
+		_, err = storepg.NewCompat(tx).PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
 			TenantID: session.TenantID, MailboxID: session.MailboxID,
 		})
 	}

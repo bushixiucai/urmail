@@ -340,7 +340,7 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		var createdPW storepg.PlatformCreateMailboxAppPasswordRow
 		if err := runMailboxPlatformTx(ctx, h.PlatformPool, func(ptx pgx.Tx) error {
 			var err error
-			createdPW, err = storepg.New(ptx).PlatformCreateMailboxAppPassword(ctx, storepg.PlatformCreateMailboxAppPasswordParams{
+			createdPW, err = storepg.NewCompat(ptx).PlatformCreateMailboxAppPassword(ctx, storepg.PlatformCreateMailboxAppPasswordParams{
 				TenantID:     session.TenantID,
 				MailboxID:    session.MailboxID,
 				Name:         "plugin-" + pluginID,

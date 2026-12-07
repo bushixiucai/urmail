@@ -96,7 +96,7 @@ func (h *MailboxNativeHandler) ListForwardingTargets(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := storepg.New(tx).PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
+	rows, err := storepg.NewCompat(tx).PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 	})
@@ -148,7 +148,7 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	existing, err := q.PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
@@ -283,7 +283,7 @@ func (h *MailboxNativeHandler) VerifyForwardingTarget(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	n, err := storepg.New(tx).PlatformVerifyMailboxForwardingTarget(ctx, storepg.PlatformVerifyMailboxForwardingTargetParams{
+	n, err := storepg.NewCompat(tx).PlatformVerifyMailboxForwardingTarget(ctx, storepg.PlatformVerifyMailboxForwardingTargetParams{
 		TenantID:       session.TenantID,
 		MailboxID:      session.MailboxID,
 		TargetEmail:    target,
@@ -333,7 +333,7 @@ func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	rulesState, err := q.PlatformLockMailboxForwardingRules(ctx, storepg.PlatformLockMailboxForwardingRulesParams{
 		TenantID: session.TenantID, MailboxID: session.MailboxID,
 	})
@@ -410,7 +410,7 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 		defer func() { _ = tx.Rollback(pctx) }()
 	}
 
-	rows, err := storepg.New(tx).PlatformListMailboxForwardingTargets(pctx, storepg.PlatformListMailboxForwardingTargetsParams{
+	rows, err := storepg.NewCompat(tx).PlatformListMailboxForwardingTargets(pctx, storepg.PlatformListMailboxForwardingTargetsParams{
 		TenantID:  tenantID,
 		MailboxID: mailboxID,
 	})

@@ -53,7 +53,7 @@ func scopeArgs(s Scope) []any { return []any{s.TenantID, s.MailboxID, s.Folder, 
 
 // ReadScopes returns published projection generations under mailbox RLS.
 func ReadScopes(ctx context.Context, tx pgx.Tx, o Owner) (map[string]Scope, error) {
-	states, err := storepg.New(tx).ConversationFolderStates(ctx, o)
+	states, err := storepg.NewCompat(tx).ConversationFolderStates(ctx, o)
 	out := make(map[string]Scope, len(states))
 	for _, state := range states {
 		out[state.Folder] = state
@@ -92,7 +92,7 @@ func ReadPage(ctx context.Context, tx pgx.Tx, s Scope, sort string, desc bool, l
 	// Stored text index keys are byte-bounded. A sparse index detects the
 	// exceptional scopes that need a full-value SQL sort for exact results.
 	if matches == nil && (sort == "from" || sort == "subject") {
-		long, e := storepg.New(tx).ConversationReadLongSort(ctx, storepg.ConversationReadLongSortParams{
+		long, e := storepg.NewCompat(tx).ConversationReadLongSort(ctx, storepg.ConversationReadLongSortParams{
 			TenantID: s.TenantID, MailboxID: s.MailboxID, Folder: s.Folder, UidValidity: s.UidValidity,
 			History: revision != s.Revision,
 		})
@@ -119,7 +119,7 @@ func ReadPage(ctx context.Context, tx pgx.Tx, s Scope, sort string, desc bool, l
 		if len(matches) == 0 {
 			return Page{}, nil
 		}
-		counts, e := storepg.New(tx).ConversationReadFilteredCounts(ctx, storepg.ConversationReadFilteredCountsParams{
+		counts, e := storepg.NewCompat(tx).ConversationReadFilteredCounts(ctx, storepg.ConversationReadFilteredCountsParams{
 			TenantID: s.TenantID, MailboxID: s.MailboxID, Folder: s.Folder, UidValidity: s.UidValidity,
 			Matches: matches,
 		})
@@ -177,7 +177,7 @@ func SelectedUIDs(ctx context.Context, tx pgx.Tx, s Scope, ids []string, matches
 	if maxUIDs < 0 || maxUIDs >= math.MaxInt32 {
 		return nil, ErrMissingSelection
 	}
-	rows, err := storepg.New(tx).ConversationReadSelectedUIDs(ctx, storepg.ConversationReadSelectedUIDsParams{
+	rows, err := storepg.NewCompat(tx).ConversationReadSelectedUIDs(ctx, storepg.ConversationReadSelectedUIDsParams{
 		TenantID: s.TenantID, MailboxID: s.MailboxID, Folder: s.Folder, UidValidity: s.UidValidity, Groups: ids, Matches: matches, Filtered: matches != nil, RowLimit: int32(maxUIDs + 1),
 	})
 	if err != nil {
@@ -216,7 +216,7 @@ type Members struct {
 // count; Sent/INBOX copies contribute only to the cross-folder total.
 func ReadMembers(ctx context.Context, tx pgx.Tx, s Scope, anchor uint32, scopes []Scope, cursor Position, direction string, limit int) (Members, error) {
 	var result Members
-	q := storepg.New(tx)
+	q := storepg.NewCompat(tx)
 	var err error
 	if limit < 1 || limit > 50 {
 		return result, errors.New("invalid member window size")

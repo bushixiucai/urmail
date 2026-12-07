@@ -99,6 +99,12 @@ func PostgresCompatibleDBTX(tx DBTX) DBTX {
 	return &pgDialectDBTX{inner: tx}
 }
 
+// NewCompat constructs *Queries wrapped with PostgresCompatibleDBTX so
+// int64 unix-microsecond timestamps adapt cleanly to PostgreSQL timestamptz.
+func NewCompat(tx DBTX) *Queries {
+	return New(PostgresCompatibleDBTX(tx))
+}
+
 type pgDialectDBTX struct{ inner DBTX }
 
 func (*pgDialectDBTX) isPostgresDialect() {}
