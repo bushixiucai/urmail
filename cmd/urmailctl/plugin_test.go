@@ -159,6 +159,7 @@ func writeTestPluginDir(t *testing.T, dir, version string) {
   "name": "Sample Bot",
   "version": %q,
   "publisher": "acme-plugins",
+  "config_schema": {},
   "hooks": [],
   "ui_slots": []
 }`, version)
@@ -349,6 +350,7 @@ func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
   "name": "Future Plugin",
   "version": "1.0.0",
   "publisher": "acme-plugins",
+  "config_schema": {},
   "compatibility": {
     "host_abi": ">=99.0.0",
     "host_api": ">=1.0.0 <2.0.0",
@@ -437,5 +439,63 @@ func TestPluginSeedCmd(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "seeded plugin sample-bot@1.0.0") {
 		t.Fatalf("unexpected seed --force output: %q", out.String())
+	}
+}
+
+func TestPluginCLI_PackV3ManifestAndUI(t *testing.T) {
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	tmp := t.TempDir()
+
+	srcDir := filepath.Join(tmp, "v3-src")
+	if err := os.MkdirAll(filepath.Join(srcDir, "ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
+  "schema_version": 3,
+  "id": "v3-bot",
+  "name": "V3 Bot",
+  "version": "3.0.0",
+  "publisher": "acme",
+  "config_schema": {},
+  "compatibility": {
+    "host_abi": ">=1.0.0 <2.0.0",
+    "host_api": ">=1.0.0 <2.0.0",
+    "urmail_version": ">=1.0.0 <2.0.0"
+  },
+  "provides": ["ai.assist@1"],
+  "host_capabilities": ["mailbox.read@1"],
+  "hooks": [
+    {"stage": "smtp_pre_queue@1", "priority": 50, "timeout_ms": 500, "fail_policy": "fail-open"}
+  ],
+  "ui_slots": [
+    {"slot": "console.plugin.detail@1", "kind": "iframe", "iframe_url": "/_plugin-ui/v3-bot/index.html", "title_key": "v3.panel"}
+  ]
+}`), 0o644)
+	_ = os.WriteFile(filepath.Join(srcDir, "plugin.wasm"), []byte("\x00asm\x01\x00\x00\x00"), 0o644)
+	_ = os.WriteFile(filepath.Join(srcDir, "ui", "index.html"), []byte("<h1>v3</h1>"), 0o644)
+
+	outUrplug := filepath.Join(tmp, "v3-bot-3.0.0.urplug")
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", outUrplug}, &out, store); err != nil {
+		t.Fatalf("pack v3 manifest failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(outUrplug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := unpackUrplugArchive(raw)
+	if err != nil {
+		t.Fatalf("unpack v3 .urplug failed: %v", err)
+	}
+	if len(pkg.Manifest.Hooks) != 1 || pkg.Manifest.Hooks[0].Stage != "smtp_pre_queue@1" {
+		t.Fatalf("expected 1 v3 hook, got %+v", pkg.Manifest.Hooks)
+	}
+	if len(pkg.Manifest.UISlots) != 1 || pkg.Manifest.UISlots[0].Slot != "console.plugin.detail@1" {
+		t.Fatalf("expected 1 v3 ui_slot, got %+v", pkg.Manifest.UISlots)
+	}
+	if string(pkg.UIFiles["index.html"]) != "<h1>v3</h1>" {
+		t.Fatalf("expected ui/index.html in unpacked archive, got %q", string(pkg.UIFiles["index.html"]))
 	}
 }

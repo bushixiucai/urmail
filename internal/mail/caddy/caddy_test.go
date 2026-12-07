@@ -555,6 +555,7 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /api/client/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /_plugin-ui/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  @mcp path /mcp /mcp/*\n  handle @mcp {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /oauth/authorize {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",

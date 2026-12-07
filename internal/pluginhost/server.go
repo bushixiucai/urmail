@@ -275,6 +275,9 @@ func (s *Server) verifyInternalSecret(r *http.Request) bool {
 	}
 	got := r.Header.Get("X-Internal-Secret")
 	if got == "" {
+		got = r.Header.Get("X-Urmail-Internal-Secret")
+	}
+	if got == "" {
 		auth := r.Header.Get("Authorization")
 		if strings.HasPrefix(auth, "Bearer ") {
 			got = strings.TrimPrefix(auth, "Bearer ")

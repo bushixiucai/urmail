@@ -79,7 +79,7 @@ func (r *pgPluginResolver) ResolveMailboxDomain(ctx context.Context, mailboxID i
 	var domainID int64
 	var domainName string
 	err := r.pool.QueryRow(pctx,
-		`SELECT COALESCE(m.domain_id, 0), COALESCE(d.name, '')
+		`SELECT COALESCE(m.domain_id, 0), COALESCE(d.fqdn, '')
 		   FROM public.mailboxes m
 		   LEFT JOIN public.domains d ON d.id = m.domain_id
 		  WHERE m.id = $1`,

@@ -24,6 +24,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
+var version = "1.0.0"
+
 func main() {
 	os.Exit(run())
 }
@@ -76,6 +78,7 @@ func run() int {
 			ProxyURL:        *proxyURL,
 			Decryptor:       decryptor,
 			DefaultEventSec: []byte(*internalSecret),
+			CoreVersion:     version,
 			Logger:          logger,
 		}
 	}
@@ -93,6 +96,9 @@ func run() int {
 
 	manager := pluginhost.NewHostManager(logger, statusCB)
 	defer manager.Close(context.Background())
+	if pgSource != nil {
+		manager.SetSafeModeChecker(pgSource)
+	}
 
 	scheduler := pluginhost.NewScheduler(manager, logger)
 	scheduler.Start(ctx)

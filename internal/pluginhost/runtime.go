@@ -423,10 +423,7 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		spec.Digest = hex.EncodeToString(sum[:])
 	}
 
-	coreVer := spec.CoreVersion
-	if coreVer == "" {
-		coreVer = "1.0.0"
-	}
+	coreVer := contracts.NormalizeCoreVersion(spec.CoreVersion)
 	compatReport := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), contents.Manifest.EffectiveCompatibility())
 	if !compatReport.Compatible {
 		return nil, &IncompatibleLoadError{

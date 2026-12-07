@@ -75,6 +75,7 @@ func (c *PluginHookClient) InvokeHook(ctx context.Context, stage string, req plu
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if c.secret != "" {
+		httpReq.Header.Set("X-Internal-Secret", c.secret)
 		httpReq.Header.Set("X-Urmail-Internal-Secret", c.secret)
 	}
 	resp, err := c.httpClient.Do(httpReq) //nolint:gosec // G704: baseURL is operator-configured URMAIL_PLUGIN_HOST_URL.

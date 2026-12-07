@@ -1,14 +1,9 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,14 +11,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,34 +29,16 @@ import (
 const (
 	officialPluginPublisher = "urmail-official"
 	officialPluginPubKeyB64 = "7sW2q+1G8k2V2m0w6sF7j9v2y4L8n1p3q5r7t9v1x3Y="
-	maxUrplugEntryBytes     = 32 << 20
-	maxUrplugTotalBytes     = 64 << 20
 )
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
 
-type urplugManifest struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	Version        string          `json:"version"`
-	Publisher      string          `json:"publisher"`
-	Description    string          `json:"description,omitempty"`
-	License        string          `json:"license,omitempty"`
-	MinHostVersion string          `json:"min_host_version,omitempty"`
-	Scopes         []string        `json:"scopes,omitempty"`
-	Delegated      []string        `json:"delegated_scopes,omitempty"`
-	AccountLinking *bool           `json:"account_linking,omitempty"`
-	Events         []string        `json:"events,omitempty"`
-	AllowedHosts   []string        `json:"allowed_hosts,omitempty"`
-	Hooks          json.RawMessage `json:"hooks,omitempty"`
-	UISlots        json.RawMessage `json:"ui_slots,omitempty"`
-}
-
 type urplugPackage struct {
-	Manifest     urplugManifest
+	Manifest     plugin.Manifest
 	ManifestRaw  []byte
 	WasmBytes    []byte
 	StaticFiles  map[string][]byte
+	UIFiles      map[string][]byte
 	I18nFiles    map[string][]byte
 	SignatureB64 string
 	Digest       string
@@ -190,7 +164,7 @@ func runPluginPack(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read manifest.json: %w", err)
 	}
-	manifest, err := parseAndValidateUrplugManifest(manifestRaw)
+	manifest, err := plugin.ParseManifest(manifestRaw)
 	if err != nil {
 		return err
 	}
@@ -207,6 +181,10 @@ func runPluginPack(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("collect static/: %w", err)
 	}
+	uiFiles, err := collectSubdirFiles(filepath.Join(srcDir, "ui"), false)
+	if err != nil {
+		return fmt.Errorf("collect ui/: %w", err)
+	}
 	i18nFiles, err := collectSubdirFiles(filepath.Join(srcDir, "i18n"), true)
 	if err != nil {
 		return fmt.Errorf("collect i18n/: %w", err)
@@ -220,7 +198,14 @@ func runPluginPack(args []string, out io.Writer) error {
 		}
 	}
 
-	archiveBytes, digest, sigB64, err := buildUrplugArchive(manifestRaw, wasmBytes, staticFiles, i18nFiles, privKey)
+	archiveBytes, digest, sigB64, err := plugin.PackArchive(plugin.PackageArchive{
+		Manifest:    manifest,
+		ManifestRaw: manifestRaw,
+		WasmBytes:   wasmBytes,
+		StaticFiles: staticFiles,
+		UIFiles:     uiFiles,
+		I18nFiles:   i18nFiles,
+	}, privKey)
 	if err != nil {
 		return err
 	}
@@ -285,12 +270,7 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 	if strings.TrimSpace(compatIn.UrmailVersion) == "" {
 		compatIn.UrmailVersion = "*"
 	}
-	coreVer := strings.TrimPrefix(strings.TrimSpace(os.Getenv("URMAIL_CORE_VERSION")), "v")
-	if coreVer == "" || strings.EqualFold(coreVer, "dev") {
-		coreVer = "1.0.0"
-	} else if _, err := contracts.ParseSemVer(coreVer); err != nil {
-		coreVer = "1.0.0"
-	}
+	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
 	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), compatIn)
 	if !report.Compatible {
 		if !*forceInstallDisabled {
@@ -510,35 +490,22 @@ func runPluginTrustCmd(ctx context.Context, args []string, out io.Writer, store 
 	}
 }
 
-func parseAndValidateUrplugManifest(raw []byte) (urplugManifest, error) {
-	var m urplugManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return urplugManifest{}, fmt.Errorf("parse manifest.json: %w", err)
+func unpackUrplugArchive(raw []byte) (*urplugPackage, error) {
+	pkg, err := plugin.UnpackArchive(raw)
+	if err != nil {
+		return nil, err
 	}
-	if !pluginIDPattern.MatchString(m.ID) {
-		return urplugManifest{}, fmt.Errorf("invalid plugin id %q", m.ID)
-	}
-	if strings.TrimSpace(m.Version) == "" {
-		return urplugManifest{}, errors.New("manifest version is required")
-	}
-	if strings.TrimSpace(m.Publisher) == "" {
-		return urplugManifest{}, errors.New("manifest publisher is required")
-	}
-	if isNonEmptyJSONArrayOrObject(m.Hooks) {
-		return urplugManifest{}, errors.New("manifest hooks must be empty (not supported)")
-	}
-	if isNonEmptyJSONArrayOrObject(m.UISlots) {
-		return urplugManifest{}, errors.New("manifest ui_slots must be empty (not supported)")
-	}
-	return m, nil
-}
-
-func isNonEmptyJSONArrayOrObject(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("[]")) || bytes.Equal(trimmed, []byte("{}")) {
-		return false
-	}
-	return true
+	return &urplugPackage{
+		Manifest:     pkg.Manifest,
+		ManifestRaw:  pkg.ManifestRaw,
+		WasmBytes:    pkg.WasmBytes,
+		StaticFiles:  pkg.StaticFiles,
+		UIFiles:      pkg.UIFiles,
+		I18nFiles:    pkg.I18nFiles,
+		SignatureB64: pkg.Signature,
+		Digest:       pkg.Digest,
+		ArchiveBytes: raw,
+	}, nil
 }
 
 func collectSubdirFiles(dir string, jsonOnly bool) (map[string][]byte, error) {
@@ -605,176 +572,6 @@ func loadEd25519PrivateKey(spec string) (ed25519.PrivateKey, error) {
 	default:
 		return nil, fmt.Errorf("invalid ed25519 private key length %d", len(decoded))
 	}
-}
-
-func buildUrplugArchive(manifestRaw, wasmBytes []byte, staticFiles, i18nFiles map[string][]byte, privKey ed25519.PrivateKey) ([]byte, string, string, error) {
-	entries := make(map[string][]byte, 2+len(staticFiles)+len(i18nFiles))
-	entries["manifest.json"] = manifestRaw
-	entries["plugin.wasm"] = wasmBytes
-	for rel, data := range staticFiles {
-		clean := path.Clean(rel)
-		if strings.HasPrefix(clean, "..") || path.IsAbs(clean) {
-			return nil, "", "", fmt.Errorf("invalid static path %q", rel)
-		}
-		entries["static/"+clean] = data
-	}
-	for rel, data := range i18nFiles {
-		clean := path.Clean(rel)
-		if strings.HasPrefix(clean, "..") || path.IsAbs(clean) {
-			return nil, "", "", fmt.Errorf("invalid i18n path %q", rel)
-		}
-		entries["i18n/"+clean] = data
-	}
-
-	digest := computeUrplugDigest(entries)
-	var sigB64 string
-	if privKey != nil {
-		sig := ed25519.Sign(privKey, []byte(digest))
-		sigB64 = base64.StdEncoding.EncodeToString(sig)
-	}
-
-	names := make([]string, 0, len(entries)+1)
-	for k := range entries {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	if sigB64 != "" {
-		entries["signature"] = []byte(sigB64)
-		names = append(names, "signature")
-	}
-
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gw)
-	for _, name := range names {
-		data := entries[name]
-		hdr := &tar.Header{
-			Name:     name,
-			Mode:     0o644,
-			Size:     int64(len(data)),
-			ModTime:  time.Unix(0, 0).UTC(),
-			Typeflag: tar.TypeReg,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return nil, "", "", err
-		}
-		if _, err := tw.Write(data); err != nil {
-			return nil, "", "", err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return nil, "", "", err
-	}
-	if err := gw.Close(); err != nil {
-		return nil, "", "", err
-	}
-	return buf.Bytes(), digest, sigB64, nil
-}
-
-func unpackUrplugArchive(raw []byte) (*urplugPackage, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, fmt.Errorf("open .urplug gzip: %w", err)
-	}
-	defer func() { _ = gr.Close() }()
-
-	tr := tar.NewReader(gr)
-	entries := make(map[string][]byte)
-	var totalBytes int64
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read .urplug tar: %w", err)
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			return nil, fmt.Errorf("unsupported tar entry type for %q", hdr.Name)
-		}
-		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
-		if strings.HasPrefix(clean, "..") || path.IsAbs(clean) || clean == "." {
-			return nil, fmt.Errorf("unsafe tar entry path %q", hdr.Name)
-		}
-		if hdr.Size > maxUrplugEntryBytes {
-			return nil, fmt.Errorf("entry %q exceeds max size", clean)
-		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxUrplugEntryBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(data)) > maxUrplugEntryBytes {
-			return nil, fmt.Errorf("entry %q exceeds max size", clean)
-		}
-		totalBytes += int64(len(data))
-		if totalBytes > maxUrplugTotalBytes {
-			return nil, errors.New("archive exceeds max uncompressed size")
-		}
-		entries[clean] = data
-	}
-
-	manifestRaw, ok := entries["manifest.json"]
-	if !ok {
-		return nil, errors.New("missing manifest.json in .urplug")
-	}
-	manifest, err := parseAndValidateUrplugManifest(manifestRaw)
-	if err != nil {
-		return nil, err
-	}
-	wasmBytes, ok := entries["plugin.wasm"]
-	if !ok || len(wasmBytes) == 0 {
-		return nil, errors.New("missing or empty plugin.wasm in .urplug")
-	}
-
-	sigB64 := strings.TrimSpace(string(entries["signature"]))
-	delete(entries, "signature")
-
-	staticFiles := make(map[string][]byte)
-	i18nFiles := make(map[string][]byte)
-	for k, v := range entries {
-		switch {
-		case strings.HasPrefix(k, "static/"):
-			staticFiles[strings.TrimPrefix(k, "static/")] = v
-		case strings.HasPrefix(k, "i18n/"):
-			i18nFiles[strings.TrimPrefix(k, "i18n/")] = v
-		}
-	}
-
-	return &urplugPackage{
-		Manifest:     manifest,
-		ManifestRaw:  manifestRaw,
-		WasmBytes:    wasmBytes,
-		StaticFiles:  staticFiles,
-		I18nFiles:    i18nFiles,
-		SignatureB64: sigB64,
-		Digest:       computeUrplugDigest(entries),
-		ArchiveBytes: raw,
-	}, nil
-}
-
-func computeUrplugDigest(entries map[string][]byte) string {
-	names := make([]string, 0, len(entries))
-	for k := range entries {
-		if k == "signature" {
-			continue
-		}
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	h := sha256.New()
-	for _, name := range names {
-		data := entries[name]
-		_, _ = h.Write([]byte(name))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(strconv.Itoa(len(data))))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(data)
-		_, _ = h.Write([]byte{0})
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 func verifyUrplugSignature(ctx context.Context, store pluginCLIStore, pkg *urplugPackage) error {
@@ -848,8 +645,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	}
 
 	seenScopes := make(map[string]struct{})
-	scopes := make([]string, 0, len(pkg.Manifest.Scopes)+len(pkg.Manifest.Delegated))
-	for _, sc := range append(append([]string{}, pkg.Manifest.Scopes...), pkg.Manifest.Delegated...) {
+	scopes := make([]string, 0, len(pkg.Manifest.Scopes)+len(pkg.Manifest.DelegatedScopes))
+	for _, sc := range append(append([]string{}, pkg.Manifest.Scopes...), pkg.Manifest.DelegatedScopes...) {
 		sc = strings.TrimSpace(sc)
 		if sc == "" {
 			continue
@@ -864,6 +661,10 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	if hosts == nil {
 		hosts = []string{}
 	}
+	hostCaps := pkg.Manifest.EffectiveHostCapabilities()
+	if hostCaps == nil {
+		hostCaps = []string{}
+	}
 
 	var isEnabled bool
 	if pkg.CompatReport != nil {
@@ -872,8 +673,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			return mErr
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'disabled_incompatible', $8, $9, FALSE, NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'disabled_incompatible', $9, $10, FALSE, NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -882,6 +683,7 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    publisher = EXCLUDED.publisher,
 			    approved_scopes = EXCLUDED.approved_scopes,
 			    approved_hosts = EXCLUDED.approved_hosts,
+			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
 			    approved_by_operator = TRUE,
 			    enabled = FALSE,
 			    status = 'disabled_incompatible',
@@ -890,11 +692,11 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    was_enabled_before_incompat = integration.plugins.enabled OR integration.plugins.was_enabled_before_incompat,
 			    updated_at = NOW()
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
 	} else {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_by_operator, enabled, status, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, TRUE, FALSE, 'stopped', NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'stopped', NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -903,15 +705,22 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    publisher = EXCLUDED.publisher,
 			    approved_scopes = EXCLUDED.approved_scopes,
 			    approved_hosts = EXCLUDED.approved_hosts,
+			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
 			    approved_by_operator = TRUE,
 			    updated_at = NOW()
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps).Scan(&isEnabled)
 	}
 	if err != nil {
 		return err
 	}
 	if err := syncPluginEventSubscriptionsTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Events, isEnabled); err != nil {
+		return err
+	}
+	if err := syncPluginHooksTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Hooks, isEnabled); err != nil {
+		return err
+	}
+	if err := syncPluginCapabilitiesTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Provides, isEnabled); err != nil {
 		return err
 	}
 
@@ -938,6 +747,69 @@ func syncPluginEventSubscriptionsTx(ctx context.Context, tx pgx.Tx, pluginID str
 		}
 	}
 	return nil
+}
+
+func syncPluginHooksTx(ctx context.Context, tx pgx.Tx, pluginID string, hooks []plugin.HookManifest, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_hooks WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, h := range hooks {
+		priority := h.Priority
+		if priority == 0 {
+			priority = 100
+		}
+		timeoutMS := h.TimeoutMS
+		if timeoutMS <= 0 {
+			timeoutMS = 1000
+		}
+		failPolicy := h.FailPolicy
+		if failPolicy == "" {
+			failPolicy = plugin.FailPolicyOpen
+		}
+		contractVer := parseContractVersionCLI(h.Stage)
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_hooks
+			 (plugin_id, stage, contract_version, priority, timeout_ms, fail_policy, security_critical, enabled)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			 ON CONFLICT (plugin_id, stage) DO UPDATE SET
+			   contract_version = EXCLUDED.contract_version,
+			   priority = EXCLUDED.priority,
+			   timeout_ms = EXCLUDED.timeout_ms,
+			   fail_policy = EXCLUDED.fail_policy,
+			   security_critical = EXCLUDED.security_critical,
+			   enabled = EXCLUDED.enabled`,
+			pluginID, h.Stage, contractVer, priority, timeoutMS, failPolicy, h.SecurityCritical, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncPluginCapabilitiesTx(ctx context.Context, tx pgx.Tx, pluginID string, provides []string, enabled bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1`, pluginID); err != nil {
+		return err
+	}
+	for _, capID := range provides {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_capabilities (plugin_id, capability, is_default, priority, enabled)
+			 VALUES ($1, $2, false, 100, $3)
+			 ON CONFLICT (plugin_id, capability) DO UPDATE SET enabled = EXCLUDED.enabled`,
+			pluginID, capID, enabled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseContractVersionCLI(id string) int {
+	if idx := strings.LastIndexByte(id, '@'); idx >= 0 && idx+1 < len(id) {
+		if v, err := strconv.Atoi(id[idx+1:]); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 1
 }
 
 func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary, error) {

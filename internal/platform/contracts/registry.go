@@ -1,6 +1,9 @@
 package contracts
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Current core platform contract versions.
 const (
@@ -47,6 +50,19 @@ type CoreContracts struct {
 	Events           map[string]ContractEntry `json:"events"`
 	HostCapabilities map[string]ContractEntry `json:"host_capabilities"`
 	UISlots          map[string]ContractEntry `json:"ui_slots"`
+}
+
+// NormalizeCoreVersion normalizes a core build version string into a valid SemVer string.
+// Empty, "dev", "snapshot", or non-SemVer build tags (such as git SHAs) fall back to "1.0.0".
+func NormalizeCoreVersion(v string) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" || strings.EqualFold(trimmed, "dev") || strings.EqualFold(trimmed, "snapshot") {
+		return "1.0.0"
+	}
+	if _, err := ParseSemVer(trimmed); err != nil {
+		return "1.0.0"
+	}
+	return strings.TrimPrefix(trimmed, "v")
 }
 
 // CurrentCoreContracts returns the built-in contract registry for the given urmailVersion.

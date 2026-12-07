@@ -55,6 +55,7 @@ type PGPluginSource struct {
 	Decryptor       SecretDecryptor
 	DefaultEventSec []byte
 	AllowHTTP       bool
+	CoreVersion     string
 	Logger          *slog.Logger
 }
 
@@ -183,6 +184,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			GatewayURL:               s.GatewayURL,
 			ProxyURL:                 s.ProxyURL,
 			AllowHTTP:                s.AllowHTTP,
+			CoreVersion:              s.CoreVersion,
 			EventSecret:              s.DefaultEventSec,
 			ConfigJSON:               configJSON,
 			ConfigDigest:             hex.EncodeToString(cfgSum[:]),

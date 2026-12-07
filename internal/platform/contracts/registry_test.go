@@ -144,3 +144,21 @@ func TestValidateLifecycleTransition(t *testing.T) {
 		}
 	})
 }
+
+func TestNormalizeCoreVersion(t *testing.T) {
+	cases := map[string]string{
+		"":           "1.0.0",
+		"  ":         "1.0.0",
+		"dev":        "1.0.0",
+		"snapshot":   "1.0.0",
+		"abc1234":    "1.0.0",
+		"v1.2.3":     "1.2.3",
+		"2.0.0":      "2.0.0",
+		" 1.5.0-rc1": "1.5.0-rc1",
+	}
+	for in, want := range cases {
+		if got := NormalizeCoreVersion(in); got != want {
+			t.Fatalf("NormalizeCoreVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

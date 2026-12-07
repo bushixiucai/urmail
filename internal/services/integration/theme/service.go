@@ -151,11 +151,11 @@ func (s *Service) SetCoreVersion(v string) {
 
 // CoreContracts returns the core contract registry for the configured core version.
 func (s *Service) CoreContracts() contracts.CoreContracts {
-	ver := "1.0.0"
-	if s != nil && strings.TrimSpace(s.coreVersion) != "" {
-		ver = strings.TrimSpace(s.coreVersion)
+	ver := ""
+	if s != nil {
+		ver = s.coreVersion
 	}
-	return contracts.CurrentCoreContracts(ver)
+	return contracts.CurrentCoreContracts(contracts.NormalizeCoreVersion(ver))
 }
 
 // BuiltinVellumManifest returns the built-in manifest for builtin-vellum.
