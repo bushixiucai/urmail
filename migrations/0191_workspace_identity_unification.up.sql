@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS identity.setup_state (
 INSERT INTO identity.setup_state (id, initialized, primary_domain, initial_admin_email, initialized_at)
 SELECT 1,
        true,
-       (SELECT name FROM public.domains ORDER BY id ASC LIMIT 1),
+       (SELECT fqdn FROM public.domains ORDER BY id ASC LIMIT 1),
        (SELECT email FROM public.users ORDER BY id ASC LIMIT 1),
        now()
 WHERE EXISTS (SELECT 1 FROM public.domains)
