@@ -6,6 +6,7 @@ import {
   parseApiErrorPayload,
 } from "@/lib/api/client";
 import {
+  clearApiEtagCache,
   etagCacheKey,
   noteEtagResponse,
   revalidatingFetch,
@@ -291,12 +292,58 @@ export function setMailboxSession(
   publishAuthSync("mailbox:login");
 }
 
+function clearUserScopedStorage(): void {
+  if (typeof window === "undefined") return;
+  lastSessionReturnTo = null;
+  try {
+    window.sessionStorage.removeItem(SESSION_RETURN_TO_KEY);
+    const sessionKeysToRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const k = window.sessionStorage.key(i);
+      if (
+        k &&
+        (k.startsWith("urmail.webmail.list-scroll:") ||
+          k.startsWith("urmail.metadata-import."))
+      ) {
+        sessionKeysToRemove.push(k);
+      }
+    }
+    for (const k of sessionKeysToRemove) {
+      window.sessionStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    const localKeysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith("urmail_ai_todo_") ||
+          k === "urmail.webmail.active_draft" ||
+          k.startsWith("urmail.webmail.draft") ||
+          k.startsWith("urmail.contacts.dismissed"))
+      ) {
+        localKeysToRemove.push(k);
+      }
+    }
+    for (const k of localKeysToRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearMailboxSession({
   silent = false,
 }: { silent?: boolean } = {}): void {
   inMemoryMailboxToken = null;
   inMemoryMailboxAddress = null;
   inMemoryMailboxExpiresAt = null;
+  clearApiEtagCache();
+  clearUserScopedStorage();
   if (typeof window === "undefined") return;
   try {
     const tab = window.sessionStorage;
@@ -469,9 +516,9 @@ function expireMailboxSession(address: string, remembered: boolean): void {
   expiredSession = { address, remembered };
   inMemoryMailboxToken = null;
   const returnTo = currentRoutePath();
-  if (returnTo === "/webmail/login") return;
+  if (returnTo === "/login" || returnTo === "/webmail/login") return;
   lastSessionReturnTo = returnTo;
-  sessionExpirySink({ loginPath: "/webmail/login", returnTo });
+  sessionExpirySink({ loginPath: "/login", returnTo });
 }
 
 function notifyMailboxSessionExpired(requestToken: string | null): void {
@@ -607,7 +654,7 @@ export async function mailboxRequest<T>(
     headers["X-CSRF-Token"] = csrf;
   }
 
-  const cacheKey = etagCacheKey(method, path, token);
+  const cacheKey = etagCacheKey(method, path, token, getMailboxAddress() ?? "");
   try {
     const { response, fromCache, payload } = await revalidatingFetch<T>(
       path,

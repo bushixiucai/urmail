@@ -43,6 +43,7 @@ func (s *stubUnifiedMailboxAuth) Lookup(_ context.Context, addr string) (int64, 
 
 type stubUnifiedMailboxSessions struct {
 	created int
+	revoked []string
 }
 
 func (s *stubUnifiedMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (webmail.Session, error) {
@@ -60,7 +61,8 @@ func (s *stubUnifiedMailboxSessions) Get(_ context.Context, _ string) (webmail.S
 	return webmail.Session{}, pgx.ErrNoRows
 }
 
-func (s *stubUnifiedMailboxSessions) Revoke(_ context.Context, _ string) error {
+func (s *stubUnifiedMailboxSessions) Revoke(_ context.Context, hash string) error {
+	s.revoked = append(s.revoked, hash)
 	return nil
 }
 
@@ -196,6 +198,9 @@ func TestUnifiedLogin(t *testing.T) {
 		if resp["is_admin"] != false || resp["console_allowed"] != false {
 			t.Fatalf("expected non-admin response, got %v", resp)
 		}
+		if _, ok := resp["user"].(map[string]any); !ok {
+			t.Fatalf("expected user object in response, got %v", resp["user"])
+		}
 		if sessions.created != 1 {
 			t.Fatalf("expected 1 mailbox session created, got %d", sessions.created)
 		}
@@ -325,6 +330,49 @@ func TestUnifiedLogin(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &resp)
 		if resp["needs_mailbox_binding"] != true || resp["mfa_setup_required"] != true || resp["is_admin"] != true {
 			t.Fatalf("expected needs_mailbox_binding and mfa_setup_required, got %v", resp)
+		}
+		if _, ok := resp["user"].(map[string]any); !ok {
+			t.Fatalf("expected user object in response, got %v", resp["user"])
+		}
+	})
+
+	t.Run("revokes inbound mailbox and admin cookies on login switch", func(t *testing.T) {
+		sessions := &stubUnifiedMailboxSessions{}
+		authStore := &stubUnifiedAuthStore{
+			sessions: map[string]store.Sessions{
+				middleware.HashSessionToken("old-admin-tok"): {ID: middleware.HashSessionToken("old-admin-tok"), UserID: 5},
+			},
+		}
+		h := &UnifiedAuthHandler{
+			Auth: &AuthHandler{Store: authStore},
+			Mailbox: &MailboxNativeHandler{
+				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "member@example.com", hash: mboxHash},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: &stubUnifiedAdminStore{},
+		}
+		r := gin.New()
+		h.RegisterRoutes(r)
+
+		body, _ := json.Marshal(map[string]string{
+			"email":    "member@example.com",
+			"password": "correct-horse-battery",
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: middleware.MailboxSessionCookieFallback, Value: "old-mbox-tok"})
+		req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieFallback, Value: "old-admin-tok"})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		if len(sessions.revoked) != 1 {
+			t.Fatalf("expected old mailbox session revoked, got %v", sessions.revoked)
+		}
+		if len(authStore.sessions) != 0 {
+			t.Fatalf("expected old admin session deleted, got %d remaining", len(authStore.sessions))
 		}
 	})
 }

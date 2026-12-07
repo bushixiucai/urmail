@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -93,12 +94,16 @@ func reopenComposeMailLogs() {
 	dovecotConf := filepath.Join(renderDir, "dovecot", "dovecot.conf")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, "/usr/bin/doveadm", "-c", dovecotConf, "log", "reopen").Run() // #nosec G204 -- fixed doveadm binary and validated config root.
+	if err := exec.CommandContext(ctx, "/usr/bin/doveadm", "-c", dovecotConf, "log", "reopen").Run(); err != nil { // #nosec G204 -- fixed doveadm binary and validated config root.
+		slog.Warn("failed to reopen dovecot logs after rotation", "error", err)
+	}
 
 	stampPath := filepath.Join(renderDir, "postfix", ".reload-stamp")
 	if info, err := os.Stat(filepath.Dir(stampPath)); err == nil && info.IsDir() {
 		stamp := []byte(fmt.Sprintf("log-rotate %s\n", time.Now().UTC().Format(time.RFC3339Nano)))
-		_ = os.WriteFile(stampPath, stamp, 0o644)
+		if err := os.WriteFile(stampPath, stamp, 0o644); err != nil {
+			slog.Warn("failed to write postfix reload stamp after log rotation", "path", stampPath, "error", err)
+		}
 	}
 }
 

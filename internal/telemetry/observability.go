@@ -377,7 +377,12 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 		e.previousHost = observation.Host
 	}
 	if backupErr == nil {
-		observation.Backup = &BackupObservation{LatestState: backup.LatestState, AvailableState: true, MaxAgeSeconds: float64(thresholds.BackupMaxAgeSeconds)}
+		observation.Backup = &BackupObservation{
+			LatestState:    backup.LatestState,
+			AvailableState: true,
+			MaxAgeSeconds:  float64(thresholds.BackupMaxAgeSeconds),
+			Now:            observation.Now,
+		}
 		if backup.LastSuccessAt != 0 {
 			success := timeutil.FromMicro(backup.LastSuccessAt)
 			observation.Backup.LastSuccessAt = &success

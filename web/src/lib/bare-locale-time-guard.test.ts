@@ -72,9 +72,9 @@ describe("bare locale time-call guard", () => {
         exempted.push(`${rel}: ${m[1]}`);
       }
     }
-    // Remaining non-Date number-formatting sites (delivery x3); archive/dashboard
-    // bytes now use formatted units.
-    expect(exempted.length).toBe(3);
+    // Remaining non-Date number-formatting sites (delivery x3, webmail-message-list x9);
+    // archive/dashboard bytes now use formatted units.
+    expect(exempted.length).toBe(12);
   });
 
   it("is armed: parameterized Date-receiver calls are flagged (negative case)", () => {

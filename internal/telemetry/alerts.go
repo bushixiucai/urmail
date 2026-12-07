@@ -156,6 +156,10 @@ func BackupConditions(o BackupObservation) (stale, failed bool) {
 	if o.LastSuccessAt == nil {
 		return true, failed
 	}
-	stale = o.Now.Sub(*o.LastSuccessAt).Seconds() > maxAge
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	stale = now.Sub(*o.LastSuccessAt).Seconds() > maxAge
 	return stale, failed
 }

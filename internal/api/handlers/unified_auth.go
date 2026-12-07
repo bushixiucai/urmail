@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,6 +70,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 	}
 	// Reject IMAP/SMTP app-specific passwords on the web control plane.
 	if strings.HasPrefix(password, "urma_") {
+		recordPlatformAudit(c.Request.Context(), h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "APP_PASSWORD_NOT_ALLOWED"})
 		authError(c, http.StatusUnauthorized, "APP_PASSWORD_NOT_ALLOWED")
 		return
 	}
@@ -82,13 +84,16 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		if err == nil {
 			matches, verifyErr := domainMail.VerifyPasswordContext(ctx, password, hash)
 			if verifyErr != nil {
+				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "RATE_LIMITED", "mailbox_id": mailboxID})
 				authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
 				return
 			}
 			if !matches {
+				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS", "mailbox_id": mailboxID})
 				authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 				return
 			}
+			h.revokeInboundSessions(authCtx, c)
 			mboxToken, csrfToken, issued := h.issueWorkspaceSession(c, tenantID, mailboxID, canonical, hash, password)
 			if !issued {
 				return
@@ -100,11 +105,16 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				return
 			}
 			if access == nil {
+				middleware.ClearAdminSessionCookie(c)
+				clearSieveCookie(c)
+				displayName := h.lookupMailboxDisplayName(authCtx, mailboxID)
+				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "succeeded", "is_admin": false, "mailbox_id": mailboxID})
 				c.JSON(http.StatusOK, gin.H{
 					"token":                  mboxToken,
 					"mailbox_token":          mboxToken,
 					"csrf_token":             csrfToken,
 					"address":                canonical,
+					"user":                   gin.H{"id": mailboxID, "email": canonical, "display_name": displayName, "locale": "zh-CN"},
 					"is_admin":               false,
 					"console_allowed":        false,
 					"mfa_challenge_required": false,
@@ -125,12 +135,14 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 
 	// 2. Fallback path: legacy unmigrated admin in public.users without a mailbox.
 	if h.Auth == nil || h.Auth.Store == nil {
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
 	user, err := h.Auth.Store.GetUserByEmail(authCtx, email)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
 		_, _ = panelPasswordMatches(c, password, dummyPasswordHash)
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
@@ -139,6 +151,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 	if user.Status != "active" {
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
@@ -147,12 +160,14 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 	if !matches {
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
 
 	adminStore := h.effectiveAdminStore()
 	if adminStore == nil {
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "ADMIN_ACCESS_REQUIRED"})
 		authError(c, http.StatusForbidden, "ADMIN_ACCESS_REQUIRED")
 		return
 	}
@@ -162,10 +177,14 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 	if access == nil {
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "ADMIN_ACCESS_REQUIRED"})
 		authError(c, http.StatusForbidden, "ADMIN_ACCESS_REQUIRED")
 		return
 	}
 
+	h.revokeInboundSessions(authCtx, c)
+	middleware.ClearMailboxSessionCookie(c)
+	clearSieveCookie(c)
 	h.completeAdminEvaluation(authCtx, c, access, req.TOTPCode, "", "", user.Email, true)
 }
 
@@ -196,7 +215,18 @@ func (h *UnifiedAuthHandler) resolveAdminForMailbox(ctx context.Context, mailbox
 	if h.Auth != nil && h.Auth.Store != nil {
 		user, err := h.Auth.Store.GetUserByEmail(ctx, email)
 		if err == nil && user.Status == "active" {
-			return adminStore.LoadAdminAccess(ctx, user.ID)
+			access, err := adminStore.LoadAdminAccess(ctx, user.ID)
+			if err != nil || access == nil {
+				return access, err
+			}
+			if access.MailboxID == 0 && mailboxID > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+				_, _ = h.PlatformPool.Exec(ctx,
+					`UPDATE identity.admin_profiles SET mailbox_id = $2, updated_at = now() WHERE user_id = $1 AND mailbox_id IS NULL`,
+					user.ID, mailboxID,
+				)
+				access.MailboxID = mailboxID
+			}
+			return access, nil
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
@@ -301,7 +331,13 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 	}
 
 	resp := gin.H{
-		"address":                address,
+		"address": address,
+		"user": gin.H{
+			"id":           user.ID,
+			"email":        address,
+			"display_name": user.DisplayName.String,
+			"locale":       user.Locale,
+		},
 		"is_admin":               true,
 		"admin":                  access,
 		"needs_mailbox_binding":  needsMailboxBinding,
@@ -320,9 +356,11 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 	if user.MfaEnabled {
 		code := strings.TrimSpace(totpCode)
 		if code == "" {
+			middleware.ClearAdminSessionCookie(c)
 			limiterKey := "unified|" + c.ClientIP() + "|" + strings.ToLower(user.Email)
 			mfaToken, mfaErr := pendingMFATokens.issueForRequest(c, user.ID, limiterKey, user.CredentialVersion)
 			if mfaErr != nil {
+				recordPlatformAudit(authCtx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", address, gin.H{"outcome": "failed", "reason": "AUTH_RATE_LIMITED"})
 				authError(c, http.StatusTooManyRequests, "AUTH_RATE_LIMITED")
 				return
 			}
@@ -346,6 +384,7 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 			secret = decrypted
 		}
 		if !validateTOTP(code, secret) {
+			recordPlatformAudit(authCtx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", address, gin.H{"outcome": "failed", "reason": "MFA_INVALID_CODE"})
 			authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
 			return
 		}
@@ -360,6 +399,7 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 			resp["token"] = adminToken
 			resp["csrf_token"] = adminCSRF
 		}
+		recordPlatformAudit(authCtx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", address, gin.H{"outcome": "succeeded", "is_admin": true, "console_allowed": true, "mfa_verified": true})
 		c.JSON(http.StatusOK, resp)
 		return
 	}
@@ -376,6 +416,7 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 		resp["token"] = adminToken
 		resp["csrf_token"] = adminCSRF
 	}
+	recordPlatformAudit(authCtx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", address, gin.H{"outcome": "succeeded", "is_admin": true, "mfa_setup_required": true})
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -428,4 +469,91 @@ func (h *UnifiedAuthHandler) issueAdminSession(authCtx context.Context, c *gin.C
 	middleware.SetAdminSessionCookie(c, token, maxAge)
 	middleware.SetCSRFCookie(c, session.CsrfToken, maxAge)
 	return token, session.CsrfToken, true
+}
+
+func (h *UnifiedAuthHandler) revokeInboundSessions(authCtx context.Context, c *gin.Context) {
+	if c == nil {
+		return
+	}
+	if mboxToken, ok := middleware.ReadMailboxSessionCookie(c); ok && mboxToken != "" {
+		hash := mailboxprincipal.HashToken(mboxToken)
+		if h.Mailbox != nil {
+			if h.Mailbox.Vault != nil {
+				h.Mailbox.Vault.Delete(hash)
+			}
+			if h.Mailbox.Sessions != nil {
+				_ = h.Mailbox.Sessions.Revoke(c.Request.Context(), hash)
+			}
+		}
+	}
+	if adminToken, ok := middleware.ReadAdminSessionCookie(c); ok && adminToken != "" {
+		if h.Auth != nil && h.Auth.Store != nil {
+			_ = h.Auth.Store.DeleteSession(authCtx, middleware.HashSessionToken(adminToken))
+		}
+	}
+}
+
+func (h *UnifiedAuthHandler) lookupMailboxDisplayName(ctx context.Context, mailboxID int64) string {
+	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil || mailboxID <= 0 {
+		return ""
+	}
+	var displayName string
+	_ = h.PlatformPool.QueryRow(ctx, `SELECT COALESCE(display_name, '') FROM public.mailboxes WHERE id = $1`, mailboxID).Scan(&displayName)
+	return displayName
+}
+
+func clearSieveCookie(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	//nolint:gosec // G124: Secure tracks request TLS for local HTTP dev compatibility.
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     sieveCookie,
+		Value:    "",
+		Path:     sieveCookiePath,
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   middleware.IsHTTPSRequest(c),
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func recordPlatformAudit(ctx context.Context, pool *db.Pool, c *gin.Context, tenantID, actorUserID int64, action, targetType, targetID string, detailMap gin.H) {
+	if pool == nil || pool.Pool == nil {
+		return
+	}
+	auditCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	detail, _ := json.Marshal(detailMap)
+	var actorIP *netip.Addr
+	if c != nil {
+		if ip, err := netip.ParseAddr(c.ClientIP()); err == nil {
+			actorIP = &ip
+		}
+	}
+	var tid pgtype.Int8
+	if tenantID > 0 {
+		tid = pgtype.Int8{Int64: tenantID, Valid: true}
+	}
+	var uid pgtype.Int8
+	if actorUserID > 0 {
+		uid = pgtype.Int8{Int64: actorUserID, Valid: true}
+	}
+	var tType, tID pgtype.Text
+	if targetType != "" {
+		tType = pgtype.Text{String: targetType, Valid: true}
+	}
+	if targetID != "" {
+		tID = pgtype.Text{String: targetID, Valid: true}
+	}
+	if _, err := db.Queries(pool).CreateAuditLog(auditCtx, store.CreateAuditLogParams{
+		TenantID:    tid,
+		ActorUserID: uid,
+		ActorIp:     actorIP,
+		Action:      action,
+		TargetType:  tType,
+		TargetID:    tID,
+		Detail:      detail,
+	}); err != nil {
+		middleware.RecordAuditFailure(false)
+	}
 }

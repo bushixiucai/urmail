@@ -627,7 +627,10 @@ func (h *MailboxNativeHandler) DeleteSession(c *gin.Context) {
 		}
 	}
 	middleware.ClearMailboxSessionCookie(c)
-	middleware.ClearCSRFCookie(c)
+	clearSieveCookie(c)
+	if _, hasAdmin := middleware.ReadAdminSessionCookie(c); !hasAdmin {
+		middleware.ClearCSRFCookie(c)
+	}
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
 }
 

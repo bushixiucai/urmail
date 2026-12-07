@@ -133,9 +133,11 @@ function writeThemeStyleElement(
 
   if (blocks.length === 0) {
     document.getElementById(styleId)?.remove();
+    document.documentElement.removeAttribute("data-urmail-skin");
     return () => {};
   }
 
+  document.documentElement.setAttribute("data-urmail-skin", "active");
   const cssText = blocks.join("\n");
   const existing = document.getElementById(styleId);
   if (existing && existing.tagName === "STYLE") {
@@ -151,6 +153,7 @@ function writeThemeStyleElement(
   return () => {
     if (typeof document === "undefined") return;
     document.getElementById(styleId)?.remove();
+    document.documentElement.removeAttribute("data-urmail-skin");
   };
 }
 

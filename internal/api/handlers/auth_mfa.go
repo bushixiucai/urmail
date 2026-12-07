@@ -321,9 +321,16 @@ func (h *AuthHandler) MFAEnable(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
 		return
 	}
-	if _, err = h.Store.PlatformChangePanelMFA(authCtx, store.PlatformChangePanelMFAParams{UserID: userID, ExpectedVersion: user.CredentialVersion, Secret: user.MfaSecret, Enabled: true, Codes: hashesJSON, KeepSession: keepSessionID(c)}); err != nil {
+	sid := keepSessionID(c)
+	if _, err = h.Store.PlatformChangePanelMFA(authCtx, store.PlatformChangePanelMFAParams{UserID: userID, ExpectedVersion: user.CredentialVersion, Secret: user.MfaSecret, Enabled: true, Codes: hashesJSON, KeepSession: sid}); err != nil {
 		authError(c, 500, "DB_ERROR")
 		return
+	}
+	if sid != "" {
+		if err := h.Store.MarkSessionMFAVerified(authCtx, sid); err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
 	}
 	pendingMFATokens.revokeUser(userID)
 

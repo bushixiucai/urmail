@@ -27,14 +27,14 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	out := files[FileName]
 	for _, want := range []string{
 		"box.example.test {",
-		"  redir /dashboard /dashboard/ 301",
-		"  handle /dashboard/* {",
-		"    forward_auth 127.0.0.1:8080 {",
-		"      uri /api/v1/auth/check",
-		"      copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
-		"    }",
-		"    reverse_proxy 127.0.0.1:3000",
-		"  }",
+		"\tredir /dashboard /dashboard/ 301",
+		"\thandle /dashboard/* {",
+		"\t\tforward_auth 127.0.0.1:8080 {",
+		"\t\t\turi /api/v1/auth/check",
+		"\t\t\tcopy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
+		"\t\t}",
+		"\t\treverse_proxy 127.0.0.1:3000",
+		"\t}",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("dashboard route missing %q:\n%s", want, out)
@@ -78,7 +78,7 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if strings.Contains(out, "grafana.") {
 		t.Fatalf("deprecated grafana subdomain block rendered:\n%s", out)
 	}
-	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }") {
+	if !strings.Contains(out, "\thandle /api/open/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}") {
 		t.Fatalf("missing /api/open/v1/* proxy:\n%s", out)
 	}
 	if strings.Contains(out, "127.0.0.1:18082") {
@@ -145,12 +145,12 @@ func TestTransportOnlyDomainPolicyOnly(t *testing.T) {
 	end := strings.Index(out[start:], "\n}\n")
 	block := out[start : start+end+3]
 	for _, want := range []string{
-		"  tls /certs/mail.cert /certs/mail.key",
-		"  handle /.well-known/mta-sts.txt {",
-		"    reverse_proxy 127.0.0.1:8080",
-		"  }",
-		"  handle {",
-		"    respond 404",
+		"\ttls /certs/mail.cert /certs/mail.key",
+		"\thandle /.well-known/mta-sts.txt {",
+		"\t\treverse_proxy 127.0.0.1:8080",
+		"\t}",
+		"\thandle {",
+		"\t\trespond 404",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("policy block missing %q:\n%s", want, block)
@@ -158,7 +158,7 @@ func TestTransportOnlyDomainPolicyOnly(t *testing.T) {
 	}
 	// No web product plumbing on the transport domain.
 	for _, forbidden := range []string{
-		"  reverse_proxy 127.0.0.1:8080\n}\n",
+		"\treverse_proxy 127.0.0.1:8080\n}\n",
 		"forward_auth",
 		"/dashboard",
 		"/mail/",
@@ -200,7 +200,7 @@ func TestEncodeCompressionPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := files[FileName]
-	if got := strings.Count(out, "  encode zstd gzip"); got != 2 {
+	if got := strings.Count(out, "\tencode zstd gzip"); got != 2 {
 		t.Fatalf("encode blocks = %d, want one per site block:\n%s", got, out)
 	}
 }
@@ -220,20 +220,20 @@ func TestACMEHTTP01Routing(t *testing.T) {
 
 	// Explicit http:// block for all managed domains serves ACME HTTP-01 and redirects everything else.
 	wantHTTPBlock := "http://box.example.test, http://mail.example.test {\n" +
-		"  handle /.well-known/acme-challenge/* {\n" +
-		"    root * /var/lib/urmail-acme\n" +
-		"    file_server\n" +
-		"  }\n" +
-		"  handle {\n" +
-		"    redir https://{host}{uri} 308\n" +
-		"  }\n" +
+		"\thandle /.well-known/acme-challenge/* {\n" +
+		"\t\troot * /var/lib/urmail-acme\n" +
+		"\t\tfile_server\n" +
+		"\t}\n" +
+		"\thandle {\n" +
+		"\t\tredir https://{host}{uri} 308\n" +
+		"\t}\n" +
 		"}"
 	if !strings.Contains(out, wantHTTPBlock) {
 		t.Fatalf("missing expected http:// ACME block:\n%s", out)
 	}
 
 	// Defense-in-depth: each HTTPS site block also handles /.well-known/acme-challenge/* before other handlers.
-	if got := strings.Count(out, "  handle /.well-known/acme-challenge/* {\n    root * /var/lib/urmail-acme\n    file_server\n  }"); got != 3 {
+	if got := strings.Count(out, "\thandle /.well-known/acme-challenge/* {\n\t\troot * /var/lib/urmail-acme\n\t\tfile_server\n\t}"); got != 3 {
 		t.Fatalf("expected 3 ACME challenge handlers (2 HTTPS + 1 HTTP), got %d:\n%s", got, out)
 	}
 }
@@ -266,14 +266,14 @@ func TestCaddyHardeningAdminUnixSocketAndInternalRouteBlocks(t *testing.T) {
 	if strings.Contains(out, ":2019") {
 		t.Fatalf("non-empty snapshot must not expose :2019:\n%s", out)
 	}
-	proxyIdx := strings.Index(out, "  reverse_proxy 127.0.0.1:8080")
+	proxyIdx := strings.Index(out, "\treverse_proxy 127.0.0.1:8080")
 	if proxyIdx < 0 {
 		t.Fatalf("missing fallback reverse_proxy:\n%s", out)
 	}
 	for _, block := range []string{
-		"  handle /internal/* {\n    respond 404\n  }",
-		"  handle /api/v1/internal/* {\n    respond 404\n  }",
-		"  handle /metrics {\n    respond 404\n  }",
+		"\thandle /internal/* {\n\t\trespond 404\n\t}",
+		"\thandle /api/v1/internal/* {\n\t\trespond 404\n\t}",
+		"\thandle /metrics {\n\t\trespond 404\n\t}",
 	} {
 		idx := strings.Index(out, block)
 		if idx < 0 || idx > proxyIdx {
@@ -298,9 +298,9 @@ func TestAdminIPPortHTTPSBlock(t *testing.T) {
 	out := files[FileName]
 	for _, want := range []string{
 		":34567 {\n",
-		"  tls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
-		"  handle /api/v1/internal/* {\n    respond 404\n  }",
-		"  reverse_proxy 127.0.0.1:8080\n",
+		"\ttls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
+		"\thandle /api/v1/internal/* {\n\t\trespond 404\n\t}",
+		"\treverse_proxy 127.0.0.1:8080\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("admin IP port block missing %q:\n%s", want, out)
@@ -353,11 +353,11 @@ func TestCustomSitesAndAutoHTTPSOff(t *testing.T) {
 	for _, want := range []string{
 		"auto_https off",
 		"handle /.well-known/mta-sts.txt",
-		"handle_path /api/* {\n    reverse_proxy http://127.0.0.1:9000",
+		"handle_path /api/* {\n\t\treverse_proxy http://127.0.0.1:9000",
 		"root * /srv/urmail/sites/apex-site",
 		"try_files {path} /index.html",
-		"www.example.com {\n  tls /certs/example.cert /certs/example.key\n  redir https://example.com{uri} 301",
-		"app.example.net {\n  tls /certs/custom/app.cert /certs/custom/app.key",
+		"www.example.com {\n\ttls /certs/example.cert /certs/example.key\n\tredir https://example.com{uri} 301",
+		"app.example.net {\n\ttls /certs/custom/app.cert /certs/custom/app.key",
 		"reverse_proxy http://127.0.0.1:9001",
 		"http://plain.example.net {",
 		"root * /srv/urmail/sites/http-only-site",
@@ -524,29 +524,29 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 
 	for _, want := range []string{
 		// Static app directories
-		"  handle_path /console/* {\n    root * /srv/urmail/web/console\n",
-		"  handle_path /workspace/* {\n    root * /srv/urmail/web/workspace\n",
-		"  redir /console /console/ 301\n",
-		"  redir /workspace /workspace/ 301\n",
+		"\thandle_path /console/* {\n\t\troot * /srv/urmail/web/console\n",
+		"\thandle_path /workspace/* {\n\t\troot * /srv/urmail/web/workspace\n",
+		"\tredir /console /console/ 301\n",
+		"\tredir /workspace /workspace/ 301\n",
 		// Legacy webmail 301 redirects (W-03) and unified login redirect
-		"  redir /console/login /login?next=/console 301\n",
-		"  redir /webmail/login /login 301\n",
-		"  redir /webmail /workspace/mail 301\n",
-		"  redir /webmail/ /workspace/mail 301\n",
-		"  redir /webmail/inbox /workspace/mail 301\n",
-		"  redir /webmail/calendar /workspace/calendar 301\n",
-		"  redir /webmail/contacts /workspace/contacts 301\n",
-		"  handle_path /webmail/* {\n    redir * /workspace/mail{uri} 301\n  }\n",
+		"\tredir /console/login /login?next=/console 301\n",
+		"\tredir /webmail/login /login 301\n",
+		"\tredir /webmail /workspace/mail 301\n",
+		"\tredir /webmail/ /workspace/mail 301\n",
+		"\tredir /webmail/inbox /workspace/mail 301\n",
+		"\tredir /webmail/calendar /workspace/calendar 301\n",
+		"\tredir /webmail/contacts /workspace/contacts 301\n",
+		"\thandle_path /webmail/* {\n\t\tredir * /workspace/mail{uri} 301\n\t}\n",
 		// Default root landing page (serves homepage directly without redirecting)
-		"  @root_landing path / /guides/clients /login /setup\n",
-		"  handle @root_landing {\n    root * /srv/urmail/web/console\n    rewrite * /index.html\n    header Cache-Control \"no-cache\"\n    file_server\n  }\n",
+		"\t@root_landing path / /guides/clients /login /setup\n",
+		"\thandle @root_landing {\n\t\troot * /srv/urmail/web/console\n\t\trewrite * /index.html\n\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}\n",
 		// Legacy console 301 redirects
-		"  redir /admins /console{uri} 301\n",
-		"  redir /admins/* /console{uri} 301\n",
-		"  redir /system /console{uri} 301\n",
-		"  redir /system/* /console{uri} 301\n",
-		"  redir /open-api /console{uri} 301\n",
-		"  redir /open-api/* /console{uri} 301\n",
+		"\tredir /admins /console{uri} 301\n",
+		"\tredir /admins/* /console{uri} 301\n",
+		"\tredir /system /console{uri} 301\n",
+		"\tredir /system/* /console{uri} 301\n",
+		"\tredir /open-api /console{uri} 301\n",
+		"\tredir /open-api/* /console{uri} 301\n",
 		// FE-001 cache contract
 		`path_regexp ^/assets/.*-[A-Za-z0-9_-]{8}\.[^/]+$`,
 		`header Cache-Control "public, max-age=31536000, immutable"`,
@@ -554,30 +554,30 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"respond 404",
 		"try_files {path} /index.html",
 		// Explicit protocol & API routes
-		"  handle /.well-known/acme-challenge/* {\n    root * /var/lib/urmail-acme\n    file_server\n  }\n",
-		"  handle /.well-known/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /.well-known/oauth-authorization-server {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /.well-known/oauth-protected-resource {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /api/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /api/client/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /_plugin-ui/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  @mcp path /mcp /mcp/*\n  handle @mcp {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /oauth/authorize {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /Microsoft-Server-ActiveSync {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /mail/config-v1.1.xml {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /Autodiscover/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /dashboard/* {",
-		"    forward_auth 127.0.0.1:8080 {",
+		"\thandle /.well-known/acme-challenge/* {\n\t\troot * /var/lib/urmail-acme\n\t\tfile_server\n\t}\n",
+		"\thandle /.well-known/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /.well-known/oauth-authorization-server {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /.well-known/oauth-protected-resource {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /api/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /api/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /api/client/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /api/open/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /_plugin-ui/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\t@mcp path /mcp /mcp/*\n\thandle @mcp {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /oauth/authorize {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /caldav/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /Microsoft-Server-ActiveSync {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /mail/config-v1.1.xml {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /autodiscover/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /Autodiscover/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /dashboard/* {",
+		"\t\tforward_auth 127.0.0.1:8080 {",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("static frontend output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "  redir / /webmail/ 302\n") {
+	if strings.Contains(out, "\tredir / /webmail/ 302\n") {
 		t.Fatalf("default static frontend must not redirect / to /webmail/:\n%s", out)
 	}
 	if strings.Contains(out, "redir /login ") || strings.Contains(out, "redir /login/* ") {
@@ -592,7 +592,7 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(customFiles[FileName], "  redir / /console/ 302\n") {
+	if !strings.Contains(customFiles[FileName], "\tredir / /console/ 302\n") {
 		t.Fatalf("custom DefaultLanding not applied:\n%s", customFiles[FileName])
 	}
 }
@@ -632,11 +632,11 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	}
 	consoleBlock := out[consoleStart:mailStart]
 	for _, want := range []string{
-		"  tls /certs/console.cert /certs/console.key\n",
-		"  handle /dashboard/* {",
-		"  handle /webmail/* {\n    respond 404\n  }\n",
-		"  handle /tg/* {\n    respond 404\n  }\n",
-		"    root * /srv/urmail/web/console\n",
+		"\ttls /certs/console.cert /certs/console.key\n",
+		"\thandle /dashboard/* {",
+		"\thandle /webmail/* {\n\t\trespond 404\n\t}\n",
+		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
+		"\t\troot * /srv/urmail/web/console\n",
 	} {
 		if !strings.Contains(consoleBlock, want) {
 			t.Fatalf("console isolated block missing %q:\n%s", want, consoleBlock)
@@ -650,11 +650,11 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	}
 	mailBlock := out[mailStart:httpStart]
 	for _, want := range []string{
-		"  tls /certs/mail.cert /certs/mail.key\n",
-		"  handle /console/* {\n    respond 404\n  }\n",
-		"  handle /tg/* {\n    respond 404\n  }\n",
-		"    root * /srv/urmail/web/webmail\n",
-		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"\ttls /certs/mail.cert /certs/mail.key\n",
+		"\thandle /console/* {\n\t\trespond 404\n\t}\n",
+		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
+		"\t\troot * /srv/urmail/web/webmail\n",
+		"\thandle /caldav/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 	} {
 		if !strings.Contains(mailBlock, want) {
 			t.Fatalf("mail isolated block missing %q:\n%s", want, mailBlock)
@@ -687,10 +687,10 @@ func TestDynamicPluginRoutesDeterministic(t *testing.T) {
 	out := files[FileName]
 
 	expectedBlock := strings.Join([]string{
-		"  handle /hooks/dingtalk* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
-		"  handle /hooks/telegram/webhook* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
-		"  handle /tg/* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
-		"  handle /tg/api* {\n    reverse_proxy urmail-plugin-host:18082\n  }",
+		"\thandle /hooks/dingtalk* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
+		"\thandle /hooks/telegram/webhook* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
+		"\thandle /tg/* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
+		"\thandle /tg/api* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
 	}, "\n")
 	if !strings.Contains(out, expectedBlock) {
 		t.Fatalf("expected sorted plugin routes block:\n%s\ngot:\n%s", expectedBlock, out)

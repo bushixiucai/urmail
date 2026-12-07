@@ -55,7 +55,7 @@ describe("WebmailSessionExpiredBanner", () => {
       <MemoryRouter initialEntries={["/webmail/inbox"]}>
         <Routes>
           <Route
-            path="/webmail/login"
+            path="/login"
             element={<div data-testid="login-landing">login</div>}
           />
           <Route path="*" element={<WebmailSessionExpiredBanner />} />

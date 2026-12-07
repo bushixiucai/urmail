@@ -70,6 +70,15 @@ func TestPluginRuntime_GetUIFile(t *testing.T) {
 	if f, ok := rt.GetUIFile("assets/app.js"); !ok || string(f.Content) != "console.log('ui');" {
 		t.Fatalf("expected assets/app.js, got ok=%v content=%q", ok, f.Content)
 	}
+	if f, ok := rt.GetUIFile("ui/index.html"); !ok || string(f.Content) != "<h1>Root</h1>" {
+		t.Fatalf("expected ui/index.html to normalize to index.html, got ok=%v content=%q", ok, f.Content)
+	}
+	if f, ok := rt.GetUIFile("ui/assets/app.js"); !ok || string(f.Content) != "console.log('ui');" {
+		t.Fatalf("expected ui/assets/app.js to normalize to assets/app.js, got ok=%v content=%q", ok, f.Content)
+	}
+	if f, ok := rt.GetUIFile("ui/"); !ok || string(f.Content) != "<h1>Root</h1>" {
+		t.Fatalf("expected ui/ to normalize to index.html, got ok=%v content=%q", ok, f.Content)
+	}
 	if _, ok := rt.GetUIFile("assets/missing.js"); ok {
 		t.Fatal("expected missing.js to return false")
 	}

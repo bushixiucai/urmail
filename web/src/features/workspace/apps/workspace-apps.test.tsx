@@ -154,7 +154,7 @@ describe("WorkspaceAppsPage", () => {
     });
     const iframe = screen.getByTestId("workspace-app-iframe-urmail-ai");
     expect(iframe.getAttribute("src")).toBe(
-      "/_plugin-ui/urmail-ai/ui/assistant.html",
+      "/_plugin-ui/urmail-ai/assistant.html",
     );
   });
 
@@ -261,7 +261,31 @@ describe("WorkspaceAppFrame", () => {
     expect(sandbox).toContain("allow-forms");
     expect(sandbox).not.toContain("allow-same-origin");
     expect(iframe.getAttribute("src")).toBe(
-      "/_plugin-ui/demo-plugin/ui/index.html",
+      "/_plugin-ui/demo-plugin/index.html",
+    );
+  });
+
+  it("strips leading ui/ from entry and filters slot sandbox to safe tokens", () => {
+    render(
+      <WorkspaceAppFrame
+        pluginId="urmail-ai"
+        slots={[
+          {
+            slot: "workspace.app@1",
+            entry: "ui/app.html?v=1",
+            sandbox: "allow-scripts allow-popups allow-same-origin allow-top-navigation",
+          },
+        ]}
+      />,
+    );
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+
+    const sandbox = iframe.getAttribute("sandbox") ?? "";
+    expect(sandbox).toBe("allow-scripts allow-popups");
+    expect(iframe.getAttribute("src")).toBe(
+      "/_plugin-ui/urmail-ai/app.html?v=1",
     );
   });
 

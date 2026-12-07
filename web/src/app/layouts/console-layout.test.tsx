@@ -86,6 +86,15 @@ vi.mock("@/features/auth/public-status", () => ({
 }));
 
 vi.mock("@/lib/api/client", () => ({
+  ApiRequestError: class ApiRequestError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, body: { error: { code: string; message?: string } }) {
+      super(body.error.message || body.error.code);
+      this.status = status;
+      this.code = body.error.code;
+    }
+  },
   request: vi.fn().mockResolvedValue({}),
 }));
 

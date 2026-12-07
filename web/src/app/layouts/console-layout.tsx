@@ -5,7 +5,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { ConsoleProvider, useConsoleContext } from "@/app/console-context";
-import { request } from "@/lib/api/client";
+import { ApiRequestError, request } from "@/lib/api/client";
 import { consoleQueryKeys } from "@/lib/query/keys";
 import { cn } from "@/lib/utils";
 import {
@@ -171,13 +171,18 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const { data: overviewData } = useQuery({
+  const { data: overviewData, error: overviewError } = useQuery({
     queryKey: consoleQueryKeys.overview,
     queryFn: ({ signal }) =>
       request<ConsoleThemeOverview>("/api/v1/console/overview", { signal }),
     staleTime: 60_000,
     retry: false,
   });
+
+  const mfaRequiredForConsole =
+    overviewError instanceof ApiRequestError &&
+    overviewError.status === 403 &&
+    overviewError.code === "MFA_REQUIRED_FOR_CONSOLE";
 
   const brand = overviewData?.theme ?? null;
   const brandLogo =
@@ -482,7 +487,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav
-      className="flex-1 overflow-y-auto px-2 py-2.5 space-y-3"
+      className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 space-y-3"
       aria-label={t("layout.admin_console", { defaultValue: "管理控制台" })}
     >
       {navGroups.map((group) => (
@@ -670,6 +675,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     </>
   );
 
+  if (mfaRequiredForConsole && location.pathname !== "/console/account") {
+    return <Navigate to="/console/account?tab=mfa" replace />;
+  }
+
   return (
     <div className="console-shell flex min-h-screen bg-[var(--console-canvas,var(--background))] text-foreground">
       <BrandAppearance brand={publicBrand} applyTheme={false} />
@@ -691,7 +700,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
       <aside
         className={cn(
-          "hidden md:flex flex-col shrink-0 border-r border-[var(--console-sidebar-border,var(--border))] bg-[var(--console-sidebar,var(--card))] transition-[width] duration-150",
+          "hidden md:flex flex-col shrink-0 h-screen sticky top-0 border-r border-[var(--console-sidebar-border,var(--border))] bg-[var(--console-sidebar,var(--card))] transition-[width] duration-150",
           collapsed ? "w-14" : "w-56",
         )}
       >
@@ -833,6 +842,16 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   variant="destructive"
                   className="mb-5"
                   message={t("restore.quarantine_banner")}
+                />
+              )}
+              {mfaRequiredForConsole && (
+                <InlineAlert
+                  variant="warning"
+                  className="mb-5"
+                  message={t("console.mfa_required_banner", {
+                    defaultValue:
+                      "请先完成双因素认证 (MFA) 配置后，再访问管理控制台功能。",
+                  })}
                 />
               )}
               {children ?? <Outlet />}

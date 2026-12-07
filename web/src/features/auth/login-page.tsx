@@ -19,8 +19,9 @@ import {
 } from "lucide-react";
 import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
-import { ApiRequestError, request } from "@/lib/api/client";
-import { setMailboxSession } from "@/features/webmail/mailbox-api";
+import { ApiRequestError, clearAuth, request } from "@/lib/api/client";
+import { clearMailboxSession, setMailboxSession } from "@/features/webmail/mailbox-api";
+import { purgeClientSessionCaches } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -33,8 +34,10 @@ import {
 
 interface LoginResponse {
   token: string;
+  admin_token?: string;
   csrf_token: string;
   mailbox_token?: string;
+  address?: string;
   expires_at?: string;
   user: User;
   tenants?: TenantInfo[];
@@ -94,27 +97,43 @@ export function LoginPage() {
   const [params] = useSearchParams();
 
   const persistSession = (data: LoginResponse) => {
+    clearMailboxSession({ silent: true });
+    clearAuth({ keepMailbox: false });
+    purgeClientSessionCaches();
+
     const tenants = data.tenants ?? [];
-    login(
-      data.token,
-      data.csrf_token,
-      data.user,
-      tenants,
-      data.is_admin,
-      data.current_tenant_id,
-      remember,
-      data.admin ?? null,
+    const isAdminUser = Boolean(
+      data.is_admin || data.admin?.is_super_admin || data.admin_token,
     );
-    const mbToken = data.mailbox_token || data.token;
-    if (mbToken && data.user?.email) {
-      setMailboxSession(
-        {
-          token: mbToken,
-          address: data.user.email,
-          expires_at: data.expires_at ?? "",
-        },
+    const isLegacyAdminLogin = !data.mailbox_token && Boolean(data.token);
+    if (isAdminUser || isLegacyAdminLogin) {
+      const adminToken = data.admin_token || data.token;
+      login(
+        adminToken,
+        data.csrf_token,
+        data.user,
+        tenants,
+        Boolean(data.is_admin || data.admin?.is_super_admin),
+        data.current_tenant_id,
         remember,
+        data.admin ?? null,
       );
+    }
+
+    const isLegacyMailboxLogin = !isAdminUser && Boolean(data.token);
+    if (Boolean(data.mailbox_token) || isLegacyMailboxLogin) {
+      const mbToken = data.mailbox_token || data.token;
+      const mbAddress = data.user?.email || data.address;
+      if (mbToken && mbAddress) {
+        setMailboxSession(
+          {
+            token: mbToken,
+            address: mbAddress,
+            expires_at: data.expires_at ?? "",
+          },
+          remember,
+        );
+      }
     }
     setLocale(data.user?.locale || "zh-CN");
   };
@@ -366,7 +385,7 @@ export function LoginPage() {
                 <Button
                   type="button"
                   className="w-full"
-                  onClick={() => navigate("/workspace/mail", { replace: true })}
+                  onClick={() => window.location.assign("/workspace/mail")}
                 >
                   {t("login.mfa_setup_workspace_cta")}
                   <ArrowRight className="h-4 w-4 ml-2" />

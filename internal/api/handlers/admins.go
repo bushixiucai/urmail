@@ -648,6 +648,40 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 		return AdminRecord{}, err
 	}
 
+	var mailboxID pgtype.Int8
+	if localPart, domainFQDN, hasAt := strings.Cut(strings.ToLower(in.Email), "@"); hasAt && localPart != "" && domainFQDN != "" {
+		var domainID, tenantID int64
+		domErr := tx.QueryRow(ctx,
+			`SELECT id, tenant_id FROM public.domains WHERE lower(fqdn) = lower($1) AND status = 'active' ORDER BY id ASC LIMIT 1`,
+			domainFQDN,
+		).Scan(&domainID, &tenantID)
+		if domErr == nil {
+			if tenantID <= 0 {
+				tenantID = 1
+			}
+			var existingMailboxID int64
+			mbErr := tx.QueryRow(ctx,
+				`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) LIMIT 1`,
+				in.Email,
+			).Scan(&existingMailboxID)
+			if errors.Is(mbErr, pgx.ErrNoRows) {
+				if insErr := tx.QueryRow(ctx,
+					`INSERT INTO public.mailboxes (tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, user_id)
+					 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, 0, 'active', $7)
+					 RETURNING id`,
+					tenantID, domainID, localPart, in.Email, in.DisplayName, in.PasswordHash, rec.ID,
+				).Scan(&existingMailboxID); insErr != nil {
+					return AdminRecord{}, insErr
+				}
+			} else if mbErr != nil {
+				return AdminRecord{}, mbErr
+			}
+			mailboxID = pgtype.Int8{Int64: existingMailboxID, Valid: true}
+		} else if !errors.Is(domErr, pgx.ErrNoRows) {
+			return AdminRecord{}, domErr
+		}
+	}
+
 	storedPerms := in.Permissions
 	if in.IsSuperAdmin {
 		storedPerms = []string{}
@@ -657,9 +691,9 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 		createdBy = pgtype.Int8{Int64: in.CreatedBy, Valid: true}
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO identity.admin_profiles (user_id, role_preset, is_super_admin, permissions, domain_scope, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		rec.ID, in.RolePreset, in.IsSuperAdmin, storedPerms, in.DomainScope, createdBy,
+		`INSERT INTO identity.admin_profiles (user_id, mailbox_id, role_preset, is_super_admin, permissions, domain_scope, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		rec.ID, mailboxID, in.RolePreset, in.IsSuperAdmin, storedPerms, in.DomainScope, createdBy,
 	); err != nil {
 		return AdminRecord{}, err
 	}
@@ -862,6 +896,27 @@ func (s *pgAdminStore) ResetAdminPassword(ctx context.Context, targetID int64, p
 	if tag.RowsAffected() == 0 {
 		return errAdminNotFound
 	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE public.mailboxes m
+		 SET password_hash = $2,
+		     credential_version = credential_version + 1,
+		     updated_at = now()
+		 FROM identity.admin_profiles ap
+		 WHERE ap.user_id = $1
+		   AND ap.mailbox_id = m.id`,
+		targetID, passwordHash,
+	); err != nil {
+		return err
+	}
+	_, _ = tx.Exec(ctx,
+		`UPDATE public.mailbox_sessions
+		 SET revoked_at = COALESCE(revoked_at, now())
+		 WHERE revoked_at IS NULL
+		   AND mailbox_id IN (
+		       SELECT mailbox_id FROM identity.admin_profiles WHERE user_id = $1 AND mailbox_id IS NOT NULL
+		   )`,
+		targetID,
+	)
 	_, _ = tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID)
 	return tx.Commit(ctx)
 }
@@ -962,11 +1017,17 @@ func (s *pgAdminStore) DeleteAdmin(ctx context.Context, targetID int64) error {
 	_, _ = tx.Exec(ctx, `DELETE FROM public.user_tenant_roles WHERE user_id = $1`, targetID)
 
 	var hasAuditRefs bool
-	_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.audit_logs WHERE user_id = $1)`, targetID).Scan(&hasAuditRefs)
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.audit_logs WHERE actor_user_id = $1)`, targetID).Scan(&hasAuditRefs); err != nil {
+		return err
+	}
 	if hasAuditRefs {
-		_, _ = tx.Exec(ctx, `UPDATE public.users SET status = 'disabled' WHERE id = $1`, targetID)
+		if _, err := tx.Exec(ctx, `UPDATE public.users SET status = 'disabled' WHERE id = $1`, targetID); err != nil {
+			return err
+		}
 	} else {
-		_, _ = tx.Exec(ctx, `DELETE FROM public.users WHERE id = $1`, targetID)
+		if _, err := tx.Exec(ctx, `DELETE FROM public.users WHERE id = $1`, targetID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

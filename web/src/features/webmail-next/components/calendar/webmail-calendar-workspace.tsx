@@ -1082,7 +1082,7 @@ export function WebmailCalendarWorkspace({
           />
         )}
 
-        <main className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex flex-1 flex-col overflow-hidden">
           {effectiveView === "month" && (
             <CalendarMonthView
               anchorDate={anchorDate}
@@ -1132,7 +1132,7 @@ export function WebmailCalendarWorkspace({
               onCreateNew={() => handleCreateAtDate(anchorDate)}
             />
           )}
-        </main>
+        </div>
       </div>
 
       {/* Single-click Event Preview Popover */}
@@ -1205,6 +1205,7 @@ export function WebmailCalendarWorkspace({
                   type="checkbox"
                   checked={notifyCancelOnDelete}
                   onChange={(e) => setNotifyCancelOnDelete(e.target.checked)}
+                  className="accent-primary"
                 />
                 <span>{t("people.notify_cancel")}</span>
               </label>

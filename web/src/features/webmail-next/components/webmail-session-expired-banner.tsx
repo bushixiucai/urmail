@@ -14,7 +14,7 @@ import {
  * The 401 funnel no longer hard-navigates: this banner mounts inside the
  * already-loaded webmail tree, announces the dead session and offers
  * re-login, carrying the user back to the route they were on via
- * `/webmail/login?next=…`. Renders nothing while the session is alive.
+ * `/login?next=…`. Renders nothing while the session is alive.
  */
 export function WebmailSessionExpiredBanner() {
   const { t } = useTranslation();
@@ -31,7 +31,7 @@ export function WebmailSessionExpiredBanner() {
     getLastSessionReturnTo() ??
     `${window.location.pathname}${window.location.search}`;
   const goRelogin = () =>
-    navigate(`/webmail/login?next=${encodeURIComponent(returnTo)}`, {
+    navigate(`/login?next=${encodeURIComponent(returnTo)}`, {
       replace: true,
     });
 

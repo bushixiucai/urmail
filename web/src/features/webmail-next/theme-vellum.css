@@ -115,6 +115,25 @@
   --console-brand-accent-foreground: #ffffff;
 }
 
+[data-urmail-skin="active"] {
+  --background: var(--vellum-ground);
+  --foreground: var(--vellum-ink);
+  --card: var(--vellum-surface);
+  --card-foreground: var(--vellum-ink);
+  --popover: var(--vellum-surface);
+  --popover-foreground: var(--vellum-ink);
+  --muted: var(--vellum-surface-muted);
+  --muted-foreground: var(--vellum-ink-secondary);
+  --border: var(--vellum-border);
+  --input: var(--vellum-border);
+  --primary: var(--brand-primary);
+  --primary-foreground: var(--vellum-cta-foreground);
+  --accent: var(--vellum-row-hover);
+  --accent-foreground: var(--vellum-ink);
+  --ring: var(--brand-primary);
+  --radius: var(--vellum-radius-md);
+}
+
 .webmail-vellum-root {
   --vellum-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
@@ -122,8 +141,8 @@
   background-color: var(--vellum-ground);
   color: var(--vellum-ink);
   font-family: var(--vellum-font-family);
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  width: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: column;

@@ -147,6 +147,13 @@ describe("LoginPage", () => {
   });
 
   it("prompts MFA setup for admin needing MFA setup while allowing /workspace/mail", async () => {
+    const assignMock = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      value: { ...originalLocation, assign: assignMock },
+      configurable: true,
+    });
+
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {
         return new Response(
@@ -170,31 +177,38 @@ describe("LoginPage", () => {
     });
     vi.stubGlobal("fetch", fetcher);
 
-    render(
-      <MemoryRouter initialEntries={["/login"]}>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="*" element={<CompletedLogin />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    try {
+      render(
+        <MemoryRouter initialEntries={["/login"]}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="*" element={<CompletedLogin />} />
+          </Routes>
+        </MemoryRouter>,
+      );
 
-    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
-      target: { value: "admin@example.com" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
-      target: { value: "AdminPass123!" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+      fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+        target: { value: "admin@example.com" },
+      });
+      fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+        target: { value: "AdminPass123!" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
-    const prompt = await screen.findByTestId("mfa-setup-prompt");
-    expect(prompt).toBeTruthy();
-    fireEvent.click(
-      within(prompt).getByRole("button", {
-        name: "login.mfa_setup_workspace_cta",
-      }),
-    );
-    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+      const prompt = await screen.findByTestId("mfa-setup-prompt");
+      expect(prompt).toBeTruthy();
+      fireEvent.click(
+        within(prompt).getByRole("button", {
+          name: "login.mfa_setup_workspace_cta",
+        }),
+      );
+      expect(assignMock).toHaveBeenCalledWith("/workspace/mail");
+    } finally {
+      Object.defineProperty(window, "location", {
+        value: originalLocation,
+        configurable: true,
+      });
+    }
   });
 
   it("falls back to /api/v1/auth/login when unified-login returns 404", async () => {
@@ -559,6 +573,79 @@ describe("LoginPage Telegram Push MFA", () => {
       expect(mockLogin).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("uses admin_token for auth.login, never calls auth.login for regular mailbox user, and uses full-page assign for mfa_setup_required workspace CTA", async () => {
+    const assignMock = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      value: { ...originalLocation, assign: assignMock },
+      configurable: true,
+    });
+
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "mbox-tok",
+            admin_token: "adm-tok",
+            mailbox_token: "mbox-tok",
+            csrf_token: "csrf-1",
+            user: {
+              id: 7,
+              email: "admin2@example.com",
+              display_name: "Admin2",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: true,
+            mfa_setup_required: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    try {
+      render(
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText("login.email_label"), {
+        target: { value: "admin2@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("login.password_label"), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+      const prompt = await screen.findByTestId("mfa-setup-prompt");
+      expect(prompt).toBeTruthy();
+      expect(mockLogin).toHaveBeenCalledWith(
+        "adm-tok",
+        "csrf-1",
+        expect.objectContaining({ email: "admin2@example.com" }),
+        [],
+        true,
+        undefined,
+        true,
+        null,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "login.mfa_setup_workspace_cta" }),
+      );
+      expect(assignMock).toHaveBeenCalledWith("/workspace/mail");
+    } finally {
+      Object.defineProperty(window, "location", {
+        value: originalLocation,
+        configurable: true,
+      });
     }
   });
 });

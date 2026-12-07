@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/query-client";
 import {
   BrowserRouter,
   Navigate,
@@ -143,16 +144,6 @@ const HomePage = lazyWithRetry(() =>
     default: m.HomePage,
   })),
 );
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
 
 function RouteFallback() {
   const { t } = useTranslation();

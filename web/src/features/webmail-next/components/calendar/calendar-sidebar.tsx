@@ -275,6 +275,7 @@ export function CalendarSidebar({
           {calendars.map((cal) => {
             const visible = visibleCalendarIds.has(cal.id);
             const canDelete = calendars.length > 1;
+            const indicatorColor = cal.color || "var(--brand-primary, #2563eb)";
             return (
               <li
                 key={cal.id}
@@ -293,8 +294,8 @@ export function CalendarSidebar({
                     aria-hidden="true"
                     className="flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors"
                     style={{
-                      backgroundColor: visible ? cal.color : "transparent",
-                      borderColor: cal.color,
+                      backgroundColor: visible ? indicatorColor : "transparent",
+                      borderColor: indicatorColor,
                     }}
                   >
                     {visible && <Check className="h-3 w-3 text-white" />}

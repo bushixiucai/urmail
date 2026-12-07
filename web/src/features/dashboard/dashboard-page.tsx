@@ -611,7 +611,13 @@ export function DashboardPage() {
                 <span className="text-muted-foreground">
                   {t("console.ops.backup", { defaultValue: "最近备份" })}:
                 </span>
-                <span className="font-medium">{backupState ?? "—"}</span>
+                <span className="font-medium">
+                  {backupState
+                    ? t(`dashboard.backup_status.${backupState}`, {
+                        defaultValue: backupState,
+                      })
+                    : "—"}
+                </span>
               </Link>
             )}
 
@@ -930,7 +936,7 @@ export function DashboardPage() {
                             </span>
                           )}
                         </div>
-                        <span className="text-muted-foreground tabular-nums">
+                        <span className="text-muted-foreground tabular-nums whitespace-nowrap shrink-0">
                           {formatH23DateTime(entry.created_at)}
                         </span>
                       </div>

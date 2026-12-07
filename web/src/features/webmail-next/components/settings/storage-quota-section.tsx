@@ -199,7 +199,7 @@ export function StorageQuotaSection() {
               <li>
                 {t(
                   "settings.quota.limit_total_attachment",
-                  "Total attachments per message limit: 10 MB (MAX_SEND_TOTAL_ATTACHMENT_BYTES)",
+                  "Total attachments per message limit: 10 MB",
                 )}
               </li>
               <li>

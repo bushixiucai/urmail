@@ -134,6 +134,7 @@ export function getApiErrorKey(
 const SESSION_TOKEN_KEY = "urmail.session-token";
 const CSRF_TOKEN_KEY = "urmail.csrf-token";
 const MAILBOX_TOKEN_KEY = "urmail.mailbox-token";
+const MAILBOX_ADDRESS_KEY = "urmail.mailbox-address";
 const CSRF_COOKIE_NAME = "urmail_csrf";
 
 let inMemorySessionToken: string | null = null;
@@ -177,6 +178,7 @@ export function setCSRFToken(csrf: string, _remember = true): void {
 export function clearAuth({ keepMailbox = false } = {}): void {
   inMemorySessionToken = null;
   inMemoryCsrfToken = null;
+  clearApiEtagCache();
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
@@ -257,17 +259,38 @@ export function composeAbortSignal(
 const ETAG_CACHE_LIMIT = 256;
 const etagCache = new Map<string, { etag: string; payload: unknown }>();
 
+function getActiveCacheIdentity(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return (
+      window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY) ||
+      window.localStorage.getItem(MAILBOX_ADDRESS_KEY) ||
+      ""
+    ).toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 export function etagCacheKey(
   method: string,
   path: string,
   token: string | null,
+  identity?: string,
 ): string {
-  return `${method} ${token ?? ""} ${path}`;
+  const resolvedIdentity =
+    identity !== undefined ? identity.toLowerCase() : getActiveCacheIdentity();
+  return `${method} ${token ?? ""} ${resolvedIdentity} ${path}`;
+}
+
+/** Drop every cached ETag entry (used on login, logout, and account switch). */
+export function clearApiEtagCache(): void {
+  etagCache.clear();
 }
 
 /** Test hook: drop every cached ETag entry. */
 export function clearEtagCacheForTests(): void {
-  etagCache.clear();
+  clearApiEtagCache();
 }
 
 export interface RevalidatingFetchResult<T> {

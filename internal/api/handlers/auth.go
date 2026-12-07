@@ -17,11 +17,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -93,6 +95,10 @@ type AuthHandler struct {
 	Approval *approval.Store
 	// AdminStore loads single-platform RBAC permissions and primary workspace ID.
 	AdminStore middleware.AdminAccessStore
+	// Mailbox revokes companion workspace sessions on unified logout.
+	Mailbox *MailboxNativeHandler
+	// PlatformPool writes platform audit logs for auth lifecycle events.
+	PlatformPool *db.Pool
 }
 
 // authError writes a structured i18n error JSON response.
@@ -519,16 +525,33 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 // cookie, so the browser stops replaying a dead credential to the Caddy
 // forward_auth chain (QA PR150 P1-3).
 func (h *AuthHandler) Logout(c *gin.Context) {
+	var sessionID string
+	var userID int64
 	val, exists := c.Get(middleware.ContextSession)
 	if exists {
 		if session, ok := val.(store.Sessions); ok {
+			sessionID = session.ID
+			userID = session.UserID
 			if err := h.Store.DeleteSession(authScopeContext(c), session.ID); err != nil {
 				authError(c, 503, "DB_ERROR")
 				return
 			}
 		}
 	}
+	if mboxToken, ok := middleware.ReadMailboxSessionCookie(c); ok && mboxToken != "" {
+		hash := mailboxprincipal.HashToken(mboxToken)
+		if h.Mailbox != nil {
+			if h.Mailbox.Vault != nil {
+				h.Mailbox.Vault.Delete(hash)
+			}
+			if h.Mailbox.Sessions != nil {
+				_ = h.Mailbox.Sessions.Revoke(c.Request.Context(), hash)
+			}
+		}
+	}
 	middleware.ClearAdminSessionCookie(c)
+	middleware.ClearMailboxSessionCookie(c)
+	clearSieveCookie(c)
 	middleware.ClearCSRFCookie(c)
 	if h.PanelDomain != "" {
 		c.SetSameSite(http.SameSiteLaxMode)
@@ -539,6 +562,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		// the AuthProxy check rejects every non-panel credential anyway.
 		c.SetCookie("grafana_session", "", -1, "/dashboard", "", true, true)
 	}
+	recordPlatformAudit(c.Request.Context(), h.PlatformPool, c, 1, userID, "auth.logout", "session", sessionID, gin.H{"outcome": "succeeded"})
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 

@@ -22,6 +22,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { formatListDate } from "../lib/format-list-date";
+import { formatH23Time } from "@/lib/format-h23";
 import {
   decodeHtmlEntities,
   getAccountAccent,
@@ -1964,11 +1965,8 @@ export function ExternalMailListView({
                 {lastSyncUnix && lastSyncUnix > 0 ? (
                   <span className="truncate opacity-80">
                     {t("webmail_next.external_mail.last_sync", {
-                      time: new Date(lastSyncUnix * 1000).toLocaleTimeString(
-                        locale || undefined,
-                        { hour: "2-digit", minute: "2-digit" },
-                      ),
-                      defaultValue: `Last synced ${new Date(lastSyncUnix * 1000).toLocaleTimeString()}`,
+                      time: formatH23Time(lastSyncUnix),
+                      defaultValue: `Last synced ${formatH23Time(lastSyncUnix)}`,
                     })}
                   </span>
                 ) : null}

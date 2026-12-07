@@ -21,6 +21,7 @@ import {
   deleteMailboxSession,
   getMailboxAddress,
 } from "@/features/webmail/mailbox-api";
+import { purgeClientSessionCaches } from "@/lib/query-client";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -105,16 +106,12 @@ export function AccountMenu({
       await onSignOut();
       return;
     }
-    if (auth) {
-      await auth.logout();
-      navigate("/console/login");
-      return;
-    }
     try {
-      await deleteMailboxSession();
+      await Promise.allSettled([deleteMailboxSession(), auth?.logout()]);
     } finally {
       clearMailboxSession();
-      navigate("/webmail/login", { replace: true });
+      purgeClientSessionCaches();
+      navigate(auth ? "/console/login" : "/login", { replace: true });
     }
   };
 

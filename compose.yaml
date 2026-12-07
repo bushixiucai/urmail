@@ -300,6 +300,12 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/sites:/srv/urmail/sites
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/urmail/agent.sock"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   # host network：保源 IP 与投递语义（plan 裁定⑥）。使用 agent 渲染配置卷。
   postfix:
@@ -406,6 +412,12 @@ services:
       - --path.rootfs=/host
     volumes:
       - /:/host:ro,rslave
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${URMAIL_NODE_EXPORTER_PORT:-9100}/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   prometheus:
     image: prom/prometheus:v2.53.0
@@ -432,6 +444,12 @@ services:
       # file. Read-only; no token is created or read in this tree.
       - ${URMAIL_DATA_ROOT:-./data}/config/prometheus:/etc/prometheus/conf:ro
       - ${URMAIL_DATA_ROOT:-./data}/prometheus:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${URMAIL_PROMETHEUS_PORT:-9090}/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
 
   # Pushgateway (probe-metric intake, QA d090fa8c dependency closure):
   # isolated INTERNAL write/scrape endpoint only — no published ports; the
@@ -502,6 +520,12 @@ services:
       - ./compose/alertmanager/entrypoint.sh:/etc/alertmanager/entrypoint.sh:ro
       - ./compose/alertmanager/telegram.tmpl:/etc/alertmanager/telegram.tmpl:ro
       - ${URMAIL_DATA_ROOT:-./data}/alertmanager:/alertmanager
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${URMAIL_ALERTMANAGER_PORT:-9093}/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   grafana:
     image: grafana/grafana:11.3.0

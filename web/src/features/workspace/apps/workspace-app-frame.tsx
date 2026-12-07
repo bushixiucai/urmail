@@ -10,7 +10,13 @@ import { cn } from "@/lib/utils";
 
 export const PLUGIN_UI_BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
 const DEFAULT_APP_SLOT = "workspace.app@1";
-const DEFAULT_APP_ENTRY = "ui/index.html";
+const DEFAULT_APP_ENTRY = "index.html";
+const DEFAULT_SANDBOX = "allow-scripts allow-forms";
+const SAFE_SANDBOX_TOKENS = new Set([
+  "allow-scripts",
+  "allow-forms",
+  "allow-popups",
+]);
 const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 2400;
 const DEFAULT_IFRAME_HEIGHT = 640;
@@ -63,6 +69,7 @@ export interface WorkspaceAppSlotInfo {
   iframe_url?: string;
   title?: string;
   title_key?: string;
+  sandbox?: string | string[];
 }
 
 export interface WorkspaceAppFrameProps {
@@ -94,7 +101,10 @@ function clampHeight(height: number): number {
 }
 
 function sanitizeEntryPath(raw: string | undefined): string {
-  const trimmed = (raw ?? "").trim().replace(/^\/+/, "");
+  const trimmed = (raw ?? "")
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/^ui\/+/, "");
   if (!trimmed) return DEFAULT_APP_ENTRY;
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return DEFAULT_APP_ENTRY;
   const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? "";
@@ -102,6 +112,23 @@ function sanitizeEntryPath(raw: string | undefined): string {
     return DEFAULT_APP_ENTRY;
   }
   return trimmed;
+}
+
+export function resolveWorkspaceAppSandbox(
+  slots?: WorkspaceAppSlotInfo[],
+  slotName: string = DEFAULT_APP_SLOT,
+): string {
+  const matchedSlot = slots?.find(
+    (item) => item.slot === slotName || item.id === slotName,
+  );
+  const raw = matchedSlot?.sandbox;
+  if (!raw) return DEFAULT_SANDBOX;
+  const tokens = (Array.isArray(raw) ? raw : raw.split(/\s+/))
+    .map((token) => token.trim())
+    .filter((token) => SAFE_SANDBOX_TOKENS.has(token));
+  return tokens.length > 0
+    ? Array.from(new Set(tokens)).join(" ")
+    : DEFAULT_SANDBOX;
 }
 
 export function resolveWorkspaceAppEntry(
@@ -247,6 +274,11 @@ export function WorkspaceAppFrame({
     const entryPath = resolveWorkspaceAppEntry(entry, slots, slot);
     return `/_plugin-ui/${encodeURIComponent(pluginId)}/${entryPath}`;
   }, [pluginId, entry, slots, slot]);
+
+  const sandboxAttr = useMemo(
+    () => resolveWorkspaceAppSandbox(slots, slot),
+    [slots, slot],
+  );
 
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
@@ -423,7 +455,7 @@ export function WorkspaceAppFrame({
       ref={iframeRef}
       title={title ?? pluginId}
       src={src}
-      sandbox="allow-scripts allow-forms"
+      sandbox={sandboxAttr}
       referrerPolicy="no-referrer"
       style={{ height: `${height}px` }}
       className={cn(

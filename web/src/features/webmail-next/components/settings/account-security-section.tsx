@@ -165,7 +165,7 @@ export function AccountSecuritySection() {
         if (remain <= 0) {
           clearInterval(interval);
           clearMailboxSession();
-          window.location.href = "/webmail/login";
+          window.location.href = "/login";
         }
       }, 1000);
     } catch (err: unknown) {
@@ -239,7 +239,8 @@ export function AccountSecuritySection() {
                 type="button"
                 onClick={() => setShowOldPassword((prev) => !prev)}
                 className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title="Toggle visibility"
+                title={t("settings.security.toggle_visibility", "Toggle visibility")}
+                aria-label={t("settings.security.toggle_visibility", "Toggle visibility")}
               >
                 {showOldPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -268,7 +269,8 @@ export function AccountSecuritySection() {
                 type="button"
                 onClick={() => setShowNewPassword((prev) => !prev)}
                 className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title="Toggle visibility"
+                title={t("settings.security.toggle_visibility", "Toggle visibility")}
+                aria-label={t("settings.security.toggle_visibility", "Toggle visibility")}
               >
                 {showNewPassword ? (
                   <EyeOff className="w-4 h-4" />

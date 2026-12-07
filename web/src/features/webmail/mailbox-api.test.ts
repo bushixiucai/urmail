@@ -461,7 +461,7 @@ it("broadcasts session expiry once on 401 and clears the session (single flight)
     ]);
     expect(sink).toHaveBeenCalledTimes(1);
     expect(sink).toHaveBeenCalledWith({
-      loginPath: "/webmail/login",
+      loginPath: "/login",
       returnTo: expect.stringMatching(/^\//),
     });
     expect(getMailboxToken()).toBeNull();

@@ -381,12 +381,13 @@ export function WorkspaceSettingsPage() {
       </aside>
 
       {/* Right content panel */}
-      <main
+      <div
         data-testid="workspace-settings-content"
         className="flex-1 overflow-y-auto p-6"
       >
         <div className="mx-auto max-w-3xl">
           <Suspense
+            key={activeTab}
             fallback={
               <div className="space-y-3 py-4">
                 <div className="h-5 w-40 rounded bg-muted animate-pulse" />
@@ -612,7 +613,7 @@ export function WorkspaceSettingsPage() {
             ) : null}
           </Suspense>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

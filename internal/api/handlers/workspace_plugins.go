@@ -153,6 +153,9 @@ func (h *WorkspacePluginsHandler) RegisterMailboxRoutes(r gin.IRouter) {
 
 // GetVisibility handles GET /plugins/:id/visibility.
 func (h *WorkspacePluginsHandler) GetVisibility(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	pluginID := strings.TrimSpace(c.Param("id"))
 	if pluginID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "plugin id is required"})
@@ -185,6 +188,9 @@ func (h *WorkspacePluginsHandler) GetVisibility(c *gin.Context) {
 
 // PutVisibility handles PUT /plugins/:id/visibility.
 func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	pluginID := strings.TrimSpace(c.Param("id"))
 	if pluginID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "plugin id is required"})
@@ -406,29 +412,42 @@ func (h *WorkspacePluginsHandler) GrantWorkspaceApp(c *gin.Context) {
 		return
 	}
 
-	dedupedScopes := make([]string, 0, len(req.Scopes))
-	seen := make(map[string]struct{}, len(req.Scopes))
-	for _, s := range req.Scopes {
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			continue
-		}
-		if !slices.Contains(rec.Manifest.DelegatedScopes, trimmed) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "requested scope is not declared in plugin delegated_scopes"})
-			return
-		}
-		if _, dup := seen[trimmed]; !dup {
-			seen[trimmed] = struct{}{}
-			dedupedScopes = append(dedupedScopes, trimmed)
+	var dedupedScopes []string
+	if req.Scopes == nil {
+		dedupedScopes = slices.Clone(rec.Manifest.DelegatedScopes)
+	} else {
+		dedupedScopes = make([]string, 0, len(req.Scopes))
+		seen := make(map[string]struct{}, len(req.Scopes))
+		for _, s := range req.Scopes {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				continue
+			}
+			if !slices.Contains(rec.Manifest.DelegatedScopes, trimmed) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "requested scope is not declared in plugin delegated_scopes"})
+				return
+			}
+			if _, dup := seen[trimmed]; !dup {
+				seen[trimmed] = struct{}{}
+				dedupedScopes = append(dedupedScopes, trimmed)
+			}
 		}
 	}
 
-	grant, err := access.GrantScopes(ctx, sess.TenantID, sess.MailboxID, pluginID, dedupedScopes)
+	grant, err := access.GrantScopes(ctx, sess.TenantID, sess.MailboxID, rec.ID, dedupedScopes)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record grant"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"grant": grant})
+	recordPlatformAudit(c.Request.Context(), h.PlatformPool, c, sess.TenantID, 0, "workspace.app.grant", "plugin", rec.ID, gin.H{
+		"outcome":        "succeeded",
+		"mailbox_id":     sess.MailboxID,
+		"granted_scopes": grant.GrantedScopes,
+	})
+	c.JSON(http.StatusOK, gin.H{
+		"grant":              grant,
+		"added_to_workspace": grant.AddedToWorkspace,
+	})
 }
 
 // RevokeWorkspaceApp handles DELETE /workspace/apps/:plugin_id/grant.
@@ -456,6 +475,10 @@ func (h *WorkspacePluginsHandler) RevokeWorkspaceApp(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke grant"})
 		return
 	}
+	recordPlatformAudit(c.Request.Context(), h.PlatformPool, c, sess.TenantID, 0, "workspace.app.revoke", "plugin", pluginID, gin.H{
+		"outcome":    "succeeded",
+		"mailbox_id": sess.MailboxID,
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"plugin_id":          pluginID,
 		"added_to_workspace": false,

@@ -616,8 +616,9 @@ func (r *PluginRuntime) GetUIFile(rel string) (StaticFile, bool) {
 		}
 	}
 	cleaned := path.Clean("/" + trimmed)
-	cleaned = strings.TrimLeft(cleaned, "/")
-	if cleaned == "" || cleaned == "." {
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	cleaned = strings.TrimPrefix(cleaned, "ui/")
+	if cleaned == "ui" || cleaned == "" || cleaned == "." {
 		cleaned = "index.html"
 	}
 	if f, ok := r.uiFiles[cleaned]; ok {

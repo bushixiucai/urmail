@@ -110,7 +110,9 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 		UpdatedAt:   s.now().UTC(),
 		IntervalSec: int64(interval.Seconds()),
 	}
-	_ = s.writeHealthLocked()
+	if err := s.writeHealthLocked(); err != nil && s.Logger != nil {
+		s.Logger.Warn("failed to write backup scheduler health", "error", err)
+	}
 	s.mu.Unlock()
 
 	go func() {
@@ -123,13 +125,19 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 				s.mu.Lock()
 				s.health.Status = "stopped"
 				s.health.UpdatedAt = s.now().UTC()
-				_ = s.writeHealthLocked()
+				if err := s.writeHealthLocked(); err != nil && s.Logger != nil {
+					s.Logger.Warn("failed to write backup scheduler health on stop", "error", err)
+				}
 				s.mu.Unlock()
 				return
 			case <-ticker.C:
-				_ = s.RunOnce(loopCtx, "timer")
+				if err := s.RunOnce(loopCtx, "timer"); err != nil && s.Logger != nil {
+					s.Logger.Warn("scheduled backup run failed", "trigger", "timer", "error", err)
+				}
 			case <-s.triggerCh:
-				_ = s.RunOnce(loopCtx, "manual")
+				if err := s.RunOnce(loopCtx, "manual"); err != nil && s.Logger != nil {
+					s.Logger.Warn("manual backup run failed", "trigger", "manual", "error", err)
+				}
 			}
 		}
 	}()

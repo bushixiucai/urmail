@@ -261,6 +261,7 @@ func New(opts Options) *gin.Engine {
 	adminAccessStore := middleware.NewPGAdminAccessStore(opts.PlatformPool)
 	authHandler := handlers.NewAuthHandler(authStore)
 	authHandler.AdminStore = adminAccessStore
+	authHandler.PlatformPool = opts.PlatformPool
 	authHandler.Secrets = opts.Secrets
 	authHandler.PanelDomain = opts.PrimaryDomain
 	authHandler.Issuer = opts.AppName
@@ -691,6 +692,7 @@ func New(opts Options) *gin.Engine {
 			AdminStore:   adminAccessStore,
 			Secrets:      opts.Secrets,
 		}
+		authHandler.Mailbox = mailboxNative
 
 		// Public Auth
 		authGroup := v1.Group("/auth")
@@ -712,6 +714,8 @@ func New(opts Options) *gin.Engine {
 			authGroup.GET("/mfa/push/:id", authHandler.PushMFAStatus)
 		}
 
+		enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") || strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
+
 		// Platform administration. These routes deliberately run outside
 		// RequireTenantTx: the platform role is cross-tenant by design.
 		if authStore != nil && platformQueries != nil {
@@ -719,11 +723,11 @@ func New(opts Options) *gin.Engine {
 			metrics := engine.Group("")
 			metrics.Use(middleware.RequireAuth(authStore))
 			metrics.Use(middleware.AttachAdminAccess(adminAccessStore))
+			metrics.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			metrics.Use(middleware.RequirePermission(rbac.PermMonitoringRead))
 			metrics.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 			// Multi-admin management & granular RBAC routes.
-			enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") || strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
 			adminHandler := handlers.NewAdminsHandler(opts.PlatformPool)
 			admins := v1.Group("/admins")
 			admins.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
@@ -793,14 +797,14 @@ func New(opts Options) *gin.Engine {
 		if opts.Audit != nil {
 			dnsPrepared.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
-		dnsPrepared.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF(), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.Preflight, middleware.RequireTenantTx(opts.AppPool, opts.Logger), middleware.RequirePermission(rbac.PermDomainsWrite))
+		dnsPrepared.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF(), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey), dnsPlanHandler.Preflight, middleware.RequireTenantTx(opts.AppPool, opts.Logger), middleware.RequirePermission(rbac.PermDomainsWrite))
 		dnsPrepared.PUT("/domains/:id/dns/credentials", dnsPlanHandler.SaveCredential)
 		dnsPrepared.POST("/domains/:id/dns/plans", dnsPlanHandler.Preview)
 		dnsPrepared.POST("/domains/:id/dns/plans/:plan/reconcile", dnsPlanHandler.Reconcile)
 
 		// Network probes own short repository transactions, not a request-long tx.
 		probes := v1.Group("")
-		probes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF(), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey))
+		probes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF(), middleware.RateLimitWindow(5, time.Minute, middleware.TenantRateKey))
 		probes.POST("/domains/:id/verify", middleware.RequirePermission(rbac.PermDomainsWrite), domainHandler.Verify)
 		probes.GET("/domains/:id/dns/status", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), dnsPlanHandler.Status)
 		probes.POST("/domains/:id/dns/check", middleware.RequirePermission(rbac.PermDomainsWrite), dnsPlanHandler.Check)
@@ -850,7 +854,7 @@ func New(opts Options) *gin.Engine {
 		if opts.Audit != nil {
 			systemProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
-		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireCSRF())
+		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
 		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
 		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
 		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
@@ -891,6 +895,7 @@ func New(opts Options) *gin.Engine {
 		}
 		platformOps.Use(middleware.RequireAuth(authStore))
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
+		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())
 		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
 		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
@@ -912,6 +917,7 @@ func New(opts Options) *gin.Engine {
 		}
 		protected.Use(middleware.RequireAuth(authStore))
 		protected.Use(middleware.AttachAdminAccess(adminAccessStore))
+		protected.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		protected.Use(middleware.RequireTenantTx(opts.AppPool, opts.Logger))
 		protected.Use(middleware.RequireCSRF())
 		{

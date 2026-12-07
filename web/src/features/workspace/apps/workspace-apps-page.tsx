@@ -34,7 +34,8 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { getMailboxAddress, mailboxRequest } from "@/features/webmail/mailbox-api";
+import { clearApiEtagCache } from "@/lib/api/client";
 import {
   WorkspaceAppFrame,
   type WorkspaceAppSlotInfo,
@@ -121,7 +122,7 @@ export function normalizeWorkspaceApps(
       return {
         ...item,
         plugin_id: pluginId,
-        connected: Boolean(item.connected ?? item.added_to_workspace ?? false),
+        connected: Boolean(item.connected || item.added_to_workspace),
         publisher: item.publisher?.trim() || undefined,
         description: item.description?.trim() || undefined,
         version: item.version?.trim() || undefined,
@@ -150,8 +151,9 @@ export function WorkspaceAppsPage() {
   const [consentTarget, setConsentTarget] =
     useState<NormalizedWorkspaceAppItem | null>(null);
 
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const appsQuery = useQuery({
-    queryKey: WORKSPACE_APPS_QUERY_KEY,
+    queryKey: [...WORKSPACE_APPS_QUERY_KEY, mailboxScope],
     queryFn: async () => {
       const res = await mailboxRequest<WorkspaceAppsResponse>(
         "/api/v1/mailbox/workspace/apps",
@@ -180,7 +182,9 @@ export function WorkspaceAppsPage() {
       );
     },
     onSuccess: async (_res, app) => {
+      clearApiEtagCache();
       await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
       toast.success(
         t("workspace.apps.grant_success", {
           name: getAppDisplayName(app),
@@ -204,7 +208,9 @@ export function WorkspaceAppsPage() {
       );
     },
     onSuccess: async (_res, app) => {
+      clearApiEtagCache();
       await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
       toast.success(
         t("workspace.apps.revoke_success", {
           name: getAppDisplayName(app),

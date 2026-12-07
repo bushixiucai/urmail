@@ -4,6 +4,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -88,8 +89,19 @@ func AccessLog(logger *zap.Logger) gin.HandlerFunc {
 		if userID, ok := GetUserID(c); ok {
 			fields = append(fields, zap.Int64("user_id", userID))
 		}
+		status := c.Writer.Status()
+		if status >= 200 && status < 400 && isQuietAccessLogPath(c.Request.URL.Path) {
+			logger.Debug("http request", fields...)
+			return
+		}
 		logger.Info("http request", fields...)
 	}
+}
+
+func isQuietAccessLogPath(path string) bool {
+	return path == "/api/v1/healthz" ||
+		path == "/internal/metrics" ||
+		strings.HasPrefix(path, "/api/plugin/v1/kv/")
 }
 
 // Timeout aborts requests that outlive the given budget.

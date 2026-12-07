@@ -39,9 +39,11 @@ import {
 } from "@/components/brand/public-brand";
 import {
   clearMailboxSession,
+  deleteMailboxSession,
   getMailboxAddress,
   getMailboxToken,
 } from "@/features/webmail/mailbox-api";
+import { purgeClientSessionCaches } from "@/lib/query-client";
 import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
@@ -187,6 +189,7 @@ export function WorkspaceShell() {
     return () => {
       if (typeof document !== "undefined") {
         document.getElementById("urmail-theme-tokens")?.remove();
+        document.documentElement.removeAttribute("data-urmail-skin");
       }
     };
   }, []);
@@ -334,11 +337,13 @@ export function WorkspaceShell() {
 
   const handleSignOut = async () => {
     setUserMenuOpen(false);
-    clearMailboxSession();
-    if (auth?.logout) {
-      await auth.logout();
+    try {
+      await Promise.allSettled([deleteMailboxSession(), auth?.logout()]);
+    } finally {
+      clearMailboxSession();
+      purgeClientSessionCaches();
+      navigate("/login", { replace: true });
     }
-    navigate("/login", { replace: true });
   };
 
   const resolvedTheme = themeCtx?.resolvedTheme ?? "light";

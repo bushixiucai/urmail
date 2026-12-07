@@ -127,6 +127,28 @@ func TestBackupConditionsThresholds(t *testing.T) {
 	}
 }
 
+func TestBackupConditionsZeroNowFallback(t *testing.T) {
+	old := time.Now().UTC().Add(-27 * time.Hour)
+	stale, failed := BackupConditions(BackupObservation{
+		AvailableState: true,
+		LatestState:    "success",
+		LastSuccessAt:  &old,
+	})
+	if !stale || failed {
+		t.Fatalf("zero Now with 27h-old backup must fire telemetry_backup_stale: stale=%v failed=%v", stale, failed)
+	}
+
+	fresh := time.Now().UTC().Add(-time.Hour)
+	stale, failed = BackupConditions(BackupObservation{
+		AvailableState: true,
+		LatestState:    "success",
+		LastSuccessAt:  &fresh,
+	})
+	if stale || failed {
+		t.Fatalf("zero Now with 1h-old backup must not fire stale: stale=%v failed=%v", stale, failed)
+	}
+}
+
 func TestConditionsIncludeBackupKinds(t *testing.T) {
 	observation := healthyObservation()
 	conditions, _ := Conditions(observation, DefaultThresholds())

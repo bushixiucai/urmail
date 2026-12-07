@@ -508,5 +508,27 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 		if listResp.Apps[1].AddedToWorkspace || !listResp.Apps[1].NeedsConsent || len(listResp.Apps[1].GrantedScopes) != 0 {
 			t.Fatalf("expected revoked visible-app needing consent again, got %+v", listResp.Apps[1])
 		}
+
+		// 8. Grant without explicit scopes defaults to all declared delegated_scopes
+		reqEmptyGrant := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/workspace/apps/visible-app/grant",
+			bytes.NewBufferString(`{}`),
+		)
+		reqEmptyGrant.Header.Set("Content-Type", "application/json")
+		recEmptyGrant := httptest.NewRecorder()
+		rAuth.ServeHTTP(recEmptyGrant, reqEmptyGrant)
+		if recEmptyGrant.Code != http.StatusOK {
+			t.Fatalf("expected 200 on empty-body grant, got %d body=%s", recEmptyGrant.Code, recEmptyGrant.Body.String())
+		}
+		recAfterEmptyGrant := httptest.NewRecorder()
+		rAuth.ServeHTTP(recAfterEmptyGrant, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/workspace/apps", nil))
+		if err := json.Unmarshal(recAfterEmptyGrant.Body.Bytes(), &listResp); err != nil {
+			t.Fatalf("decode apps after empty grant: %v", err)
+		}
+		if !listResp.Apps[1].AddedToWorkspace || listResp.Apps[1].NeedsConsent || len(listResp.Apps[1].GrantedScopes) != 2 {
+			t.Fatalf("expected empty-body grant to satisfy all delegated_scopes, got %+v", listResp.Apps[1])
+		}
 	})
 }

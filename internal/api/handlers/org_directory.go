@@ -131,6 +131,9 @@ func (h *OrgDirectoryHandler) GetDepartmentTree(c *gin.Context) {
 
 // CreateDepartment creates a new department.
 func (h *OrgDirectoryHandler) CreateDepartment(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -149,6 +152,9 @@ func (h *OrgDirectoryHandler) CreateDepartment(c *gin.Context) {
 
 // UpdateDepartment updates an existing department.
 func (h *OrgDirectoryHandler) UpdateDepartment(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -171,6 +177,9 @@ func (h *OrgDirectoryHandler) UpdateDepartment(c *gin.Context) {
 
 // DeleteDepartment deletes a department by ID.
 func (h *OrgDirectoryHandler) DeleteDepartment(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -213,6 +222,9 @@ type assignDepartmentMemberReq struct {
 
 // AssignDepartmentMember assigns a mailbox to a department.
 func (h *OrgDirectoryHandler) AssignDepartmentMember(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -240,6 +252,9 @@ func (h *OrgDirectoryHandler) AssignDepartmentMember(c *gin.Context) {
 
 // RemoveDepartmentMember removes a mailbox from a department.
 func (h *OrgDirectoryHandler) RemoveDepartmentMember(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -276,6 +291,9 @@ func (h *OrgDirectoryHandler) ListGroups(c *gin.Context) {
 
 // CreateGroup creates a new organization group.
 func (h *OrgDirectoryHandler) CreateGroup(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -294,6 +312,9 @@ func (h *OrgDirectoryHandler) CreateGroup(c *gin.Context) {
 
 // UpdateGroup updates an existing organization group.
 func (h *OrgDirectoryHandler) UpdateGroup(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -316,6 +337,9 @@ func (h *OrgDirectoryHandler) UpdateGroup(c *gin.Context) {
 
 // DeleteGroup deletes an organization group.
 func (h *OrgDirectoryHandler) DeleteGroup(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -357,6 +381,9 @@ type addGroupMemberReq struct {
 
 // AddGroupMember adds a mailbox to an organization group.
 func (h *OrgDirectoryHandler) AddGroupMember(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -383,6 +410,9 @@ func (h *OrgDirectoryHandler) AddGroupMember(c *gin.Context) {
 
 // RemoveGroupMember removes a mailbox from an organization group.
 func (h *OrgDirectoryHandler) RemoveGroupMember(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -420,6 +450,9 @@ type updateDirectorySettingsReq struct {
 
 // UpdateDirectorySettings updates the directory visibility policy.
 func (h *OrgDirectoryHandler) UpdateDirectorySettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}

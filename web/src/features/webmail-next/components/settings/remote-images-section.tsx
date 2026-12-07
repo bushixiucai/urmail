@@ -196,7 +196,7 @@ export function RemoteImagesSection({
           <p className="leading-relaxed">
             {t(
               "settings.privacy.remote_images_warning",
-              "Privacy Warning: Requesting remote images discloses your email open time, IP address, ISP, and device client metadata to the sender or third parties, which can be used to track reads.",
+              "Requesting remote images discloses your email open time, IP address, ISP, and device client metadata to the sender or third parties, which can be used to track reads.",
             )}
           </p>
         </div>
@@ -372,7 +372,10 @@ export function RemoteImagesSection({
             type="text"
             value={ruleValue}
             onChange={(e) => setRuleValue(e.target.value)}
-            placeholder="sender@example.com or example.com"
+            placeholder={t(
+              "settings.privacy.sender_rule_placeholder",
+              "sender@example.com or example.com",
+            )}
             className="flex-1 min-w-[180px] h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
           />
           <select

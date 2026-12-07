@@ -265,7 +265,10 @@ export function ForwardingSection() {
                 type="email"
                 value={newTargetEmail}
                 onChange={(e) => setNewTargetEmail(e.target.value)}
-                placeholder="backup@gmail.com"
+                placeholder={t(
+                  "settings.forwarding.target_placeholder",
+                  "backup@example.com",
+                )}
                 className="flex-1 h-8 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
               <button
@@ -462,7 +465,10 @@ export function ForwardingSection() {
                   type="email"
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
-                  placeholder="colleague@domain.com"
+                  placeholder={t(
+                    "settings.forwarding.forward_placeholder",
+                    "colleague@example.com",
+                  )}
                   className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>

@@ -164,10 +164,48 @@ describe("WorkspaceShell", () => {
 
       await waitFor(() => {
         expect(document.getElementById("urmail-theme-tokens")).toBeTruthy();
+        expect(document.documentElement.getAttribute("data-urmail-skin")).toBe(
+          "active",
+        );
       });
 
       unmount();
       expect(document.getElementById("urmail-theme-tokens")).toBeNull();
+      expect(document.documentElement.getAttribute("data-urmail-skin")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("purges mailbox session, auth session, and client caches on sign-out", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    window.localStorage.setItem("urmail_ai_todo_99_0", "true");
+    window.sessionStorage.setItem("urmail.webmail.list-scroll:INBOX", "120");
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/workspace/mail"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route path="mail" element={<div>Mail App View</div>} />
+            </Route>
+            <Route path="/login" element={<div data-testid="login-page" />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId("workspace-user-menu-btn"));
+      fireEvent.click(screen.getByTestId("workspace-sign-out"));
+
+      await waitFor(() => {
+        expect(authState.logout).toHaveBeenCalled();
+        expect(screen.getByTestId("login-page")).toBeTruthy();
+      });
+      expect(window.localStorage.getItem("urmail_ai_todo_99_0")).toBeNull();
+      expect(
+        window.sessionStorage.getItem("urmail.webmail.list-scroll:INBOX"),
+      ).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

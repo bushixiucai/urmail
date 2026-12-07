@@ -1,5 +1,7 @@
-import { Suspense } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Suspense, useEffect, useState } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient, purgeClientSessionCaches } from "@/lib/query-client";
+import { clearAuth } from "@/lib/api/client";
 import {
   BrowserRouter,
   Outlet,
@@ -20,7 +22,11 @@ import {
 } from "@/app/app-error-boundary";
 import { ConsoleLayout } from "@/app/layouts/console-layout";
 import { ForbiddenState } from "@/components/console";
-import { hasMailboxSession } from "@/features/webmail/mailbox-api";
+import {
+  clearMailboxSession,
+  getMailboxToken,
+  hasMailboxSession,
+} from "@/features/webmail/mailbox-api";
 
 const LoginPage = lazyWithRetry(() =>
   import("@/features/auth/login-page").then((m) => ({ default: m.LoginPage })),
@@ -207,16 +213,6 @@ const HomePage = lazyWithRetry(() =>
   })),
 );
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
-
 function RouteFallback() {
   const { t } = useTranslation();
   return (
@@ -316,9 +312,52 @@ function MailAliasRoute() {
 }
 
 function WorkspaceGuard() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const { t } = useTranslation();
-  if (hasMailboxSession()) {
+  const [identityMismatch, setIdentityMismatch] = useState(false);
+
+  const hasSession = hasMailboxSession();
+  const authEmail = user?.email?.trim().toLowerCase() ?? "";
+
+  useEffect(() => {
+    if (!isAuthenticated || !authEmail || !hasSession) return;
+    if (typeof fetch !== "function") return;
+    let cancelled = false;
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const token = getMailboxToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    void fetch("/api/v1/mailbox/me", {
+      credentials: "include",
+      headers,
+    })
+      .then(async (res) => {
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as { address?: string } | null;
+        const mbAddress =
+          typeof data?.address === "string"
+            ? data.address.trim().toLowerCase()
+            : "";
+        if (mbAddress && mbAddress !== authEmail) {
+          clearMailboxSession({ silent: true });
+          clearAuth({ keepMailbox: false });
+          purgeClientSessionCaches();
+          setIdentityMismatch(true);
+        }
+      })
+      .catch(() => {
+        // Ignore transient network errors
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, authEmail, hasSession]);
+
+  if (identityMismatch) {
+    return <Navigate to="/login" replace />;
+  }
+  if (hasSession) {
     return <WorkspaceShell />;
   }
   if (isLoading) {

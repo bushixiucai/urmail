@@ -581,9 +581,11 @@ export function WebmailNextWorkbench({
   // B2-3：列表批量条激活时写信 FAB 上移让位（批量条 <md 固定底部）。
   const [bulkActive, setBulkActive] = useState(false);
 
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+
   // 1a. Fetch mailbox settings for account preferences (allow_all_remote_images)
   const { data: mailboxSettings, refetch: refetchSettings } = useQuery({
-    queryKey: ["webmail", "settings"],
+    queryKey: ["webmail", "settings", mailboxScope],
     queryFn: async () => {
       const generation = settingsGenerationRef.current;
       const data = await getMailboxSettings();
@@ -592,6 +594,7 @@ export function WebmailNextWorkbench({
         const cached = queryClient.getQueryData<MailboxSettingsView>([
           "webmail",
           "settings",
+          mailboxScope,
         ]);
         if (cached) return cached;
       }
@@ -619,7 +622,7 @@ export function WebmailNextWorkbench({
       setConfirmedGlobalAllow(next);
       setPolicyGeneration(nextPolicyGeneration);
       queryClient.setQueryData<MailboxSettingsView | undefined>(
-        ["webmail", "settings"],
+        ["webmail", "settings", mailboxScope],
         (current) => {
           if (!current) return current;
           return {
@@ -656,7 +659,7 @@ export function WebmailNextWorkbench({
         setConfirmedGlobalAllow(confirmed);
         if (!confirmed) {
           queryClient.setQueryData<MailboxSettingsView | undefined>(
-            ["webmail", "settings"],
+            ["webmail", "settings", mailboxScope],
             (current) => {
               if (!current) return current;
               return {
@@ -700,7 +703,7 @@ export function WebmailNextWorkbench({
 
   // 1b. Fetch folders
   const { data: folderData, refetch: refetchFolders } = useQuery({
-    queryKey: ["webmail", "folders"],
+    queryKey: ["webmail", "folders", mailboxScope],
     queryFn: () => listFolders({ withCounts: true }),
     retry: (count, error) => {
       if (error instanceof ApiRequestError && error.status === 401) {
@@ -827,7 +830,7 @@ export function WebmailNextWorkbench({
       : getFolderDisplayName(activeFolder, folders, t);
 
   const { data: quotaData } = useQuery({
-    queryKey: ["webmail", "quota"],
+    queryKey: ["webmail", "quota", mailboxScope],
     queryFn: () => getMailboxQuota(),
     retry: false,
     staleTime: 60_000,
@@ -884,7 +887,7 @@ export function WebmailNextWorkbench({
   ]);
 
   const scheduledQuery = useQuery({
-    queryKey: ["webmail", "scheduled"],
+    queryKey: ["webmail", "scheduled", mailboxScope],
     queryFn: ({ signal }) => listScheduledSends(signal),
     enabled: isScheduledView,
     staleTime: 10_000,
@@ -895,6 +898,7 @@ export function WebmailNextWorkbench({
       "webmail",
       "mail-sources",
       "unified-inbox",
+      mailboxScope,
       mailSources.map((s) => s.id),
       debouncedText,
       extUnreadOnly,
@@ -926,6 +930,7 @@ export function WebmailNextWorkbench({
       "webmail",
       "mail-sources",
       "native-inbox",
+      mailboxScope,
       inboxEnc,
       debouncedText,
     ],
@@ -950,6 +955,7 @@ export function WebmailNextWorkbench({
       "webmail",
       "mail-sources",
       "messages",
+      mailboxScope,
       activeSourceFolder?.sourceId ?? "",
       activeSourceFolder?.accountId ?? "",
       activeSourceFolder?.folderId ?? "",
@@ -1240,7 +1246,7 @@ export function WebmailNextWorkbench({
   ]);
 
   const labelsQuery = useQuery({
-    queryKey: ["webmail", "labels"],
+    queryKey: ["webmail", "labels", mailboxScope],
     queryFn: ({ signal }) => listMailboxLabels(signal),
     enabled: hasMailboxSession(),
     retry: false,
@@ -1249,7 +1255,7 @@ export function WebmailNextWorkbench({
   const labels = labelsQuery.data?.labels ?? [];
 
   const snoozesQuery = useQuery({
-    queryKey: ["webmail", "snoozes"],
+    queryKey: ["webmail", "snoozes", mailboxScope],
     queryFn: ({ signal }) => listMailboxSnoozes(signal),
     enabled: isSnoozedView && hasMailboxSession(),
     retry: false,
@@ -1261,7 +1267,7 @@ export function WebmailNextWorkbench({
   // the gated endpoint otherwise fires 1-2 diagnostics per page load.
   const { data: rulesData, refetch: refetchRules } = useQuery<MailboxRulesView>(
     {
-      queryKey: ["webmail", "rules"],
+      queryKey: ["webmail", "rules", mailboxScope],
       queryFn: () => getMailboxRules(),
       enabled: hasMailboxSession(),
       retry: false,
@@ -1375,8 +1381,9 @@ export function WebmailNextWorkbench({
       sortOrder,
       activeQuery,
       isCrossFolder,
+      mailboxScope,
     ],
-    [isCrossFolder, activeFolder, sortKey, sortOrder, activeQuery],
+    [isCrossFolder, activeFolder, sortKey, sortOrder, activeQuery, mailboxScope],
   );
 
   const {
@@ -1847,6 +1854,7 @@ export function WebmailNextWorkbench({
       authSource,
       policyGeneration,
       opened?.validity,
+      mailboxScope,
     ],
     queryFn: async ({ signal }) => {
       if (selectedUid === null) return null;
@@ -2377,7 +2385,7 @@ export function WebmailNextWorkbench({
 
     if (toggledCount > 0) {
       queryClient.setQueryData<{ folders: MailboxFolder[] }>(
-        ["webmail", "folders"],
+        ["webmail", "folders", mailboxScope],
         (current) => {
           if (!current?.folders?.length) return current;
           let changed = false;
@@ -3656,7 +3664,11 @@ export function WebmailNextWorkbench({
 
   return (
     <div
-      className="webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden"
+      className={
+        embeddedInWorkspace
+          ? "webmail-vellum-root h-full w-full min-w-0 flex-1 flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden"
+          : "webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--vellum-ground)] text-[var(--vellum-ink)] overflow-hidden"
+      }
       data-radius={radiusOption}
       data-font-stack={fontStackOption}
       data-layout-sidebar={sidebarLayoutOption}

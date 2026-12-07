@@ -327,7 +327,7 @@ export function OrgDirectoryView() {
       </aside>
 
       {/* Right panel: Search + Colleague Cards */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="border-b border-border px-6 py-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -458,7 +458,7 @@ export function OrgDirectoryView() {
             </div>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

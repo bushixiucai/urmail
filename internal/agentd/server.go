@@ -198,12 +198,20 @@ func (s *Server) handle(conn net.Conn) {
 		}
 
 		response := s.execute(request)
-		s.logger.Info("agent operation",
+		attrs := []any{
 			"op", request.Op,
 			"request_id", request.ID,
 			"ok", response.OK,
 			"error_code", errorCode(response),
-		)
+		}
+		switch {
+		case !response.OK:
+			s.logger.Warn("agent operation", attrs...)
+		case isRoutinePollingOp(request.Op):
+			s.logger.Debug("agent operation", attrs...)
+		default:
+			s.logger.Info("agent operation", attrs...)
+		}
 
 		if !s.writeResponse(conn, encoder, response) {
 			return
@@ -267,6 +275,17 @@ func readRequestLine(reader *bufio.Reader, limit int) ([]byte, error) {
 		default:
 			return nil, err
 		}
+	}
+}
+
+// isRoutinePollingOp reports whether op is a read-only telemetry/status poll
+// whose successful calls should be logged at Debug level.
+func isRoutinePollingOp(op string) bool {
+	switch op {
+	case OpMailLogRead, OpHostObserve, OpConfigStatus, OpPostfixQueue:
+		return true
+	default:
+		return false
 	}
 }
 
