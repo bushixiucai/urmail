@@ -42,6 +42,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/notify"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
+	"github.com/bushixiucai/urmail/internal/services/gateway"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/watcher"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -485,6 +486,54 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		ApprovalStore:        approvalStore,
 		PluginInternalSecret: os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"),
 	})
+
+	gw, gwErr := gateway.New(gateway.Options{
+		DatabaseURL:         cfg.DatabaseURL,
+		PlatformDatabaseURL: cfg.DatabaseURLPlatform,
+		PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
+		APIKeyPepper:        os.Getenv("URMAIL_API_KEY_PEPPER"),
+		AgentSocket:         cfg.AgentSocket,
+		CosignPublicKey:     os.Getenv("URMAIL_COSIGN_PUBLIC_KEY"),
+		CosignStrict:        strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_COSIGN_STRICT")), "true"),
+		Logger:              logger.Named("gateway"),
+		UrmaildBaseURL:      "",
+		MCPResourceBaseURL:  baseURL,
+	})
+	if gwErr != nil {
+		return fail(fmt.Errorf("initialize gateway: %w", gwErr))
+	}
+	gw.MountRoutes(engine)
+	gw.StartBackground(ctx)
+	closers = append(closers, gw.Close)
+
+	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
+		_ = os.Remove(sockPath)
+		ln, lerr := net.Listen("unix", sockPath)
+		if lerr != nil {
+			return fail(fmt.Errorf("listen gateway plugin unix socket %s: %w", sockPath, lerr))
+		}
+		_ = os.Chmod(sockPath, 0o660)
+		unixSrv := &http.Server{
+			Handler:           engine,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       60 * time.Second,
+			WriteTimeout:      120 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+		closers = append(closers, func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = unixSrv.Shutdown(shutdownCtx)
+			_ = ln.Close()
+			_ = os.Remove(sockPath)
+		})
+		go func() {
+			logger.Info("gateway plugin unix socket listening", zap.String("path", sockPath))
+			if err := unixSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Warn("gateway plugin unix socket stopped", zap.Error(err))
+			}
+		}()
+	}
 
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,

@@ -29,7 +29,7 @@ func main() {
 
 func run() int {
 	listenAddr := flag.String("listen", envOrDefault("URMAIL_PLUGIN_HOST_LISTEN", ":18082"), "HTTP listen address")
-	gatewayURL := flag.String("gateway-url", envOrDefault("URMAIL_GATEWAY_URL", "http://urmail-gateway:8080"), "urmail-gateway base URL")
+	gatewayURL := flag.String("gateway-url", envOrDefault("URMAIL_GATEWAY_URL", "http://urmaild:8080"), "urmaild gateway base URL")
 	databaseURL := flag.String("database-url", strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")), "PostgreSQL connection URL")
 	internalSecret := flag.String("internal-secret", os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"), "shared internal secret for actions/events")
 	proxyURL := flag.String("outbound-proxy", strings.TrimSpace(os.Getenv("URMAIL_OUTBOUND_PROXY_URL")), "optional HTTP proxy URL for plugin outbound requests")

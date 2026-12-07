@@ -78,8 +78,8 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if strings.Contains(out, "grafana.") {
 		t.Fatalf("deprecated grafana subdomain block rendered:\n%s", out)
 	}
-	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }") {
-		t.Fatalf("missing /api/open/v1/* gateway proxy:\n%s", out)
+	if !strings.Contains(out, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }") {
+		t.Fatalf("missing /api/open/v1/* proxy:\n%s", out)
 	}
 	if strings.Contains(out, "127.0.0.1:18082") {
 		t.Fatalf("hardcoded telegram proxy must not render when PluginRoutes is empty:\n%s", out)
@@ -549,14 +549,14 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		// Explicit protocol & API routes
 		"  handle /.well-known/acme-challenge/* {\n    root * /var/lib/urmail-acme\n    file_server\n  }\n",
 		"  handle /.well-known/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
-		"  handle /.well-known/oauth-authorization-server {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /.well-known/oauth-protected-resource {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /api/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /api/client/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  @mcp path /mcp /mcp/*\n  handle @mcp {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
-		"  handle /oauth/authorize {\n    reverse_proxy 127.0.0.1:8081\n  }\n",
+		"  handle /.well-known/oauth-authorization-server {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /.well-known/oauth-protected-resource {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /api/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /api/client/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  @mcp path /mcp /mcp/*\n  handle @mcp {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
+		"  handle /oauth/authorize {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /caldav/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /Microsoft-Server-ActiveSync {\n    reverse_proxy 127.0.0.1:8080\n  }\n",
 		"  handle /mail/config-v1.1.xml {\n    reverse_proxy 127.0.0.1:8080\n  }\n",

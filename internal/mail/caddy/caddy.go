@@ -265,7 +265,7 @@ func writeInternalBlockRoutes(b *strings.Builder) {
 
 func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes []nginx.PluginRoute) {
 	writePluginRoutes(b, pluginRoutes)
-	fmt.Fprintf(b, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8081\n  }\n")
+	fmt.Fprintf(b, "  handle /api/open/v1/* {\n    reverse_proxy 127.0.0.1:8080\n  }\n")
 	if !staticFrontend {
 		return
 	}
@@ -277,10 +277,10 @@ func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes [
 		"/.well-known/oauth-protected-resource",
 		"/oauth/authorize",
 	} {
-		fmt.Fprintf(b, "  handle %s {\n    reverse_proxy 127.0.0.1:8081\n  }\n", prefix)
+		fmt.Fprintf(b, "  handle %s {\n    reverse_proxy 127.0.0.1:8080\n  }\n", prefix)
 	}
 	b.WriteString("  @mcp path /mcp /mcp/*\n")
-	b.WriteString("  handle @mcp {\n    reverse_proxy 127.0.0.1:8081\n  }\n")
+	b.WriteString("  handle @mcp {\n    reverse_proxy 127.0.0.1:8080\n  }\n")
 	for _, prefix := range []string{
 		"/.well-known/*",
 		"/caldav/*",
