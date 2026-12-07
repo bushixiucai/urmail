@@ -2054,7 +2054,7 @@ export function ExternalMailListView({
                   onBatchDelete(selectedItems);
                   setSelectedKeys(new Set());
                 }}
-                className="px-2 py-1 rounded text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                className="px-2 py-1 rounded text-xs text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
               >
                 {t("webmail_next.delete", "Delete")}
               </button>
@@ -2073,10 +2073,10 @@ export function ExternalMailListView({
       {authWarningAccounts.length > 0 && (
         <div
           data-testid="ext-auth-warning-banner"
-          className="px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200 shrink-0"
+          className="px-3 py-2 border-b border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] flex items-center justify-between gap-2 text-xs text-[var(--vellum-warning-text)] shrink-0"
         >
           <div className="flex items-center gap-1.5 min-w-0">
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--vellum-warning-text)]" />
             <span className="truncate">
               {t("webmail_next.external_mail.auth_warning_banner", {
                 accounts: authWarningAccounts.map((a) => a.email).join(", "),
@@ -2141,7 +2141,7 @@ export function ExternalMailListView({
           <MailListSkeleton rowHeight={isCompact ? 42 : 52} />
         ) : loadError && items.length === 0 ? (
           <div className="p-6 text-center space-y-2">
-            <p className="text-xs text-red-600 dark:text-red-400">
+            <p className="text-xs text-[var(--vellum-danger-text)]">
               {loadError.message}
             </p>
             {onRefresh && (
@@ -2346,7 +2346,7 @@ export function ExternalMailListView({
                               e.stopPropagation();
                               onDeleteItem(item);
                             }}
-                            className="p-1 rounded hover:bg-red-50 text-[var(--vellum-ink-secondary)] hover:text-red-600 dark:hover:bg-red-950/40"
+                            className="p-1 rounded hover:bg-[var(--vellum-danger-fill)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                             title={t("webmail_next.delete")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />

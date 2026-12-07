@@ -969,6 +969,12 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 					Scopes:   []string{"webhooks:write", "plugins:read", "plugins:write", "aliases:write"},
 				}, nil
 			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
 		},
 	})
 	if err != nil {
@@ -990,6 +996,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	reqInstall := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"spam-filter","version":"1.0.0","scopes":["mail:read"],"events":[]},"image_digest":"`+digest+`"}`))
 	reqInstall.Header.Set("Authorization", "Bearer admin-tok")
 	reqInstall.Header.Set("Content-Type", "application/json")
+	reqInstall.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	wInstall := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wInstall, reqInstall)
 	if wInstall.Code != http.StatusCreated {
@@ -999,6 +1006,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	reqApprove := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/spam-filter/approve", strings.NewReader(`{"enabled":true,"approved_scopes":["mail:read"]}`))
 	reqApprove.Header.Set("Authorization", "Bearer admin-tok")
 	reqApprove.Header.Set("Content-Type", "application/json")
+	reqApprove.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	wApprove := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wApprove, reqApprove)
 	if wApprove.Code != http.StatusOK || !strings.Contains(wApprove.Body.String(), `"approved_by_operator":true`) {

@@ -97,15 +97,10 @@ export interface MarkdownPreviewProps {
   emptyText?: string;
 }
 
-export function MarkdownPreview({
-  content,
-  emptyText,
-}: MarkdownPreviewProps) {
+export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
   if (!content.trim()) {
     return (
-      <p className="text-xs italic text-muted-foreground">
-        {emptyText ?? ""}
-      </p>
+      <p className="text-xs italic text-muted-foreground">{emptyText ?? ""}</p>
     );
   }
 
@@ -159,19 +154,28 @@ export function MarkdownPreview({
       const key = `h-${blocks.length}`;
       if (level === 1) {
         blocks.push(
-          <h1 key={key} className="mt-3 mb-1.5 text-lg font-bold text-foreground">
+          <h1
+            key={key}
+            className="mt-3 mb-1.5 text-lg font-bold text-foreground"
+          >
             {renderInline(text, key)}
           </h1>,
         );
       } else if (level === 2) {
         blocks.push(
-          <h2 key={key} className="mt-2.5 mb-1 text-base font-semibold text-foreground">
+          <h2
+            key={key}
+            className="mt-2.5 mb-1 text-base font-semibold text-foreground"
+          >
             {renderInline(text, key)}
           </h2>,
         );
       } else {
         blocks.push(
-          <h3 key={key} className="mt-2 mb-1 text-sm font-semibold text-foreground">
+          <h3
+            key={key}
+            className="mt-2 mb-1 text-sm font-semibold text-foreground"
+          >
             {renderInline(text, key)}
           </h3>,
         );

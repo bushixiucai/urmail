@@ -26,11 +26,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 export type PluginVisibilityMode =
-  | "all"
-  | "domains"
-  | "departments"
-  | "groups"
-  | "custom";
+  "all" | "domains" | "departments" | "groups" | "custom";
 
 export interface PluginVisibilityPolicy {
   plugin_id?: string;
@@ -170,7 +166,9 @@ export function PluginVisibilityPanel({
 
       const resolvedPolicy: PluginVisibilityPolicy = {
         plugin_id: saved?.plugin_id ?? pluginId,
-        visibility_mode: normalizeVisibilityMode(saved?.visibility_mode ?? mode),
+        visibility_mode: normalizeVisibilityMode(
+          saved?.visibility_mode ?? mode,
+        ),
         target_ids: Array.isArray(saved?.target_ids)
           ? saved.target_ids
           : mergedTargets,
@@ -207,7 +205,10 @@ export function PluginVisibilityPanel({
       </CardHeader>
 
       {loading ? (
-        <CardContent className="space-y-3" data-testid="plugin-visibility-loading">
+        <CardContent
+          className="space-y-3"
+          data-testid="plugin-visibility-loading"
+        >
           <Skeleton className="h-9 w-64" />
           <Skeleton className="h-9 w-full" />
         </CardContent>

@@ -127,7 +127,9 @@ function flattenDepartmentTree(departments: OrgDepartment[]): DepartmentNode[] {
     byParent.set(parentKey, list);
   }
   for (const list of byParent.values()) {
-    list.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+    list.sort(
+      (a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name),
+    );
   }
 
   const result: DepartmentNode[] = [];
@@ -233,9 +235,8 @@ export function OrganizationPage() {
   const [deptParentId, setDeptParentId] = useState<string>("none");
   const [deptSortOrder, setDeptSortOrder] = useState("0");
   const [deptManagerId, setDeptManagerId] = useState<string>("none");
-  const [deptDeleteTarget, setDeptDeleteTarget] = useState<OrgDepartment | null>(
-    null,
-  );
+  const [deptDeleteTarget, setDeptDeleteTarget] =
+    useState<OrgDepartment | null>(null);
 
   // Add department member state
   const [deptMemberMailboxId, setDeptMemberMailboxId] = useState<string>("");
@@ -632,7 +633,8 @@ export function OrganizationPage() {
       <PageHeader
         title={t("org.title", { defaultValue: "组织架构" })}
         description={t("org.subtitle", {
-          defaultValue: "管理部门树、协作群组（含邮件别名同步）与通讯录可见性策略。",
+          defaultValue:
+            "管理部门树、协作群组（含邮件别名同步）与通讯录可见性策略。",
         })}
         actions={
           canWrite && activeTab === "departments" ? (
@@ -845,9 +847,12 @@ export function OrganizationPage() {
                     <Input
                       value={deptMemberTitle}
                       onChange={(e) => setDeptMemberTitle(e.target.value)}
-                      placeholder={t("org.departments.member_title_placeholder", {
-                        defaultValue: "职位 / 头衔（可选）",
-                      })}
+                      placeholder={t(
+                        "org.departments.member_title_placeholder",
+                        {
+                          defaultValue: "职位 / 头衔（可选）",
+                        },
+                      )}
                     />
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-muted-foreground">
@@ -903,7 +908,10 @@ export function OrganizationPage() {
                                 {member.display_name || member.email}
                               </span>
                               {member.is_primary && (
-                                <Badge variant="secondary" className="text-[10px]">
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px]"
+                                >
                                   {t("org.departments.primary_badge", {
                                     defaultValue: "主部门",
                                   })}
@@ -1161,7 +1169,10 @@ export function OrganizationPage() {
                               <span className="truncate text-sm font-medium text-foreground">
                                 {member.display_name || member.email}
                               </span>
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px]"
+                              >
                                 {member.role === "owner"
                                   ? t("org.groups.role_owner", {
                                       defaultValue: "所有者",
@@ -1322,7 +1333,9 @@ export function OrganizationPage() {
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">
-                {t("org.departments.field_slug", { defaultValue: "标识 (Slug)" })}
+                {t("org.departments.field_slug", {
+                  defaultValue: "标识 (Slug)",
+                })}
               </label>
               <Input
                 value={deptSlug}
@@ -1362,7 +1375,9 @@ export function OrganizationPage() {
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  {t("org.departments.field_sort", { defaultValue: "排序权重" })}
+                  {t("org.departments.field_sort", {
+                    defaultValue: "排序权重",
+                  })}
                 </label>
                 <Input
                   type="number"

@@ -279,16 +279,51 @@ export function WorkspaceSettingsPage() {
       {/* Left grouped navigation */}
       <aside
         data-testid="workspace-settings-nav"
-        className="w-full shrink-0 border-b border-border bg-muted/20 p-4 overflow-y-auto md:w-64 md:border-b-0 md:border-r"
+        className="w-full shrink-0 border-b border-border bg-muted/20 p-3 md:p-4 md:overflow-y-auto md:w-64 md:border-b-0 md:border-r"
       >
-        <div className="mb-4 flex items-center gap-2 px-2">
+        <div className="mb-2 md:mb-4 flex items-center gap-2 px-1 md:px-2">
           <SettingsIcon className="h-4 w-4 text-muted-foreground" />
           <h1 className="text-sm font-semibold text-foreground">
             {t("workspace.settings.title")}
           </h1>
         </div>
 
-        <nav className="space-y-5">
+        {/* Mobile compact tab selector (< md) */}
+        <div className="md:hidden">
+          <select
+            data-testid="workspace-settings-mobile-select"
+            aria-label={t("workspace.settings.title")}
+            value={activeTab}
+            onChange={(e) => setActiveTab(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+          >
+            <optgroup label={t("workspace.settings.group_account")}>
+              {accountGroup.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={t("workspace.settings.group_mail")}>
+              {mailGroup.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </optgroup>
+            {pluginGroup.length > 0 && (
+              <optgroup label={t("workspace.settings.group_plugins")}>
+                {pluginGroup.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+
+        <nav className="hidden md:block space-y-5">
           <div>
             <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("workspace.settings.group_account")}
@@ -436,9 +471,7 @@ export function WorkspaceSettingsPage() {
                     (userChoice.allowed_themes?.length ?? 0) > 0 &&
                     (() => {
                       const effectiveThemeId =
-                        selectedThemeId ??
-                        userChoice.selected_theme_id ??
-                        null;
+                        selectedThemeId ?? userChoice.selected_theme_id ?? null;
                       const skinThemes = (
                         userChoice.allowed_themes ?? []
                       ).filter(
@@ -579,11 +612,11 @@ export function WorkspaceSettingsPage() {
               !activePluginApp.needs_consent ? (
                 <WorkspaceAppFrame
                   pluginId={activePluginApp.plugin_id}
-                  slots={
-                    activePluginApp.ui_slots ?? activePluginApp.slots
-                  }
+                  slots={activePluginApp.ui_slots ?? activePluginApp.slots}
                   slot={SETTINGS_NAV_SLOT}
-                  title={activePluginApp.name?.trim() || activePluginApp.plugin_id}
+                  title={
+                    activePluginApp.name?.trim() || activePluginApp.plugin_id
+                  }
                   grantedScopes={
                     activePluginApp.granted_scopes ??
                     activePluginApp.delegated_scopes ??

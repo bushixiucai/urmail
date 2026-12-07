@@ -603,7 +603,7 @@ function ContactsWorkspaceInner({
         <button
           type="button"
           onClick={handleNewContact}
-          className="px-2.5 py-1 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold"
+          className="px-2.5 py-1 rounded bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
         >
           {t("webmail_next.contacts_add")}
         </button>

@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
@@ -22,6 +24,7 @@ const retentionTimeout = time.Hour
 
 var retentionManifestName = regexp.MustCompile(`^urmail-(\d{8}T\d{6}Z)\.manifest\.json$`)
 var retentionHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var errLegacyManifestSkipped = errors.New("legacy v1 manifest skipped")
 
 type retentionGeneration struct {
 	candidate    RetentionCandidate
@@ -79,6 +82,9 @@ func retentionManifestWithMode(raw []byte, stamp string, now time.Time, allowOnl
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		return nil, fmt.Errorf("retention manifest trailing data")
+	}
+	if m.Version == ManifestVersion1 {
+		return nil, errLegacyManifestSkipped
 	}
 	if (m.Version != ManifestVersion2 && m.Version != ManifestVersion3) || m.Scope != ScopeComplete || (!m.Consistent && !allowOnlineSnapshot) || m.CreatedAt.IsZero() || m.CreatedAt.After(now) || StampFor(m.CreatedAt) != stamp || m.Encryption == nil || m.Encryption.Algorithm != EncryptionAlgorithmAge || (len(m.Artifacts) != 3 && len(m.Artifacts) != 4) {
 		return nil, fmt.Errorf("retention requires a complete nonfuture stamp-bound encrypted manifest")
@@ -195,6 +201,7 @@ func (w *Worker) applyRetention(ctx context.Context) (int, RetentionPlan, error)
 	generations := map[string]retentionGeneration{}
 	candidates := []RetentionCandidate{}
 	anchored := false
+	skippedLegacy := 0
 	for _, object := range manifests {
 		match := retentionManifestName.FindStringSubmatch(object.Name)
 		stamp := match[1]
@@ -203,6 +210,11 @@ func (w *Worker) applyRetention(ctx context.Context) (int, RetentionPlan, error)
 		}
 		generation, err := w.inspectRetentionGeneration(ctx, object, stamp, inventory, budget)
 		if err != nil {
+			if object.Name != w.manifestName && errors.Is(err, errLegacyManifestSkipped) {
+				skippedLegacy++
+				slog.Warn("retention skipped legacy manifest", "manifest", object.Name, "skipped_count", skippedLegacy, "error", err)
+				continue
+			}
 			return 0, RetentionPlan{}, fmt.Errorf("retention refused %s: %w", object.Name, err)
 		}
 		if object.Name == w.manifestName {

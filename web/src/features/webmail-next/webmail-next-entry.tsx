@@ -191,8 +191,12 @@ export function WebmailNextEntry() {
         initialModule={initialModule}
         initialSettingsTab={initialSettingsTab}
         initialOpenGuides={initialOpenGuides}
-        themeOptions={workspaceTheme ? workspaceTheme.themeOptions : themeOptions}
-        themeIdentity={workspaceTheme ? workspaceTheme.themeIdentity : themeIdentity}
+        themeOptions={
+          workspaceTheme ? workspaceTheme.themeOptions : themeOptions
+        }
+        themeIdentity={
+          workspaceTheme ? workspaceTheme.themeIdentity : themeIdentity
+        }
         userChoice={workspaceTheme ? workspaceTheme.userChoice : userChoice}
         userPreferences={
           workspaceTheme ? workspaceTheme.userPreferences : userPreferences

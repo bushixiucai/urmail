@@ -181,11 +181,9 @@ const WorkspaceContactsPage = lazyWithRetry(() =>
   })),
 );
 const WorkspaceSettingsPage = lazyWithRetry(() =>
-  import("@/features/workspace/settings/workspace-settings-page").then(
-    (m) => ({
-      default: m.WorkspaceSettingsPage,
-    }),
-  ),
+  import("@/features/workspace/settings/workspace-settings-page").then((m) => ({
+    default: m.WorkspaceSettingsPage,
+  })),
 );
 const OrganizationPage = lazyWithRetry(() =>
   import("@/features/organization/organization-page").then((m) => ({
@@ -466,9 +464,7 @@ export function App() {
                 <Route path="/webmail/help" element={<WebmailHelpRoute />} />
                 <Route
                   path="/webmail/read"
-                  element={
-                    <WebmailSearchRedirect to="/workspace/mail/read" />
-                  }
+                  element={<WebmailSearchRedirect to="/workspace/mail/read" />}
                 />
                 <Route
                   path="/webmail/compose"

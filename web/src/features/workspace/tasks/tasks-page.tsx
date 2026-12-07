@@ -36,11 +36,7 @@ import {
   updateTask,
 } from "./api";
 import { TaskDialog, type TaskFormValues } from "./task-dialog";
-import type {
-  TaskPriority,
-  TaskStatus,
-  WorkspaceTask,
-} from "./types";
+import type { TaskPriority, TaskStatus, WorkspaceTask } from "./types";
 
 type ViewMode = "list" | "board";
 
@@ -145,9 +141,7 @@ export function TasksPage() {
 
   const openCreateDialog = () => {
     setEditingTask(null);
-    setPrefill(
-      assigneeFilter ? { assignee_email: assigneeFilter } : null,
-    );
+    setPrefill(assigneeFilter ? { assignee_email: assigneeFilter } : null);
     setDialogOpen(true);
   };
 
@@ -223,7 +217,10 @@ export function TasksPage() {
     }
   };
 
-  const handleStatusChange = async (task: WorkspaceTask, nextStatus: TaskStatus) => {
+  const handleStatusChange = async (
+    task: WorkspaceTask,
+    nextStatus: TaskStatus,
+  ) => {
     if (task.status === nextStatus) return;
     const previous = task.status;
     setTasks((prev) =>
@@ -534,7 +531,9 @@ export function TasksPage() {
                           className="gap-1 text-[11px] max-w-[260px] truncate"
                         >
                           <Mail className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{task.source_subject}</span>
+                          <span className="truncate">
+                            {task.source_subject}
+                          </span>
                         </Badge>
                       )}
                     </div>

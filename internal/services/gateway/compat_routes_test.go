@@ -920,6 +920,7 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/sample-bot/auto-update", bytes.NewBufferString(`{"auto_update":true}`))
 	req.Header.Set("Authorization", "Bearer session-tok")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	w = httptest.NewRecorder()
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -932,6 +933,7 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	// 7. Upgrade from catalog.
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/sample-bot/upgrade-from-catalog", nil)
 	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	w = httptest.NewRecorder()
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1030,6 +1032,12 @@ func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
 				PrimaryDomain: "example.com",
 				MyHostname:    "mail.example.com",
 			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
 		},
 	})
 	if err != nil {
@@ -1041,6 +1049,7 @@ func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
 		bytes.NewBufferString(`{"domain_scope":"selected","domain_ids":[10,20]}`))
 	req.Header.Set("Authorization", "Bearer admin-tok")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	w := httptest.NewRecorder()
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1698,6 +1707,12 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 					Scopes:   []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
 				}, nil
 			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
 		},
 	})
 	if err != nil {
@@ -1743,6 +1758,7 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/install-from-catalog", bytes.NewReader(plugInstallBody))
 	req.Header.Set("Authorization", "Bearer session-tok")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	w = httptest.NewRecorder()
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
@@ -1761,6 +1777,7 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/install-from-catalog", bytes.NewReader(themeInstallBody))
 	req.Header.Set("Authorization", "Bearer session-tok")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	w = httptest.NewRecorder()
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
@@ -1784,4 +1801,93 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	if len(browseResp.Entries) != 1 || !browseResp.Entries[0].Installed || browseResp.Entries[0].InstalledVersion != "1.1.0" || browseResp.Entries[0].UpdateAvailable {
 		t.Fatalf("unexpected theme entry after install: %+v", browseResp.Entries)
 	}
+}
+
+func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
+	pluginSvc, err := plugin.NewService(&memPluginStore{
+		plugins: make(map[string]plugin.PluginRecord),
+	}, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	themeSvc := theme.NewService(newMemThemeCompatStore())
+
+	t.Run("nil StepUpVerifier fails closed with 503", func(t *testing.T) {
+		svc, err := New(Options{
+			PrincipalSecret: "test-principal-secret-32-bytes-ok",
+			OpenAPI: &OpenAPIDeps{
+				Plugins: pluginSvc,
+				Themes:  themeSvc,
+				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+					return &principal.Principal{
+						TenantID: 1,
+						UserID:   1,
+						Role:     "platform_admin",
+						AuthType: principal.AuthTypeSession,
+						Scopes:   []string{"plugins:write", "appearance:write"},
+					}, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("gateway.New: %v", err)
+		}
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/install-from-catalog", bytes.NewBufferString(`{}`))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 when StepUpVerifier is nil, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("catalog and plugin scope mutations require step-up header", func(t *testing.T) {
+		svc, err := New(Options{
+			PrincipalSecret: "test-principal-secret-32-bytes-ok",
+			OpenAPI: &OpenAPIDeps{
+				Plugins: pluginSvc,
+				Themes:  themeSvc,
+				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+					return &principal.Principal{
+						TenantID: 1,
+						UserID:   1,
+						Role:     "platform_admin",
+						AuthType: principal.AuthTypeSession,
+						Scopes:   []string{"plugins:write", "appearance:write"},
+					}, nil
+				},
+				StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+					if tok == "valid-step-up" {
+						return "totp", nil
+					}
+					return "", errors.New("invalid step-up")
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("gateway.New: %v", err)
+		}
+		cases := []struct {
+			method string
+			path   string
+		}{
+			{http.MethodPost, "/api/open/v1/plugins/install-from-catalog"},
+			{http.MethodPost, "/api/open/v1/themes/install-from-catalog"},
+			{http.MethodPost, "/api/open/v1/plugins/demo/auto-update"},
+			{http.MethodPost, "/api/open/v1/plugins/demo/upgrade-from-catalog"},
+			{http.MethodPut, "/api/open/v1/plugins/demo/domain-scope"},
+		}
+		for _, tc := range cases {
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(`{}`))
+			req.Header.Set("Authorization", "Bearer session-tok")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			svc.Router().ServeHTTP(w, req)
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("%s %s without step-up = %d, want 401: %s", tc.method, tc.path, w.Code, w.Body.String())
+			}
+		}
+	})
 }

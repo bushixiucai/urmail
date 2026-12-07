@@ -266,14 +266,17 @@ export function WebmailNextWorkbench({
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const [routeParams, setRouteParams] = useRouterSearchParams();
   const activeFolder = routeParams.get("folder") ?? initialFolder;
-  const setActiveFolder = (folder: string) => {
-    if (folder === activeFolder) return;
-    setRouteParams((current) => {
-      const next = new URLSearchParams(current);
-      next.set("folder", folder);
-      return next;
-    });
-  };
+  const setActiveFolder = useCallback(
+    (folder: string) => {
+      if (folder === activeFolder) return;
+      setRouteParams((current) => {
+        const next = new URLSearchParams(current);
+        next.set("folder", folder);
+        return next;
+      });
+    },
+    [activeFolder, setRouteParams],
+  );
   const [searchDraft, setSearchDraft] = useState("");
   const [searchText, setSearchText] = useState("");
   const [debouncedText, setDebouncedText] = useState("");
@@ -685,7 +688,7 @@ export function WebmailNextWorkbench({
         }
       });
     },
-    [refetchSettings, queryClient],
+    [refetchSettings, queryClient, mailboxScope],
   );
 
   useEffect(() => {
@@ -802,7 +805,13 @@ export function WebmailNextWorkbench({
       setSelectedSourceMsg(null);
       setActiveFolder(inboxEnc);
     }
-  }, [activeFolder, mailSources.length, mailSourceAccounts.length, inboxEnc]);
+  }, [
+    activeFolder,
+    mailSources.length,
+    mailSourceAccounts.length,
+    inboxEnc,
+    setActiveFolder,
+  ]);
 
   const folderDisplayName = isUnifiedInboxView
     ? t("webmail_next.unified_inbox", "All Inboxes")
@@ -1383,7 +1392,14 @@ export function WebmailNextWorkbench({
       isCrossFolder,
       mailboxScope,
     ],
-    [isCrossFolder, activeFolder, sortKey, sortOrder, activeQuery, mailboxScope],
+    [
+      isCrossFolder,
+      activeFolder,
+      sortKey,
+      sortOrder,
+      activeQuery,
+      mailboxScope,
+    ],
   );
 
   const {
@@ -2420,6 +2436,85 @@ export function WebmailNextWorkbench({
     void threadApi.refetch();
   };
 
+  const applyOptimisticFlaggedState = (
+    folder: string,
+    uids: number[],
+    flagged: boolean,
+  ) => {
+    const uidSet = new Set(uids);
+    if (uidSet.size === 0) return;
+
+    const withFlagged = (existingFlags: string[] | undefined) => {
+      const base = existingFlags || [];
+      const hasFlag = base.includes("\\Flagged");
+      if (flagged === hasFlag) return null;
+      return flagged
+        ? [...base, "\\Flagged"]
+        : base.filter((f) => f !== "\\Flagged");
+    };
+
+    queryClient.setQueriesData<MessageDetailResult | null>(
+      { queryKey: ["webmail", "detail", folder] },
+      (current) => {
+        if (!current?.message || !uidSet.has(current.message.uid)) {
+          return current;
+        }
+        const nextFlags = withFlagged(current.message.flags);
+        return nextFlags
+          ? { ...current, message: { ...current.message, flags: nextFlags } }
+          : current;
+      },
+    );
+
+    queryClient.setQueriesData<InfiniteData<MailboxListResponse>>(
+      { queryKey: ["webmail", "messages"] },
+      (data) => {
+        if (!data?.pages?.length) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          let pageChanged = false;
+          const messages = (page.messages ?? []).map((item) => {
+            if (!sameMailbox(item.folder_enc ?? activeFolder, folder)) {
+              return item;
+            }
+            if (!uidSet.has(item.uid)) return item;
+            const nextFlags = withFlagged(item.flags);
+            if (!nextFlags) return item;
+            pageChanged = true;
+            return { ...item, flags: nextFlags };
+          });
+          if (!pageChanged) return page;
+          changed = true;
+          return { ...page, messages };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+
+    queryClient.setQueriesData<InfiniteData<ThreadMembersResponse>>(
+      { queryKey: ["thread-members"] },
+      (data) => {
+        if (!data?.pages?.length) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          let pageChanged = false;
+          const messages = (page.messages ?? []).map((member) => {
+            if (!sameMailbox(member.folder_enc, folder)) return member;
+            if (!uidSet.has(member.uid)) return member;
+            const nextFlags = withFlagged(member.flags);
+            if (!nextFlags) return member;
+            pageChanged = true;
+            return { ...member, flags: nextFlags };
+          });
+          if (!pageChanged) return page;
+          changed = true;
+          return { ...page, messages };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+  };
+
   const flagUids = async (uids: number[], add: string[], remove: string[]) => {
     if (uids.length === 0 || isScheduledView) return;
     // Stale-selection filter via the shared predicate: only uids still
@@ -2428,8 +2523,17 @@ export function WebmailNextWorkbench({
     uids = uids.filter((uid) => currentFolderUidAllowed(uid, activeFolder));
     if (uids.length === 0) return;
     const togglingSeen = add.includes("\\Seen") || remove.includes("\\Seen");
+    const togglingFlagged =
+      add.includes("\\Flagged") || remove.includes("\\Flagged");
     if (togglingSeen) {
       applyOptimisticSeenState(activeFolder, uids, add.includes("\\Seen"));
+    }
+    if (togglingFlagged) {
+      applyOptimisticFlaggedState(
+        activeFolder,
+        uids,
+        add.includes("\\Flagged"),
+      );
     }
     try {
       await flagMessages(activeFolder, {
@@ -2477,7 +2581,15 @@ export function WebmailNextWorkbench({
         );
       if (member.folder_enc == null && !isLoadedRow) return;
       const folderEnc = member.folder_enc ?? activeFolder;
-      const isStarred = (member.flags ?? []).includes("\\Flagged");
+      const detailMatches =
+        selectedUid !== null &&
+        uid === selectedUid &&
+        sameMailbox(readingFolder, folderEnc) &&
+        messageDetail != null;
+      const isStarred = (
+        (detailMatches ? messageDetail.flags : member.flags) ?? []
+      ).includes("\\Flagged");
+      applyOptimisticFlaggedState(folderEnc, [uid], !isStarred);
       await flagMessages(folderEnc, {
         uids: [uid],
         add: isStarred ? [] : ["\\Flagged"],
@@ -2492,8 +2604,15 @@ export function WebmailNextWorkbench({
       return;
     }
     const msg = messages.find((m: MessageSummary) => m.uid === uid);
-    if (!msg) return;
-    const isStarred = (msg.flags ?? []).includes("\\Flagged");
+    const detailMatches =
+      selectedUid !== null &&
+      uid === selectedUid &&
+      sameMailbox(readingFolder, activeFolder) &&
+      messageDetail != null;
+    if (!msg && !detailMatches) return;
+    const isStarred = (
+      (detailMatches ? messageDetail.flags : msg?.flags) ?? []
+    ).includes("\\Flagged");
     await flagUids(
       [uid],
       isStarred ? [] : ["\\Flagged"],
@@ -3687,53 +3806,53 @@ export function WebmailNextWorkbench({
       {/* 1. Global Header */}
       {!(embeddedInWorkspace && activeModule !== "mail") && (
         <WebmailHeader
-        embeddedInWorkspace={embeddedInWorkspace}
-        onLogout={logout}
-        onOpenCommands={() => setIsCommandPaletteOpen(true)}
-        onToggleRail={toggleRail}
-        onRefresh={() => {
-          refetchFolders();
-          refetchMessages();
-          refetchRules();
-        }}
-        searchQuery={searchDraft}
-        onSearchChange={setSearchDraft}
-        onSubmitSearch={submitSearch}
-        density={effectiveDensity}
-        onSetDensity={setDensity}
-        isRefreshing={isRefetching}
-        onOpenSettings={() => openSettingsTab("account")}
-        onOpenContacts={() => setActiveModule("contacts")}
-        onOpenCalendar={() => setActiveModule("calendar")}
-        isAdvancedSearchOpen={isAdvancedSearchOpen}
-        onOpenAdvancedSearch={() => setIsAdvancedSearchOpen((prev) => !prev)}
-        onCloseAdvancedSearch={() => {
-          setIsAdvancedSearchOpen(false);
-          // REVIEW-UIUX-004: closing the panel over a failed search must not
-          // leave the error state hosing the list; a healthy search keeps
-          // its results.
-          if (listError && searchPhase !== "idle") exitSearch();
-        }}
-        folders={folders}
-        labels={labels}
-        searchParams={searchParams}
-        defaultFilterFolder={
-          isScheduledView || isSnoozedView
-            ? undefined
-            : (folders.find((folder) =>
-                sameMailbox(folder.name_enc, activeFolder),
-              )?.name_enc ?? activeFolder)
-        }
-        onApplyAdvancedSearch={handleApplyAdvancedSearch}
-        themeMode={themeMode}
-        onToggleTheme={() =>
-          setThemeMode(themeMode === "dark" ? "light" : "dark")
-        }
-        desktopLayout={desktopLayout}
-        onToggleDesktopLayout={() =>
-          setDesktopLayout(desktopLayout === "split" ? "list" : "split")
-        }
-      />
+          embeddedInWorkspace={embeddedInWorkspace}
+          onLogout={logout}
+          onOpenCommands={() => setIsCommandPaletteOpen(true)}
+          onToggleRail={toggleRail}
+          onRefresh={() => {
+            refetchFolders();
+            refetchMessages();
+            refetchRules();
+          }}
+          searchQuery={searchDraft}
+          onSearchChange={setSearchDraft}
+          onSubmitSearch={submitSearch}
+          density={effectiveDensity}
+          onSetDensity={setDensity}
+          isRefreshing={isRefetching}
+          onOpenSettings={() => openSettingsTab("account")}
+          onOpenContacts={() => setActiveModule("contacts")}
+          onOpenCalendar={() => setActiveModule("calendar")}
+          isAdvancedSearchOpen={isAdvancedSearchOpen}
+          onOpenAdvancedSearch={() => setIsAdvancedSearchOpen((prev) => !prev)}
+          onCloseAdvancedSearch={() => {
+            setIsAdvancedSearchOpen(false);
+            // REVIEW-UIUX-004: closing the panel over a failed search must not
+            // leave the error state hosing the list; a healthy search keeps
+            // its results.
+            if (listError && searchPhase !== "idle") exitSearch();
+          }}
+          folders={folders}
+          labels={labels}
+          searchParams={searchParams}
+          defaultFilterFolder={
+            isScheduledView || isSnoozedView
+              ? undefined
+              : (folders.find((folder) =>
+                  sameMailbox(folder.name_enc, activeFolder),
+                )?.name_enc ?? activeFolder)
+          }
+          onApplyAdvancedSearch={handleApplyAdvancedSearch}
+          themeMode={themeMode}
+          onToggleTheme={() =>
+            setThemeMode(themeMode === "dark" ? "light" : "dark")
+          }
+          desktopLayout={desktopLayout}
+          onToggleDesktopLayout={() =>
+            setDesktopLayout(desktopLayout === "split" ? "list" : "split")
+          }
+        />
       )}
 
       {bulk.feedback}
@@ -5149,10 +5268,9 @@ export function WebmailNextWorkbench({
           data-testid="mobile-compose-fab"
           aria-label={t("webmail_next.compose")}
           onClick={() => openCompose([], "")}
-          className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center text-white hover:opacity-90 transition-opacity md:hidden"
+          className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
           style={{
             bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
-            backgroundColor: "var(--vellum-cta)",
             boxShadow: "var(--elev-toast)",
           }}
         >

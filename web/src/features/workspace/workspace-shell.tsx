@@ -27,11 +27,14 @@ import {
   LogOut,
   Mail,
   Moon,
+  MoreHorizontal,
   Settings,
   Sun,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { useOptionalThemeMode } from "@/app/theme-provider";
+import { useToast } from "@/components/ui/toast";
+import { getCSRFToken } from "@/lib/api/client";
 import {
   BrandAppearance,
   safeBrandURL,
@@ -142,6 +145,7 @@ export function WorkspaceShell() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
   const themeCtx = useOptionalThemeMode();
+  const { dismiss: dismissToasts } = useToast();
   const brand = usePublicBrand();
   const location = useLocation();
   const navigate = useNavigate();
@@ -161,9 +165,12 @@ export function WorkspaceShell() {
   >(undefined);
   const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const userMenuRef = useRef<HTMLDivElement>(null);
   const userMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
 
   const reloadThemeBootstrap = useCallback(() => {
     setBootstrapReloadNonce((n) => n + 1);
@@ -274,6 +281,37 @@ export function WorkspaceShell() {
   ]);
 
   useEffect(() => {
+    dismissToasts();
+    setMobileMenuOpen(false);
+  }, [location.pathname, dismissToasts]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !mobileMenuRef.current?.contains(target) &&
+        !mobileMenuBtnRef.current?.contains(target)
+      ) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        mobileMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
     if (!userMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
@@ -350,7 +388,35 @@ export function WorkspaceShell() {
   const colorModeLocked = Boolean(themeOptions?.color_mode_locked);
   const handleToggleTheme = () => {
     if (colorModeLocked || !themeCtx) return;
-    themeCtx.setMode(resolvedTheme === "dark" ? "light" : "dark");
+    const nextMode = resolvedTheme === "dark" ? "light" : "dark";
+    themeCtx.setMode(nextMode);
+    setUserPreferences((prev) =>
+      prev ? { ...prev, theme_mode: nextMode } : { theme_mode: nextMode },
+    );
+    const token = getMailboxToken();
+    if (typeof fetch === "function" && token) {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+      const csrf = getCSRFToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      void fetch("/api/v1/mailbox/preferences/appearance", {
+        method: "PUT",
+        credentials: "include",
+        headers,
+        body: JSON.stringify({
+          theme_id: userPreferences?.theme_id ?? "",
+          theme_mode: nextMode,
+          density: userPreferences?.density ?? "compact",
+          split_mode: userPreferences?.split_mode ?? "vertical",
+          mail_paper_light: userPreferences?.mail_paper_light ?? true,
+        }),
+      }).catch(() => {
+        // localStorage already persisted the choice.
+      });
+    }
   };
 
   const themeContextValue = useMemo<WorkspaceThemeContextValue>(
@@ -374,12 +440,12 @@ export function WorkspaceShell() {
 
   return (
     <WorkspaceThemeContext.Provider value={themeContextValue}>
-      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+      <div className="flex h-screen w-screen flex-col md:flex-row overflow-hidden bg-background text-foreground">
         <BrandAppearance brand={effectiveBrand} applyTitle={false} />
 
         <aside
           data-testid="workspace-app-rail"
-          className="w-[68px] shrink-0 border-r border-border bg-muted/30 flex flex-col items-center justify-between py-3 select-none z-40"
+          className="hidden md:flex w-[68px] shrink-0 border-r border-border bg-muted/30 flex-col items-center justify-between py-3 select-none z-40"
         >
           <div className="flex flex-col items-center gap-1.5 w-full px-1">
             <Link
@@ -531,9 +597,152 @@ export function WorkspaceShell() {
           </div>
         </aside>
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-auto">
+        <main className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto">
           <Outlet />
         </main>
+
+        {/* Mobile bottom navigation bar (< md) */}
+        <nav
+          data-testid="workspace-mobile-bar"
+          aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
+          className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 h-14 select-none z-40"
+        >
+          {WORKSPACE_NAV_ITEMS.slice(0, 5).map((item) => {
+            const Icon = item.icon;
+            const label = t(item.labelKey);
+            const prefixes = item.matchPrefixes ?? [item.to];
+            const isItemActive = prefixes.some((prefix) =>
+              location.pathname.startsWith(prefix),
+            );
+            return (
+              <NavLink
+                key={item.id}
+                to={item.to}
+                data-testid={`workspace-mobile-nav-${item.id}`}
+                aria-label={label}
+                className={() =>
+                  [
+                    "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
+                    isItemActive
+                      ? "text-primary font-semibold"
+                      : "text-muted-foreground hover:text-foreground",
+                  ].join(" ")
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate max-w-full">{label}</span>
+              </NavLink>
+            );
+          })}
+
+          <div className="relative flex flex-1 justify-center">
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              data-testid="workspace-mobile-more-btn"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={mobileMenuOpen}
+              aria-label={t("workspace.nav.account_menu")}
+              className="flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <MoreHorizontal className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                {t("workspace.nav.more", "More")}
+              </span>
+            </button>
+
+            {mobileMenuOpen && (
+              <div
+                ref={mobileMenuRef}
+                role="menu"
+                data-testid="workspace-mobile-menu"
+                className="absolute bottom-full right-1 mb-2 z-50 w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
+              >
+                {userEmail && (
+                  <div className="px-3 py-2 border-b border-border">
+                    <div className="text-xs font-medium text-foreground truncate">
+                      {userEmail}
+                    </div>
+                  </div>
+                )}
+                {WORKSPACE_NAV_ITEMS.slice(5).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.to}
+                      role="menuitem"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                    >
+                      <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>{t(item.labelKey)}</span>
+                    </Link>
+                  );
+                })}
+                <Link
+                  to="/workspace/settings"
+                  role="menuitem"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                >
+                  <Settings className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>{t("workspace.nav.settings")}</span>
+                </Link>
+                {isAdmin && (
+                  <Link
+                    to="/console"
+                    role="menuitem"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                  >
+                    <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{t("workspace.nav.console")}</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={colorModeLocked}
+                  onClick={() => {
+                    handleToggleTheme();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted disabled:opacity-40 transition-colors"
+                >
+                  {resolvedTheme === "dark" ? (
+                    <Sun className="h-3.5 w-3.5 text-muted-foreground" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 text-muted-foreground" />
+                  )}
+                  <span>{t("workspace.nav.toggle_theme")}</span>
+                </button>
+                <Link
+                  to="/webmail/help"
+                  role="menuitem"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>{t("workspace.nav.help")}</span>
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void handleSignOut();
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{t("workspace.nav.sign_out")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </nav>
       </div>
     </WorkspaceThemeContext.Provider>
   );

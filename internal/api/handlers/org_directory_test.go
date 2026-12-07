@@ -364,3 +364,117 @@ func TestOrgDirectoryConsoleAndMailboxRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestOrgDirectoryDomainScopeAndVisibilityFiltering(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	st := newStubOrgStore()
+	svc, err := org.NewService(st)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	h := &OrgDirectoryHandler{Service: svc}
+
+	ctx := t.Context()
+	deptOne, _ := svc.CreateDepartment(ctx, org.CreateDepartmentInput{Name: "DomOneEng"})
+	deptTwo, _ := svc.CreateDepartment(ctx, org.CreateDepartmentInput{Name: "DomTwoSales"})
+	_, _ = svc.AssignDepartmentMember(ctx, org.AssignDepartmentMemberInput{DepartmentID: deptOne.ID, MailboxID: 1})
+	_, _ = svc.AssignDepartmentMember(ctx, org.AssignDepartmentMemberInput{DepartmentID: deptTwo.ID, MailboxID: 3})
+
+	dom1 := int64(1)
+	dom2 := int64(2)
+	grpOne, _ := svc.CreateGroup(ctx, org.CreateGroupInput{Name: "DomOneGroup", DomainID: &dom1})
+	grpTwo, _ := svc.CreateGroup(ctx, org.CreateGroupInput{Name: "DomTwoGroup", DomainID: &dom2})
+	_, _ = svc.AddGroupMember(ctx, org.AddGroupMemberInput{GroupID: grpOne.ID, MailboxID: 1, Role: "member"})
+	_, _ = svc.AddGroupMember(ctx, org.AddGroupMemberInput{GroupID: grpTwo.ID, MailboxID: 3, Role: "member"})
+
+	r := gin.New()
+	console := r.Group("/api/v1/console")
+	h.RegisterConsoleRoutes(console, func(c *gin.Context) {
+		c.Set(middleware.ContextUserID, int64(1))
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+			UserID:      1,
+			Permissions: []string{rbac.PermMailboxesRead, rbac.PermMailboxesWrite},
+			DomainScope: c.GetHeader("X-Test-Domain-Scope"),
+		})
+		c.Next()
+	})
+	mbGroup := r.Group("/api/v1/mailbox")
+	mbGroup.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{
+			TenantID:  1,
+			MailboxID: 1,
+			Address:   "alice@one.test",
+		})
+		c.Next()
+	})
+	h.RegisterMailboxRoutes(mbGroup)
+
+	// Console read endpoints reject domain_scope=selected with 403.
+	for _, path := range []string{
+		"/api/v1/console/org/departments",
+		"/api/v1/console/org/departments/tree",
+		"/api/v1/console/org/departments/1/members",
+		"/api/v1/console/org/groups",
+		"/api/v1/console/org/groups/1/members",
+		"/api/v1/console/org/directory-settings",
+	} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+		req.Header.Set("X-Test-Domain-Scope", rbac.DomainScopeSelected)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("GET %s with selected domain_scope = %d, want 403", path, w.Code)
+		}
+	}
+
+	// VisibilityDomain filters out DomTwoSales and DomTwoGroup.
+	_, _ = svc.UpdateDirectorySettings(ctx, org.VisibilityDomain)
+	wTree := httptest.NewRecorder()
+	r.ServeHTTP(wTree, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/mailbox/directory/tree", nil))
+	if wTree.Code != http.StatusOK {
+		t.Fatalf("GET /directory/tree = %d", wTree.Code)
+	}
+	var treeResp struct {
+		Tree []*org.DepartmentNode `json:"tree"`
+	}
+	if err := json.Unmarshal(wTree.Body.Bytes(), &treeResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(treeResp.Tree) != 1 || treeResp.Tree[0].ID != deptOne.ID {
+		t.Fatalf("expected only deptOne in domain-scoped tree, got %+v", treeResp.Tree)
+	}
+
+	wGroups := httptest.NewRecorder()
+	r.ServeHTTP(wGroups, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/mailbox/directory/groups", nil))
+	if wGroups.Code != http.StatusOK {
+		t.Fatalf("GET /directory/groups = %d", wGroups.Code)
+	}
+	var grpResp struct {
+		Groups []org.Group `json:"groups"`
+	}
+	if err := json.Unmarshal(wGroups.Body.Bytes(), &grpResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(grpResp.Groups) != 1 || grpResp.Groups[0].ID != grpOne.ID {
+		t.Fatalf("expected only grpOne in domain-scoped groups, got %+v", grpResp.Groups)
+	}
+
+	// VisibilityDepartment filters tree & groups to viewer's department.
+	_, _ = svc.UpdateDirectorySettings(ctx, org.VisibilityDepartment)
+	wTreeDept := httptest.NewRecorder()
+	r.ServeHTTP(wTreeDept, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/mailbox/directory/tree", nil))
+	if err := json.Unmarshal(wTreeDept.Body.Bytes(), &treeResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(treeResp.Tree) != 1 || treeResp.Tree[0].ID != deptOne.ID {
+		t.Fatalf("expected only deptOne in department-scoped tree, got %+v", treeResp.Tree)
+	}
+	wGroupsDept := httptest.NewRecorder()
+	r.ServeHTTP(wGroupsDept, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/mailbox/directory/groups", nil))
+	if err := json.Unmarshal(wGroupsDept.Body.Bytes(), &grpResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(grpResp.Groups) != 1 || grpResp.Groups[0].ID != grpOne.ID {
+		t.Fatalf("expected only grpOne in department-scoped groups, got %+v", grpResp.Groups)
+	}
+}

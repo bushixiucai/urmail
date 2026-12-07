@@ -214,10 +214,9 @@ describe("LoginPage", () => {
   it("falls back to /api/v1/auth/login when unified-login returns 404", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {
-        return new Response(
-          JSON.stringify({ error: { code: "NOT_FOUND" } }),
-          { status: 404 },
-        );
+        return new Response(JSON.stringify({ error: { code: "NOT_FOUND" } }), {
+          status: 404,
+        });
       }
       if (url === "/api/v1/auth/login") {
         return new Response(
@@ -385,7 +384,8 @@ describe("Dashboard login return", () => {
     };
     const fetcher = vi.fn(async (url: string) => {
       const data =
-        (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") &&
+        (url === "/api/v1/auth/unified-login" ||
+          url === "/api/v1/auth/login") &&
         mode === "two-step"
           ? { mfa_required: true, mfa_token: "fixture-challenge" }
           : payload;
@@ -430,7 +430,10 @@ describe("LoginPage Telegram Push MFA", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let pollCount = 0;
     const fetcher = vi.fn(async (url: string) => {
-      if (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") {
+      if (
+        url === "/api/v1/auth/unified-login" ||
+        url === "/api/v1/auth/login"
+      ) {
         return new Response(
           JSON.stringify({
             mfa_required: true,
@@ -517,7 +520,10 @@ describe("LoginPage Telegram Push MFA", () => {
   it("shows error when Telegram push is denied and keeps TOTP usable", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetcher = vi.fn(async (url: string) => {
-      if (url === "/api/v1/auth/unified-login" || url === "/api/v1/auth/login") {
+      if (
+        url === "/api/v1/auth/unified-login" ||
+        url === "/api/v1/auth/login"
+      ) {
         return new Response(
           JSON.stringify({
             mfa_required: true,

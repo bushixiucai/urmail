@@ -428,9 +428,9 @@ export function PluginsSection() {
         ).catch(() => []),
         request<
           { publishers?: TrustedPublisherRecord[] } | TrustedPublisherRecord[]
-        >("/api/open/v1/plugins/trusted-publishers", { cache: "no-store" }).catch(
-          () => [],
-        ),
+        >("/api/open/v1/plugins/trusted-publishers", {
+          cache: "no-store",
+        }).catch(() => []),
       ]);
       const srcList = Array.isArray(sourcesRes)
         ? sourcesRes
@@ -469,7 +469,9 @@ export function PluginsSection() {
 
   const openDomainScopeDialog = (plugin: PluginRecord) => {
     setDomainScopePlugin(plugin);
-    setDomainScopeValue(plugin.domain_scope === "selected" ? "selected" : "all");
+    setDomainScopeValue(
+      plugin.domain_scope === "selected" ? "selected" : "all",
+    );
     setDomainIdsInput((plugin.domain_ids ?? []).join(", "));
   };
 
@@ -749,8 +751,8 @@ export function PluginsSection() {
       Boolean(entry.upgrade_available) ||
       Boolean(
         (installed || entry.installed) &&
-          targetVersion !== "-" &&
-          installedVer !== targetVersion,
+        targetVersion !== "-" &&
+        installedVer !== targetVersion,
       );
     setInstallingCatalogId(entry.id);
     try {
@@ -1429,10 +1431,13 @@ export function PluginsSection() {
                 title={t("page.open_platform.plugins.catalog_empty_title", {
                   defaultValue: "暂无可用目录插件",
                 })}
-                description={t("page.open_platform.plugins.catalog_empty_desc", {
-                  defaultValue:
-                    "可在「目录与信任管理」中同步已订阅目录源，或点击右上角上传本地 .urplug 包。",
-                })}
+                description={t(
+                  "page.open_platform.plugins.catalog_empty_desc",
+                  {
+                    defaultValue:
+                      "可在「目录与信任管理」中同步已订阅目录源，或点击右上角上传本地 .urplug 包。",
+                  },
+                )}
               />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -1491,9 +1496,12 @@ export function PluginsSection() {
                                 className="text-[11px] gap-1"
                               >
                                 <AlertTriangle className="h-3 w-3" />
-                                {t("page.open_platform.plugins.compat_untested", {
-                                  defaultValue: "未完整验证",
-                                })}
+                                {t(
+                                  "page.open_platform.plugins.compat_untested",
+                                  {
+                                    defaultValue: "未完整验证",
+                                  },
+                                )}
                               </Badge>
                             ) : (
                               <Badge
@@ -1512,9 +1520,12 @@ export function PluginsSection() {
                               className="text-[11px] gap-1"
                             >
                               <ShieldAlert className="h-3 w-3" />
-                              {t("page.open_platform.plugins.compat_incompatible", {
-                                defaultValue: "不兼容",
-                              })}
+                              {t(
+                                "page.open_platform.plugins.compat_incompatible",
+                                {
+                                  defaultValue: "不兼容",
+                                },
+                              )}
                             </Badge>
                           )}
                           {isInstalled && (
@@ -1575,9 +1586,12 @@ export function PluginsSection() {
                                 ? t("page.open_platform.plugins.upgrading", {
                                     defaultValue: "升级中…",
                                   })
-                                : t("page.open_platform.plugins.catalog_upgrade", {
-                                    defaultValue: "升级",
-                                  })}
+                                : t(
+                                    "page.open_platform.plugins.catalog_upgrade",
+                                    {
+                                      defaultValue: "升级",
+                                    },
+                                  )}
                             </Button>
                           ) : isInstalled ? (
                             <Button
@@ -1919,8 +1933,7 @@ export function PluginsSection() {
                             <Switch
                               checked={Boolean(plugin.auto_update)}
                               disabled={
-                                !canWritePlugins ||
-                                togglingAutoUpdateId === pid
+                                !canWritePlugins || togglingAutoUpdateId === pid
                               }
                               onCheckedChange={(next) =>
                                 void handleToggleAutoUpdate(plugin, next)
@@ -2954,7 +2967,10 @@ export function PluginsSection() {
               {t("page.open_platform.plugins.domain_scope_desc")}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={(e) => void handleSaveDomainScope(e)} className="space-y-4">
+          <form
+            onSubmit={(e) => void handleSaveDomainScope(e)}
+            className="space-y-4"
+          >
             <div className="flex flex-col gap-2">
               <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
                 <input

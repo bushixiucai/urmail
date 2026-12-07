@@ -239,8 +239,14 @@ export function AccountSecuritySection() {
                 type="button"
                 onClick={() => setShowOldPassword((prev) => !prev)}
                 className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title={t("settings.security.toggle_visibility", "Toggle visibility")}
-                aria-label={t("settings.security.toggle_visibility", "Toggle visibility")}
+                title={t(
+                  "settings.security.toggle_visibility",
+                  "Toggle visibility",
+                )}
+                aria-label={t(
+                  "settings.security.toggle_visibility",
+                  "Toggle visibility",
+                )}
               >
                 {showOldPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -269,8 +275,14 @@ export function AccountSecuritySection() {
                 type="button"
                 onClick={() => setShowNewPassword((prev) => !prev)}
                 className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title={t("settings.security.toggle_visibility", "Toggle visibility")}
-                aria-label={t("settings.security.toggle_visibility", "Toggle visibility")}
+                title={t(
+                  "settings.security.toggle_visibility",
+                  "Toggle visibility",
+                )}
+                aria-label={t(
+                  "settings.security.toggle_visibility",
+                  "Toggle visibility",
+                )}
               >
                 {showNewPassword ? (
                   <EyeOff className="w-4 h-4" />

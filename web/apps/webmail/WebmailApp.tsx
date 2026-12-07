@@ -201,137 +201,137 @@ export function WebmailApp() {
             <BrowserRouter>
               <MailboxAuthSyncBridge />
               <Routes>
-              <Route
-                path="/"
-                element={
-                  <LazyPage>
-                    <WebmailRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/mail"
-                element={
-                  <LazyPage>
-                    <MailAliasRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/mailbox/sieve"
-                element={
-                  <Navigate to="/webmail/inbox?settings=rules" replace />
-                }
-              />
-              <Route
-                path="/webmail"
-                element={
-                  <LazyPage>
-                    <WebmailRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/login"
-                element={
-                  <LazyPage>
-                    <MailboxLoginPage />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/inbox"
-                element={
-                  <LazyPage>
-                    <WebmailInboxRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/folder/:folderEnc"
-                element={
-                  <LazyPage>
-                    <WebmailInboxRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/calendar"
-                element={
-                  <LazyPage>
-                    <WebmailInboxRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/contacts"
-                element={
-                  <LazyPage>
-                    <WebmailInboxRoute />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/settings"
-                element={
-                  <Navigate to="/webmail/inbox?settings=account" replace />
-                }
-              />
-              <Route path="/webmail/people" element={<PeopleRedirect />} />
-              <Route path="/webmail/help" element={<WebmailHelpRoute />} />
-              <Route
-                path="/webmail/read"
-                element={
-                  <LazyPage>
-                    <MailboxStandaloneRead />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/compose"
-                element={
-                  <LazyPage>
-                    <MailboxStandaloneCompose />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/webmail/oauth/authorize"
-                element={
-                  <LazyPage>
-                    <WebmailOAuthAuthorizePage />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/oauth/authorize"
-                element={
-                  <LazyPage>
-                    <WebmailOAuthAuthorizePage />
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="/guides/clients"
-                element={
-                  <LazyPage>
-                    <main className="mx-auto max-w-3xl px-4 py-10">
-                      <ClientGuidesPage />
-                    </main>
-                  </LazyPage>
-                }
-              />
-              <Route
-                path="*"
-                element={
-                  <LazyPage>
-                    <NotFoundPage />
-                  </LazyPage>
-                }
-              />
-            </Routes>
-          </BrowserRouter>
-        </I18nProvider>
+                <Route
+                  path="/"
+                  element={
+                    <LazyPage>
+                      <WebmailRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/mail"
+                  element={
+                    <LazyPage>
+                      <MailAliasRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/mailbox/sieve"
+                  element={
+                    <Navigate to="/webmail/inbox?settings=rules" replace />
+                  }
+                />
+                <Route
+                  path="/webmail"
+                  element={
+                    <LazyPage>
+                      <WebmailRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/login"
+                  element={
+                    <LazyPage>
+                      <MailboxLoginPage />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/inbox"
+                  element={
+                    <LazyPage>
+                      <WebmailInboxRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/folder/:folderEnc"
+                  element={
+                    <LazyPage>
+                      <WebmailInboxRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/calendar"
+                  element={
+                    <LazyPage>
+                      <WebmailInboxRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/contacts"
+                  element={
+                    <LazyPage>
+                      <WebmailInboxRoute />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/settings"
+                  element={
+                    <Navigate to="/webmail/inbox?settings=account" replace />
+                  }
+                />
+                <Route path="/webmail/people" element={<PeopleRedirect />} />
+                <Route path="/webmail/help" element={<WebmailHelpRoute />} />
+                <Route
+                  path="/webmail/read"
+                  element={
+                    <LazyPage>
+                      <MailboxStandaloneRead />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/compose"
+                  element={
+                    <LazyPage>
+                      <MailboxStandaloneCompose />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/webmail/oauth/authorize"
+                  element={
+                    <LazyPage>
+                      <WebmailOAuthAuthorizePage />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/oauth/authorize"
+                  element={
+                    <LazyPage>
+                      <WebmailOAuthAuthorizePage />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/guides/clients"
+                  element={
+                    <LazyPage>
+                      <main className="mx-auto max-w-3xl px-4 py-10">
+                        <ClientGuidesPage />
+                      </main>
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="*"
+                  element={
+                    <LazyPage>
+                      <NotFoundPage />
+                    </LazyPage>
+                  }
+                />
+              </Routes>
+            </BrowserRouter>
+          </I18nProvider>
         </AuthProvider>
       </QueryClientProvider>
     </AppErrorBoundary>

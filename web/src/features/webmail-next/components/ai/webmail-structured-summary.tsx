@@ -55,15 +55,16 @@ export function WebmailStructuredSummary({
   }, [onDismiss]);
 
   const todos = response?.result?.todos ?? response?.result?.items ?? [];
+  const todosLength = todos.length;
 
   // Load persistent checked state from localStorage
   useEffect(() => {
-    if (!messageUid || todos.length === 0) {
+    if (!messageUid || todosLength === 0) {
       setCheckedTodos({});
       return;
     }
     const initial: Record<number, boolean> = {};
-    todos.forEach((_, idx) => {
+    for (let idx = 0; idx < todosLength; idx++) {
       try {
         const stored = localStorage.getItem(
           `urmail_ai_todo_${messageUid}_${idx}`,
@@ -74,9 +75,9 @@ export function WebmailStructuredSummary({
       } catch {
         // Ignore localStorage errors
       }
-    });
+    }
     setCheckedTodos(initial);
-  }, [messageUid, todos.length]);
+  }, [messageUid, todosLength]);
 
   const toggleTodo = useCallback(
     (idx: number) => {

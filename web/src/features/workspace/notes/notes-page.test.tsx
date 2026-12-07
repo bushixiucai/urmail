@@ -9,7 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import { NotesPage } from "./notes-page";
-import type { NoteComment, NoteRevision, NoteSpace, WorkspaceNote } from "./types";
+import type {
+  NoteComment,
+  NoteRevision,
+  NoteSpace,
+  WorkspaceNote,
+} from "./types";
 
 const toastMock = vi.hoisted(() => vi.fn());
 
@@ -67,7 +72,9 @@ const SAMPLE_NOTES: WorkspaceNote[] = [
     content_md: "# Launch Plan\n\n- Verify **migrations**",
     version: 2,
     linked_task_ids: [42],
-    linked_message_refs: [{ subject: "Release Signoff", folder: "INBOX", uid: 7 }],
+    linked_message_refs: [
+      { subject: "Release Signoff", folder: "INBOX", uid: 7 },
+    ],
     created_at: "2026-12-01T10:00:00Z",
     updated_at: "2026-12-01T10:00:00Z",
   },
@@ -144,7 +151,8 @@ describe("NotesPage", () => {
     const savedNote: WorkspaceNote = {
       ...newNote,
       title: "Incident Runbook",
-      content_md: "![diagram.png](/api/v1/mailbox/workspace/notes/20/attachments/99)",
+      content_md:
+        "![diagram.png](/api/v1/mailbox/workspace/notes/20/attachments/99)",
       version: 2,
     };
 

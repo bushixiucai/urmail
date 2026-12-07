@@ -24,8 +24,10 @@ func Validate(node NodeConfig) error {
 	if err := validation.ValidateAbsolutePath(node.TLSKeyFile); err != nil {
 		return fmt.Errorf("%w: TLS key file: %w", ErrInvalidConfig, err)
 	}
-	if err := validation.ValidateDatabaseURL(node.DatabaseURL); err != nil {
-		return fmt.Errorf("%w: database URL: %w", ErrInvalidConfig, err)
+	if node.AuthEngine != "sqlite" {
+		if err := validation.ValidateDatabaseURL(node.DatabaseURL); err != nil {
+			return fmt.Errorf("%w: database URL: %w", ErrInvalidConfig, err)
+		}
 	}
 	if err := validateMasterUser(node); err != nil {
 		return err

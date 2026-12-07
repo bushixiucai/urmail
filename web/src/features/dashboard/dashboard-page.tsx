@@ -249,7 +249,9 @@ export function DashboardPage() {
   const backupState = data?.health?.last_backup?.state;
   const backupTone: StatusTone = !backupState
     ? "neutral"
-    : backupState === "succeeded" || backupState === "completed"
+    : backupState === "success" ||
+        backupState === "succeeded" ||
+        backupState === "completed"
       ? "healthy"
       : backupState === "failed"
         ? "critical"

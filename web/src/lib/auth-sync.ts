@@ -1,8 +1,5 @@
 export type AuthSyncEvent =
-  | "admin:login"
-  | "admin:logout"
-  | "mailbox:login"
-  | "mailbox:logout";
+  "admin:login" | "admin:logout" | "mailbox:login" | "mailbox:logout";
 
 interface AuthSyncPayload {
   type: AuthSyncEvent;

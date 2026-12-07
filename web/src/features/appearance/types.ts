@@ -1,5 +1,8 @@
 export type AppearanceScope = "platform" | "domain";
 
+export const DEFAULT_PRIMARY_COLOR_LIGHT = "#2563eb";
+export const DEFAULT_PRIMARY_COLOR_DARK = "#60a5fa";
+
 export type RadiusPreset = "sharp" | "standard" | "rounded";
 export type FontStackPreset = "system" | "sans" | "serif" | "cjk";
 export type ColorModeDefault = "light" | "dark" | "system";

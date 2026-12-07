@@ -207,6 +207,35 @@ func (m *memStore) ListNoteSpaces(_ context.Context, tenantID int64) ([]NoteSpac
 	return out, nil
 }
 
+func (m *memStore) UpdateNoteSpace(_ context.Context, space NoteSpace) (*NoteSpace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.spaces[space.ID]
+	if !ok || cur.TenantID != space.TenantID {
+		return nil, ErrNotFound
+	}
+	space.UpdatedAt = time.Now().UTC()
+	m.spaces[space.ID] = space
+	cp := space
+	return &cp, nil
+}
+
+func (m *memStore) DeleteNoteSpace(_ context.Context, tenantID, spaceID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.spaces[spaceID]
+	if !ok || cur.TenantID != tenantID {
+		return ErrNotFound
+	}
+	delete(m.spaces, spaceID)
+	for id, n := range m.notes {
+		if n.TenantID == tenantID && n.SpaceID == spaceID {
+			delete(m.notes, id)
+		}
+	}
+	return nil
+}
+
 func (m *memStore) CreateNote(_ context.Context, note Note) (*Note, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -730,5 +759,56 @@ func TestAuthorizationIsolation(t *testing.T) {
 	}
 	if len(tasksFor20) != 1 || tasksFor20[0].ID != dTask.ID {
 		t.Fatalf("expected only dept task for user 20, got %+v", tasksFor20)
+	}
+}
+
+func TestUpdateAndDeleteNoteSpace(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	store.addActiveMailbox(1, 10)
+	store.addActiveMailbox(1, 20)
+	svc := NewService(store)
+
+	space, err := svc.CreateNoteSpace(ctx, CreateNoteSpaceInput{
+		TenantID:       1,
+		OwnerMailboxID: 10,
+		Name:           "Initial Space",
+		Visibility:     ScopePersonal,
+	})
+	if err != nil {
+		t.Fatalf("CreateNoteSpace: %v", err)
+	}
+
+	// Non-owner cannot rename or delete personal space
+	newName := "Hijacked"
+	if _, err := svc.UpdateNoteSpace(ctx, 1, 20, space.ID, UpdateNoteSpaceInput{Name: &newName}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden on non-owner rename, got %v", err)
+	}
+	if err := svc.DeleteNoteSpace(ctx, 1, 20, space.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden on non-owner delete, got %v", err)
+	}
+
+	// Empty name rejected
+	blank := "   "
+	if _, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, UpdateNoteSpaceInput{Name: &blank}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput on blank name, got %v", err)
+	}
+
+	// Owner can rename
+	renamed := "Renamed Space"
+	updated, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, UpdateNoteSpaceInput{Name: &renamed})
+	if err != nil {
+		t.Fatalf("UpdateNoteSpace: %v", err)
+	}
+	if updated.Name != "Renamed Space" {
+		t.Fatalf("expected Renamed Space, got %q", updated.Name)
+	}
+
+	// Owner can delete
+	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID); err != nil {
+		t.Fatalf("DeleteNoteSpace: %v", err)
+	}
+	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }

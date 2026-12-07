@@ -228,7 +228,7 @@ export function ContactsDetailPane({
                 type="submit"
                 data-testid="btn-save-contact"
                 disabled={busy}
-                className="px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold disabled:opacity-50"
               >
                 {t("action.save")}
               </button>
@@ -929,7 +929,7 @@ export function ContactsDetailPane({
                       : {}),
                   });
                 }}
-                className="px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Merge className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_merge")}</span>
@@ -1191,7 +1191,7 @@ export function ContactsDetailPane({
                       type="button"
                       data-testid={`btn-recent-add-${r.id}`}
                       onClick={() => onAddRecentToContacts(r)}
-                      className="px-2.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-medium inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-medium inline-flex items-center gap-1"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.add_contact")}</span>
@@ -1272,7 +1272,7 @@ export function ContactsDetailPane({
                   type="button"
                   data-testid="btn-corp-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold inline-flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold inline-flex items-center gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
@@ -1443,7 +1443,7 @@ export function ContactsDetailPane({
                   type="button"
                   data-testid="btn-detail-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] font-semibold inline-flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold inline-flex items-center gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
@@ -1519,7 +1519,7 @@ export function ContactsDetailPane({
                     await onDeleteContact(selectedContact);
                     setConfirmDelete(false);
                   }}
-                  className="px-2.5 py-1 rounded bg-[var(--vellum-danger-strong)] text-white font-semibold"
+                  className="px-2.5 py-1 rounded bg-destructive hover:bg-destructive/90 text-destructive-foreground font-semibold"
                 >
                   {t("action.confirm")}
                 </button>

@@ -20,7 +20,10 @@ import {
 import { useAuth, User, TenantInfo, AdminAccess } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, clearAuth, request } from "@/lib/api/client";
-import { clearMailboxSession, setMailboxSession } from "@/features/webmail/mailbox-api";
+import {
+  clearMailboxSession,
+  setMailboxSession,
+} from "@/features/webmail/mailbox-api";
 import { purgeClientSessionCaches } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,8 +65,8 @@ type PushPollResponse =
 function isSafeConsoleNext(next: string | null): next is string {
   return Boolean(
     next &&
-      (next === "/console" || next.startsWith("/console/")) &&
-      !next.startsWith("//"),
+    (next === "/console" || next.startsWith("/console/")) &&
+    !next.startsWith("//"),
   );
 }
 
@@ -95,6 +98,15 @@ export function LoginPage() {
   const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      const name = brand?.name?.trim() || t("workspace.context.brand_default");
+      if (name) {
+        document.title = name;
+      }
+    }
+  }, [brand?.name, t]);
 
   const persistSession = (data: LoginResponse) => {
     clearMailboxSession({ silent: true });

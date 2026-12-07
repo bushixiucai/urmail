@@ -74,9 +74,7 @@ export function WorkspaceAppsPlaceholder() {
             <Blocks className="h-5 w-5" />
           </div>
           <div className="flex justify-center">
-            <Badge variant="secondary">
-              {t("workspace.apps.ready_badge")}
-            </Badge>
+            <Badge variant="secondary">{t("workspace.apps.ready_badge")}</Badge>
           </div>
           <CardTitle>{t("workspace.apps.title")}</CardTitle>
           <CardDescription>{t("workspace.apps.desc")}</CardDescription>

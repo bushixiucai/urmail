@@ -123,7 +123,7 @@ export function WebmailHeader({
   return (
     <header
       data-testid="webmail-header"
-      className="vellum-topbar h-12 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-4 flex items-center justify-between select-none z-30 shrink-0"
+      className="vellum-topbar h-12 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-4 max-md:px-2 flex items-center justify-between select-none z-30 shrink-0"
     >
       <div
         className={`flex items-center gap-3 ${
@@ -150,9 +150,9 @@ export function WebmailHeader({
         )}
       </div>
 
-      <div className="flex-1 min-w-0 max-w-xl mx-4 relative">
-        <div className="relative w-full">
-          <Search className="w-4 h-4 text-[var(--vellum-ink-secondary)] absolute left-3 top-2.5 pointer-events-none" />
+      <div className="flex-1 min-w-0 max-w-xl mx-4 max-md:mx-1.5 relative">
+        <div className="relative flex w-full min-w-0 items-center">
+          <Search className="w-4 h-4 text-[var(--vellum-ink-secondary)] absolute left-3 max-md:left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchInputRef}
             data-testid="webmail-search-input"
@@ -166,7 +166,13 @@ export function WebmailHeader({
               }
             }}
             placeholder={t("webmail.header.search_placeholder")}
-            className="w-full min-w-0 h-8 pl-9 pr-20 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none transition-all"
+            className={`w-full min-w-0 h-8 pl-9 max-md:pl-8 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none transition-all ${
+              searchQuery.length > 0 && onOpenAdvancedSearch
+                ? "pr-16"
+                : onOpenAdvancedSearch || searchQuery.length > 0
+                  ? "pr-10"
+                  : "pr-3"
+            }`}
           />
           {searchQuery.length > 0 && (
             <button
@@ -177,7 +183,7 @@ export function WebmailHeader({
                 searchInputRef.current?.focus();
               }}
               className={`absolute top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)] hover:text-[var(--vellum-ink)] ${
-                onOpenAdvancedSearch ? "right-10" : "right-1.5"
+                onOpenAdvancedSearch ? "right-9" : "right-1.5"
               }`}
               aria-label={t("webmail_next.clear_search", "Clear search")}
               title={t("webmail_next.clear_search", "Clear search")}
@@ -191,7 +197,7 @@ export function WebmailHeader({
               data-testid="btn-open-advanced-search"
               type="button"
               onClick={onOpenAdvancedSearch}
-              className="absolute right-1 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
+              className="absolute right-0.5 top-1/2 -translate-y-1/2 flex h-8 w-8 md:h-11 md:w-11 items-center justify-center text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
               aria-label={t("webmail_next.advanced_filter")}
               title={t("webmail_next.advanced_filter")}
             >
@@ -217,7 +223,7 @@ export function WebmailHeader({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 max-md:gap-1">
+      <div className="flex items-center gap-2 max-md:gap-0.5 shrink-0">
         {onRefresh && (
           <button
             data-testid="webmail-refresh-btn"

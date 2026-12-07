@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
   SelectContent,
@@ -45,12 +46,14 @@ import {
   createNoteSpace,
   deleteNote,
   deleteNoteComment,
+  deleteNoteSpace,
   listNoteComments,
   listNoteRevisions,
   listNoteSpaces,
   listNotes,
   restoreNoteRevision,
   updateNote,
+  updateNoteSpace,
   uploadNoteAttachment,
 } from "./api";
 import { MarkdownPreview } from "./markdown-preview";
@@ -82,6 +85,7 @@ export function NotesPage() {
 
   const [loadingSpaces, setLoadingSpaces] = useState(true);
   const [loadingNotes, setLoadingNotes] = useState(false);
+  const [creatingNote, setCreatingNote] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
 
@@ -113,6 +117,15 @@ export function NotesPage() {
   const [newSpaceName, setNewSpaceName] = useState("");
   const [newSpaceVisibility, setNewSpaceVisibility] =
     useState<NoteSpaceVisibility>("personal");
+
+  // Rename / Delete Space state
+  const [renameSpaceTarget, setRenameSpaceTarget] = useState<NoteSpace | null>(
+    null,
+  );
+  const [renameSpaceName, setRenameSpaceName] = useState("");
+  const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<NoteSpace | null>(
+    null,
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -261,8 +274,50 @@ export function NotesPage() {
     }
   };
 
+  const handleRenameSpace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameSpaceTarget) return;
+    const name = renameSpaceName.trim();
+    if (!name) return;
+    try {
+      const updated = await updateNoteSpace(renameSpaceTarget.id, { name });
+      setSpaces((prev) =>
+        prev.map((sp) => (sp.id === updated.id ? updated : sp)),
+      );
+      setRenameSpaceTarget(null);
+      setRenameSpaceName("");
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.space_renamed"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleDeleteSpace = async () => {
+    if (!deleteSpaceTarget) return;
+    const targetId = deleteSpaceTarget.id;
+    try {
+      await deleteNoteSpace(targetId);
+      const remaining = spaces.filter((sp) => sp.id !== targetId);
+      setSpaces(remaining);
+      if (selectedSpaceId === targetId) {
+        setSelectedSpaceId(remaining[0]?.id ?? null);
+      }
+      setDeleteSpaceTarget(null);
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.space_deleted"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
   const handleCreateNote = async () => {
-    if (!selectedSpaceId) return;
+    if (!selectedSpaceId || creatingNote) return;
+    setCreatingNote(true);
     try {
       const created = await createNote({
         space_id: selectedSpaceId,
@@ -278,6 +333,8 @@ export function NotesPage() {
       });
     } catch (err) {
       toast({ variant: "destructive", title: formatApiError(err) });
+    } finally {
+      setCreatingNote(false);
     }
   };
 
@@ -457,22 +514,56 @@ export function NotesPage() {
             spaces.map((space) => {
               const active = space.id === selectedSpaceId;
               return (
-                <button
+                <div
                   key={space.id}
-                  type="button"
-                  data-testid={`note-space-item-${space.id}`}
-                  onClick={() => setSelectedSpaceId(space.id)}
-                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  className={`group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors ${
                     active
                       ? "bg-accent text-accent-foreground font-medium"
                       : "text-foreground hover:bg-muted"
                   }`}
                 >
-                  <span className="truncate">{space.name}</span>
-                  <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">
-                    {t(`workspace.notes.visibility.${space.visibility}`)}
-                  </Badge>
-                </button>
+                  <button
+                    type="button"
+                    data-testid={`note-space-item-${space.id}`}
+                    onClick={() => setSelectedSpaceId(space.id)}
+                    className="flex min-w-0 flex-1 items-center justify-between text-left"
+                  >
+                    <span className="truncate">{space.name}</span>
+                    <Badge
+                      variant="outline"
+                      className="ml-2 shrink-0 text-[10px]"
+                    >
+                      {t(`workspace.notes.visibility.${space.visibility}`)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`note-space-rename-${space.id}`}
+                    aria-label={t("workspace.notes.action.rename_space")}
+                    title={t("workspace.notes.action.rename_space")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRenameSpaceTarget(space);
+                      setRenameSpaceName(space.name);
+                    }}
+                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-foreground transition-opacity"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`note-space-delete-${space.id}`}
+                    aria-label={t("workspace.notes.action.delete_space")}
+                    title={t("workspace.notes.action.delete_space")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeleteSpaceTarget(space);
+                    }}
+                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-destructive transition-opacity"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               );
             })
           )}
@@ -487,7 +578,7 @@ export function NotesPage() {
             size="sm"
             variant="outline"
             data-testid="notes-new-note-btn"
-            disabled={!selectedSpaceId}
+            disabled={!selectedSpaceId || creatingNote}
             onClick={() => void handleCreateNote()}
             className="h-7 gap-1 px-2 text-xs"
           >
@@ -549,6 +640,7 @@ export function NotesPage() {
                   <Button
                     type="button"
                     size="sm"
+                    disabled={creatingNote}
                     onClick={() => void handleCreateNote()}
                   >
                     <Plus className="mr-1.5 h-4 w-4" />
@@ -568,14 +660,14 @@ export function NotesPage() {
                   value={draftTitle}
                   onChange={(e) => setDraftTitle(e.target.value)}
                   placeholder={t("workspace.notes.title_placeholder")}
-                  className="h-8 max-w-md border-transparent bg-transparent px-2 text-base font-semibold hover:border-input focus:border-input"
+                  className="h-8 min-w-0 flex-1 max-w-md border-transparent bg-transparent px-2 text-base font-semibold hover:border-input focus:border-input"
                 />
                 <Badge variant="secondary" className="shrink-0 text-[11px]">
                   v{selectedNote.version}
                 </Badge>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0 max-w-full">
                 <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
                   <Button
                     type="button"
@@ -711,7 +803,9 @@ export function NotesPage() {
                     type="button"
                     aria-label={t("action.remove")}
                     onClick={() =>
-                      setDraftTaskIds((prev) => prev.filter((id) => id !== taskId))
+                      setDraftTaskIds((prev) =>
+                        prev.filter((id) => id !== taskId),
+                      )
                     }
                     className="ml-0.5 hover:text-destructive"
                   >
@@ -850,8 +944,8 @@ export function NotesPage() {
           data-testid={`notes-panel-${sidePanel}`}
           className="flex w-80 shrink-0 flex-col border-l border-border bg-card"
         >
-          <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wide text-foreground">
+          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wide text-foreground">
               {sidePanel === "revisions"
                 ? t("workspace.notes.revisions.title")
                 : t("workspace.notes.comments.title")}
@@ -989,15 +1083,16 @@ export function NotesPage() {
           className="sm:max-w-md border-border bg-background text-foreground"
         >
           <DialogHeader>
-            <DialogTitle>
-              {t("workspace.notes.space_dialog.title")}
-            </DialogTitle>
+            <DialogTitle>{t("workspace.notes.space_dialog.title")}</DialogTitle>
             <DialogDescription>
               {t("workspace.notes.space_dialog.desc")}
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={(e) => void handleCreateSpace(e)} className="space-y-4">
+          <form
+            onSubmit={(e) => void handleCreateSpace(e)}
+            className="space-y-4"
+          >
             <div className="space-y-1.5">
               <label
                 htmlFor="note-space-name"
@@ -1060,6 +1155,78 @@ export function NotesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Rename Note Space Dialog */}
+      <Dialog
+        open={renameSpaceTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameSpaceTarget(null);
+        }}
+      >
+        <DialogContent
+          data-testid="note-space-rename-dialog"
+          className="sm:max-w-md border-border bg-background text-foreground"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {t("workspace.notes.space_rename_dialog.title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("workspace.notes.space_rename_dialog.desc")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(e) => void handleRenameSpace(e)}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5">
+              <label
+                htmlFor="note-space-rename-input"
+                className="text-xs font-medium text-foreground"
+              >
+                {t("workspace.notes.space_dialog.name")}
+              </label>
+              <Input
+                id="note-space-rename-input"
+                data-testid="note-space-rename-input"
+                value={renameSpaceName}
+                onChange={(e) => setRenameSpaceName(e.target.value)}
+                placeholder={t("workspace.notes.space_dialog.name_placeholder")}
+                autoFocus
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRenameSpaceTarget(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit" data-testid="note-space-rename-submit">
+                {t("action.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Note Space Confirm */}
+      <ConfirmDialog
+        open={deleteSpaceTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteSpaceTarget(null);
+        }}
+        title={t("workspace.notes.space_delete_dialog.title")}
+        description={t("workspace.notes.space_delete_dialog.desc", {
+          name: deleteSpaceTarget?.name ?? "",
+        })}
+        confirmLabel={t("action.delete")}
+        destructive
+        onConfirm={() => void handleDeleteSpace()}
+      />
     </div>
   );
 }

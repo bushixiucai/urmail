@@ -418,7 +418,7 @@ export function ContactsImportDialog({
               !confirmed
             }
             onClick={() => void handleCommit()}
-            className="px-3 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
+            className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50"
           >
             {t("people.commit_import")}
           </button>

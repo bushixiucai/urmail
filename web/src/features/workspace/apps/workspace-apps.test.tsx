@@ -9,7 +9,10 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceAppFrame } from "./workspace-app-frame";
-import { WorkspaceAppsPage, type WorkspaceAppItem } from "./workspace-apps-page";
+import {
+  WorkspaceAppsPage,
+  type WorkspaceAppItem,
+} from "./workspace-apps-page";
 
 const mocks = vi.hoisted(() => ({
   mailboxRequest: vi.fn(),
@@ -103,25 +106,35 @@ describe("WorkspaceAppsPage", () => {
 
   it("opens Consent Scope Dialog for ungranted plugins and submits POST .../grant", async () => {
     let granted = false;
-    mocks.mailboxRequest.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === "/api/v1/mailbox/workspace/apps" && (!init?.method || init.method === "GET")) {
-        return {
-          apps: SAMPLE_APPS.map((app) =>
-            app.plugin_id === "urmail-ai" && granted
-              ? { ...app, connected: true, needs_consent: false, granted_scopes: app.delegated_scopes }
-              : app,
-          ),
-        };
-      }
-      if (
-        url === "/api/v1/mailbox/workspace/apps/urmail-ai/grant" &&
-        init?.method === "POST"
-      ) {
-        granted = true;
-        return { granted: true };
-      }
-      return {};
-    });
+    mocks.mailboxRequest.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (
+          url === "/api/v1/mailbox/workspace/apps" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return {
+            apps: SAMPLE_APPS.map((app) =>
+              app.plugin_id === "urmail-ai" && granted
+                ? {
+                    ...app,
+                    connected: true,
+                    needs_consent: false,
+                    granted_scopes: app.delegated_scopes,
+                  }
+                : app,
+            ),
+          };
+        }
+        if (
+          url === "/api/v1/mailbox/workspace/apps/urmail-ai/grant" &&
+          init?.method === "POST"
+        ) {
+          granted = true;
+          return { granted: true };
+        }
+        return {};
+      },
+    );
 
     renderAppsPage();
 
@@ -159,23 +172,30 @@ describe("WorkspaceAppsPage", () => {
   });
 
   it("revokes access for connected plugins via DELETE .../grant", async () => {
-    mocks.mailboxRequest.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === "/api/v1/mailbox/workspace/apps" && (!init?.method || init.method === "GET")) {
-        return { apps: SAMPLE_APPS };
-      }
-      if (
-        url === "/api/v1/mailbox/workspace/apps/crm-bridge/grant" &&
-        init?.method === "DELETE"
-      ) {
-        return { revoked: true };
-      }
-      return {};
-    });
+    mocks.mailboxRequest.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (
+          url === "/api/v1/mailbox/workspace/apps" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return { apps: SAMPLE_APPS };
+        }
+        if (
+          url === "/api/v1/mailbox/workspace/apps/crm-bridge/grant" &&
+          init?.method === "DELETE"
+        ) {
+          return { revoked: true };
+        }
+        return {};
+      },
+    );
 
     renderAppsPage();
 
     await waitFor(() => {
-      expect(screen.getByTestId("workspace-app-revoke-crm-bridge")).toBeTruthy();
+      expect(
+        screen.getByTestId("workspace-app-revoke-crm-bridge"),
+      ).toBeTruthy();
     });
 
     fireEvent.click(screen.getByTestId("workspace-app-revoke-crm-bridge"));
@@ -219,7 +239,9 @@ describe("WorkspaceAppsPage", () => {
     renderAppsPage();
 
     await waitFor(() => {
-      expect(screen.getByTestId("workspace-app-card-external-mail")).toBeTruthy();
+      expect(
+        screen.getByTestId("workspace-app-card-external-mail"),
+      ).toBeTruthy();
     });
 
     const extCard = screen.getByTestId("workspace-app-card-external-mail");
@@ -229,7 +251,9 @@ describe("WorkspaceAppsPage", () => {
     const aiCard = screen.getByTestId("workspace-app-card-urmail-ai");
     expect(aiCard.textContent).toContain("urMail · v2.1.0");
 
-    const settingsBtn = screen.getByTestId("workspace-app-settings-external-mail");
+    const settingsBtn = screen.getByTestId(
+      "workspace-app-settings-external-mail",
+    );
     expect(settingsBtn.getAttribute("href")).toBe(
       "/workspace/settings?tab=plugin%3Aexternal-mail",
     );
@@ -273,7 +297,8 @@ describe("WorkspaceAppFrame", () => {
           {
             slot: "workspace.app@1",
             entry: "ui/app.html?v=1",
-            sandbox: "allow-scripts allow-popups allow-same-origin allow-top-navigation",
+            sandbox:
+              "allow-scripts allow-popups allow-same-origin allow-top-navigation",
           },
         ]}
       />,
@@ -306,7 +331,9 @@ describe("WorkspaceAppFrame", () => {
     ) as HTMLIFrameElement;
 
     const postMessageSpy = vi.fn();
-    const fakeContentWindow = { postMessage: postMessageSpy } as unknown as Window;
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
     Object.defineProperty(iframe, "contentWindow", {
       value: fakeContentWindow,
       configurable: true,
@@ -390,7 +417,9 @@ describe("WorkspaceAppFrame", () => {
     ) as HTMLIFrameElement;
 
     const postMessageSpy = vi.fn();
-    const fakeContentWindow = { postMessage: postMessageSpy } as unknown as Window;
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
     Object.defineProperty(iframe, "contentWindow", {
       value: fakeContentWindow,
       configurable: true,

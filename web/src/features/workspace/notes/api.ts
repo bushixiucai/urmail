@@ -1,5 +1,12 @@
-import { getMailboxToken, mailboxRequest } from "@/features/webmail/mailbox-api";
-import { ApiRequestError, getCSRFToken, parseApiErrorPayload } from "@/lib/api/client";
+import {
+  getMailboxToken,
+  mailboxRequest,
+} from "@/features/webmail/mailbox-api";
+import {
+  ApiRequestError,
+  getCSRFToken,
+  parseApiErrorPayload,
+} from "@/lib/api/client";
 import type {
   CreateNoteInput,
   CreateSpaceInput,
@@ -29,6 +36,21 @@ export async function createNoteSpace(
     { method: "POST", body: input },
   );
   return "space" in res && res.space ? res.space : (res as NoteSpace);
+}
+
+export async function updateNoteSpace(
+  id: number,
+  input: { name: string },
+): Promise<NoteSpace> {
+  const res = await mailboxRequest<NoteSpace | { space: NoteSpace }>(
+    `${SPACES_PATH}/${id}`,
+    { method: "PATCH", body: input },
+  );
+  return "space" in res && res.space ? res.space : (res as NoteSpace);
+}
+
+export async function deleteNoteSpace(id: number): Promise<void> {
+  await mailboxRequest<unknown>(`${SPACES_PATH}/${id}`, { method: "DELETE" });
 }
 
 export async function listNotes(spaceId: number): Promise<WorkspaceNote[]> {

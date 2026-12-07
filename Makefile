@@ -82,7 +82,7 @@ lint: lint-go lint-web ## 跑全部静态检查
 
 .PHONY: lint-go
 lint-go: ## golangci-lint + sqllint
-	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; else "$$(go env GOPATH)/bin/golangci-lint" run; fi
+	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run ./cmd/... ./internal/...; else "$$(go env GOPATH)/bin/golangci-lint" run ./cmd/... ./internal/...; fi
 	$(GO) run ./cmd/sqllint internal/store/queries_postgres
 
 .PHONY: lint-web

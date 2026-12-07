@@ -619,7 +619,9 @@ describe("IntegrationsSection", () => {
       ).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText("page.open_platform.plugins.domain_scope"));
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.domain_scope"),
+    );
 
     await waitFor(() => {
       expect(

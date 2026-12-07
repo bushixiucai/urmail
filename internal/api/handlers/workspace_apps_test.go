@@ -180,6 +180,35 @@ func (s *stubWorkspaceStore) ListNoteSpaces(_ context.Context, tenantID int64) (
 	return out, nil
 }
 
+func (s *stubWorkspaceStore) UpdateNoteSpace(_ context.Context, space workspace.NoteSpace) (*workspace.NoteSpace, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.spaces[space.ID]
+	if !ok || cur.TenantID != space.TenantID {
+		return nil, workspace.ErrNotFound
+	}
+	space.UpdatedAt = time.Now().UTC()
+	s.spaces[space.ID] = space
+	cp := space
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) DeleteNoteSpace(_ context.Context, tenantID, spaceID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.spaces[spaceID]
+	if !ok || cur.TenantID != tenantID {
+		return workspace.ErrNotFound
+	}
+	delete(s.spaces, spaceID)
+	for id, n := range s.notes {
+		if n.TenantID == tenantID && n.SpaceID == spaceID {
+			delete(s.notes, id)
+		}
+	}
+	return nil
+}
+
 func (s *stubWorkspaceStore) CreateNote(_ context.Context, note workspace.Note) (*workspace.Note, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1004,7 +1004,7 @@ export function WebmailReadingPane({
         data-testid="webmail-reading-pane"
         className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--vellum-ground)] p-6 text-center space-y-3"
       >
-        <p className="text-xs text-red-600 dark:text-red-400 max-w-md">
+        <p className="text-xs text-[var(--vellum-danger-text)] max-w-md">
           {sourceMessageError.message}
         </p>
         {onRetrySourceMessage && (
@@ -1149,7 +1149,7 @@ export function WebmailReadingPane({
                 type="button"
                 data-testid="btn-ext-reading-delete"
                 onClick={() => onSourceDelete(sourceMessage)}
-                className="p-1.5 rounded-md text-[var(--vellum-ink-secondary)] hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40"
+                className="p-1.5 rounded-md text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
                 title={t("webmail_next.delete")}
               >
                 <Trash2 className="w-4 h-4" />

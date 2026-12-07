@@ -53,6 +53,8 @@ func (h *WorkspaceAppsHandler) RegisterMailboxRoutes(r gin.IRouter) {
 	// Note Spaces
 	r.GET("/workspace/note-spaces", h.ListNoteSpaces)
 	r.POST("/workspace/note-spaces", h.CreateNoteSpace)
+	r.PATCH("/workspace/note-spaces/:id", h.UpdateNoteSpace)
+	r.DELETE("/workspace/note-spaces/:id", h.DeleteNoteSpace)
 
 	// Notes
 	r.GET("/workspace/notes", h.ListNotes)
@@ -370,6 +372,64 @@ func (h *WorkspaceAppsHandler) CreateNoteSpace(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"space": space})
+}
+
+type updateNoteSpaceRequest struct {
+	Name *string `json:"name"`
+}
+
+// UpdateNoteSpace handles PATCH /workspace/note-spaces/:id.
+func (h *WorkspaceAppsHandler) UpdateNoteSpace(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	svc := h.service()
+	if svc == nil {
+		authError(c, http.StatusServiceUnavailable, "WORKSPACE_UNAVAILABLE")
+		return
+	}
+	spaceID, ok := parseWorkspaceID(c.Param("id"))
+	if !ok {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	var req updateNoteSpaceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	space, err := svc.UpdateNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID, workspace.UpdateNoteSpaceInput{
+		Name: req.Name,
+	})
+	if err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"space": space})
+}
+
+// DeleteNoteSpace handles DELETE /workspace/note-spaces/:id.
+func (h *WorkspaceAppsHandler) DeleteNoteSpace(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	svc := h.service()
+	if svc == nil {
+		authError(c, http.StatusServiceUnavailable, "WORKSPACE_UNAVAILABLE")
+		return
+	}
+	spaceID, ok := parseWorkspaceID(c.Param("id"))
+	if !ok {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	if err := svc.DeleteNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID); err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 type createNoteRequest struct {

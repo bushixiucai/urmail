@@ -54,8 +54,10 @@ import {
   saveAppearanceDraft,
   uploadAppearanceAsset,
 } from "./api";
-import type {
-  AppearanceScope,
+import {
+  DEFAULT_PRIMARY_COLOR_DARK,
+  DEFAULT_PRIMARY_COLOR_LIGHT,
+  type AppearanceScope,
   AppearanceSettingsResponse,
   AppearanceThemeSummary,
   ColorModeDefault,
@@ -651,7 +653,7 @@ export function CustomizerPage() {
 
   const loginBg: LoginBackground = optionsDraft.login_background ?? {
     type: "solid",
-    value: "#faf9f5",
+    value: "var(--vellum-ground)",
   };
 
   return (
@@ -930,7 +932,7 @@ export function CustomizerPage() {
                     value={
                       identityDraft.primary_color_light ||
                       platformBaselineIdentity?.primary_color_light ||
-                      "#2563eb"
+                      DEFAULT_PRIMARY_COLOR_LIGHT
                     }
                     onChange={(e) =>
                       updateIdentityField("primary_color_light", e.target.value)
@@ -941,7 +943,8 @@ export function CustomizerPage() {
                     id="appearance-primary-light"
                     value={identityDraft.primary_color_light ?? ""}
                     placeholder={
-                      platformBaselineIdentity?.primary_color_light || "#2563eb"
+                      platformBaselineIdentity?.primary_color_light ||
+                      DEFAULT_PRIMARY_COLOR_LIGHT
                     }
                     onChange={(e) =>
                       updateIdentityField("primary_color_light", e.target.value)
@@ -996,7 +999,7 @@ export function CustomizerPage() {
                     value={
                       identityDraft.primary_color_dark ||
                       platformBaselineIdentity?.primary_color_dark ||
-                      "#60a5fa"
+                      DEFAULT_PRIMARY_COLOR_DARK
                     }
                     onChange={(e) =>
                       updateIdentityField("primary_color_dark", e.target.value)
@@ -1007,7 +1010,8 @@ export function CustomizerPage() {
                     id="appearance-primary-dark"
                     value={identityDraft.primary_color_dark ?? ""}
                     placeholder={
-                      platformBaselineIdentity?.primary_color_dark || "#60a5fa"
+                      platformBaselineIdentity?.primary_color_dark ||
+                      DEFAULT_PRIMARY_COLOR_DARK
                     }
                     onChange={(e) =>
                       updateIdentityField("primary_color_dark", e.target.value)
@@ -1518,8 +1522,8 @@ export function CustomizerPage() {
                     value={loginBg.value ?? ""}
                     placeholder={
                       loginBg.type === "gradient"
-                        ? "linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)"
-                        : "#faf9f5"
+                        ? "linear-gradient(135deg, var(--vellum-ground) 0%, var(--vellum-surface-muted) 100%)"
+                        : "var(--vellum-ground)"
                     }
                     onChange={(e) =>
                       updateOptionsField("login_background", {

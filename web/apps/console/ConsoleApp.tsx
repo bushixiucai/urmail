@@ -51,6 +51,11 @@ const MailboxListPage = lazyWithRetry(() =>
     default: m.MailboxListPage,
   })),
 );
+const OrganizationPage = lazyWithRetry(() =>
+  import("@/features/organization/organization-page").then((m) => ({
+    default: m.OrganizationPage,
+  })),
+);
 const AliasListPage = lazyWithRetry(() =>
   import("@/features/aliases/alias-list-page").then((m) => ({
     default: m.AliasListPage,
@@ -344,6 +349,18 @@ export function ConsoleApp() {
                     }
                   />
                   <Route
+                    path="organization"
+                    element={
+                      <PermissionGate
+                        anyOf={["mailboxes:read", "mailboxes:write"]}
+                      >
+                        <LazyPage>
+                          <OrganizationPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
                     path="aliases"
                     element={
                       <PermissionGate anyOf={["aliases:read", "aliases:write"]}>
@@ -374,6 +391,10 @@ export function ConsoleApp() {
                         </LazyPage>
                       </PermissionGate>
                     }
+                  />
+                  <Route
+                    path="audit-logs"
+                    element={<Navigate to="/console/audit" replace />}
                   />
                   <Route
                     path="sites"

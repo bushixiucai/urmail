@@ -387,7 +387,8 @@ export async function hydrateMailboxSession(): Promise<boolean> {
     });
     if (!res.ok) return false;
     const data = (await res.json()) as { address?: string };
-    const address = typeof data?.address === "string" ? data.address.trim() : "";
+    const address =
+      typeof data?.address === "string" ? data.address.trim() : "";
     if (!address) return false;
     inMemoryMailboxAddress = address;
     try {

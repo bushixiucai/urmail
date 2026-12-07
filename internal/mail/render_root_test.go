@@ -93,10 +93,10 @@ func TestRenderRootInjectsComposeLayout(t *testing.T) {
 	// entry-path decision), with the fail-closed forward_auth chain.
 	caddyOut := files["/srv/urmail/data/config/caddy/Caddyfile"]
 	for _, want := range []string{
-		"  redir /dashboard /dashboard/ 301",
-		"  handle /dashboard/* {",
-		"    copy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
-		"    reverse_proxy 127.0.0.1:3000",
+		"\tredir /dashboard /dashboard/ 301",
+		"\thandle /dashboard/* {",
+		"\t\t\t\tcopy_headers X-URMAIL-Mailbox>X-WEBAUTH-USER X-WEBAUTH-ROLE",
+		"\t\t\treverse_proxy 127.0.0.1:3000",
 	} {
 		if !strings.Contains(caddyOut, want) {
 			t.Fatalf("compose Caddyfile missing dashboard route %q:\n%s", want, caddyOut)

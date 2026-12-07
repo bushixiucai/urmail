@@ -20,9 +20,11 @@ afterEach(() => {
 
 describe("SetupPage", () => {
   it("redirects to /login when system is already initialized", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ initialized: true }), { status: 200 }),
-    );
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ initialized: true }), { status: 200 }),
+      );
     vi.stubGlobal("fetch", fetcher);
 
     render(

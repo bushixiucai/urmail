@@ -83,76 +83,81 @@ describe("AppearancePage & ThemesCatalogTab", () => {
       },
     ];
 
-    mockedRequest.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if (url === "/api/v1/console/appearance/themes") {
-        return {
-          themes: installedThemes,
-          assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
-        };
-      }
-      if (url === "/api/v1/console/appearance/migration-reports") {
-        return { reports: [] };
-      }
-      if (url === "/api/open/v1/catalog/entries?kind=theme") {
-        return {
-          entries: [
+    mockedRequest.mockImplementation(
+      async (url: string, init?: { method?: string }) => {
+        if (url === "/api/v1/console/appearance/themes") {
+          return {
+            themes: installedThemes,
+            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+          };
+        }
+        if (url === "/api/v1/console/appearance/migration-reports") {
+          return { reports: [] };
+        }
+        if (url === "/api/open/v1/catalog/entries?kind=theme") {
+          return {
+            entries: [
+              {
+                id: "tokyo-night",
+                name: "Tokyo Night",
+                kind: "theme",
+                theme_type: "skin",
+                publisher: "urmail-official",
+                version: "1.2.0",
+                description: "Dark coding palette",
+                compatible: true,
+              },
+              {
+                id: "nord-skin",
+                name: "Nord Skin",
+                kind: "theme",
+                theme_type: "skin",
+                publisher: "urmail-official",
+                version: "1.3.0",
+                description: "Arctic theme",
+                compatible: true,
+              },
+              {
+                id: "legacy-skin",
+                name: "Legacy Skin",
+                kind: "theme",
+                theme_type: "skin",
+                publisher: "community",
+                version: "0.9.0",
+                compatible: false,
+                compatibility_reason: "Requires theme_sdk >= 2.0",
+              },
+            ],
+          };
+        }
+        if (
+          url === "/api/open/v1/themes/install-from-catalog" &&
+          init?.method === "POST"
+        ) {
+          installedThemes = [
+            ...installedThemes,
             {
               id: "tokyo-night",
-              name: "Tokyo Night",
-              kind: "theme",
               theme_type: "skin",
+              active_version: "1.2.0",
               publisher: "urmail-official",
-              version: "1.2.0",
-              description: "Dark coding palette",
-              compatible: true,
+              is_builtin: false,
+              auto_update: false,
+              status: "running",
+              manifest: { name: "Tokyo Night" },
             },
-            {
-              id: "nord-skin",
-              name: "Nord Skin",
-              kind: "theme",
-              theme_type: "skin",
-              publisher: "urmail-official",
-              version: "1.3.0",
-              description: "Arctic theme",
-              compatible: true,
-            },
-            {
-              id: "legacy-skin",
-              name: "Legacy Skin",
-              kind: "theme",
-              theme_type: "skin",
-              publisher: "community",
-              version: "0.9.0",
-              compatible: false,
-              compatibility_reason: "Requires theme_sdk >= 2.0",
-            },
-          ],
-        };
-      }
-      if (url === "/api/open/v1/themes/install-from-catalog" && init?.method === "POST") {
-        installedThemes = [
-          ...installedThemes,
-          {
-            id: "tokyo-night",
-            theme_type: "skin",
-            active_version: "1.2.0",
-            publisher: "urmail-official",
-            is_builtin: false,
-            auto_update: false,
-            status: "running",
-            manifest: { name: "Tokyo Night" },
-          },
-        ];
-        return { ok: true };
-      }
-      if (url === "/api/open/v1/plugins/catalog-sources") {
-        return [{ id: 1, enabled: true }];
-      }
-      if (url === "/api/open/v1/plugins/catalog-sources/1/sync") {
-        return { ok: true };
-      }
-      return {};
-    });
+          ];
+          return { ok: true };
+        }
+        if (url === "/api/open/v1/plugins/catalog-sources") {
+          return [{ id: 1, enabled: true }];
+        }
+        if (url === "/api/open/v1/plugins/catalog-sources/1/sync") {
+          return { ok: true };
+        }
+        return {};
+      },
+    );
 
     render(
       <MemoryRouter>
@@ -191,7 +196,9 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     });
 
     // Installed themes list refreshed -> Tokyo Night now shows 已安装最新版
-    expect(await screen.findByRole("button", { name: "已安装最新版" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "已安装最新版" }),
+    ).toBeTruthy();
 
     // Sync catalog button
     fireEvent.click(screen.getByRole("button", { name: "同步目录" }));

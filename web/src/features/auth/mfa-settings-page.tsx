@@ -1,5 +1,5 @@
 import { validNewPassword } from "@/lib/password-policy";
-import { useEffect, useState, FormEvent } from "react";
+import { useCallback, useEffect, useState, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -97,13 +97,64 @@ export function MfaSettingsPage({
 
   // Telegram Security & Alerts state
   const [tgBinding, setTgBinding] = useState<AuthTelegramBinding | null>(null);
+  const [tgBindingUnavailable, setTgBindingUnavailable] = useState(false);
   const [tgLoading, setTgLoading] = useState(false);
   const [tgBindToken, setTgBindToken] =
     useState<TelegramBindTokenResponse | null>(null);
   const [tgError, setTgError] = useState<string | null>(null);
 
-  const loadTelegramBinding = () => {
+  const checkTelegramPluginActive = useCallback(async (): Promise<boolean> => {
+    try {
+      const pluginsRes = await request<{
+        plugins?: Array<{
+          id?: string;
+          plugin_id?: string;
+          status?: string;
+          enabled?: boolean;
+        }>;
+      }>("/api/v1/plugins", { cache: "no-store" });
+      const found = (pluginsRes.plugins ?? []).find(
+        (p) => (p.id ?? p.plugin_id) === "telegram-bot",
+      );
+      if (
+        found &&
+        (found.enabled === true ||
+          found.status === "active" ||
+          found.status === "enabled")
+      ) {
+        return true;
+      }
+    } catch {
+      // Fallback to workspace apps endpoint (e.g., mailbox-scoped session)
+    }
+    try {
+      const appsRes = await request<{
+        apps?: Array<{
+          plugin_id?: string;
+          status?: string;
+          enabled?: boolean;
+        }>;
+      }>("/api/v1/mailbox/workspace/apps", { cache: "no-store" });
+      const found = (appsRes.apps ?? []).find(
+        (a) => a.plugin_id === "telegram-bot",
+      );
+      if (
+        found &&
+        (found.enabled === true ||
+          found.status === "active" ||
+          found.status === "enabled")
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+    return false;
+  }, []);
+
+  const loadTelegramBinding = useCallback(() => {
     setTgLoading(true);
+    setTgBindingUnavailable(false);
     request<AuthTelegramBinding>("/api/v1/auth/telegram/binding", {
       cache: "no-store",
     })
@@ -114,13 +165,19 @@ export function MfaSettingsPage({
         });
         if (data.bound) setTgBindToken(null);
       })
-      .catch(() => {
+      .catch(async (err: unknown) => {
         setTgBinding(null);
+        if (err instanceof ApiRequestError && err.status === 404) {
+          const active = await checkTelegramPluginActive();
+          if (active) {
+            setTgBindingUnavailable(true);
+          }
+        }
       })
       .finally(() => {
         setTgLoading(false);
       });
-  };
+  }, [checkTelegramPluginActive]);
 
   const loadSessions = () => {
     request<{
@@ -138,7 +195,7 @@ export function MfaSettingsPage({
       .catch(() => {});
     loadSessions();
     loadTelegramBinding();
-  }, []);
+  }, [loadTelegramBinding]);
 
   const errorText = (err: unknown, fallback: string): string => {
     const { key } = getApiErrorKey(err, fallback);
@@ -517,7 +574,14 @@ export function MfaSettingsPage({
                 </div>
               )}
 
-              {!tgBinding || !tgBinding.plugin_enabled ? (
+              {tgBindingUnavailable ? (
+                <p className="text-sm text-muted-foreground">
+                  {t("page.settings.telegram.binding_unavailable", {
+                    defaultValue:
+                      "Telegram Bot 插件已启用，但当前绑定接口不可用，请联系管理员或稍后重试。",
+                  })}
+                </p>
+              ) : !tgBinding || !tgBinding.plugin_enabled ? (
                 <p className="text-sm text-muted-foreground">
                   {t("page.settings.telegram.plugin_disabled")}
                 </p>

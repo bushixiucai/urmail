@@ -137,6 +137,11 @@ type CreateNoteSpaceInput struct {
 	ScopeID        *int64
 }
 
+// UpdateNoteSpaceInput holds partial updates for an existing note space.
+type UpdateNoteSpaceInput struct {
+	Name *string
+}
+
 // MessageRef links a note to a mailbox message.
 type MessageRef struct {
 	Folder     string `json:"folder"`
@@ -230,6 +235,8 @@ type Store interface {
 	CreateNoteSpace(ctx context.Context, space NoteSpace) (*NoteSpace, error)
 	GetNoteSpace(ctx context.Context, tenantID, spaceID int64) (*NoteSpace, error)
 	ListNoteSpaces(ctx context.Context, tenantID int64) ([]NoteSpace, error)
+	UpdateNoteSpace(ctx context.Context, space NoteSpace) (*NoteSpace, error)
+	DeleteNoteSpace(ctx context.Context, tenantID, spaceID int64) error
 
 	CreateNote(ctx context.Context, note Note) (*Note, error)
 	GetNote(ctx context.Context, tenantID, noteID int64) (*Note, error)

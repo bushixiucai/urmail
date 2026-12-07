@@ -122,8 +122,10 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 				if d.Status == "pending" || d.Status == "pending_dns" {
 					domainsPending++
 				}
-				if hs := wfHealthByID[d.ID]; hs == "drifted" || hs == "warning" {
-					domainsAttention++
+				if d.Status != "disabled" {
+					if hs := wfHealthByID[d.ID]; hs == "drifted" || hs == "warning" {
+						domainsAttention++
+					}
 				}
 			}
 		}

@@ -246,3 +246,49 @@ func TestPlanRetentionRejectsFutureVerifiedCandidate(t *testing.T) {
 		t.Fatal("future timestamp established fresh coverage", plan)
 	}
 }
+
+func TestRetentionSkipsLegacyV1ManifestWhilePruningValidGenerations(t *testing.T) {
+	w, s, identity, anchor, _ := retentionWorkerFixture(t)
+	oldName, old, _ := retentionGenerationFixture(t, s, identity.Recipient().String(), w.now().Add(-72*time.Hour))
+
+	legacyTime := w.now().Add(-96 * time.Hour)
+	legacyStamp := StampFor(legacyTime)
+	legacyManifestName := ManifestName(legacyStamp)
+	legacyManifest, err := json.Marshal(&Manifest{
+		Version:   ManifestVersion1,
+		Scope:     ScopeComplete,
+		CreatedAt: legacyTime,
+		Artifacts: []Artifact{{Name: "urmail-" + legacyStamp + ".sqlite", Kind: KindSqliteSnapshot, Size: 12}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyArtifactName := "urmail-" + legacyStamp + ".sqlite"
+	s.objects[legacyManifestName] = legacyManifest
+	s.objects[legacyArtifactName] = []byte("legacy-v1-db")
+
+	deleted, plan, err := w.applyRetention(t.Context())
+	if err != nil {
+		t.Fatalf("applyRetention should skip legacy v1 manifest and prune valid old generation, got err=%v", err)
+	}
+	if deleted != 5 || len(plan.Delete) != 1 || plan.Delete[0] != strings.TrimSuffix(oldName, ".manifest.json") {
+		t.Fatalf("unexpected retention result: deleted=%d plan=%+v", deleted, plan)
+	}
+	if _, ok := s.objects[legacyManifestName]; !ok {
+		t.Fatal("skipped legacy v1 manifest must never be deleted")
+	}
+	if _, ok := s.objects[legacyArtifactName]; !ok {
+		t.Fatal("skipped legacy v1 artifact must never be deleted")
+	}
+	if _, ok := s.objects[oldName]; ok {
+		t.Fatal("valid expired v2 manifest should have been pruned")
+	}
+	for _, a := range old.Artifacts {
+		if _, ok := s.objects[a.EncryptedName]; ok {
+			t.Fatalf("valid expired v2 artifact %s should have been pruned", a.EncryptedName)
+		}
+	}
+	if _, ok := s.objects[anchor]; !ok {
+		t.Fatal("fresh anchor must remain")
+	}
+}

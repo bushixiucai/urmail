@@ -147,7 +147,7 @@ export function ContactsSidebar({
             onNewContact();
             onCloseMobile?.();
           }}
-          className="w-full h-8 px-3 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+          className="w-full h-8 px-3 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("webmail_next.contacts_add")}</span>
@@ -291,7 +291,7 @@ export function ContactsSidebar({
                 type="submit"
                 data-testid="btn-submit-create-group"
                 disabled={busy || !newGroupName.trim()}
-                className="px-2 py-0.5 text-[11px] font-semibold rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] disabled:opacity-50"
+                className="px-2 py-0.5 text-[11px] font-semibold rounded bg-primary hover:bg-primary/90 text-primary-foreground disabled:opacity-50"
               >
                 {t("action.create")}
               </button>
@@ -367,7 +367,7 @@ export function ContactsSidebar({
                         await onDeleteGroup(group.id);
                         setConfirmDeleteGroupId(null);
                       }}
-                      className="px-1.5 py-0.5 rounded bg-[var(--vellum-danger-strong)] text-white font-semibold"
+                      className="px-1.5 py-0.5 rounded bg-destructive hover:bg-destructive/90 text-destructive-foreground font-semibold"
                     >
                       {t("action.delete")}
                     </button>

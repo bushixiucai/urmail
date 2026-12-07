@@ -17,6 +17,8 @@ func TestConsoleRouterLegacyRoutesDeletedAndNewRoutesRegistered(t *testing.T) {
 		{http.MethodGet, "/api/v1/platform/tenants"},
 		{http.MethodGet, "/api/v1/tenants/current"},
 		{http.MethodPost, "/api/v1/auth/switch-tenant"},
+		{http.MethodGet, "/api/v1/ai/budget"},
+		{http.MethodGet, "/api/v1/marketing/channels"},
 	}
 
 	for _, tc := range legacyRoutes {
@@ -38,8 +40,8 @@ func TestConsoleRouterLegacyRoutesDeletedAndNewRoutesRegistered(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/caddy-sites"},
 		{http.MethodGet, "/api/v1/system/certificates"},
 		{http.MethodGet, "/api/v1/system/backup/runs"},
-		{http.MethodGet, "/api/v1/ai/budget"},
-		{http.MethodGet, "/api/v1/marketing/channels"},
+		{http.MethodGet, "/api/v1/mailbox/workspace/apps"},
+		{http.MethodGet, "/api/v1/mailbox/directory/tree"},
 	}
 
 	for _, tc := range registeredRoutes {

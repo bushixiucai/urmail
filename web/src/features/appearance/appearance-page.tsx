@@ -49,8 +49,7 @@ export function AppearancePage() {
       <PageHeader
         title={t("appearance.title", { defaultValue: "Appearance" })}
         description={t("appearance.subtitle", {
-          defaultValue:
-            "管理已安装的主题、品牌身份、Logo、配色与布局预设。",
+          defaultValue: "管理已安装的主题、品牌身份、Logo、配色与布局预设。",
         })}
       />
 

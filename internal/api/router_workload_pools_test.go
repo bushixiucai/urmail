@@ -36,14 +36,12 @@ func TestWorkloadAndProbeRoutesRemainAuthenticated(t *testing.T) {
 	engine := New(Options{Logger: zap.NewNop()})
 	routes := []struct{ method, path string }{
 		{"POST", "/api/v1/domains/1/verify"},
-		{"GET", "/api/v1/marketing/channels"},
-		{"POST", "/api/v1/marketing/templates"},
-		{"GET", "/api/v1/marketing/campaigns/1/preview"},
-		{"GET", "/api/v1/marketing/campaigns/1/report"},
-		{"POST", "/api/v1/marketing/suppressions"},
+		{"GET", "/api/v1/console/overview"},
+		{"GET", "/api/v1/mailbox/directory/tree"},
 		{"GET", "/api/v1/mailbox/plugins"},
 		{"POST", "/api/v1/mailbox/capabilities/ai.assistant@1/v1/mailbox/assist"},
 		{"GET", "/api/v1/mailbox/folders"},
+		{"GET", "/api/v1/mailbox/workspace/apps"},
 	}
 	for _, route := range routes {
 		t.Run(route.method+route.path, func(t *testing.T) {

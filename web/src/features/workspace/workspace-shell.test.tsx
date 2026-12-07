@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { WorkspaceShell } from "./workspace-shell";
@@ -12,7 +18,12 @@ const authState = {
   isAuthenticated: true,
   isAdmin: false,
   admin: null as null | { is_super_admin: boolean },
-  user: { id: 1, email: "member@acme.test", display_name: "Member", locale: "en" },
+  user: {
+    id: 1,
+    email: "member@acme.test",
+    display_name: "Member",
+    locale: "en",
+  },
   logout: vi.fn(),
 };
 
@@ -171,14 +182,18 @@ describe("WorkspaceShell", () => {
 
       unmount();
       expect(document.getElementById("urmail-theme-tokens")).toBeNull();
-      expect(document.documentElement.getAttribute("data-urmail-skin")).toBeNull();
+      expect(
+        document.documentElement.getAttribute("data-urmail-skin"),
+      ).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
   it("purges mailbox session, auth session, and client caches on sign-out", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     window.localStorage.setItem("urmail_ai_todo_99_0", "true");
     window.sessionStorage.setItem("urmail.webmail.list-scroll:INBOX", "120");

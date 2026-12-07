@@ -355,6 +355,49 @@ func (s *Service) ListNoteSpaces(ctx context.Context, tenantID, callerMailboxID 
 	return out, nil
 }
 
+// UpdateNoteSpace renames an authorized note space.
+func (s *Service) UpdateNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64, in UpdateNoteSpaceInput) (*NoteSpace, error) {
+	if tenantID <= 0 || callerMailboxID <= 0 {
+		return nil, ErrForbidden
+	}
+	if spaceID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	space, err := s.store.GetNoteSpace(ctx, tenantID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.authorizeScope(ctx, tenantID, callerMailboxID, space.Visibility, space.ScopeID, space.OwnerMailboxID); err != nil {
+		return nil, err
+	}
+	if in.Name != nil {
+		trimmed := strings.TrimSpace(*in.Name)
+		if trimmed == "" {
+			return nil, ErrInvalidInput
+		}
+		space.Name = trimmed
+	}
+	return s.store.UpdateNoteSpace(ctx, *space)
+}
+
+// DeleteNoteSpace deletes an authorized note space (and its notes via cascade).
+func (s *Service) DeleteNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64) error {
+	if tenantID <= 0 || callerMailboxID <= 0 {
+		return ErrForbidden
+	}
+	if spaceID <= 0 {
+		return ErrInvalidInput
+	}
+	space, err := s.store.GetNoteSpace(ctx, tenantID, spaceID)
+	if err != nil {
+		return err
+	}
+	if err := s.authorizeScope(ctx, tenantID, callerMailboxID, space.Visibility, space.ScopeID, space.OwnerMailboxID); err != nil {
+		return err
+	}
+	return s.store.DeleteNoteSpace(ctx, tenantID, spaceID)
+}
+
 func (s *Service) loadAuthorizedNote(ctx context.Context, tenantID, callerMailboxID, noteID int64) (*Note, *NoteSpace, error) {
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return nil, nil, ErrForbidden

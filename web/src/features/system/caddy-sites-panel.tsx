@@ -423,7 +423,9 @@ export function CaddySitesPanel() {
                                   : "secondary"
                             }
                           >
-                            {site.dns_health_status}
+                            {t(`domain.health.${site.dns_health_status}`, {
+                              defaultValue: site.dns_health_status,
+                            })}
                           </Badge>
                           {site.cloudflare_proxied && (
                             <Badge variant="outline">CF Proxy</Badge>

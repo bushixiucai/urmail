@@ -47,7 +47,7 @@ export function SettingsEditor({
       .then((data) => {
         if (controller.signal.aborted) return;
         const settings = data.settings ?? {};
-        setNotice(t("page.settings.inheritance_hint"));
+        setNotice("");
         setLocale(typeof settings.locale === "string" ? settings.locale : "");
         const theme = settings.theme as Record<string, unknown> | undefined;
         setPrimary(typeof theme?.primary === "string" ? theme.primary : "");
@@ -165,7 +165,9 @@ export function SettingsEditor({
           </label>
           <div className="grid gap-1">
             <label htmlFor="settings-default-quota">
-              {t("page.settings.default_quota")}
+              {t("page.settings.default_quota", {
+                defaultValue: "默认邮箱额度",
+              })}
             </label>
             <div className="flex gap-2">
               <Input

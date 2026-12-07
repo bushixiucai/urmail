@@ -139,7 +139,11 @@ describe("PluginsSection Catalog Discovery", () => {
         name: "page.open_platform.plugins.catalog_and_trust",
       }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "page.open_platform.plugins.upload_package" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "page.open_platform.plugins.upload_package",
+      }),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "插件目录" }));
 

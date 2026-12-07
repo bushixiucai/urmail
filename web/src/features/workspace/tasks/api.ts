@@ -9,17 +9,23 @@ import type {
 
 const BASE_PATH = "/api/v1/mailbox/workspace/tasks";
 
-function unwrapList(res: WorkspaceTask[] | { tasks?: WorkspaceTask[] }): WorkspaceTask[] {
+function unwrapList(
+  res: WorkspaceTask[] | { tasks?: WorkspaceTask[] },
+): WorkspaceTask[] {
   if (Array.isArray(res)) return res;
   return res.tasks ?? [];
 }
 
-function unwrapTask(res: WorkspaceTask | { task: WorkspaceTask }): WorkspaceTask {
+function unwrapTask(
+  res: WorkspaceTask | { task: WorkspaceTask },
+): WorkspaceTask {
   if ("task" in res && res.task) return res.task;
   return res as WorkspaceTask;
 }
 
-export async function listTasks(params?: TaskListParams): Promise<WorkspaceTask[]> {
+export async function listTasks(
+  params?: TaskListParams,
+): Promise<WorkspaceTask[]> {
   const qs = new URLSearchParams();
   if (params?.status) qs.set("status", params.status);
   if (params?.priority) qs.set("priority", params.priority);
@@ -28,15 +34,22 @@ export async function listTasks(params?: TaskListParams): Promise<WorkspaceTask[
   if (params?.q) qs.set("q", params.q);
   const query = qs.toString();
   const path = query ? `${BASE_PATH}?${query}` : BASE_PATH;
-  const res = await mailboxRequest<WorkspaceTask[] | { tasks?: WorkspaceTask[] }>(path);
+  const res = await mailboxRequest<
+    WorkspaceTask[] | { tasks?: WorkspaceTask[] }
+  >(path);
   return unwrapList(res);
 }
 
-export async function createTask(input: TaskCreateInput): Promise<WorkspaceTask> {
-  const res = await mailboxRequest<WorkspaceTask | { task: WorkspaceTask }>(BASE_PATH, {
-    method: "POST",
-    body: input,
-  });
+export async function createTask(
+  input: TaskCreateInput,
+): Promise<WorkspaceTask> {
+  const res = await mailboxRequest<WorkspaceTask | { task: WorkspaceTask }>(
+    BASE_PATH,
+    {
+      method: "POST",
+      body: input,
+    },
+  );
   return unwrapTask(res);
 }
 

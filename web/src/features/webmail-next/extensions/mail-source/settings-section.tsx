@@ -475,8 +475,8 @@ export function MailSourceAccountsSection({
           data-testid="external-accounts-feedback"
           className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
             listMessage.ok
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-              : "border-red-200 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+              ? "border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+              : "border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)] text-[var(--vellum-danger-text)]"
           }`}
         >
           {listMessage.ok ? (
@@ -712,8 +712,8 @@ export function MailSourceAccountsSection({
               data-testid="external-test-result"
               className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
                 testResult.ok
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                  : "border-red-200 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+                  ? "border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+                  : "border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)] text-[var(--vellum-danger-text)]"
               }`}
             >
               {testResult.ok ? (
@@ -728,7 +728,7 @@ export function MailSourceAccountsSection({
           {formError && (
             <div
               data-testid="external-form-error"
-              className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+              className="flex items-center gap-2 rounded-md border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)] px-2.5 py-1.5 text-xs text-[var(--vellum-danger-text)]"
             >
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{formError}</span>
@@ -821,7 +821,7 @@ export function MailSourceAccountsSection({
                     {authStatus === "ok" && (
                       <span
                         data-testid={`external-status-badge-${acct.id}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--vellum-success-fill)] px-2 py-0.5 text-[10px] font-medium text-[var(--vellum-success-text)] border border-[var(--vellum-success-border)]"
                       >
                         <CheckCircle2 className="w-3 h-3" />
                         {t("webmail_next.external_mail.status_ok", "Healthy")}
@@ -830,7 +830,7 @@ export function MailSourceAccountsSection({
                     {authStatus === "reauth_required" && (
                       <span
                         data-testid={`external-status-badge-${acct.id}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--vellum-warning-fill)] px-2 py-0.5 text-[10px] font-medium text-[var(--vellum-warning-text)] border border-[var(--vellum-warning-border)]"
                       >
                         <ShieldAlert className="w-3 h-3" />
                         {t(
@@ -842,7 +842,7 @@ export function MailSourceAccountsSection({
                     {authStatus === "error" && (
                       <span
                         data-testid={`external-status-badge-${acct.id}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--vellum-danger-fill)] px-2 py-0.5 text-[10px] font-medium text-[var(--vellum-danger-text)] border border-[var(--vellum-danger-border)]"
                       >
                         <AlertCircle className="w-3 h-3" />
                         {t(
@@ -863,7 +863,7 @@ export function MailSourceAccountsSection({
                       </div>
                     )}
                     {acct.last_error && (
-                      <div className="text-red-600 dark:text-red-400 break-all">
+                      <div className="text-[var(--vellum-danger-text)] break-all">
                         {acct.last_error}
                       </div>
                     )}
@@ -940,7 +940,7 @@ export function MailSourceAccountsSection({
                       type="button"
                       data-testid={`btn-disconnect-external-${acct.id}`}
                       onClick={() => setConfirmDeleteId(acct.id)}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                      className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>

@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
@@ -140,6 +141,14 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
@@ -724,15 +733,15 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
               aria-label="Breadcrumb"
               className="flex items-center gap-1.5 text-sm min-w-0"
             >
-              <span className="hidden sm:inline text-muted-foreground truncate">
+              <span className="hidden lg:inline text-muted-foreground whitespace-nowrap shrink-0">
                 {activeBreadcrumb.group}
               </span>
-              <ChevronRight className="hidden sm:inline h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+              <ChevronRight className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
               {activeBreadcrumb.isDetail ? (
                 <>
                   <Link
                     to={activeBreadcrumb.href}
-                    className="text-muted-foreground hover:text-foreground truncate"
+                    className="text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
                   >
                     {activeBreadcrumb.name}
                   </Link>
@@ -817,7 +826,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
               variant="outline"
               size="sm"
               onClick={() => setCommandOpen(true)}
-              className="h-8 gap-2 px-2.5 text-xs text-muted-foreground"
+              className="h-8 gap-2 px-2.5 text-xs text-muted-foreground shrink-0 whitespace-nowrap"
             >
               <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
@@ -831,11 +840,14 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         </header>
 
         {fullBleed ? (
-          <main className="flex-1 overflow-hidden h-[calc(100vh-3rem)]">
+          <main
+            ref={mainRef}
+            className="flex-1 overflow-hidden h-[calc(100vh-3rem)]"
+          >
             {children ?? <Outlet />}
           </main>
         ) : (
-          <main className="flex-1 overflow-y-auto">
+          <main ref={mainRef} className="flex-1 overflow-y-auto">
             <div className="max-w-[1400px] w-full mx-auto px-5 sm:px-6 py-5">
               {publicStatus.quarantined && (
                 <InlineAlert

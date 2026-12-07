@@ -52,9 +52,7 @@ interface FlatDepartmentNode extends DirectoryDepartmentNode {
   depth: number;
 }
 
-function flattenTree(
-  nodes: DirectoryDepartmentNode[],
-): FlatDepartmentNode[] {
+function flattenTree(nodes: DirectoryDepartmentNode[]): FlatDepartmentNode[] {
   // Support both pre-nested `children` trees and flat `parent_id` arrays.
   const hasNestedChildren = nodes.some(
     (n) => Array.isArray(n.children) && n.children.length > 0,
@@ -88,7 +86,9 @@ function flattenTree(
     byParent.set(parentKey, list);
   }
   for (const list of byParent.values()) {
-    list.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+    list.sort(
+      (a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name),
+    );
   }
   const out: FlatDepartmentNode[] = [];
   const visited = new Set<number>();
@@ -139,7 +139,8 @@ export function OrgDirectoryView() {
 
   const membersUrl = useMemo(() => {
     const qs = new URLSearchParams();
-    if (selectedDeptId !== null) qs.set("department_id", String(selectedDeptId));
+    if (selectedDeptId !== null)
+      qs.set("department_id", String(selectedDeptId));
     if (selectedGroupId !== null) qs.set("group_id", String(selectedGroupId));
     if (searchQuery.trim()) qs.set("q", searchQuery.trim());
     const query = qs.toString();
@@ -364,9 +365,7 @@ export function OrgDirectoryView() {
                 defaultValue: "无法加载通讯录",
               })}
               description={
-                membersError instanceof Error
-                  ? membersError.message
-                  : undefined
+                membersError instanceof Error ? membersError.message : undefined
               }
             />
           ) : membersLoading ? (
@@ -410,7 +409,10 @@ export function OrgDirectoryView() {
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             {member.title && (
-                              <Badge variant="secondary" className="text-[11px]">
+                              <Badge
+                                variant="secondary"
+                                className="text-[11px]"
+                              >
                                 {member.title}
                               </Badge>
                             )}

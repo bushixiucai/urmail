@@ -397,6 +397,41 @@ func (s *PGStore) ListNoteSpaces(ctx context.Context, tenantID int64) ([]NoteSpa
 	return out, err
 }
 
+// UpdateNoteSpace implements Store.UpdateNoteSpace against PostgreSQL.
+func (s *PGStore) UpdateNoteSpace(ctx context.Context, space NoteSpace) (*NoteSpace, error) {
+	var out *NoteSpace
+	err := s.withTx(ctx, space.TenantID, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx,
+			`UPDATE workspace.note_spaces
+			 SET name = $3, updated_at = NOW()
+			 WHERE tenant_id = $1 AND id = $2
+			 RETURNING id, tenant_id, name, visibility, scope_id, owner_mailbox_id, created_at, updated_at`,
+			space.TenantID, space.ID, space.Name,
+		)
+		var scanErr error
+		out, scanErr = scanNoteSpace(row)
+		return scanErr
+	})
+	return out, err
+}
+
+// DeleteNoteSpace implements Store.DeleteNoteSpace against PostgreSQL.
+func (s *PGStore) DeleteNoteSpace(ctx context.Context, tenantID, spaceID int64) error {
+	return s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM workspace.note_spaces WHERE tenant_id = $1 AND id = $2`,
+			tenantID, spaceID,
+		)
+		if err != nil {
+			return mapPGError(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 const noteSelectCols = `id, tenant_id, space_id, title, content_md, author_mailbox_id,
 	updated_by_mailbox_id, version, linked_task_ids, linked_message_refs, created_at, updated_at`
 

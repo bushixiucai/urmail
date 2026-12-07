@@ -104,19 +104,47 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 	done := make(chan struct{})
 
 	interval := s.interval(loopCtx)
+	var prevLastRunAt time.Time
+	var prevLastError string
+	var prevTrigger string
+	if prev, err := readBackupSchedulerHealth(s.StateRoot); err == nil {
+		prevLastRunAt = prev.LastRunAt
+		prevLastError = prev.LastError
+		prevTrigger = prev.Trigger
+	}
+	now := s.now().UTC()
+	overdue := prevLastRunAt.IsZero() || now.Sub(prevLastRunAt) >= interval
+
 	s.mu.Lock()
 	s.health = BackupSchedulerHealth{
 		Status:      "running",
-		UpdatedAt:   s.now().UTC(),
+		UpdatedAt:   now,
+		LastRunAt:   prevLastRunAt,
+		LastError:   prevLastError,
 		IntervalSec: int64(interval.Seconds()),
+		Trigger:     prevTrigger,
 	}
 	if err := s.writeHealthLocked(); err != nil && s.Logger != nil {
 		s.Logger.Warn("failed to write backup scheduler health", "error", err)
 	}
 	s.mu.Unlock()
 
+	var wg sync.WaitGroup
+	if overdue {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.RunOnce(loopCtx, "startup"); err != nil && s.Logger != nil {
+				s.Logger.Warn("startup backup run failed", "trigger", "startup", "error", err)
+			}
+		}()
+	}
+
 	go func() {
-		defer close(done)
+		defer func() {
+			wg.Wait()
+			close(done)
+		}()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

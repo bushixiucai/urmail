@@ -118,7 +118,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
     setSyncing(true);
     try {
       const sourcesRes = await request<
-        CatalogSourceItem[] | { items?: CatalogSourceItem[]; sources?: CatalogSourceItem[] }
+        | CatalogSourceItem[]
+        | { items?: CatalogSourceItem[]; sources?: CatalogSourceItem[] }
       >("/api/open/v1/plugins/catalog-sources", { cache: "no-store" }).catch(
         () => [],
       );
@@ -157,15 +158,17 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
       Boolean(entry.upgrade_available) ||
       Boolean(
         installedById.get(entry.id) &&
-          targetVersion !== "-" &&
-          installedById.get(entry.id)?.active_version !== targetVersion,
+        targetVersion !== "-" &&
+        installedById.get(entry.id)?.active_version !== targetVersion,
       );
     setInstallingId(entry.id);
     try {
       await installThemeFromCatalog({
         id: entry.id,
         ...(targetVersion !== "-" ? { version: targetVersion } : {}),
-        ...(entry.source_id !== undefined ? { source_id: entry.source_id } : {}),
+        ...(entry.source_id !== undefined
+          ? { source_id: entry.source_id }
+          : {}),
       });
       toast.success(
         isUpgrade
@@ -192,7 +195,9 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-base font-semibold">
-            {t("appearance.catalog.heading", { defaultValue: "官方与订阅主题目录" })}
+            {t("appearance.catalog.heading", {
+              defaultValue: "官方与订阅主题目录",
+            })}
           </h2>
           <p className="text-xs text-muted-foreground">
             {t("appearance.catalog.subheading", {
@@ -242,7 +247,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
             defaultValue: "暂无可用目录主题",
           })}
           description={t("appearance.catalog.empty_desc", {
-            defaultValue: "请点击「同步目录」拉取最新主题索引，或检查目录源配置。",
+            defaultValue:
+              "请点击「同步目录」拉取最新主题索引，或检查目录源配置。",
           })}
         />
       ) : (
@@ -263,20 +269,28 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
             const isBusy = installingId === entry.id;
 
             return (
-              <Card key={`${entry.source_id ?? "default"}-${entry.id}`} className="flex flex-col">
+              <Card
+                key={`${entry.source_id ?? "default"}-${entry.id}`}
+                className="flex flex-col"
+              >
                 <CardHeader className="space-y-1.5 pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <CardTitle className="text-sm font-semibold truncate flex items-center gap-1.5">
                         <Palette className="h-4 w-4 text-primary shrink-0" />
-                        <span className="truncate">{entry.name || entry.id}</span>
+                        <span className="truncate">
+                          {entry.name || entry.id}
+                        </span>
                       </CardTitle>
                       <CardDescription className="text-xs font-mono truncate">
                         {entry.id}
                       </CardDescription>
                     </div>
                     {catalogVersion !== "-" && (
-                      <Badge variant="outline" className="font-mono text-[11px] shrink-0">
+                      <Badge
+                        variant="outline"
+                        className="font-mono text-[11px] shrink-0"
+                      >
                         v{catalogVersion}
                       </Badge>
                     )}
@@ -304,7 +318,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                         </Badge>
                       )
                     ) : (
-                      <Badge variant="destructive" className="text-[11px] gap-1">
+                      <Badge
+                        variant="destructive"
+                        className="text-[11px] gap-1"
+                      >
                         <ShieldAlert className="h-3 w-3" />
                         {t("appearance.catalog.compat_incompatible", {
                           defaultValue: "不兼容",
@@ -331,7 +348,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                         {t("appearance.catalog.publisher", {
                           defaultValue: "发布者",
                         })}
-                        : <span className="font-medium text-foreground">{entry.publisher}</span>
+                        :{" "}
+                        <span className="font-medium text-foreground">
+                          {entry.publisher}
+                        </span>
                       </span>
                     )}
                     {entry.source_name && (
@@ -350,8 +370,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                   )}
                 </CardContent>
                 <CardFooter className="pt-0">
-                  {canWriteThemes && (
-                    hasUpgrade ? (
+                  {canWriteThemes &&
+                    (hasUpgrade ? (
                       <Button
                         type="button"
                         size="sm"
@@ -398,8 +418,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                               defaultValue: "安装主题",
                             })}
                       </Button>
-                    )
-                  )}
+                    ))}
                 </CardFooter>
               </Card>
             );

@@ -275,7 +275,7 @@ export function CalendarSidebar({
           {calendars.map((cal) => {
             const visible = visibleCalendarIds.has(cal.id);
             const canDelete = calendars.length > 1;
-            const indicatorColor = cal.color || "var(--brand-primary, #2563eb)";
+            const indicatorColor = cal.color || "var(--brand-primary)";
             return (
               <li
                 key={cal.id}

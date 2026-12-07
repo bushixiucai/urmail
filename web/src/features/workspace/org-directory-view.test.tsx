@@ -153,9 +153,8 @@ describe("OrgDirectoryView", () => {
     });
 
     // Search filter
-    const searchInput = screen.getByPlaceholderText(
-      "搜索姓名、邮箱、职位或部门...",
-    );
+    const searchInput =
+      screen.getByPlaceholderText("搜索姓名、邮箱、职位或部门...");
     fireEvent.change(searchInput, { target: { value: "Staff" } });
     await waitFor(() => {
       expect(screen.getByText("Alice Chen")).toBeTruthy();

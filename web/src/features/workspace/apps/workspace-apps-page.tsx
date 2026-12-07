@@ -34,7 +34,10 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { getMailboxAddress, mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  getMailboxAddress,
+  mailboxRequest,
+} from "@/features/webmail/mailbox-api";
 import { clearApiEtagCache } from "@/lib/api/client";
 import {
   WorkspaceAppFrame,
@@ -183,7 +186,9 @@ export function WorkspaceAppsPage() {
     },
     onSuccess: async (_res, app) => {
       clearApiEtagCache();
-      await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.invalidateQueries({
+        queryKey: WORKSPACE_APPS_QUERY_KEY,
+      });
       await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
       toast.success(
         t("workspace.apps.grant_success", {
@@ -209,7 +214,9 @@ export function WorkspaceAppsPage() {
     },
     onSuccess: async (_res, app) => {
       clearApiEtagCache();
-      await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.invalidateQueries({
+        queryKey: WORKSPACE_APPS_QUERY_KEY,
+      });
       await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
       toast.success(
         t("workspace.apps.revoke_success", {

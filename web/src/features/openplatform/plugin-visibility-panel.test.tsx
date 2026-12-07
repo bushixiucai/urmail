@@ -48,27 +48,31 @@ describe("PluginVisibilityPanel", () => {
   });
 
   it("loads visibility policy and saves updated targets via PUT /api/v1/plugins/:id/visibility", async () => {
-    mocks.request.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (
-        url === "/api/v1/plugins/urmail-ai/visibility" &&
-        (!init?.method || init.method === "GET")
-      ) {
-        return {
-          plugin_id: "urmail-ai",
-          visibility_mode: "domains",
-          target_ids: ["acme.test"],
-        };
-      }
-      if (
-        url === "/api/v1/plugins/urmail-ai/visibility" &&
-        init?.method === "PUT"
-      ) {
-        return init.body;
-      }
-      return {};
-    });
+    mocks.request.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (
+          url === "/api/v1/plugins/urmail-ai/visibility" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return {
+            plugin_id: "urmail-ai",
+            visibility_mode: "domains",
+            target_ids: ["acme.test"],
+          };
+        }
+        if (
+          url === "/api/v1/plugins/urmail-ai/visibility" &&
+          init?.method === "PUT"
+        ) {
+          return init.body;
+        }
+        return {};
+      },
+    );
 
-    render(<PluginVisibilityPanel pluginId="urmail-ai" pluginName="urMail AI" />);
+    render(
+      <PluginVisibilityPanel pluginId="urmail-ai" pluginName="urMail AI" />,
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId("plugin-visibility-target-list")).toBeTruthy();

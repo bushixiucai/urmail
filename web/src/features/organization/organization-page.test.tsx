@@ -70,7 +70,10 @@ describe("OrganizationPage", () => {
             ],
           };
         }
-        if (url === "/api/v1/org/departments" && (!opts?.method || opts.method === "GET")) {
+        if (
+          url === "/api/v1/org/departments" &&
+          (!opts?.method || opts.method === "GET")
+        ) {
           return {
             departments: [
               {
@@ -108,7 +111,10 @@ describe("OrganizationPage", () => {
             ],
           };
         }
-        if (url === "/api/v1/org/groups" && (!opts?.method || opts.method === "GET")) {
+        if (
+          url === "/api/v1/org/groups" &&
+          (!opts?.method || opts.method === "GET")
+        ) {
           return {
             groups: [
               {
@@ -136,7 +142,10 @@ describe("OrganizationPage", () => {
             ],
           };
         }
-        if (url === "/api/v1/org/directory-settings" && (!opts?.method || opts.method === "GET")) {
+        if (
+          url === "/api/v1/org/directory-settings" &&
+          (!opts?.method || opts.method === "GET")
+        ) {
           return { visibility_policy: "all" };
         }
         return {};

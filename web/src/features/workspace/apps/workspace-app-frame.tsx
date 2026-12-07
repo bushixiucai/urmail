@@ -211,9 +211,7 @@ function collectThemeTokens(): Record<string, string> {
 
 function getResolvedThemeMode(): "light" | "dark" {
   if (typeof document === "undefined") return "light";
-  return document.documentElement.classList.contains("dark")
-    ? "dark"
-    : "light";
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
 function postBridgeReply(
@@ -248,7 +246,8 @@ export function WorkspaceAppFrame({
     clampHeight(initialHeight),
   );
 
-  const resolvedEmail = mailboxEmail ?? auth?.user?.email ?? getMailboxAddress() ?? "";
+  const resolvedEmail =
+    mailboxEmail ?? auth?.user?.email ?? getMailboxAddress() ?? "";
   const resolvedLocale = i18n?.language || "en";
 
   const latestRef = useRef({
@@ -306,7 +305,9 @@ export function WorkspaceAppFrame({
       const id = data.id;
       const method = data.method;
       const params =
-        data.params && typeof data.params === "object" && !Array.isArray(data.params)
+        data.params &&
+        typeof data.params === "object" &&
+        !Array.isArray(data.params)
           ? (data.params as Record<string, unknown>)
           : {};
 

@@ -57,7 +57,12 @@ function formatRunBytes(bytes?: number | null): string {
 function runStateBadgeVariant(
   state: string,
 ): "success" | "warning" | "destructive" | "secondary" | "outline" {
-  if (state === "succeeded" || state === "completed" || state === "ok") {
+  if (
+    state === "success" ||
+    state === "succeeded" ||
+    state === "completed" ||
+    state === "ok"
+  ) {
     return "success";
   }
   if (state === "running" || state === "queued" || state === "pending") {
@@ -67,6 +72,30 @@ function runStateBadgeVariant(
     return "destructive";
   }
   return "secondary";
+}
+
+function runStateLabel(
+  state: string,
+  t: (key: string, opts?: { defaultValue?: string }) => string,
+): string {
+  if (
+    state === "success" ||
+    state === "succeeded" ||
+    state === "completed" ||
+    state === "ok"
+  ) {
+    return t(`${ERROR_PREFIX}.state.success`, { defaultValue: "成功" });
+  }
+  if (state === "failed" || state === "error") {
+    return t(`${ERROR_PREFIX}.state.failed`, { defaultValue: "失败" });
+  }
+  if (state === "running") {
+    return t(`${ERROR_PREFIX}.state.running`, { defaultValue: "运行中" });
+  }
+  if (state === "queued" || state === "pending") {
+    return t(`${ERROR_PREFIX}.state.pending`, { defaultValue: "等待中" });
+  }
+  return state;
 }
 
 /**
@@ -1174,7 +1203,7 @@ export function BackupOffsiteAdmin() {
                       <TableCell>
                         <div className="flex items-center gap-1.5">
                           <Badge variant={runStateBadgeVariant(run.state)}>
-                            {run.state}
+                            {runStateLabel(run.state, t)}
                           </Badge>
                           {run.error && (
                             <TooltipProvider>

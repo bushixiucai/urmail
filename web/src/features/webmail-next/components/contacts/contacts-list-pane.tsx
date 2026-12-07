@@ -168,7 +168,7 @@ export function ContactsListPane({
         <button
           type="button"
           data-testid={`contact-checkbox-${contact.id}`}
-          aria-label={t("webmail_next.row_check")}
+          aria-label={t("webmail_next.contacts_select_contact")}
           aria-pressed={isChecked}
           onClick={(e) => {
             e.stopPropagation();
@@ -422,7 +422,7 @@ export function ContactsListPane({
                       await onBulkDelete();
                       setConfirmBulkDelete(false);
                     }}
-                    className="px-2 py-0.5 rounded bg-[var(--vellum-danger-strong)] text-white text-[11px] font-semibold"
+                    className="px-2 py-0.5 rounded bg-destructive hover:bg-destructive/90 text-destructive-foreground text-[11px] font-semibold"
                   >
                     {t("action.confirm")}
                   </button>

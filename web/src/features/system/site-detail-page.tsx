@@ -106,7 +106,7 @@ export function SiteDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [siteId, errorMessage]);
+  }, [siteId, errorMessage, t]);
 
   useEffect(() => {
     void loadSite();

@@ -2188,6 +2188,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
 			if deps.Catalog == nil {
 				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
 				return
@@ -2218,7 +2222,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install_from_catalog", pkg.PluginID, pkg.Digest, "", pkg.Version)
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install_from_catalog", pkg.PluginID, pkg.Digest, authMethod, pkg.Version)
 			}
 			rec, err := deps.Plugins.GetPlugin(c.Request.Context(), pkg.PluginID)
 			if err != nil {
@@ -2232,6 +2236,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
 				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
 				return
 			}
 			if deps.Catalog == nil {
@@ -2262,7 +2270,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_install_from_catalog", pkg.ThemeID, pkg.Digest, "", pkg.Version)
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_install_from_catalog", pkg.ThemeID, pkg.Digest, authMethod, pkg.Version)
 			}
 			rec, err := deps.Themes.GetTheme(c.Request.Context(), pkg.ThemeID)
 			if err != nil {
@@ -2439,6 +2447,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
+			if _, ok := requireStepUp(c, deps); !ok {
+				return
+			}
 			pluginID := strings.TrimSpace(c.Param("id"))
 			if pluginID == "" {
 				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
@@ -2463,6 +2474,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
 				return
 			}
 			if deps.Catalog == nil {
@@ -2511,7 +2526,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "upgrade_from_catalog", pl.ID, pkg.Digest, "", pkg.Version)
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "upgrade_from_catalog", pl.ID, pkg.Digest, authMethod, pkg.Version)
 			}
 			updated, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
 			if err != nil {
@@ -2525,6 +2540,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
 				return
 			}
 			pluginID := strings.TrimSpace(c.Param("id"))
@@ -2546,7 +2565,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "domain_scope_update", rec.ID, rec.ActiveVersion, "", rec.DomainScope)
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "domain_scope_update", rec.ID, rec.ActiveVersion, authMethod, rec.DomainScope)
 			}
 			c.JSON(http.StatusOK, gin.H{"plugin": rec})
 		})
@@ -3613,7 +3632,8 @@ func mapWebhooksJSON(items []webhook.Endpoint) []gin.H {
 
 func requireStepUp(c *gin.Context, deps *OpenAPIDeps) (string, bool) {
 	if deps == nil || deps.StepUpVerifier == nil {
-		return "", true
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STEP_UP_UNAVAILABLE", "Service Unavailable", "step-up verifier is not configured"))
+		return "", false
 	}
 	tok := strings.TrimSpace(c.GetHeader("X-UrMail-Step-Up"))
 	if tok == "" {

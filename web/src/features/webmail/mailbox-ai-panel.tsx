@@ -121,12 +121,16 @@ export function MailboxAIPanel({
     },
     [],
   );
+  const latestSourceInputRef = useRef({ mode, body });
+  latestSourceInputRef.current = { mode, body };
   useEffect(() => {
     cancel();
     cancelConsent();
     setResult(null);
     setConfirmed(false);
-    setSelection(mode === "read" ? body : "");
+    const { mode: currentMode, body: currentBody } =
+      latestSourceInputRef.current;
+    setSelection(currentMode === "read" ? currentBody : "");
     setError(null);
     setApplied(false);
   }, [sourceKey, cancelConsent]);

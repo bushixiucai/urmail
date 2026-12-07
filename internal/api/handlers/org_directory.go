@@ -99,6 +99,9 @@ func parsePositiveID(c *gin.Context, param string) (int64, bool) {
 
 // ListDepartments returns all departments for the console.
 func (h *OrgDirectoryHandler) ListDepartments(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -115,6 +118,9 @@ func (h *OrgDirectoryHandler) ListDepartments(c *gin.Context) {
 
 // GetDepartmentTree returns the hierarchical department tree for the console.
 func (h *OrgDirectoryHandler) GetDepartmentTree(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -196,6 +202,9 @@ func (h *OrgDirectoryHandler) DeleteDepartment(c *gin.Context) {
 
 // ListDepartmentMembers lists members of a department.
 func (h *OrgDirectoryHandler) ListDepartmentMembers(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -275,6 +284,9 @@ func (h *OrgDirectoryHandler) RemoveDepartmentMember(c *gin.Context) {
 
 // ListGroups lists all organization groups.
 func (h *OrgDirectoryHandler) ListGroups(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -356,6 +368,9 @@ func (h *OrgDirectoryHandler) DeleteGroup(c *gin.Context) {
 
 // ListGroupMembers lists members of an organization group.
 func (h *OrgDirectoryHandler) ListGroupMembers(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -433,6 +448,9 @@ func (h *OrgDirectoryHandler) RemoveGroupMember(c *gin.Context) {
 
 // GetDirectorySettings returns the current directory visibility policy.
 func (h *OrgDirectoryHandler) GetDirectorySettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -479,15 +497,52 @@ func (h *OrgDirectoryHandler) DirectoryTree(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	settings, err := h.Service.GetDirectorySettings(c.Request.Context())
+	if err != nil {
+		writeOrgError(c, err)
+		return
+	}
 	tree, err := h.Service.GetDepartmentTree(c.Request.Context(), org.DefaultTenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
 	}
+	if settings.VisibilityPolicy != org.VisibilityAll {
+		members, err := h.Service.ListVisibleDirectoryMembers(c.Request.Context(), session.MailboxID, nil, nil, "")
+		if err != nil {
+			writeOrgError(c, err)
+			return
+		}
+		visibleDeptIDs := make(map[int64]struct{})
+		for _, m := range members {
+			for _, dID := range m.DepartmentIDs {
+				visibleDeptIDs[dID] = struct{}{}
+			}
+		}
+		tree = filterDepartmentTree(tree, visibleDeptIDs)
+	}
 	if tree == nil {
 		tree = []*org.DepartmentNode{}
 	}
 	c.JSON(http.StatusOK, gin.H{"tree": tree})
+}
+
+func filterDepartmentTree(nodes []*org.DepartmentNode, visibleDeptIDs map[int64]struct{}) []*org.DepartmentNode {
+	if len(nodes) == 0 {
+		return nil
+	}
+	out := make([]*org.DepartmentNode, 0, len(nodes))
+	for _, n := range nodes {
+		filteredChildren := filterDepartmentTree(n.Children, visibleDeptIDs)
+		_, selfVisible := visibleDeptIDs[n.ID]
+		if !selfVisible && len(filteredChildren) == 0 {
+			continue
+		}
+		cp := *n
+		cp.Children = filteredChildren
+		out = append(out, &cp)
+	}
+	return out
 }
 
 // DirectoryMembers returns visible directory members for the authenticated mailbox user.
@@ -545,10 +600,51 @@ func (h *OrgDirectoryHandler) DirectoryGroups(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	settings, err := h.Service.GetDirectorySettings(c.Request.Context())
+	if err != nil {
+		writeOrgError(c, err)
+		return
+	}
 	groups, err := h.Service.ListGroups(c.Request.Context(), org.DefaultTenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
+	}
+	if settings.VisibilityPolicy != org.VisibilityAll {
+		members, err := h.Service.ListVisibleDirectoryMembers(c.Request.Context(), session.MailboxID, nil, nil, "")
+		if err != nil {
+			writeOrgError(c, err)
+			return
+		}
+		visibleMailboxIDs := make(map[int64]struct{}, len(members))
+		var viewerDomainID int64
+		for _, m := range members {
+			visibleMailboxIDs[m.MailboxID] = struct{}{}
+			if m.MailboxID == session.MailboxID {
+				viewerDomainID = m.DomainID
+			}
+		}
+		filtered := make([]org.Group, 0, len(groups))
+		for _, g := range groups {
+			if settings.VisibilityPolicy == org.VisibilityDomain && g.DomainID != nil {
+				if viewerDomainID > 0 && *g.DomainID == viewerDomainID {
+					filtered = append(filtered, g)
+				}
+				continue
+			}
+			gm, err := h.Service.ListGroupMembers(c.Request.Context(), g.ID)
+			if err != nil {
+				writeOrgError(c, err)
+				return
+			}
+			for _, m := range gm {
+				if _, ok := visibleMailboxIDs[m.MailboxID]; ok {
+					filtered = append(filtered, g)
+					break
+				}
+			}
+		}
+		groups = filtered
 	}
 	if groups == nil {
 		groups = []org.Group{}
