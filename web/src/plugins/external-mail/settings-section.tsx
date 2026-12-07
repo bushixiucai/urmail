@@ -327,11 +327,7 @@ export function ExternalAccountsSection({
     setOauthStarting(provider);
     setListMessage(null);
     try {
-      const redirectUri =
-        typeof window !== "undefined"
-          ? `${window.location.origin}${window.location.pathname}`
-          : undefined;
-      const res = await startExternalOAuth(provider, redirectUri);
+      const res = await startExternalOAuth(provider);
       if (res.auth_url && typeof window !== "undefined") {
         window.location.assign(res.auth_url);
       }

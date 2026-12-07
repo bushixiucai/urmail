@@ -7,8 +7,13 @@ export type ExternalAuthStatus = "ok" | "reauth_required" | "error";
 export interface ExternalMailStatus {
   enabled: boolean;
   allow_user_binding: boolean;
+  max_accounts_per_mailbox?: number;
   google_oauth_enabled?: boolean;
   msgraph_oauth_enabled?: boolean;
+  oauth_providers?: {
+    gmail?: boolean;
+    msgraph?: boolean;
+  };
   sync_interval_seconds?: number;
   sync_window_days?: number;
 }
@@ -136,7 +141,7 @@ export interface ExternalListMessagesResponse {
 export interface ExternalOutgoingAttachment {
   filename: string;
   content_type: string;
-  content_base64: string;
+  content_b64: string;
 }
 
 export interface ExternalSendMessagePayload {
@@ -178,9 +183,18 @@ export function resolveExternalAuthStatus(
 
 export async function getExternalStatus(): Promise<ExternalMailStatus> {
   try {
-    return await mailboxRequest<ExternalMailStatus>(
+    const res = await mailboxRequest<ExternalMailStatus>(
       "/api/v1/mailbox/external/status",
     );
+    return {
+      ...res,
+      google_oauth_enabled: Boolean(
+        res.google_oauth_enabled ?? res.oauth_providers?.gmail,
+      ),
+      msgraph_oauth_enabled: Boolean(
+        res.msgraph_oauth_enabled ?? res.oauth_providers?.msgraph,
+      ),
+    };
   } catch (err) {
     if (
       err instanceof ApiRequestError &&
@@ -231,7 +245,7 @@ export async function updateExternalAccount(
   const res = await mailboxRequest<{ account?: ExternalAccount } & ExternalAccount>(
     `/api/v1/mailbox/external/accounts/${encodeURIComponent(id)}`,
     {
-      method: "PUT",
+      method: "PATCH",
       body: payload,
     },
   );

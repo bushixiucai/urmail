@@ -88,6 +88,33 @@ describe("ExternalAccountsSection", () => {
     await waitFor(() => {
       expect(api.syncExternalAccount).toHaveBeenCalledWith("acc-ok");
     });
+
+    vi.mocked(api.startExternalOAuth).mockResolvedValue({
+      auth_url: "",
+      state: "s1",
+    });
+    fireEvent.click(screen.getByTestId("btn-oauth-gmail"));
+    await waitFor(() => {
+      expect(api.startExternalOAuth).toHaveBeenCalledWith("gmail");
+    });
+  });
+
+  it("normalizes oauth_providers from getExternalStatus response", async () => {
+    vi.mocked(api.getExternalStatus).mockResolvedValue({
+      enabled: true,
+      allow_user_binding: true,
+      google_oauth_enabled: true,
+      msgraph_oauth_enabled: false,
+      oauth_providers: { gmail: true, msgraph: false },
+    });
+    vi.mocked(api.listExternalAccounts).mockResolvedValue([]);
+
+    render(<ExternalAccountsSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("btn-oauth-gmail")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("btn-oauth-msgraph")).toBeNull();
   });
 
   it("populates IMAP/SMTP fields from preset picker and runs connection test", async () => {

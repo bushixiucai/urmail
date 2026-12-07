@@ -193,7 +193,7 @@ export function registerExternalMailPlugin(): void {
             attachments: payload.attachments?.map((a) => ({
               filename: a.filename,
               content_type: a.contentType,
-              content_base64: a.contentBase64,
+              content_b64: a.contentBase64,
             })),
           });
         },
