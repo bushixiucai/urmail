@@ -208,6 +208,15 @@ func TestMailIMAPOpMockServer(t *testing.T) {
 		t.Fatalf("unexpected mark_read response: %+v", readResp)
 	}
 
+	starResp := callIMAP(plugingo.IMAPOpRequest{Op: "set_starred", Folder: "INBOX", UIDs: []uint32{42}, Starred: true})
+	if !starResp.OK {
+		t.Fatalf("unexpected set_starred(true) response: %+v", starResp)
+	}
+	unstarResp := callIMAP(plugingo.IMAPOpRequest{Op: "set_starred", Folder: "INBOX", UIDs: []uint32{42}, Starred: false})
+	if !unstarResp.OK {
+		t.Fatalf("unexpected set_starred(false) response: %+v", unstarResp)
+	}
+
 	delResp := callIMAP(plugingo.IMAPOpRequest{Op: "delete", Folder: "INBOX", UIDs: []uint32{42}})
 	if !delResp.OK {
 		t.Fatalf("unexpected delete response: %+v", delResp)
@@ -252,6 +261,71 @@ func TestMailSMTPSendMockServer(t *testing.T) {
 	}
 	if !strings.Contains(receivedData.String(), "Hello Bob") {
 		t.Fatalf("mock SMTP did not receive message body, got: %q", receivedData.String())
+	}
+
+	// Structured MIME send with text + html + attachments
+	receivedData.Reset()
+	attPayload := []byte("hello attachment bytes")
+	rawStructured, _ := json.Marshal(plugingo.SMTPSendRequest{
+		Host:      "smtp.example.com",
+		Port:      465,
+		TLSMode:   "tls",
+		Username:  "alice@example.com",
+		Password:  "pw",
+		From:      "alice@example.com",
+		To:        []string{"bob@example.com"},
+		Cc:        []string{"carol@example.com"},
+		Subject:   "Structured MIME",
+		TextBody:  "Plain text body",
+		HTMLBody:  "<p>HTML body</p>",
+		InReplyTo: "<prev@example.com>",
+		Attachments: []plugingo.SMTPAttachment{
+			{
+				Filename:    "../dir/report.txt",
+				ContentType: "text/plain",
+				ContentB64:  base64.StdEncoding.EncodeToString(attPayload),
+			},
+		},
+	})
+	respStructured := env.handleMailSMTPSend(ctx, rawStructured)
+	if !respStructured.OK {
+		t.Fatalf("expected structured SMTP send OK, got %+v", respStructured)
+	}
+	gotMIME := receivedData.String()
+	for _, want := range []string{
+		"multipart/mixed",
+		"multipart/alternative",
+		"Plain text body",
+		"<p>HTML body</p>",
+		`Content-Disposition: attachment; filename="report.txt"`,
+		base64.StdEncoding.EncodeToString(attPayload),
+	} {
+		if !strings.Contains(gotMIME, want) {
+			t.Fatalf("structured MIME missing %q in:\n%s", want, gotMIME)
+		}
+	}
+
+	// Attachment exceeding 25 MiB cap must fail
+	oversized := make([]byte, maxSMTPAttachmentsBytes+1)
+	rawOversized, _ := json.Marshal(plugingo.SMTPSendRequest{
+		Host:     "smtp.example.com",
+		Port:     465,
+		TLSMode:  "tls",
+		Username: "alice@example.com",
+		Password: "pw",
+		From:     "alice@example.com",
+		To:       []string{"bob@example.com"},
+		Subject:  "Too big",
+		Attachments: []plugingo.SMTPAttachment{
+			{
+				Filename:   "huge.bin",
+				ContentB64: base64.StdEncoding.EncodeToString(oversized),
+			},
+		},
+	})
+	respOversized := env.handleMailSMTPSend(ctx, rawOversized)
+	if respOversized.OK || !strings.Contains(respOversized.Error, "25 MiB") {
+		t.Fatalf("expected 25 MiB limit error, got %+v", respOversized)
 	}
 }
 

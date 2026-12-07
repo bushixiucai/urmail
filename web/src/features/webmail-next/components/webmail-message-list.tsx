@@ -17,7 +17,9 @@ import {
   CheckCircle2,
   AlarmClock,
   Tag,
+  Paperclip,
 } from "lucide-react";
+import { formatListDate } from "../lib/format-list-date";
 import { WebmailMessageRow } from "./webmail-message-row";
 import {
   WebmailRowContextMenu,
@@ -1711,6 +1713,287 @@ export function WebmailMessageList({
             })}
         </div>
       )}
+    </div>
+  );
+}
+
+export interface UnifiedOrExternalItem {
+  key: string;
+  kind: "native" | "external";
+  uid?: number;
+  folderEnc?: string;
+  sourceId?: string;
+  accountId?: string;
+  providerNativeId?: string;
+  sourceLabel?: string;
+  senderName: string;
+  senderEmail: string;
+  subject: string;
+  snippet?: string;
+  date?: string;
+  sortUnix: number;
+  isUnread: boolean;
+  isStarred: boolean;
+  hasAttachments: boolean;
+}
+
+export interface UnifiedFilterChip {
+  id: string;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}
+
+interface ExternalMailListViewProps {
+  title: string;
+  filterChips?: UnifiedFilterChip[];
+  items: UnifiedOrExternalItem[];
+  activeItemKey: string | null;
+  isLoading?: boolean;
+  isRefreshing?: boolean;
+  loadError?: Error | null;
+  onRefresh?: () => void;
+  onSelectItem: (item: UnifiedOrExternalItem) => void;
+  onToggleRead: (item: UnifiedOrExternalItem) => void;
+  onToggleStar: (item: UnifiedOrExternalItem) => void;
+  onDeleteItem: (item: UnifiedOrExternalItem) => void;
+}
+
+export function ExternalMailListView({
+  title,
+  filterChips,
+  items,
+  activeItemKey,
+  isLoading = false,
+  isRefreshing = false,
+  loadError = null,
+  onRefresh,
+  onSelectItem,
+  onToggleRead,
+  onToggleStar,
+  onDeleteItem,
+}: ExternalMailListViewProps) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.language;
+
+  return (
+    <div
+      data-testid="external-mail-list-view"
+      className="h-full flex flex-col bg-[var(--vellum-surface)]"
+    >
+      <div className="px-3 py-2.5 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-sm font-semibold text-[var(--vellum-ink)] truncate">
+            {title}
+          </h2>
+          <span className="text-xs text-[var(--vellum-ink-secondary)] tabular-nums">
+            {items.length}
+          </span>
+        </div>
+        {onRefresh && (
+          <button
+            type="button"
+            data-testid="btn-refresh-external-list"
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            className="p-1.5 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] disabled:opacity-50"
+            title={t("webmail_next.refresh", "Refresh")}
+            aria-label={t("webmail_next.refresh", "Refresh")}
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+          </button>
+        )}
+      </div>
+
+      {filterChips && filterChips.length > 0 && (
+        <div
+          data-testid="unified-inbox-filter-chips"
+          className="px-3 py-2 border-b border-[var(--vellum-border)] flex items-center gap-1.5 overflow-x-auto shrink-0 bg-[var(--vellum-ground)]/50"
+        >
+          {filterChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              data-testid={`unified-chip-${chip.id}`}
+              onClick={chip.onClick}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                chip.active
+                  ? "bg-[var(--vellum-ink)] text-white"
+                  : "bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] border border-[var(--vellum-border)] hover:text-[var(--vellum-ink)]"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto">
+        {isLoading && items.length === 0 ? (
+          <MailListSkeleton rowHeight={52} />
+        ) : loadError && items.length === 0 ? (
+          <div className="p-6 text-center space-y-2">
+            <p className="text-xs text-red-600 dark:text-red-400">
+              {loadError.message}
+            </p>
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="px-3 py-1.5 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)]"
+              >
+                {t("webmail_next.retry", "Retry")}
+              </button>
+            )}
+          </div>
+        ) : items.length === 0 ? (
+          <WebmailEmptyState
+            icon={Inbox}
+            title={t("webmail_next.empty_folder", "No messages")}
+            description={t(
+              "webmail_next.external_mail.empty_messages",
+              "This folder has no messages yet.",
+            )}
+          />
+        ) : (
+          <div className="divide-y divide-[var(--vellum-border-subtle)]">
+            {items.map((item) => {
+              const isActive = activeItemKey === item.key;
+              const dateLabel = item.date
+                ? formatListDate(item.date, locale, {
+                    yesterday: t("webmail_next.date_yesterday"),
+                  })
+                : "—";
+
+              return (
+                <div
+                  key={item.key}
+                  data-testid={`unified-row-${item.key}`}
+                  data-active={isActive ? "true" : "false"}
+                  onClick={() => onSelectItem(item)}
+                  className={`group px-3 py-2.5 cursor-pointer transition-colors flex flex-col gap-1 ${
+                    isActive
+                      ? "bg-[var(--vellum-row-selected)]"
+                      : "hover:bg-[var(--vellum-row-hover)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {item.isUnread && (
+                        <span className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0" />
+                      )}
+                      <span
+                        className={`text-[13px] truncate ${
+                          item.isUnread
+                            ? "font-[650] text-[var(--vellum-ink)]"
+                            : "font-medium text-[var(--vellum-ink-read)]"
+                        }`}
+                      >
+                        {item.senderName || item.senderEmail || "—"}
+                      </span>
+                      {item.sourceLabel && (
+                        <span
+                          data-testid={`row-source-badge-${item.key}`}
+                          className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] border border-[var(--vellum-border)] truncate max-w-[110px] shrink-0"
+                        >
+                          {item.sourceLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.hasAttachments && (
+                        <Paperclip className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                      )}
+                      <span className="text-[11px] text-[var(--vellum-ink-secondary)] tabular-nums">
+                        {dateLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-xs truncate ${
+                          item.isUnread
+                            ? "font-semibold text-[var(--vellum-ink)]"
+                            : "text-[var(--vellum-ink-secondary)]"
+                        }`}
+                      >
+                        {item.subject ||
+                          t("webmail_next.no_subject", "(No subject)")}
+                      </div>
+                      {item.snippet && (
+                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                          {item.snippet}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                      <button
+                        type="button"
+                        data-testid={`btn-ext-star-${item.key}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleStar(item);
+                        }}
+                        className="p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
+                        title={
+                          item.isStarred
+                            ? t("webmail_next.starred")
+                            : t("webmail_next.not_starred")
+                        }
+                      >
+                        <Star
+                          className={`w-3.5 h-3.5 ${
+                            item.isStarred
+                              ? "fill-amber-400 text-amber-400"
+                              : ""
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`btn-ext-read-${item.key}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleRead(item);
+                        }}
+                        className="p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
+                        title={
+                          item.isUnread
+                            ? t("webmail_next.mark_read")
+                            : t("webmail_next.mark_unread")
+                        }
+                      >
+                        {item.isUnread ? (
+                          <MailOpen className="w-3.5 h-3.5" />
+                        ) : (
+                          <Mail className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`btn-ext-delete-${item.key}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteItem(item);
+                        }}
+                        className="p-1 rounded hover:bg-red-50 text-[var(--vellum-ink-secondary)] hover:text-red-600 dark:hover:bg-red-950/40"
+                        title={t("webmail_next.delete")}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

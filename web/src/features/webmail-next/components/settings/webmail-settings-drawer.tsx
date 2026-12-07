@@ -4,6 +4,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,10 +23,18 @@ import {
   FileText,
   Upload,
   Plug,
+  MailPlus,
   Settings as SettingsIcon,
 } from "lucide-react";
 import type { ReadMarkDelay } from "../../use-webmail-preferences";
 import { AppearanceControls } from "@/components/appearance-controls";
+import { useActiveWebmailExtensions } from "../../extensions/registry";
+import type {
+  ExtensionIconName,
+  WebmailExtension,
+  WebmailSettingsTabContribution,
+} from "../../extensions/types";
+
 const AccountSecuritySection = lazy(() =>
   import("./account-security-section").then((module) => ({
     default: module.AccountSecuritySection,
@@ -96,7 +105,21 @@ export type SettingsTab =
   | "privacy"
   | "import"
   | "ai"
-  | "appearance";
+  | "appearance"
+  | (string & {});
+
+function resolveExtensionIcon(iconName?: ExtensionIconName) {
+  switch (iconName) {
+    case "mail-plus":
+      return MailPlus;
+    case "plug":
+      return Plug;
+    case "sparkles":
+      return Sparkles;
+    default:
+      return SettingsIcon;
+  }
+}
 
 interface WebmailSettingsDrawerProps {
   isOpen: boolean;
@@ -107,6 +130,7 @@ interface WebmailSettingsDrawerProps {
   initialRuleDraft?: { from?: string; folder?: string };
   onVacationUpdated?: () => void;
   onRemoteImagesPreferenceChanged?: (allowAll: boolean) => void;
+  activeExtensions?: WebmailExtension[];
 }
 
 export function WebmailSettingsDrawer({
@@ -118,9 +142,56 @@ export function WebmailSettingsDrawer({
   onReadMarkDelayChange,
   onVacationUpdated,
   onRemoteImagesPreferenceChanged,
+  activeExtensions: propExtensions,
 }: WebmailSettingsDrawerProps) {
   const { t } = useTranslation();
   const aiCaps = useMailboxAICapabilities(isOpen);
+  const { extensions: queriedExtensions } = useActiveWebmailExtensions(
+    isOpen && propExtensions === undefined,
+  );
+  const activeExtensions = propExtensions ?? queriedExtensions;
+
+  const candidateExtensionTabs = useMemo(
+    () => activeExtensions.flatMap((ext) => ext.settingsTabs ?? []),
+    [activeExtensions],
+  );
+  const [visibleExtTabIds, setVisibleExtTabIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || candidateExtensionTabs.length === 0) {
+      setVisibleExtTabIds(new Set());
+      return;
+    }
+    void Promise.all(
+      candidateExtensionTabs.map(async (tab) => {
+        if (!tab.isVisible) return tab.id;
+        try {
+          const ok = await tab.isVisible();
+          return ok ? tab.id : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((ids) => {
+      if (!cancelled) {
+        setVisibleExtTabIds(
+          new Set(ids.filter((id): id is string => Boolean(id))),
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, candidateExtensionTabs]);
+
+  const visibleExtensionTabs = useMemo<WebmailSettingsTabContribution[]>(
+    () => candidateExtensionTabs.filter((tab) => visibleExtTabIds.has(tab.id)),
+    [candidateExtensionTabs, visibleExtTabIds],
+  );
+
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   useEffect(() => {
@@ -184,6 +255,11 @@ export function WebmailSettingsDrawer({
         label: t("settings.nav.connected_apps", "Connected Apps"),
         icon: Plug,
       },
+      ...visibleExtensionTabs.map((tab) => ({
+        key: tab.id as SettingsTab,
+        label: t(tab.labelKey, tab.fallbackLabel ?? tab.id),
+        icon: resolveExtensionIcon(tab.iconName),
+      })),
       {
         key: "privacy",
         label: t("settings.nav.privacy", "Privacy & Security"),
@@ -239,6 +315,10 @@ export function WebmailSettingsDrawer({
         icon: Palette,
       },
     ];
+
+  const activeExtensionTab = visibleExtensionTabs.find(
+    (tab) => tab.id === activeTab,
+  );
 
   return (
     <div
@@ -334,6 +414,7 @@ export function WebmailSettingsDrawer({
                   <MailboxConnectedAppsSection />
                 </section>
               )}
+              {activeExtensionTab && activeExtensionTab.render()}
               {activeTab === "privacy" && (
                 <RemoteImagesSection
                   onPreferenceChanged={onRemoteImagesPreferenceChanged}

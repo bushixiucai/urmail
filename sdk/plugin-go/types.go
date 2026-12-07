@@ -199,10 +199,12 @@ type IMAPOpRequest struct {
 	UIDs        []uint32 `json:"uids,omitempty"`
 	SinceUID    uint32   `json:"since_uid,omitempty"`
 	UIDValidity uint32   `json:"uid_validity,omitempty"`
-	Limit       int      `json:"limit,omitempty"`
-	Offset      int      `json:"offset,omitempty"`
-	Read        bool     `json:"read,omitempty"`
-	TimeoutMS   int      `json:"timeout_ms,omitempty"`
+	Limit            int      `json:"limit,omitempty"`
+	Offset           int      `json:"offset,omitempty"`
+	Read             bool     `json:"read,omitempty"`
+	Starred          bool     `json:"starred,omitempty"`
+	AttachmentPartID string   `json:"attachment_part_id,omitempty"`
+	TimeoutMS        int      `json:"timeout_ms,omitempty"`
 }
 
 // IMAPOpResponse is returned as JSON from the mail_imap_op host function.
@@ -218,21 +220,33 @@ type IMAPOpResponse struct {
 	Error       string        `json:"error,omitempty"`
 }
 
+// SMTPAttachment describes an attachment for MailSMTPSend when RawMessageB64 is omitted.
+type SMTPAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	ContentB64  string `json:"content_b64"`
+}
+
 // SMTPSendRequest is passed as JSON to the mail_smtp_send host function.
 type SMTPSendRequest struct {
-	Host          string   `json:"host"`
-	Port          int      `json:"port,omitempty"`
-	TLSMode       string   `json:"tls_mode,omitempty"`
-	Username      string   `json:"username"`
-	Password      string   `json:"password,omitempty"`
-	AccessToken   string   `json:"access_token,omitempty"`
-	AuthMethod    string   `json:"auth_method,omitempty"`
-	From          string   `json:"from"`
-	To            []string `json:"to"`
-	Cc            []string `json:"cc,omitempty"`
-	Bcc           []string `json:"bcc,omitempty"`
-	RawMessageB64 string   `json:"raw_message_b64"`
-	TimeoutMS     int      `json:"timeout_ms,omitempty"`
+	Host          string           `json:"host"`
+	Port          int              `json:"port,omitempty"`
+	TLSMode       string           `json:"tls_mode,omitempty"`
+	Username      string           `json:"username"`
+	Password      string           `json:"password,omitempty"`
+	AccessToken   string           `json:"access_token,omitempty"`
+	AuthMethod    string           `json:"auth_method,omitempty"`
+	From          string           `json:"from"`
+	To            []string         `json:"to"`
+	Cc            []string         `json:"cc,omitempty"`
+	Bcc           []string         `json:"bcc,omitempty"`
+	Subject       string           `json:"subject,omitempty"`
+	TextBody      string           `json:"text_body,omitempty"`
+	HTMLBody      string           `json:"html_body,omitempty"`
+	InReplyTo     string           `json:"in_reply_to,omitempty"`
+	Attachments   []SMTPAttachment `json:"attachments,omitempty"`
+	RawMessageB64 string           `json:"raw_message_b64,omitempty"`
+	TimeoutMS     int              `json:"timeout_ms,omitempty"`
 }
 
 // SMTPSendResponse is returned as JSON from the mail_smtp_send host function.

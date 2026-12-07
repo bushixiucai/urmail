@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -595,6 +596,17 @@ func New(opts Options) *gin.Engine {
 				mailboxAIProxy.ConfigPepper = string(mailboxAIProxy.InternalSecret)
 			}
 			handlers.RegisterNativeMailboxAIPluginProxy(mailboxAuthed, mailboxAIProxy)
+			mailboxExternalProxy := &handlers.MailboxExternalPluginProxy{
+				PlatformPool:   opts.PlatformPool,
+				PluginHostURL:  os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+				InternalSecret: []byte(opts.PluginInternalSecret),
+			}
+			if len(mailboxExternalProxy.InternalSecret) == 0 {
+				mailboxExternalProxy.InternalSecret = []byte(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+			}
+			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
+			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
+			handlers.RegisterNativeMailboxExternalPluginProxy(mailboxAuthed, mailboxExternalProxy)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
 			mailboxAuthed.GET("/calendars", calendarHandler.ListCalendars)
@@ -619,6 +631,24 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
+		v1.GET("/oauth/external/callback", func(c *gin.Context) {
+			q := url.Values{}
+			if errMsg := strings.TrimSpace(c.Query("error")); errMsg != "" {
+				q.Set("external_oauth_error", errMsg)
+			} else {
+				if code := strings.TrimSpace(c.Query("code")); code != "" {
+					q.Set("external_oauth_code", code)
+				}
+				if state := strings.TrimSpace(c.Query("state")); state != "" {
+					q.Set("external_oauth_state", state)
+				}
+			}
+			target := "/webmail"
+			if encoded := q.Encode(); encoded != "" {
+				target += "?" + encoded
+			}
+			c.Redirect(http.StatusFound, target)
+		})
 
 		// Public Auth
 		authGroup := v1.Group("/auth")

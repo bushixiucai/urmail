@@ -37,7 +37,14 @@ import {
   FolderInput,
   OctagonAlert,
   Printer,
+  MailOpen,
+  Paperclip,
+  Download,
 } from "lucide-react";
+import type {
+  MailSourceAccount,
+  MailSourceMessageDetail,
+} from "../extensions/types";
 import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -161,6 +168,19 @@ interface WebmailReadingPaneProps {
   onCreateRuleFromMessage?: (msg: MessageDetail) => void;
   onOpenContacts?: (email?: string) => void;
   inlineReplySlot?: React.ReactNode;
+  sourceMessage?: MailSourceMessageDetail | null;
+  sourceAccount?: MailSourceAccount | null;
+  getSourceAttachmentUrl?: (
+    accountId: string,
+    msgId: string,
+    partId: string,
+  ) => string;
+  onSourceToggleRead?: (msg: MailSourceMessageDetail) => void;
+  onSourceToggleStar?: (msg: MailSourceMessageDetail) => void;
+  onSourceDelete?: (msg: MailSourceMessageDetail) => void;
+  onSourceReply?: (msg: MailSourceMessageDetail) => void;
+  onSourceReplyAll?: (msg: MailSourceMessageDetail) => void;
+  onSourceForward?: (msg: MailSourceMessageDetail) => void;
 }
 
 const FRAME_MIN_HEIGHT = 420;
@@ -432,6 +452,15 @@ export function WebmailReadingPane({
   onCreateRuleFromMessage,
   onOpenContacts,
   inlineReplySlot,
+  sourceMessage = null,
+  sourceAccount = null,
+  getSourceAttachmentUrl,
+  onSourceToggleRead,
+  onSourceToggleStar,
+  onSourceDelete,
+  onSourceReply,
+  onSourceReplyAll,
+  onSourceForward,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
   const aiCaps = useMailboxAICapabilities();
@@ -926,6 +955,233 @@ export function WebmailReadingPane({
             <span>{t("action.retry")}</span>
           </button>
         )}
+      </div>
+    );
+  }
+
+  if (!message && sourceMessage) {
+    const extSender = sourceMessage.from?.[0];
+    const extSenderLabel = extSender?.name
+      ? `${extSender.name} <${extSender.email}>`
+      : extSender?.email || "—";
+    const extAcctId = sourceAccount?.id || sourceMessage.accountId || "";
+    const extSourceEmail =
+      sourceAccount?.email || sourceMessage.accountEmail || "";
+    const sanitizedExtHtml = sourceMessage.htmlBody
+      ? sanitizeHtmlMail(sourceMessage.htmlBody, {
+          allowRemoteImages: isGlobalRemoteImagesAllowed,
+        })
+      : "";
+
+    return (
+      <div
+        key={`src-${sourceMessage.id}`}
+        data-testid="webmail-reading-pane"
+        data-source-message-id={sourceMessage.id}
+        className="flex-1 h-full flex flex-col bg-[var(--vellum-surface)] overflow-y-auto"
+      >
+        <div className="px-6 py-4 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-3 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="p-1.5 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] md:hidden"
+                  aria-label={t("webmail_next.back", "Back")}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <h1 className="text-base font-semibold text-[var(--vellum-ink)] break-words">
+                {sourceMessage.subject ||
+                  t("webmail_next.no_subject", "(No subject)")}
+              </h1>
+              {extSourceEmail && (
+                <span className="rounded px-2 py-0.5 text-[11px] font-medium bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] shrink-0">
+                  {extSourceEmail}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {onSourceReply && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-reply"
+                  onClick={() => onSourceReply(sourceMessage)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--vellum-border)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                >
+                  <Reply className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.reply", "Reply")}</span>
+                </button>
+              )}
+              {onSourceReplyAll && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-reply-all"
+                  onClick={() => onSourceReplyAll(sourceMessage)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--vellum-border)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                >
+                  <ReplyAll className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.reply_all", "Reply All")}</span>
+                </button>
+              )}
+              {onSourceForward && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-forward"
+                  onClick={() => onSourceForward(sourceMessage)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--vellum-border)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                >
+                  <Forward className="w-3.5 h-3.5" />
+                  <span>{t("webmail_next.forward", "Forward")}</span>
+                </button>
+              )}
+              {onSourceToggleRead && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-reading-read"
+                  onClick={() => onSourceToggleRead(sourceMessage)}
+                  className="p-1.5 rounded border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                  title={
+                    sourceMessage.read
+                      ? t("webmail_next.mark_unread")
+                      : t("webmail_next.mark_read")
+                  }
+                >
+                  {sourceMessage.read ? (
+                    <Mail className="w-4 h-4" />
+                  ) : (
+                    <MailOpen className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+              {onSourceToggleStar && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-reading-star"
+                  onClick={() => onSourceToggleStar(sourceMessage)}
+                  className="p-1.5 rounded border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                  title={
+                    sourceMessage.starred
+                      ? t("webmail_next.starred")
+                      : t("webmail_next.not_starred")
+                  }
+                >
+                  <Star
+                    className={`w-4 h-4 ${
+                      sourceMessage.starred
+                        ? "fill-amber-400 text-amber-400"
+                        : ""
+                    }`}
+                  />
+                </button>
+              )}
+              {onSourceDelete && (
+                <button
+                  type="button"
+                  data-testid="btn-ext-reading-delete"
+                  onClick={() => onSourceDelete(sourceMessage)}
+                  className="p-1.5 rounded border border-[var(--vellum-border)] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                  title={t("webmail_next.delete")}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="text-xs text-[var(--vellum-ink-secondary)] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[var(--vellum-ink)]">
+                {extSenderLabel}
+              </span>
+              {sourceMessage.date && (
+                <span className="tabular-nums">
+                  {formatFullDate(sourceMessage.date, i18n.language)}
+                </span>
+              )}
+            </div>
+            {sourceMessage.to && sourceMessage.to.length > 0 && (
+              <div>
+                <span className="font-medium">
+                  {t("webmail_next.to", "To")}:{" "}
+                </span>
+                {sourceMessage.to
+                  .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                  .join(", ")}
+              </div>
+            )}
+            {sourceMessage.cc && sourceMessage.cc.length > 0 && (
+              <div>
+                <span className="font-medium">Cc: </span>
+                {sourceMessage.cc
+                  .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
+                  .join(", ")}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 p-6 space-y-4">
+          {sanitizedExtHtml ? (
+            <div
+              data-testid="source-message-html-body"
+              className="prose prose-sm max-w-none text-[var(--vellum-ink)]"
+              dangerouslySetInnerHTML={{ __html: sanitizedExtHtml }}
+            />
+          ) : (
+            <pre
+              data-testid="source-message-text-body"
+              className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--vellum-ink)]"
+            >
+              {sourceMessage.textBody || sourceMessage.snippet || ""}
+            </pre>
+          )}
+
+          {sourceMessage.attachments &&
+            sourceMessage.attachments.length > 0 && (
+              <div
+                data-testid="source-attachments-container"
+                className="pt-4 border-t border-[var(--vellum-border)] space-y-2"
+              >
+                <div className="text-xs font-semibold text-[var(--vellum-ink-secondary)] flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5" />
+                  <span>
+                    {t("webmail_next.attachments_count", {
+                      count: sourceMessage.attachments.length,
+                    })}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {sourceMessage.attachments.map((att) => (
+                    <a
+                      key={att.partId}
+                      href={
+                        getSourceAttachmentUrl
+                          ? getSourceAttachmentUrl(
+                              extAcctId,
+                              sourceMessage.id,
+                              att.partId,
+                            )
+                          : "#"
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={att.filename}
+                      className="inline-flex items-center gap-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-3 py-2 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                      <span className="font-medium truncate max-w-[180px]">
+                        {att.filename}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+        </div>
       </div>
     );
   }

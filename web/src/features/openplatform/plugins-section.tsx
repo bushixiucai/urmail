@@ -382,23 +382,30 @@ export function PluginsSection() {
     const key = `${pid}:${action.id}`;
     setRunningActionKey(key);
     try {
-      const res = await request<PluginActionResult>(
+      const res = await request<PluginActionResult & { error?: string }>(
         `/api/open/v1/plugins/${encodeURIComponent(pid)}/actions/${encodeURIComponent(action.id)}`,
         { method: "POST" },
       );
-      const msg = res.message_key
+      const isOk = Boolean(res.ok) && !res.error;
+      const baseMsg = res.message_key
         ? t(res.message_key, res.data ?? {})
-        : (res.message ??
-          (res.ok
-            ? t("page.open_platform.plugins.action_succeeded")
-            : t("page.open_platform.plugins.action_failed")));
+        : res.message;
+      const msg =
+        !isOk && res.error
+          ? baseMsg
+            ? `${baseMsg}: ${res.error}`
+            : res.error
+          : (baseMsg ??
+            (isOk
+              ? t("page.open_platform.plugins.action_succeeded")
+              : t("page.open_platform.plugins.action_failed")));
       setLastActionResult({
         pluginId: pid,
         actionId: action.id,
-        ok: Boolean(res.ok),
+        ok: isOk,
         message: msg,
       });
-      if (res.ok) {
+      if (isOk) {
         toast.success(msg);
       } else {
         toast.error(msg);

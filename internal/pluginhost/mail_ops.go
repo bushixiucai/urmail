@@ -2,18 +2,23 @@ package pluginhost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +30,10 @@ import (
 )
 
 const (
-	defaultMailTimeout = 15 * time.Second
-	maxMailTimeout     = 60 * time.Second
-	maxMailFetchLimit  = 200
+	defaultMailTimeout      = 15 * time.Second
+	maxMailTimeout          = 60 * time.Second
+	maxMailFetchLimit       = 200
+	maxSMTPAttachmentsBytes = 25 << 20
 )
 
 func (e *HostEnv) validateMailTarget(ctx context.Context, host string, port int) (bool, error) {
@@ -320,20 +326,10 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 		}
 
 	case "mark_read":
-		if len(req.UIDs) == 0 {
-			return plugingo.IMAPOpResponse{OK: true}
-		}
-		if _, err := ic.selectFolder(folder); err != nil {
-			return plugingo.IMAPOpResponse{Error: err.Error()}
-		}
-		op := "+FLAGS.SILENT"
-		if !req.Read {
-			op = "-FLAGS.SILENT"
-		}
-		if _, err := ic.cmd(fmt.Sprintf(`UID STORE %s %s (\Seen)`, joinHostUIDSet(req.UIDs), op)); err != nil {
-			return plugingo.IMAPOpResponse{Error: err.Error()}
-		}
-		return plugingo.IMAPOpResponse{OK: true}
+		return setHostIMAPFlag(ic, folder, req.UIDs, `\Seen`, req.Read)
+
+	case "set_starred":
+		return setHostIMAPFlag(ic, folder, req.UIDs, `\Flagged`, req.Starred)
 
 	case "delete":
 		if len(req.UIDs) == 0 {
@@ -425,8 +421,28 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 	if len(req.To) == 0 && len(req.Cc) == 0 && len(req.Bcc) == 0 {
 		return plugingo.SMTPSendResponse{Error: "at least one recipient is required"}
 	}
-	rawMsg, err := base64.StdEncoding.DecodeString(req.RawMessageB64)
-	if err != nil || len(rawMsg) == 0 {
+	from := strings.TrimSpace(req.From)
+	if from == "" {
+		from = req.Username
+	}
+	parsedFrom, err := mail.ParseAddress(from)
+	if err != nil || parsedFrom.Address == "" {
+		return plugingo.SMTPSendResponse{Error: "invalid sender address"}
+	}
+
+	var rawMsg []byte
+	switch {
+	case req.RawMessageB64 != "":
+		rawMsg, err = base64.StdEncoding.DecodeString(req.RawMessageB64)
+		if err != nil || len(rawMsg) == 0 {
+			return plugingo.SMTPSendResponse{Error: "invalid or empty raw_message_b64"}
+		}
+	case req.Subject != "" || len(req.Attachments) > 0 || req.TextBody != "" || req.HTMLBody != "":
+		rawMsg, err = buildHostSMTPSendMIME(req, from)
+		if err != nil {
+			return plugingo.SMTPSendResponse{Error: err.Error()}
+		}
+	default:
 		return plugingo.SMTPSendResponse{Error: "invalid or empty raw_message_b64"}
 	}
 
@@ -480,14 +496,6 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 		}
 	}
 
-	from := strings.TrimSpace(req.From)
-	if from == "" {
-		from = req.Username
-	}
-	parsedFrom, err := mail.ParseAddress(from)
-	if err != nil || parsedFrom.Address == "" {
-		return plugingo.SMTPSendResponse{Error: "invalid sender address"}
-	}
 	if err := client.Mail(parsedFrom.Address); err != nil {
 		return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp MAIL FROM: %v", err)}
 	}
@@ -1070,4 +1078,181 @@ func toHostIMAPMessage(fm hostIMAPFetched, uidValidity uint32, includeRaw bool) 
 		}
 	}
 	return out
+}
+
+func setHostIMAPFlag(ic *hostIMAPConn, folder string, uids []uint32, flag string, add bool) plugingo.IMAPOpResponse {
+	if len(uids) == 0 {
+		return plugingo.IMAPOpResponse{OK: true}
+	}
+	if _, err := ic.selectFolder(folder); err != nil {
+		return plugingo.IMAPOpResponse{Error: err.Error()}
+	}
+	op := "+FLAGS.SILENT"
+	if !add {
+		op = "-FLAGS.SILENT"
+	}
+	if _, err := ic.cmd(fmt.Sprintf(`UID STORE %s %s (%s)`, joinHostUIDSet(uids), op, flag)); err != nil {
+		return plugingo.IMAPOpResponse{Error: err.Error()}
+	}
+	return plugingo.IMAPOpResponse{OK: true}
+}
+
+type decodedSMTPAttachment struct {
+	filename    string
+	contentType string
+	raw         []byte
+}
+
+func buildHostSMTPSendMIME(req plugingo.SMTPSendRequest, from string) ([]byte, error) {
+	atts := make([]decodedSMTPAttachment, 0, len(req.Attachments))
+	var totalAttBytes int64
+	for i, att := range req.Attachments {
+		raw, err := base64.StdEncoding.DecodeString(att.ContentB64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid attachment %d base64: %w", i, err)
+		}
+		totalAttBytes += int64(len(raw))
+		if totalAttBytes > maxSMTPAttachmentsBytes {
+			return nil, errors.New("attachments exceed 25 MiB limit")
+		}
+		ct, params, ctErr := mime.ParseMediaType(att.ContentType)
+		if ctErr != nil || strings.ContainsAny(ct, "\r\n") {
+			ct = "application/octet-stream"
+		} else {
+			delete(params, "name")
+			if formatted := mime.FormatMediaType(ct, params); formatted != "" {
+				ct = formatted
+			}
+		}
+		atts = append(atts, decodedSMTPAttachment{
+			filename:    sanitizeMIMEFilename(att.Filename),
+			contentType: ct,
+			raw:         raw,
+		})
+	}
+
+	var b bytes.Buffer
+	writeMIMEHeader(&b, "Date", time.Now().UTC().Format(time.RFC1123Z))
+	writeMIMEHeader(&b, "From", from)
+	if len(req.To) > 0 {
+		writeMIMEHeader(&b, "To", strings.Join(req.To, ", "))
+	}
+	if len(req.Cc) > 0 {
+		writeMIMEHeader(&b, "Cc", strings.Join(req.Cc, ", "))
+	}
+	if req.Subject != "" {
+		writeMIMEHeader(&b, "Subject", mime.QEncoding.Encode("utf-8", req.Subject))
+	}
+	if rt := strings.TrimSpace(req.InReplyTo); rt != "" {
+		writeMIMEHeader(&b, "In-Reply-To", rt)
+	}
+	writeMIMEHeader(&b, "MIME-Version", "1.0")
+
+	hasAtt := len(atts) > 0
+	hasText := req.TextBody != ""
+	hasHTML := req.HTMLBody != ""
+	if !hasText && !hasHTML {
+		hasText = true
+	}
+
+	switch {
+	case hasAtt:
+		boundary := newMIMEBoundary("urmail-mix")
+		writeMIMEHeader(&b, "Content-Type", "multipart/mixed; boundary="+boundary)
+		b.WriteString("\r\n")
+		b.WriteString("--" + boundary + "\r\n")
+		writeMIMEBodyPart(&b, hasText, hasHTML, req.TextBody, req.HTMLBody)
+		for _, att := range atts {
+			b.WriteString("--" + boundary + "\r\n")
+			writeMIMEHeader(&b, "Content-Type", att.contentType+`; name="`+att.filename+`"`)
+			writeMIMEHeader(&b, "Content-Transfer-Encoding", "base64")
+			writeMIMEHeader(&b, "Content-Disposition", `attachment; filename="`+att.filename+`"`)
+			b.WriteString("\r\n")
+			b.WriteString(wrapMIMEBase64(base64.StdEncoding.EncodeToString(att.raw)))
+			b.WriteString("\r\n")
+		}
+		b.WriteString("--" + boundary + "--\r\n")
+	case hasText && hasHTML:
+		writeMIMEBodyPart(&b, true, true, req.TextBody, req.HTMLBody)
+	case hasHTML:
+		writeMIMEHeader(&b, "Content-Type", "text/html; charset=UTF-8")
+		b.WriteString("\r\n")
+		b.WriteString(req.HTMLBody)
+	default:
+		writeMIMEHeader(&b, "Content-Type", "text/plain; charset=UTF-8")
+		b.WriteString("\r\n")
+		b.WriteString(req.TextBody)
+	}
+	return b.Bytes(), nil
+}
+
+func writeMIMEHeader(b *bytes.Buffer, k, v string) {
+	v = strings.ReplaceAll(v, "\r", "")
+	v = strings.ReplaceAll(v, "\n", "")
+	b.WriteString(k)
+	b.WriteString(": ")
+	b.WriteString(v)
+	b.WriteString("\r\n")
+}
+
+func writeMIMEBodyPart(b *bytes.Buffer, hasText, hasHTML bool, textBody, htmlBody string) {
+	if hasText && hasHTML {
+		boundary := newMIMEBoundary("urmail-alt")
+		writeMIMEHeader(b, "Content-Type", "multipart/alternative; boundary="+boundary)
+		b.WriteString("\r\n")
+		b.WriteString("--" + boundary + "\r\n")
+		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
+		b.WriteString(textBody)
+		b.WriteString("\r\n--" + boundary + "\r\n")
+		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
+		b.WriteString(htmlBody)
+		b.WriteString("\r\n--" + boundary + "--\r\n")
+		return
+	}
+	if hasHTML {
+		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
+		b.WriteString(htmlBody)
+		b.WriteString("\r\n")
+		return
+	}
+	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
+	b.WriteString(textBody)
+	b.WriteString("\r\n")
+}
+
+func newMIMEBoundary(prefix string) string {
+	var buf [8]byte
+	_, _ = rand.Read(buf[:])
+	return prefix + "-" + hex.EncodeToString(buf[:])
+}
+
+func sanitizeMIMEFilename(name string) string {
+	safe := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	safe = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '"' {
+			return -1
+		}
+		return r
+	}, safe)
+	if safe == "." || safe == "/" || safe == "" {
+		return "attachment"
+	}
+	return safe
+}
+
+func wrapMIMEBase64(encoded string) string {
+	const lineLen = 76
+	if len(encoded) <= lineLen {
+		return encoded
+	}
+	var b strings.Builder
+	b.Grow(len(encoded) + len(encoded)/lineLen*2)
+	for i := 0; i < len(encoded); i += lineLen {
+		end := min(i+lineLen, len(encoded))
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString(encoded[i:end])
+	}
+	return b.String()
 }

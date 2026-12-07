@@ -38,6 +38,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 // IdempotencyBackend persists or caches idempotent POST responses.
@@ -2618,7 +2619,7 @@ func mapSSOProvidersJSON(items []sso.Provider) []gin.H {
 	return out
 }
 
-const defaultPluginHostBaseURL = "http://urmail-plugin-host:18082"
+const defaultPluginHostBaseURL = "http://127.0.0.1:18082"
 
 func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID, actionID string, params []byte) ([]byte, int, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(deps.PluginHostBaseURL), "/")
@@ -2627,7 +2628,7 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 	}
 	client := deps.PluginHostHTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{Timeout: 65 * time.Second}
 	}
 	payload, err := json.Marshal(map[string]any{
 		"action_id": actionID,
@@ -2636,7 +2637,7 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 	if err != nil {
 		return nil, 0, err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 	endpoint := fmt.Sprintf("%s/_internal/actions/%s/%s", baseURL, url.PathEscape(pluginID), url.PathEscape(actionID))
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -2668,11 +2669,18 @@ func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principa
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	envelope, err := json.Marshal(map[string]any{
-		"method":  method,
-		"path":    path,
-		"headers": map[string]string{"Content-Type": "application/json", "X-Tenant-Id": strconv.FormatInt(p.TenantID, 10)},
-		"body":    string(body),
+	var bodyB64 string
+	if len(body) > 0 {
+		bodyB64 = base64.StdEncoding.EncodeToString(body)
+	}
+	envelope, err := json.Marshal(plugingo.HTTPRequest{
+		Method: method,
+		Path:   path,
+		Headers: map[string]string{
+			"Content-Type": "application/json",
+			"X-Tenant-Id":  strconv.FormatInt(p.TenantID, 10),
+		},
+		BodyB64: bodyB64,
 	})
 	if err != nil {
 		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
@@ -2700,12 +2708,17 @@ func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principa
 		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))
 		return
 	}
-	var pluginResp struct {
-		Status int    `json:"status"`
-		Body   string `json:"body"`
-	}
+	var pluginResp plugingo.HTTPResponse
 	if err := json.Unmarshal(respBody, &pluginResp); err == nil && pluginResp.Status > 0 {
-		c.Data(pluginResp.Status, "application/json", []byte(pluginResp.Body))
+		var decodedBody []byte
+		if pluginResp.BodyB64 != "" {
+			decodedBody, err = base64.StdEncoding.DecodeString(pluginResp.BodyB64)
+			if err != nil {
+				problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))
+				return
+			}
+		}
+		c.Data(pluginResp.Status, "application/json", decodedBody)
 		return
 	}
 	c.Data(resp.StatusCode, "application/json", respBody)
