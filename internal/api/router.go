@@ -854,6 +854,8 @@ func New(opts Options) *gin.Engine {
 		platformOps.POST("/console/appearance/reset-inheritance", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.ResetInheritance)
 		platformOps.POST("/console/appearance/assets", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.UploadAsset)
 		platformOps.GET("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListMigrationReports)
+		platformOps.DELETE("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
+		platformOps.DELETE("/console/appearance/migration-reports/:id", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {

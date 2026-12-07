@@ -22,6 +22,7 @@ type AppearanceStore interface {
 	SaveAppearanceAsset(ctx context.Context, asset AppearanceAssetRecord) (AppearanceAssetRecord, error)
 	GetAppearanceAsset(ctx context.Context, sha256Hex string) (AppearanceAssetRecord, error)
 	ListAppearanceMigrationReports(ctx context.Context) ([]AppearanceMigrationReport, error)
+	DeleteAppearanceMigrationReport(ctx context.Context, id int64) error
 }
 
 var _ AppearanceStore = (*PGStore)(nil)
@@ -531,4 +532,17 @@ func (s *PGStore) ListAppearanceMigrationReports(ctx context.Context) ([]Appeara
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// DeleteAppearanceMigrationReport dismisses one migration report by id, or all when id <= 0.
+func (s *PGStore) DeleteAppearanceMigrationReport(ctx context.Context, id int64) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	if id <= 0 {
+		_, err := s.pool.Exec(ctx, `DELETE FROM integration.appearance_migration_reports`)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM integration.appearance_migration_reports WHERE id = $1`, id)
+	return err
 }

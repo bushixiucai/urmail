@@ -211,7 +211,7 @@ BEGIN
                 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL DO UPDATE SET
                     identity = COALESCE(integration.appearance_settings.identity, '{}'::jsonb) || EXCLUDED.identity,
                     updated_at = now();
-            ELSE
+            ELSIF COALESCE(NULLIF(btrim(COALESCE(b.logo_url, '')), ''), NULLIF(btrim(COALESCE(b.favicon_url, '')), ''), NULLIF(btrim(COALESCE(b.theme->>'primary', '')), ''), NULLIF(btrim(COALESCE(b.primary_color, '')), '')) IS NOT NULL THEN
                 INSERT INTO integration.appearance_migration_reports (brand_id, brand_slug, brand_name, reason, payload)
                 VALUES (
                     b.id,

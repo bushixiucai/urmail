@@ -47,6 +47,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
+  dismissAppearanceMigrationReport,
   listAppearanceMigrationReports,
   listAppearanceThemes,
   publishAppearance,
@@ -400,28 +401,97 @@ export function ThemesGalleryPage() {
       {/* Migration Reports Banner */}
       {migrationReports.length > 0 && (
         <div
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1.5"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-2"
           data-testid="appearance-migration-banner"
         >
-          <div className="flex items-center gap-2 font-semibold text-amber-800">
-            <Info className="h-4 w-4 shrink-0" />
-            <span>
-              {t("appearance.gallery.migration_banner_title", {
-                defaultValue:
-                  "Legacy brand settings migration notice ({{count}})",
-                count: migrationReports.length,
-              })}
-            </span>
+          <div className="flex items-center justify-between gap-2 font-semibold text-amber-800">
+            <div className="flex items-center gap-2">
+              <Info className="h-4 w-4 shrink-0" />
+              <span>
+                {t("appearance.gallery.migration_banner_title", {
+                  defaultValue:
+                    "Legacy brand settings migration notice ({{count}})",
+                  count: migrationReports.length,
+                })}
+              </span>
+            </div>
+            {canWriteThemes && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs text-amber-800 hover:bg-amber-500/20"
+                onClick={async () => {
+                  try {
+                    await dismissAppearanceMigrationReport();
+                    setMigrationReports([]);
+                    toast.success(
+                      t("appearance.gallery.migration_dismissed", {
+                        defaultValue: "Migration notice dismissed",
+                      }),
+                    );
+                  } catch (err) {
+                    toast.error(errorMessage(err));
+                  }
+                }}
+              >
+                {t("appearance.gallery.migration_dismiss_all", {
+                  defaultValue: "Dismiss all",
+                })}
+              </Button>
+            )}
           </div>
-          <ul className="space-y-1 pl-6 list-disc text-amber-800">
-            {migrationReports.map((r) => (
-              <li key={r.id}>
-                <span className="font-medium">
-                  {r.brand_name || r.brand_slug}
-                </span>
-                {r.reason ? ` — ${r.reason}` : ""}
-              </li>
-            ))}
+          <ul className="space-y-1.5 pl-6 list-disc text-amber-800">
+            {migrationReports.map((r) => {
+              const reasonLabel =
+                r.reason === "no_matching_domain"
+                  ? t(
+                      "appearance.gallery.migration_reason_no_matching_domain",
+                      {
+                        defaultValue:
+                          "No matching mail domain found; platform default identity is active.",
+                      },
+                    )
+                  : r.reason === "ambiguous_multiple_domains"
+                    ? t("appearance.gallery.migration_reason_ambiguous", {
+                        defaultValue:
+                          "Matched multiple domains; please review domain overrides in Customize.",
+                      })
+                    : r.reason;
+              return (
+                <li
+                  key={r.id}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <span>
+                    <span className="font-medium">
+                      {r.brand_name || r.brand_slug}
+                    </span>
+                    {reasonLabel ? ` — ${reasonLabel}` : ""}
+                  </span>
+                  {canWriteThemes && (
+                    <button
+                      type="button"
+                      className="shrink-0 underline hover:opacity-80 cursor-pointer"
+                      onClick={async () => {
+                        try {
+                          await dismissAppearanceMigrationReport(r.id);
+                          setMigrationReports((prev) =>
+                            prev.filter((item) => item.id !== r.id),
+                          );
+                        } catch (err) {
+                          toast.error(errorMessage(err));
+                        }
+                      }}
+                    >
+                      {t("appearance.gallery.migration_dismiss", {
+                        defaultValue: "Dismiss",
+                      })}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

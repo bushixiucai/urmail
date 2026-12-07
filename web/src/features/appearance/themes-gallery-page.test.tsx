@@ -265,4 +265,56 @@ describe("ThemesGalleryPage", () => {
       );
     });
   });
+
+  it("renders localized migration notice and dismisses report", async () => {
+    mockedRequest.mockImplementation(
+      async (path: string, opts?: { method?: string }) => {
+        if (path === "/api/v1/console/appearance/themes") {
+          return { themes: [], assignments: [] };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports") {
+          if (opts?.method === "DELETE") {
+            return { dismissed: true };
+          }
+          return {
+            reports: [
+              {
+                id: 7,
+                brand_slug: "urmail",
+                brand_name: "urMail",
+                reason: "no_matching_domain",
+                payload: {},
+                created_at: "2026-12-07T00:00:00Z",
+              },
+            ],
+          };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports/7") {
+          return { dismissed: true };
+        }
+        return {};
+      },
+    );
+
+    render(
+      <MemoryRouter>
+        <ThemesGalleryPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("appearance-migration-banner")).toBeTruthy();
+    });
+    expect(screen.getByText(/No matching mail domain found/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/v1/console/appearance/migration-reports/7",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(screen.queryByTestId("appearance-migration-banner")).toBeNull();
+    });
+  });
 });

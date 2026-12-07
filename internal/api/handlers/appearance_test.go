@@ -256,6 +256,23 @@ func (m *mockAppearanceStore) ListAppearanceMigrationReports(_ context.Context) 
 	return slices.Clone(m.reports), nil
 }
 
+func (m *mockAppearanceStore) DeleteAppearanceMigrationReport(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id <= 0 {
+		m.reports = nil
+		return nil
+	}
+	filtered := make([]theme.AppearanceMigrationReport, 0, len(m.reports))
+	for _, r := range m.reports {
+		if r.ID != id {
+			filtered = append(filtered, r)
+		}
+	}
+	m.reports = filtered
+	return nil
+}
+
 func newAppearanceTestRouter(h *AppearanceHandler, access *middleware.AdminAccess) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -276,6 +293,8 @@ func newAppearanceTestRouter(h *AppearanceHandler, access *middleware.AdminAcces
 	v1.POST("/console/appearance/reset-inheritance", h.ResetInheritance)
 	v1.POST("/console/appearance/assets", h.UploadAsset)
 	v1.GET("/console/appearance/migration-reports", h.ListMigrationReports)
+	v1.DELETE("/console/appearance/migration-reports", h.DismissMigrationReport)
+	v1.DELETE("/console/appearance/migration-reports/:id", h.DismissMigrationReport)
 	return r
 }
 
@@ -554,5 +573,42 @@ func TestAppearanceAssetsSVGRejectedPNGServedWithSandboxHeaders(t *testing.T) {
 	}
 	if !bytes.Equal(wGet.Body.Bytes(), validPNG) {
 		t.Fatal("served asset bytes mismatch")
+	}
+}
+
+func TestAppearanceDismissMigrationReports(t *testing.T) {
+	h, aStore, _ := newAppearanceTestHandler(t)
+	aStore.reports = []theme.AppearanceMigrationReport{
+		{ID: 1, BrandSlug: "urmail", BrandName: "urMail", Reason: "no_matching_domain"},
+		{ID: 2, BrandSlug: "corp", BrandName: "Corp", Reason: "ambiguous_multiple_domains"},
+	}
+
+	// Restricted admin cannot dismiss platform migration reports.
+	rRestricted := newAppearanceTestRouter(h, &middleware.AdminAccess{
+		IsSuperAdmin:     false,
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{1},
+	})
+	w403 := httptest.NewRecorder()
+	rRestricted.ServeHTTP(w403, httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/v1/console/appearance/migration-reports/1", nil))
+	if w403.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted admin, got %d", w403.Code)
+	}
+
+	// Super admin can dismiss single report and all reports.
+	rSuper := newAppearanceTestRouter(h, &middleware.AdminAccess{IsSuperAdmin: true, DomainScope: rbac.DomainScopeAll})
+	wOne := httptest.NewRecorder()
+	rSuper.ServeHTTP(wOne, httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/v1/console/appearance/migration-reports/1", nil))
+	if wOne.Code != http.StatusOK {
+		t.Fatalf("expected 200 for single dismiss, got %d", wOne.Code)
+	}
+	if len(aStore.reports) != 1 || aStore.reports[0].ID != 2 {
+		t.Fatalf("expected only report 2 left, got %+v", aStore.reports)
+	}
+
+	wAll := httptest.NewRecorder()
+	rSuper.ServeHTTP(wAll, httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/v1/console/appearance/migration-reports", nil))
+	if wAll.Code != http.StatusOK || len(aStore.reports) != 0 {
+		t.Fatalf("expected all reports cleared, code=%d len=%d", wAll.Code, len(aStore.reports))
 	}
 }

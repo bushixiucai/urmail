@@ -103,3 +103,13 @@ export async function listAppearanceMigrationReports(): Promise<{
     cache: "no-store",
   });
 }
+
+export async function dismissAppearanceMigrationReport(
+  id?: number,
+): Promise<void> {
+  const path =
+    typeof id === "number" && id > 0
+      ? `/api/v1/console/appearance/migration-reports/${id}`
+      : "/api/v1/console/appearance/migration-reports";
+  await request(path, { method: "DELETE" });
+}

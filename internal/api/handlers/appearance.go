@@ -693,3 +693,33 @@ func (h *AppearanceHandler) ListMigrationReports(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"reports": reports})
 }
+
+// DismissMigrationReport handles DELETE /api/v1/console/appearance/migration-reports
+// and DELETE /api/v1/console/appearance/migration-reports/:id.
+func (h *AppearanceHandler) DismissMigrationReport(c *gin.Context) {
+	aStore := h.appearanceStore()
+	if aStore == nil {
+		authError(c, http.StatusServiceUnavailable, "APPEARANCE_STORE_UNAVAILABLE")
+		return
+	}
+	if access := middleware.GetAdminAccess(c); access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		authError(c, http.StatusForbidden, "DOMAIN_SCOPE_DENIED")
+		return
+	}
+
+	var id int64
+	if raw := strings.TrimSpace(c.Param("id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			authError(c, http.StatusBadRequest, "INVALID_APPEARANCE")
+			return
+		}
+		id = parsed
+	}
+
+	if err := aStore.DeleteAppearanceMigrationReport(h.platformCtx(c), id); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"dismissed": true})
+}
