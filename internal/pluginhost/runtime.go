@@ -693,6 +693,9 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 		if r.closed.Load() {
 			return nil, ErrPoolClosed
 		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
 		if callErr == nil {
 			callErr = callCtx.Err()
 		}

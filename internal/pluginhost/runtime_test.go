@@ -925,3 +925,101 @@ func TestClosedRuntimeCallDoesNotRecordFailure(t *testing.T) {
 		t.Fatalf("expected 0 failures and 0 status changes on closed runtime, got failures=%d changes=%d", st.ConsecutiveFailures, statusChanges)
 	}
 }
+
+func TestCallerCanceledCallDoesNotRecordFailure(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	wasmBytes := buildTestWasm(t, testPluginSource)
+	pkgBytes := buildTestURPlug(t, ManifestV2{
+		ID:      "cancel-test",
+		Version: "1.0.0",
+		Wasm: WasmConfig{
+			MaxInstances:  4,
+			CallTimeoutMS: 5000,
+			TickTimeoutMS: 5000,
+		},
+	}, wasmBytes, nil)
+
+	var statusChanges int
+	started := make(chan struct{}, 16)
+	rt, err := NewPluginRuntime(ctx, PluginSpec{
+		PluginID:      "cancel-test",
+		Version:       "1.0.0",
+		Enabled:       true,
+		PackageBytes:  pkgBytes,
+		ApprovedHosts: []string{"tick.example.test"},
+		AllowHTTP:     true,
+		SSRFGuard: &ssrf.Guard{
+			AllowHTTP: true,
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		OutboundClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}),
+		},
+	}, logger, func(_, _, _ string) {
+		statusChanges++
+	})
+	if err != nil {
+		t.Fatalf("NewPluginRuntime: %v", err)
+	}
+	defer func() { _ = rt.Close(ctx) }()
+
+	for i := 0; i < defaultDegradeThreshold+2; i++ {
+		callCtx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			_, callErr := rt.Call(callCtx, "on_tick", []byte(`{"tick_name":"slow","now_unix":1}`), 5*time.Second)
+			errCh <- callErr
+		}()
+
+		<-started
+		cancel()
+
+		callErr := <-errCh
+		if !errors.Is(callErr, context.Canceled) {
+			t.Fatalf("call %d: expected context.Canceled, got %v", i, callErr)
+		}
+	}
+
+	st := rt.Status()
+	if st.Status != StatusRunning || st.ConsecutiveFailures != 0 || st.LastError != "" || statusChanges != 0 {
+		t.Fatalf("expected running status with 0 failures and 0 status changes after caller cancels, got status=%+v changes=%d", st, statusChanges)
+	}
+
+	// Normal call must succeed immediately with no backoff.
+	pingReq, _ := json.Marshal(plugingo.HTTPRequest{
+		Method: "GET",
+		Path:   "/p/api/ping",
+	})
+	out, pingErr := rt.Call(ctx, "handle_http", pingReq, 2*time.Second)
+	if pingErr != nil {
+		t.Fatalf("expected ping call to succeed without backoff, got %v", pingErr)
+	}
+	var pingResp plugingo.HTTPResponse
+	if err := json.Unmarshal(out, &pingResp); err != nil || pingResp.Status != 200 {
+		t.Fatalf("unexpected ping response: err=%v resp=%+v", err, pingResp)
+	}
+
+	// Real plugin timeout must still record a failure.
+	spinReq, _ := json.Marshal(plugingo.HTTPRequest{
+		Method: "GET",
+		Path:   "/p/api/spin",
+	})
+	_, spinErr := rt.Call(ctx, "handle_http", spinReq, 100*time.Millisecond)
+	if spinErr == nil {
+		t.Fatal("expected spin call to fail on timeout")
+	}
+	st = rt.Status()
+	if st.ConsecutiveFailures != 1 {
+		t.Fatalf("expected 1 consecutive failure after real plugin timeout, got %+v", st)
+	}
+}
