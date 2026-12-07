@@ -586,7 +586,7 @@ export function ContactsListPane({
                       <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
                         {t("webmail_next.contacts_duplicates_desc", {
                           reason: t(reasonKey),
-                          key: dup.contacts.length,
+                          key: (dup.contacts ?? []).length,
                         })}
                       </div>
                     </div>

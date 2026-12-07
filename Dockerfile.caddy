@@ -16,8 +16,8 @@ COPY web/ /src/web/
 RUN cd web \
     && npx tsc -b \
     && node scripts/build-apps.mjs \
-    && mkdir -p /out/web/console /out/web/webmail /out/web/tg \
-    && for app in console webmail tg; do \
+    && mkdir -p /out/web/console /out/web/webmail \
+    && for app in console webmail; do \
          if [ -d "dist/$app" ]; then \
            cp -a "dist/$app/." "/out/web/$app/"; \
          elif [ -f "dist/index.html" ]; then \

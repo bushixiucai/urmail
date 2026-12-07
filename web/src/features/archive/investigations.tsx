@@ -398,7 +398,7 @@ export function ArchiveInvestigations({
                 {t("archive.case.members")}
               </h4>
               <ul className="divide-y">
-                {detail.members.map((member) => (
+                {(detail.members ?? []).map((member) => (
                   <li
                     key={member.user_id}
                     className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
@@ -455,7 +455,7 @@ export function ArchiveInvestigations({
                     {eligible
                       .filter(
                         (m) =>
-                          !detail.members.some(
+                          !(detail.members ?? []).some(
                             (current) =>
                               current.user_id === m.user_id &&
                               !current.removed_at,
@@ -480,13 +480,13 @@ export function ArchiveInvestigations({
               <h4 id="case-sources-title" className="font-medium">
                 {t("archive.case.sources")}
               </h4>
-              {detail.sources.length === 0 ? (
+              {(detail.sources ?? []).length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {t("archive.case.no_sources")}
                 </p>
               ) : (
                 <ul className="divide-y">
-                  {detail.sources.map((source) => (
+                  {(detail.sources ?? []).map((source) => (
                     <li
                       key={source.id}
                       className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
@@ -569,7 +569,10 @@ export function ArchiveInvestigations({
                         </option>
                         {matches
                           .filter(
-                            (m) => !detail.sources.some((s) => s.id === m.id),
+                            (m) =>
+                              !(detail.sources ?? []).some(
+                                (s) => s.id === m.id,
+                              ),
                           )
                           .map((m) => (
                             <option key={m.id} value={m.id}>
@@ -597,7 +600,7 @@ export function ArchiveInvestigations({
               </p>
               {open && detail.can_export && (
                 <Button
-                  disabled={busy || detail.sources.length === 0}
+                  disabled={busy || (detail.sources ?? []).length === 0}
                   onClick={() =>
                     void mutate("/approvals", {
                       version: detail.case.version,
@@ -614,7 +617,7 @@ export function ArchiveInvestigations({
                 </p>
               )}
               <ul className="space-y-4">
-                {detail.approvals.map((approval) => (
+                {(detail.approvals ?? []).map((approval) => (
                   <li
                     key={approval.id}
                     className="space-y-3 border-t pt-4"

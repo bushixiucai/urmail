@@ -134,13 +134,13 @@ export function ClientGuidesPage() {
           </p>
           <p className="flex flex-wrap items-center gap-4">
             {mailboxActive ? (
-              <Link to="/webmail/help" className="text-primary underline">
+              <a href="/webmail/help" className="text-primary underline">
                 {t("page.guides.help_link")}
-              </Link>
+              </a>
             ) : (
-              <Link to="/login" className="text-primary underline">
+              <a href="/console/login" className="text-primary underline">
                 {t("page.guides.help_link")}
-              </Link>
+              </a>
             )}
             <Link to="/" className="text-muted-foreground underline">
               {t("action.back_home", { defaultValue: "返回首页" })}

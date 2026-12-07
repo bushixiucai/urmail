@@ -312,11 +312,13 @@ export function DomainTransportPanel({
                   })}
                 </p>
                 <ul className="text-xs">
-                  {Object.entries(report.failures).map(([type, count]) => (
-                    <li className="break-all" key={type}>
-                      {type}: {count}
-                    </li>
-                  ))}
+                  {Object.entries(report.failures ?? {}).map(
+                    ([type, count]) => (
+                      <li className="break-all" key={type}>
+                        {type}: {count}
+                      </li>
+                    ),
+                  )}
                 </ul>
               </li>
             ))}

@@ -344,6 +344,11 @@ function renderSchemaField(
   }
 
   if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+    const EMPTY_SENTINEL = "__urmail_empty__";
+    const toSelectValue = (raw: string) => (raw === "" ? EMPTY_SENTINEL : raw);
+    const fromSelectValue = (sel: string) =>
+      sel === EMPTY_SENTINEL ? "" : sel;
+    const rawVal = String(currentVal ?? prop.enum[0]);
     return (
       <div key={fieldId} className="space-y-1">
         <label className="text-xs font-medium">
@@ -351,16 +356,18 @@ function renderSchemaField(
           {isReq && <span className="text-destructive ml-0.5">*</span>}
         </label>
         <Select
-          value={String(currentVal ?? prop.enum[0])}
-          onValueChange={(v) => onChange({ ...value, [key]: v })}
+          value={toSelectValue(rawVal)}
+          onValueChange={(v) =>
+            onChange({ ...value, [key]: fromSelectValue(v) })
+          }
         >
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {prop.enum.map((opt) => (
-              <SelectItem key={opt} value={opt}>
-                {opt}
+              <SelectItem key={toSelectValue(opt)} value={toSelectValue(opt)}>
+                {opt || "—"}
               </SelectItem>
             ))}
           </SelectContent>

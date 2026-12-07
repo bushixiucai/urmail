@@ -1,7 +1,9 @@
 # Build anything that must not enter the build context.
 web/node_modules
+plugins/*/web/node_modules
 node_modules
 web/dist
+plugins/*/web/dist
 dist
 bin
 output

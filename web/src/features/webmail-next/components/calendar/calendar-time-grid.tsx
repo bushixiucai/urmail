@@ -10,6 +10,7 @@ import {
   formatLocalDateKey,
   isSameLocalDay,
   layoutTimedOccurrences,
+  safeFormatDate,
   snapMinutes,
   startOfDayLocal,
 } from "./calendar-utils";
@@ -310,17 +311,17 @@ export function CalendarTimeGrid({
   );
 
   const formatTimeShort = (ms: number) =>
-    new Intl.DateTimeFormat(i18n.language, {
+    safeFormatDate(ms, i18n.language, {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-    }).format(new Date(ms));
+    });
 
   const formatDayHeading = (day: Date) =>
-    new Intl.DateTimeFormat(i18n.language, {
+    safeFormatDate(day, i18n.language, {
       weekday: "short",
       day: "numeric",
-    }).format(day);
+    });
 
   const currentMinutesNow = today.getHours() * 60 + today.getMinutes();
   const currentTimePct = (currentMinutesNow / 1440) * 100;

@@ -83,7 +83,11 @@ export function SiteDetailPage() {
   } | null>(null);
 
   const loadSite = useCallback(async () => {
-    if (!Number.isFinite(siteId) || siteId <= 0) return;
+    if (!Number.isFinite(siteId) || siteId <= 0) {
+      setErrorText(t("error.NOT_FOUND", { defaultValue: "无效的站点 ID" }));
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorText(null);
     try {

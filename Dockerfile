@@ -18,10 +18,10 @@ ARG http_proxy=""
 ARG NODE_OPTIONS=""
 ENV https_proxy=$https_proxy http_proxy=$http_proxy NODE_OPTIONS=$NODE_OPTIONS
 WORKDIR /src
-COPY web/package.json web/package-lock.json /src/web/
-RUN cd web && npm ci --no-audit --no-fund
-COPY web/ /src/web/
-RUN cd web && URMAIL_APP=tg ./node_modules/.bin/vite build
+COPY plugins/telegram-bot/web/package.json plugins/telegram-bot/web/package-lock.json /src/plugins/telegram-bot/web/
+RUN cd plugins/telegram-bot/web && npm ci --no-audit --no-fund
+COPY plugins/telegram-bot/web/ /src/plugins/telegram-bot/web/
+RUN cd plugins/telegram-bot/web && npm run build
 
 # ------------------------------------------------------------- go build
 FROM golang:1.27-alpine AS build
@@ -32,7 +32,7 @@ ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto GOMAXPROCS=$GOMAXPROCS
 RUN apk add --no-cache git bash make
 WORKDIR /src
 COPY . /src
-COPY --from=web-tg /src/web/dist/tg /src/web/dist/tg
+COPY --from=web-tg /src/plugins/telegram-bot/web/dist /src/plugins/telegram-bot/web/dist
 # Cache mounts keep the module and build caches across retries (cold networks).
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

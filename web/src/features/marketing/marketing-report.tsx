@@ -205,7 +205,7 @@ export function MarketingReportDialog({
               })}
             </p>
             <dl className="grid grid-cols-1 gap-2 rounded-md border p-3 sm:grid-cols-2">
-              {Object.entries(report.counts)
+              {Object.entries(report.counts ?? {})
                 .sort()
                 .map(([key, value]) => (
                   <div key={key} className="flex justify-between gap-3 text-sm">
@@ -214,9 +214,9 @@ export function MarketingReportDialog({
                   </div>
                 ))}
             </dl>
-            {!report.rows.length && <p>{t(prefix + "empty")}</p>}
+            {!(report.rows ?? []).length && <p>{t(prefix + "empty")}</p>}
             <ul className="divide-y rounded-md border">
-              {report.rows.map((row) => (
+              {(report.rows ?? []).map((row) => (
                 <li
                   key={row.record_kind + ":" + row.record_id}
                   className="min-w-0 space-y-1 p-3 text-sm"
@@ -255,7 +255,7 @@ export function MarketingReportDialog({
               <span className="text-sm">
                 {t(prefix + "page", {
                   from: report.total_facts ? offset + 1 : 0,
-                  to: offset + report.rows.length,
+                  to: offset + (report.rows ?? []).length,
                   total: report.total_facts,
                 })}
               </span>

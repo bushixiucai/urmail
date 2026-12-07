@@ -82,10 +82,6 @@ export function I18nProvider({
     async function load() {
       const catalogue = await loadCatalogue(locale);
       if (cancelled) return;
-      if (Object.keys(catalogue).length === 0) {
-        setReady(true);
-        return;
-      }
 
       if (!i18n.isInitialized) {
         await i18n.use(initReactI18next).init({
@@ -97,7 +93,10 @@ export function I18nProvider({
         if (!cancelled) setReady(true);
         return;
       }
-      i18n.addResourceBundle(locale, "translation", catalogue, true, true);
+
+      if (Object.keys(catalogue).length > 0) {
+        i18n.addResourceBundle(locale, "translation", catalogue, true, true);
+      }
       await i18n.changeLanguage(locale);
       if (!cancelled) setReady(true);
     }
@@ -122,7 +121,14 @@ export function I18nProvider({
               {children}
               <Toaster />
             </>
-          ) : null}
+          ) : (
+            <div
+              aria-busy="true"
+              className="min-h-screen flex items-center justify-center bg-background text-sm text-muted-foreground"
+            >
+              加载中…
+            </div>
+          )}
         </TooltipProvider>
       </ThemeProvider>
     </I18nContext.Provider>

@@ -9,6 +9,7 @@ import {
   getMonthGridDays,
   getWeekdayHeaderKeys,
   isSameLocalDay,
+  safeFormatDate,
   shiftDateByLocalDays,
   startOfDayLocal,
   type WeekStartDay,
@@ -74,11 +75,11 @@ export function CalendarMonthView({
   }, [days]);
 
   const formatTimeShort = (ms: number) =>
-    new Intl.DateTimeFormat(i18n.language, {
+    safeFormatDate(ms, i18n.language, {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-    }).format(new Date(ms));
+    });
 
   const eventsForDay = (day: Date) => {
     const dayStart = startOfDayLocal(day).getTime();
@@ -409,10 +410,10 @@ export function CalendarMonthView({
                       >
                         <div className="mb-1.5 flex items-center justify-between border-b border-[var(--vellum-border)] pb-1">
                           <span className="text-xs font-semibold text-[var(--vellum-ink)]">
-                            {new Intl.DateTimeFormat(i18n.language, {
+                            {safeFormatDate(day, i18n.language, {
                               month: "short",
                               day: "numeric",
-                            }).format(day)}
+                            })}
                           </span>
                           <button
                             type="button"

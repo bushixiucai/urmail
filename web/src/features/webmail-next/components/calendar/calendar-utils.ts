@@ -268,6 +268,20 @@ export function computeFetchRange(
   };
 }
 
+export function safeFormatDate(
+  date: Date | number,
+  locale: string | undefined,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const d = typeof date === "number" ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return "—";
+  try {
+    return new Intl.DateTimeFormat(locale || "zh-CN", options).format(d);
+  } catch {
+    return new Intl.DateTimeFormat("zh-CN", options).format(d);
+  }
+}
+
 export function expandEventsToOccurrences(
   events: PeopleEvent[],
   calendarsById: Map<number, MailboxCalendar>,
@@ -331,7 +345,10 @@ export function expandEventsToOccurrences(
     if (event.occurrences && event.occurrences.length > 0) {
       const baseStart = Date.parse(event.starts_at);
       const baseEnd = Date.parse(event.ends_at);
-      const duration = Math.max(60000, baseEnd - baseStart);
+      const duration =
+        Number.isFinite(baseStart) && Number.isFinite(baseEnd)
+          ? Math.max(60000, baseEnd - baseStart)
+          : 60000;
       for (const occStart of event.occurrences) {
         const override = event.recurrence_overrides?.find(
           (ov) => ov.recurrence_id === occStart,
@@ -339,11 +356,12 @@ export function expandEventsToOccurrences(
         if (override?.status === "cancelled") continue;
         const startsAt = override ? override.starts_at : occStart;
         const startMs = Date.parse(startsAt);
+        if (!Number.isFinite(startMs)) continue;
         const endsAt = override
           ? override.ends_at
           : new Date(startMs + duration).toISOString();
         const endMs = Date.parse(endsAt);
-        if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
+        if (!Number.isFinite(endMs)) continue;
         if (endMs <= rangeStartMs || startMs >= rangeEndMs) continue;
         const summary = override?.summary || event.summary;
         const description = override?.description ?? event.description ?? "";

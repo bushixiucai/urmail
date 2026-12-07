@@ -155,18 +155,17 @@ export function ContactsDetailPane({
   useEffect(() => {
     if (
       !activeDuplicateCluster ||
-      activeDuplicateCluster.contacts.length === 0
+      (activeDuplicateCluster.contacts ?? []).length === 0
     ) {
       setPrimaryMergeId(null);
       setSecondaryMergeIds(new Set());
       setFieldSourceOverrides({});
       return;
     }
-    const firstId = activeDuplicateCluster.contacts[0].id;
+    const clusterContacts = activeDuplicateCluster.contacts ?? [];
+    const firstId = clusterContacts[0].id;
     setPrimaryMergeId(firstId);
-    setSecondaryMergeIds(
-      new Set(activeDuplicateCluster.contacts.slice(1).map((c) => c.id)),
-    );
+    setSecondaryMergeIds(new Set(clusterContacts.slice(1).map((c) => c.id)));
     setFieldSourceOverrides({});
   }, [activeDuplicateCluster]);
 
@@ -806,12 +805,13 @@ export function ContactsDetailPane({
       (id) => id !== primaryMergeId,
     );
 
-    const includedContacts = activeDuplicateCluster.contacts.filter(
+    const clusterContacts = activeDuplicateCluster.contacts ?? [];
+    const includedContacts = clusterContacts.filter(
       (c) => c.id === primaryMergeId || secondaryMergeIds.has(c.id),
     );
     const primaryContact =
-      activeDuplicateCluster.contacts.find((c) => c.id === primaryMergeId) ??
-      activeDuplicateCluster.contacts[0];
+      clusterContacts.find((c) => c.id === primaryMergeId) ??
+      clusterContacts[0];
 
     const mergeFields: {
       key: keyof typeof fieldSourceOverrides;
@@ -938,7 +938,7 @@ export function ContactsDetailPane({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {activeDuplicateCluster.contacts.map((c) => {
+            {(activeDuplicateCluster.contacts ?? []).map((c) => {
               const isPrimary = primaryMergeId === c.id;
               const isIncludedSecondary =
                 !isPrimary && secondaryMergeIds.has(c.id);

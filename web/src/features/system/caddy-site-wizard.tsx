@@ -897,7 +897,7 @@ export function CaddySiteWizard({
                   )}
                 </div>
                 <div className="space-y-1 font-mono">
-                  {dnsProbe.desired_records.map((r, i) => (
+                  {(dnsProbe.desired_records ?? []).map((r, i) => (
                     <div key={i}>
                       {r.type} {r.name} → {r.value}{" "}
                       {r.proxied ? "(Proxied)" : "(DNS Only)"}
@@ -993,10 +993,10 @@ export function CaddySiteWizard({
                   </span>
                 </div>
                 <div className="max-h-48 overflow-auto font-mono text-xs space-y-0.5">
-                  {siteFiles.files.length === 0 ? (
+                  {(siteFiles.files ?? []).length === 0 ? (
                     <div className="text-muted-foreground">目录为空</div>
                   ) : (
-                    siteFiles.files.map((f) => (
+                    (siteFiles.files ?? []).map((f) => (
                       <div key={f.path} className="flex justify-between">
                         <span>{f.path}</span>
                         <span className="text-muted-foreground">

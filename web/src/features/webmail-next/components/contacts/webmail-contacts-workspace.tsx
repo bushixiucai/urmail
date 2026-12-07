@@ -57,7 +57,7 @@ import { ContactsSidebar } from "./contacts-sidebar";
 const DISMISSED_DUP_KEY = "urmail:dismissed_duplicates";
 
 function duplicateClusterKey(g: DuplicateContactGroup): string {
-  const ids = g.contacts
+  const ids = (g.contacts ?? [])
     .map((c) => c.id)
     .sort((a, b) => a - b)
     .join(",");

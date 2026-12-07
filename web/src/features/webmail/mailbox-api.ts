@@ -238,12 +238,14 @@ export function setMailboxSession(
   if (typeof window === "undefined") return;
   const tab = window.sessionStorage;
   const target = remember ? window.localStorage : tab;
-  const previousPrivate = tab.getItem(MAILBOX_PRIVATE_KEY);
-  const previous = [
-    target.getItem(MAILBOX_ADDRESS_KEY),
-    target.getItem(MAILBOX_EXPIRES_KEY),
-  ];
+  let previousPrivate: string | null = null;
+  let previous: [string | null, string | null] = [null, null];
   try {
+    previousPrivate = tab.getItem(MAILBOX_PRIVATE_KEY);
+    previous = [
+      target.getItem(MAILBOX_ADDRESS_KEY),
+      target.getItem(MAILBOX_EXPIRES_KEY),
+    ];
     // Never persist bearer tokens to localStorage or sessionStorage (O-06).
     window.localStorage.removeItem(MAILBOX_TOKEN_KEY);
     window.sessionStorage.removeItem(MAILBOX_TOKEN_KEY);
@@ -444,8 +446,15 @@ function notifyMailboxSessionExpired(requestToken: string | null): void {
   if (requestToken && requestToken !== getMailboxToken()) return;
   if (!requestToken && !getMailboxToken() && !getMailboxAddress()) return;
   const address = getMailboxAddress() || "";
-  const remembered =
-    !inMemoryPrivateTab && !window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY);
+  let hasSessionAddress = false;
+  try {
+    hasSessionAddress = Boolean(
+      window.sessionStorage.getItem(MAILBOX_ADDRESS_KEY),
+    );
+  } catch {
+    hasSessionAddress = false;
+  }
+  const remembered = !inMemoryPrivateTab && !hasSessionAddress;
   if (remembered && address) rejectedSharedAddress = address.toLowerCase();
   inMemoryMailboxToken = null;
   inMemoryMailboxAddress = null;

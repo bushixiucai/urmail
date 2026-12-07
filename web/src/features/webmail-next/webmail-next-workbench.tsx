@@ -918,7 +918,7 @@ export function WebmailNextWorkbench({
       (
         data as InfiniteData<{ messages: MessageSummary[] }> | undefined
       )?.pages.some((page) =>
-        page.messages.some(
+        (page.messages ?? []).some(
           (message) =>
             !!message.folder_enc &&
             sameMailbox(message.folder_enc, activeFolder),
@@ -1473,14 +1473,15 @@ export function WebmailNextWorkbench({
           if (validity && page.uid_validity && page.uid_validity !== validity) {
             return page;
           }
-          const filtered = page.messages.filter((item) => {
+          const pageMessages = page.messages ?? [];
+          const filtered = pageMessages.filter((item) => {
             const itemFolder = item.folder_enc ?? activeFolder;
             if (!sameMailbox(itemFolder, source)) return true;
             return !removed.has(item.uid);
           });
-          if (filtered.length === page.messages.length) return page;
+          if (filtered.length === pageMessages.length) return page;
           changed = true;
-          const delta = page.messages.length - filtered.length;
+          const delta = pageMessages.length - filtered.length;
           return {
             ...page,
             messages: filtered,
@@ -1733,7 +1734,7 @@ export function WebmailNextWorkbench({
         let changed = false;
         const pages = data.pages.map((page) => {
           let pageChanged = false;
-          const messages = page.messages.map((item) => {
+          const messages = (page.messages ?? []).map((item) => {
             if (!sameMailbox(item.folder_enc ?? activeFolder, folder)) {
               return item;
             }
@@ -1781,7 +1782,7 @@ export function WebmailNextWorkbench({
         const pages = data.pages.map((page) => {
           let pageChanged = false;
           let pageUnreadDelta = 0;
-          const messages = page.messages.map((member) => {
+          const messages = (page.messages ?? []).map((member) => {
             if (!sameMailbox(member.folder_enc, folder)) return member;
             if (!uidSet.has(member.uid)) return member;
             const nextFlags = withSeenFlag(member.flags);
@@ -1896,7 +1897,7 @@ export function WebmailNextWorkbench({
         );
       if (member.folder_enc == null && !isLoadedRow) return;
       const folderEnc = member.folder_enc ?? activeFolder;
-      const isStarred = member.flags.includes("\\Flagged");
+      const isStarred = (member.flags ?? []).includes("\\Flagged");
       await flagMessages(folderEnc, {
         uids: [uid],
         add: isStarred ? [] : ["\\Flagged"],
@@ -1912,7 +1913,7 @@ export function WebmailNextWorkbench({
     }
     const msg = messages.find((m: MessageSummary) => m.uid === uid);
     if (!msg) return;
-    const isStarred = msg.flags.includes("\\Flagged");
+    const isStarred = (msg.flags ?? []).includes("\\Flagged");
     await flagUids(
       [uid],
       isStarred ? [] : ["\\Flagged"],
@@ -1923,7 +1924,7 @@ export function WebmailNextWorkbench({
   const handleToggleRead = async (uid: number) => {
     const msg = messages.find((m: MessageSummary) => m.uid === uid);
     if (!msg) return;
-    const isSeen = msg.flags.includes("\\Seen");
+    const isSeen = (msg.flags ?? []).includes("\\Seen");
     await flagUids([uid], isSeen ? [] : ["\\Seen"], isSeen ? ["\\Seen"] : []);
   };
 
@@ -2702,7 +2703,7 @@ export function WebmailNextWorkbench({
           const star = action === "toggle-star";
           if (star && !messageDetail) return;
           void bulk.execute(
-            star && messageDetail?.flags.includes("\\Flagged")
+            star && (messageDetail?.flags ?? []).includes("\\Flagged")
               ? "unstar"
               : batchAction,
             {

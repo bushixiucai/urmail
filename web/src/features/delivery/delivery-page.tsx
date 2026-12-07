@@ -147,7 +147,9 @@ export function DeliveryPage() {
     ) {
       return true;
     }
-    return entry.recipients.some((r) => r.address.toLowerCase().includes(q));
+    return (entry.recipients ?? []).some((r) =>
+      r.address.toLowerCase().includes(q),
+    );
   });
 
   const acceptanceRate =
@@ -181,7 +183,7 @@ export function DeliveryPage() {
       id: "recipients",
       header: t("delivery.col_recipients", { defaultValue: "收件人与状态" }),
       cell: ({ row }) => {
-        const rcpts = row.original.recipients;
+        const rcpts = row.original.recipients ?? [];
         const first = rcpts[0];
         return (
           <div className="min-w-0 space-y-0.5">
@@ -323,7 +325,9 @@ export function DeliveryPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
           title={t("delivery.accepted")}
-          value={health ? health.accepted_recipients.toLocaleString() : "—"}
+          value={
+            health ? (health.accepted_recipients ?? 0).toLocaleString() : "—"
+          }
           icon={CheckCircle2}
           hint={
             health
@@ -337,7 +341,9 @@ export function DeliveryPage() {
         />
         <StatCard
           title={t("delivery.denominator")}
-          value={health ? health.terminal_recipients.toLocaleString() : "—"}
+          value={
+            health ? (health.terminal_recipients ?? 0).toLocaleString() : "—"
+          }
           icon={SendHorizontal}
           hint={
             health ? (
@@ -345,7 +351,7 @@ export function DeliveryPage() {
                 {["sent", "bounced", "expired", "deferred"].map((s) => (
                   <span key={s}>
                     {t(`delivery.status_${s}`)}:{" "}
-                    {(health.recipient_outcomes[s] ?? 0).toLocaleString()}
+                    {(health.recipient_outcomes?.[s] ?? 0).toLocaleString()}
                   </span>
                 ))}
               </div>
@@ -440,7 +446,7 @@ export function DeliveryPage() {
                 })}
               </h3>
               <ul className="divide-y rounded-lg border border-border">
-                {selectedEntry.recipients.map((r, idx) => (
+                {(selectedEntry.recipients ?? []).map((r, idx) => (
                   <li key={`${r.address}-${idx}`} className="p-3 space-y-1">
                     <div className="text-sm font-medium break-all">
                       {r.address}

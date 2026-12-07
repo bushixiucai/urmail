@@ -51,6 +51,7 @@ import {
   expandEventsToOccurrences,
   formatLocalDateKey,
   loadWeekStartPreference,
+  safeFormatDate,
   saveWeekStartPreference,
   startOfDayLocal,
   startOfWeek,
@@ -289,42 +290,42 @@ export function WebmailCalendarWorkspace({
 
   const formattedHeading = useMemo(() => {
     if (view === "month") {
-      return new Intl.DateTimeFormat(i18n.language, {
+      return safeFormatDate(anchorDate, i18n.language, {
         year: "numeric",
         month: "long",
-      }).format(anchorDate);
+      });
     }
     if (view === "week") {
       const start = startOfWeek(anchorDate, weekStartsOn);
       const end = addDaysLocal(start, 6);
-      const fmtStart = new Intl.DateTimeFormat(i18n.language, {
+      const fmtStart = safeFormatDate(start, i18n.language, {
         month: "short",
         day: "numeric",
-      }).format(start);
-      const fmtEnd = new Intl.DateTimeFormat(i18n.language, {
+      });
+      const fmtEnd = safeFormatDate(end, i18n.language, {
         month: "short",
         day: "numeric",
         year: "numeric",
-      }).format(end);
+      });
       return `${fmtStart} – ${fmtEnd}`;
     }
     if (view === "day") {
-      return new Intl.DateTimeFormat(i18n.language, {
+      return safeFormatDate(anchorDate, i18n.language, {
         weekday: "long",
         month: "long",
         day: "numeric",
         year: "numeric",
-      }).format(anchorDate);
+      });
     }
     const end = addDaysLocal(anchorDate, 29);
-    return `${new Intl.DateTimeFormat(i18n.language, {
+    return `${safeFormatDate(anchorDate, i18n.language, {
       month: "short",
       day: "numeric",
-    }).format(anchorDate)} – ${new Intl.DateTimeFormat(i18n.language, {
+    })} – ${safeFormatDate(end, i18n.language, {
       month: "short",
       day: "numeric",
       year: "numeric",
-    }).format(end)}`;
+    })}`;
   }, [view, anchorDate, weekStartsOn, i18n.language]);
 
   const handleToggleCalendar = (id: number) => {

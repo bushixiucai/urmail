@@ -85,7 +85,7 @@ export function SupportDiagnostics({
             })}
           </p>
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
-            {preview.bundle.fields.map((field) => (
+            {(preview.bundle?.fields ?? []).map((field) => (
               <div className="contents" key={field.name}>
                 <dt className="break-all font-mono">{field.name}</dt>
                 <dd className="break-all">{field.value}</dd>

@@ -610,7 +610,7 @@ function ArchiveWorkspace() {
               </p>
             )}
             <ul className="space-y-2">
-              {content.attachments.map((attachment) => (
+              {(content.attachments ?? []).map((attachment) => (
                 <li
                   key={attachment.index}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-2"

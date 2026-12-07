@@ -225,7 +225,7 @@ export function SiteTabDNS({
               <Badge variant="secondary">未匹配到平台 DNS 凭证</Badge>
             )}
             <div className="space-y-1 font-mono">
-              {probe.desired_records.map((r, i) => (
+              {(probe.desired_records ?? []).map((r, i) => (
                 <div key={i}>
                   {r.type} {r.name} → {r.value}{" "}
                   {r.proxied ? "(Proxied)" : "(DNS Only)"}

@@ -1214,9 +1214,9 @@ export function MarketingFlows({
                   <h4 className="break-all font-medium">
                     {executions.instance.email}
                   </h4>
-                  {executions.rows.length ? (
+                  {(executions.rows ?? []).length ? (
                     <ol className="space-y-2 text-sm">
-                      {executions.rows.map((row, index) => (
+                      {(executions.rows ?? []).map((row, index) => (
                         <li key={`${row.created_at}-${index}`}>
                           {date(row.created_at)} · {row.node_key} ·{" "}
                           {t(`marketing.flow.execution.${row.status}`)}
@@ -1301,8 +1301,8 @@ export function MarketingFlows({
                     {snapshot.definition.entry}
                   </p>
                   <ol className="space-y-4 text-sm">
-                    {snapshot.definition.nodes.map((node) => {
-                      const content = snapshot.templates.find(
+                    {(snapshot.definition?.nodes ?? []).map((node) => {
+                      const content = (snapshot.templates ?? []).find(
                         (template) => template.step_key === node.id,
                       );
                       return (

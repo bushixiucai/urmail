@@ -12,6 +12,7 @@ import { WebmailSettingsDrawer } from "./webmail-settings-drawer";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 
 vi.mock("react-i18next", () => ({
+  initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
     t: (k: string, defaultOrParams?: unknown) =>
       typeof defaultOrParams === "string" ? defaultOrParams : k,

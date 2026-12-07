@@ -240,9 +240,9 @@ export function RecallWorkspace({ entries }: { entries: Entry[] }) {
                 })}
               </p>
             )}
-          {target.copies.length > 0 && (
+          {(target.copies ?? []).length > 0 && (
             <ul className="space-y-2">
-              {target.copies.map((copy) => (
+              {(target.copies ?? []).map((copy) => (
                 <li key={copy.key}>
                   <label className="flex items-start gap-2 text-sm">
                     <input
@@ -288,7 +288,7 @@ export function RecallWorkspace({ entries }: { entries: Entry[] }) {
             </p>
           ))}
           {target.recall?.status === "pending" &&
-            target.recall.selected_copy_keys.length > 0 &&
+            (target.recall.selected_copy_keys ?? []).length > 0 &&
             !target.reason?.includes("other_actor") && (
               <Button
                 variant="outline"

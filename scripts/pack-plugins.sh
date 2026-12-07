@@ -12,15 +12,15 @@ SIGNING_KEY="${URMAIL_PLUGIN_SIGNING_KEY:-}"
 cd "$REPO_ROOT"
 
 if [[ "$SKIP_WEB_BUILD" != "1" ]]; then
-  if [[ ! -d "$REPO_ROOT/web/node_modules" ]]; then
-    "$NPM" --prefix "$REPO_ROOT/web" ci --no-audit --no-fund
+  if [[ ! -d "$REPO_ROOT/plugins/telegram-bot/web/node_modules" ]]; then
+    "$NPM" --prefix "$REPO_ROOT/plugins/telegram-bot/web" ci --no-audit --no-fund
   fi
-  (cd "$REPO_ROOT/web" && URMAIL_APP=tg ./node_modules/.bin/vite build)
+  (cd "$REPO_ROOT/plugins/telegram-bot/web" && "$NPM" run build)
 fi
 
-TG_DIST_DIR="$REPO_ROOT/web/dist/tg"
+TG_DIST_DIR="$REPO_ROOT/plugins/telegram-bot/web/dist"
 if [[ ! -d "$TG_DIST_DIR" ]]; then
-  echo "missing web/apps/tg build output at $TG_DIST_DIR" >&2
+  echo "missing plugins/telegram-bot/web build output at $TG_DIST_DIR" >&2
   exit 1
 fi
 

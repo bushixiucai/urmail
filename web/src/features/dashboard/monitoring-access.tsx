@@ -107,9 +107,9 @@ export function MonitoringAccessPage() {
         {t("monitoring." + access)}
       </p>
       {(access === "denied" || access === "mailbox") && (
-        <Link to="/webmail" className="font-medium text-primary underline">
+        <a href="/webmail" className="font-medium text-primary underline">
           {t("monitoring.webmail")}
-        </Link>
+        </a>
       )}
       {(access === "mailbox" || access === "relogin") && (
         <Link to={login} className="font-medium text-primary underline">

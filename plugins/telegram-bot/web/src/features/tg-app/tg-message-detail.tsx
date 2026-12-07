@@ -131,7 +131,7 @@ export function TgMessageDetailView({
 
   const moveTargets = useMemo(() => {
     if (!detail) return [];
-    const cur = detail.folder.toLowerCase().trim();
+    const cur = (detail.folder ?? "").toLowerCase().trim();
     return sortFoldersForMobile(folders).filter(
       (f) => f.name.toLowerCase().trim() !== cur,
     );
@@ -420,7 +420,7 @@ export function TgMessageDetailView({
                   <span className="font-medium text-foreground/80">
                     {t("tg_app.from", { defaultValue: "发件人" })}:{" "}
                   </span>
-                  {detail.from
+                  {(detail.from ?? [])
                     .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
                     .join(", ")}
                 </div>

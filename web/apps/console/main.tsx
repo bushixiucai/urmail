@@ -1,7 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { installPreloadErrorRecovery } from "@/app/app-error-boundary";
 import { ConsoleApp } from "./ConsoleApp";
 import "@/index.css";
+
+installPreloadErrorRecovery();
 
 const container = document.getElementById("root");
 if (!container) {

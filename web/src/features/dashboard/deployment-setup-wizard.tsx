@@ -601,8 +601,8 @@ export function DeploymentSetupWizard({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium">
                     {t("domains.wizard.plan_summary", {
-                      count: plan.changes.actions.length,
-                      defaultValue: `预计执行 ${plan.changes.actions.length} 项 DNS 记录变更`,
+                      count: (plan.changes?.actions ?? []).length,
+                      defaultValue: `预计执行 ${(plan.changes?.actions ?? []).length} 项 DNS 记录变更`,
                     })}
                   </span>
                   {planApplied && (
@@ -714,12 +714,12 @@ export function DeploymentSetupWizard({
                 </Link>
               </Button>
               <Button asChild variant="outline" onClick={handleFinish}>
-                <Link to="/webmail/inbox">
+                <a href="/webmail/inbox">
                   {t("page.dashboard.step_open_webmail", {
                     defaultValue: "打开网页邮箱",
                   })}
                   <ArrowUpRight className="h-4 w-4 ml-1" />
-                </Link>
+                </a>
               </Button>
             </div>
           </div>

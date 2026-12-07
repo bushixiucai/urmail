@@ -153,7 +153,7 @@ export function DashboardPage() {
     setSetupSkipped(true);
   };
 
-  const agentStatus = data?.platform.agent.status ?? "unknown";
+  const agentStatus = data?.platform?.agent?.status ?? "unknown";
   const agentBadgeVariant =
     agentStatus === "synced"
       ? "success"
@@ -164,13 +164,13 @@ export function DashboardPage() {
           : "secondary";
 
   const deliveryRateText =
-    data?.health.delivery_24h?.acceptance_rate == null
+    data?.health?.delivery_24h?.acceptance_rate == null
       ? "—"
       : `${(data.health.delivery_24h.acceptance_rate * 100).toFixed(1)}%`;
 
   const certWarnings =
-    (data?.health.certificates?.error_count ?? 0) +
-    (data?.health.certificates?.expiring_30d ?? 0);
+    (data?.health?.certificates?.error_count ?? 0) +
+    (data?.health?.certificates?.expiring_30d ?? 0);
 
   return (
     <div className="space-y-6">
@@ -181,7 +181,7 @@ export function DashboardPage() {
             "实时掌握邮件平台服务健康、资产规模、投递态势与安全审计",
         })}
         badge={
-          data?.platform.version ? (
+          data?.platform?.version ? (
             <Badge variant="outline" className="font-mono text-xs">
               v{data.platform.version}
             </Badge>
@@ -237,7 +237,7 @@ export function DashboardPage() {
                     defaultValue: agentStatus,
                   })}
                 </Badge>
-                {data?.platform.agent.applied_generation && (
+                {data?.platform?.agent?.applied_generation && (
                   <span className="font-mono text-muted-foreground">
                     {data.platform.agent.applied_generation.slice(0, 8)}
                   </span>
@@ -253,9 +253,9 @@ export function DashboardPage() {
                   <span className="text-muted-foreground">
                     {t("console.ops.dns_health", { defaultValue: "DNS 状态" })}:
                   </span>
-                  {(data?.assets.domains_attention ?? 0) > 0 ? (
+                  {(data?.assets?.domains_attention ?? 0) > 0 ? (
                     <Badge variant="warning">
-                      {data?.assets.domains_attention}{" "}
+                      {data?.assets?.domains_attention}{" "}
                       {t("console.ops.attention_needed", {
                         defaultValue: "项异常",
                       })}
@@ -303,12 +303,12 @@ export function DashboardPage() {
                   </span>
                   <Badge
                     variant={
-                      (data?.health.queue_depth ?? 0) > 20
+                      (data?.health?.queue_depth ?? 0) > 20
                         ? "warning"
                         : "secondary"
                     }
                   >
-                    {data?.health.queue_depth ?? "—"}
+                    {data?.health?.queue_depth ?? "—"}
                   </Badge>
                 </Link>
               )}
@@ -322,7 +322,7 @@ export function DashboardPage() {
                   <span className="text-muted-foreground">
                     {t("console.ops.backup", { defaultValue: "最近备份" })}:
                   </span>
-                  {data?.health.last_backup ? (
+                  {data?.health?.last_backup ? (
                     <Badge
                       variant={
                         data.health.last_backup.state === "succeeded" ||
@@ -349,7 +349,7 @@ export function DashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title={t("page.dashboard.domains", { defaultValue: "绑定域名" })}
-          value={isLoading ? "—" : (data?.assets.domains_total ?? 0)}
+          value={isLoading ? "—" : (data?.assets?.domains_total ?? 0)}
           icon={Globe}
           to={canDomains ? "/console/domains" : undefined}
           hint={
@@ -357,12 +357,12 @@ export function DashboardPage() {
               <>
                 <CheckCircle2 className="h-3 w-3 text-[var(--vellum-success-text)]" />
                 <span>
-                  {data?.assets.domains_active ?? 0}{" "}
+                  {data?.assets?.domains_active ?? 0}{" "}
                   {t("status.active", { defaultValue: "活跃" })}
                 </span>
-                {(data?.assets.domains_pending ?? 0) > 0 && (
+                {(data?.assets?.domains_pending ?? 0) > 0 && (
                   <span>
-                    · {data?.assets.domains_pending}{" "}
+                    · {data?.assets?.domains_pending}{" "}
                     {t("status.pending", { defaultValue: "待验证" })}
                   </span>
                 )}
@@ -504,25 +504,28 @@ export function DashboardPage() {
           <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
-                done: data.assets.domains_total > 0,
+                done: (data?.assets?.domains_total ?? 0) > 0,
                 label: t("page.dashboard.step_add_domain", {
                   defaultValue: "1. 添加域名",
                 }),
                 to: "/console/domains",
+                external: false,
               },
               {
-                done: data.assets.domains_active > 0,
+                done: (data?.assets?.domains_active ?? 0) > 0,
                 label: t("page.dashboard.step_verify_dns", {
                   defaultValue: "2. 验证 DNS 记录",
                 }),
                 to: "/console/domains",
+                external: false,
               },
               {
-                done: data.assets.mailboxes_total > 0,
+                done: (data?.assets?.mailboxes_total ?? 0) > 0,
                 label: t("page.dashboard.step_create_mailbox", {
                   defaultValue: "3. 创建邮箱账号",
                 }),
                 to: "/console/mailboxes",
+                external: false,
               },
               {
                 done: false,
@@ -530,24 +533,34 @@ export function DashboardPage() {
                   defaultValue: "4. 登录网页邮箱",
                 }),
                 to: "/webmail/inbox",
+                external: true,
               },
-            ].map((step) => (
-              <Link
-                key={step.label}
-                to={step.to}
-                className="flex items-center justify-between gap-2 rounded-md border bg-card p-3 text-sm font-medium hover:bg-muted/40 transition-colors"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  {step.done ? (
-                    <CheckCircle2 className="h-4 w-4 text-[var(--vellum-success-text)] shrink-0" />
-                  ) : (
-                    <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
-                  )}
-                  <span className="truncate">{step.label}</span>
-                </span>
-                <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-              </Link>
-            ))}
+            ].map((step) => {
+              const cardClass =
+                "flex items-center justify-between gap-2 rounded-md border bg-card p-3 text-sm font-medium hover:bg-muted/40 transition-colors";
+              const inner = (
+                <>
+                  <span className="flex items-center gap-2 min-w-0">
+                    {step.done ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--vellum-success-text)] shrink-0" />
+                    ) : (
+                      <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
+                    )}
+                    <span className="truncate">{step.label}</span>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                </>
+              );
+              return step.external ? (
+                <a key={step.label} href={step.to} className={cardClass}>
+                  {inner}
+                </a>
+              ) : (
+                <Link key={step.label} to={step.to} className={cardClass}>
+                  {inner}
+                </Link>
+              );
+            })}
           </CardContent>
         </Card>
       )}
@@ -650,15 +663,15 @@ export function DashboardPage() {
         )}
       </div>
 
-      {(data?.assets.domains_attention ?? 0) > 0 && canDomains && (
+      {(data?.assets?.domains_attention ?? 0) > 0 && canDomains && (
         <InlineAlert
           variant="warning"
           title={t("console.ops.attention_banner_title", {
             defaultValue: "存在需要处理的域名 DNS 异常",
           })}
           message={t("console.ops.attention_banner_desc", {
-            count: data?.assets.domains_attention ?? 0,
-            defaultValue: `当前有 ${data?.assets.domains_attention ?? 0} 个域名存在 DNS 漂移或配置警告，建议尽快核查。`,
+            count: data?.assets?.domains_attention ?? 0,
+            defaultValue: `当前有 ${data?.assets?.domains_attention ?? 0} 个域名存在 DNS 漂移或配置警告，建议尽快核查。`,
           })}
           action={
             <Button asChild size="sm" variant="outline">

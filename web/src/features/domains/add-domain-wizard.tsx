@@ -1119,13 +1119,13 @@ export function AddDomainWizard({
                     <div className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2 text-xs">
                       <span>
                         {t("domains.wizard.plan_summary", {
-                          count: plan.changes.actions.length,
-                          defaultValue: `预计执行 ${plan.changes.actions.length} 项 DNS 记录变更`,
+                          count: (plan.changes?.actions ?? []).length,
+                          defaultValue: `预计执行 ${(plan.changes?.actions ?? []).length} 项 DNS 记录变更`,
                         })}
                       </span>
-                      {plan.changes.conflicts.length > 0 && (
+                      {(plan.changes?.conflicts ?? []).length > 0 && (
                         <Badge variant="warning">
-                          {plan.changes.conflicts.length}{" "}
+                          {(plan.changes?.conflicts ?? []).length}{" "}
                           {t("domains.wizard.conflicts", {
                             defaultValue: "项冲突",
                           })}
@@ -1133,7 +1133,7 @@ export function AddDomainWizard({
                       )}
                     </div>
                     <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                      {plan.changes.actions.map((act, idx) => (
+                      {(plan.changes?.actions ?? []).map((act, idx) => (
                         <div
                           key={`${act.kind}:${act.after.type}:${act.after.name}:${idx}`}
                           className="rounded-md border p-2 text-xs space-y-0.5"

@@ -32,6 +32,10 @@ api/docs/api-docs.html
 /web/dist/
 /web/.vite/
 /web/*.tsbuildinfo
+/plugins/*/web/node_modules/
+/plugins/*/web/dist/
+/plugins/*/web/.vite/
+/plugins/*/web/*.tsbuildinfo
 # The embed directory must exist for `go:embed` to work on a fresh clone, so
 # its placeholder is tracked while the build output is not.
 /internal/web/dist/*

@@ -1683,7 +1683,7 @@ export function WebmailMessageList({
           {quickRowMenu.type === "label" &&
             onToggleRowLabel &&
             labels.map((lbl) => {
-              const active = quickRowMenu.flags.includes(lbl.keyword);
+              const active = (quickRowMenu.flags ?? []).includes(lbl.keyword);
               return (
                 <button
                   key={lbl.id}

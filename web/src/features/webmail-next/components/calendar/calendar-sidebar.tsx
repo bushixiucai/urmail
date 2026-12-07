@@ -34,6 +34,7 @@ import {
   getMonthGridDays,
   getWeekdayHeaderKeys,
   isSameLocalDay,
+  safeFormatDate,
   type WeekStartDay,
 } from "./calendar-utils";
 
@@ -107,10 +108,10 @@ export function CalendarSidebar({
   const today = new Date();
   const miniDays = getMonthGridDays(miniMonth, weekStartsOn);
   const weekdayHeaderKeys = getWeekdayHeaderKeys(weekStartsOn);
-  const miniTitle = new Intl.DateTimeFormat(i18n.language, {
+  const miniTitle = safeFormatDate(miniMonth, i18n.language, {
     year: "numeric",
     month: "long",
-  }).format(miniMonth);
+  });
 
   const openCreateModal = () => {
     setEditingCal(null);
