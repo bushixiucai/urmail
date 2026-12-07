@@ -129,9 +129,7 @@ export function WebmailComposeDock({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAICompanionOpen, setIsAICompanionOpen] = useState(false);
   const [defaultFrom, setDefaultFrom] = useState(
-    initialMailSourceKey
-      ? `source:${initialMailSourceKey}`
-      : initialFrom,
+    initialMailSourceKey ? `source:${initialMailSourceKey}` : initialFrom,
   );
   const [readingAttachments, setReadingAttachments] = useState(false);
   const [discarding, setDiscarding] = useState(false);

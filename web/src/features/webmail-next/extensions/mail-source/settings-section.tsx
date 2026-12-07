@@ -28,10 +28,7 @@ import {
   type MailSourceApiAccount,
   type MailSourceStatus,
 } from "./api";
-import {
-  MAIL_SOURCE_SERVER_PRESETS,
-  type MailSourceTlsMode,
-} from "./presets";
+import { MAIL_SOURCE_SERVER_PRESETS, type MailSourceTlsMode } from "./presets";
 
 interface MailSourceAccountsSectionProps {
   status?: MailSourceStatus;
@@ -768,7 +765,10 @@ export function MailSourceAccountsSection({
               <span>
                 {editingAccount
                   ? t("webmail_next.save", "Save")
-                  : t("webmail_next.external_mail.bind_account", "Link Account")}
+                  : t(
+                      "webmail_next.external_mail.bind_account",
+                      "Link Account",
+                    )}
               </span>
             </button>
           </div>

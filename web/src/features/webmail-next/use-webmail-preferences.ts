@@ -123,8 +123,7 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   const colorModeLocked = Boolean(options?.colorModeLocked);
   const colorModeDefault = options?.colorModeDefault;
   const isAuthenticated =
-    options?.authenticated ??
-    Boolean(getMailboxToken() || getMailboxAddress());
+    options?.authenticated ?? Boolean(getMailboxToken() || getMailboxAddress());
 
   const [selectedThemeId, setSelectedThemeIdState] = useState<string | null>(
     () => normalizeThemeId(readStorage(THEME_ID_KEY)),
@@ -243,7 +242,11 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   }, [options?.serverPreferences, hydrateFromServer]);
 
   useEffect(() => {
-    if (!options?.fetchOnMount || !isAuthenticated || typeof fetch !== "function") {
+    if (
+      !options?.fetchOnMount ||
+      !isAuthenticated ||
+      typeof fetch !== "function"
+    ) {
       return;
     }
     let cancelled = false;

@@ -138,10 +138,12 @@ describe("MailSourceAccountsSection", () => {
     });
 
     expect(
-      (screen.getByTestId("external-imap-host-input") as HTMLInputElement).value,
+      (screen.getByTestId("external-imap-host-input") as HTMLInputElement)
+        .value,
     ).toBe("imap.mail.me.com");
     expect(
-      (screen.getByTestId("external-smtp-port-input") as HTMLInputElement).value,
+      (screen.getByTestId("external-smtp-port-input") as HTMLInputElement)
+        .value,
     ).toBe("587");
     expect(
       (screen.getByTestId("external-smtp-tls-select") as HTMLSelectElement)

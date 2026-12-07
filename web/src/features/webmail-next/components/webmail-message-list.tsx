@@ -1821,8 +1821,7 @@ export function ExternalMailListView({
     () => items.filter((i) => selectedKeys.has(i.key)),
     [items, selectedKeys],
   );
-  const allSelected =
-    items.length > 0 && selectedItems.length === items.length;
+  const allSelected = items.length > 0 && selectedItems.length === items.length;
   const hasBatchActions = Boolean(onBatchRead || onBatchStar || onBatchDelete);
   const isCompact = density === "compact";
 

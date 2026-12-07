@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   BrowserRouter,
   Navigate,
+  Outlet,
   Route,
   Routes,
   useMatch,
@@ -104,6 +105,21 @@ const OpenPlatformPage = lazyWithRetry(() =>
     default: m.OpenPlatformPage,
   })),
 );
+const AppearancePage = lazyWithRetry(() =>
+  import("@/features/appearance/appearance-page").then((m) => ({
+    default: m.AppearancePage,
+  })),
+);
+const CustomizerPage = lazyWithRetry(() =>
+  import("@/features/appearance/customizer-page").then((m) => ({
+    default: m.CustomizerPage,
+  })),
+);
+const PreviewFramePage = lazyWithRetry(() =>
+  import("@/features/appearance/preview-frame-page").then((m) => ({
+    default: m.PreviewFramePage,
+  })),
+);
 const ConsoleOAuthAuthorizePage = lazyWithRetry(() =>
   import("@/features/oauth/console-oauth-authorize-page").then((m) => ({
     default: m.ConsoleOAuthAuthorizePage,
@@ -185,6 +201,23 @@ function ConsoleShellGuard() {
   return <ConsoleLayout />;
 }
 
+function ConsoleBareGuard() {
+  const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
+  const { t } = useTranslation();
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
+        {t("state.loading")}
+      </div>
+    );
+  }
+  if (sessionUnavailable) return <SessionUnavailable />;
+  if (!isAuthenticated) {
+    return <Navigate to="/console/login" replace />;
+  }
+  return <Outlet />;
+}
+
 function PermissionGate({
   anyOf,
   children,
@@ -254,6 +287,23 @@ export function ConsoleApp() {
                     </LazyPage>
                   }
                 />
+                <Route
+                  path="/console/appearance/preview-frame"
+                  element={<ConsoleBareGuard />}
+                >
+                  <Route
+                    index
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <PreviewFramePage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                </Route>
                 <Route path="/console" element={<ConsoleShellGuard />}>
                   <Route
                     index
@@ -363,6 +413,42 @@ export function ConsoleApp() {
                       <PermissionGate anyOf={["backup:read", "backup:manage"]}>
                         <LazyPage>
                           <BackupPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="appearance"
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <AppearancePage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="appearance/themes"
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <AppearancePage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="appearance/customize"
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <CustomizerPage />
                         </LazyPage>
                       </PermissionGate>
                     }

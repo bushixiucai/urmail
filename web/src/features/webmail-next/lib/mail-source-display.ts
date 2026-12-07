@@ -41,8 +41,7 @@ const ACCOUNT_ACCENTS: AccountAccent[] = [
   },
   {
     dotClass: "bg-sky-500",
-    pillClass:
-      "bg-sky-500/10 text-sky-700 border-sky-500/20 dark:text-sky-300",
+    pillClass: "bg-sky-500/10 text-sky-700 border-sky-500/20 dark:text-sky-300",
   },
   {
     dotClass: "bg-violet-500",

@@ -1346,8 +1346,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinVellumID {
-			t.Fatalf("expected builtin-vellum in list, got %+v", body.Themes)
+		if len(body.Themes) != 2 || body.Themes[0].ID != theme.BuiltinVellumID || body.Themes[1].ID != theme.BuiltinFrostID {
+			t.Fatalf("expected builtin-vellum and builtin-frost in list, got %+v", body.Themes)
 		}
 	})
 

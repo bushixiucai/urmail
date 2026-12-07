@@ -478,7 +478,8 @@ export function WebmailSettingsDrawer({
                       </p>
                     )}
                     {userChoice?.enabled &&
-                      (userChoice.allowed_themes?.length ?? 0) > 0 && (() => {
+                      (userChoice.allowed_themes?.length ?? 0) > 0 &&
+                      (() => {
                         const effectiveThemeId =
                           selectedThemeId ??
                           userChoice.selected_theme_id ??

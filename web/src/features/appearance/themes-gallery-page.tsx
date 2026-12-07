@@ -1,4 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -46,7 +53,10 @@ import {
   saveAppearanceDraft,
 } from "./api";
 import { ThemeDetailDrawer } from "./theme-detail-drawer";
-import type { AppearanceMigrationReport, AppearanceThemeSummary } from "./types";
+import type {
+  AppearanceMigrationReport,
+  AppearanceThemeSummary,
+} from "./types";
 
 const BUILTIN_VELLUM_ID = "builtin-vellum";
 
@@ -91,11 +101,31 @@ function getCardSwatch(themeId: string): {
     hash = (hash * 31 + themeId.charCodeAt(i)) >>> 0;
   }
   const palettes = [
-    { bg: "#faf9f5", sidebar: "#f0efe9", accent: "#2563eb" },
-    { bg: "#f0f9ff", sidebar: "#e0f2fe", accent: "#0284c7" },
-    { bg: "#f8fafc", sidebar: "#e2e8f0", accent: "#0f766e" },
-    { bg: "#fdf4ff", sidebar: "#fae8ff", accent: "#9333ea" },
-    { bg: "#fffbeb", sidebar: "#fef3c7", accent: "#d97706" },
+    {
+      bg: "var(--vellum-ground)",
+      sidebar: "var(--vellum-surface-muted)",
+      accent: "var(--brand-primary)",
+    },
+    {
+      bg: "var(--vellum-ground)",
+      sidebar: "var(--vellum-surface-muted)",
+      accent: "var(--brand-primary)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+    },
   ];
   return palettes[hash % palettes.length];
 }
@@ -373,7 +403,7 @@ export function ThemesGalleryPage() {
           className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1.5"
           data-testid="appearance-migration-banner"
         >
-          <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-2 font-semibold text-amber-800">
             <Info className="h-4 w-4 shrink-0" />
             <span>
               {t("appearance.gallery.migration_banner_title", {
@@ -383,7 +413,7 @@ export function ThemesGalleryPage() {
               })}
             </span>
           </div>
-          <ul className="space-y-1 pl-6 list-disc text-amber-900/90 dark:text-amber-200/90">
+          <ul className="space-y-1 pl-6 list-disc text-amber-800">
             {migrationReports.map((r) => (
               <li key={r.id}>
                 <span className="font-medium">

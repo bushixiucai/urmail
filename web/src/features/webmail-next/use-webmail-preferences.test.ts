@@ -55,7 +55,9 @@ describe("useWebmailPreferences", () => {
 
     expect(localStorage.getItem("urmail.webmail.theme_id")).toBe("ocean-skin");
     expect(localStorage.getItem("urmail.webmail.density")).toBe("comfortable");
-    expect(localStorage.getItem("urmail.webmail.split_mode")).toBe("horizontal");
+    expect(localStorage.getItem("urmail.webmail.split_mode")).toBe(
+      "horizontal",
+    );
     expect(localStorage.getItem("urmail.webmail.paper_light")).toBe("0");
 
     act(() => {

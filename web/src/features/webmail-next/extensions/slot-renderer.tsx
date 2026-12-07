@@ -23,9 +23,7 @@ import { cn } from "@/lib/utils";
 import { PluginIframeHost } from "./plugin-iframe-host";
 
 export type DeclarativeUISlotActionType =
-  | "open_iframe_panel"
-  | "call_plugin_rpc"
-  | "open_route";
+  "open_iframe_panel" | "call_plugin_rpc" | "open_route";
 
 export interface DeclarativeUISlotAction {
   type: DeclarativeUISlotActionType;

@@ -157,8 +157,8 @@
 
 .webmail-vellum-root[data-font-stack="sans"] {
   --vellum-font-family:
-    "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, sans-serif;
+    "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, sans-serif;
 }
 
 .webmail-vellum-root[data-font-stack="serif"] {
@@ -183,8 +183,15 @@
   align-items: center;
 }
 
-.webmail-vellum-root[data-layout-sidebar="rail"] .vellum-sidebar nav button span:not([data-badge]),
-.webmail-vellum-root[data-layout-sidebar="rail"] .vellum-sidebar [data-testid="webmail-compose-button"] span {
+.webmail-vellum-root[data-layout-sidebar="rail"]
+  .vellum-sidebar
+  nav
+  button
+  span:not([data-badge]),
+.webmail-vellum-root[data-layout-sidebar="rail"]
+  .vellum-sidebar
+  [data-testid="webmail-compose-button"]
+  span {
   display: none;
 }
 
@@ -244,12 +251,14 @@
 }
 
 /* Axis 5: Compose surface layout */
-.webmail-vellum-root[data-layout-compose="dock"] .vellum-compose-surface:not([data-minimized="true"]) {
+.webmail-vellum-root[data-layout-compose="dock"]
+  .vellum-compose-surface:not([data-minimized="true"]) {
   bottom: 0;
   right: 2rem;
 }
 
-.webmail-vellum-root[data-layout-compose="modal"] .vellum-compose-surface:not([data-minimized="true"]) {
+.webmail-vellum-root[data-layout-compose="modal"]
+  .vellum-compose-surface:not([data-minimized="true"]) {
   top: 50%;
   left: 50%;
   right: auto;
@@ -259,7 +268,8 @@
   max-height: 85vh;
 }
 
-.webmail-vellum-root[data-layout-compose="fullscreen"] .vellum-compose-surface:not([data-minimized="true"]) {
+.webmail-vellum-root[data-layout-compose="fullscreen"]
+  .vellum-compose-surface:not([data-minimized="true"]) {
   inset: 0;
   width: 100vw;
   height: 100vh;

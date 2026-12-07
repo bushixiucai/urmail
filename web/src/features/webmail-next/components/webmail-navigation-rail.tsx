@@ -470,18 +470,12 @@ export function WebmailNavigationRail({
                 activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
               }
               className={itemClass(activeFolder === UNIFIED_INBOX_VIEW)}
-              title={t(
-                "webmail_next.unified_inbox",
-                "All Inboxes",
-              )}
+              title={t("webmail_next.unified_inbox", "All Inboxes")}
             >
               <Layers className="w-4 h-4 shrink-0" />
               {!isCollapsed && (
                 <span className="truncate">
-                  {t(
-                    "webmail_next.unified_inbox",
-                    "All Inboxes",
-                  )}
+                  {t("webmail_next.unified_inbox", "All Inboxes")}
                 </span>
               )}
             </button>
@@ -885,10 +879,7 @@ export function WebmailNavigationRail({
                     data-testid="btn-nav-add-mail-source"
                     onClick={onOpenMailSourceSettings}
                     className="p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                    title={t(
-                      "webmail_next.mail_source_add",
-                      "Add Mailbox",
-                    )}
+                    title={t("webmail_next.mail_source_add", "Add Mailbox")}
                     aria-label={t(
                       "webmail_next.mail_source_add",
                       "Add Mailbox",

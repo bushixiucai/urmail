@@ -12,7 +12,11 @@ import type {
 
 export async function listAppearanceThemes(): Promise<{
   themes: AppearanceThemeSummary[];
-  assignments: Array<{ scope: string; domain_id?: number | null; theme_id: string }>;
+  assignments: Array<{
+    scope: string;
+    domain_id?: number | null;
+    theme_id: string;
+  }>;
 }> {
   return request("/api/v1/console/appearance/themes", { cache: "no-store" });
 }

@@ -43,10 +43,7 @@ import {
 } from "./components/webmail-message-list";
 import { useActiveWebmailExtensions } from "./extensions/registry";
 import { useWebmailMailSources } from "./extensions/use-mail-sources";
-import {
-  UNIFIED_INBOX_VIEW,
-  parseSourceFolderKey,
-} from "./extensions/types";
+import { UNIFIED_INBOX_VIEW, parseSourceFolderKey } from "./extensions/types";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
 import { WebmailComposeDock } from "./components/webmail-compose-dock";
 import { WebmailShortcutHelp } from "./components/webmail-shortcut-help";
@@ -726,7 +723,7 @@ export function WebmailNextWorkbench({
   const activeSourceFolder =
     mailSources.length > 0 ? parseSourceFolderKey(activeFolder) : null;
   const activeMailSource = activeSourceFolder
-    ? mailSources.find((s) => s.id === activeSourceFolder.sourceId) ?? null
+    ? (mailSources.find((s) => s.id === activeSourceFolder.sourceId) ?? null)
     : null;
 
   useEffect(() => {
@@ -767,12 +764,7 @@ export function WebmailNextWorkbench({
       setSelectedSourceMsg(null);
       setActiveFolder(inboxEnc);
     }
-  }, [
-    activeFolder,
-    mailSources.length,
-    mailSourceAccounts.length,
-    inboxEnc,
-  ]);
+  }, [activeFolder, mailSources.length, mailSourceAccounts.length, inboxEnc]);
 
   const folderDisplayName = isUnifiedInboxView
     ? t("webmail_next.unified_inbox", "All Inboxes")
@@ -792,9 +784,8 @@ export function WebmailNextWorkbench({
             unreadCount: 0,
             totalCount: 0,
           };
-          const localized = classifyMailSourceFolder(
-            folderObj,
-            (k, fallback) => t(k, fallback),
+          const localized = classifyMailSourceFolder(folderObj, (k, fallback) =>
+            t(k, fallback),
           ).displayName;
           return acct?.email ? `${acct.email} · ${localized}` : localized;
         })()
@@ -940,7 +931,7 @@ export function WebmailNextWorkbench({
   });
 
   const selectedDetailSource = selectedSourceMsg
-    ? mailSources.find((s) => s.id === selectedSourceMsg.sourceId) ?? null
+    ? (mailSources.find((s) => s.id === selectedSourceMsg.sourceId) ?? null)
     : null;
 
   const externalMessageDetailQuery = useQuery({
@@ -1077,9 +1068,9 @@ export function WebmailNextWorkbench({
           a.sourceId === activeSourceFolder.sourceId &&
           a.id === activeSourceFolder.accountId,
       );
-      const flatMessages = (externalFolderMessagesQuery.data?.pages ?? []).flatMap(
-        (p) => p.messages,
-      );
+      const flatMessages = (
+        externalFolderMessagesQuery.data?.pages ?? []
+      ).flatMap((p) => p.messages);
       const mapped = flatMessages.map((m) => {
         const sender = m.from?.[0];
         return {

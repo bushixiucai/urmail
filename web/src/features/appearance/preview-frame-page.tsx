@@ -12,7 +12,10 @@ import {
 } from "lucide-react";
 import "@/features/webmail-next/theme-vellum.css";
 import { applySkinTokensToDocument } from "@/features/webmail-next/theme-tokens";
-import { getPreviewSampleData, type PreviewFolderId } from "./preview-sample-data";
+import {
+  getPreviewSampleData,
+  type PreviewFolderId,
+} from "./preview-sample-data";
 import type {
   FontStackPreset,
   PreviewFrameSnapshot,
@@ -27,8 +30,8 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
   themeId: "vellum",
   identity: {
     site_name: "urMail",
-    primary_color_light: "#2563eb",
-    primary_color_dark: "#60a5fa",
+    primary_color_light: "",
+    primary_color_dark: "",
   },
   options: {
     radius: "standard",
@@ -69,8 +72,7 @@ function buildMergedPreviewTokens(snapshot: PreviewFrameSnapshot): {
   let baseDark: Record<string, unknown> = {};
 
   if (isRecord(rawTokens)) {
-    const hasNested =
-      isRecord(rawTokens.light) || isRecord(rawTokens.dark);
+    const hasNested = isRecord(rawTokens.light) || isRecord(rawTokens.dark);
     if (hasNested) {
       baseLight = isRecord(rawTokens.light) ? { ...rawTokens.light } : {};
       baseDark = isRecord(rawTokens.dark) ? { ...rawTokens.dark } : {};
@@ -235,10 +237,10 @@ export function PreviewFramePage() {
         style={bgStyle}
       >
         <div
-          className="w-full max-w-sm border bg-[var(--vellum-surface,#ffffff)] p-6 shadow-sm"
+          className="w-full max-w-sm border bg-[var(--vellum-surface)] p-6 shadow-sm"
           style={{
             borderRadius: radiusCss,
-            borderColor: "var(--vellum-border, #ebe8e0)",
+            borderColor: "var(--vellum-border)",
           }}
         >
           <div className="mb-6 flex flex-col items-center text-center gap-2">
@@ -252,7 +254,7 @@ export function PreviewFramePage() {
               <div
                 className="flex h-10 w-10 items-center justify-center text-white font-semibold"
                 style={{
-                  backgroundColor: "var(--brand-primary, #2563eb)",
+                  backgroundColor: "var(--brand-primary)",
                   borderRadius: radiusCss,
                 }}
               >
@@ -260,7 +262,7 @@ export function PreviewFramePage() {
               </div>
             )}
             <h1 className="text-lg font-semibold tracking-tight">{siteName}</h1>
-            <p className="text-xs text-[var(--vellum-ink-secondary,#52525b)]">
+            <p className="text-xs text-[var(--vellum-ink-secondary)]">
               {tagline}
             </p>
           </div>
@@ -277,7 +279,7 @@ export function PreviewFramePage() {
                 className="w-full border bg-transparent px-3 py-2 text-xs outline-none"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border, #ebe8e0)",
+                  borderColor: "var(--vellum-border)",
                 }}
               />
             </div>
@@ -292,7 +294,7 @@ export function PreviewFramePage() {
                 className="w-full border bg-transparent px-3 py-2 text-xs outline-none"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border, #ebe8e0)",
+                  borderColor: "var(--vellum-border)",
                 }}
               />
             </div>
@@ -300,7 +302,7 @@ export function PreviewFramePage() {
               type="button"
               className="w-full py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
               style={{
-                backgroundColor: "var(--brand-primary, #2563eb)",
+                backgroundColor: "var(--brand-primary)",
                 borderRadius: radiusCss,
               }}
             >
@@ -332,8 +334,8 @@ export function PreviewFramePage() {
         <header
           className="flex h-12 shrink-0 items-center justify-between border-b px-4"
           style={{
-            borderColor: "var(--vellum-border, #ebe8e0)",
-            backgroundColor: "var(--vellum-surface, #ffffff)",
+            borderColor: "var(--vellum-border)",
+            backgroundColor: "var(--vellum-surface)",
           }}
         >
           <div className="flex items-center gap-2.5">
@@ -347,7 +349,7 @@ export function PreviewFramePage() {
               <span
                 className="flex h-6 w-6 items-center justify-center text-white"
                 style={{
-                  backgroundColor: "var(--brand-primary, #2563eb)",
+                  backgroundColor: "var(--brand-primary)",
                   borderRadius: radiusCss,
                 }}
               >
@@ -358,7 +360,7 @@ export function PreviewFramePage() {
           </div>
           {!isMobile && (
             <div
-              className="flex w-64 items-center gap-2 border px-2.5 py-1 text-xs text-[var(--vellum-ink-secondary,#52525b)]"
+              className="flex w-64 items-center gap-2 border px-2.5 py-1 text-xs text-[var(--vellum-ink-secondary)]"
               style={{ borderRadius: radiusCss }}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
@@ -367,7 +369,7 @@ export function PreviewFramePage() {
           )}
           <div
             className="h-6 w-6 rounded-full text-[11px] font-medium flex items-center justify-center text-white"
-            style={{ backgroundColor: "var(--brand-primary, #2563eb)" }}
+            style={{ backgroundColor: "var(--brand-primary)" }}
           >
             U
           </div>
@@ -385,8 +387,8 @@ export function PreviewFramePage() {
                   : "w-48"
             }`}
             style={{
-              borderColor: "var(--vellum-border, #ebe8e0)",
-              backgroundColor: "var(--vellum-surface-muted, #f6f4ee)",
+              borderColor: "var(--vellum-border)",
+              backgroundColor: "var(--vellum-surface-muted)",
               borderRadius: sidebarMode === "floating" ? radiusCss : undefined,
             }}
           >
@@ -402,7 +404,7 @@ export function PreviewFramePage() {
                   <span
                     className="flex h-5 w-5 items-center justify-center text-white"
                     style={{
-                      backgroundColor: "var(--brand-primary, #2563eb)",
+                      backgroundColor: "var(--brand-primary)",
                       borderRadius: radiusCss,
                     }}
                   >
@@ -421,7 +423,7 @@ export function PreviewFramePage() {
               type="button"
               className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white"
               style={{
-                backgroundColor: "var(--brand-primary, #2563eb)",
+                backgroundColor: "var(--brand-primary)",
                 borderRadius: radiusCss,
               }}
             >
@@ -439,16 +441,16 @@ export function PreviewFramePage() {
                     type="button"
                     onClick={() => setActiveFolder(folder.id)}
                     className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs transition-colors ${
-                      sidebarMode === "rail" ? "justify-center" : "justify-between"
+                      sidebarMode === "rail"
+                        ? "justify-center"
+                        : "justify-between"
                     }`}
                     style={{
                       borderRadius: radiusCss,
                       backgroundColor: active
-                        ? "var(--vellum-brand-soft, #eff6ff)"
+                        ? "var(--vellum-brand-soft)"
                         : "transparent",
-                      color: active
-                        ? "var(--brand-primary, #2563eb)"
-                        : "inherit",
+                      color: active ? "var(--brand-primary)" : "inherit",
                     }}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -478,7 +480,7 @@ export function PreviewFramePage() {
             className={`${
               isMobile ? "col-span-1" : "col-span-5 border-r"
             } overflow-y-auto ${listRowMode === "card" ? "p-2 space-y-1.5" : "divide-y"}`}
-            style={{ borderColor: "var(--vellum-border, #ebe8e0)" }}
+            style={{ borderColor: "var(--vellum-border)" }}
           >
             {sample.emails.map((email) => {
               const selected = email.id === selectedEmail.id;
@@ -495,14 +497,15 @@ export function PreviewFramePage() {
                         : "px-3.5 py-3"
                   }`}
                   style={{
-                    borderRadius: listRowMode === "card" ? radiusCss : undefined,
-                    borderColor: "var(--vellum-border, #ebe8e0)",
+                    borderRadius:
+                      listRowMode === "card" ? radiusCss : undefined,
+                    borderColor: "var(--vellum-border)",
                     borderLeft: selected
-                      ? "3px solid var(--brand-primary, #2563eb)"
+                      ? "3px solid var(--brand-primary)"
                       : undefined,
                     backgroundColor: selected
-                      ? "var(--vellum-brand-soft, #eff6ff)"
-                      : "var(--vellum-surface, #ffffff)",
+                      ? "var(--vellum-brand-soft)"
+                      : "var(--vellum-surface)",
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -511,7 +514,7 @@ export function PreviewFramePage() {
                         <span
                           className="h-2 w-2 rounded-full shrink-0"
                           style={{
-                            backgroundColor: "var(--brand-primary, #2563eb)",
+                            backgroundColor: "var(--brand-primary)",
                           }}
                         />
                       )}
@@ -523,7 +526,7 @@ export function PreviewFramePage() {
                         {email.senderName}
                       </span>
                     </div>
-                    <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary,#52525b)]">
+                    <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
                       {email.time}
                     </span>
                   </div>
@@ -535,7 +538,7 @@ export function PreviewFramePage() {
                     {email.subject}
                   </div>
                   {listRowMode !== "compact" && (
-                    <div className="text-[11px] text-[var(--vellum-ink-secondary,#52525b)] line-clamp-1 mt-0.5">
+                    <div className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-1 mt-0.5">
                       {email.snippet}
                     </div>
                   )}
@@ -552,18 +555,20 @@ export function PreviewFramePage() {
               style={{
                 backgroundColor:
                   readingPaneMode === "card"
-                    ? "var(--vellum-surface-muted, #f6f4ee)"
-                    : "var(--vellum-surface, #ffffff)",
+                    ? "var(--vellum-surface-muted)"
+                    : "var(--vellum-surface)",
               }}
             >
               <article
-                className={readingPaneMode === "card" ? "border p-4 shadow-sm" : ""}
+                className={
+                  readingPaneMode === "card" ? "border p-4 shadow-sm" : ""
+                }
                 style={
                   readingPaneMode === "card"
                     ? {
                         borderRadius: radiusCss,
-                        borderColor: "var(--vellum-border, #ebe8e0)",
-                        backgroundColor: "var(--vellum-surface, #ffffff)",
+                        borderColor: "var(--vellum-border)",
+                        backgroundColor: "var(--vellum-surface)",
                       }
                     : undefined
                 }
@@ -571,11 +576,13 @@ export function PreviewFramePage() {
                 <h2 className="text-base font-semibold leading-snug">
                   {selectedEmail.subject}
                 </h2>
-                <div className="mt-2 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary,#52525b)] border-b pb-3"
-                  style={{ borderColor: "var(--vellum-border, #ebe8e0)" }}
+                <div
+                  className="mt-2 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary)] border-b pb-3"
+                  style={{ borderColor: "var(--vellum-border)" }}
                 >
                   <span>
-                    {selectedEmail.senderName} &lt;{selectedEmail.senderEmail}&gt;
+                    {selectedEmail.senderName} &lt;{selectedEmail.senderEmail}
+                    &gt;
                   </span>
                   <span>{selectedEmail.time}</span>
                 </div>

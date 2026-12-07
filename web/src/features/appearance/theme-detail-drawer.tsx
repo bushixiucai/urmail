@@ -49,11 +49,36 @@ function getSwatchPalette(themeId: string): {
     hash = (hash * 31 + themeId.charCodeAt(i)) >>> 0;
   }
   const palettes = [
-    { bg: "#faf9f5", sidebar: "#f0efe9", accent: "#2563eb", ink: "#18181b" },
-    { bg: "#f0f9ff", sidebar: "#e0f2fe", accent: "#0284c7", ink: "#0f172a" },
-    { bg: "#f8fafc", sidebar: "#e2e8f0", accent: "#0f766e", ink: "#0f172a" },
-    { bg: "#fdf4ff", sidebar: "#fae8ff", accent: "#9333ea", ink: "#1e1b4b" },
-    { bg: "#fffbeb", sidebar: "#fef3c7", accent: "#d97706", ink: "#292524" },
+    {
+      bg: "var(--vellum-ground)",
+      sidebar: "var(--vellum-surface-muted)",
+      accent: "var(--brand-primary)",
+      ink: "var(--vellum-ink)",
+    },
+    {
+      bg: "var(--vellum-ground)",
+      sidebar: "var(--vellum-surface-muted)",
+      accent: "var(--brand-primary)",
+      ink: "var(--vellum-ink)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+      ink: "var(--vellum-ink)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+      ink: "var(--foreground)",
+    },
+    {
+      bg: "var(--background)",
+      sidebar: "var(--muted)",
+      accent: "var(--primary)",
+      ink: "var(--foreground)",
+    },
   ];
   return palettes[hash % palettes.length];
 }
@@ -95,8 +120,7 @@ export function ThemeDetailDrawer({
   const failedContracts =
     (
       theme.incompatible_reason as
-        | { failed_contracts?: FailedContract[] }
-        | undefined
+        { failed_contracts?: FailedContract[] } | undefined
     )?.failed_contracts ?? [];
   const swatch = getSwatchPalette(theme.id);
 
@@ -169,7 +193,10 @@ export function ThemeDetailDrawer({
         </Button>
       }
     >
-      <div className="space-y-6" data-testid={`theme-detail-drawer-${theme.id}`}>
+      <div
+        className="space-y-6"
+        data-testid={`theme-detail-drawer-${theme.id}`}
+      >
         {/* Preview Image / CSS Swatch Fallback */}
         <div className="space-y-2">
           {!imageError ? (

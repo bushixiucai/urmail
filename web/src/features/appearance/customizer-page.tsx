@@ -1,4 +1,11 @@
-import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
@@ -77,7 +84,10 @@ type SectionId =
 function hasAnyDraft(res: AppearanceSettingsResponse | null): boolean {
   if (!res) return false;
   const { settings, theme_options } = res;
-  if (settings.draft_theme_id && settings.draft_theme_id !== settings.theme_id) {
+  if (
+    settings.draft_theme_id &&
+    settings.draft_theme_id !== settings.theme_id
+  ) {
     return true;
   }
   if (
@@ -124,8 +134,7 @@ function mergeOptions(
       ...(b.layout ?? {}),
       ...(o.layout ?? {}),
     },
-    login_background:
-      o.login_background ?? b.login_background,
+    login_background: o.login_background ?? b.login_background,
     login_tagline: {
       ...(b.login_tagline ?? {}),
       ...(o.login_tagline ?? {}),
@@ -167,7 +176,9 @@ function AccordionSection({
           <ChevronRight className="h-4 w-4 text-muted-foreground" />
         )}
       </button>
-      {isOpen && <div className="border-t px-4 py-3.5 space-y-3.5">{children}</div>}
+      {isOpen && (
+        <div className="border-t px-4 py-3.5 space-y-3.5">{children}</div>
+      )}
     </div>
   );
 }
@@ -240,9 +251,12 @@ export function CustomizerPage() {
       try {
         const [themesData, domainsData] = await Promise.all([
           listAppearanceThemes(),
-          request<{ domains: DomainSummary[] }>("/api/v1/domains?page_size=100", {
-            cache: "no-store",
-          }),
+          request<{ domains: DomainSummary[] }>(
+            "/api/v1/domains?page_size=100",
+            {
+              cache: "no-store",
+            },
+          ),
         ]);
         if (cancelled) return;
         setThemes(themesData.themes ?? []);
@@ -378,7 +392,9 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
-  const updateLayoutField = <K extends keyof NonNullable<ThemeOptionsPayload["layout"]>>(
+  const updateLayoutField = <
+    K extends keyof NonNullable<ThemeOptionsPayload["layout"]>,
+  >(
     key: K,
     value: NonNullable<ThemeOptionsPayload["layout"]>[K],
   ) => {
@@ -664,7 +680,11 @@ export function CustomizerPage() {
                 value={selectedDomainId ? String(selectedDomainId) : ""}
                 onValueChange={(val) => setSelectedDomainId(Number(val))}
               >
-                <SelectTrigger aria-label={t("appearance.customizer.select_domain", { defaultValue: "Select domain" })}>
+                <SelectTrigger
+                  aria-label={t("appearance.customizer.select_domain", {
+                    defaultValue: "Select domain",
+                  })}
+                >
                   <SelectValue
                     placeholder={t("appearance.customizer.select_domain", {
                       defaultValue: "Select domain",
@@ -732,7 +752,9 @@ export function CustomizerPage() {
                 type="button"
                 size="sm"
                 variant="ghost"
-                disabled={saving || publishing || loading || !showUnpublishedBadge}
+                disabled={
+                  saving || publishing || loading || !showUnpublishedBadge
+                }
                 onClick={() => void handleDiscardDraft()}
               >
                 <Trash2 className="mr-1.5 h-3.5 w-3.5" />
@@ -745,7 +767,9 @@ export function CustomizerPage() {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={saving || publishing || loading || !selectedDomainId}
+                  disabled={
+                    saving || publishing || loading || !selectedDomainId
+                  }
                   onClick={() => void handleResetAllInheritance()}
                 >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
@@ -777,7 +801,10 @@ export function CustomizerPage() {
               {/* site_name */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="appearance-site-name" className="text-xs font-medium">
+                  <label
+                    htmlFor="appearance-site-name"
+                    className="text-xs font-medium"
+                  >
                     {t("appearance.customizer.site_name", {
                       defaultValue: "Site Name",
                     })}
@@ -792,7 +819,9 @@ export function CustomizerPage() {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => void handleResetInheritanceField(["site_name"])}
+                        onClick={() =>
+                          void handleResetInheritanceField(["site_name"])
+                        }
                         className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
@@ -818,7 +847,10 @@ export function CustomizerPage() {
               {/* primary_color_light */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="appearance-primary-light" className="text-xs font-medium">
+                  <label
+                    htmlFor="appearance-primary-light"
+                    className="text-xs font-medium"
+                  >
                     {t("appearance.customizer.primary_color_light", {
                       defaultValue: "Primary Color (Light)",
                     })}
@@ -834,7 +866,9 @@ export function CustomizerPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          void handleResetInheritanceField(["primary_color_light"])
+                          void handleResetInheritanceField([
+                            "primary_color_light",
+                          ])
                         }
                         className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
@@ -847,9 +881,12 @@ export function CustomizerPage() {
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
-                    aria-label={t("appearance.customizer.primary_color_light_picker", {
-                      defaultValue: "Pick light primary color",
-                    })}
+                    aria-label={t(
+                      "appearance.customizer.primary_color_light_picker",
+                      {
+                        defaultValue: "Pick light primary color",
+                      },
+                    )}
                     value={
                       identityDraft.primary_color_light ||
                       platformBaselineIdentity?.primary_color_light ||
@@ -876,7 +913,10 @@ export function CustomizerPage() {
               {/* primary_color_dark */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="appearance-primary-dark" className="text-xs font-medium">
+                  <label
+                    htmlFor="appearance-primary-dark"
+                    className="text-xs font-medium"
+                  >
                     {t("appearance.customizer.primary_color_dark", {
                       defaultValue: "Primary Color (Dark)",
                     })}
@@ -892,7 +932,9 @@ export function CustomizerPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          void handleResetInheritanceField(["primary_color_dark"])
+                          void handleResetInheritanceField([
+                            "primary_color_dark",
+                          ])
                         }
                         className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
@@ -905,9 +947,12 @@ export function CustomizerPage() {
                 <div className="flex items-center gap-2">
                   <input
                     type="color"
-                    aria-label={t("appearance.customizer.primary_color_dark_picker", {
-                      defaultValue: "Pick dark primary color",
-                    })}
+                    aria-label={t(
+                      "appearance.customizer.primary_color_dark_picker",
+                      {
+                        defaultValue: "Pick dark primary color",
+                      },
+                    )}
                     value={
                       identityDraft.primary_color_dark ||
                       platformBaselineIdentity?.primary_color_dark ||
@@ -1074,7 +1119,11 @@ export function CustomizerPage() {
                     setIsDirty(true);
                   }}
                 >
-                  <SelectTrigger aria-label={t("appearance.customizer.active_theme", { defaultValue: "Active Theme" })}>
+                  <SelectTrigger
+                    aria-label={t("appearance.customizer.active_theme", {
+                      defaultValue: "Active Theme",
+                    })}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1102,7 +1151,11 @@ export function CustomizerPage() {
                     )
                   }
                 >
-                  <SelectTrigger aria-label={t("appearance.customizer.color_mode_default", { defaultValue: "Default Color Mode" })}>
+                  <SelectTrigger
+                    aria-label={t("appearance.customizer.color_mode_default", {
+                      defaultValue: "Default Color Mode",
+                    })}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1205,10 +1258,7 @@ export function CustomizerPage() {
                 <Select
                   value={optionsDraft.density_default ?? "comfortable"}
                   onValueChange={(val) =>
-                    updateOptionsField(
-                      "density_default",
-                      val as DensityDefault,
-                    )
+                    updateOptionsField("density_default", val as DensityDefault)
                   }
                 >
                   <SelectTrigger>
@@ -1244,7 +1294,11 @@ export function CustomizerPage() {
                     updateLayoutField("sidebar", val as SidebarLayout)
                   }
                 >
-                  <SelectTrigger aria-label={t("appearance.customizer.layout_sidebar", { defaultValue: "Sidebar" })}>
+                  <SelectTrigger
+                    aria-label={t("appearance.customizer.layout_sidebar", {
+                      defaultValue: "Sidebar",
+                    })}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

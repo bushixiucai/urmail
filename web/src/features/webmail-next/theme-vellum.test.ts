@@ -112,9 +112,7 @@ describe("theme-vellum tokens", () => {
     );
 
     for (const stack of ["system", "sans", "serif", "cjk"]) {
-      expect(css).toContain(
-        `.webmail-vellum-root[data-font-stack="${stack}"]`,
-      );
+      expect(css).toContain(`.webmail-vellum-root[data-font-stack="${stack}"]`);
     }
     expect(css).toContain("font-family: var(--vellum-font-family);");
   });

@@ -21,7 +21,15 @@ const authMock = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { defaultValue?: string; name?: string; count?: number; id?: string }) => {
+    t: (
+      key: string,
+      opts?: {
+        defaultValue?: string;
+        name?: string;
+        count?: number;
+        id?: string;
+      },
+    ) => {
       let text = opts?.defaultValue ?? key;
       if (opts?.name) text = text.replace("{{name}}", opts.name);
       if (typeof opts?.count === "number") {
@@ -141,23 +149,24 @@ describe("ThemesGalleryPage", () => {
 
     mockedRequest.mockImplementation(
       async (path: string, init?: { method?: string }) => {
-      if (path === "/api/v1/console/appearance/themes") {
-        return {
-          themes: sampleThemes,
-          assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
-        };
-      }
-      if (path === "/api/v1/console/appearance/migration-reports") {
-        return { reports: [] };
-      }
-      if (path === "/api/v1/auth/mfa/status") {
-        return { mfa_enabled: true, telegram_push_available: false };
-      }
-      if (path === "/api/v1/auth/step-up" && init?.method === "POST") {
-        return { step_up_token: "step-up-tok-1", auth_method: "totp" };
-      }
-      return {};
-    });
+        if (path === "/api/v1/console/appearance/themes") {
+          return {
+            themes: sampleThemes,
+            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+          };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports") {
+          return { reports: [] };
+        }
+        if (path === "/api/v1/auth/mfa/status") {
+          return { mfa_enabled: true, telegram_push_available: false };
+        }
+        if (path === "/api/v1/auth/step-up" && init?.method === "POST") {
+          return { step_up_token: "step-up-tok-1", auth_method: "totp" };
+        }
+        return {};
+      },
+    );
   });
 
   afterEach(() => {
@@ -204,8 +213,12 @@ describe("ThemesGalleryPage", () => {
     expect(screen.getByText("webmail.root")).toBeTruthy();
     expect(screen.getByText("custom_router")).toBeTruthy();
     expect(screen.getByText("Requires theme_sdk ^2.0.0")).toBeTruthy();
-    expect(screen.getByTestId("theme-detail-auto-update-custom-spa")).toBeTruthy();
-    expect(screen.getByTestId("theme-detail-sandbox-btn-custom-spa")).toBeTruthy();
+    expect(
+      screen.getByTestId("theme-detail-auto-update-custom-spa"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("theme-detail-sandbox-btn-custom-spa"),
+    ).toBeTruthy();
   });
 
   it("uploads a .urtheme package after step-up verification", async () => {

@@ -11,7 +11,7 @@ import (
 var tokenNamePattern = regexp.MustCompile(`^--(vellum|brand)-[a-z0-9-]+$`)
 
 // ThemeTokens holds normalized light and dark CSS custom property maps for a theme.
-type ThemeTokens struct {
+type ThemeTokens struct { //nolint:revive // public API type name specified by theme contract
 	Light map[string]string `json:"light"`
 	Dark  map[string]string `json:"dark"`
 }

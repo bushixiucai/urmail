@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { hasMailboxSession, mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  hasMailboxSession,
+  mailboxRequest,
+} from "@/features/webmail/mailbox-api";
 import type { WebmailExtension } from "./types";
 
 const registry = new Map<string, WebmailExtension>();

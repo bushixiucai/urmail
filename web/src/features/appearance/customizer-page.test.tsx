@@ -107,9 +107,7 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
   },
 ];
 
-function makeSettingsResponse(
-  themeId = "vellum",
-): AppearanceSettingsResponse {
+function makeSettingsResponse(themeId = "vellum"): AppearanceSettingsResponse {
   const baseSettings: AppearanceSettingsRecord = {
     id: 1,
     scope: "platform",

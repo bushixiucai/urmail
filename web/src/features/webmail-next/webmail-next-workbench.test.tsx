@@ -3870,38 +3870,40 @@ describe("WebmailNextEntry theme bootstrap options", () => {
   });
 
   it("mounts data-layout-*, data-radius, and data-font-stack from bootstrap options and applies identity primary color fallback", async () => {
-    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/api/v1/mailbox/theme/bootstrap")) {
-        return {
-          ok: true,
-          json: async () => ({
-            theme_type: "vellum",
-            options: {
-              radius: "rounded",
-              font_stack: "serif",
-              layout: {
-                sidebar: "floating",
-                list_row: "card",
-                reading_pane: "card",
-                topbar: "merged",
-                compose: "modal",
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/mailbox/theme/bootstrap")) {
+          return {
+            ok: true,
+            json: async () => ({
+              theme_type: "vellum",
+              options: {
+                radius: "rounded",
+                font_stack: "serif",
+                layout: {
+                  sidebar: "floating",
+                  list_row: "card",
+                  reading_pane: "card",
+                  topbar: "merged",
+                  compose: "modal",
+                },
               },
-            },
-            identity: {
-              primary_color_light: "#e11d48",
-              primary_color_dark: "#fb7185",
-              site_name: "Acme Mail",
-            },
-          }),
+              identity: {
+                primary_color_light: "#e11d48",
+                primary_color_dark: "#fb7185",
+                site_name: "Acme Mail",
+              },
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({}),
         };
-      }
-      return {
-        ok: false,
-        status: 404,
-        json: async () => ({}),
-      };
-    });
+      });
     vi.stubGlobal("fetch", fetchMock);
 
     const { container } = render(

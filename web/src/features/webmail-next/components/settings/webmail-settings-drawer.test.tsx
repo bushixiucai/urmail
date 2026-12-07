@@ -527,7 +527,9 @@ describe("appearance section (REVIEW-UIUX-008)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("color-mode-locked-hint")).toBeTruthy(),
     );
-    const themeSelect = screen.getByLabelText("appearance.theme") as HTMLSelectElement;
+    const themeSelect = screen.getByLabelText(
+      "appearance.theme",
+    ) as HTMLSelectElement;
     expect(themeSelect.disabled).toBe(true);
     expect(themeSelect.value).toBe("dark");
   });

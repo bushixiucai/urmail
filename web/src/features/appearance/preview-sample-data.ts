@@ -1,9 +1,4 @@
-export type PreviewFolderId =
-  | "inbox"
-  | "starred"
-  | "sent"
-  | "drafts"
-  | "trash";
+export type PreviewFolderId = "inbox" | "starred" | "sent" | "drafts" | "trash";
 
 export interface PreviewSampleFolder {
   id: PreviewFolderId;
@@ -82,7 +77,8 @@ const SAMPLE_ZH_CN: PreviewSampleDataset = {
       senderName: "陈默",
       senderEmail: "chenmo@example.cn",
       time: "周一",
-      snippet: "附上本周产品发布清单与客户反馈整理，下周重点跟进自定义外观上线。",
+      snippet:
+        "附上本周产品发布清单与客户反馈整理，下周重点跟进自定义外观上线。",
       bodyParagraphs: [
         "各位同事：",
         "本周五周会重点同步了自定义外观与域名级品牌继承的测试进展，目前全部单元测试均已通过。",

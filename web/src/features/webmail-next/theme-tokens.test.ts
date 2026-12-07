@@ -114,7 +114,9 @@ describe("applySkinTokensToDocument", () => {
     const styleEl = document.getElementById("urmail-theme-tokens");
     expect(styleEl).not.toBeNull();
     expect(styleEl?.tagName).toBe("STYLE");
-    expect(styleEl?.textContent).toContain(":root {\n  --vellum-ground: #ffffff;\n}");
+    expect(styleEl?.textContent).toContain(
+      ":root {\n  --vellum-ground: #ffffff;\n}",
+    );
     expect(styleEl?.textContent).toContain(
       ":root.dark, .dark {\n  --vellum-ground: #101010;\n}",
     );

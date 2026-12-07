@@ -93,7 +93,9 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
 
     const btn = screen.getByTestId("slot-item-acme-dlp-policy-btn");
     expect(btn.textContent).toContain("Inspect DLP");
-    expect(screen.queryByTestId("slot-item-other-plugin-other-slot-btn")).toBeNull();
+    expect(
+      screen.queryByTestId("slot-item-other-plugin-other-slot-btn"),
+    ).toBeNull();
 
     fireEvent.click(btn);
 
@@ -139,7 +141,9 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
     const sandbox = iframe.getAttribute("sandbox") ?? "";
     expect(sandbox).toBe("allow-scripts allow-forms");
     expect(sandbox).not.toContain("allow-same-origin");
-    expect(iframe.getAttribute("src")).toBe("/_plugin-ui/urmail-ai/ui/panel.html");
+    expect(iframe.getAttribute("src")).toBe(
+      "/_plugin-ui/urmail-ai/ui/panel.html",
+    );
 
     const iframeWin = iframe.contentWindow;
     expect(iframeWin).toBeTruthy();
@@ -155,14 +159,16 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
       },
     };
 
-    vi.spyOn(iframeWin!, "postMessage").mockImplementation((payload: unknown) => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          data: payload,
-          source: bridgeTarget as unknown as MessageEventSource,
-        }),
-      );
-    });
+    vi.spyOn(iframeWin!, "postMessage").mockImplementation(
+      (payload: unknown) => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: payload,
+            source: bridgeTarget as unknown as MessageEventSource,
+          }),
+        );
+      },
+    );
 
     const bridge = createPluginUIBridge({
       targetWindow: bridgeTarget,
@@ -258,7 +264,9 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
     window.dispatchEvent(
       new MessageEvent("message", {
         data: { id: "foreign-1", method: "getContext" },
-        source: { postMessage: foreignPostMessage } as unknown as MessageEventSource,
+        source: {
+          postMessage: foreignPostMessage,
+        } as unknown as MessageEventSource,
       }),
     );
     expect(foreignPostMessage).not.toHaveBeenCalled();

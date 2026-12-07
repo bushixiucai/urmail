@@ -42,7 +42,10 @@ import {
   Download,
   Image as ImageIcon,
 } from "lucide-react";
-import { decodeHtmlEntities, getAccountAccent } from "../lib/mail-source-display";
+import {
+  decodeHtmlEntities,
+  getAccountAccent,
+} from "../lib/mail-source-display";
 import type {
   MailSourceAccount,
   MailSourceMessageDetail,
@@ -1031,7 +1034,7 @@ export function WebmailReadingPane({
     const extAccent = getAccountAccent(extSourceEmail || extAcctId);
     const extHasRemoteImages = Boolean(
       sourceMessage.htmlBody &&
-        /<img\b[^>]*\bsrc=["']https?:/i.test(sourceMessage.htmlBody),
+      /<img\b[^>]*\bsrc=["']https?:/i.test(sourceMessage.htmlBody),
     );
     const extAllowRemote =
       isGlobalRemoteImagesAllowed ||
@@ -1136,9 +1139,7 @@ export function WebmailReadingPane({
               >
                 <Star
                   className={`w-4 h-4 ${
-                    sourceMessage.starred
-                      ? "fill-amber-400 text-amber-400"
-                      : ""
+                    sourceMessage.starred ? "fill-amber-400 text-amber-400" : ""
                   }`}
                 />
               </button>

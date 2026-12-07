@@ -329,7 +329,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 
 	// 1. Initial GET settings returns defaults.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/console/appearance/settings?scope=platform", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/settings?scope=platform", nil)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET settings = %d: %s", w.Code, w.Body.String())
@@ -345,7 +345,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 		"user_choice_theme_ids": ["builtin-vellum", "nordic-skin"]
 	}`
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(draftBody))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(draftBody))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -354,7 +354,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 
 	// 3. Publish skin theme without step-up -> succeeds.
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -372,7 +372,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 
 	// 4. Stale expected_revision -> 409 CONFLICT.
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusConflict {
@@ -390,7 +390,7 @@ func TestAppearanceAppThemeRequiresStepUp(t *testing.T) {
 
 	// Save draft selecting an app theme.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"custom-app"}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"custom-app"}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -399,7 +399,7 @@ func TestAppearanceAppThemeRequiresStepUp(t *testing.T) {
 
 	// Publish without step-up -> 403 STEP_UP_REQUIRED.
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -408,7 +408,7 @@ func TestAppearanceAppThemeRequiresStepUp(t *testing.T) {
 
 	// Publish with valid X-Step-Up-Token -> 200 OK.
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Step-Up-Token", "valid-step-up")
 	r.ServeHTTP(w, req)
@@ -429,7 +429,7 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 
 	// 1. Restricted admin denied 403 on platform draft.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","identity_draft":{"site_name":"Nope"}}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","identity_draft":{"site_name":"Nope"}}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -438,14 +438,14 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 
 	// 2. Restricted admin denied 403 on unauthorized domain_id=20 (GET and PUT).
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/console/appearance/settings?scope=domain&domain_id=20", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/settings?scope=domain&domain_id=20", nil)
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on unauthorized domain GET, got %d", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"domain","domain_id":20,"identity_draft":{"site_name":"Nope"}}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"domain","domain_id":20,"identity_draft":{"site_name":"Nope"}}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -454,7 +454,7 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 
 	// 3. Allowed domain_id=10 succeeds for draft, publish, and reset-inheritance.
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"domain","domain_id":10,"identity_draft":{"site_name":"Domain Ten"}}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"domain","domain_id":10,"identity_draft":{"site_name":"Domain Ten"}}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -462,7 +462,7 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"domain","domain_id":10,"expected_revision":1}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"domain","domain_id":10,"expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -470,7 +470,7 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/reset-inheritance", strings.NewReader(`{"domain_id":10,"keys":[]}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/reset-inheritance", strings.NewReader(`{"domain_id":10,"keys":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -499,7 +499,7 @@ func TestAppearanceAssetsSVGRejectedPNGServedWithSandboxHeaders(t *testing.T) {
 		_ = mw.Close()
 
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/console/appearance/assets", &buf)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/assets", &buf)
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 		r.ServeHTTP(w, req)
 		return w
@@ -541,7 +541,7 @@ func TestAppearanceAssetsSVGRejectedPNGServedWithSandboxHeaders(t *testing.T) {
 
 	// Fetch uploaded asset.
 	wGet := httptest.NewRecorder()
-	reqGet := httptest.NewRequest(http.MethodGet, upResp.URL, nil)
+	reqGet := httptest.NewRequestWithContext(context.Background(), http.MethodGet, upResp.URL, nil)
 	r.ServeHTTP(wGet, reqGet)
 	if wGet.Code != http.StatusOK {
 		t.Fatalf("GET asset = %d: %s", wGet.Code, wGet.Body.String())

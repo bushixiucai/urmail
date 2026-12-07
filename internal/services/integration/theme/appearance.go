@@ -43,7 +43,7 @@ type SiteIdentity struct {
 }
 
 // ThemeLayoutOptions holds the 5-axis Webmail layout presets.
-type ThemeLayoutOptions struct {
+type ThemeLayoutOptions struct { //nolint:revive // public API type name specified by theme contract
 	Sidebar     string `json:"sidebar,omitempty"`      // full | rail | floating
 	ListRow     string `json:"list_row,omitempty"`     // compact | two_line | card
 	ReadingPane string `json:"reading_pane,omitempty"` // flat | card
@@ -65,7 +65,7 @@ type LoginTagline struct {
 }
 
 // ThemeOptionsPayload holds standard and theme-specific custom options for a (scope, domain, theme).
-type ThemeOptionsPayload struct {
+type ThemeOptionsPayload struct { //nolint:revive // public API type name specified by theme contract
 	Radius           string             `json:"radius,omitempty"`             // sharp | standard | rounded
 	FontStack        string             `json:"font_stack,omitempty"`         // system | sans | serif | cjk
 	ColorModeDefault string             `json:"color_mode_default,omitempty"` // light | dark | system
@@ -95,7 +95,7 @@ type AppearanceSettingsRecord struct {
 }
 
 // ThemeOptionsRecord mirrors integration.theme_options.
-type ThemeOptionsRecord struct {
+type ThemeOptionsRecord struct { //nolint:revive // public API type name specified by theme contract
 	ID           int64                `json:"id"`
 	Scope        string               `json:"scope"`
 	DomainID     *int64               `json:"domain_id,omitempty"`

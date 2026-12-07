@@ -12,7 +12,9 @@ const t = (_key: string, fallback: string) => fallback;
 describe("mail-source-display helpers", () => {
   it("decodes numeric and named HTML entities safely", () => {
     expect(
-      decodeHtmlEntities("You&#39;re almost out &amp; &quot;ready&quot; &#x27;!"),
+      decodeHtmlEntities(
+        "You&#39;re almost out &amp; &quot;ready&quot; &#x27;!",
+      ),
     ).toBe(`You're almost out & "ready" '!`);
     expect(decodeHtmlEntities("")).toBe("");
     expect(decodeHtmlEntities(undefined)).toBe("");
@@ -20,9 +22,9 @@ describe("mail-source-display helpers", () => {
 
   it("compacts email labels to local-part and provides deterministic accents", () => {
     expect(getCompactAccountLabel("renkangtai@gmail.com")).toBe("renkangtai");
-    expect(getCompactAccountLabel("very-long-mailbox-localpart@gmail.com")).toBe(
-      "very-long-mailb…",
-    );
+    expect(
+      getCompactAccountLabel("very-long-mailbox-localpart@gmail.com"),
+    ).toBe("very-long-mailb…");
     expect(getAccountAccent("native").dotClass).toContain("vellum");
     expect(getAccountAccent("a@gmail.com")).toEqual(
       getAccountAccent("a@gmail.com"),

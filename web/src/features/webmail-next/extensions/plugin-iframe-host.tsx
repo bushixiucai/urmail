@@ -75,7 +75,10 @@ interface IncomingBridgeMessage {
 
 function clampHeight(height: number): number {
   if (!Number.isFinite(height)) return DEFAULT_IFRAME_HEIGHT;
-  return Math.min(MAX_IFRAME_HEIGHT, Math.max(MIN_IFRAME_HEIGHT, Math.round(height)));
+  return Math.min(
+    MAX_IFRAME_HEIGHT,
+    Math.max(MIN_IFRAME_HEIGHT, Math.round(height)),
+  );
 }
 
 function sanitizePluginEntry(entry: string | undefined): string {
@@ -157,7 +160,9 @@ export function PluginIframeHost({
 }: PluginIframeHostProps) {
   const { t } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [height, setHeight] = useState<number>(() => clampHeight(initialHeight));
+  const [height, setHeight] = useState<number>(() =>
+    clampHeight(initialHeight),
+  );
 
   const contextRef = useRef(context);
   contextRef.current = context;

@@ -53,9 +53,7 @@ function RegistryProbe({
     sources.accounts.length,
   );
   return (
-    <div data-testid="probe">
-      {extensions.map((e) => e.pluginId).join(",")}
-    </div>
+    <div data-testid="probe">{extensions.map((e) => e.pluginId).join(",")}</div>
   );
 }
 
