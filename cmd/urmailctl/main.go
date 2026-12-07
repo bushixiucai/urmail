@@ -48,6 +48,7 @@ Usage:
   urmailctl recover-pending        recover a private pending agent journal while fenced (no service restart)
   urmailctl upgrade fence|hold|release|status|resume|rollback|run-installer|check-installer-lease [OPTIONS]
   urmailctl upgrade-check --target VER [--contracts-file JSON] [--json]
+  urmailctl plugin pack|install|seed|list|enable|disable|rollback|remove|trust|catalog [OPTIONS]
   urmailctl apikey create|list|revoke [OPTIONS]
   urmailctl auth|login|logout|profile [OPTIONS]
 `

@@ -19,11 +19,18 @@ type CompatReconcileHooks interface {
 	OnPluginsChanged(ctx context.Context, pluginIDs []string) error
 }
 
+// CompatAutoUpdateHooks is an optional extension of CompatReconcileHooks that
+// fetches compatible updates for plugins with auto_update enabled during boot reconciliation (D-E14).
+type CompatAutoUpdateHooks interface {
+	FindAndFetchCompatibleUpdate(ctx context.Context, pl PluginRecord, core contracts.CoreContracts) (archiveBytes []byte, newVersion string, found bool, err error)
+}
+
 // BootReconcileResult summarizes actions taken by ReconcileBootCompatibility.
 type BootReconcileResult struct {
 	CheckedCount   int      `json:"checked_count"`
 	DisabledIDs    []string `json:"disabled_ids,omitempty"`
 	RestoredIDs    []string `json:"restored_ids,omitempty"`
+	AutoUpgraded   []string `json:"auto_upgraded,omitempty"`
 	SafeModeStages []string `json:"safe_mode_stages,omitempty"`
 }
 
@@ -69,6 +76,44 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 				SyncSubscriptionsAndHooks: true,
 			}); err != nil {
 				return res, err
+			}
+
+			if p.AutoUpdate && hooks != nil {
+				if auHooks, ok := hooks.(CompatAutoUpdateHooks); ok {
+					archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, p, core)
+					if fetchErr == nil && found && len(archiveBytes) > 0 {
+						if _, instErr := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{AllowUnsigned: false}, core); instErr == nil {
+							if updated, getErr := s.store.GetPlugin(ctx, p.ID); getErr == nil {
+								switch updated.Status {
+								case StatusReadyToRestore:
+									if _, restErr := s.restorePluginWithCore(ctx, p.ID, false, nil, nil, nil, core); restErr == nil {
+										res.AutoUpgraded = append(res.AutoUpgraded, p.ID)
+										changedIDs = append(changedIDs, p.ID)
+										_ = hooks.ResolveAlert(ctx, "plugin_incompatible:"+p.ID)
+										_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgraded", p.ID, map[string]any{
+											"from_version": p.Version,
+											"to_version":   newVersion,
+											"core_version": core.UrmailVersion,
+										})
+										continue
+									}
+								case StatusPendingReapproval:
+									changedIDs = append(changedIDs, p.ID)
+									_ = hooks.UpsertAlert(ctx, "plugin_pending_reapproval:"+p.ID, "warning",
+										fmt.Sprintf("Plugin %s (%s -> %s) requires re-approval after auto-upgrade due to expanded permissions", p.ID, p.Version, newVersion),
+										map[string]any{"plugin_id": p.ID, "from_version": p.Version, "to_version": newVersion, "core_version": core.UrmailVersion},
+									)
+									_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgrade_pending_reapproval", p.ID, map[string]any{
+										"from_version": p.Version,
+										"to_version":   newVersion,
+										"core_version": core.UrmailVersion,
+									})
+									continue
+								}
+							}
+						}
+					}
+				}
 			}
 
 			res.DisabledIDs = append(res.DisabledIDs, p.ID)
@@ -145,6 +190,7 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 
 	slices.Sort(res.DisabledIDs)
 	slices.Sort(res.RestoredIDs)
+	slices.Sort(res.AutoUpgraded)
 	slices.Sort(res.SafeModeStages)
 
 	if len(changedIDs) > 0 && hooks != nil {
@@ -156,6 +202,10 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 // RestorePlugin restores a plugin from disabled_incompatible, ready_to_restore, or
 // pending_reapproval after verifying compatibility and permission approval.
 func (s *Service) RestorePlugin(ctx context.Context, pluginID string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string) (PluginRecord, error) {
+	return s.restorePluginWithCore(ctx, pluginID, approveExpanded, approvedScopes, approvedHosts, approvedHostCaps, s.CoreContracts())
+}
+
+func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string, core contracts.CoreContracts) (PluginRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
@@ -173,7 +223,6 @@ func (s *Service) RestorePlugin(ctx context.Context, pluginID string, approveExp
 		return PluginRecord{}, err
 	}
 
-	core := s.CoreContracts()
 	report := evaluateManifestCompat(core, p.Manifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{

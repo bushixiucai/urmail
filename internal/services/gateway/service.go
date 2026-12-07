@@ -23,6 +23,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	mailsync "github.com/bushixiucai/urmail/internal/services/mailbox/sync"
 	"github.com/bushixiucai/urmail/internal/services/mcp"
@@ -48,6 +49,7 @@ type Options struct {
 	MCP                 *mcp.Server
 	MCPResourceBaseURL  string
 	CoreVersion         string
+	BundledPluginsDir   string
 	UrmaildTransport    http.RoundTripper
 }
 
@@ -65,6 +67,7 @@ type Service struct {
 	mcpServer          *mcp.Server
 	mcpResourceBaseURL string
 	coreVersion        string
+	bundledPluginsDir  string
 	pool               *pgxpool.Pool
 	platformPool       *pgxpool.Pool
 	relay              *outbox.Relay
@@ -141,6 +144,17 @@ func New(opts Options) (*Service, error) {
 		})
 	}
 
+	bundledPluginsDir := strings.TrimSpace(opts.BundledPluginsDir)
+	if bundledPluginsDir == "" && openAPI != nil {
+		bundledPluginsDir = strings.TrimSpace(openAPI.BundledPluginsDir)
+	}
+	if bundledPluginsDir == "" {
+		bundledPluginsDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	}
+	if bundledPluginsDir == "" {
+		bundledPluginsDir = catalog.DefaultBundledDir
+	}
+
 	s := &Service{
 		listenAddr:         addr,
 		databaseURL:        opts.DatabaseURL,
@@ -153,6 +167,7 @@ func New(opts Options) (*Service, error) {
 		mcpServer:          mcpServer,
 		mcpResourceBaseURL: opts.MCPResourceBaseURL,
 		coreVersion:        coreVer,
+		bundledPluginsDir:  bundledPluginsDir,
 		urmaildTransport:   opts.UrmaildTransport,
 		pool:               pool,
 		platformPool:       platformPool,

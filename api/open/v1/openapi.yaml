@@ -1371,6 +1371,124 @@ paths:
         "200":
           description: Safe mode acknowledged
 
+  /plugins/trusted-publishers:
+    get:
+      operationId: listTrustedPublishers
+      summary: List trusted plugin publishers (platform admin)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Trusted publishers list
+    post:
+      operationId: addTrustedPublisher
+      summary: Add or update a trusted plugin publisher (platform admin)
+      tags: [Plugins]
+      responses:
+        "201":
+          description: Trusted publisher added
+
+  /plugins/trusted-publishers/{publisher}/revoke:
+    post:
+      operationId: revokeTrustedPublisher
+      summary: Revoke a trusted plugin publisher and disable its plugins (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: publisher
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Trusted publisher revoked
+
+  /plugins/catalog-sources:
+    get:
+      operationId: listCatalogSources
+      summary: List configured signed catalog sources (platform admin)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Catalog sources list
+    post:
+      operationId: addCatalogSource
+      summary: Add a signed catalog source (platform admin)
+      tags: [Plugins]
+      responses:
+        "201":
+          description: Catalog source added
+
+  /plugins/catalog-sources/{id}:
+    delete:
+      operationId: deleteCatalogSource
+      summary: Delete a catalog source (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: Catalog source deleted
+
+  /plugins/catalog-sources/{id}/sync:
+    post:
+      operationId: syncCatalogSource
+      summary: Fetch and verify a signed catalog source index (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Catalog source synchronized
+
+  /plugins/catalog-updates:
+    get:
+      operationId: listCatalogUpdates
+      summary: Discover compatible plugin updates from synced catalogs and bundled packages (platform admin)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Available catalog updates
+
+  /plugins/{id}/auto-update:
+    post:
+      operationId: setPluginAutoUpdate
+      summary: Toggle per-plugin compatibility auto-update setting (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Auto-update preference updated
+
+  /plugins/{id}/upgrade-from-catalog:
+    post:
+      operationId: upgradePluginFromCatalog
+      summary: Download and install a compatible update from catalog or bundled packages (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin upgraded from catalog
+
 components:
   responses:
     BadRequest:

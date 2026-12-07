@@ -33,6 +33,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
@@ -182,7 +183,15 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return nil, nil, nil, nil, err
 	}
 	pluginSvc.SetCoreVersion(normalizeCoreVersion(opts.CoreVersion))
-	autoImportBundledPlugins(ctx, logger, pluginSvc)
+	bundledDir := strings.TrimSpace(opts.BundledPluginsDir)
+	if bundledDir == "" {
+		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	}
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
+	seedBundledPluginsIfEmpty(ctx, logger, pluginSvc, bundledDir)
+	catalogSvc := catalog.NewService(catalog.NewPGStore(platformPool), nil)
 
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
 		Store: marketplace.NewPGStore(pool),
@@ -266,6 +275,8 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Grants:             grantsSvc,
 		Webhooks:           webhookDispatcher,
 		Plugins:            pluginSvc,
+		Catalog:            catalogSvc,
+		BundledPluginsDir:  bundledDir,
 		Marketplace:        marketplaceSvc,
 		Ops:                opsSvc,
 		SessionResolver:    sessionResolver,
@@ -285,18 +296,28 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	return deps, pool, platformPool, relay, nil
 }
 
-func autoImportBundledPlugins(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service) {
+func seedBundledPluginsIfEmpty(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service, dir string) {
 	if pluginSvc == nil {
 		return
 	}
-	dir := strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
-	if dir == "" {
-		dir = "/usr/share/urmail/plugins"
+	existing, err := pluginSvc.ListPlugins(ctx)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("list plugins before bundled seed failed", zap.Error(err))
+		}
+		return
+	}
+	if len(existing) > 0 {
+		return
+	}
+	if strings.TrimSpace(dir) == "" {
+		dir = catalog.DefaultBundledDir
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	allowUnsigned := plugin.IsExtensionDevMode()
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".urplug") {
 			continue
@@ -309,9 +330,9 @@ func autoImportBundledPlugins(ctx context.Context, logger *zap.Logger, pluginSvc
 			}
 			continue
 		}
-		if _, err := pluginSvc.InstallPackage(ctx, archiveBytes, true); err != nil {
+		if _, err := pluginSvc.InstallPackage(ctx, archiveBytes, allowUnsigned); err != nil {
 			if logger != nil {
-				logger.Debug("bundled plugin auto-import skipped", zap.String("file", entry.Name()), zap.Error(err))
+				logger.Debug("bundled plugin seed skipped", zap.String("file", entry.Name()), zap.Error(err))
 			}
 		}
 	}
@@ -1291,11 +1312,20 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 		return nil
 	}
 	coreVer := normalizeCoreVersion(s.coreVersion)
+	bundledDir := strings.TrimSpace(s.bundledPluginsDir)
+	if bundledDir == "" && s.openAPI != nil {
+		bundledDir = strings.TrimSpace(s.openAPI.BundledPluginsDir)
+	}
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
 	hooks := &bootCompatHooks{
-		pool:      s.platformPool,
-		auditor:   s.openAPI.PluginAuditor,
-		logger:    s.logger,
-		onChanged: onChanged,
+		pool:       s.platformPool,
+		auditor:    s.openAPI.PluginAuditor,
+		catalog:    s.openAPI.Catalog,
+		bundledDir: bundledDir,
+		logger:     s.logger,
+		onChanged:  onChanged,
 	}
 	res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, contracts.CurrentCoreContracts(coreVer), hooks)
 	if err != nil {
@@ -1314,10 +1344,42 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 }
 
 type bootCompatHooks struct {
-	pool      *pgxpool.Pool
-	auditor   PluginAuditor
-	logger    *zap.Logger
-	onChanged func(context.Context)
+	pool       *pgxpool.Pool
+	auditor    PluginAuditor
+	catalog    *catalog.Service
+	bundledDir string
+	logger     *zap.Logger
+	onChanged  func(context.Context)
+}
+
+var _ plugin.CompatAutoUpdateHooks = (*bootCompatHooks)(nil)
+
+func (h *bootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl plugin.PluginRecord, core contracts.CoreContracts) ([]byte, string, bool, error) {
+	if h == nil || h.catalog == nil {
+		return nil, "", false, nil
+	}
+	bundledDir := strings.TrimSpace(h.bundledDir)
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
+	updates, err := h.catalog.AvailableUpdates(ctx, []catalog.InstalledSummary{{
+		ID:           pl.ID,
+		Kind:         catalog.KindPlugin,
+		Version:      pl.Version,
+		Incompatible: true,
+	}}, core, bundledDir)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if len(updates) == 0 {
+		return nil, "", false, nil
+	}
+	upd := updates[0]
+	archiveBytes, err := h.catalog.DownloadRelease(ctx, upd.Release)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return archiveBytes, upd.Release.Version, true, nil
 }
 
 func (h *bootCompatHooks) UpsertAlert(ctx context.Context, alertKey, _ /* severity */, _ /* summary */ string, _ any) error {

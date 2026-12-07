@@ -207,7 +207,14 @@ func TestPluginCLI_PackTrustInstallLifecycle(t *testing.T) {
 		t.Fatal("expected error installing unsigned package without --allow-unsigned")
 	}
 
-	// Installing unsigned with --allow-unsigned succeeds.
+	// Installing unsigned with --allow-unsigned must fail when URMAIL_EXTENSION_DEV_MODE is unset (D-E13).
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", pkgV1}, &out, store); err == nil {
+		t.Fatal("expected error installing unsigned package with --allow-unsigned when URMAIL_EXTENSION_DEV_MODE is unset")
+	}
+
+	// Installing unsigned with --allow-unsigned succeeds when URMAIL_EXTENSION_DEV_MODE=1.
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
 	if err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", pkgV1}, &out, store); err != nil {
 		t.Fatalf("install --allow-unsigned failed: %v", err)
 	}
@@ -360,6 +367,7 @@ func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
 		t.Fatalf("pack failed: %v", err)
 	}
 
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
 	out.Reset()
 	err := runPluginWithStore(ctx, []string{"install", "--allow-unsigned", pkgPath}, &out, store)
 	var compatErr *plugin.CompatibilityError
@@ -376,5 +384,58 @@ func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
 	}
 	if got := store.plugins["future-plugin"].Status; got != plugin.StatusDisabledIncompatible {
 		t.Fatalf("expected status %q, got %q", plugin.StatusDisabledIncompatible, got)
+	}
+}
+
+func TestPluginSeedCmd(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	seedDir := filepath.Join(tmp, "plugins")
+	if err := os.MkdirAll(seedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := filepath.Join(tmp, "src")
+	writeTestPluginDir(t, srcDir, "1.0.0")
+	pkgPath := filepath.Join(seedDir, "sample-bot-1.0.0.urplug")
+
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", pkgPath}, &out, newMemPluginCLIStore()); err != nil {
+		t.Fatalf("pack failed: %v", err)
+	}
+
+	store := newMemPluginCLIStore()
+
+	// Unsigned seed must fail when URMAIL_EXTENSION_DEV_MODE is unset.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"seed", "--dir", seedDir}, &out, store); err == nil {
+		t.Fatal("expected seed of unsigned plugin to fail when URMAIL_EXTENSION_DEV_MODE is unset")
+	}
+
+	// With URMAIL_EXTENSION_DEV_MODE=1, seed installs when DB is empty.
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"seed", "--dir", seedDir}, &out, store); err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "seeded plugin sample-bot@1.0.0") {
+		t.Fatalf("unexpected seed output: %q", out.String())
+	}
+
+	// Subsequent seed without --force skips when DB is non-empty.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"seed", "--dir", seedDir}, &out, store); err != nil {
+		t.Fatalf("second seed failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "already seeded") {
+		t.Fatalf("expected already seeded message, got %q", out.String())
+	}
+
+	// Seed with --force re-seeds even when DB is non-empty.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"seed", "--dir", seedDir, "--force"}, &out, store); err != nil {
+		t.Fatalf("seed --force failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "seeded plugin sample-bot@1.0.0") {
+		t.Fatalf("unexpected seed --force output: %q", out.String())
 	}
 }

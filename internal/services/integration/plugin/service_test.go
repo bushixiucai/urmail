@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -252,6 +253,7 @@ func (m *memoryStore) SavePackage(_ context.Context, pkg PackageRecord) (Package
 			ID:          pkg.PluginID,
 			InstalledAt: pkg.InstalledAt,
 			Status:      "stopped",
+			AutoUpdate:  pkg.Publisher == OfficialPublisher,
 		}
 	}
 	existing.Version = pkg.Version
@@ -381,7 +383,11 @@ func (m *memoryStore) UpsertTrustedPublisher(_ context.Context, rec TrustedPubli
 	defer m.mu.Unlock()
 	if existing, ok := m.trustedPublishers[rec.Publisher]; ok {
 		rec.Builtin = existing.Builtin
+		if rec.AddedBy == nil {
+			rec.AddedBy = existing.AddedBy
+		}
 	}
+	rec.RevokedAt = nil
 	m.trustedPublishers[rec.Publisher] = rec
 	return rec, nil
 }
@@ -1045,6 +1051,53 @@ func (m *memoryStore) AckHookStageSafeMode(_ context.Context, stage string, acto
 	return nil
 }
 
+func (m *memoryStore) RevokeTrustedPublisher(_ context.Context, publisher string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if publisher == OfficialPublisher {
+		return nil, ErrBuiltinPublisherImmutable
+	}
+	rec, ok := m.trustedPublishers[publisher]
+	if !ok {
+		return nil, ErrUntrustedPublisher
+	}
+	if rec.Builtin {
+		return nil, ErrBuiltinPublisherImmutable
+	}
+	now := time.Now().UTC()
+	rec.RevokedAt = &now
+	m.trustedPublishers[publisher] = rec
+
+	var disabledIDs []string
+	for id, p := range m.plugins {
+		if p.Publisher == publisher && p.Enabled {
+			p.Enabled = false
+			p.Status = StatusDisabledIncompatible
+			p.LastError = "trusted publisher revoked"
+			p.UpdatedAt = now
+			m.plugins[id] = p
+			m.hookSyncEnabled[id] = false
+			m.notifications = append(m.notifications, id)
+			disabledIDs = append(disabledIDs, id)
+		}
+	}
+	slices.Sort(disabledIDs)
+	return disabledIDs, nil
+}
+
+func (m *memoryStore) SetPluginAutoUpdate(_ context.Context, pluginID string, autoUpdate bool) (PluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	p.AutoUpdate = autoUpdate
+	p.UpdatedAt = time.Now().UTC()
+	m.plugins[pluginID] = p
+	return p, nil
+}
+
 func TestInstallPackageWithOptionsCheck1(t *testing.T) {
 	ctx := context.Background()
 	store := newMemoryStore()
@@ -1176,5 +1229,167 @@ func TestInstallPackageWithOptionsCheck1(t *testing.T) {
 	}
 	if p.Status != StatusPendingReapproval || p.Enabled {
 		t.Fatalf("expected pending_reapproval, got %+v", p)
+	}
+}
+
+func TestTrustedPublisherRevocationAndDevMode(t *testing.T) {
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "")
+	if IsExtensionDevMode() {
+		t.Fatal("expected IsExtensionDevMode() == false when unset")
+	}
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
+	if !IsExtensionDevMode() {
+		t.Fatal("expected IsExtensionDevMode() == true when URMAIL_EXTENSION_DEV_MODE=1")
+	}
+
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	pubB64, privKey, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	actorID := int64(99)
+	tp, err := svc.AddTrustedPublisherWithActor(ctx, "partner-pub", pubB64, false, &actorID)
+	if err != nil {
+		t.Fatalf("AddTrustedPublisherWithActor: %v", err)
+	}
+	if tp.AddedBy == nil || *tp.AddedBy != actorID || tp.RevokedAt != nil {
+		t.Fatalf("unexpected trusted publisher record: %+v", tp)
+	}
+
+	// Built-in official publisher cannot be revoked.
+	if _, err := svc.RevokeTrustedPublisher(ctx, OfficialPublisher); !errors.Is(err, ErrBuiltinPublisherImmutable) {
+		t.Fatalf("expected ErrBuiltinPublisherImmutable, got %v", err)
+	}
+
+	buildSignedPkg := func(version string) []byte {
+		mRaw := []byte(fmt.Sprintf(`{
+			"id": "revokable-plugin",
+			"version": %q,
+			"publisher": "partner-pub",
+			"scopes": ["ops:read"],
+			"events": [],
+			"config_schema": {"type": "object"}
+		}`, version))
+		b, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: mRaw,
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, privKey)
+		if err != nil {
+			t.Fatalf("PackArchive: %v", err)
+		}
+		return b
+	}
+
+	if _, err := svc.InstallPackage(ctx, buildSignedPkg("1.0.0"), false); err != nil {
+		t.Fatalf("InstallPackage 1.0.0: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "revokable-plugin", []string{"ops:read"}, nil); err != nil {
+		t.Fatalf("EnablePlugin: %v", err)
+	}
+
+	disabledIDs, err := svc.RevokeTrustedPublisher(ctx, "partner-pub")
+	if err != nil {
+		t.Fatalf("RevokeTrustedPublisher: %v", err)
+	}
+	if !slices.Equal(disabledIDs, []string{"revokable-plugin"}) {
+		t.Fatalf("disabledIDs = %v, want [revokable-plugin]", disabledIDs)
+	}
+
+	gotTP, err := svc.GetTrustedPublisher(ctx, "partner-pub")
+	if err != nil || gotTP.RevokedAt == nil {
+		t.Fatalf("expected RevokedAt set, got %+v err=%v", gotTP, err)
+	}
+
+	p, err := svc.GetPlugin(ctx, "revokable-plugin")
+	if err != nil {
+		t.Fatalf("GetPlugin: %v", err)
+	}
+	if p.Enabled || p.Status != StatusDisabledIncompatible || p.LastError != "trusted publisher revoked" {
+		t.Fatalf("expected disabled plugin after publisher revocation, got %+v", p)
+	}
+	if store.hookSyncEnabled["revokable-plugin"] {
+		t.Fatal("expected hookSyncEnabled=false after publisher revocation")
+	}
+
+	// New installs from revoked publisher must be rejected.
+	if _, err := svc.InstallPackage(ctx, buildSignedPkg("1.1.0"), false); !errors.Is(err, ErrUntrustedPublisher) {
+		t.Fatalf("expected ErrUntrustedPublisher for revoked publisher, got %v", err)
+	}
+}
+
+func TestPluginAutoUpdateDefaultsAndToggle(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	buildArchive := func(id, version, publisher string) []byte {
+		mRaw := []byte(fmt.Sprintf(`{
+			"id": %q,
+			"version": %q,
+			"publisher": %q,
+			"scopes": [],
+			"events": [],
+			"config_schema": {"type": "object"}
+		}`, id, version, publisher))
+		b, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: mRaw,
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, nil)
+		if err != nil {
+			t.Fatalf("PackArchive: %v", err)
+		}
+		return b
+	}
+
+	// Official plugin defaults to auto_update = true.
+	if _, err := svc.InstallPackage(ctx, buildArchive("official-ext", "1.0.0", OfficialPublisher), true); err != nil {
+		t.Fatalf("InstallPackage official: %v", err)
+	}
+	offRec, err := svc.GetPlugin(ctx, "official-ext")
+	if err != nil || !offRec.AutoUpdate {
+		t.Fatalf("expected official plugin AutoUpdate=true, got %+v err=%v", offRec, err)
+	}
+
+	// Third-party plugin defaults to auto_update = false.
+	if _, err := svc.InstallPackage(ctx, buildArchive("third-party-ext", "1.0.0", "partner-pub"), true); err != nil {
+		t.Fatalf("InstallPackage third-party: %v", err)
+	}
+	tpRec, err := svc.GetPlugin(ctx, "third-party-ext")
+	if err != nil || tpRec.AutoUpdate {
+		t.Fatalf("expected third-party plugin AutoUpdate=false, got %+v err=%v", tpRec, err)
+	}
+
+	// Toggle third-party to true and verify upgrade preserves it.
+	toggled, err := svc.SetPluginAutoUpdate(ctx, "third-party-ext", true)
+	if err != nil || !toggled.AutoUpdate {
+		t.Fatalf("SetPluginAutoUpdate(true): %+v err=%v", toggled, err)
+	}
+	if _, err := svc.InstallPackage(ctx, buildArchive("third-party-ext", "1.1.0", "partner-pub"), true); err != nil {
+		t.Fatalf("InstallPackage upgrade: %v", err)
+	}
+	afterUpgrade, err := svc.GetPlugin(ctx, "third-party-ext")
+	if err != nil || !afterUpgrade.AutoUpdate {
+		t.Fatalf("expected AutoUpdate=true preserved across upgrade, got %+v err=%v", afterUpgrade, err)
+	}
+
+	// Toggle official to false and verify upgrade preserves it.
+	if _, err := svc.SetPluginAutoUpdate(ctx, "official-ext", false); err != nil {
+		t.Fatalf("SetPluginAutoUpdate(false): %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, buildArchive("official-ext", "1.1.0", OfficialPublisher), true); err != nil {
+		t.Fatalf("InstallPackage official upgrade: %v", err)
+	}
+	afterOffUpgrade, err := svc.GetPlugin(ctx, "official-ext")
+	if err != nil || afterOffUpgrade.AutoUpdate {
+		t.Fatalf("expected AutoUpdate=false preserved across upgrade, got %+v err=%v", afterOffUpgrade, err)
 	}
 }

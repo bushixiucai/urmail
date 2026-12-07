@@ -3,7 +3,11 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
@@ -20,6 +25,7 @@ type compatMemPluginStore struct {
 	*memPluginStore
 	packages       map[string][]plugin.PackageRecord
 	safeModeStages map[string]plugin.HookStageSafeModeRecord
+	publishers     map[string]plugin.TrustedPublisherRecord
 }
 
 var (
@@ -30,6 +36,18 @@ var (
 
 func (m *compatMemPluginStore) SavePackage(_ context.Context, pkg plugin.PackageRecord) (plugin.PackageRecord, error) {
 	m.packages[pkg.PluginID] = append(m.packages[pkg.PluginID], pkg)
+	pl, ok := m.plugins[pkg.PluginID]
+	if !ok {
+		pl = plugin.PluginRecord{
+			ID:        pkg.PluginID,
+			Publisher: pkg.Publisher,
+		}
+	}
+	pl.Version = pkg.Version
+	pl.ActiveVersion = pkg.Version
+	pl.ImageDigest = pkg.Digest
+	pl.Manifest = pkg.Manifest
+	m.plugins[pkg.PluginID] = pl
 	return pkg, nil
 }
 func (m *compatMemPluginStore) ListPackages(_ context.Context, pluginID string) ([]plugin.PackageRecord, error) {
@@ -83,16 +101,64 @@ func (m *compatMemPluginStore) SetConfigEncryptedV2(_ context.Context, _, _ stri
 	return nil
 }
 func (m *compatMemPluginStore) UpsertTrustedPublisher(_ context.Context, rec plugin.TrustedPublisherRecord) (plugin.TrustedPublisherRecord, error) {
+	if m.publishers == nil {
+		m.publishers = make(map[string]plugin.TrustedPublisherRecord)
+	}
+	rec.RevokedAt = nil
+	m.publishers[rec.Publisher] = rec
 	return rec, nil
 }
 func (m *compatMemPluginStore) ListTrustedPublishers(_ context.Context) ([]plugin.TrustedPublisherRecord, error) {
-	return nil, nil
+	out := make([]plugin.TrustedPublisherRecord, 0, len(m.publishers))
+	for _, p := range m.publishers {
+		out = append(out, p)
+	}
+	return out, nil
 }
-func (m *compatMemPluginStore) GetTrustedPublisher(_ context.Context, _ string) (plugin.TrustedPublisherRecord, error) {
-	return plugin.TrustedPublisherRecord{}, plugin.ErrUntrustedPublisher
+func (m *compatMemPluginStore) GetTrustedPublisher(_ context.Context, publisher string) (plugin.TrustedPublisherRecord, error) {
+	p, ok := m.publishers[publisher]
+	if !ok {
+		return plugin.TrustedPublisherRecord{}, plugin.ErrUntrustedPublisher
+	}
+	return p, nil
 }
-func (m *compatMemPluginStore) DeleteTrustedPublisher(_ context.Context, _ string) error {
+func (m *compatMemPluginStore) DeleteTrustedPublisher(_ context.Context, publisher string) error {
+	if p, ok := m.publishers[publisher]; ok && p.Builtin {
+		return plugin.ErrBuiltinPublisherImmutable
+	}
+	delete(m.publishers, publisher)
 	return nil
+}
+func (m *compatMemPluginStore) RevokeTrustedPublisher(_ context.Context, publisher string) ([]string, error) {
+	p, ok := m.publishers[publisher]
+	if !ok {
+		return nil, plugin.ErrUntrustedPublisher
+	}
+	if p.Builtin {
+		return nil, plugin.ErrBuiltinPublisherImmutable
+	}
+	now := time.Now().UTC()
+	p.RevokedAt = &now
+	m.publishers[publisher] = p
+	var disabled []string
+	for id, pl := range m.plugins {
+		if pl.Publisher == publisher && pl.Enabled {
+			pl.Enabled = false
+			pl.Status = plugin.StatusStopped
+			m.plugins[id] = pl
+			disabled = append(disabled, id)
+		}
+	}
+	return disabled, nil
+}
+func (m *compatMemPluginStore) SetPluginAutoUpdate(_ context.Context, pluginID string, autoUpdate bool) (plugin.PluginRecord, error) {
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return plugin.PluginRecord{}, plugin.ErrPluginNotFound
+	}
+	p.AutoUpdate = autoUpdate
+	m.plugins[pluginID] = p
+	return p, nil
 }
 func (m *compatMemPluginStore) UpsertAccountLink(_ context.Context, rec plugin.AccountLinkRecord) (plugin.AccountLinkRecord, error) {
 	return rec, nil
@@ -189,7 +255,7 @@ func (m *compatMemPluginStore) AckHookStageSafeMode(_ context.Context, stage str
 	return nil
 }
 
-func buildCompatTestArchive(t *testing.T, manifest plugin.Manifest, wasmBytes []byte) []byte {
+func buildCompatTestArchive(t *testing.T, manifest plugin.Manifest, wasmBytes []byte, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	manifestRaw, err := json.Marshal(manifest)
 	if err != nil {
@@ -198,7 +264,7 @@ func buildCompatTestArchive(t *testing.T, manifest plugin.Manifest, wasmBytes []
 	b, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		ManifestRaw: manifestRaw,
 		WasmBytes:   wasmBytes,
-	}, nil)
+	}, priv)
 	if err != nil {
 		t.Fatalf("PackArchive: %v", err)
 	}
@@ -289,7 +355,8 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 				},
 			},
 		},
-		packages: make(map[string][]plugin.PackageRecord),
+		packages:   make(map[string][]plugin.PackageRecord),
+		publishers: make(map[string]plugin.TrustedPublisherRecord),
 		safeModeStages: map[string]plugin.HookStageSafeModeRecord{
 			"smtp.inbound@1": {
 				Stage:  "smtp.inbound@1",
@@ -440,7 +507,44 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("POST /plugins returns 422 PLUGIN_INCOMPATIBLE for incompatible archive", func(t *testing.T) {
+	t.Run("POST /plugins rejects allow_unsigned via web console", func(t *testing.T) {
+		archive := buildCompatTestArchive(t, plugin.Manifest{
+			SchemaVersion: 3,
+			ID:            "unsigned-bot",
+			Name:          "Unsigned Bot",
+			Version:       "1.0.0",
+			Publisher:     "acme",
+			Compatibility: &plugin.CompatibilityManifest{
+				HostABI:       ">=2.0.0 <3.0.0",
+				HostAPI:       ">=1.0.0 <2.0.0",
+				UrmailVersion: ">=1.0.0",
+			},
+			ConfigSchema: json.RawMessage(`{"type":"object"}`),
+		}, []byte("\x00asm\x01\x00\x00\x00"), nil)
+		payload, _ := json.Marshal(map[string]any{
+			"package_b64":    base64.StdEncoding.EncodeToString(archive),
+			"allow_unsigned": true,
+		})
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for allow_unsigned via console, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("POST /plugins returns 422 PLUGIN_INCOMPATIBLE for incompatible signed archive", func(t *testing.T) {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("generate key: %v", err)
+		}
+		store.publishers["acme"] = plugin.TrustedPublisherRecord{
+			Publisher:    "acme",
+			PublicKeyB64: base64.StdEncoding.EncodeToString(pub),
+		}
 		archive := buildCompatTestArchive(t, plugin.Manifest{
 			SchemaVersion: 3,
 			ID:            "future-bot",
@@ -453,10 +557,9 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 				UrmailVersion: ">=1.0.0",
 			},
 			ConfigSchema: json.RawMessage(`{"type":"object"}`),
-		}, []byte("\x00asm\x01\x00\x00\x00"))
+		}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 		payload, _ := json.Marshal(map[string]any{
-			"package_b64":    base64.StdEncoding.EncodeToString(archive),
-			"allow_unsigned": true,
+			"package_b64": base64.StdEncoding.EncodeToString(archive),
 		})
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", bytes.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer session-tok")
@@ -479,4 +582,297 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 			t.Fatalf("expected compatibility_report in i18n_params, got %v", prob["i18n_params"])
 		}
 	})
+}
+
+type memCatalogStore struct {
+	nextID  int64
+	sources map[int64]catalog.SourceRecord
+}
+
+func newMemCatalogStore() *memCatalogStore {
+	return &memCatalogStore{nextID: 1, sources: make(map[int64]catalog.SourceRecord)}
+}
+
+func (m *memCatalogStore) AddSource(_ context.Context, src catalog.SourceRecord) (catalog.SourceRecord, error) {
+	id := m.nextID
+	m.nextID++
+	src.ID = id
+	src.CreatedAt = time.Now().UTC()
+	m.sources[id] = src
+	return src, nil
+}
+
+func (m *memCatalogStore) GetSource(_ context.Context, id int64) (catalog.SourceRecord, error) {
+	src, ok := m.sources[id]
+	if !ok {
+		return catalog.SourceRecord{}, catalog.ErrSourceNotFound
+	}
+	return src, nil
+}
+
+func (m *memCatalogStore) ListSources(_ context.Context) ([]catalog.SourceRecord, error) {
+	out := make([]catalog.SourceRecord, 0, len(m.sources))
+	for _, src := range m.sources {
+		out = append(out, src)
+	}
+	return out, nil
+}
+
+func (m *memCatalogStore) DeleteSource(_ context.Context, id int64) error {
+	if _, ok := m.sources[id]; !ok {
+		return catalog.ErrSourceNotFound
+	}
+	delete(m.sources, id)
+	return nil
+}
+
+func (m *memCatalogStore) UpdateSourceSync(_ context.Context, id int64, cachedIndex json.RawMessage, syncedAt *time.Time, lastError string) error {
+	src, ok := m.sources[id]
+	if !ok {
+		return catalog.ErrSourceNotFound
+	}
+	if cachedIndex != nil {
+		src.CachedIndex = cachedIndex
+	}
+	src.LastSyncedAt = syncedAt
+	src.LastError = lastError
+	m.sources[id] = src
+	return nil
+}
+
+func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+
+	archiveV2 := buildCompatTestArchive(t, plugin.Manifest{
+		SchemaVersion: 3,
+		ID:            "sample-bot",
+		Name:          "Sample Bot",
+		Version:       "2.0.0",
+		Publisher:     "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{
+			HostABI:       ">=2.0.0 <3.0.0",
+			HostAPI:       ">=1.0.0 <2.0.0",
+			UrmailVersion: ">=1.0.0",
+		},
+		ConfigSchema: json.RawMessage(`{"type":"object"}`),
+	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
+	sum := sha256.Sum256(archiveV2)
+	archiveDigest := "sha256:" + hex.EncodeToString(sum[:])
+
+	srvURL := "https://catalog.example.test"
+	indexBytes, _ := json.Marshal(catalog.Index{
+		SchemaVersion: 1,
+		GeneratedAt:   time.Now().UTC(),
+		Publisher:     "partner-pub",
+		Plugins: []catalog.CatalogItem{{
+			ID:        "sample-bot",
+			Name:      "Sample Bot",
+			Kind:      catalog.KindPlugin,
+			Publisher: "partner-pub",
+			Releases: []catalog.ReleaseEntry{{
+				Version:     "2.0.0",
+				Digest:      archiveDigest,
+				DownloadURL: srvURL + "/sample-bot-2.0.0.urplug",
+				PublishedAt: time.Now().UTC(),
+				Compatibility: &catalog.CatalogCompatibility{
+					HostABI:       ">=2.0.0 <3.0.0",
+					HostAPI:       ">=1.0.0 <2.0.0",
+					UrmailVersion: ">=1.0.0",
+				},
+			}},
+		}},
+	})
+	indexSig, err := catalog.SignIndex(indexBytes, priv)
+	if err != nil {
+		t.Fatalf("SignIndex: %v", err)
+	}
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Path {
+			case "/index.json":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.Write(indexBytes)
+			case "/index.json.sig":
+				_, _ = rec.WriteString(indexSig)
+			case "/sample-bot-2.0.0.urplug":
+				_, _ = rec.Write(archiveV2)
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	store := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: map[string]plugin.PluginRecord{
+				"sample-bot": {
+					ID:            "sample-bot",
+					Version:       "1.0.0",
+					ActiveVersion: "1.0.0",
+					Publisher:     "partner-pub",
+					Enabled:       true,
+					Status:        plugin.StatusRunning,
+				},
+			},
+		},
+		packages:       make(map[string][]plugin.PackageRecord),
+		publishers:     make(map[string]plugin.TrustedPublisherRecord),
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+	}
+	pluginSvc, err := plugin.NewService(store, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	catalogSvc := catalog.NewService(newMemCatalogStore(), httpClient)
+
+	svc, err := New(Options{
+		CoreVersion:       "1.0.0",
+		BundledPluginsDir: t.TempDir(),
+		OpenAPI: &OpenAPIDeps{
+			Plugins:           pluginSvc,
+			Catalog:           catalogSvc,
+			BundledPluginsDir: t.TempDir(),
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:   1,
+					TenantID: 1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"plugins:read", "plugins:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Add trusted publisher (requires step-up).
+	addPubBody, _ := json.Marshal(map[string]any{
+		"publisher":      "partner-pub",
+		"public_key_b64": pubB64,
+	})
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/trusted-publishers", bytes.NewReader(addPubBody))
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+	w := httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /trusted-publishers expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 2. List trusted publishers.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/trusted-publishers", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /trusted-publishers expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 3. Add catalog source (requires step-up).
+	addSrcBody, _ := json.Marshal(map[string]any{
+		"name":           "partner-catalog",
+		"index_url":      srvURL + "/index.json",
+		"publisher":      "partner-pub",
+		"public_key_b64": pubB64,
+	})
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/catalog-sources", bytes.NewReader(addSrcBody))
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /catalog-sources expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. Sync catalog source.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/catalog-sources/1/sync", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /catalog-sources/1/sync expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 5. List catalog updates.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/plugins/catalog-updates", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /catalog-updates expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var updResp struct {
+		Updates []catalog.AvailableUpdate `json:"updates"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &updResp); err != nil {
+		t.Fatalf("unmarshal updates: %v", err)
+	}
+	if len(updResp.Updates) != 1 || updResp.Updates[0].Release.Version != "2.0.0" {
+		t.Fatalf("expected 2.0.0 update, got %+v", updResp.Updates)
+	}
+
+	// 6. Toggle auto-update.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/sample-bot/auto-update", bytes.NewBufferString(`{"auto_update":true}`))
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /auto-update expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if !store.plugins["sample-bot"].AutoUpdate {
+		t.Fatal("expected AutoUpdate=true after toggle")
+	}
+
+	// 7. Upgrade from catalog.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/sample-bot/upgrade-from-catalog", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /upgrade-from-catalog expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if store.plugins["sample-bot"].Version != "2.0.0" {
+		t.Fatalf("expected upgraded version 2.0.0, got %s", store.plugins["sample-bot"].Version)
+	}
+
+	// 8. Revoke trusted publisher disables its plugin.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/trusted-publishers/partner-pub/revoke", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /revoke expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if store.plugins["sample-bot"].Enabled {
+		t.Fatal("expected sample-bot to be disabled after publisher revocation")
+	}
+
+	// 9. Delete catalog source.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/plugins/catalog-sources/1", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /catalog-sources/1 expected 204, got %d: %s", w.Code, w.Body.String())
+	}
 }

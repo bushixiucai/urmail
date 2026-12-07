@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +11,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
@@ -19,10 +21,17 @@ type UpgradeCheckPluginLister interface {
 	ListPackages(ctx context.Context, pluginID string) ([]plugin.PackageRecord, error)
 }
 
+// UpgradeCheckCatalogUpdater abstracts signed catalog source and bundled directory update discovery.
+type UpgradeCheckCatalogUpdater interface {
+	AvailableUpdates(ctx context.Context, installed []catalog.InstalledSummary, core contracts.CoreContracts, bundledDir string) ([]catalog.AvailableUpdate, error)
+}
+
 // UpgradeCheckHandler evaluates installed plugins against a target urMail core version.
 type UpgradeCheckHandler struct {
-	PlatformPool *db.Pool
-	Plugins      UpgradeCheckPluginLister
+	PlatformPool      *db.Pool
+	Plugins           UpgradeCheckPluginLister
+	Catalog           UpgradeCheckCatalogUpdater
+	CatalogBundledDir string
 }
 
 // Post handles POST /api/v1/console/system/upgrade-check.
@@ -61,7 +70,19 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 		return
 	}
 
-	report, err := RunUpgradePreflight(c.Request.Context(), lister, targetCore)
+	cat := h.Catalog
+	if cat == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		cat = catalog.NewService(catalog.NewPGStore(h.PlatformPool.Pool), nil)
+	}
+	bundledDir := strings.TrimSpace(h.CatalogBundledDir)
+	if bundledDir == "" {
+		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	}
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
+
+	report, err := RunUpgradePreflightWithCatalog(c.Request.Context(), lister, cat, bundledDir, targetCore)
 	if err != nil {
 		problem.Write(c, problem.InternalError("UPGRADE_CHECK_FAILED", "Internal Server Error", err.Error()))
 		return
@@ -72,6 +93,18 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 // RunUpgradePreflight evaluates all installed plugins against targetCore and discovers
 // compatible stored package updates for any plugins that would be disabled.
 func RunUpgradePreflight(ctx context.Context, lister UpgradeCheckPluginLister, targetCore contracts.CoreContracts) (plugin.UpgradePreflightReport, error) {
+	return RunUpgradePreflightWithCatalog(ctx, lister, nil, "", targetCore)
+}
+
+// RunUpgradePreflightWithCatalog evaluates all installed plugins against targetCore and
+// discovers compatible updates from stored packages, signed catalog sources, and bundledDir.
+func RunUpgradePreflightWithCatalog(
+	ctx context.Context,
+	lister UpgradeCheckPluginLister,
+	cat UpgradeCheckCatalogUpdater,
+	bundledDir string,
+	targetCore contracts.CoreContracts,
+) (plugin.UpgradePreflightReport, error) {
 	plugins, err := lister.ListPlugins(ctx)
 	if err != nil {
 		return plugin.UpgradePreflightReport{}, err
@@ -80,6 +113,10 @@ func RunUpgradePreflight(ctx context.Context, lister UpgradeCheckPluginLister, t
 	out := plugin.UpgradePreflightReport{
 		TargetVersion: targetCore.UrmailVersion,
 	}
+	foundUpdateIDs := make(map[string]bool)
+	willDisableItems := make(map[string]plugin.UpgradePreflightItem)
+	var catalogQueries []catalog.InstalledSummary
+
 	for _, p := range plugins {
 		compatIn := p.Manifest.EffectiveCompatibility()
 		if strings.TrimSpace(compatIn.UrmailVersion) == "" {
@@ -98,22 +135,52 @@ func RunUpgradePreflight(ctx context.Context, lister UpgradeCheckPluginLister, t
 		}
 
 		out.WillDisable = append(out.WillDisable, item)
+		willDisableItems[p.ID] = item
+
+		var foundLocal bool
 		pkgs, err := lister.ListPackages(ctx, p.ID)
-		if err != nil {
-			continue
+		if err == nil {
+			for _, pkg := range pkgs {
+				if pkg.Version == p.Version {
+					continue
+				}
+				pkgIn := pkg.Manifest.EffectiveCompatibility()
+				if strings.TrimSpace(pkgIn.UrmailVersion) == "" {
+					pkgIn.UrmailVersion = "*"
+				}
+				if contracts.EvaluatePlugin(targetCore, pkgIn).Compatible {
+					item.AvailableVersion = pkg.Version
+					out.AvailableUpdates = append(out.AvailableUpdates, item)
+					foundUpdateIDs[p.ID] = true
+					foundLocal = true
+					break
+				}
+			}
 		}
-		for _, pkg := range pkgs {
-			if pkg.Version == p.Version {
-				continue
-			}
-			pkgIn := pkg.Manifest.EffectiveCompatibility()
-			if strings.TrimSpace(pkgIn.UrmailVersion) == "" {
-				pkgIn.UrmailVersion = "*"
-			}
-			if contracts.EvaluatePlugin(targetCore, pkgIn).Compatible {
-				item.AvailableVersion = pkg.Version
+		if !foundLocal && cat != nil {
+			catalogQueries = append(catalogQueries, catalog.InstalledSummary{
+				ID:           p.ID,
+				Kind:         catalog.KindPlugin,
+				Version:      p.Version,
+				Incompatible: true,
+			})
+		}
+	}
+
+	if cat != nil && len(catalogQueries) > 0 {
+		updates, err := cat.AvailableUpdates(ctx, catalogQueries, targetCore, bundledDir)
+		if err == nil {
+			for _, upd := range updates {
+				if foundUpdateIDs[upd.ID] {
+					continue
+				}
+				item, ok := willDisableItems[upd.ID]
+				if !ok {
+					continue
+				}
+				item.AvailableVersion = upd.Release.Version
 				out.AvailableUpdates = append(out.AvailableUpdates, item)
-				break
+				foundUpdateIDs[upd.ID] = true
 			}
 		}
 	}

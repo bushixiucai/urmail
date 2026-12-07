@@ -1,0 +1,120 @@
+package catalog
+
+import (
+	"slices"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+type namedIndex struct {
+	sourceName string
+	index      *Index
+}
+
+// FindBestCompatibleUpdate selects the highest SemVer release across indexes for the
+// given kind and id that is strictly greater than currentVersion (or any compatible
+// version when currentlyIncompatible is true) and passes core compatibility checks.
+func FindBestCompatibleUpdate(
+	indexes []*Index,
+	kind, id, currentVersion string,
+	currentlyIncompatible bool,
+	core contracts.CoreContracts,
+) *ReleaseEntry {
+	named := make([]namedIndex, 0, len(indexes))
+	for _, idx := range indexes {
+		named = append(named, namedIndex{index: idx})
+	}
+	rel, _ := findBestCompatibleUpdateWithSource(named, kind, id, currentVersion, currentlyIncompatible, core)
+	return rel
+}
+
+func findBestCompatibleUpdateWithSource(
+	indexes []namedIndex,
+	kind, id, currentVersion string,
+	currentlyIncompatible bool,
+	core contracts.CoreContracts,
+) (*ReleaseEntry, string) {
+	if kind == "" {
+		kind = KindPlugin
+	}
+
+	curVer, curErr := contracts.ParseSemVer(currentVersion)
+	hasValidCurrent := curErr == nil
+
+	var bestRel *ReleaseEntry
+	var bestVer contracts.SemVer
+	var bestSource string
+
+	for _, ni := range indexes {
+		if ni.index == nil {
+			continue
+		}
+		items := ni.index.Plugins
+		if kind == KindTheme {
+			items = ni.index.Themes
+		}
+
+		for _, item := range items {
+			if item.ID != id {
+				continue
+			}
+			if item.Kind != "" && item.Kind != kind {
+				continue
+			}
+
+			for _, rel := range item.Releases {
+				relVer, err := contracts.ParseSemVer(rel.Version)
+				if err != nil {
+					continue
+				}
+
+				if !currentlyIncompatible {
+					if !hasValidCurrent || contracts.CompareSemVer(relVer, curVer) <= 0 {
+						continue
+					}
+				}
+
+				if !isReleaseCompatible(kind, item.ThemeType, rel, core) {
+					continue
+				}
+
+				if bestRel == nil || contracts.CompareSemVer(relVer, bestVer) > 0 {
+					relCopy := rel
+					bestRel = &relCopy
+					bestVer = relVer
+					bestSource = ni.sourceName
+				}
+			}
+		}
+	}
+
+	return bestRel, bestSource
+}
+
+func isReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contracts.CoreContracts) bool {
+	var compat CatalogCompatibility
+	if rel.Compatibility != nil {
+		compat = *rel.Compatibility
+	}
+
+	if kind == KindTheme {
+		in := contracts.ThemeCompatInput{
+			ThemeType:     themeType,
+			WebmailAPI:    compat.WebmailAPI,
+			ThemeSDK:      compat.ThemeSDK,
+			UrmailVersion: compat.UrmailVersion,
+			TestedUpTo:    compat.TestedUpTo,
+		}
+		return contracts.EvaluateTheme(core, in).Compatible
+	}
+
+	in := contracts.PluginCompatInput{
+		HostABI:          compat.HostABI,
+		HostAPI:          compat.HostAPI,
+		UrmailVersion:    compat.UrmailVersion,
+		TestedUpTo:       compat.TestedUpTo,
+		Hooks:            slices.Clone(rel.Hooks),
+		HostCapabilities: slices.Clone(rel.HostCapabilities),
+	}
+	return contracts.EvaluatePlugin(core, in).Compatible
+}

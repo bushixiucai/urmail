@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
@@ -30,6 +31,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
@@ -65,6 +67,8 @@ type OpenAPIDeps struct {
 	Grants               *grants.Service
 	Webhooks             *webhook.Dispatcher
 	Plugins              *plugin.Service
+	Catalog              *catalog.Service
+	BundledPluginsDir    string
 	Marketplace          *marketplace.Service
 	Ops                  *opsopenapi.Service
 	RateLimiter          *ratelimit.DualLimiter
@@ -1505,7 +1509,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 				out = append(out, item)
 			}
-			c.JSON(http.StatusOK, gin.H{"plugins": out})
+			c.JSON(http.StatusOK, gin.H{"plugins": out, "dev_mode": plugin.IsExtensionDevMode()})
 		})
 
 		authed.POST("/plugins", func(c *gin.Context) {
@@ -1530,6 +1534,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			if req.AllowUnsigned {
+				problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", "unsigned packages are not permitted via web console upload; use urmailctl plugin install --allow-unsigned in development mode"))
 				return
 			}
 			if strings.TrimSpace(req.PackageB64) != "" {
@@ -2010,6 +2018,330 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "uninstall", pluginID, "", authMethod, "")
 			}
 			c.Status(http.StatusNoContent)
+		})
+
+		authed.GET("/plugins/trusted-publishers", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			pubs, err := deps.Plugins.ListTrustedPublishers(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if pubs == nil {
+				pubs = []plugin.TrustedPublisherRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"publishers": pubs})
+		})
+
+		authed.POST("/plugins/trusted-publishers", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			var req struct {
+				Publisher    string `json:"publisher" binding:"required"`
+				PublicKeyB64 string `json:"public_key_b64" binding:"required"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rec, err := deps.Plugins.AddTrustedPublisherWithActor(c.Request.Context(), req.Publisher, req.PublicKeyB64, false, &p.UserID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "trusted_publisher_add", rec.Publisher, rec.PublicKeyB64, authMethod, "")
+			}
+			c.JSON(http.StatusCreated, gin.H{"publisher": rec})
+		})
+
+		authed.POST("/plugins/trusted-publishers/:publisher/revoke", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			publisher := strings.TrimSpace(c.Param("publisher"))
+			if publisher == "" {
+				problem.Write(c, problem.BadRequest("INVALID_PUBLISHER", "Bad Request", "publisher is required"))
+				return
+			}
+			disabledIDs, err := deps.Plugins.RevokeTrustedPublisher(c.Request.Context(), publisher)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if disabledIDs == nil {
+				disabledIDs = []string{}
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "trusted_publisher_revoke", publisher, "", authMethod, "")
+			}
+			c.JSON(http.StatusOK, gin.H{"publisher": publisher, "revoked": true, "disabled_plugins": disabledIDs})
+		})
+
+		authed.GET("/plugins/catalog-sources", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			sources, err := deps.Catalog.ListSources(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if sources == nil {
+				sources = []catalog.SourceRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"sources": sources})
+		})
+
+		authed.POST("/plugins/catalog-sources", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			var req struct {
+				Name         string `json:"name" binding:"required"`
+				IndexURL     string `json:"index_url" binding:"required"`
+				Publisher    string `json:"publisher" binding:"required"`
+				PublicKeyB64 string `json:"public_key_b64" binding:"required"`
+				Enabled      *bool  `json:"enabled"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			enabled := true
+			if req.Enabled != nil {
+				enabled = *req.Enabled
+			}
+			src, err := deps.Catalog.AddSource(c.Request.Context(), catalog.SourceRecord{
+				Name:         req.Name,
+				IndexURL:     req.IndexURL,
+				Publisher:    req.Publisher,
+				PublicKeyB64: req.PublicKeyB64,
+				Enabled:      enabled,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "catalog_source_add", strconv.FormatInt(src.ID, 10), "", authMethod, src.Name)
+			}
+			c.JSON(http.StatusCreated, gin.H{"source": src})
+		})
+
+		authed.DELETE("/plugins/catalog-sources/:id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+			if err != nil || id <= 0 {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid catalog source id"))
+				return
+			}
+			if err := deps.Catalog.DeleteSource(c.Request.Context(), id); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "catalog_source_delete", strconv.FormatInt(id, 10), "", authMethod, "")
+			}
+			c.Status(http.StatusNoContent)
+		})
+
+		authed.POST("/plugins/catalog-sources/:id/sync", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+			if err != nil || id <= 0 {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid catalog source id"))
+				return
+			}
+			idx, err := deps.Catalog.SyncSource(c.Request.Context(), id)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"source_id": id, "index": idx})
+		})
+
+		authed.GET("/plugins/catalog-updates", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			allPlugins, err := deps.Plugins.ListPlugins(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			installed := make([]catalog.InstalledSummary, 0, len(allPlugins))
+			for _, pl := range allPlugins {
+				perms := pl.Manifest.PermissionSnapshot()
+				installed = append(installed, catalog.InstalledSummary{
+					ID:           pl.ID,
+					Kind:         catalog.KindPlugin,
+					Version:      pl.Version,
+					Incompatible: pl.Status == plugin.StatusDisabledIncompatible,
+					Permissions:  &perms,
+				})
+			}
+			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
+			if bundledDir == "" {
+				bundledDir = catalog.DefaultBundledDir
+			}
+			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), installed, core, bundledDir)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if updates == nil {
+				updates = []catalog.AvailableUpdate{}
+			}
+			c.JSON(http.StatusOK, gin.H{"updates": updates})
+		})
+
+		authed.POST("/plugins/:id/auto-update", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			var req struct {
+				AutoUpdate bool `json:"auto_update"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rec, err := deps.Plugins.SetPluginAutoUpdate(c.Request.Context(), pluginID, req.AutoUpdate)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"plugin": rec})
+		})
+
+		authed.POST("/plugins/:id/upgrade-from-catalog", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			pluginID := strings.TrimSpace(c.Param("id"))
+			if pluginID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+				return
+			}
+			pl, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
+			if bundledDir == "" {
+				bundledDir = catalog.DefaultBundledDir
+			}
+			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), []catalog.InstalledSummary{{
+				ID:           pl.ID,
+				Kind:         catalog.KindPlugin,
+				Version:      pl.Version,
+				Incompatible: pl.Status == plugin.StatusDisabledIncompatible,
+			}}, core, bundledDir)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if len(updates) == 0 {
+				problem.Write(c, problem.NotFound("UPDATE_NOT_FOUND", "Not Found", "no compatible catalog update available for plugin"))
+				return
+			}
+			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), updates[0].Release)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
+				AllowUnsigned: false,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "upgrade_from_catalog", pl.ID, pkg.Digest, "", pkg.Version)
+			}
+			updated, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"plugin": updated})
 		})
 	}
 	if deps.Marketplace != nil {
@@ -2511,7 +2843,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, openmail.ErrComplianceGrantRequired),
 		errors.Is(err, openmail.ErrWriteDeniedForAPIKey),
 		errors.Is(err, send.ErrUnauthorized),
-		errors.Is(err, grants.ErrGrantNotFound):
+		errors.Is(err, grants.ErrGrantNotFound),
+		errors.Is(err, plugin.ErrBuiltinPublisherImmutable):
 		problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", err.Error()))
 	case errors.Is(err, admin.ErrNotFound),
 		errors.Is(err, openmail.ErrNotFound),
@@ -2521,6 +2854,7 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, opsopenapi.ErrNotFound),
 		errors.Is(err, plugin.ErrPluginNotFound),
 		errors.Is(err, plugin.ErrSafeModeStageNotFound),
+		errors.Is(err, catalog.ErrSourceNotFound),
 		errors.Is(err, webhook.ErrEndpointNotFound),
 		errors.Is(err, webhook.ErrDeliveryNotFound):
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))
@@ -2559,12 +2893,20 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, plugin.ErrPluginNotEnabled),
 		errors.Is(err, plugin.ErrPackageNotFound),
 		errors.Is(err, plugin.ErrInvalidApprovalDecision),
+		errors.Is(err, plugin.ErrUntrustedPublisher),
+		errors.Is(err, plugin.ErrPackageSignatureInvalid),
+		errors.Is(err, catalog.ErrInvalidSource),
+		errors.Is(err, catalog.ErrInvalidPublicKey),
+		errors.Is(err, catalog.ErrInvalidSignature),
+		errors.Is(err, catalog.ErrDigestMismatch),
 		errors.Is(err, marketplace.ErrInvalidTenantID),
 		errors.Is(err, marketplace.ErrInvalidIndex),
 		errors.Is(err, marketplace.ErrInvalidPublicKey),
 		errors.Is(err, marketplace.ErrInvalidSignature),
 		errors.Is(err, marketplace.ErrIndexExpired):
 		problem.Write(c, problem.BadRequest("BAD_REQUEST", "Bad Request", err.Error()))
+	case errors.Is(err, catalog.ErrFetchFailed):
+		problem.Write(c, problem.New(http.StatusBadGateway, "BAD_GATEWAY", "Bad Gateway", err.Error()))
 	default:
 		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", "internal server error"))
 	}

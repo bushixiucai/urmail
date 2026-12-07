@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Blocks,
   CheckCircle2,
   History,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -57,12 +59,15 @@ import {
 import { JsonSchemaForm } from "./json-schema-form";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
+  CatalogSourceRecord,
+  CatalogUpdateRecord,
   FailedContract,
   HookStageSafeMode,
   PluginActionManifest,
   PluginActionResult,
   PluginPackageVersion,
   PluginRecord,
+  TrustedPublisherRecord,
   UpgradePreflightReport,
 } from "./types";
 
@@ -138,7 +143,25 @@ type StepUpTarget =
   | { kind: "uninstall"; plugin: PluginRecord }
   | { kind: "upload"; file: File }
   | { kind: "ack_safe_mode"; stage: string }
-  | { kind: "restore_reapproval"; plugin: PluginRecord };
+  | { kind: "restore_reapproval"; plugin: PluginRecord }
+  | {
+      kind: "add_catalog_source";
+      payload: {
+        name: string;
+        index_url: string;
+        publisher: string;
+        public_key_b64: string;
+      };
+    }
+  | { kind: "delete_catalog_source"; source: CatalogSourceRecord }
+  | {
+      kind: "add_trusted_publisher";
+      payload: {
+        publisher: string;
+        public_key_b64: string;
+      };
+    }
+  | { kind: "revoke_trusted_publisher"; publisher: string };
 
 export function PluginsSection() {
   const { t } = useTranslation();
@@ -152,8 +175,35 @@ export function PluginsSection() {
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
 
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
+  const [devMode, setDevMode] = useState(false);
+  const [catalogUpdates, setCatalogUpdates] = useState<CatalogUpdateRecord[]>(
+    [],
+  );
+  const [upgradingPluginId, setUpgradingPluginId] = useState<string | null>(
+    null,
+  );
+  const [togglingAutoUpdateId, setTogglingAutoUpdateId] = useState<
+    string | null
+  >(null);
   const [loadingPlugins, setLoadingPlugins] = useState(true);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
+
+  // Catalog & Trust Management Dialog
+  const [catalogTrustOpen, setCatalogTrustOpen] = useState(false);
+  const [catalogSources, setCatalogSources] = useState<CatalogSourceRecord[]>(
+    [],
+  );
+  const [trustedPublishers, setTrustedPublishers] = useState<
+    TrustedPublisherRecord[]
+  >([]);
+  const [loadingCatalogTrust, setLoadingCatalogTrust] = useState(false);
+  const [syncingSourceId, setSyncingSourceId] = useState<string | null>(null);
+  const [newSourceName, setNewSourceName] = useState("");
+  const [newSourceUrl, setNewSourceUrl] = useState("");
+  const [newSourcePublisher, setNewSourcePublisher] = useState("");
+  const [newSourcePublicKey, setNewSourcePublicKey] = useState("");
+  const [newPublisherName, setNewPublisherName] = useState("");
+  const [newPublisherPublicKey, setNewPublisherPublicKey] = useState("");
 
   // Generic JSON Schema plugin config dialog
   const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
@@ -236,15 +286,33 @@ export function PluginsSection() {
     }
   }, []);
 
+  const loadCatalogUpdates = useCallback(async () => {
+    try {
+      const res = await request<
+        { updates?: CatalogUpdateRecord[] } | CatalogUpdateRecord[]
+      >("/api/open/v1/plugins/catalog-updates", { cache: "no-store" });
+      const list = Array.isArray(res) ? res : (res.updates ?? []);
+      setCatalogUpdates(Array.isArray(list) ? list : []);
+    } catch {
+      // Gracefully ignore 404 or unavailable catalog-updates endpoint.
+      setCatalogUpdates([]);
+    }
+  }, []);
+
   const loadPlugins = useCallback(async () => {
     setLoadingPlugins(true);
     setPluginsError(null);
     try {
-      const res = await request<{ plugins?: PluginRecord[] } | PluginRecord[]>(
-        "/api/open/v1/plugins",
-        { cache: "no-store" },
-      );
-      setPlugins(Array.isArray(res) ? res : (res.plugins ?? []));
+      const res = await request<
+        { plugins?: PluginRecord[]; dev_mode?: boolean } | PluginRecord[]
+      >("/api/open/v1/plugins", { cache: "no-store" });
+      if (Array.isArray(res)) {
+        setPlugins(res);
+        setDevMode(false);
+      } else {
+        setPlugins(res.plugins ?? []);
+        setDevMode(res.dev_mode === true);
+      }
     } catch (err: unknown) {
       setPluginsError(errorMessageRef.current(err));
     } finally {
@@ -252,10 +320,38 @@ export function PluginsSection() {
     }
   }, []);
 
+  const loadCatalogAndTrust = useCallback(async () => {
+    setLoadingCatalogTrust(true);
+    try {
+      const [sourcesRes, publishersRes] = await Promise.all([
+        request<{ sources?: CatalogSourceRecord[] } | CatalogSourceRecord[]>(
+          "/api/open/v1/plugins/catalog-sources",
+          { cache: "no-store" },
+        ).catch(() => []),
+        request<
+          { publishers?: TrustedPublisherRecord[] } | TrustedPublisherRecord[]
+        >("/api/open/v1/plugins/trusted-publishers", { cache: "no-store" }).catch(
+          () => [],
+        ),
+      ]);
+      const srcList = Array.isArray(sourcesRes)
+        ? sourcesRes
+        : (sourcesRes.sources ?? []);
+      const pubList = Array.isArray(publishersRes)
+        ? publishersRes
+        : (publishersRes.publishers ?? []);
+      setCatalogSources(Array.isArray(srcList) ? srcList : []);
+      setTrustedPublishers(Array.isArray(pubList) ? pubList : []);
+    } finally {
+      setLoadingCatalogTrust(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadPlugins();
     void loadSafeMode();
-  }, [loadPlugins, loadSafeMode]);
+    void loadCatalogUpdates();
+  }, [loadPlugins, loadSafeMode, loadCatalogUpdates]);
 
   const openApprovalDialog = (target: ApprovalTarget) => {
     setApprovalTarget(target);
@@ -458,6 +554,101 @@ export function PluginsSection() {
     }
   };
 
+  const handleUpgradeFromCatalog = async (plugin: PluginRecord) => {
+    const pid = getPluginId(plugin);
+    setUpgradingPluginId(pid);
+    try {
+      await request(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
+        {
+          method: "POST",
+          body: {},
+        },
+      );
+      toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+      await Promise.all([loadPlugins(), loadCatalogUpdates()]);
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setUpgradingPluginId(null);
+    }
+  };
+
+  const handleToggleAutoUpdate = async (
+    plugin: PluginRecord,
+    next: boolean,
+  ) => {
+    const pid = getPluginId(plugin);
+    setTogglingAutoUpdateId(pid);
+    try {
+      await request(
+        `/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`,
+        {
+          method: "POST",
+          body: { auto_update: next },
+        },
+      );
+      toast.success(t("page.open_platform.plugins.auto_update_saved"));
+      await loadPlugins();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setTogglingAutoUpdateId(null);
+    }
+  };
+
+  const handleSyncCatalogSource = async (source: CatalogSourceRecord) => {
+    const sid = String(source.id);
+    setSyncingSourceId(sid);
+    try {
+      await request(
+        `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(sid)}/sync`,
+        {
+          method: "POST",
+          body: {},
+        },
+      );
+      toast.success(t("page.open_platform.plugins.catalog_source_synced"));
+      await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSyncingSourceId(null);
+    }
+  };
+
+  const handleAddCatalogSourceSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const name = newSourceName.trim();
+    const indexUrl = newSourceUrl.trim();
+    const publisher = newSourcePublisher.trim();
+    const publicKeyB64 = newSourcePublicKey.trim();
+    if (!name || !indexUrl || !publisher || !publicKeyB64) return;
+    setStepUpAction({
+      kind: "add_catalog_source",
+      payload: {
+        name,
+        index_url: indexUrl,
+        publisher,
+        public_key_b64: publicKeyB64,
+      },
+    });
+  };
+
+  const handleAddTrustedPublisherSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const publisher = newPublisherName.trim();
+    const publicKeyB64 = newPublisherPublicKey.trim();
+    if (!publisher || !publicKeyB64) return;
+    setStepUpAction({
+      kind: "add_trusted_publisher",
+      payload: {
+        publisher,
+        public_key_b64: publicKeyB64,
+      },
+    });
+  };
+
   const handleConfirmReapproval = () => {
     if (!reapprovalPlugin || !reapprovalConfirmed) return;
     const plugin = reapprovalPlugin;
@@ -614,6 +805,65 @@ export function PluginsSection() {
       } finally {
         setRestoringPluginId(null);
       }
+    } else if (action.kind === "add_catalog_source") {
+      try {
+        await request("/api/open/v1/plugins/catalog-sources", {
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": stepUpToken },
+          body: action.payload,
+        });
+        toast.success(t("page.open_platform.plugins.catalog_source_added"));
+        setNewSourceName("");
+        setNewSourceUrl("");
+        setNewSourcePublisher("");
+        setNewSourcePublicKey("");
+        await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+    } else if (action.kind === "delete_catalog_source") {
+      try {
+        await request(
+          `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(action.source.id))}`,
+          {
+            method: "DELETE",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+          },
+        );
+        toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
+        await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+    } else if (action.kind === "add_trusted_publisher") {
+      try {
+        await request("/api/open/v1/plugins/trusted-publishers", {
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": stepUpToken },
+          body: action.payload,
+        });
+        toast.success(t("page.open_platform.plugins.publisher_added"));
+        setNewPublisherName("");
+        setNewPublisherPublicKey("");
+        await loadCatalogAndTrust();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+    } else if (action.kind === "revoke_trusted_publisher") {
+      try {
+        await request(
+          `/api/open/v1/plugins/trusted-publishers/${encodeURIComponent(action.publisher)}/revoke`,
+          {
+            method: "POST",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+            body: {},
+          },
+        );
+        toast.success(t("page.open_platform.plugins.publisher_revoked"));
+        await loadCatalogAndTrust();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
     } else {
       const pid = getPluginId(action.plugin);
       try {
@@ -664,8 +914,37 @@ export function PluginsSection() {
     [safeModeStages],
   );
 
+  const catalogUpdateMap = useMemo(() => {
+    const map = new Map<string, CatalogUpdateRecord>();
+    for (const item of catalogUpdates) {
+      if (item?.id) {
+        map.set(item.id, item);
+      }
+    }
+    return map;
+  }, [catalogUpdates]);
+
   return (
     <div className="space-y-6">
+      {devMode && (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-4 text-amber-800 dark:text-amber-300"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-1 flex-1">
+              <div className="text-sm font-semibold">
+                {t("page.open_platform.plugins.dev_mode_banner_title")}
+              </div>
+              <p className="text-xs opacity-90">
+                {t("page.open_platform.plugins.dev_mode_banner_desc")}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {unackedSafeModeStages.length > 0 && (
         <div
           role="alert"
@@ -739,6 +1018,20 @@ export function PluginsSection() {
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
                 onClick={() => {
+                  setCatalogTrustOpen(true);
+                  void loadCatalogAndTrust();
+                }}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {t("page.open_platform.plugins.catalog_and_trust")}
+              </Button>
+            )}
+            {canReadPlugins && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => {
                   setPreflightReport(null);
                   setPreflightError(null);
                   setPreflightOpen(true);
@@ -767,6 +1060,7 @@ export function PluginsSection() {
               onClick={() => {
                 void loadPlugins();
                 void loadSafeMode();
+                void loadCatalogUpdates();
               }}
               disabled={loadingPlugins}
             >
@@ -876,6 +1170,7 @@ export function PluginsSection() {
                   const runtimeStatus =
                     plugin.status ?? (isActive ? "running" : "stopped");
                   const actions = plugin.manifest?.actions ?? [];
+                  const catalogUpdate = catalogUpdateMap.get(pid);
 
                   return (
                     <TableRow key={pid}>
@@ -954,6 +1249,17 @@ export function PluginsSection() {
                                 )}
                               </Badge>
                             )}
+                            {catalogUpdate && (
+                              <Badge
+                                variant="outline"
+                                className="border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                              >
+                                {t(
+                                  "page.open_platform.plugins.compatible_update_badge",
+                                  { version: catalogUpdate.release.version },
+                                )}
+                              </Badge>
+                            )}
                           </div>
                           {plugin.incompatible_reason?.failed_contracts &&
                             plugin.incompatible_reason.failed_contracts.length >
@@ -986,6 +1292,22 @@ export function PluginsSection() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {canWritePlugins && catalogUpdate && (
+                            <Button
+                              variant="default"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
+                              disabled={upgradingPluginId === pid}
+                              onClick={() =>
+                                void handleUpgradeFromCatalog(plugin)
+                              }
+                            >
+                              <ArrowUpCircle className="h-3.5 w-3.5" />
+                              {t(
+                                "page.open_platform.plugins.upgrade_from_catalog",
+                              )}
+                            </Button>
+                          )}
                           {canWritePlugins &&
                             plugin.status === "ready_to_restore" && (
                               <Button
@@ -1081,6 +1403,22 @@ export function PluginsSection() {
                               {t("page.open_platform.plugins.versions")}
                             </Button>
                           )}
+                          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <span>
+                              {t("page.open_platform.plugins.auto_update")}
+                            </span>
+                            <Switch
+                              checked={Boolean(plugin.auto_update)}
+                              disabled={
+                                !canWritePlugins ||
+                                togglingAutoUpdateId === pid
+                              }
+                              onCheckedChange={(next) =>
+                                void handleToggleAutoUpdate(plugin, next)
+                              }
+                              aria-label={`${t("page.open_platform.plugins.auto_update")} ${pid}`}
+                            />
+                          </label>
                           <Switch
                             checked={isActive}
                             disabled={!canWritePlugins}
@@ -1733,6 +2071,291 @@ export function PluginsSection() {
               type="button"
               variant="outline"
               onClick={() => setPreflightOpen(false)}
+            >
+              {t("action.close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Catalog & Trust Management Dialog */}
+      <Dialog
+        open={catalogTrustOpen}
+        onOpenChange={(open) => {
+          setCatalogTrustOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-primary" />
+              {t("page.open_platform.plugins.catalog_and_trust_title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.open_platform.plugins.catalog_and_trust_desc")}
+            </DialogDescription>
+          </DialogHeader>
+
+          {loadingCatalogTrust ? (
+            <Skeleton className="h-32 w-full" />
+          ) : (
+            <div className="space-y-6 text-xs">
+              {/* Catalog Sources */}
+              <div className="space-y-3">
+                <div className="text-sm font-semibold">
+                  {t("page.open_platform.plugins.catalog_sources_title")}
+                </div>
+                {catalogSources.length === 0 ? (
+                  <p className="text-muted-foreground">
+                    {t("page.open_platform.plugins.catalog_sources_empty")}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {catalogSources.map((src) => {
+                      const sid = String(src.id);
+                      return (
+                        <div
+                          key={sid}
+                          className="flex flex-wrap items-start justify-between gap-2 rounded-md border p-3"
+                        >
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold">{src.name}</span>
+                              <Badge
+                                variant={src.enabled ? "success" : "secondary"}
+                                className="text-[10px]"
+                              >
+                                {src.enabled
+                                  ? t(
+                                      "page.open_platform.plugins.catalog_source_enabled",
+                                    )
+                                  : t(
+                                      "page.open_platform.plugins.catalog_source_disabled",
+                                    )}
+                              </Badge>
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                {src.publisher}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[11px] text-muted-foreground break-all">
+                              {src.index_url}
+                            </div>
+                            {src.last_synced_at && (
+                              <div className="text-[11px] text-muted-foreground">
+                                {formatH23DateTime(src.last_synced_at)}
+                              </div>
+                            )}
+                            {src.last_error && (
+                              <div className="text-[11px] text-destructive">
+                                {t("page.open_platform.plugins.last_error")}:{" "}
+                                {src.last_error}
+                              </div>
+                            )}
+                          </div>
+                          {canWritePlugins && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1"
+                                disabled={syncingSourceId === sid}
+                                onClick={() =>
+                                  void handleSyncCatalogSource(src)
+                                }
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 ${syncingSourceId === sid ? "animate-spin" : ""}`}
+                                />
+                                {t(
+                                  "page.open_platform.plugins.catalog_sync_source",
+                                )}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-destructive"
+                                onClick={() =>
+                                  setStepUpAction({
+                                    kind: "delete_catalog_source",
+                                    source: src,
+                                  })
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span className="sr-only">
+                                  {t(
+                                    "page.open_platform.plugins.catalog_delete_source",
+                                  )}
+                                </span>
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {canWritePlugins && (
+                  <form
+                    onSubmit={handleAddCatalogSourceSubmit}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border bg-muted/20 p-3"
+                  >
+                    <Input
+                      value={newSourceName}
+                      onChange={(e) => setNewSourceName(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.catalog_source_name",
+                      )}
+                      required
+                    />
+                    <Input
+                      value={newSourceUrl}
+                      onChange={(e) => setNewSourceUrl(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.catalog_source_index_url",
+                      )}
+                      required
+                    />
+                    <Input
+                      value={newSourcePublisher}
+                      onChange={(e) => setNewSourcePublisher(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.catalog_source_publisher",
+                      )}
+                      required
+                    />
+                    <Input
+                      value={newSourcePublicKey}
+                      onChange={(e) => setNewSourcePublicKey(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.catalog_source_public_key",
+                      )}
+                      required
+                    />
+                    <div className="sm:col-span-2 flex justify-end">
+                      <Button type="submit" size="sm" className="h-7 text-xs">
+                        {t("page.open_platform.plugins.catalog_add_source")}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Trusted Publishers */}
+              <div className="space-y-3 border-t pt-4">
+                <div className="text-sm font-semibold">
+                  {t("page.open_platform.plugins.trusted_publishers_title")}
+                </div>
+                {trustedPublishers.length === 0 ? (
+                  <p className="text-muted-foreground">
+                    {t("page.open_platform.plugins.trusted_publishers_empty")}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {trustedPublishers.map((pub) => {
+                      const isRevoked = Boolean(pub.revoked_at);
+                      return (
+                        <div
+                          key={pub.publisher}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"
+                        >
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-semibold">
+                                {pub.publisher}
+                              </span>
+                              {pub.builtin && (
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px]"
+                                >
+                                  {t(
+                                    "page.open_platform.plugins.publisher_builtin",
+                                  )}
+                                </Badge>
+                              )}
+                              <Badge
+                                variant={isRevoked ? "destructive" : "success"}
+                                className="text-[10px]"
+                              >
+                                {isRevoked
+                                  ? t(
+                                      "page.open_platform.plugins.publisher_revoked_status",
+                                    )
+                                  : t(
+                                      "page.open_platform.plugins.publisher_active",
+                                    )}
+                              </Badge>
+                            </div>
+                            <div className="font-mono text-[11px] text-muted-foreground truncate">
+                              {pub.public_key_b64}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {formatH23DateTime(pub.added_at)}
+                            </div>
+                          </div>
+                          {canWritePlugins && !isRevoked && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs text-destructive shrink-0"
+                              onClick={() =>
+                                setStepUpAction({
+                                  kind: "revoke_trusted_publisher",
+                                  publisher: pub.publisher,
+                                })
+                              }
+                            >
+                              {t("page.open_platform.plugins.publisher_revoke")}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {canWritePlugins && (
+                  <form
+                    onSubmit={handleAddTrustedPublisherSubmit}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border bg-muted/20 p-3"
+                  >
+                    <Input
+                      value={newPublisherName}
+                      onChange={(e) => setNewPublisherName(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.publisher_name",
+                      )}
+                      required
+                    />
+                    <Input
+                      value={newPublisherPublicKey}
+                      onChange={(e) => setNewPublisherPublicKey(e.target.value)}
+                      placeholder={t(
+                        "page.open_platform.plugins.publisher_public_key",
+                      )}
+                      required
+                    />
+                    <div className="sm:col-span-2 flex justify-end">
+                      <Button type="submit" size="sm" className="h-7 text-xs">
+                        {t("page.open_platform.plugins.publisher_add")}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCatalogTrustOpen(false)}
             >
               {t("action.close")}
             </Button>

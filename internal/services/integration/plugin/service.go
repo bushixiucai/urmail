@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -154,6 +155,8 @@ type CompatStore interface {
 	DeleteHookStageSafeMode(ctx context.Context, stage string) error
 	ListHookStageSafeModes(ctx context.Context) ([]HookStageSafeModeRecord, error)
 	AckHookStageSafeMode(ctx context.Context, stage string, actorUserID int64) error
+	RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error)
+	SetPluginAutoUpdate(ctx context.Context, pluginID string, autoUpdate bool) (PluginRecord, error)
 }
 
 // PackageRecord represents a row in integration.plugin_packages.
@@ -171,10 +174,17 @@ type PackageRecord struct {
 
 // TrustedPublisherRecord represents a row in integration.plugin_trusted_publishers.
 type TrustedPublisherRecord struct {
-	Publisher    string    `json:"publisher"`
-	PublicKeyB64 string    `json:"public_key_b64"`
-	Builtin      bool      `json:"builtin"`
-	AddedAt      time.Time `json:"added_at"`
+	Publisher    string     `json:"publisher"`
+	PublicKeyB64 string     `json:"public_key_b64"`
+	Builtin      bool       `json:"builtin"`
+	AddedBy      *int64     `json:"added_by,omitempty"`
+	AddedAt      time.Time  `json:"added_at"`
+	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
+}
+
+// IsExtensionDevMode reports whether extension development mode is enabled via URMAIL_EXTENSION_DEV_MODE=1.
+func IsExtensionDevMode() bool {
+	return strings.TrimSpace(os.Getenv("URMAIL_EXTENSION_DEV_MODE")) == "1"
 }
 
 // AccountLinkRecord represents a row in integration.plugin_account_links.
@@ -482,6 +492,10 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 // InstallPackageWithOptions unpacks a .urplug archive, verifies its signature,
 // evaluates Check 1 compatibility against CoreContracts, and persists the package.
 func (s *Service) InstallPackageWithOptions(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions) (PackageRecord, error) {
+	return s.installPackageWithCore(ctx, archiveBytes, opts, s.CoreContracts())
+}
+
+func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions, core contracts.CoreContracts) (PackageRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PackageRecord{}, err
@@ -508,7 +522,6 @@ func (s *Service) InstallPackageWithOptions(ctx context.Context, archiveBytes []
 		}
 	}
 
-	core := s.CoreContracts()
 	report := evaluateManifestCompat(core, pkg.Manifest)
 	if !report.Compatible && !opts.ForceInstallDisabled {
 		return PackageRecord{}, &CompatibilityError{
@@ -596,6 +609,9 @@ func evaluateManifestCompat(core contracts.CoreContracts, m Manifest) contracts.
 func (s *Service) resolvePublisherKey(ctx context.Context, vs V2Store, publisher string) (string, error) {
 	tp, err := vs.GetTrustedPublisher(ctx, publisher)
 	if err == nil {
+		if tp.RevokedAt != nil {
+			return "", ErrUntrustedPublisher
+		}
 		return tp.PublicKeyB64, nil
 	}
 	if !errors.Is(err, ErrUntrustedPublisher) {
@@ -749,10 +765,27 @@ func (s *Service) GetPluginConfigDecrypted(ctx context.Context, pluginID, pepper
 	return DecryptPluginConfig(pepper, enc)
 }
 
+// SetPluginAutoUpdate updates a plugin's per-extension auto_update preference.
+func (s *Service) SetPluginAutoUpdate(ctx context.Context, pluginID string, autoUpdate bool) (PluginRecord, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !pluginIDPattern.MatchString(pluginID) {
+		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	return cs.SetPluginAutoUpdate(ctx, pluginID, autoUpdate)
+}
+
 // --- Trusted Publishers ---
 
 // AddTrustedPublisher registers or updates a trusted plugin publisher.
 func (s *Service) AddTrustedPublisher(ctx context.Context, publisher, pubKeyB64 string, builtin bool) (TrustedPublisherRecord, error) {
+	return s.AddTrustedPublisherWithActor(ctx, publisher, pubKeyB64, builtin, nil)
+}
+
+// AddTrustedPublisherWithActor registers or updates a trusted plugin publisher with an optional actor user ID.
+func (s *Service) AddTrustedPublisherWithActor(ctx context.Context, publisher, pubKeyB64 string, builtin bool, addedBy *int64) (TrustedPublisherRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return TrustedPublisherRecord{}, err
@@ -768,8 +801,19 @@ func (s *Service) AddTrustedPublisher(ctx context.Context, publisher, pubKeyB64 
 		Publisher:    publisher,
 		PublicKeyB64: strings.TrimSpace(pubKeyB64),
 		Builtin:      builtin,
+		AddedBy:      addedBy,
 		AddedAt:      time.Now().UTC(),
 	})
+}
+
+// RevokeTrustedPublisher marks a non-builtin trusted publisher as revoked and immediately
+// disables all active plugins from that publisher.
+func (s *Service) RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error) {
+	cs, err := s.compat()
+	if err != nil {
+		return nil, err
+	}
+	return cs.RevokeTrustedPublisher(ctx, publisher)
 }
 
 // RemoveTrustedPublisher removes a non-builtin trusted plugin publisher.

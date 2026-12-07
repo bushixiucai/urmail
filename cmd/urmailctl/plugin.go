@@ -30,6 +30,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
@@ -105,7 +106,7 @@ func runPluginWithStore(ctx context.Context, args []string, out io.Writer, store
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: urmailctl plugin <pack|install|list|enable|disable|rollback|remove|trust> [OPTIONS]")
+		return fmt.Errorf("usage: urmailctl plugin <pack|install|seed|list|enable|disable|rollback|remove|trust|catalog> [OPTIONS]")
 	}
 
 	switch args[0] {
@@ -118,6 +119,15 @@ func runPluginWithStore(ctx context.Context, args []string, out io.Writer, store
 		}
 		defer closeFn()
 		return runPluginInstallCmd(ctx, args[1:], out, s)
+	case "seed":
+		s, closeFn, err := resolvePluginCLIStore(ctx, store)
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+		return runPluginSeedCmd(ctx, args[1:], out, s)
+	case "catalog":
+		return runPluginCatalogCmd(args[1:], out)
 	case "list":
 		s, closeFn, err := resolvePluginCLIStore(ctx, store)
 		if err != nil {
@@ -161,7 +171,7 @@ func runPluginWithStore(ctx context.Context, args []string, out io.Writer, store
 		defer closeFn()
 		return runPluginTrustCmd(ctx, args[1:], out, s)
 	default:
-		return fmt.Errorf("unknown plugin subcommand %q (expected pack, install, list, enable, disable, rollback, remove, or trust)", args[0])
+		return fmt.Errorf("unknown plugin subcommand %q (expected pack, install, seed, list, enable, disable, rollback, remove, trust, or catalog)", args[0])
 	}
 }
 
@@ -242,6 +252,9 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 	if fsFlags.NArg() != 1 {
 		return fmt.Errorf("usage: urmailctl plugin install [--allow-unsigned] [--force-install-disabled] <file.urplug>")
 	}
+	if *allowUnsigned && !plugin.IsExtensionDevMode() {
+		return errors.New("--allow-unsigned requires URMAIL_EXTENSION_DEV_MODE=1")
+	}
 
 	raw, err := os.ReadFile(fsFlags.Arg(0))
 	if err != nil {
@@ -298,6 +311,72 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "installed plugin %s@%s (%s)\n", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest)
+	return nil
+}
+
+func runPluginSeedCmd(ctx context.Context, args []string, out io.Writer, store pluginCLIStore) error {
+	defaultDir := strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	if defaultDir == "" {
+		defaultDir = catalog.DefaultBundledDir
+	}
+	fsFlags := flag.NewFlagSet("plugin seed", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	dirFlag := fsFlags.String("dir", defaultDir, "directory containing bundled .urplug archives")
+	forceFlag := fsFlags.Bool("force", false, "seed even when plugins already exist in the database")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+
+	existing, err := store.ListPlugins(ctx)
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 && !*forceFlag {
+		_, _ = fmt.Fprintln(out, "plugins already seeded (pass --force to re-seed)")
+		return nil
+	}
+
+	dir := filepath.Clean(strings.TrimSpace(*dirFlag))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read seed directory %s: %w", dir, err)
+	}
+
+	allowUnsigned := plugin.IsExtensionDevMode()
+	var seeded int
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".urplug") {
+			continue
+		}
+		//nolint:gosec // dir is operator-configured seed directory and entry.Name() is a single file entry
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return fmt.Errorf("read %s: %w", entry.Name(), err)
+		}
+		pkg, err := unpackUrplugArchive(raw)
+		if err != nil {
+			return fmt.Errorf("unpack %s: %w", entry.Name(), err)
+		}
+		if pkg.SignatureB64 == "" {
+			if !allowUnsigned {
+				return fmt.Errorf("bundled plugin %s is unsigned (set URMAIL_EXTENSION_DEV_MODE=1 to allow unsigned)", entry.Name())
+			}
+		} else {
+			if err := verifyUrplugSignature(ctx, store, pkg); err != nil {
+				if !allowUnsigned {
+					return fmt.Errorf("verify %s: %w", entry.Name(), err)
+				}
+			}
+		}
+		if err := store.InstallPackage(ctx, pkg, allowUnsigned); err != nil {
+			return fmt.Errorf("install %s: %w", entry.Name(), err)
+		}
+		seeded++
+		_, _ = fmt.Fprintf(out, "seeded plugin %s@%s (%s)\n", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest)
+	}
+	if seeded == 0 {
+		_, _ = fmt.Fprintf(out, "no .urplug archives found in %s\n", dir)
+	}
 	return nil
 }
 

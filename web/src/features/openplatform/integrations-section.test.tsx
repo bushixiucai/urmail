@@ -461,4 +461,140 @@ describe("IntegrationsSection", () => {
       screen.getByText("page.open_platform.plugins.ack_safe_mode"),
     ).toBeTruthy();
   });
+
+  it("renders extension dev-mode warning banner when dev_mode is true", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins") {
+        return {
+          dev_mode: true,
+          plugins: [],
+        };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.dev_mode_banner_title"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByText("page.open_platform.plugins.dev_mode_banner_desc"),
+    ).toBeTruthy();
+  });
+
+  it("displays compatible catalog update badge and triggers one-click upgrade", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "legacy-sync",
+              plugin_id: "legacy-sync",
+              name: "Legacy Sync",
+              version: "1.0.0",
+              active_version: "1.0.0",
+              status: "disabled_incompatible",
+              approved_by_operator: true,
+              enabled: false,
+            },
+          ],
+        };
+      }
+      if (path === "/api/open/v1/plugins/catalog-updates") {
+        return {
+          updates: [
+            {
+              id: "legacy-sync",
+              kind: "plugin",
+              current_version: "1.0.0",
+              source_name: "official",
+              release: {
+                version: "2.0.0",
+                digest: "sha256:abc123",
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/api/open/v1/plugins/legacy-sync/upgrade-from-catalog") {
+        return { ok: true };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.open_platform.plugins.compatible_update_badge"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.upgrade_from_catalog"),
+    );
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/legacy-sync/upgrade-from-catalog",
+        {
+          method: "POST",
+          body: {},
+        },
+      );
+    });
+  });
+
+  it("toggles per-plugin auto-update preference", async () => {
+    const baseImpl = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/open/v1/plugins/telegram-bot/auto-update") {
+        return { ok: true };
+      }
+      return baseImpl(path, init as { method?: string });
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsSection />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("switch", {
+          name: "page.open_platform.plugins.auto_update telegram-bot",
+        }),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByRole("switch", {
+        name: "page.open_platform.plugins.auto_update telegram-bot",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockRequest).toHaveBeenCalledWith(
+        "/api/open/v1/plugins/telegram-bot/auto-update",
+        {
+          method: "POST",
+          body: { auto_update: true },
+        },
+      );
+    });
+  });
 });

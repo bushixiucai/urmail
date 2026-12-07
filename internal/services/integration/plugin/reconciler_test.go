@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -14,6 +16,14 @@ type spyReconcileHooks struct {
 	resolvedAlerts []string
 	auditActions   []string
 	changedPlugins []string
+	findUpdateFn   func(ctx context.Context, pl PluginRecord, core contracts.CoreContracts) ([]byte, string, bool, error)
+}
+
+func (h *spyReconcileHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl PluginRecord, core contracts.CoreContracts) ([]byte, string, bool, error) {
+	if h.findUpdateFn == nil {
+		return nil, "", false, nil
+	}
+	return h.findUpdateFn(ctx, pl, core)
 }
 
 func (h *spyReconcileHooks) UpsertAlert(_ context.Context, alertKey, _, _ string, _ any) error {
@@ -304,5 +314,170 @@ func TestUpgradePreflightCheck(t *testing.T) {
 	}
 	if len(report.AvailableUpdates) != 1 || report.AvailableUpdates[0].AvailableVersion != "2.0.0" {
 		t.Fatalf("unexpected AvailableUpdates: %+v", report.AvailableUpdates)
+	}
+}
+
+func packSignedV3TestArchive(t *testing.T, manifestJSON string, priv ed25519.PrivateKey) []byte {
+	t.Helper()
+	b, _, _, err := PackArchive(PackageArchive{
+		ManifestRaw: []byte(manifestJSON),
+		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	return b
+}
+
+func TestReconcileBootAutoUpgrade(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetCoreVersion("1.2.0")
+
+	pubB64, privKey, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	if _, err := svc.AddTrustedPublisher(ctx, "partner-pub", pubB64, false); err != nil {
+		t.Fatalf("AddTrustedPublisher: %v", err)
+	}
+
+	// 1. auto-plugin: auto_update=true, no permission expansion -> seamless auto-upgrade + restore.
+	v1Auto := packSignedV3TestArchive(t, `{
+		"schema_version": 3,
+		"id": "auto-plugin",
+		"version": "1.0.0",
+		"publisher": "partner-pub",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0 <2.0.0"},
+		"scopes": ["ops:read"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`, privKey)
+	if _, err := svc.InstallPackage(ctx, v1Auto, false); err != nil {
+		t.Fatalf("InstallPackage auto-plugin v1: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "auto-plugin", []string{"ops:read"}, nil); err != nil {
+		t.Fatalf("EnablePlugin auto-plugin: %v", err)
+	}
+	if _, err := svc.SetPluginAutoUpdate(ctx, "auto-plugin", true); err != nil {
+		t.Fatalf("SetPluginAutoUpdate auto-plugin: %v", err)
+	}
+
+	// 2. expand-plugin: auto_update=true, permission expansion -> pending_reapproval (never silently escalates).
+	v1Expand := packSignedV3TestArchive(t, `{
+		"schema_version": 3,
+		"id": "expand-plugin",
+		"version": "1.0.0",
+		"publisher": "partner-pub",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0 <2.0.0"},
+		"scopes": ["ops:read"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`, privKey)
+	if _, err := svc.InstallPackage(ctx, v1Expand, false); err != nil {
+		t.Fatalf("InstallPackage expand-plugin v1: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "expand-plugin", []string{"ops:read"}, nil); err != nil {
+		t.Fatalf("EnablePlugin expand-plugin: %v", err)
+	}
+	if _, err := svc.SetPluginAutoUpdate(ctx, "expand-plugin", true); err != nil {
+		t.Fatalf("SetPluginAutoUpdate expand-plugin: %v", err)
+	}
+
+	// 3. manual-plugin: auto_update=false -> disabled_incompatible without fetching update.
+	v1Manual := packSignedV3TestArchive(t, `{
+		"schema_version": 3,
+		"id": "manual-plugin",
+		"version": "1.0.0",
+		"publisher": "partner-pub",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0 <2.0.0"},
+		"scopes": ["ops:read"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`, privKey)
+	if _, err := svc.InstallPackage(ctx, v1Manual, false); err != nil {
+		t.Fatalf("InstallPackage manual-plugin v1: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "manual-plugin", []string{"ops:read"}, nil); err != nil {
+		t.Fatalf("EnablePlugin manual-plugin: %v", err)
+	}
+
+	v2Auto := packSignedV3TestArchive(t, `{
+		"schema_version": 3,
+		"id": "auto-plugin",
+		"version": "2.0.0",
+		"publisher": "partner-pub",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
+		"scopes": ["ops:read"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`, privKey)
+	v2Expand := packSignedV3TestArchive(t, `{
+		"schema_version": 3,
+		"id": "expand-plugin",
+		"version": "2.0.0",
+		"publisher": "partner-pub",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
+		"scopes": ["ops:read", "mail:send"],
+		"events": [],
+		"config_schema": {"type": "object"}
+	}`, privKey)
+
+	var fetchedIDs []string
+	hooks := &spyReconcileHooks{
+		findUpdateFn: func(_ context.Context, pl PluginRecord, _ contracts.CoreContracts) ([]byte, string, bool, error) {
+			fetchedIDs = append(fetchedIDs, pl.ID)
+			switch pl.ID {
+			case "auto-plugin":
+				return v2Auto, "2.0.0", true, nil
+			case "expand-plugin":
+				return v2Expand, "2.0.0", true, nil
+			default:
+				return nil, "", false, nil
+			}
+		},
+	}
+
+	res, err := svc.ReconcileBootCompatibility(ctx, contracts.CurrentCoreContracts("2.0.0"), hooks)
+	if err != nil {
+		t.Fatalf("ReconcileBootCompatibility: %v", err)
+	}
+
+	if !slices.Equal(res.AutoUpgraded, []string{"auto-plugin"}) {
+		t.Fatalf("AutoUpgraded = %v, want [auto-plugin]", res.AutoUpgraded)
+	}
+	if !slices.Equal(res.DisabledIDs, []string{"manual-plugin"}) {
+		t.Fatalf("DisabledIDs = %v, want [manual-plugin]", res.DisabledIDs)
+	}
+	if slices.Contains(fetchedIDs, "manual-plugin") {
+		t.Fatalf("manual-plugin with auto_update=false should not fetch updates, fetched=%v", fetchedIDs)
+	}
+
+	autoRec, _ := svc.GetPlugin(ctx, "auto-plugin")
+	if !autoRec.Enabled || autoRec.Status != StatusRunning || autoRec.Version != "2.0.0" {
+		t.Fatalf("expected auto-plugin running v2.0.0, got %+v", autoRec)
+	}
+	if !slices.Contains(hooks.auditActions, "plugin.auto_upgraded:auto-plugin") {
+		t.Fatalf("expected plugin.auto_upgraded audit log, got %v", hooks.auditActions)
+	}
+
+	expandRec, _ := svc.GetPlugin(ctx, "expand-plugin")
+	if expandRec.Enabled || expandRec.Status != StatusPendingReapproval || expandRec.Version != "2.0.0" {
+		t.Fatalf("expected expand-plugin pending_reapproval v2.0.0, got %+v", expandRec)
+	}
+	if !slices.Contains(hooks.upsertedAlerts, "plugin_pending_reapproval:expand-plugin") {
+		t.Fatalf("expected plugin_pending_reapproval alert, got %v", hooks.upsertedAlerts)
+	}
+	if !slices.Contains(hooks.auditActions, "plugin.auto_upgrade_pending_reapproval:expand-plugin") {
+		t.Fatalf("expected plugin.auto_upgrade_pending_reapproval audit log, got %v", hooks.auditActions)
+	}
+
+	manualRec, _ := svc.GetPlugin(ctx, "manual-plugin")
+	if manualRec.Enabled || manualRec.Status != StatusDisabledIncompatible {
+		t.Fatalf("expected manual-plugin disabled_incompatible, got %+v", manualRec)
 	}
 }

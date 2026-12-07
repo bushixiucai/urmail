@@ -448,10 +448,11 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		return PackageRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 	}
 
+	autoUpdateDefault := pkg.Publisher == OfficialPublisher
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration.plugins
-		 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, installed_at, updated_at)
-		 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $6)
+		 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, installed_at, updated_at)
+		 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $7)
 		 ON CONFLICT (id) DO UPDATE SET
 		   version = EXCLUDED.version,
 		   active_version = EXCLUDED.active_version,
@@ -459,7 +460,7 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		   manifest = EXCLUDED.manifest,
 		   publisher = EXCLUDED.publisher,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, installedAt,
+		pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installedAt,
 	); err != nil {
 		return PackageRecord{}, err
 	}
@@ -773,13 +774,15 @@ func (s *PGStore) UpsertTrustedPublisher(ctx context.Context, rec TrustedPublish
 	}
 	var out TrustedPublisherRecord
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO integration.plugin_trusted_publishers (publisher, public_key_b64, builtin, added_at)
-		 VALUES ($1, $2, $3, $4)
+		`INSERT INTO integration.plugin_trusted_publishers (publisher, public_key_b64, builtin, added_by, added_at, revoked_at)
+		 VALUES ($1, $2, $3, $4, $5, NULL)
 		 ON CONFLICT (publisher) DO UPDATE SET
-		   public_key_b64 = EXCLUDED.public_key_b64
-		 RETURNING publisher, public_key_b64, builtin, added_at`,
-		rec.Publisher, rec.PublicKeyB64, rec.Builtin, addedAt,
-	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedAt)
+		   public_key_b64 = EXCLUDED.public_key_b64,
+		   added_by = COALESCE(EXCLUDED.added_by, integration.plugin_trusted_publishers.added_by),
+		   revoked_at = NULL
+		 RETURNING publisher, public_key_b64, builtin, added_by, added_at, revoked_at`,
+		rec.Publisher, rec.PublicKeyB64, rec.Builtin, rec.AddedBy, addedAt,
+	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedBy, &out.AddedAt, &out.RevokedAt)
 	return out, err
 }
 
@@ -790,11 +793,11 @@ func (s *PGStore) GetTrustedPublisher(ctx context.Context, publisher string) (Tr
 	}
 	var out TrustedPublisherRecord
 	err := s.pool.QueryRow(ctx,
-		`SELECT publisher, public_key_b64, builtin, added_at
+		`SELECT publisher, public_key_b64, builtin, added_by, added_at, revoked_at
 		 FROM integration.plugin_trusted_publishers
 		 WHERE publisher = $1`,
 		publisher,
-	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedAt)
+	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedBy, &out.AddedAt, &out.RevokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TrustedPublisherRecord{}, ErrUntrustedPublisher
 	}
@@ -807,7 +810,7 @@ func (s *PGStore) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisher
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT publisher, public_key_b64, builtin, added_at
+		`SELECT publisher, public_key_b64, builtin, added_by, added_at, revoked_at
 		 FROM integration.plugin_trusted_publishers
 		 ORDER BY publisher ASC`,
 	)
@@ -819,7 +822,7 @@ func (s *PGStore) ListTrustedPublishers(ctx context.Context) ([]TrustedPublisher
 	var out []TrustedPublisherRecord
 	for rows.Next() {
 		var rec TrustedPublisherRecord
-		if err := rows.Scan(&rec.Publisher, &rec.PublicKeyB64, &rec.Builtin, &rec.AddedAt); err != nil {
+		if err := rows.Scan(&rec.Publisher, &rec.PublicKeyB64, &rec.Builtin, &rec.AddedBy, &rec.AddedAt, &rec.RevokedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -1482,4 +1485,116 @@ func (s *PGStore) AckHookStageSafeMode(ctx context.Context, stage string, actorU
 		return ErrSafeModeStageNotFound
 	}
 	return nil
+}
+
+// RevokeTrustedPublisher marks a non-builtin trusted publisher as revoked, immediately
+// disables all active plugins from that publisher along with their subscriptions, hooks,
+// and capabilities, notifies urmail_plugin_changed, and returns the disabled plugin IDs.
+func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	if publisher == OfficialPublisher {
+		return nil, ErrBuiltinPublisherImmutable
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var builtin bool
+	err = tx.QueryRow(ctx,
+		`SELECT builtin FROM integration.plugin_trusted_publishers WHERE publisher = $1 FOR UPDATE`,
+		publisher,
+	).Scan(&builtin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUntrustedPublisher
+	}
+	if err != nil {
+		return nil, err
+	}
+	if builtin {
+		return nil, ErrBuiltinPublisherImmutable
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.plugin_trusted_publishers
+		 SET revoked_at = now()
+		 WHERE publisher = $1`,
+		publisher,
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(ctx,
+		`UPDATE integration.plugins
+		 SET enabled = false,
+		     status = 'disabled_incompatible',
+		     last_error = 'trusted publisher revoked',
+		     updated_at = now()
+		 WHERE publisher = $1 AND enabled = true
+		 RETURNING id`,
+		publisher,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var disabledIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		disabledIDs = append(disabledIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	for _, id := range disabledIDs {
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_event_subscriptions SET enabled = false WHERE plugin_id = $1`, id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_hooks SET enabled = false WHERE plugin_id = $1`, id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_capabilities SET enabled = false WHERE plugin_id = $1`, id); err != nil {
+			return nil, err
+		}
+		if err := notifyPluginChanged(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return disabledIDs, nil
+}
+
+// SetPluginAutoUpdate updates a plugin's auto_update flag.
+func (s *PGStore) SetPluginAutoUpdate(ctx context.Context, pluginID string, autoUpdate bool) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	rec, err := scanPluginRecord(s.pool.QueryRow(ctx,
+		`UPDATE integration.plugins
+		 SET auto_update = $2,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING `+pluginSelectColumns,
+		pluginID, autoUpdate,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
 }

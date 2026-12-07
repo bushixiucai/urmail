@@ -171,6 +171,37 @@ export interface UpgradePreflightReport {
   available_updates: UpgradePreflightItem[];
 }
 
+export interface TrustedPublisherRecord {
+  publisher: string;
+  public_key_b64: string;
+  builtin: boolean;
+  added_at: string;
+  revoked_at?: string | null;
+}
+
+export interface CatalogSourceRecord {
+  id: number | string;
+  name: string;
+  index_url: string;
+  publisher: string;
+  public_key_b64: string;
+  enabled: boolean;
+  last_synced_at?: string | null;
+  last_error?: string;
+}
+
+export interface CatalogUpdateRecord {
+  id: string;
+  kind: string;
+  current_version: string;
+  source_name: string;
+  release: {
+    version: string;
+    digest: string;
+  };
+  permission_diff?: PermissionDiff | null;
+}
+
 export interface PluginRecord {
   id: string | number;
   plugin_id?: string;
