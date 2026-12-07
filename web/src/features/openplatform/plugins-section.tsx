@@ -11,16 +11,12 @@ import {
   AlertTriangle,
   Blocks,
   CheckCircle2,
-  ExternalLink,
   History,
   Play,
-  Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Settings2,
   ShieldAlert,
-  Store,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -61,12 +57,10 @@ import {
 import { JsonSchemaForm } from "./json-schema-form";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
-  MarketplaceEntry,
   PluginActionManifest,
   PluginActionResult,
   PluginPackageVersion,
   PluginRecord,
-  RemoteIndexSubscription,
 } from "./types";
 
 const KNOWN_HIGH_RISK_SCOPES = new Set(["auth:challenge:respond", "mail:send"]);
@@ -128,9 +122,7 @@ function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-type ApprovalTarget =
-  | { kind: "approve"; plugin: PluginRecord }
-  | { kind: "install"; entry: MarketplaceEntry };
+type ApprovalTarget = { kind: "approve"; plugin: PluginRecord };
 
 type StepUpTarget =
   | {
@@ -140,7 +132,6 @@ type StepUpTarget =
       approvedHosts: string[];
     }
   | { kind: "enable"; plugin: PluginRecord }
-  | { kind: "install"; entry: MarketplaceEntry }
   | { kind: "uninstall"; plugin: PluginRecord }
   | { kind: "upload"; file: File };
 
@@ -156,21 +147,8 @@ export function PluginsSection() {
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
 
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
-  const [catalog, setCatalog] = useState<MarketplaceEntry[]>([]);
-  const [indexes, setIndexes] = useState<RemoteIndexSubscription[]>([]);
   const [loadingPlugins, setLoadingPlugins] = useState(true);
-  const [loadingCatalog, setLoadingCatalog] = useState(true);
-  const [loadingIndexes, setLoadingIndexes] = useState(true);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [catalogSearch, setCatalogSearch] = useState("");
-
-  // Remote index dialog
-  const [addIndexOpen, setAddIndexOpen] = useState(false);
-  const [indexName, setIndexName] = useState("");
-  const [indexUrl, setIndexUrl] = useState("");
-  const [indexPubKey, setIndexPubKey] = useState("");
-  const [addingIndex, setAddingIndex] = useState(false);
 
   // Generic JSON Schema plugin config dialog
   const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
@@ -232,56 +210,9 @@ export function PluginsSection() {
     }
   }, []);
 
-  const loadCatalog = useCallback(async () => {
-    setLoadingCatalog(true);
-    setCatalogError(null);
-    try {
-      const res = await request<
-        { items?: MarketplaceEntry[] } | MarketplaceEntry[]
-      >("/api/open/v1/marketplace/catalog", { cache: "no-store" });
-      setCatalog(Array.isArray(res) ? res : (res.items ?? []));
-    } catch (err: unknown) {
-      setCatalogError(errorMessageRef.current(err));
-    } finally {
-      setLoadingCatalog(false);
-    }
-  }, []);
-
-  const loadIndexes = useCallback(async () => {
-    if (!canReadPlugins) {
-      setLoadingIndexes(false);
-      return;
-    }
-    setLoadingIndexes(true);
-    try {
-      const res = await request<{ indexes?: RemoteIndexSubscription[] }>(
-        "/api/open/v1/marketplace/indexes",
-        { cache: "no-store" },
-      );
-      setIndexes(res.indexes ?? []);
-    } catch {
-      setIndexes([]);
-    } finally {
-      setLoadingIndexes(false);
-    }
-  }, [canReadPlugins]);
-
   useEffect(() => {
     void loadPlugins();
-    void loadCatalog();
-    void loadIndexes();
-  }, [loadPlugins, loadCatalog, loadIndexes]);
-
-  const filteredCatalog = useMemo(() => {
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return catalog;
-    return catalog.filter(
-      (entry) =>
-        entry.name.toLowerCase().includes(q) ||
-        entry.id.toLowerCase().includes(q) ||
-        (entry.description ?? "").toLowerCase().includes(q),
-    );
-  }, [catalog, catalogSearch]);
+  }, [loadPlugins]);
 
   const openApprovalDialog = (target: ApprovalTarget) => {
     setApprovalTarget(target);
@@ -306,8 +237,6 @@ export function PluginsSection() {
         approvedScopes: scopes,
         approvedHosts: hosts,
       });
-    } else {
-      setStepUpAction({ kind: "install", entry: target.entry });
     }
   };
 
@@ -483,39 +412,7 @@ export function PluginsSection() {
     const action = stepUpAction;
     setStepUpAction(null);
 
-    if (action.kind === "install") {
-      const entry = action.entry;
-      try {
-        await request("/api/open/v1/plugins", {
-          method: "POST",
-          headers: { "X-UrMail-Step-Up": stepUpToken },
-          body: {
-            plugin_id: entry.id,
-            version: entry.version,
-            digest: entry.digest,
-          },
-        });
-        toast.success(
-          t("page.open_platform.marketplace.install_requested", {
-            name: entry.name,
-          }),
-        );
-        await Promise.all([loadPlugins(), loadCatalog()]);
-      } catch (err: unknown) {
-        if (
-          err instanceof ApiRequestError &&
-          (err.status === 503 || err.code === "AGENT_UNAVAILABLE")
-        ) {
-          const ref =
-            entry.image && entry.digest
-              ? `${entry.image}@${entry.digest}`
-              : `${entry.id}@${entry.digest ?? "sha256:..."}`;
-          setCliFallbackCmd(`urmailctl plugin install ${ref}`);
-          return;
-        }
-        toast.error(errorMessage(err));
-      }
-    } else if (action.kind === "enable") {
+    if (action.kind === "enable") {
       const pid = getPluginId(action.plugin);
       try {
         await request(
@@ -561,7 +458,7 @@ export function PluginsSection() {
           body: { package_b64: packageB64 },
         });
         toast.success(t("page.open_platform.plugins.upload_succeeded"));
-        await Promise.all([loadPlugins(), loadCatalog()]);
+        await loadPlugins();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       } finally {
@@ -574,7 +471,7 @@ export function PluginsSection() {
           method: "DELETE",
           headers: { "X-UrMail-Step-Up": stepUpToken },
         });
-        await Promise.all([loadPlugins(), loadCatalog()]);
+        await loadPlugins();
       } catch (err: unknown) {
         if (
           err instanceof ApiRequestError &&
@@ -588,86 +485,23 @@ export function PluginsSection() {
     }
   };
 
-  const handleAddIndex = async (e: FormEvent) => {
-    e.preventDefault();
-    setAddingIndex(true);
-    try {
-      await request("/api/open/v1/marketplace/indexes", {
-        method: "POST",
-        body: {
-          name: indexName.trim(),
-          index_url: indexUrl.trim(),
-          public_key_b64: indexPubKey.trim(),
-        },
-      });
-      setAddIndexOpen(false);
-      setIndexName("");
-      setIndexUrl("");
-      setIndexPubKey("");
-      await loadIndexes();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setAddingIndex(false);
-    }
-  };
-
-  const handleRefreshIndex = async (id: number) => {
-    try {
-      await request(`/api/open/v1/marketplace/indexes/${id}/refresh`, {
-        method: "POST",
-      });
-      await Promise.all([loadIndexes(), loadCatalog()]);
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    }
-  };
-
-  const handleDeleteIndex = async (id: number) => {
-    try {
-      await request(`/api/open/v1/marketplace/indexes/${id}`, {
-        method: "DELETE",
-      });
-      await Promise.all([loadIndexes(), loadCatalog()]);
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    }
-  };
-
   // Derived data for Scope & Host Approval Dialog
   const approvalMeta = useMemo(() => {
     if (!approvalTarget) return null;
-    if (approvalTarget.kind === "approve") {
-      const p = approvalTarget.plugin;
-      const scopes = p.manifest?.scopes ?? [];
-      const delegatedScopes = p.manifest?.delegated_scopes ?? [];
-      const allowedHosts = p.manifest?.allowed_hosts ?? [];
-      const highRiskScopes = getHighRiskScopes(
-        scopes,
-        delegatedScopes,
-        p.high_risk_scopes ?? p.manifest?.high_risk_scopes,
-      );
-      return {
-        name: getPluginName(p),
-        id: getPluginId(p),
-        version: p.active_version ?? p.version ?? p.manifest?.version,
-        publisher: p.publisher ?? p.manifest?.publisher,
-        scopes,
-        delegatedScopes,
-        allowedHosts,
-        highRiskScopes,
-      };
-    }
-    const entry = approvalTarget.entry;
-    const scopes = entry.scopes ?? [];
-    const delegatedScopes: string[] = [];
-    const allowedHosts: string[] = [];
-    const highRiskScopes = getHighRiskScopes(scopes, delegatedScopes);
+    const p = approvalTarget.plugin;
+    const scopes = p.manifest?.scopes ?? [];
+    const delegatedScopes = p.manifest?.delegated_scopes ?? [];
+    const allowedHosts = p.manifest?.allowed_hosts ?? [];
+    const highRiskScopes = getHighRiskScopes(
+      scopes,
+      delegatedScopes,
+      p.high_risk_scopes ?? p.manifest?.high_risk_scopes,
+    );
     return {
-      name: entry.name,
-      id: entry.id,
-      version: entry.version,
-      publisher: undefined,
+      name: getPluginName(p),
+      id: getPluginId(p),
+      version: p.active_version ?? p.version ?? p.manifest?.version,
+      publisher: p.publisher ?? p.manifest?.publisher,
       scopes,
       delegatedScopes,
       allowedHosts,
@@ -677,99 +511,6 @@ export function PluginsSection() {
 
   return (
     <div className="space-y-6">
-      {/* Remote Marketplace Indexes */}
-      {canReadPlugins && (
-        <Card>
-          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Store className="h-4 w-4 text-primary" />
-                {t("page.open_platform.indexes.title")}
-              </CardTitle>
-              <CardDescription>
-                {t("page.open_platform.indexes.desc")}
-              </CardDescription>
-            </div>
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setAddIndexOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("page.open_platform.indexes.add")}
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {loadingIndexes ? (
-              <Skeleton className="h-16 w-full" />
-            ) : indexes.length === 0 ? (
-              <EmptyState
-                icon={<Store className="h-6 w-6" />}
-                title={t("page.open_platform.indexes.empty_title")}
-                description={t("page.open_platform.indexes.empty_desc")}
-              />
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                    <TableHead>URL</TableHead>
-                    <TableHead>
-                      {t("page.open_platform.common.status")}
-                    </TableHead>
-                    <TableHead className="text-right">
-                      {t("page.open_platform.common.actions")}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {indexes.map((idx) => (
-                    <TableRow key={idx.id}>
-                      <TableCell className="font-medium">{idx.name}</TableCell>
-                      <TableCell className="font-mono text-xs max-w-xs truncate">
-                        {idx.index_url}
-                      </TableCell>
-                      <TableCell>
-                        {idx.last_error ? (
-                          <Badge variant="destructive">{idx.last_error}</Badge>
-                        ) : idx.last_synced_at ? (
-                          <Badge variant="success">
-                            {formatH23DateTime(idx.last_synced_at)}
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary">
-                            {t("page.open_platform.indexes.not_synced")}
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right space-x-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs gap-1"
-                          onClick={() => void handleRefreshIndex(idx.id)}
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          {t("page.open_platform.indexes.sync")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs text-destructive"
-                          onClick={() => void handleDeleteIndex(idx.id)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
       {/* Installed Plugins */}
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
@@ -1029,210 +770,6 @@ export function PluginsSection() {
           )}
         </CardContent>
       </Card>
-
-      {/* Marketplace Catalog */}
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Store className="h-4 w-4 text-primary" />
-              {t("page.open_platform.marketplace.title")}
-            </CardTitle>
-            <CardDescription>
-              {t("page.open_platform.marketplace.desc")}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-              <Input
-                value={catalogSearch}
-                onChange={(e) => setCatalogSearch(e.target.value)}
-                placeholder={t("page.open_platform.marketplace.search")}
-                className="h-8 pl-8 w-52 text-xs"
-              />
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void loadCatalog()}
-              disabled={loadingCatalog}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingCatalog ? "animate-spin" : ""}`}
-              />
-              {t("action.refresh")}
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loadingCatalog ? (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <Skeleton className="h-36 w-full" />
-              <Skeleton className="h-36 w-full" />
-              <Skeleton className="h-36 w-full" />
-            </div>
-          ) : catalogError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {catalogError}
-            </div>
-          ) : filteredCatalog.length === 0 ? (
-            <EmptyState
-              icon={<Store className="h-6 w-6" />}
-              title={t("page.open_platform.marketplace.empty_title")}
-              description={t("page.open_platform.marketplace.empty_desc")}
-            />
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {filteredCatalog.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="flex flex-col justify-between rounded-lg border bg-card p-4 space-y-3"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="font-semibold text-sm">
-                          {t(`plugin.${entry.id}.name`, {
-                            defaultValue: entry.name,
-                          })}
-                        </h4>
-                        <div className="text-[11px] font-mono text-muted-foreground">
-                          {entry.id}
-                          {entry.version ? ` · v${entry.version}` : ""}
-                        </div>
-                      </div>
-                      <Badge variant="outline" className="text-[10px]">
-                        {entry.kind}
-                      </Badge>
-                    </div>
-                    {(entry.description ||
-                      t(`plugin.${entry.id}.description`, {
-                        defaultValue: "",
-                      })) && (
-                      <p className="text-xs text-muted-foreground line-clamp-2">
-                        {t(`plugin.${entry.id}.description`, {
-                          defaultValue: entry.description ?? "",
-                        })}
-                      </p>
-                    )}
-                    {entry.scopes && entry.scopes.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {entry.scopes.map((sc) => (
-                          <Badge
-                            key={sc}
-                            variant="secondary"
-                            className="font-mono text-[10px]"
-                          >
-                            {sc}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t">
-                    {entry.homepage_url ? (
-                      <a
-                        href={entry.homepage_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        {t("page.open_platform.marketplace.docs")}
-                      </a>
-                    ) : (
-                      <span />
-                    )}
-                    {entry.installed || entry.authorized ? (
-                      <Badge variant="success">
-                        {t("page.open_platform.marketplace.installed")}
-                      </Badge>
-                    ) : entry.kind === "plugin" && canWritePlugins ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs"
-                        onClick={() =>
-                          openApprovalDialog({ kind: "install", entry })
-                        }
-                      >
-                        {t("page.open_platform.marketplace.install")}
-                      </Button>
-                    ) : (
-                      <Badge variant="secondary">
-                        {entry.kind === "oauth_app"
-                          ? "OAuth 2.1"
-                          : t("page.open_platform.marketplace.operator_only")}
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Add Remote Index Dialog */}
-      <Dialog open={addIndexOpen} onOpenChange={setAddIndexOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("page.open_platform.indexes.add")}</DialogTitle>
-            <DialogDescription>
-              {t("page.open_platform.indexes.add_desc")}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleAddIndex(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">
-                {t("page.open_platform.common.name")}
-              </label>
-              <Input
-                value={indexName}
-                onChange={(e) => setIndexName(e.target.value)}
-                placeholder="Official urMail Index"
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Index JSON URL</label>
-              <Input
-                type="url"
-                value={indexUrl}
-                onChange={(e) => setIndexUrl(e.target.value)}
-                placeholder="https://raw.githubusercontent.com/.../index.json"
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">
-                {t("page.open_platform.indexes.public_key")}
-              </label>
-              <Input
-                value={indexPubKey}
-                onChange={(e) => setIndexPubKey(e.target.value)}
-                placeholder="Base64 Ed25519 public key"
-                className="font-mono text-xs"
-                required
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setAddIndexOpen(false)}
-              >
-                {t("action.cancel")}
-              </Button>
-              <Button type="submit" disabled={addingIndex}>
-                {t("action.create")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       {/* Generic JSON Schema Plugin Config Dialog */}
       <Dialog

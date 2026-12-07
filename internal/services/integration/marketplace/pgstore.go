@@ -158,7 +158,7 @@ func (s *PGStore) ListTenantOAuthApps(ctx context.Context, tenantID string) ([]O
 		rows, err := tx.Query(ctx,
 			`SELECT client_id, name, allowed_scopes, approved, revoked_at, created_at
 			 FROM identity.oauth_clients
-			 WHERE tenant_id = $1
+			 WHERE tenant_id = $1 AND name NOT LIKE 'plugin:%'
 			 ORDER BY id ASC`,
 			tid,
 		)

@@ -336,3 +336,32 @@ func TestListCatalogPropagatesInstalledMetadata(t *testing.T) {
 		t.Fatalf("expected scopes [ai:summarize], got %v", items[0].Scopes)
 	}
 }
+
+func TestListCatalogExcludesInternalPluginOAuthClients(t *testing.T) {
+	store := NewMemoryStore()
+	store.SetTenantOAuthApp(OAuthAppAuthorization{
+		TenantID:   "1",
+		AppID:      "urc_internal_plugin",
+		ClientID:   "urc_internal_plugin",
+		Name:       "plugin:external-mail",
+		Authorized: true,
+	})
+	store.SetTenantOAuthApp(OAuthAppAuthorization{
+		TenantID:   "1",
+		AppID:      "crm-sync",
+		ClientID:   "urc_external_crm",
+		Name:       "CRM Sync",
+		Authorized: true,
+	})
+	svc, err := New(Options{Store: store})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	items, err := svc.ListCatalog(context.Background(), "1")
+	if err != nil {
+		t.Fatalf("ListCatalog: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "crm-sync" {
+		t.Fatalf("expected only crm-sync in catalog, got %+v", items)
+	}
+}

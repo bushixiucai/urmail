@@ -430,6 +430,9 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 			return nil, err
 		}
 		for _, app := range oauthApps {
+			if strings.HasPrefix(strings.TrimSpace(app.Name), "plugin:") {
+				continue
+			}
 			id := strings.TrimSpace(app.AppID)
 			if id == "" {
 				continue

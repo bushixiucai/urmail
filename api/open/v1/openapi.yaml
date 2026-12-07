@@ -1332,54 +1332,6 @@ paths:
         "200":
           description: Plugin action result
 
-  /marketplace/indexes:
-    get:
-      operationId: listMarketplaceIndexes
-      summary: List subscribed Ed25519-verified remote marketplace indexes
-      tags: [Plugins]
-      responses:
-        "200":
-          description: Marketplace index list
-    post:
-      operationId: addMarketplaceIndex
-      summary: Subscribe to a remote marketplace index
-      tags: [Plugins]
-      responses:
-        "201":
-          description: Marketplace index subscribed
-
-  /marketplace/indexes/{id}:
-    delete:
-      operationId: deleteMarketplaceIndex
-      summary: Delete a remote marketplace index subscription
-      tags: [Plugins]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        "204":
-          description: Marketplace index deleted
-
-  /marketplace/indexes/{id}/refresh:
-    post:
-      operationId: refreshMarketplaceIndex
-      summary: Fetch and Ed25519-verify a remote marketplace index
-      tags: [Plugins]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        "200":
-          description: Marketplace index refreshed
-
 components:
   responses:
     BadRequest:

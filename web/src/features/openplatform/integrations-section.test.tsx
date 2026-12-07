@@ -188,7 +188,7 @@ describe("IntegrationsSection", () => {
     });
   });
 
-  it("opens generic approval dialog and oauth_app from install in platform mode", async () => {
+  it("opens generic approval dialog in platform mode", async () => {
     render(
       <MemoryRouter>
         <IntegrationsSection />
@@ -200,8 +200,6 @@ describe("IntegrationsSection", () => {
       ).toBeTruthy();
     });
 
-    // oauth_app must not show plugin install button
-    expect(screen.getByText("OAuth 2.1")).toBeTruthy();
     expect(
       screen.queryByText("page.open_platform.marketplace.install"),
     ).toBeNull();
