@@ -8,11 +8,11 @@ import { WebmailSessionExpiredBanner } from "./components/webmail-session-expire
 import type { AppSuiteModule } from "./components/webmail-app-rail";
 import type { SettingsTab } from "./components/settings/webmail-settings-drawer";
 
-const SAFE_CSS_TOKEN_NAME_RE = /^--[a-zA-Z0-9-]+$/;
+import { applySkinTokensToDocument } from "./theme-tokens";
 
 interface ThemeBootstrapRecord {
   theme_type?: string;
-  tokens?: Record<string, unknown>;
+  tokens?: unknown;
 }
 
 interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
@@ -79,8 +79,7 @@ export function WebmailNextEntry() {
     let cancelled = false;
     const controller =
       typeof AbortController === "function" ? new AbortController() : null;
-    const previousValues = new Map<string, string>();
-    const appliedKeys: string[] = [];
+    let cleanupTokens: (() => void) | null = null;
 
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -103,27 +102,8 @@ export function WebmailNextEntry() {
         const theme =
           data.theme && typeof data.theme === "object" ? data.theme : data;
         if (theme.theme_type !== "skin") return;
-        const tokens = theme.tokens;
-        if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) {
-          return;
-        }
-        const rootStyle = document.documentElement.style;
-        for (const [key, rawValue] of Object.entries(tokens)) {
-          if (!SAFE_CSS_TOKEN_NAME_RE.test(key)) continue;
-          if (
-            typeof rawValue !== "string" ||
-            rawValue.trim().length === 0 ||
-            rawValue.length > 512 ||
-            /[{}]/.test(rawValue)
-          ) {
-            continue;
-          }
-          if (!previousValues.has(key)) {
-            previousValues.set(key, rootStyle.getPropertyValue(key));
-            appliedKeys.push(key);
-          }
-          rootStyle.setProperty(key, rawValue.trim());
-        }
+        cleanupTokens?.();
+        cleanupTokens = applySkinTokensToDocument(theme.tokens);
       })
       .catch(() => {
         // Ignore 404 / network / abort errors gracefully so tests & fallback stay intact.
@@ -132,17 +112,8 @@ export function WebmailNextEntry() {
     return () => {
       cancelled = true;
       controller?.abort();
-      if (typeof document !== "undefined") {
-        const rootStyle = document.documentElement.style;
-        for (const key of appliedKeys) {
-          const prev = previousValues.get(key) ?? "";
-          if (prev) {
-            rootStyle.setProperty(key, prev);
-          } else {
-            rootStyle.removeProperty(key);
-          }
-        }
-      }
+      cleanupTokens?.();
+      cleanupTokens = null;
     };
   }, [themeBootstrapUrl]);
 

@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  applySkinTokensToDocument,
+  sanitizeSkinTokens,
+} from "./theme-tokens";
+
+afterEach(() => {
+  document.getElementById("urmail-theme-tokens")?.remove();
+  document.getElementById("custom-style-id")?.remove();
+});
+
+describe("sanitizeSkinTokens", () => {
+  it("supports nested light/dark format and preserves whitelisted tokens", () => {
+    const result = sanitizeSkinTokens({
+      light: {
+        "--vellum-ground": "#faf8f5",
+        "--brand-accent": "#2563eb",
+      },
+      dark: {
+        "--vellum-ground": "#121214",
+        "--brand-accent-foreground": "#ffffff",
+      },
+    });
+
+    expect(result).toEqual({
+      light: {
+        "--vellum-ground": "#faf8f5",
+        "--brand-accent": "#2563eb",
+      },
+      dark: {
+        "--vellum-ground": "#121214",
+        "--brand-accent-foreground": "#ffffff",
+      },
+    });
+  });
+
+  it("places legacy flat format into light and leaves dark empty", () => {
+    const result = sanitizeSkinTokens({
+      "--vellum-ground": "#ffffff",
+      "--brand-primary": "#0f172a",
+    });
+
+    expect(result).toEqual({
+      light: {
+        "--vellum-ground": "#ffffff",
+        "--brand-primary": "#0f172a",
+      },
+      dark: {},
+    });
+  });
+
+  it("filters out non-whitelisted CSS variable names", () => {
+    const result = sanitizeSkinTokens({
+      light: {
+        "--z-index": "9999",
+        "--skin-custom": "4px",
+        "--vellum_bad": "#000",
+        "--vellum-UPPER": "#000",
+        "bad-key": "1px",
+        "--vellum-surface": "#f4f4f5",
+        "--brand-ring": "#3b82f6",
+      },
+      dark: {
+        "--z-index": "9999",
+        "--vellum-surface": "#18181b",
+      },
+    });
+
+    expect(result).toEqual({
+      light: {
+        "--vellum-surface": "#f4f4f5",
+        "--brand-ring": "#3b82f6",
+      },
+      dark: {
+        "--vellum-surface": "#18181b",
+      },
+    });
+  });
+
+  it("rejects unsafe or invalid token values", () => {
+    const tooLong = "a".repeat(257);
+    const result = sanitizeSkinTokens({
+      "--vellum-empty": "   ",
+      "--vellum-long": tooLong,
+      "--vellum-semi": "red; color: blue",
+      "--vellum-brace-open": "red { color: blue",
+      "--vellum-brace-close": "red } body { color: blue",
+      "--vellum-lt": "<script>",
+      "--vellum-gt": "1 > 0",
+      "--vellum-url": "URL(https://evil.example/a.png)",
+      "--vellum-import": "@import 'https://evil.example/a.css'",
+      "--vellum-expr": "EXPRESSION(alert(1))",
+      "--vellum-nonstring": 123,
+      "--vellum-safe": " #101010 ",
+    });
+
+    expect(result).toEqual({
+      light: {
+        "--vellum-safe": "#101010",
+      },
+      dark: {},
+    });
+  });
+});
+
+describe("applySkinTokensToDocument", () => {
+  it("injects :root and :root.dark, .dark rules into a <style> tag and cleans up", () => {
+    const cleanup = applySkinTokensToDocument({
+      light: { "--vellum-ground": "#ffffff" },
+      dark: { "--vellum-ground": "#101010" },
+    });
+
+    const styleEl = document.getElementById("urmail-theme-tokens");
+    expect(styleEl).not.toBeNull();
+    expect(styleEl?.tagName).toBe("STYLE");
+    expect(styleEl?.textContent).toContain(":root {\n  --vellum-ground: #ffffff;\n}");
+    expect(styleEl?.textContent).toContain(
+      ":root.dark, .dark {\n  --vellum-ground: #101010;\n}",
+    );
+
+    cleanup();
+    expect(document.getElementById("urmail-theme-tokens")).toBeNull();
+  });
+
+  it("removes existing style element and returns no-op when both light and dark are empty", () => {
+    applySkinTokensToDocument(
+      { light: { "--vellum-ground": "#ffffff" }, dark: {} },
+      "custom-style-id",
+    );
+    expect(document.getElementById("custom-style-id")).not.toBeNull();
+
+    const cleanup = applySkinTokensToDocument(
+      { light: { "--z-index": "10" }, dark: {} },
+      "custom-style-id",
+    );
+    expect(document.getElementById("custom-style-id")).toBeNull();
+    expect(() => cleanup()).not.toThrow();
+  });
+});

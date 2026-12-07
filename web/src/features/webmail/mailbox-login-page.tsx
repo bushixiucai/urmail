@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Building2, Lock, Mail } from "lucide-react";
@@ -8,6 +8,7 @@ import {
   usePublicBrand,
 } from "@/components/brand/public-brand";
 import "@/features/webmail-next/theme-vellum.css";
+import { applySkinTokensToDocument } from "@/features/webmail-next/theme-tokens";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,6 +32,51 @@ export function MailboxLoginPage() {
   const [searchParams] = useSearchParams();
   const { native, loaded } = useMailboxNative();
   const brand = usePublicBrand();
+  const domainParam = searchParams.get("domain");
+
+  useEffect(() => {
+    if (typeof fetch !== "function" || typeof document === "undefined") {
+      return;
+    }
+    let cancelled = false;
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
+    let cleanupTokens: (() => void) | null = null;
+    const url = domainParam
+      ? `/api/v1/themes/public/login-skin?domain=${encodeURIComponent(domainParam)}`
+      : "/api/v1/themes/public/login-skin";
+
+    void fetch(url, {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (!res || !res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          skin?: { theme_type?: string } | null;
+          tokens?: unknown;
+        } | null;
+        if (cancelled || !data || typeof data !== "object") return;
+        if (data.skin?.theme_type !== "skin") return;
+        cleanupTokens?.();
+        cleanupTokens = applySkinTokensToDocument(
+          data.tokens,
+          "urmail-login-skin-tokens",
+        );
+      })
+      .catch(() => {
+        // Ignore 404 / network / abort errors gracefully.
+      });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      cleanupTokens?.();
+      cleanupTokens = null;
+    };
+  }, [domainParam]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);

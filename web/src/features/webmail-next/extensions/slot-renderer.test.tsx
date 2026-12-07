@@ -294,10 +294,16 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
         theme: {
           theme_type: "skin",
           tokens: {
-            "--vellum-ground": "#101010",
-            "--skin-custom-1": "4px",
-            "bad-key": "ignored",
-            "--unsafe-brace": "red; } body { color: red",
+            light: {
+              "--vellum-ground": "#101010",
+              "--brand-accent": "4px",
+              "--z-index": "9999",
+              "bad-key": "ignored",
+              "--vellum-unsafe-brace": "red; } body { color: red",
+            },
+            dark: {
+              "--vellum-ground": "#050505",
+            },
           },
         },
       }),
@@ -321,27 +327,21 @@ describe("Declarative SlotRenderer & Opaque-Origin PluginIframeHost", () => {
       });
 
       await waitFor(() => {
-        expect(
-          document.documentElement.style.getPropertyValue("--vellum-ground"),
-        ).toBe("#101010");
+        const styleEl = document.getElementById("urmail-theme-tokens");
+        expect(styleEl).not.toBeNull();
+        expect(styleEl?.textContent).toContain("--vellum-ground: #101010;");
       });
-      expect(
-        document.documentElement.style.getPropertyValue("--skin-custom-1"),
-      ).toBe("4px");
-      expect(
-        document.documentElement.style.getPropertyValue("bad-key"),
-      ).toBe("");
-      expect(
-        document.documentElement.style.getPropertyValue("--unsafe-brace"),
-      ).toBe("");
+      const styleText =
+        document.getElementById("urmail-theme-tokens")?.textContent ?? "";
+      expect(styleText).toContain("--brand-accent: 4px;");
+      expect(styleText).toContain(":root.dark, .dark");
+      expect(styleText).toContain("--vellum-ground: #050505;");
+      expect(styleText).not.toContain("--z-index");
+      expect(styleText).not.toContain("bad-key");
+      expect(styleText).not.toContain("--vellum-unsafe-brace");
 
       unmount();
-      expect(
-        document.documentElement.style.getPropertyValue("--vellum-ground"),
-      ).toBe("");
-      expect(
-        document.documentElement.style.getPropertyValue("--skin-custom-1"),
-      ).toBe("");
+      expect(document.getElementById("urmail-theme-tokens")).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -434,4 +434,51 @@ describe("mailbox login", () => {
       ),
     ).toBe(false);
   });
+
+  it("applies login skin tokens from /api/v1/themes/public/login-skin and cleans up on unmount", async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/v1/themes/public/login-skin")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            skin: { theme_type: "skin" },
+            tokens: {
+              light: { "--vellum-ground": "#fdfbf7" },
+              dark: { "--vellum-ground": "#141416" },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ brand: null }),
+      };
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/webmail/login?domain=example.test"]}>
+        <MailboxLoginPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      const styleEl = document.getElementById("urmail-login-skin-tokens");
+      expect(styleEl).not.toBeNull();
+      expect(styleEl?.textContent).toContain("--vellum-ground: #fdfbf7;");
+      expect(styleEl?.textContent).toContain("--vellum-ground: #141416;");
+    });
+
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/branding");
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/v1/themes/public/login-skin?domain=example.test",
+      expect.objectContaining({ method: "GET" }),
+    );
+
+    unmount();
+    expect(document.getElementById("urmail-login-skin-tokens")).toBeNull();
+  });
 });
