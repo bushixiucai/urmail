@@ -643,7 +643,7 @@ func New(opts Options) *gin.Engine {
 					q.Set("external_oauth_state", state)
 				}
 			}
-			target := "/webmail"
+			target := "/webmail/inbox"
 			if encoded := q.Encode(); encoded != "" {
 				target += "?" + encoded
 			}

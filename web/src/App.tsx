@@ -246,13 +246,13 @@ function MailAliasRoute() {
 }
 
 function WebmailRoute() {
+  const search = window.location.search || "";
   if (hasMailboxSession()) {
-    const brand = new URLSearchParams(window.location.search).get("brand");
     return (
       <Navigate
         to={{
           pathname: "/webmail/inbox",
-          search: brand ? `?brand=${encodeURIComponent(brand)}` : "",
+          search,
         }}
         replace
       />

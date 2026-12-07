@@ -79,20 +79,32 @@ export function registerExternalMailPlugin(): void {
     onMount: () => {
       if (oauthHandled || typeof window === "undefined") return;
       const params = new URLSearchParams(window.location.search);
+      const oauthErr = params.get("external_oauth_error");
       const code = params.get("external_oauth_code");
       const state = params.get("external_oauth_state");
-      if (!code || !state) return;
+      if (!oauthErr && (!code || !state)) return;
 
       oauthHandled = true;
+      params.delete("external_oauth_error");
       params.delete("external_oauth_code");
       params.delete("external_oauth_state");
       const nextSearch = params.toString();
       const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
       window.history.replaceState(window.history.state, "", cleanUrl);
 
-      void completeExternalOAuth(code, state).then(() => {
-        window.dispatchEvent(new CustomEvent(WEBMAIL_EXTENSIONS_REFRESH_EVENT));
-      });
+      if (oauthErr) {
+        console.error("[external-mail] OAuth error:", oauthErr);
+        return;
+      }
+      if (!code || !state) return;
+
+      void completeExternalOAuth(code, state)
+        .then(() => {
+          window.dispatchEvent(new CustomEvent(WEBMAIL_EXTENSIONS_REFRESH_EVENT));
+        })
+        .catch((err: unknown) => {
+          console.error("[external-mail] OAuth callback failed:", err);
+        });
     },
     settingsTabs: [
       {
