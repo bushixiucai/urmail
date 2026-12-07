@@ -198,6 +198,7 @@ type IMAPOpRequest struct {
 	UID              uint32   `json:"uid,omitempty"`
 	UIDs             []uint32 `json:"uids,omitempty"`
 	SinceUID         uint32   `json:"since_uid,omitempty"`
+	BeforeUnix       int64    `json:"before_unix,omitempty"`
 	UIDValidity      uint32   `json:"uid_validity,omitempty"`
 	Limit            int      `json:"limit,omitempty"`
 	Offset           int      `json:"offset,omitempty"`

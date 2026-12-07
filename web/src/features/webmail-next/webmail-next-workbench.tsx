@@ -4271,6 +4271,44 @@ export function WebmailNextWorkbench({
                         void externalFolderMessagesQuery.refetch();
                       }
                     }}
+                    totalCount={
+                      activeSourceFolder
+                        ? (externalFolderMessagesQuery.data?.pages[0]?.total ??
+                          (
+                            mailSourceFoldersByAccount[
+                              `${activeSourceFolder.sourceId}:${activeSourceFolder.accountId}`
+                            ] ?? []
+                          ).find((f) => f.id === activeSourceFolder.folderId)
+                            ?.totalCount)
+                        : undefined
+                    }
+                    isSyncing={
+                      activeSourceFolder
+                        ? Boolean(
+                            syncingMailSourceKeys[
+                              `${activeSourceFolder.sourceId}:${activeSourceFolder.accountId}`
+                            ],
+                          )
+                        : false
+                    }
+                    lastSyncUnix={
+                      activeSourceFolder
+                        ? mailSourceAccounts.find(
+                            (a) =>
+                              a.sourceId === activeSourceFolder.sourceId &&
+                              a.id === activeSourceFolder.accountId,
+                          )?.lastSyncUnix
+                        : undefined
+                    }
+                    onSync={
+                      activeSourceFolder
+                        ? () =>
+                            void handleSyncMailSourceAccount(
+                              activeSourceFolder.sourceId,
+                              activeSourceFolder.accountId,
+                            )
+                        : undefined
+                    }
                     onPrefetchItem={prefetchExternalItem}
                     onBatchRead={(selected, read) => {
                       const nativeUids = selected

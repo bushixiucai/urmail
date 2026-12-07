@@ -1772,6 +1772,10 @@ interface ExternalMailListViewProps {
   isRefreshing?: boolean;
   loadError?: Error | null;
   onRefresh?: () => void;
+  totalCount?: number;
+  isSyncing?: boolean;
+  lastSyncUnix?: number;
+  onSync?: () => void;
   onSelectItem: (item: UnifiedOrExternalItem) => void;
   onPrefetchItem?: (item: UnifiedOrExternalItem) => void;
   onToggleRead: (item: UnifiedOrExternalItem) => void;
@@ -1803,6 +1807,10 @@ export function ExternalMailListView({
   isRefreshing = false,
   loadError = null,
   onRefresh,
+  totalCount,
+  isSyncing = false,
+  lastSyncUnix,
+  onSync,
   onSelectItem,
   onPrefetchItem,
   onToggleRead,
@@ -1877,7 +1885,9 @@ export function ExternalMailListView({
             {title}
           </h2>
           <span className="text-xs text-[var(--vellum-ink-secondary)] tabular-nums shrink-0">
-            {items.length}
+            {totalCount && totalCount > items.length
+              ? `${items.length.toLocaleString()} / ${totalCount.toLocaleString()}`
+              : items.length.toLocaleString()}
           </span>
         </div>
 
@@ -1927,6 +1937,64 @@ export function ExternalMailListView({
           )}
         </div>
       </div>
+
+      {(onSync || (totalCount !== undefined && totalCount > 0)) && (
+        <div className="relative px-4 py-1.5 border-b border-[var(--vellum-border-subtle)] bg-[var(--vellum-ground)]/50 flex items-center justify-between gap-2 text-[11px] text-[var(--vellum-ink-secondary)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0 truncate">
+            {isSyncing ? (
+              <span className="inline-flex items-center gap-1.5 text-[var(--vellum-ink)] font-medium">
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                {t(
+                  "webmail_next.external_mail.syncing_status",
+                  "Syncing messages…",
+                )}
+              </span>
+            ) : (
+              <>
+                {totalCount !== undefined && totalCount > 0 && (
+                  <span className="tabular-nums">
+                    {t("webmail_next.external_mail.loaded_progress", {
+                      loaded: items.length.toLocaleString(),
+                      total: totalCount.toLocaleString(),
+                      defaultValue: `Loaded ${items.length.toLocaleString()} of ${totalCount.toLocaleString()}`,
+                    })}
+                  </span>
+                )}
+                {lastSyncUnix && lastSyncUnix > 0 ? (
+                  <span className="truncate opacity-80">
+                    {t("webmail_next.external_mail.last_sync", {
+                      time: new Date(lastSyncUnix * 1000).toLocaleTimeString(
+                        locale || undefined,
+                        { hour: "2-digit", minute: "2-digit" },
+                      ),
+                      defaultValue: `Last synced ${new Date(lastSyncUnix * 1000).toLocaleTimeString()}`,
+                    })}
+                  </span>
+                ) : null}
+              </>
+            )}
+          </div>
+          {onSync && (
+            <button
+              type="button"
+              data-testid="btn-ext-sync-account"
+              onClick={onSync}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--vellum-border-strong)] text-[11px] font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50 shrink-0"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`}
+              />
+              {t("webmail_next.external_mail.sync_button", "Sync")}
+            </button>
+          )}
+          {(isSyncing || isLoadingMore) && (
+            <div className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--vellum-border-subtle)] overflow-hidden">
+              <div className="h-full w-1/3 bg-[var(--vellum-ink)] animate-pulse" />
+            </div>
+          )}
+        </div>
+      )}
 
       {selectedItems.length > 0 && hasBatchActions && (
         <div
@@ -2303,7 +2371,17 @@ export function ExternalMailListView({
                 >
                   {isLoadingMore
                     ? t("webmail_next.loading_more", "Loading...")
-                    : t("webmail_next.load_more", "Load more")}
+                    : totalCount && totalCount > items.length
+                      ? t(
+                          "webmail_next.external_mail.load_older_with_remaining",
+                          {
+                            remaining: (
+                              totalCount - items.length
+                            ).toLocaleString(),
+                            defaultValue: `Load older messages (~${(totalCount - items.length).toLocaleString()} remaining)`,
+                          },
+                        )
+                      : t("webmail_next.load_more", "Load more")}
                 </button>
               </div>
             )}

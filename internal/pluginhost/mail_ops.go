@@ -289,7 +289,22 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 				limit = maxMailFetchLimit
 			}
 			usedSince := false
-			if req.Offset == 0 {
+			if req.BeforeUnix > 0 {
+				before := time.Unix(req.BeforeUnix, 0).UTC()
+				if beforeUIDs, searchErr := ic.findUIDsBeforeDate(before, limit); searchErr == nil {
+					if len(beforeUIDs) > 0 {
+						fetched, err := ic.uidFetchHeaders(beforeUIDs)
+						if err != nil {
+							return plugingo.IMAPOpResponse{Error: err.Error()}
+						}
+						for _, fm := range fetched {
+							msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+						}
+						sortHostIMAPMessagesByDateDesc(msgs)
+					}
+					usedSince = true
+				}
+			} else if req.Offset == 0 {
 				if recentUIDs, searchErr := ic.findRecentUIDsByDate(limit); searchErr == nil && len(recentUIDs) > 0 {
 					fetched, err := ic.uidFetchHeaders(recentUIDs)
 					if err != nil {
@@ -1015,6 +1030,96 @@ func (c *hostIMAPConn) findRecentUIDsByDate(limit int) ([]uint32, error) {
 		uids = uids[:limit]
 	}
 	return uids, nil
+}
+
+func (c *hostIMAPConn) uidSearchBeforeSince(before, since time.Time) ([]uint32, error) {
+	beforeDate := before.UTC().Add(24 * time.Hour).Format("02-Jan-2006")
+	cmd := "UID SEARCH BEFORE " + beforeDate
+	if !since.IsZero() {
+		cmd += " SINCE " + since.UTC().Format("02-Jan-2006")
+	}
+	lines, err := c.cmd(cmd)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[uint32]struct{})
+	var uids []uint32
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* SEARCH") {
+			continue
+		}
+		for _, tok := range strings.Fields(line[len("* SEARCH"):]) {
+			if v, err := strconv.ParseUint(tok, 10, 32); err == nil && v > 0 {
+				u := uint32(v)
+				if _, ok := seen[u]; !ok {
+					seen[u] = struct{}{}
+					uids = append(uids, u)
+				}
+			}
+		}
+	}
+	return uids, nil
+}
+
+func (c *hostIMAPConn) findUIDsBeforeDate(before time.Time, limit int) ([]uint32, error) {
+	windows := []int{60, 180, 365, 1095, 0}
+	var uids []uint32
+	var lastErr error
+	for _, days := range windows {
+		var since time.Time
+		if days > 0 {
+			since = before.UTC().AddDate(0, 0, -days)
+		}
+		cand, err := c.uidSearchBeforeSince(before, since)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if len(cand) >= len(uids) {
+			uids = cand
+		}
+		if len(uids) >= limit {
+			break
+		}
+	}
+	if len(uids) == 0 {
+		return nil, lastErr
+	}
+	const maxDateProbeUIDs = 1000
+	if len(uids) > maxDateProbeUIDs {
+		uids = uids[len(uids)-maxDateProbeUIDs:]
+	}
+	dates, err := c.uidFetchInternalDates(uids)
+	if err != nil {
+		return nil, err
+	}
+	filtered := uids[:0]
+	for _, u := range uids {
+		if t, ok := dates[u]; ok && t.Before(before) {
+			filtered = append(filtered, u)
+		}
+	}
+	slices.SortFunc(filtered, func(a, b uint32) int {
+		da, db := dates[a], dates[b]
+		if !da.Equal(db) {
+			if da.After(db) {
+				return -1
+			}
+			return 1
+		}
+		if a > b {
+			return -1
+		}
+		if a < b {
+			return 1
+		}
+		return 0
+	})
+	if len(filtered) > limit {
+		filtered = filtered[:limit]
+	}
+	return filtered, nil
 }
 
 func sortHostIMAPMessagesByDateDesc(msgs []plugingo.IMAPMessage) {

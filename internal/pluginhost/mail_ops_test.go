@@ -633,3 +633,101 @@ func TestToHostIMAPMessageDecoding(t *testing.T) {
 		t.Fatalf("unexpected raw GBK from: %q", msgGBK.From)
 	}
 }
+
+func TestMailIMAPFetchHeadersBeforeUnix(t *testing.T) {
+	ctx := context.Background()
+	var seenSearchCmd string
+	env := &HostEnv{
+		ApprovedHosts:            []string{"imap.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = fmt.Fprintf(conn, "* OK Mock IMAP Ready\r\n")
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimRight(line, "\r\n")
+					parts := strings.SplitN(line, " ", 2)
+					if len(parts) < 2 {
+						continue
+					}
+					tag, cmd := parts[0], parts[1]
+					upper := strings.ToUpper(cmd)
+					switch {
+					case upper == "CAPABILITY":
+						_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK CAPABILITY\r\n", tag)
+					case strings.HasPrefix(upper, "LOGIN "):
+						_, _ = fmt.Fprintf(conn, "%s OK LOGIN\r\n", tag)
+					case strings.HasPrefix(upper, "SELECT "):
+						_, _ = fmt.Fprintf(conn, "* 10789 EXISTS\r\n* OK [UIDVALIDITY 200] UIDs valid\r\n%s OK SELECT\r\n", tag)
+					case strings.HasPrefix(upper, "UID SEARCH BEFORE "):
+						if seenSearchCmd == "" {
+							seenSearchCmd = cmd
+						}
+						_, _ = fmt.Fprintf(conn, "* SEARCH 100 200 300 400\r\n%s OK SEARCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "(UID INTERNALDATE)"):
+						_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 100 INTERNALDATE \"06-Nov-2026 10:11:56 +0000\")\r\n")
+						_, _ = fmt.Fprintf(conn, "* 2 FETCH (UID 200 INTERNALDATE \"05-Nov-2026 09:00:00 +0000\")\r\n")
+						_, _ = fmt.Fprintf(conn, "* 3 FETCH (UID 300 INTERNALDATE \"04-Nov-2026 08:00:00 +0000\")\r\n")
+						_, _ = fmt.Fprintf(conn, "* 4 FETCH (UID 400 INTERNALDATE \"01-Nov-2026 07:00:00 +0000\")\r\n")
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH 200,300 "):
+						for i, item := range []struct {
+							uid int
+							dt  string
+						}{
+							{300, "04-Nov-2026 08:00:00 +0000"},
+							{200, "05-Nov-2026 09:00:00 +0000"},
+						} {
+							hdr := fmt.Sprintf("Subject: Older %d\r\nFrom: s@example.com\r\n\r\n", item.uid)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () INTERNALDATE %q RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", i+1, item.uid, item.dt, len(hdr), len(hdr), hdr)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case upper == "LOGOUT":
+						_, _ = fmt.Fprintf(conn, "* BYE\r\n%s OK LOGOUT\r\n", tag)
+						return
+					default:
+						_, _ = fmt.Fprintf(conn, "%s OK\r\n", tag)
+					}
+				}
+			}(s)
+			return c, nil
+		},
+	}
+
+	cutoff := time.Date(2026, 11, 6, 10, 11, 56, 0, time.UTC).Unix()
+	raw, _ := json.Marshal(plugingo.IMAPOpRequest{
+		Host:       "imap.example.com",
+		Port:       143,
+		TLSMode:    "plain",
+		Username:   "alice@example.com",
+		Password:   "pw",
+		Op:         "fetch_headers",
+		Folder:     "INBOX",
+		BeforeUnix: cutoff,
+		Limit:      2,
+	})
+	resp := env.handleMailIMAPOp(ctx, raw)
+	if !resp.OK {
+		t.Fatalf("fetch_headers before_unix failed: %+v", resp)
+	}
+	if !strings.HasPrefix(strings.ToUpper(seenSearchCmd), "UID SEARCH BEFORE ") {
+		t.Fatalf("expected UID SEARCH BEFORE, got %q", seenSearchCmd)
+	}
+	if len(resp.Messages) != 2 || resp.Messages[0].UID != 200 || resp.Messages[1].UID != 300 {
+		t.Fatalf("expected strictly older messages [200, 300] sorted desc, got %+v", resp.Messages)
+	}
+	if resp.Total != 10789 {
+		t.Fatalf("expected Total=10789, got %d", resp.Total)
+	}
+}
