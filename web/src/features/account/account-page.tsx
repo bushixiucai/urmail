@@ -2,9 +2,9 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Laptop, Lock, ShieldCheck } from "lucide-react";
 import {
-  ConsoleTabs,
   PageHeader,
-  type ConsoleTabItem,
+  SettingsShell,
+  type SettingsShellItem,
 } from "@/components/console";
 import { MfaSettingsPage } from "@/features/auth/mfa-settings-page";
 import { PersonalTokensSection } from "@/features/openplatform/personal-tokens-section";
@@ -29,7 +29,7 @@ export function AccountPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = resolveTab(searchParams.get("tab"));
 
-  const tabs: ConsoleTabItem<AccountTab>[] = [
+  const items: SettingsShellItem<AccountTab>[] = [
     {
       id: "password",
       label: t("page.account.tab_password", { defaultValue: "修改密码" }),
@@ -66,19 +66,20 @@ export function AccountPage() {
           defaultValue: "管理登录密码、双因素认证、活跃会话与个人访问令牌。",
         })}
       />
-      <ConsoleTabs
-        tabs={tabs}
+      <SettingsShell
+        items={items}
         value={activeTab}
         onChange={handleTabChange}
         ariaLabel={t("console.account.title", {
           defaultValue: "个人账号与安全",
         })}
-      />
-      {activeTab === "tokens" ? (
-        <PersonalTokensSection authMode="panel" />
-      ) : (
-        <MfaSettingsPage section={activeTab} />
-      )}
+      >
+        {activeTab === "tokens" ? (
+          <PersonalTokensSection authMode="panel" />
+        ) : (
+          <MfaSettingsPage section={activeTab} />
+        )}
+      </SettingsShell>
     </div>
   );
 }

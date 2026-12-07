@@ -15,6 +15,7 @@ import {
   Settings,
   Shield,
 } from "lucide-react";
+import { useConsoleBreadcrumb } from "@/app/console-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,7 @@ export function SiteDetailPage() {
   const activeTab = (searchParams.get("tab") as TabId) || "overview";
 
   const [site, setSite] = useState<CaddySite | null>(null);
+  useConsoleBreadcrumb(site?.domain ?? null);
   const [draft, setDraft] = useState<CaddySiteInput | null>(null);
   const [capabilities, setCapabilities] = useState<CaddyCapabilities | null>(
     null,
@@ -328,7 +330,7 @@ export function SiteDetailPage() {
         </div>
       )}
       {feedback && (
-        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-600">
           {feedback}
         </div>
       )}

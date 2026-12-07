@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
@@ -7,6 +8,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -18,6 +20,8 @@ import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { consoleQueryKeys } from "@/lib/query/keys";
 import {
+  ConsoleTabs,
+  type ConsoleTabItem,
   DataTable,
   FilterBar,
   InlineAlert,
@@ -34,6 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { SsoSection } from "@/features/openplatform/sso-section";
 import { AdminEditorDrawer } from "./admin-editor-drawer";
 import { AdminSecurityDialogs } from "./admin-security-dialogs";
 
@@ -102,12 +107,60 @@ const DEFAULT_PERMISSION_GROUPS: { group: string; perms: string[] }[] = [
 const ALL_PERMISSIONS = DEFAULT_PERMISSION_GROUPS.flatMap((g) => g.perms);
 const PAGE_SIZE = 20;
 
+type IdentityTab = "admins" | "sso";
+
 export function AdminsPage() {
   const { t } = useTranslation();
   const { user, hasPermission } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
+  const canAdmins =
+    hasPermission("admins:read") || hasPermission("admins:manage");
   const canManage = hasPermission("admins:manage");
+  const canSso = hasPermission("sso:read") || hasPermission("sso:write");
+
+  const tabs: ConsoleTabItem<IdentityTab>[] = [
+    ...(canAdmins
+      ? [
+          {
+            id: "admins" as const,
+            label: t("admins.tab_admins", {
+              defaultValue: "管理员与角色 (RBAC)",
+            }),
+            icon: Users,
+          },
+        ]
+      : []),
+    ...(canSso
+      ? [
+          {
+            id: "sso" as const,
+            label: t("admins.tab_sso", {
+              defaultValue: "企业 SSO / LDAP",
+            }),
+            icon: Shield,
+          },
+        ]
+      : []),
+  ];
+
+  const rawTab = searchParams.get("tab") as IdentityTab | null;
+  const activeTab: IdentityTab =
+    rawTab && tabs.some((tab) => tab.id === rawTab)
+      ? rawTab
+      : (tabs[0]?.id ?? "admins");
+
+  const handleTabChange = (next: IdentityTab) => {
+    setSearchParams(
+      (prev) => {
+        const updated = new URLSearchParams(prev);
+        updated.set("tab", next);
+        return updated;
+      },
+      { replace: false },
+    );
+  };
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -133,6 +186,7 @@ export function AdminsPage() {
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: consoleQueryKeys.admins(queryParams),
+    enabled: canAdmins && activeTab === "admins",
     queryFn: ({ signal }) => {
       const qs = new URLSearchParams();
       if (search) qs.set("q", search);
@@ -397,12 +451,12 @@ export function AdminsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t("nav.admins", { defaultValue: "管理员与权限" })}
+        title={t("admins.identity_title", { defaultValue: "身份与权限" })}
         description={t("admins.subtitle", {
           defaultValue: "管理控制台管理员账号、RBAC 细粒度权限与域名访问范围",
         })}
         actions={
-          canManage ? (
+          activeTab === "admins" && canManage ? (
             <Button
               size="sm"
               onClick={() => {
@@ -416,6 +470,18 @@ export function AdminsPage() {
           ) : undefined
         }
       />
+
+      {tabs.length > 0 && (
+        <ConsoleTabs
+          tabs={tabs}
+          value={activeTab}
+          onChange={handleTabChange}
+          ariaLabel={t("admins.identity_title", { defaultValue: "身份与权限" })}
+        />
+      )}
+
+      {activeTab === "admins" && canAdmins && (
+        <>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
@@ -562,6 +628,10 @@ export function AdminsPage() {
         }
         busy={actionMutation.isPending}
       />
+        </>
+      )}
+
+      {activeTab === "sso" && canSso && <SsoSection />}
     </div>
   );
 }

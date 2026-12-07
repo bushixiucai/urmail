@@ -648,8 +648,6 @@ export function App() {
                           "open_api:write",
                           "plugins:read",
                           "plugins:write",
-                          "sso:read",
-                          "sso:write",
                         ]}
                       >
                         <LazyPage>
@@ -681,7 +679,14 @@ export function App() {
                   <Route
                     path="admins"
                     element={
-                      <PermissionGate anyOf={["admins:read", "admins:manage"]}>
+                      <PermissionGate
+                        anyOf={[
+                          "admins:read",
+                          "admins:manage",
+                          "sso:read",
+                          "sso:write",
+                        ]}
+                      >
                         <LazyPage>
                           <AdminsPage />
                         </LazyPage>

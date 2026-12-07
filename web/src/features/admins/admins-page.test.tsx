@@ -6,11 +6,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminsPage } from "./admins-page";
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  permissions: null as null | string[],
   canManage: true,
 }));
 
@@ -29,9 +31,17 @@ vi.mock("@/app/auth-context", () => ({
       display_name: "Super",
       locale: "zh-CN",
     },
-    hasPermission: (p: string) =>
-      p === "admins:manage" ? mocks.canManage : true,
+    hasPermission: (p: string) => {
+      if (mocks.permissions !== null) {
+        return mocks.permissions.includes(p);
+      }
+      return p === "admins:manage" ? mocks.canManage : true;
+    },
   }),
+}));
+
+vi.mock("@/features/openplatform/sso-section", () => ({
+  SsoSection: () => <div data-testid="sso-section">Mocked SsoSection</div>,
 }));
 
 vi.mock("@/lib/api/client", () => ({
@@ -43,9 +53,23 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
     err instanceof Error ? err.message : "error",
 }));
 
+function renderAdmins(initialEntry = "/console/admins") {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <AdminsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe("AdminsPage", () => {
   beforeEach(() => {
     mocks.canManage = true;
+    mocks.permissions = null;
     mocks.request.mockResolvedValue({
       admins: [
         {
@@ -92,14 +116,13 @@ describe("AdminsPage", () => {
   });
 
   it("renders admin summary cards, list, and protects self/last super admin from deletion", async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={qc}>
-        <AdminsPage />
-      </QueryClientProvider>,
-    );
+    renderAdmins();
+
+    expect(screen.getByRole("heading", { name: "身份与权限" })).toBeTruthy();
+    expect(
+      screen.getByRole("tab", { name: "管理员与角色 (RBAC)" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "企业 SSO / LDAP" })).toBeTruthy();
 
     await waitFor(() => {
       expect(screen.getByText("super@example.test")).toBeTruthy();
@@ -126,14 +149,7 @@ describe("AdminsPage", () => {
       permissions: [],
       domains: [],
     });
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={qc}>
-        <AdminsPage />
-      </QueryClientProvider>,
-    );
+    renderAdmins();
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "新增管理员" })).toBeTruthy();
@@ -141,5 +157,30 @@ describe("AdminsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
     expect(screen.getByText("appearance:read")).toBeTruthy();
     expect(screen.getByText("appearance:write")).toBeTruthy();
+  });
+
+  it("switches to SSO / LDAP tab and defaults to sso when user only has sso permissions", async () => {
+    renderAdmins();
+
+    const ssoTab = screen.getByRole("tab", { name: "企业 SSO / LDAP" });
+    fireEvent.click(ssoTab);
+
+    expect(ssoTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("sso-section")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "新增管理员" })).toBeNull();
+
+    cleanup();
+    mocks.request.mockClear();
+    mocks.permissions = ["sso:read", "sso:write"];
+
+    renderAdmins();
+
+    expect(
+      screen.queryByRole("tab", { name: "管理员与角色 (RBAC)" }),
+    ).toBeNull();
+    const ssoOnlyTab = screen.getByRole("tab", { name: "企业 SSO / LDAP" });
+    expect(ssoOnlyTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("sso-section")).toBeTruthy();
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 });

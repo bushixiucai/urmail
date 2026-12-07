@@ -1,29 +1,14 @@
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  Blocks,
-  Code2,
-  KeyRound,
-  Palette,
-  Shield,
-  Webhook,
-} from "lucide-react";
+import { Blocks, Code2, KeyRound, Webhook } from "lucide-react";
 import { ConsoleTabs, PageHeader } from "@/components/console";
 import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
 import { PluginsSection } from "./plugins-section";
-import { ThemesSection } from "./themes-section";
 import { WebhooksSection } from "./webhooks-section";
-import { SsoSection } from "./sso-section";
 
-type OpenPlatformTab =
-  | "overview"
-  | "credentials"
-  | "plugins"
-  | "themes"
-  | "webhooks"
-  | "sso";
+type OpenPlatformTab = "overview" | "credentials" | "plugins" | "webhooks";
 
 export function OpenPlatformPage() {
   const { t } = useTranslation();
@@ -36,8 +21,6 @@ export function OpenPlatformPage() {
         "open_api:write",
         "plugins:read",
         "plugins:write",
-        "sso:read",
-        "sso:write",
       )
     : true;
   const canCredentials = auth
@@ -49,7 +32,6 @@ export function OpenPlatformPage() {
   const canWebhooks = auth
     ? auth.hasAnyPermission("open_api:read", "open_api:write")
     : true;
-  const canSso = auth ? auth.hasAnyPermission("sso:read", "sso:write") : true;
 
   const tabs: Array<{
     id: OpenPlatformTab;
@@ -83,13 +65,6 @@ export function OpenPlatformPage() {
             }),
             icon: Blocks,
           },
-          {
-            id: "themes" as const,
-            label: t("page.open_platform.tab_themes", {
-              defaultValue: "Themes",
-            }),
-            icon: Palette,
-          },
         ]
       : []),
     ...(canWebhooks
@@ -100,15 +75,6 @@ export function OpenPlatformPage() {
               defaultValue: "Webhooks",
             }),
             icon: Webhook,
-          },
-        ]
-      : []),
-    ...(canSso
-      ? [
-          {
-            id: "sso" as const,
-            label: t("page.open_platform.tab_sso"),
-            icon: Shield,
           },
         ]
       : []),
@@ -151,9 +117,7 @@ export function OpenPlatformPage() {
       {activeTab === "overview" && canOverview && <OverviewSection />}
       {activeTab === "credentials" && canCredentials && <CredentialsSection />}
       {activeTab === "plugins" && canPlugins && <PluginsSection />}
-      {activeTab === "themes" && canPlugins && <ThemesSection />}
       {activeTab === "webhooks" && canWebhooks && <WebhooksSection />}
-      {activeTab === "sso" && canSso && <SsoSection />}
     </div>
   );
 }
