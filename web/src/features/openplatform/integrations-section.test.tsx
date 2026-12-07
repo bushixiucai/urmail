@@ -13,7 +13,8 @@ const mockRequest = vi.fn();
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: { defaultValue?: string }) =>
+      opts?.defaultValue ?? key,
   }),
 }));
 
@@ -310,14 +311,12 @@ describe("IntegrationsSection", () => {
 
     await waitFor(() => {
       expect(mockRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/telegram-bot",
+        "/api/open/v1/plugins/telegram-bot/config",
         {
-          method: "PATCH",
+          method: "PUT",
           body: {
-            config: {
-              bot_token: "********",
-              mode: "webhook",
-            },
+            bot_token: "********",
+            mode: "webhook",
           },
         },
       );

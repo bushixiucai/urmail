@@ -137,6 +137,7 @@ type Manifest struct {
 	Runtime              *RuntimeManifest `json:"runtime,omitempty"`
 	Wasm                 *WasmManifest    `json:"wasm,omitempty"`
 	Scopes               []string         `json:"scopes"`
+	AccountLinking       *bool            `json:"account_linking,omitempty"`
 	DelegatedScopes      []string         `json:"delegated_scopes,omitempty"`
 	Events               []string         `json:"events"`
 	Routes               []RouteManifest  `json:"routes,omitempty"`
@@ -325,6 +326,15 @@ func IsValidAllowedHostPattern(pattern string) bool {
 		return true
 	}
 	return hostPattern.MatchString(p) || wildcardHostPattern.MatchString(p)
+}
+
+// SupportsAccountLinking reports whether this plugin supports user-level
+// external account linking (bind tokens and account links).
+func (m Manifest) SupportsAccountLinking() bool {
+	if m.AccountLinking != nil {
+		return *m.AccountLinking
+	}
+	return len(m.DelegatedScopes) > 0 && m.ID != "urmail-ai"
 }
 
 // HighRiskScopes derives the high-risk subset of scopes and delegated_scopes

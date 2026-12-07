@@ -70,7 +70,7 @@ func (s *PGStore) ListInstalledPlugins(ctx context.Context) ([]PluginInstallatio
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, version, image_digest, installed_at
+		`SELECT id, COALESCE(NULLIF(active_version, ''), version), image_digest, manifest, installed_at
 		 FROM integration.plugins
 		 ORDER BY id ASC`,
 	)
@@ -82,8 +82,33 @@ func (s *PGStore) ListInstalledPlugins(ctx context.Context) ([]PluginInstallatio
 	var out []PluginInstallation
 	for rows.Next() {
 		var inst PluginInstallation
-		if err := rows.Scan(&inst.PluginID, &inst.Version, &inst.Digest, &inst.InstalledAt); err != nil {
+		var manifestRaw []byte
+		if err := rows.Scan(&inst.PluginID, &inst.Version, &inst.Digest, &manifestRaw, &inst.InstalledAt); err != nil {
 			return nil, err
+		}
+		if len(manifestRaw) > 0 {
+			var manifest struct {
+				Name            string   `json:"name"`
+				Description     string   `json:"description"`
+				Scopes          []string `json:"scopes"`
+				DelegatedScopes []string `json:"delegated_scopes"`
+			}
+			if json.Unmarshal(manifestRaw, &manifest) == nil {
+				inst.Name = strings.TrimSpace(manifest.Name)
+				inst.Description = strings.TrimSpace(manifest.Description)
+				if len(manifest.Scopes) > 0 || len(manifest.DelegatedScopes) > 0 {
+					seen := make(map[string]struct{}, len(manifest.Scopes)+len(manifest.DelegatedScopes))
+					for _, sc := range append(append([]string(nil), manifest.Scopes...), manifest.DelegatedScopes...) {
+						sc = strings.TrimSpace(sc)
+						if sc != "" {
+							if _, dup := seen[sc]; !dup {
+								seen[sc] = struct{}{}
+								inst.Scopes = append(inst.Scopes, sc)
+							}
+						}
+					}
+				}
+			}
 		}
 		out = append(out, inst)
 	}

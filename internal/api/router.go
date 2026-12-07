@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -527,7 +529,19 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/app-passwords", mailboxNative.ListMailboxAppPasswords)
 			mailboxAuthed.POST("/app-passwords", mailboxNative.CreateMailboxAppPassword)
 			mailboxAuthed.DELETE("/app-passwords/:id", mailboxNative.RevokeMailboxAppPassword)
-			mailboxConnectedApps := &handlers.MailboxConnectedAppsHandler{AppPool: opts.AppPool, PlatformPool: opts.PlatformPool, Secrets: opts.Secrets}
+			pluginConfigPepper := firstNonEmptyEnv("URMAIL_PLUGIN_CONFIG_PEPPER", "URMAIL_API_KEY_PEPPER", "URMAIL_PRINCIPAL_SECRET")
+			if pluginConfigPepper == "" {
+				pluginConfigPepper = firstNonEmptyEnv("URMAIL_PLUGIN_INTERNAL_SECRET")
+				if pluginConfigPepper == "" {
+					pluginConfigPepper = opts.PluginInternalSecret
+				}
+			}
+			mailboxConnectedApps := &handlers.MailboxConnectedAppsHandler{
+				AppPool:      opts.AppPool,
+				PlatformPool: opts.PlatformPool,
+				Secrets:      opts.Secrets,
+				ConfigPepper: pluginConfigPepper,
+			}
 			mailboxAuthed.GET("/connected-apps", mailboxConnectedApps.ListConnectedApps)
 			mailboxAuthed.POST("/connected-apps/:plugin_id/bind-token", mailboxConnectedApps.CreateBindToken)
 			mailboxAuthed.DELETE("/connected-apps/links/:id", mailboxConnectedApps.RevokeLink)
@@ -1035,13 +1049,120 @@ func ping(ctx context.Context, pool *db.Pool) error {
 	return pool.Ping(ctx)
 }
 
+type pluginI18nCache struct {
+	mu      sync.RWMutex
+	entries map[string]map[string]map[string]string
+}
+
+func newPluginI18nCache() *pluginI18nCache {
+	return &pluginI18nCache{
+		entries: make(map[string]map[string]map[string]string),
+	}
+}
+
+func (c *pluginI18nCache) getOrLoad(cacheKey string, pkgBytes []byte) map[string]map[string]string {
+	c.mu.RLock()
+	if hit, ok := c.entries[cacheKey]; ok {
+		c.mu.RUnlock()
+		return hit
+	}
+	c.mu.RUnlock()
+
+	parsed := extractPluginI18nFromArchive(pkgBytes)
+	c.mu.Lock()
+	c.entries[cacheKey] = parsed
+	c.mu.Unlock()
+	return parsed
+}
+
+func extractPluginI18nFromArchive(pkgBytes []byte) map[string]map[string]string {
+	out := make(map[string]map[string]string)
+	if len(pkgBytes) == 0 {
+		return out
+	}
+	arc, err := plugin.UnpackArchive(pkgBytes)
+	if err != nil {
+		return out
+	}
+	for filename, data := range arc.I18nFiles {
+		var dict map[string]string
+		if err := json.Unmarshal(data, &dict); err != nil || len(dict) == 0 {
+			continue
+		}
+		filtered := make(map[string]string)
+		for k, v := range dict {
+			if strings.HasPrefix(k, "plugin.") {
+				filtered[k] = v
+			}
+		}
+		if len(filtered) > 0 {
+			out[filename] = filtered
+		}
+	}
+	return out
+}
+
+func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string]map[string]string, locale string) map[string]string {
+	if len(pluginLocalesList) == 0 {
+		return base
+	}
+	merged := make(map[string]string, len(base))
+	for k, v := range base {
+		merged[k] = v
+	}
+	primaryFile := locale + ".json"
+	for _, locales := range pluginLocalesList {
+		if len(locales) == 0 {
+			continue
+		}
+		dict, ok := locales[primaryFile]
+		if !ok && primaryFile != "en.json" {
+			dict, ok = locales["en.json"]
+		}
+		if !ok {
+			continue
+		}
+		for k, v := range dict {
+			if strings.HasPrefix(k, "plugin.") {
+				merged[k] = v
+			}
+		}
+	}
+	return merged
+}
+
 func i18nCatalog(opts Options) gin.HandlerFunc {
+	cache := newPluginI18nCache()
 	return func(c *gin.Context) {
 		locale := c.Param("locale")
 		if locale == "" {
 			locale = i18n.DefaultLocale
 		}
 		raw := opts.Messages.Raw(locale)
+		if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+			ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+			rows, err := opts.PlatformPool.Pool.Query(ctx,
+				`SELECT p.id, COALESCE(NULLIF(p.active_version, ''), p.version), pkg.digest, pkg.package_bytes
+				 FROM integration.plugins p
+				 JOIN integration.plugin_packages pkg
+				   ON pkg.plugin_id = p.id
+				  AND pkg.version = COALESCE(NULLIF(p.active_version, ''), p.version)
+				 ORDER BY p.id ASC`,
+			)
+			if err == nil {
+				var pluginLocalesList []map[string]map[string]string
+				for rows.Next() {
+					var id, ver, digest string
+					var pkgBytes []byte
+					if scanErr := rows.Scan(&id, &ver, &digest, &pkgBytes); scanErr == nil {
+						key := id + "|" + ver + "|" + digest
+						pluginLocalesList = append(pluginLocalesList, cache.getOrLoad(key, pkgBytes))
+					}
+				}
+				rows.Close()
+				raw = mergePluginI18nDicts(raw, pluginLocalesList, locale)
+			}
+		}
 		// REVIEW-FE-002: the 214KB locale catalog was re-downloaded on
 		// every cold start with no caching. Content-hash ETag + immutable
 		// cache headers: the catalog is build-constant, so a matching

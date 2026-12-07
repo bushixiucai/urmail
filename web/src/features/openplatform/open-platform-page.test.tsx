@@ -21,7 +21,8 @@ const authMock = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: { defaultValue?: string }) =>
+      key.startsWith("plugin.") ? (opts?.defaultValue ?? key) : key,
   }),
 }));
 
@@ -212,8 +213,9 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
     expect(
       screen.getByText("page.open_platform.plugins.runtime_status_running"),
     ).toBeTruthy();
+    expect(screen.getByText("status.disabled")).toBeTruthy();
     expect(
-      screen.getByText("page.open_platform.plugins.runtime_status_degraded"),
+      screen.getByText("page.open_platform.plugins.pending_approval"),
     ).toBeTruthy();
     expect(screen.getByText("wasm trap: timeout")).toBeTruthy();
 

@@ -276,6 +276,11 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 		desired[spec.PluginID] = struct{}{}
 		if loadErr := w.manager.LoadOrUpdate(ctx, spec); loadErr != nil {
 			w.logger.Error("failed to load plugin", "plugin_id", spec.PluginID, "version", spec.Version, "error", loadErr)
+			if reporter, ok := w.source.(StatusReporter); ok {
+				if repErr := reporter.ReportStatus(ctx, spec.PluginID, StatusDegraded, loadErr.Error()); repErr != nil {
+					w.logger.Warn("failed to report degraded plugin status", "plugin_id", spec.PluginID, "error", repErr)
+				}
+			}
 		}
 	}
 

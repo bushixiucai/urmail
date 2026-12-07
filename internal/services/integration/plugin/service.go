@@ -442,12 +442,25 @@ func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedSco
 		return PluginRecord{}, err
 	}
 
-	scopes := intersectStringSlice(p.Manifest.Scopes, approvedScopes)
+	allDeclaredScopes := make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))
+	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.Scopes...)
+	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.DelegatedScopes...)
+
+	effectiveRequestedScopes := approvedScopes
+	if len(effectiveRequestedScopes) == 0 && p.ApprovedByOperator && len(p.ApprovedScopes) > 0 {
+		effectiveRequestedScopes = p.ApprovedScopes
+	}
+	scopes := intersectStringSlice(allDeclaredScopes, effectiveRequestedScopes)
+
+	effectiveRequestedHosts := approvedHosts
+	if len(effectiveRequestedHosts) == 0 && p.ApprovedByOperator && len(p.ApprovedHosts) > 0 {
+		effectiveRequestedHosts = p.ApprovedHosts
+	}
 	var hosts []string
 	if containsString(p.Manifest.AllowedHosts, "*") {
-		hosts = filterValidHostPatterns(approvedHosts)
+		hosts = filterValidHostPatterns(effectiveRequestedHosts)
 	} else {
-		hosts = intersectStringSlice(p.Manifest.AllowedHosts, approvedHosts)
+		hosts = intersectStringSlice(p.Manifest.AllowedHosts, effectiveRequestedHosts)
 	}
 
 	clientID := p.OAuthClientID

@@ -1649,6 +1649,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
 			pluginID := strings.TrimSpace(c.Param("id"))
 			if pluginID == "" {
 				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
@@ -1664,13 +1668,24 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if req.Enabled != nil {
 				enable = *req.Enabled
 			}
-			rec, err := deps.Plugins.ApprovePlugin(c.Request.Context(), pluginID, enable)
+			var (
+				rec plugin.PluginRecord
+				err error
+			)
+			if enable {
+				rec, err = deps.Plugins.EnablePlugin(c.Request.Context(), pluginID, req.ApprovedScopes, req.ApprovedHosts)
+			} else {
+				rec, err = deps.Plugins.DisablePlugin(c.Request.Context(), pluginID)
+			}
+			if errors.Is(err, plugin.ErrV2StoreUnsupported) {
+				rec, err = deps.Plugins.ApprovePlugin(c.Request.Context(), pluginID, enable)
+			}
 			if err != nil {
 				writeDomainError(c, err)
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "approve", rec.ID, rec.ImageDigest, "", "")
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "approve", rec.ID, rec.ImageDigest, authMethod, "")
 			}
 			c.JSON(http.StatusOK, gin.H{"plugin": rec})
 		})

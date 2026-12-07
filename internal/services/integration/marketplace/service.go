@@ -68,6 +68,9 @@ type RemoteIndex struct {
 // PluginInstallation represents a plugin installed at the platform/operator level.
 type PluginInstallation struct {
 	PluginID    string    `json:"plugin_id"`
+	Name        string    `json:"name,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Scopes      []string  `json:"scopes,omitempty"`
 	Version     string    `json:"version"`
 	Digest      string    `json:"digest"`
 	InstalledAt time.Time `json:"installed_at"`
@@ -370,6 +373,15 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 		if item, ok := items[id]; ok {
 			if item.Kind == KindPlugin {
 				item.Installed = true
+				if inst.Name != "" && item.Name == "" {
+					item.Name = inst.Name
+				}
+				if inst.Description != "" && item.Description == "" {
+					item.Description = inst.Description
+				}
+				if len(inst.Scopes) > 0 && len(item.Scopes) == 0 {
+					item.Scopes = cloneStrings(inst.Scopes)
+				}
 				if inst.Version != "" {
 					item.Version = inst.Version
 				}
@@ -380,14 +392,20 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 			}
 			continue
 		}
+		name := strings.TrimSpace(inst.Name)
+		if name == "" {
+			name = id
+		}
 		items[id] = CatalogItem{
-			ID:        id,
-			Kind:      KindPlugin,
-			Name:      id,
-			Version:   inst.Version,
-			Source:    "local",
-			Installed: true,
-			Digest:    inst.Digest,
+			ID:          id,
+			Kind:        KindPlugin,
+			Name:        name,
+			Description: inst.Description,
+			Version:     inst.Version,
+			Source:      "local",
+			Scopes:      cloneStrings(inst.Scopes),
+			Installed:   true,
+			Digest:      inst.Digest,
 		}
 	}
 

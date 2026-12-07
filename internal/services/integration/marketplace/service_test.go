@@ -307,3 +307,32 @@ func TestListCatalog_UnifiedMergingAndPerTenantStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestListCatalogPropagatesInstalledMetadata(t *testing.T) {
+	store := NewMemoryStore()
+	store.SetInstalledPlugin(PluginInstallation{
+		PluginID:    "urmail-ai",
+		Name:        "AI Mail Assistant",
+		Description: "Privacy-first AI assistant",
+		Scopes:      []string{"ai:summarize"},
+		Version:     "1.0.0",
+		Digest:      "sha256:abcd",
+	})
+	svc, err := New(Options{Store: store})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	items, err := svc.ListCatalog(context.Background(), "0")
+	if err != nil {
+		t.Fatalf("ListCatalog: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	if items[0].Name != "AI Mail Assistant" || items[0].Description != "Privacy-first AI assistant" {
+		t.Fatalf("expected metadata from PluginInstallation, got %+v", items[0])
+	}
+	if len(items[0].Scopes) != 1 || items[0].Scopes[0] != "ai:summarize" {
+		t.Fatalf("expected scopes [ai:summarize], got %v", items[0].Scopes)
+	}
+}

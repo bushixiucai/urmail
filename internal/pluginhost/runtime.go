@@ -625,6 +625,9 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 	if old != nil {
 		_ = old.Close(ctx)
 	}
+	if m.onStatusChange != nil {
+		m.onStatusChange(spec.PluginID, StatusRunning, "")
+	}
 	m.logger.Info("plugin loaded", "plugin_id", spec.PluginID, "version", spec.Version)
 	return nil
 }
@@ -640,6 +643,9 @@ func (m *HostManager) Unload(ctx context.Context, pluginID string) {
 
 	if ok && old != nil {
 		_ = old.Close(ctx)
+		if m.onStatusChange != nil {
+			m.onStatusChange(pluginID, StatusStopped, "")
+		}
 		m.logger.Info("plugin unloaded", "plugin_id", pluginID)
 	}
 }

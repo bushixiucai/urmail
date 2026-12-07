@@ -252,11 +252,22 @@ export function MailboxConnectedAppsSection() {
   };
 
   const activeLinks = links.filter((link) => !link.revoked_at);
-  const pluginById = new Map(
+  const pluginIds = new Set(
     plugins
-      .map((plugin) => [plugin.plugin_id ?? plugin.id ?? "", plugin] as const)
-      .filter(([id]) => id.length > 0),
+      .map((plugin) => plugin.plugin_id ?? plugin.id ?? "")
+      .filter((id) => id.length > 0),
   );
+  const linksByPluginId = new Map<string, ConnectedAppLink[]>();
+  const orphanLinks: ConnectedAppLink[] = [];
+  for (const link of activeLinks) {
+    if (pluginIds.has(link.plugin_id)) {
+      const list = linksByPluginId.get(link.plugin_id) ?? [];
+      list.push(link);
+      linksByPluginId.set(link.plugin_id, list);
+    } else {
+      orphanLinks.push(link);
+    }
+  }
 
   if (loading && plugins.length === 0 && links.length === 0) {
     return (
@@ -272,12 +283,11 @@ export function MailboxConnectedAppsSection() {
         </p>
       )}
 
-      {/* Active Account Links */}
       <div className="rounded-lg border bg-card p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium flex items-center gap-1.5">
-            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-            {t("page.webmail.connected_apps.active_links_title")}
+            <Plug className="h-4 w-4 text-muted-foreground" />
+            {t("page.webmail.connected_apps.title")}
           </h3>
           <Button
             type="button"
@@ -291,104 +301,7 @@ export function MailboxConnectedAppsSection() {
           </Button>
         </div>
 
-        {activeLinks.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {t("page.webmail.connected_apps.no_active_links")}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {activeLinks.map((link) => {
-              const plugin = pluginById.get(link.plugin_id);
-              const displayName =
-                link.plugin_name || plugin?.name || link.plugin_id;
-              const policy = link.content_policy ?? plugin?.content_policy;
-              const scopes = link.delegated_scopes ?? [];
-              const unbindBusy = busyKey === `unbind:${link.id}`;
-
-              return (
-                <div
-                  key={String(link.id)}
-                  className="rounded-md border p-3 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <span className="font-medium">{displayName}</span>
-                      <Badge variant="success">
-                        {t("page.webmail.connected_apps.bound")}
-                      </Badge>
-                      {link.external_subject && (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {link.external_subject}
-                        </span>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="text-destructive"
-                      disabled={busyKey !== null}
-                      onClick={() => void handleUnbind(link.id)}
-                    >
-                      <Unlink className="h-3.5 w-3.5 mr-1.5" />
-                      {unbindBusy
-                        ? t("state.loading")
-                        : t("page.webmail.connected_apps.unbind")}
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span>
-                      {t("page.webmail.connected_apps.content_policy")}:{" "}
-                      <span className="font-medium text-foreground">
-                        {formatContentPolicy(policy)}
-                      </span>
-                    </span>
-                    {link.created_at && (
-                      <span>
-                        {t("page.webmail.connected_apps.linked_at")}:{" "}
-                        {formatH23DateTime(link.created_at)}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="text-xs text-muted-foreground">
-                      {t("page.webmail.connected_apps.delegated_scopes")}
-                    </div>
-                    {scopes.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {scopes.map((scope) => (
-                          <Badge
-                            key={scope}
-                            variant="secondary"
-                            className="font-mono text-[11px]"
-                          >
-                            {scope}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {t("page.webmail.connected_apps.no_scopes")}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Available Plugins for Mailbox Connection */}
-      <div className="rounded-lg border bg-card p-4 space-y-3">
-        <h3 className="text-sm font-medium flex items-center gap-1.5">
-          <Plug className="h-4 w-4 text-muted-foreground" />
-          {t("page.webmail.connected_apps.available_title")}
-        </h3>
-
-        {plugins.length === 0 ? (
+        {plugins.length === 0 && orphanLinks.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             {t("page.webmail.connected_apps.empty")}
           </p>
@@ -397,19 +310,26 @@ export function MailboxConnectedAppsSection() {
             {plugins.map((plugin) => {
               const pluginId = plugin.plugin_id ?? plugin.id ?? "";
               if (!pluginId) return null;
+              const pluginLinks = linksByPluginId.get(pluginId) ?? [];
               const bindToken = bindTokens[pluginId];
               const bindBusy = busyKey === `bind:${pluginId}`;
               const scopes = plugin.delegated_scopes ?? [];
               const pluginDisabled = plugin.enabled === false;
               const copyValue = bindToken?.command || bindToken?.token || "";
+              const localizedName = t(`plugin.${pluginId}.name`, {
+                defaultValue: plugin.name || pluginId,
+              });
+              const localizedDesc = t(`plugin.${pluginId}.description`, {
+                defaultValue: plugin.description ?? "",
+              });
 
               return (
                 <div key={pluginId} className="rounded-md border p-3 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium">
-                          {plugin.name || pluginId}
+                          {localizedName}
                         </span>
                         {plugin.version && (
                           <Badge
@@ -419,15 +339,22 @@ export function MailboxConnectedAppsSection() {
                             v{plugin.version}
                           </Badge>
                         )}
+                        {pluginLinks.length > 0 && (
+                          <Badge variant="success">
+                            {t("page.webmail.connected_apps.bound_count", {
+                              count: pluginLinks.length,
+                            })}
+                          </Badge>
+                        )}
                         {pluginDisabled && (
                           <Badge variant="secondary">
                             {t("page.webmail.connected_apps.plugin_disabled")}
                           </Badge>
                         )}
                       </div>
-                      {plugin.description && (
+                      {localizedDesc && (
                         <p className="text-xs text-muted-foreground">
-                          {plugin.description}
+                          {localizedDesc}
                         </p>
                       )}
                     </div>
@@ -441,7 +368,9 @@ export function MailboxConnectedAppsSection() {
                       <Link2 className="h-3.5 w-3.5 mr-1.5" />
                       {bindBusy
                         ? t("state.loading")
-                        : t("page.webmail.connected_apps.generate_token")}
+                        : pluginLinks.length > 0
+                          ? t("page.webmail.connected_apps.bind_new_account")
+                          : t("page.webmail.connected_apps.generate_token")}
                     </Button>
                   </div>
 
@@ -468,6 +397,67 @@ export function MailboxConnectedAppsSection() {
                           {scope}
                         </Badge>
                       ))}
+                    </div>
+                  )}
+
+                  {pluginLinks.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t">
+                      {pluginLinks.map((link) => {
+                        const unbindBusy = busyKey === `unbind:${link.id}`;
+                        const linkScopes = link.delegated_scopes ?? [];
+                        return (
+                          <div
+                            key={String(link.id)}
+                            className="rounded-md bg-muted/30 border px-3 py-2 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <Badge variant="success">
+                                  {t("page.webmail.connected_apps.bound")}
+                                </Badge>
+                                {link.external_subject && (
+                                  <span className="font-mono text-foreground">
+                                    {link.external_subject}
+                                  </span>
+                                )}
+                                {link.created_at && (
+                                  <span className="text-muted-foreground">
+                                    {t("page.webmail.connected_apps.linked_at")}
+                                    : {formatH23DateTime(link.created_at)}
+                                  </span>
+                                )}
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs text-destructive"
+                                disabled={busyKey !== null}
+                                onClick={() => void handleUnbind(link.id)}
+                              >
+                                <Unlink className="h-3.5 w-3.5 mr-1.5" />
+                                {unbindBusy
+                                  ? t("state.loading")
+                                  : t("page.webmail.connected_apps.unbind")}
+                              </Button>
+                            </div>
+                            {linkScopes.length > 0 &&
+                              linkScopes.length !== scopes.length && (
+                                <div className="flex flex-wrap gap-1">
+                                  {linkScopes.map((scope) => (
+                                    <Badge
+                                      key={scope}
+                                      variant="outline"
+                                      className="font-mono text-[10px]"
+                                    >
+                                      {scope}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -515,6 +505,54 @@ export function MailboxConnectedAppsSection() {
                 </div>
               );
             })}
+
+            {orphanLinks.length > 0 && (
+              <div className="rounded-md border p-3 space-y-2.5">
+                <h4 className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {t("page.webmail.connected_apps.other_bound_title")}
+                </h4>
+                <div className="space-y-2">
+                  {orphanLinks.map((link) => {
+                    const unbindBusy = busyKey === `unbind:${link.id}`;
+                    const displayName = t(`plugin.${link.plugin_id}.name`, {
+                      defaultValue: link.plugin_name || link.plugin_id,
+                    });
+                    return (
+                      <div
+                        key={String(link.id)}
+                        className="rounded-md bg-muted/30 border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{displayName}</span>
+                          <Badge variant="success">
+                            {t("page.webmail.connected_apps.bound")}
+                          </Badge>
+                          {link.external_subject && (
+                            <span className="font-mono text-muted-foreground">
+                              {link.external_subject}
+                            </span>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs text-destructive"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleUnbind(link.id)}
+                        >
+                          <Unlink className="h-3.5 w-3.5 mr-1.5" />
+                          {unbindBusy
+                            ? t("state.loading")
+                            : t("page.webmail.connected_apps.unbind")}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

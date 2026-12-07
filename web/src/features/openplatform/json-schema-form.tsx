@@ -210,6 +210,7 @@ interface JsonSchemaFormProps {
   schema?: Record<string, unknown>;
   value: Record<string, unknown>;
   configuredFields?: Record<string, boolean>;
+  i18nPrefix?: string;
   onChange: (next: Record<string, unknown>) => void;
 }
 
@@ -217,6 +218,7 @@ export function JsonSchemaForm({
   schema,
   value,
   configuredFields,
+  i18nPrefix,
   onChange,
 }: JsonSchemaFormProps) {
   const { t } = useTranslation();
@@ -299,6 +301,8 @@ export function JsonSchemaForm({
           required.has(key),
           "",
           configuredFields,
+          i18nPrefix,
+          t,
         ),
       )}
     </div>
@@ -313,10 +317,21 @@ function renderSchemaField(
   isReq: boolean,
   prefix = "",
   configuredFields?: Record<string, boolean>,
+  i18nPrefix?: string,
+  t?: (k: string, opts?: { defaultValue?: string }) => string,
 ) {
   const fieldId = prefix ? `${prefix}.${key}` : key;
   const currentVal = value[key] ?? prop.default;
-  const label = prop.title ?? key;
+  const label =
+    i18nPrefix && t
+      ? t(`${i18nPrefix}.${fieldId}.title`, { defaultValue: prop.title ?? key })
+      : (prop.title ?? key);
+  const description =
+    i18nPrefix && t
+      ? t(`${i18nPrefix}.${fieldId}.description`, {
+          defaultValue: prop.description ?? "",
+        }) || undefined
+      : prop.description;
 
   if (prop.type === "boolean") {
     return (
@@ -329,9 +344,9 @@ function renderSchemaField(
             {label}
             {isReq && <span className="text-destructive ml-0.5">*</span>}
           </div>
-          {prop.description && (
+          {description && (
             <p className="text-[11px] text-muted-foreground">
-              {prop.description}
+              {description}
             </p>
           )}
         </div>
@@ -372,9 +387,9 @@ function renderSchemaField(
             ))}
           </SelectContent>
         </Select>
-        {prop.description && (
+        {description && (
           <p className="text-[11px] text-muted-foreground">
-            {prop.description}
+            {description}
           </p>
         )}
       </div>
@@ -395,9 +410,9 @@ function renderSchemaField(
           required={isReq}
           onChange={(arr) => onChange({ ...value, [key]: arr })}
         />
-        {prop.description && (
+        {description && (
           <p className="text-[11px] text-muted-foreground">
-            {prop.description}
+            {description}
           </p>
         )}
       </div>
@@ -417,9 +432,9 @@ function renderSchemaField(
       <div key={fieldId} className="space-y-2.5 rounded-md border p-3">
         <div className="space-y-0.5">
           <div className="text-xs font-medium">{label}</div>
-          {prop.description && (
+          {description && (
             <p className="text-[11px] text-muted-foreground">
-              {prop.description}
+              {description}
             </p>
           )}
         </div>
@@ -433,6 +448,8 @@ function renderSchemaField(
               false,
               fieldId,
               configuredFields,
+              i18nPrefix,
+              t,
             ),
           )}
         </div>
@@ -452,7 +469,7 @@ function renderSchemaField(
         key={fieldId}
         id={fieldId}
         label={label}
-        description={prop.description}
+        description={description}
         value={currentVal}
         required={isReq}
         configured={configuredFields?.[fieldId]}
@@ -480,8 +497,8 @@ function renderSchemaField(
         }}
         required={isReq}
       />
-      {prop.description && (
-        <p className="text-[11px] text-muted-foreground">{prop.description}</p>
+      {description && (
+        <p className="text-[11px] text-muted-foreground">{description}</p>
       )}
     </div>
   );

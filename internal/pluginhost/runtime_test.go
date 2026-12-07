@@ -821,3 +821,34 @@ func TestServerInternalCallAuthAndDispatch(t *testing.T) {
 		t.Fatalf("expected plugin status 200, got %+v", resp)
 	}
 }
+
+func TestHostManagerEmitsStatusOnLoadAndUnload(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	wasmBytes := buildTestWasm(t, testPluginSource)
+	pkgBytes := buildTestURPlug(t, ManifestV2{
+		ID:      "status-test",
+		Version: "1.0.0",
+	}, wasmBytes, nil)
+
+	var events []string
+	mgr := NewHostManager(logger, func(pluginID, status, _ string) {
+		events = append(events, pluginID+":"+status)
+	})
+	defer mgr.Close(ctx)
+
+	if err := mgr.LoadOrUpdate(ctx, PluginSpec{
+		PluginID:     "status-test",
+		Version:      "1.0.0",
+		Digest:       "sha256:1111",
+		Enabled:      true,
+		PackageBytes: pkgBytes,
+	}); err != nil {
+		t.Fatalf("LoadOrUpdate: %v", err)
+	}
+	mgr.Unload(ctx, "status-test")
+
+	if len(events) != 2 || events[0] != "status-test:running" || events[1] != "status-test:stopped" {
+		t.Fatalf("unexpected status events: %v", events)
+	}
+}

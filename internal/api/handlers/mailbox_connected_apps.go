@@ -18,6 +18,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
 )
 
@@ -29,6 +30,7 @@ type MailboxConnectedAppsHandler struct {
 	AppPool      *db.Pool
 	PlatformPool *db.Pool
 	Secrets      SecretsBox
+	ConfigPepper string
 }
 
 type connectedAppSummary struct {
@@ -36,6 +38,7 @@ type connectedAppSummary struct {
 	Name            string               `json:"name"`
 	Version         string               `json:"version"`
 	Description     string               `json:"description,omitempty"`
+	ContentPolicy   string               `json:"content_policy,omitempty"`
 	DelegatedScopes []string             `json:"delegated_scopes"`
 	Links           []connectedAppLinkVM `json:"links"`
 }
@@ -46,10 +49,48 @@ type connectedAppLinkVM struct {
 	MailboxID         int64          `json:"mailbox_id"`
 	ExternalSubject   string         `json:"external_subject"`
 	ExternalChatID    *int64         `json:"external_chat_id,omitempty"`
+	ContentPolicy     string         `json:"content_policy,omitempty"`
 	DelegatedScopes   []string       `json:"delegated_scopes"`
 	IsActiveSelection bool           `json:"is_active_selection"`
 	Preferences       map[string]any `json:"preferences,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
+}
+
+func extractPluginConfigMap(pepper, configEnc string) map[string]any {
+	if strings.TrimSpace(configEnc) == "" {
+		return nil
+	}
+	plain, err := plugin.DecryptPluginConfig(pepper, configEnc)
+	if err != nil || len(plain) == 0 {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(plain, &cfg); err != nil {
+		return nil
+	}
+	return cfg
+}
+
+func resolvePluginContentPolicy(manifest plugin.Manifest, cfg map[string]any) string {
+	if p, _ := cfg["content_policy"].(string); strings.TrimSpace(p) != "" {
+		return strings.TrimSpace(p)
+	}
+	if len(manifest.ConfigSchema) > 0 {
+		var schema struct {
+			Properties map[string]struct {
+				Default string `json:"default"`
+			} `json:"properties"`
+		}
+		if json.Unmarshal(manifest.ConfigSchema, &schema) == nil {
+			if cp, ok := schema.Properties["content_policy"]; ok {
+				if strings.TrimSpace(cp.Default) != "" {
+					return strings.TrimSpace(cp.Default)
+				}
+				return "notify_only"
+			}
+		}
+	}
+	return ""
 }
 
 // ListConnectedApps returns enabled plugins supporting mailbox delegation and
@@ -67,7 +108,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	rows, err := h.PlatformPool.Pool.Query(ctx,
-		`SELECT id, COALESCE(NULLIF(active_version, ''), version), manifest
+		`SELECT id, COALESCE(NULLIF(active_version, ''), version), manifest, COALESCE(config_encrypted, '')
 		 FROM integration.plugins
 		 WHERE enabled = true
 		 ORDER BY id ASC`,
@@ -80,31 +121,35 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 
 	apps := make([]connectedAppSummary, 0)
 	byID := make(map[string]int)
+	policyByID := make(map[string]string)
 	for rows.Next() {
-		var id, version string
+		var id, version, configEnc string
 		var manifestRaw []byte
-		if err := rows.Scan(&id, &version, &manifestRaw); err != nil {
+		if err := rows.Scan(&id, &version, &manifestRaw, &configEnc); err != nil {
 			authError(c, http.StatusInternalServerError, "DB_ERROR")
 			return
 		}
-		var manifest struct {
-			Name            string   `json:"name"`
-			Description     string   `json:"description"`
-			DelegatedScopes []string `json:"delegated_scopes"`
-		}
+		var manifest plugin.Manifest
 		_ = json.Unmarshal(manifestRaw, &manifest)
-		if len(manifest.DelegatedScopes) == 0 {
+		if manifest.ID == "" {
+			manifest.ID = id
+		}
+		if !manifest.SupportsAccountLinking() {
 			continue
 		}
 		if manifest.Name == "" {
 			manifest.Name = id
 		}
+		cfgMap := extractPluginConfigMap(h.ConfigPepper, configEnc)
+		policy := resolvePluginContentPolicy(manifest, cfgMap)
+		policyByID[id] = policy
 		byID[id] = len(apps)
 		apps = append(apps, connectedAppSummary{
 			PluginID:        id,
 			Name:            manifest.Name,
 			Version:         version,
 			Description:     manifest.Description,
+			ContentPolicy:   policy,
 			DelegatedScopes: manifest.DelegatedScopes,
 			Links:           []connectedAppLinkVM{},
 		})
@@ -152,6 +197,11 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 		if len(prefsRaw) > 0 {
 			_ = json.Unmarshal(prefsRaw, &link.Preferences)
 		}
+		if lp, _ := link.Preferences["content_policy"].(string); strings.TrimSpace(lp) != "" {
+			link.ContentPolicy = strings.TrimSpace(lp)
+		} else if pp := policyByID[link.PluginID]; pp != "" {
+			link.ContentPolicy = pp
+		}
 		allLinks = append(allLinks, link)
 		if idx, exists := byID[link.PluginID]; exists {
 			apps[idx].Links = append(apps[idx].Links, link)
@@ -195,10 +245,11 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 	ctx := c.Request.Context()
 	var enabled bool
 	var manifestRaw []byte
+	var configEnc string
 	err := h.PlatformPool.Pool.QueryRow(ctx,
-		`SELECT enabled, manifest FROM integration.plugins WHERE id = $1`,
+		`SELECT enabled, manifest, COALESCE(config_encrypted, '') FROM integration.plugins WHERE id = $1`,
 		pluginID,
-	).Scan(&enabled, &manifestRaw)
+	).Scan(&enabled, &manifestRaw, &configEnc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
 		return
@@ -212,10 +263,15 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		return
 	}
 
-	var manifest struct {
-		DelegatedScopes []string `json:"delegated_scopes"`
-	}
+	var manifest plugin.Manifest
 	_ = json.Unmarshal(manifestRaw, &manifest)
+	if manifest.ID == "" {
+		manifest.ID = pluginID
+	}
+	if !manifest.SupportsAccountLinking() {
+		authError(c, http.StatusBadRequest, "PLUGIN_ACCOUNT_LINKING_UNSUPPORTED")
+		return
+	}
 
 	allowed := make(map[string]struct{}, len(manifest.DelegatedScopes))
 	for _, s := range manifest.DelegatedScopes {
@@ -320,12 +376,19 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"token":            plainToken,
 		"plugin_id":        pluginID,
 		"delegated_scopes": granted,
 		"expires_at":       exp.Format(time.RFC3339),
-	})
+	}
+	cfgMap := extractPluginConfigMap(h.ConfigPepper, configEnc)
+	if botUsername, _ := cfgMap["bot_username"].(string); strings.TrimSpace(botUsername) != "" {
+		cleanUser := strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
+		resp["command"] = "/bind " + plainToken
+		resp["deep_link"] = "https://t.me/" + cleanUser + "?start=bind_" + plainToken
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // RevokeLink revokes an active plugin account link owned by the authenticated mailbox.

@@ -117,6 +117,17 @@ function getActionButtonVariant(
   return "outline";
 }
 
+function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
 type ApprovalTarget =
   | { kind: "approve"; plugin: PluginRecord }
   | { kind: "install"; entry: MarketplaceEntry };
@@ -128,6 +139,7 @@ type StepUpTarget =
       approvedScopes: string[];
       approvedHosts: string[];
     }
+  | { kind: "enable"; plugin: PluginRecord }
   | { kind: "install"; entry: MarketplaceEntry }
   | { kind: "uninstall"; plugin: PluginRecord }
   | { kind: "upload"; file: File };
@@ -163,6 +175,9 @@ export function PluginsSection() {
   // Generic JSON Schema plugin config dialog
   const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
   const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
+  const [configSecrets, setConfigSecrets] = useState<Record<string, boolean>>(
+    {},
+  );
   const [savingConfig, setSavingConfig] = useState(false);
 
   // Scope & Host Approval Dialog
@@ -299,18 +314,43 @@ export function PluginsSection() {
   const handleTogglePlugin = async (plugin: PluginRecord) => {
     const pid = getPluginId(plugin);
     const current = Boolean(plugin.enabled);
-    if (!current && plugin.approved_by_operator === false) {
+    if (current) {
+      try {
+        await request(
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/disable`,
+          { method: "POST" },
+        );
+        await loadPlugins();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+      return;
+    }
+    if (plugin.approved_by_operator === false) {
       openApprovalDialog({ kind: "approve", plugin });
       return;
     }
+    setStepUpAction({ kind: "enable", plugin });
+  };
+
+  const openConfigDialog = async (plugin: PluginRecord) => {
+    const pid = getPluginId(plugin);
+    setConfigPlugin(plugin);
+    setConfigDraft(plugin.config ?? {});
+    setConfigSecrets({});
     try {
-      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
-        method: "PATCH",
-        body: { enabled: !current },
+      const res = await request<{
+        config?: Record<string, unknown>;
+        configured_secrets?: Record<string, boolean>;
+      }>(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
+        cache: "no-store",
       });
-      await loadPlugins();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (res.config) {
+        setConfigDraft(res.config);
+      }
+      setConfigSecrets(res.configured_secrets ?? {});
+    } catch {
+      // Keep fallback plugin.config already set above.
     }
   };
 
@@ -320,9 +360,9 @@ export function PluginsSection() {
     setSavingConfig(true);
     try {
       const pid = getPluginId(configPlugin);
-      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
-        method: "PATCH",
-        body: { config: configDraft },
+      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
+        method: "PUT",
+        body: configDraft,
       });
       setConfigPlugin(null);
       toast.success(t("page.open_platform.plugins.config_saved"));
@@ -468,16 +508,30 @@ export function PluginsSection() {
         }
         toast.error(errorMessage(err));
       }
+    } else if (action.kind === "enable") {
+      const pid = getPluginId(action.plugin);
+      try {
+        await request(
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/enable`,
+          {
+            method: "POST",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+            body: {},
+          },
+        );
+        await loadPlugins();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
     } else if (action.kind === "approve") {
       const pid = getPluginId(action.plugin);
       try {
         await request(
-          `/api/open/v1/plugins/${encodeURIComponent(pid)}/approve`,
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/enable`,
           {
             method: "POST",
             headers: { "X-UrMail-Step-Up": stepUpToken },
             body: {
-              enabled: true,
               approved_scopes: action.approvedScopes,
               approved_hosts: action.approvedHosts,
             },
@@ -491,12 +545,13 @@ export function PluginsSection() {
     } else if (action.kind === "upload") {
       setUploadingPackage(true);
       try {
-        const formData = new FormData();
-        formData.append("package", action.file);
-        await request("/api/open/v1/plugins/packages", {
+        const packageB64 = encodeArrayBufferToBase64(
+          await action.file.arrayBuffer(),
+        );
+        await request("/api/open/v1/plugins", {
           method: "POST",
           headers: { "X-UrMail-Step-Up": stepUpToken },
-          body: formData,
+          body: { package_b64: packageB64 },
         });
         toast.success(t("page.open_platform.plugins.upload_succeeded"));
         await Promise.all([loadPlugins(), loadCatalog()]);
@@ -820,7 +875,9 @@ export function PluginsSection() {
                     <TableRow key={pid}>
                       <TableCell>
                         <div className="font-medium">
-                          {getPluginName(plugin)}
+                          {t(`plugin.${pid}.name`, {
+                            defaultValue: getPluginName(plugin),
+                          })}
                         </div>
                         <div className="text-xs font-mono text-muted-foreground">
                           {pid}
@@ -836,18 +893,26 @@ export function PluginsSection() {
                       <TableCell>
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant={isActive ? "success" : "secondary"}>
-                              {isActive
-                                ? t("status.active")
-                                : t("status.disabled")}
-                            </Badge>
-                            <Badge
-                              variant={getRuntimeStatusVariant(runtimeStatus)}
-                            >
-                              {t(
-                                `page.open_platform.plugins.runtime_status_${runtimeStatus}`,
-                              )}
-                            </Badge>
+                            {!isActive ? (
+                              <Badge variant="secondary">
+                                {t("status.disabled")}
+                              </Badge>
+                            ) : runtimeStatus === "running" ||
+                              runtimeStatus === "degraded" ? (
+                              <Badge
+                                variant={getRuntimeStatusVariant(runtimeStatus)}
+                              >
+                                {t(
+                                  `page.open_platform.plugins.runtime_status_${runtimeStatus}`,
+                                )}
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline">
+                                {t(
+                                  "page.open_platform.plugins.runtime_status_starting",
+                                )}
+                              </Badge>
+                            )}
                             {plugin.approved_by_operator === false && (
                               <Badge variant="outline">
                                 {t(
@@ -910,10 +975,7 @@ export function PluginsSection() {
                               size="sm"
                               className="h-7 text-xs gap-1"
                               disabled={plugin.approved_by_operator === false}
-                              onClick={() => {
-                                setConfigPlugin(plugin);
-                                setConfigDraft(plugin.config ?? {});
-                              }}
+                              onClick={() => void openConfigDialog(plugin)}
                             >
                               <Settings2 className="h-3.5 w-3.5" />
                               {t("page.open_platform.plugins.configure")}
@@ -1024,7 +1086,11 @@ export function PluginsSection() {
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <h4 className="font-semibold text-sm">{entry.name}</h4>
+                        <h4 className="font-semibold text-sm">
+                          {t(`plugin.${entry.id}.name`, {
+                            defaultValue: entry.name,
+                          })}
+                        </h4>
                         <div className="text-[11px] font-mono text-muted-foreground">
                           {entry.id}
                           {entry.version ? ` · v${entry.version}` : ""}
@@ -1034,9 +1100,14 @@ export function PluginsSection() {
                         {entry.kind}
                       </Badge>
                     </div>
-                    {entry.description && (
+                    {(entry.description ||
+                      t(`plugin.${entry.id}.description`, {
+                        defaultValue: "",
+                      })) && (
                       <p className="text-xs text-muted-foreground line-clamp-2">
-                        {entry.description}
+                        {t(`plugin.${entry.id}.description`, {
+                          defaultValue: entry.description ?? "",
+                        })}
                       </p>
                     )}
                     {entry.scopes && entry.scopes.length > 0 && (
@@ -1167,7 +1238,11 @@ export function PluginsSection() {
           <DialogHeader>
             <DialogTitle>
               {t("page.open_platform.plugins.configure_title", {
-                name: configPlugin ? getPluginName(configPlugin) : "",
+                name: configPlugin
+                  ? t(`plugin.${getPluginId(configPlugin)}.name`, {
+                      defaultValue: getPluginName(configPlugin),
+                    })
+                  : "",
               })}
             </DialogTitle>
           </DialogHeader>
@@ -1178,6 +1253,12 @@ export function PluginsSection() {
             <JsonSchemaForm
               schema={configPlugin?.manifest?.config_schema}
               value={configDraft}
+              configuredFields={configSecrets}
+              i18nPrefix={
+                configPlugin
+                  ? `plugin.${getPluginId(configPlugin)}.config`
+                  : undefined
+              }
               onChange={setConfigDraft}
             />
             <DialogFooter>

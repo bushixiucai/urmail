@@ -883,3 +883,69 @@ func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestManifestSupportsAccountLinking(t *testing.T) {
+	yes := true
+	no := false
+	cases := []struct {
+		name string
+		m    Manifest
+		want bool
+	}{
+		{"explicit true", Manifest{ID: "custom", AccountLinking: &yes}, true},
+		{"explicit false overrides delegated_scopes", Manifest{ID: "custom", AccountLinking: &no, DelegatedScopes: []string{"mail:read"}}, false},
+		{"nil fallback excludes urmail-ai", Manifest{ID: "urmail-ai", DelegatedScopes: []string{"mail:read"}}, false},
+		{"nil fallback allows telegram-bot", Manifest{ID: "telegram-bot", DelegatedScopes: []string{"mail:read"}}, true},
+		{"nil fallback empty delegated_scopes", Manifest{ID: "other"}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.m.SupportsAccountLinking(); got != tc.want {
+			t.Errorf("%s: SupportsAccountLinking() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestEnablePluginPreservesDelegatedScopesAndExistingApprovals(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	_, err = svc.InstallPlugin(ctx, Manifest{
+		ID:              "telegram-bot",
+		Name:            "Telegram Bot",
+		Version:         "2.1.0",
+		Scopes:          []string{"ops:read"},
+		DelegatedScopes: []string{"mail:read", "mail:send"},
+		AllowedHosts:    []string{"api.telegram.org"},
+		ConfigSchema:    json.RawMessage(`{"type":"object"}`),
+	}, "sha256:"+strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatalf("InstallPlugin: %v", err)
+	}
+
+	// First enable: both scopes and delegated_scopes are intersected and saved.
+	rec, err := svc.EnablePlugin(ctx, "telegram-bot", []string{"ops:read", "mail:read", "mail:send"}, []string{"api.telegram.org"})
+	if err != nil {
+		t.Fatalf("EnablePlugin first: %v", err)
+	}
+	if len(rec.ApprovedScopes) != 3 {
+		t.Fatalf("expected 3 approved_scopes (including delegated_scopes), got %v", rec.ApprovedScopes)
+	}
+	if len(rec.ApprovedHosts) != 1 || rec.ApprovedHosts[0] != "api.telegram.org" {
+		t.Fatalf("expected approved_hosts [api.telegram.org], got %v", rec.ApprovedHosts)
+	}
+
+	// Disable and re-enable with empty slices -> preserves previously approved scopes & hosts.
+	if _, err := svc.DisablePlugin(ctx, "telegram-bot"); err != nil {
+		t.Fatalf("DisablePlugin: %v", err)
+	}
+	reEnabled, err := svc.EnablePlugin(ctx, "telegram-bot", nil, nil)
+	if err != nil {
+		t.Fatalf("EnablePlugin re-enable: %v", err)
+	}
+	if len(reEnabled.ApprovedScopes) != 3 || len(reEnabled.ApprovedHosts) != 1 {
+		t.Fatalf("expected preserved scopes/hosts on re-enable, got scopes=%v hosts=%v", reEnabled.ApprovedScopes, reEnabled.ApprovedHosts)
+	}
+}

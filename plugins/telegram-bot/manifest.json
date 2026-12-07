@@ -16,6 +16,7 @@
     "ops:read",
     "alerts:read"
   ],
+  "account_linking": true,
   "delegated_scopes": [
     "mail:read",
     "mail:send",

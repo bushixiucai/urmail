@@ -49,6 +49,7 @@ type urplugManifest struct {
 	MinHostVersion string          `json:"min_host_version,omitempty"`
 	Scopes         []string        `json:"scopes,omitempty"`
 	Delegated      []string        `json:"delegated_scopes,omitempty"`
+	AccountLinking *bool           `json:"account_linking,omitempty"`
 	Events         []string        `json:"events,omitempty"`
 	AllowedHosts   []string        `json:"allowed_hosts,omitempty"`
 	Hooks          json.RawMessage `json:"hooks,omitempty"`
@@ -835,6 +836,8 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 		UPDATE integration.plugins
 		SET enabled = $2,
 		    approved_by_operator = CASE WHEN $2 THEN TRUE ELSE approved_by_operator END,
+		    status = CASE WHEN $2 THEN 'running' ELSE 'stopped' END,
+		    last_error = CASE WHEN $2 THEN '' ELSE last_error END,
 		    updated_at = NOW()
 		WHERE id = $1
 		RETURNING COALESCE(manifest->'events', '[]'::jsonb)
