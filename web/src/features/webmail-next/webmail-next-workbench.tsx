@@ -162,6 +162,7 @@ import type {
 import "./theme-vellum.css";
 
 interface WebmailNextWorkbenchProps {
+  embeddedInWorkspace?: boolean;
   initialFolder?: string;
   initialModule?: AppSuiteModule;
   initialSettingsTab?: SettingsTab;
@@ -250,6 +251,7 @@ function folderAccessLost(error: unknown) {
 }
 
 export function WebmailNextWorkbench({
+  embeddedInWorkspace = false,
   initialFolder = "INBOX",
   initialModule = "mail",
   initialSettingsTab,
@@ -369,16 +371,29 @@ export function WebmailNextWorkbench({
   const navigate = useNavigate();
   const location = useLocation();
   const moduleParam = routeParams.get("module");
-  const activeModule = location.pathname.endsWith("/contacts")
-    ? "contacts"
-    : location.pathname.endsWith("/calendar")
-      ? "calendar"
-      : moduleParam === "contacts" || moduleParam === "calendar"
-        ? moduleParam
-        : initialModule;
+  const activeModule =
+    location.pathname.endsWith("/contacts") ||
+    location.pathname.startsWith("/workspace/contacts")
+      ? "contacts"
+      : location.pathname.endsWith("/calendar") ||
+          location.pathname.startsWith("/workspace/calendar")
+        ? "calendar"
+        : moduleParam === "contacts" || moduleParam === "calendar"
+          ? moduleParam
+          : initialModule;
   const setActiveModule = (mod: AppSuiteModule) => {
     if (mod === activeModule) return;
     clearReading();
+    if (embeddedInWorkspace) {
+      navigate(
+        mod === "calendar"
+          ? "/workspace/calendar"
+          : mod === "contacts"
+            ? "/workspace/contacts"
+            : "/workspace/mail",
+      );
+      return;
+    }
     const next = new URLSearchParams(routeParams);
     next.delete("module");
     next.delete("settings");
@@ -468,6 +483,24 @@ export function WebmailNextWorkbench({
   const [initialRuleDraft, setInitialRuleDraft] = useState<
     { from?: string; folder?: string } | undefined
   >(undefined);
+
+  const openSettingsTab = useCallback(
+    (tab: SettingsTab, ruleDraft?: { from?: string; folder?: string }) => {
+      if (embeddedInWorkspace) {
+        const qs = new URLSearchParams({ tab: String(tab) });
+        if (ruleDraft?.from) qs.set("rule_from", ruleDraft.from);
+        if (ruleDraft?.folder) qs.set("rule_folder", ruleDraft.folder);
+        navigate(`/workspace/settings?${qs.toString()}`);
+        return;
+      }
+      if (ruleDraft) {
+        setInitialRuleDraft(ruleDraft);
+      }
+      setSettingsTab(tab);
+      setIsSettingsOpen(true);
+    },
+    [embeddedInWorkspace, navigate],
+  );
 
   const {
     density,
@@ -817,13 +850,20 @@ export function WebmailNextWorkbench({
     };
   }, [brand, themeIdentity]);
   useEffect(() => {
+    if (embeddedInWorkspace) return;
     const base =
       themeIdentity?.site_name ||
       effectiveBrand?.name ||
       t("webmail_next.inbox");
     const title = inboxUnseen > 0 ? `(${inboxUnseen}) ${base}` : base;
     document.title = title;
-  }, [inboxUnseen, t, effectiveBrand, themeIdentity?.site_name]);
+  }, [
+    embeddedInWorkspace,
+    inboxUnseen,
+    t,
+    effectiveBrand,
+    themeIdentity?.site_name,
+  ]);
 
   useEffect(() => {
     if (
@@ -3630,6 +3670,7 @@ export function WebmailNextWorkbench({
           copy, so the workbench root must not disable selection globally. */}
       {/* 1. Global Header */}
       <WebmailHeader
+        embeddedInWorkspace={embeddedInWorkspace}
         onLogout={logout}
         onOpenCommands={() => setIsCommandPaletteOpen(true)}
         onToggleRail={toggleRail}
@@ -3644,10 +3685,7 @@ export function WebmailNextWorkbench({
         density={effectiveDensity}
         onSetDensity={setDensity}
         isRefreshing={isRefetching}
-        onOpenSettings={() => {
-          setSettingsTab("account");
-          setIsSettingsOpen(true);
-        }}
+        onOpenSettings={() => openSettingsTab("account")}
         onOpenContacts={() => setActiveModule("contacts")}
         onOpenCalendar={() => setActiveModule("calendar")}
         isAdvancedSearchOpen={isAdvancedSearchOpen}
@@ -3689,10 +3727,7 @@ export function WebmailNextWorkbench({
         >
           <div
             className="flex items-center gap-2 cursor-pointer hover:underline"
-            onClick={() => {
-              setSettingsTab("vacation");
-              setIsSettingsOpen(true);
-            }}
+            onClick={() => openSettingsTab("vacation")}
           >
             <Palmtree className="w-4 h-4 text-[var(--vellum-warning-strong)] shrink-0" />
             <span>
@@ -3723,16 +3758,15 @@ export function WebmailNextWorkbench({
 
       {/* 2. Main Workbench Area: App Rail + 3-pane responsive layout */}
       <div className="flex-1 flex overflow-hidden relative pb-14 md:pb-0">
-        <WebmailAppRail
-          activeModule={activeModule}
-          onSelectModule={(mod) => setActiveModule(mod)}
-          onOpenSettings={() => {
-            setSettingsTab("account");
-            setIsSettingsOpen(true);
-          }}
-          onOpenHelp={() => setIsHelpOpen(true)}
-          onLogout={logout}
-        />
+        {!embeddedInWorkspace && (
+          <WebmailAppRail
+            activeModule={activeModule}
+            onSelectModule={(mod) => setActiveModule(mod)}
+            onOpenSettings={() => openSettingsTab("account")}
+            onOpenHelp={() => setIsHelpOpen(true)}
+            onLogout={logout}
+          />
+        )}
         {activeModule === "calendar" ? (
           <WebmailCalendarWorkspace
             onBackToMail={() => setActiveModule("mail")}
@@ -3831,10 +3865,11 @@ export function WebmailNextWorkbench({
                 }
                 syncingMailSourceKeys={syncingMailSourceKeys}
                 onOpenMailSourceSettings={() => {
-                  if (mailSourceSettingsTabId) {
-                    setSettingsTab(mailSourceSettingsTabId);
-                  }
-                  setIsSettingsOpen(true);
+                  openSettingsTab(
+                    embeddedInWorkspace
+                      ? "plugin:external-mail"
+                      : mailSourceSettingsTabId || "account",
+                  );
                 }}
                 folders={folders}
                 inboxUnread={inboxUnseen}
@@ -4204,10 +4239,11 @@ export function WebmailNextWorkbench({
                     }
                     authWarningAccounts={authWarningAccounts}
                     onOpenMailSourceSettings={() => {
-                      if (mailSourceSettingsTabId) {
-                        setSettingsTab(mailSourceSettingsTabId);
-                      }
-                      setIsSettingsOpen(true);
+                      openSettingsTab(
+                        embeddedInWorkspace
+                          ? "plugin:external-mail"
+                          : mailSourceSettingsTabId || "account",
+                      );
                     }}
                     searchQuery={debouncedText}
                     activeItemKey={
@@ -5011,11 +5047,9 @@ export function WebmailNextWorkbench({
                   }}
                   onCreateRuleFromMessage={(msg) => {
                     const sender = msg.from?.[0]?.email || "";
-                    setInitialRuleDraft({
+                    openSettingsTab("rules", {
                       from: sender || undefined,
                     });
-                    setSettingsTab("rules");
-                    setIsSettingsOpen(true);
                   }}
                   inlineReplySlot={
                     inlineReply ? (
@@ -5058,10 +5092,11 @@ export function WebmailNextWorkbench({
                             transferred.bcc,
                           );
                         }}
-                        onOpenAISettings={() => {
-                          setSettingsTab("ai");
-                          setIsSettingsOpen(true);
-                        }}
+                        onOpenAISettings={() =>
+                          openSettingsTab(
+                            embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
+                          )
+                        }
                       />
                     ) : null
                   }
@@ -5073,10 +5108,11 @@ export function WebmailNextWorkbench({
                   onExpandThreadUid={(uid, folderEnc) =>
                     openMessage(uid, folderEnc, true)
                   }
-                  onOpenAISettings={() => {
-                    setSettingsTab("ai");
-                    setIsSettingsOpen(true);
-                  }}
+                  onOpenAISettings={() =>
+                    openSettingsTab(
+                      embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
+                    )
+                  }
                   onMarkThreadRead={() => runThreadAction("read")}
                   onArchiveThread={() => runThreadAction("archive")}
                   onDeleteThread={() => runThreadAction("trash")}
@@ -5187,10 +5223,9 @@ export function WebmailNextWorkbench({
           if (!source) throw new Error("Draft folder unavailable");
           return transfer(source, [uid], validity, "trash");
         }}
-        onOpenAISettings={() => {
-          setSettingsTab("ai");
-          setIsSettingsOpen(true);
-        }}
+        onOpenAISettings={() =>
+          openSettingsTab(embeddedInWorkspace ? "plugin:urmail-ai" : "ai")
+        }
       />
       <WebmailCommandPalette
         open={isCommandPaletteOpen}
@@ -5212,10 +5247,7 @@ export function WebmailNextWorkbench({
         onToggleTheme={() =>
           setThemeMode(themeMode === "dark" ? "light" : "dark")
         }
-        onOpenSettings={() => {
-          setSettingsTab("account");
-          setIsSettingsOpen(true);
-        }}
+        onOpenSettings={() => openSettingsTab("account")}
         onOpenCitationMessage={(fEnc, uid) => {
           openMessage(uid, fEnc, false, false, true);
         }}
@@ -5239,12 +5271,10 @@ export function WebmailNextWorkbench({
         suggestRule={pendingSuggestRule}
         onSuggestRule={() => {
           if (pendingSuggestRule) {
-            setInitialRuleDraft({
+            openSettingsTab("rules", {
               from: pendingSuggestRule.sender,
               folder: pendingSuggestRule.folder,
             });
-            setSettingsTab("rules");
-            setIsSettingsOpen(true);
             clearMoveNotice();
           }
         }}

@@ -187,6 +187,54 @@ describe("WorkspaceAppsPage", () => {
       );
     });
   });
+
+  it("normalizes id/added_to_workspace, omits leading dot without publisher, and shows settings link for workspace.settings.nav@1", async () => {
+    mocks.mailboxRequest.mockResolvedValueOnce({
+      apps: [
+        {
+          id: "external-mail",
+          name: "External Mail",
+          description: "IMAP/SMTP external mail sync",
+          version: "1.0.0",
+          added_to_workspace: true,
+          delegated_scopes: ["mail:read"],
+          ui_slots: [
+            {
+              slot: "workspace.settings.nav@1",
+              entry: "ui/settings.html",
+            },
+          ],
+        },
+        {
+          plugin_id: "urmail-ai",
+          name: "urMail AI",
+          publisher: "urMail",
+          version: "2.1.0",
+          connected: true,
+          delegated_scopes: ["ai:summarize"],
+        },
+      ],
+    });
+
+    renderAppsPage();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-app-card-external-mail")).toBeTruthy();
+    });
+
+    const extCard = screen.getByTestId("workspace-app-card-external-mail");
+    expect(extCard.textContent).toContain("v1.0.0");
+    expect(extCard.textContent).not.toContain("· v1.0.0");
+
+    const aiCard = screen.getByTestId("workspace-app-card-urmail-ai");
+    expect(aiCard.textContent).toContain("urMail · v2.1.0");
+
+    const settingsBtn = screen.getByTestId("workspace-app-settings-external-mail");
+    expect(settingsBtn.getAttribute("href")).toBe(
+      "/workspace/settings?tab=plugin%3Aexternal-mail",
+    );
+    expect(screen.queryByTestId("workspace-app-settings-urmail-ai")).toBeNull();
+  });
 });
 
 describe("WorkspaceAppFrame", () => {

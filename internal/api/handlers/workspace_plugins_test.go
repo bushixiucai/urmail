@@ -317,6 +317,8 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
 					Name:            "Visible App",
+					Publisher:       "urmail-official",
+					Description:     "Visible workspace app",
 					Provides:        []string{"ai.assistant@1"},
 					DelegatedScopes: []string{"mail:read", "mail:send"},
 					UISlots: []plugin.UISlotManifest{
@@ -424,10 +426,16 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 			t.Fatalf("expected 2 visible apps (dept-app, visible-app), got %d: %+v", len(listResp.Apps), listResp.Apps)
 		}
 		// Sorted by ID: dept-app, visible-app
-		if listResp.Apps[0].ID != "dept-app" || listResp.Apps[0].NeedsConsent {
+		if listResp.Apps[0].ID != "dept-app" || listResp.Apps[0].PluginID != "dept-app" || listResp.Apps[0].NeedsConsent || listResp.Apps[0].Connected {
 			t.Fatalf("unexpected dept-app item: %+v", listResp.Apps[0])
 		}
-		if listResp.Apps[1].ID != "visible-app" || !listResp.Apps[1].NeedsConsent || listResp.Apps[1].AddedToWorkspace {
+		if listResp.Apps[1].ID != "visible-app" ||
+			listResp.Apps[1].PluginID != "visible-app" ||
+			listResp.Apps[1].Publisher != "urmail-official" ||
+			listResp.Apps[1].Description != "Visible workspace app" ||
+			!listResp.Apps[1].NeedsConsent ||
+			listResp.Apps[1].AddedToWorkspace ||
+			listResp.Apps[1].Connected {
 			t.Fatalf("unexpected visible-app item before grant: %+v", listResp.Apps[1])
 		}
 
@@ -479,7 +487,7 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 		if err := json.Unmarshal(recAfterGrant.Body.Bytes(), &listResp); err != nil {
 			t.Fatalf("decode apps after grant: %v", err)
 		}
-		if !listResp.Apps[1].AddedToWorkspace || listResp.Apps[1].NeedsConsent || len(listResp.Apps[1].GrantedScopes) != 2 {
+		if !listResp.Apps[1].AddedToWorkspace || !listResp.Apps[1].Connected || listResp.Apps[1].NeedsConsent || len(listResp.Apps[1].GrantedScopes) != 2 {
 			t.Fatalf("expected granted visible-app without needs_consent, got %+v", listResp.Apps[1])
 		}
 

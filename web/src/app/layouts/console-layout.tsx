@@ -70,7 +70,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { usePublicStatus } from "@/features/auth/public-status";
-import { useMailboxNative } from "@/features/webmail/use-mailbox-native";
 
 const SIDEBAR_COLLAPSED_KEY = "urmail.console.sidebar_collapsed";
 
@@ -138,7 +137,6 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     entityLabel,
     fullBleed,
   } = useConsoleContext();
-  const { native: webmailNative } = useMailboxNative();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -393,8 +391,8 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       icon: ComponentType<{ className?: string }>;
     }> = [
       {
-        name: t("nav.webmail", { defaultValue: "Webmail" }),
-        href: webmailNative ? "/webmail/inbox" : "/webmail",
+        name: t("console.nav.workspace", { defaultValue: "工作台" }),
+        href: "/workspace/mail",
         icon: MailCheck,
       },
     ];
@@ -406,7 +404,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       });
     }
     return items;
-  }, [t, webmailNative, hasAnyPermission]);
+  }, [t, hasAnyPermission]);
 
   const commandRoutes = useMemo<CommandPaletteRouteItem[]>(() => {
     const list: CommandPaletteRouteItem[] = [];

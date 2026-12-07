@@ -3,6 +3,7 @@ package theme
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/png"
 	"testing"
 )
@@ -64,4 +65,88 @@ func TestServiceEnsureBuiltinThemes(t *testing.T) {
 			t.Fatalf("unexpected builtin theme record %q: %+v", b.ID, rec)
 		}
 	}
+}
+
+func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
+	t.Run("falls back to builtin-vellum when frost is not installed", func(t *testing.T) {
+		store := newMemoryThemeStore()
+		svc := NewService(store)
+		ctx := context.Background()
+
+		// Seed legacy builtin-frost and assign platform + domain to it.
+		if err := store.EnsureBuiltinTheme(ctx, ThemeRecord{
+			ID:            "builtin-frost",
+			ThemeType:     ThemeTypeSkin,
+			ActiveVersion: "1.0.0",
+			Publisher:     OfficialPublisher,
+			IsBuiltin:     true,
+			Status:        StatusRunning,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		domID := int64(42)
+		if err := store.AssignTheme(ctx, ScopePlatform, nil, "builtin-frost"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AssignTheme(ctx, ScopeDomain, &domID, "builtin-frost"); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := svc.EnsureBuiltinThemes(ctx); err != nil {
+			t.Fatalf("EnsureBuiltinThemes: %v", err)
+		}
+
+		if _, err := svc.GetTheme(ctx, "builtin-frost"); !errors.Is(err, ErrThemeNotFound) {
+			t.Fatalf("expected builtin-frost to be pruned, got err=%v", err)
+		}
+		platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
+		if err != nil || platAssign.ThemeID != BuiltinVellumID {
+			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinVellumID, platAssign, err)
+		}
+		domAssign, err := store.GetThemeAssignment(ctx, ScopeDomain, &domID)
+		if err != nil || domAssign.ThemeID != BuiltinVellumID {
+			t.Fatalf("expected domain assignment fallback to %s, got %+v err=%v", BuiltinVellumID, domAssign, err)
+		}
+	})
+
+	t.Run("falls back to running frost when installed", func(t *testing.T) {
+		store := newMemoryThemeStore()
+		svc := NewService(store)
+		ctx := context.Background()
+
+		store.mu.Lock()
+		store.themes["frost"] = ThemeRecord{
+			ID:            "frost",
+			ThemeType:     ThemeTypeSkin,
+			ActiveVersion: "1.0.0",
+			Publisher:     OfficialPublisher,
+			Status:        StatusRunning,
+		}
+		store.mu.Unlock()
+		if err := store.EnsureBuiltinTheme(ctx, ThemeRecord{
+			ID:            "builtin-frost",
+			ThemeType:     ThemeTypeSkin,
+			ActiveVersion: "1.0.0",
+			Publisher:     OfficialPublisher,
+			IsBuiltin:     true,
+			Status:        StatusRunning,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AssignTheme(ctx, ScopePlatform, nil, "builtin-frost"); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := svc.EnsureBuiltinThemes(ctx); err != nil {
+			t.Fatalf("EnsureBuiltinThemes: %v", err)
+		}
+
+		if _, err := svc.GetTheme(ctx, "builtin-frost"); !errors.Is(err, ErrThemeNotFound) {
+			t.Fatalf("expected builtin-frost to be pruned, got err=%v", err)
+		}
+		platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
+		if err != nil || platAssign.ThemeID != "frost" {
+			t.Fatalf("expected platform assignment fallback to frost, got %+v err=%v", platAssign, err)
+		}
+	})
 }

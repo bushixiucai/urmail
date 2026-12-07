@@ -62,6 +62,7 @@ interface WebmailHeaderProps {
   onToggleTheme?: () => void;
   desktopLayout?: DesktopLayoutMode;
   onToggleDesktopLayout?: () => void;
+  embeddedInWorkspace?: boolean;
 }
 
 export function WebmailHeader({
@@ -90,6 +91,7 @@ export function WebmailHeader({
   onToggleTheme,
   desktopLayout = "split",
   onToggleDesktopLayout,
+  embeddedInWorkspace = false,
 }: WebmailHeaderProps) {
   const { t } = useTranslation();
   const brand = usePublicBrand();
@@ -123,7 +125,11 @@ export function WebmailHeader({
       data-testid="webmail-header"
       className="vellum-topbar h-12 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-4 flex items-center justify-between select-none z-30 shrink-0"
     >
-      <div className="flex items-center gap-3 w-56 max-md:w-auto">
+      <div
+        className={`flex items-center gap-3 ${
+          embeddedInWorkspace ? "w-auto" : "w-56 max-md:w-auto"
+        }`}
+      >
         <button
           data-testid="rail-toggle-button"
           type="button"
@@ -134,12 +140,14 @@ export function WebmailHeader({
         >
           <PanelLeft className="w-5 h-5" />
         </button>
-        <div className="flex items-center gap-2 font-bold text-base text-[var(--vellum-ink)] tracking-tight min-w-0">
-          <div className="w-2 h-2 rounded-full bg-[var(--vellum-ink)] shrink-0" />
-          <span className="truncate whitespace-nowrap max-md:hidden">
-            {brand?.name || t("webmail_next.brand_name")}
-          </span>
-        </div>
+        {!embeddedInWorkspace && (
+          <div className="flex items-center gap-2 font-bold text-base text-[var(--vellum-ink)] tracking-tight min-w-0">
+            <div className="w-2 h-2 rounded-full bg-[var(--vellum-ink)] shrink-0" />
+            <span className="truncate whitespace-nowrap max-md:hidden">
+              {brand?.name || t("webmail_next.brand_name")}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-w-0 max-w-xl mx-4 relative">
@@ -284,7 +292,7 @@ export function WebmailHeader({
             )}
           </button>
         )}
-        {onToggleTheme && (
+        {!embeddedInWorkspace && onToggleTheme && (
           <button
             data-testid="webmail-theme-toggle-btn"
             type="button"
@@ -303,7 +311,9 @@ export function WebmailHeader({
         {onOpenCalendar && (
           <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
         )}
-        {(onOpenContacts || onOpenSettings || onOpenCommands || onLogout) && (
+        {((!embeddedInWorkspace &&
+          (onOpenContacts || onOpenSettings || onLogout)) ||
+          onOpenCommands) && (
           <div className="relative md:hidden" ref={moreRef}>
             <button
               ref={moreButtonRef}
@@ -324,7 +334,7 @@ export function WebmailHeader({
                 data-testid="webmail-more-menu"
                 className="absolute right-0 top-11 z-40 min-w-44 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
               >
-                {onOpenContacts && (
+                {!embeddedInWorkspace && onOpenContacts && (
                   <button
                     data-testid="webmail-more-contacts"
                     type="button"
@@ -339,7 +349,7 @@ export function WebmailHeader({
                     <span>{t("contacts.title")}</span>
                   </button>
                 )}
-                {onOpenSettings && (
+                {!embeddedInWorkspace && onOpenSettings && (
                   <button
                     data-testid="webmail-more-settings"
                     type="button"
@@ -369,7 +379,7 @@ export function WebmailHeader({
                     <span>{t("page.webmail.ai_copilot")}</span>
                   </button>
                 )}
-                {onLogout && (
+                {!embeddedInWorkspace && onLogout && (
                   <button
                     type="button"
                     role="menuitem"

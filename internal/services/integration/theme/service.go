@@ -191,7 +191,12 @@ func BuiltinVellumManifest() ThemeManifest {
 	}
 }
 
-// EnsureBuiltinThemes ensures all registered built-in theme records exist in storage.
+type staleBuiltinDeleter interface {
+	DeleteStaleBuiltinTheme(ctx context.Context, themeID string) error
+}
+
+// EnsureBuiltinThemes ensures all registered built-in theme records exist in storage
+// and prunes any stale built-in theme records no longer in builtinThemeRegistry.
 func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return ErrNilStore
@@ -211,6 +216,47 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 			AutoUpdate:    false,
 			Status:        StatusRunning,
 		}); err != nil {
+			return err
+		}
+	}
+
+	deleter, ok := s.store.(staleBuiltinDeleter)
+	if !ok {
+		return nil
+	}
+	themes, err := s.store.ListThemes(ctx)
+	if err != nil {
+		return err
+	}
+	staleSet := make(map[string]bool)
+	var staleIDs []string
+	fallbackID := BuiltinVellumID
+	for _, rec := range themes {
+		if rec.ID == "frost" && rec.Status == StatusRunning {
+			fallbackID = "frost"
+		}
+		if rec.IsBuiltin && !IsBuiltinThemeID(rec.ID) {
+			staleSet[rec.ID] = true
+			staleIDs = append(staleIDs, rec.ID)
+		}
+	}
+	if len(staleIDs) == 0 {
+		return nil
+	}
+
+	assignments, err := s.store.ListThemeAssignments(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range assignments {
+		if staleSet[a.ThemeID] {
+			if err := s.store.AssignTheme(ctx, a.Scope, a.DomainID, fallbackID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, staleID := range staleIDs {
+		if err := deleter.DeleteStaleBuiltinTheme(ctx, staleID); err != nil {
 			return err
 		}
 	}

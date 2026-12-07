@@ -43,6 +43,7 @@ interface ContactsSidebarProps {
   onOpenImport: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  hideBackToMail?: boolean;
 }
 
 export function ContactsSidebar({
@@ -67,6 +68,7 @@ export function ContactsSidebar({
   onOpenImport,
   mobileOpen = false,
   onCloseMobile,
+  hideBackToMail = false,
 }: ContactsSidebarProps) {
   const { t } = useTranslation();
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -112,27 +114,31 @@ export function ContactsSidebar({
       } w-[220px] shrink-0 flex-col border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] overflow-y-auto`}
     >
       <div className="p-3 space-y-2 border-b border-[var(--vellum-border)]">
-        <div className="flex items-center justify-between gap-1">
-          <button
-            type="button"
-            data-testid="btn-contacts-back-to-mail"
-            onClick={onBackToMail}
-            className="px-2 py-1 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1.5"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{t("people.back_to_mail")}</span>
-          </button>
-          {mobileOpen && onCloseMobile && (
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              aria-label={t("action.close")}
-              className="md:hidden p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        {(!hideBackToMail || (mobileOpen && onCloseMobile)) && (
+          <div className="flex items-center justify-between gap-1">
+            {!hideBackToMail && (
+              <button
+                type="button"
+                data-testid="btn-contacts-back-to-mail"
+                onClick={onBackToMail}
+                className="px-2 py-1 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{t("people.back_to_mail")}</span>
+              </button>
+            )}
+            {mobileOpen && onCloseMobile && (
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label={t("action.close")}
+                className="md:hidden p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] ml-auto"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
 
         <button
           type="button"

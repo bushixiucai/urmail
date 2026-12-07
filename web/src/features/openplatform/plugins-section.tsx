@@ -12,6 +12,7 @@ import {
   ArrowUpCircle,
   Blocks,
   CheckCircle2,
+  Download,
   Globe,
   History,
   Layers,
@@ -21,10 +22,12 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Store,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { ConsoleTabs } from "@/components/console";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -136,6 +139,49 @@ function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
 
 type ApprovalTarget = { kind: "approve"; plugin: PluginRecord };
 
+interface CatalogPluginEntry {
+  id: string;
+  name: string;
+  kind?: string;
+  publisher?: string;
+  description?: string;
+  source_id?: number | string;
+  source_name?: string;
+  version?: string;
+  latest_version?: string;
+  compatible?: boolean;
+  warning_untested?: boolean;
+  compatibility_reason?: string;
+  installed?: boolean;
+  installed_version?: string;
+  upgrade_available?: boolean;
+  release?: { version?: string };
+  releases?: Array<{ version?: string }>;
+}
+
+function extractCatalogPluginEntries(
+  res:
+    | CatalogPluginEntry[]
+    | { entries?: CatalogPluginEntry[]; items?: CatalogPluginEntry[] }
+    | null
+    | undefined,
+): CatalogPluginEntry[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.entries)) return res.entries;
+  if (Array.isArray(res?.items)) return res.items;
+  return [];
+}
+
+function getCatalogPluginVersion(entry: CatalogPluginEntry): string {
+  return (
+    entry.latest_version ??
+    entry.version ??
+    entry.release?.version ??
+    entry.releases?.[0]?.version ??
+    "-"
+  );
+}
+
 type StepUpTarget =
   | {
       kind: "approve";
@@ -191,6 +237,19 @@ export function PluginsSection() {
   >(null);
   const [loadingPlugins, setLoadingPlugins] = useState(true);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<"installed" | "catalog">(
+    "installed",
+  );
+  const [catalogEntries, setCatalogEntries] = useState<CatalogPluginEntry[]>(
+    [],
+  );
+  const [loadingCatalogEntries, setLoadingCatalogEntries] = useState(false);
+  const [catalogEntriesError, setCatalogEntriesError] = useState<string | null>(
+    null,
+  );
+  const [installingCatalogId, setInstallingCatalogId] = useState<string | null>(
+    null,
+  );
 
   // Catalog & Trust Management Dialog
   const [catalogTrustOpen, setCatalogTrustOpen] = useState(false);
@@ -306,6 +365,22 @@ export function PluginsSection() {
     } catch {
       // Gracefully ignore 404 or unavailable safe-mode endpoint.
       setSafeModeStages([]);
+    }
+  }, []);
+
+  const loadCatalogEntries = useCallback(async () => {
+    setLoadingCatalogEntries(true);
+    setCatalogEntriesError(null);
+    try {
+      const res = await request<
+        | CatalogPluginEntry[]
+        | { entries?: CatalogPluginEntry[]; items?: CatalogPluginEntry[] }
+      >("/api/open/v1/catalog/entries?kind=plugin", { cache: "no-store" });
+      setCatalogEntries(extractCatalogPluginEntries(res));
+    } catch (err: unknown) {
+      setCatalogEntriesError(errorMessageRef.current(err));
+    } finally {
+      setLoadingCatalogEntries(false);
     }
   }, []);
 
@@ -659,6 +734,55 @@ export function PluginsSection() {
       toast.error(errorMessage(err));
     } finally {
       setRestoringPluginId(null);
+    }
+  };
+
+  const handleInstallFromCatalog = async (entry: CatalogPluginEntry) => {
+    const targetVersion = getCatalogPluginVersion(entry);
+    const installed = plugins.find((p) => getPluginId(p) === entry.id);
+    const installedVer =
+      installed?.active_version ??
+      installed?.version ??
+      installed?.manifest?.version ??
+      entry.installed_version;
+    const isUpgrade =
+      Boolean(entry.upgrade_available) ||
+      Boolean(
+        (installed || entry.installed) &&
+          targetVersion !== "-" &&
+          installedVer !== targetVersion,
+      );
+    setInstallingCatalogId(entry.id);
+    try {
+      await request("/api/open/v1/plugins/install-from-catalog", {
+        method: "POST",
+        body: {
+          id: entry.id,
+          ...(targetVersion !== "-" ? { version: targetVersion } : {}),
+          ...(entry.source_id !== undefined
+            ? { source_id: entry.source_id }
+            : {}),
+        },
+      });
+      toast.success(
+        isUpgrade
+          ? t("page.open_platform.plugins.upgrade_succeeded", {
+              defaultValue: "插件已升级",
+            })
+          : t("page.open_platform.plugins.catalog_install_succeeded", {
+              defaultValue: "插件 {{name}} 已安装",
+              name: entry.name || entry.id,
+            }),
+      );
+      await Promise.all([
+        loadPlugins(),
+        loadCatalogUpdates(),
+        loadCatalogEntries(),
+      ]);
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setInstallingCatalogId(null);
     }
   };
 
@@ -1183,17 +1307,48 @@ export function PluginsSection() {
                 void loadPlugins();
                 void loadSafeMode();
                 void loadCatalogUpdates();
+                if (activeView === "catalog") {
+                  void loadCatalogEntries();
+                }
               }}
-              disabled={loadingPlugins}
+              disabled={loadingPlugins || loadingCatalogEntries}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingPlugins ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${loadingPlugins || loadingCatalogEntries ? "animate-spin" : ""}`}
               />
               {t("action.refresh")}
             </Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          <ConsoleTabs
+            tabs={[
+              {
+                id: "installed" as const,
+                label: t("page.open_platform.plugins.tab_installed", {
+                  defaultValue: "已安装插件",
+                }),
+                icon: Blocks,
+              },
+              {
+                id: "catalog" as const,
+                label: t("page.open_platform.plugins.tab_catalog", {
+                  defaultValue: "插件目录",
+                }),
+                icon: Store,
+              },
+            ]}
+            value={activeView}
+            onChange={(next) => {
+              setActiveView(next);
+              if (next === "catalog") {
+                void loadCatalogEntries();
+              }
+            }}
+            ariaLabel={t("page.open_platform.plugins.tabs_aria", {
+              defaultValue: "插件视图切换",
+            })}
+          />
           {uploadIncompatible && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-2">
               <div className="flex items-center justify-between gap-2 font-semibold">
@@ -1249,7 +1404,228 @@ export function PluginsSection() {
             </div>
           )}
 
-          {loadingPlugins ? (
+          {activeView === "catalog" ? (
+            loadingCatalogEntries ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Skeleton className="h-44 w-full" />
+                <Skeleton className="h-44 w-full" />
+                <Skeleton className="h-44 w-full" />
+              </div>
+            ) : catalogEntriesError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center justify-between gap-2">
+                <span>{catalogEntriesError}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadCatalogEntries()}
+                >
+                  {t("action.retry", { defaultValue: "重试" })}
+                </Button>
+              </div>
+            ) : catalogEntries.length === 0 ? (
+              <EmptyState
+                icon={<Store className="h-6 w-6" />}
+                title={t("page.open_platform.plugins.catalog_empty_title", {
+                  defaultValue: "暂无可用目录插件",
+                })}
+                description={t("page.open_platform.plugins.catalog_empty_desc", {
+                  defaultValue:
+                    "可在「目录与信任管理」中同步已订阅目录源，或点击右上角上传本地 .urplug 包。",
+                })}
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {catalogEntries.map((entry) => {
+                  const installed = plugins.find(
+                    (p) => getPluginId(p) === entry.id,
+                  );
+                  const catalogVersion = getCatalogPluginVersion(entry);
+                  const installedVersion =
+                    installed?.active_version ??
+                    installed?.version ??
+                    installed?.manifest?.version ??
+                    entry.installed_version;
+                  const isInstalled = Boolean(installed || entry.installed);
+                  const hasUpgrade =
+                    Boolean(entry.upgrade_available) ||
+                    (isInstalled &&
+                      Boolean(installedVersion) &&
+                      catalogVersion !== "-" &&
+                      installedVersion !== catalogVersion);
+                  const isCompatible = entry.compatible !== false;
+                  const isBusy = installingCatalogId === entry.id;
+
+                  return (
+                    <div
+                      key={`${entry.source_id ?? "default"}-${entry.id}`}
+                      className="flex flex-col justify-between rounded-lg border p-4 space-y-3 bg-card"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold truncate flex items-center gap-1.5">
+                              <Blocks className="h-4 w-4 text-primary shrink-0" />
+                              <span className="truncate">
+                                {entry.name || entry.id}
+                              </span>
+                            </div>
+                            <div className="text-xs font-mono text-muted-foreground truncate">
+                              {entry.id}
+                            </div>
+                          </div>
+                          {catalogVersion !== "-" && (
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-[11px] shrink-0"
+                            >
+                              v{catalogVersion}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isCompatible ? (
+                            entry.warning_untested ? (
+                              <Badge
+                                variant="warning"
+                                className="text-[11px] gap-1"
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                {t("page.open_platform.plugins.compat_untested", {
+                                  defaultValue: "未完整验证",
+                                })}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="success"
+                                className="text-[11px] gap-1"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                {t("page.open_platform.plugins.compat_ok", {
+                                  defaultValue: "兼容",
+                                })}
+                              </Badge>
+                            )
+                          ) : (
+                            <Badge
+                              variant="destructive"
+                              className="text-[11px] gap-1"
+                            >
+                              <ShieldAlert className="h-3 w-3" />
+                              {t("page.open_platform.plugins.compat_incompatible", {
+                                defaultValue: "不兼容",
+                              })}
+                            </Badge>
+                          )}
+                          {isInstalled && (
+                            <Badge variant="outline" className="text-[11px]">
+                              {t("page.open_platform.plugins.installed_badge", {
+                                defaultValue: "已安装",
+                              })}
+                              {installedVersion ? ` v${installedVersion}` : ""}
+                            </Badge>
+                          )}
+                        </div>
+                        {entry.description && (
+                          <p className="text-xs text-muted-foreground line-clamp-2">
+                            {entry.description}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                          {entry.publisher && (
+                            <span>
+                              {t("page.open_platform.plugins.publisher", {
+                                defaultValue: "发布者",
+                              })}
+                              :{" "}
+                              <span className="font-medium text-foreground">
+                                {entry.publisher}
+                              </span>
+                            </span>
+                          )}
+                          {entry.source_name && (
+                            <span>
+                              {t("page.open_platform.plugins.catalog_source", {
+                                defaultValue: "来源",
+                              })}
+                              : {entry.source_name}
+                            </span>
+                          )}
+                        </div>
+                        {!isCompatible && entry.compatibility_reason && (
+                          <p className="text-[11px] text-destructive">
+                            {entry.compatibility_reason}
+                          </p>
+                        )}
+                      </div>
+                      {canWritePlugins && (
+                        <div>
+                          {hasUpgrade ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="w-full"
+                              disabled={!isCompatible || isBusy}
+                              onClick={() =>
+                                void handleInstallFromCatalog(entry)
+                              }
+                            >
+                              <ArrowUpCircle className="h-4 w-4 mr-1.5" />
+                              {isBusy
+                                ? t("page.open_platform.plugins.upgrading", {
+                                    defaultValue: "升级中…",
+                                  })
+                                : t("page.open_platform.plugins.catalog_upgrade", {
+                                    defaultValue: "升级",
+                                  })}
+                            </Button>
+                          ) : isInstalled ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              disabled
+                            >
+                              <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                              {t(
+                                "page.open_platform.plugins.already_installed",
+                                {
+                                  defaultValue: "已安装最新版",
+                                },
+                              )}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="w-full"
+                              disabled={!isCompatible || isBusy}
+                              onClick={() =>
+                                void handleInstallFromCatalog(entry)
+                              }
+                            >
+                              <Download className="h-4 w-4 mr-1.5" />
+                              {isBusy
+                                ? t("page.open_platform.plugins.installing", {
+                                    defaultValue: "安装中…",
+                                  })
+                                : t(
+                                    "page.open_platform.plugins.catalog_install",
+                                    {
+                                      defaultValue: "安装插件",
+                                    },
+                                  )}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : loadingPlugins ? (
             <Skeleton className="h-20 w-full" />
           ) : pluginsError ? (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">

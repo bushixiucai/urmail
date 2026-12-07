@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Blocks,
   CheckCircle2,
   ExternalLink,
   RefreshCw,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Unlink,
@@ -40,13 +41,16 @@ import {
 } from "./workspace-app-frame";
 
 export interface WorkspaceAppItem {
-  plugin_id: string;
+  plugin_id?: string;
+  id?: string;
   name?: string;
+  publisher?: string;
   description?: string;
   version?: string;
   delegated_scopes?: string[];
   granted_scopes?: string[];
   connected?: boolean;
+  added_to_workspace?: boolean;
   needs_consent?: boolean;
   entry?: string;
   slot?: string;
@@ -54,7 +58,12 @@ export interface WorkspaceAppItem {
   slots?: WorkspaceAppSlotInfo[];
 }
 
-type WorkspaceAppsResponse =
+export interface NormalizedWorkspaceAppItem extends WorkspaceAppItem {
+  plugin_id: string;
+  connected: boolean;
+}
+
+export type WorkspaceAppsResponse =
   | WorkspaceAppItem[]
   | {
       apps?: WorkspaceAppItem[];
@@ -63,18 +72,69 @@ type WorkspaceAppsResponse =
     };
 
 const WORKSPACE_APPS_QUERY_KEY = ["workspace", "apps"] as const;
+const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
 
-function normalizeWorkspaceApps(res: WorkspaceAppsResponse | undefined): WorkspaceAppItem[] {
-  if (!res) return [];
-  if (Array.isArray(res)) return res;
-  return res.apps ?? res.plugins ?? res.items ?? [];
+const SCOPE_I18N_KEYS: Record<string, string> = {
+  "mail:read": "workspace.apps.scopes.mail_read",
+  "mail:write": "workspace.apps.scopes.mail_write",
+  "mail:send": "workspace.apps.scopes.mail_send",
+  "ai:summarize": "workspace.apps.scopes.ai_summarize",
+  "auth:challenge:respond": "workspace.apps.scopes.auth_challenge_respond",
+  "contacts:read": "workspace.apps.scopes.contacts_read",
+  "contacts:write": "workspace.apps.scopes.contacts_write",
+  "calendar:read": "workspace.apps.scopes.calendar_read",
+  "calendar:write": "workspace.apps.scopes.calendar_write",
+  "tasks:read": "workspace.apps.scopes.tasks_read",
+  "tasks:write": "workspace.apps.scopes.tasks_write",
+  "notes:read": "workspace.apps.scopes.notes_read",
+  "notes:write": "workspace.apps.scopes.notes_write",
+};
+
+function formatScopeLabel(
+  scope: string,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  const key = SCOPE_I18N_KEYS[scope];
+  if (!key) return scope;
+  return t(key, { defaultValue: scope });
 }
 
-function getAppDisplayName(app: WorkspaceAppItem): string {
+function hasSettingsSlot(app: NormalizedWorkspaceAppItem): boolean {
+  if (app.slot === SETTINGS_NAV_SLOT) return true;
+  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
+  return slots.some(
+    (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
+  );
+}
+
+export function normalizeWorkspaceApps(
+  res: WorkspaceAppsResponse | undefined,
+): NormalizedWorkspaceAppItem[] {
+  if (!res) return [];
+  const rawList = Array.isArray(res)
+    ? res
+    : (res.apps ?? res.plugins ?? res.items ?? []);
+  return rawList
+    .map<NormalizedWorkspaceAppItem | null>((item) => {
+      const pluginId = (item.plugin_id || item.id || "").trim();
+      if (!pluginId) return null;
+      return {
+        ...item,
+        plugin_id: pluginId,
+        connected: Boolean(item.connected ?? item.added_to_workspace ?? false),
+        publisher: item.publisher?.trim() || undefined,
+        description: item.description?.trim() || undefined,
+        version: item.version?.trim() || undefined,
+      };
+    })
+    .filter((item): item is NormalizedWorkspaceAppItem => item !== null);
+}
+
+function getAppDisplayName(app: NormalizedWorkspaceAppItem): string {
   return app.name?.trim() || app.plugin_id;
 }
 
-function isConsentRequired(app: WorkspaceAppItem): boolean {
+function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
   if (typeof app.needs_consent === "boolean") {
     return app.needs_consent;
   }
@@ -87,9 +147,8 @@ export function WorkspaceAppsPage() {
   const queryClient = useQueryClient();
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
 
-  const [consentTarget, setConsentTarget] = useState<WorkspaceAppItem | null>(
-    null,
-  );
+  const [consentTarget, setConsentTarget] =
+    useState<NormalizedWorkspaceAppItem | null>(null);
 
   const appsQuery = useQuery({
     queryKey: WORKSPACE_APPS_QUERY_KEY,
@@ -109,7 +168,7 @@ export function WorkspaceAppsPage() {
   }, [apps, activePluginId]);
 
   const grantMutation = useMutation({
-    mutationFn: async (app: WorkspaceAppItem) => {
+    mutationFn: async (app: NormalizedWorkspaceAppItem) => {
       return mailboxRequest<{ granted?: boolean; connected?: boolean }>(
         `/api/v1/mailbox/workspace/apps/${encodeURIComponent(app.plugin_id)}/grant`,
         {
@@ -136,7 +195,7 @@ export function WorkspaceAppsPage() {
   });
 
   const revokeMutation = useMutation({
-    mutationFn: async (app: WorkspaceAppItem) => {
+    mutationFn: async (app: NormalizedWorkspaceAppItem) => {
       return mailboxRequest<{ revoked?: boolean }>(
         `/api/v1/mailbox/workspace/apps/${encodeURIComponent(app.plugin_id)}/grant`,
         {
@@ -160,7 +219,7 @@ export function WorkspaceAppsPage() {
     },
   });
 
-  const handleOpenOrAdd = (app: WorkspaceAppItem) => {
+  const handleOpenOrAdd = (app: NormalizedWorkspaceAppItem) => {
     if (isConsentRequired(app)) {
       setConsentTarget(app);
       return;
@@ -368,10 +427,14 @@ export function WorkspaceAppsPage() {
                       <CardTitle className="truncate text-base">
                         {displayName}
                       </CardTitle>
-                      <p className="truncate text-xs font-mono text-muted-foreground">
-                        {app.plugin_id}
-                        {app.version ? ` · v${app.version}` : ""}
-                      </p>
+                      {(app.publisher || app.version) && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          {app.publisher
+                            ? `${app.publisher}${app.version ? " · " : ""}`
+                            : ""}
+                          {app.version ? `v${app.version}` : ""}
+                        </p>
+                      )}
                     </div>
                     <Badge
                       variant={needsConsent ? "secondary" : "default"}
@@ -403,9 +466,10 @@ export function WorkspaceAppsPage() {
                         <Badge
                           key={scope}
                           variant="outline"
-                          className="font-mono text-[11px]"
+                          title={scope}
+                          className="text-[11px]"
                         >
-                          {scope}
+                          {formatScopeLabel(scope, t)}
                         </Badge>
                       ))}
                     </div>
@@ -429,6 +493,21 @@ export function WorkspaceAppsPage() {
                     </Button>
                   ) : (
                     <>
+                      {hasSettingsSlot(app) && (
+                        <Button
+                          asChild
+                          variant="outline"
+                          size="sm"
+                          data-testid={`workspace-app-settings-${app.plugin_id}`}
+                        >
+                          <Link
+                            to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
+                          >
+                            <Settings className="mr-1.5 h-4 w-4" />
+                            {t("workspace.apps.settings")}
+                          </Link>
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -470,11 +549,11 @@ export function WorkspaceAppsPage() {
 }
 
 interface ConsentScopeDialogProps {
-  app: WorkspaceAppItem | null;
+  app: NormalizedWorkspaceAppItem | null;
   open: boolean;
   isSubmitting: boolean;
   onClose: () => void;
-  onConfirm: (app: WorkspaceAppItem) => void;
+  onConfirm: (app: NormalizedWorkspaceAppItem) => void;
 }
 
 function ConsentScopeDialog({
@@ -522,10 +601,15 @@ function ConsentScopeDialog({
                   key={scope}
                   className="flex items-center justify-between gap-2 text-sm"
                 >
-                  <span className="font-mono text-xs text-foreground">
-                    {scope}
-                  </span>
-                  <Badge variant="outline" className="text-[11px]">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-foreground">
+                      {formatScopeLabel(scope, t)}
+                    </div>
+                    <div className="font-mono text-[11px] text-muted-foreground">
+                      {scope}
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="text-[11px] shrink-0">
                     {t("workspace.apps.consent.delegated_badge")}
                   </Badge>
                 </li>

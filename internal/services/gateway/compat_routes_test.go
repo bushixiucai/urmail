@@ -1539,3 +1539,249 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		}
 	})
 }
+
+func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+
+	plugBytes := buildCompatTestArchive(t, plugin.Manifest{
+		SchemaVersion: 3,
+		ID:            "catalog-bot",
+		Name:          "Catalog Bot",
+		Version:       "1.2.0",
+		Publisher:     "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{
+			HostABI:       ">=2.0.0 <3.0.0",
+			HostAPI:       ">=1.0.0 <2.0.0",
+			UrmailVersion: ">=1.0.0",
+		},
+		ConfigSchema: json.RawMessage(`{"type":"object"}`),
+	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
+	plugSum := sha256.Sum256(plugBytes)
+	plugDigest := "sha256:" + hex.EncodeToString(plugSum[:])
+
+	themeBytes := buildCompatThemeArchive(t, theme.ThemeManifest{
+		SchemaVersion: 1,
+		Kind:          "theme",
+		ThemeType:     theme.ThemeTypeSkin,
+		ID:            "catalog-frost",
+		Name:          "Catalog Frost",
+		Version:       "1.1.0",
+		Publisher:     "partner-pub",
+		Compatibility: &theme.ThemeCompatibilityManifest{
+			WebmailAPI:    ">=1.0.0 <2.0.0",
+			ThemeSDK:      ">=1.0.0 <2.0.0",
+			UrmailVersion: ">=1.0.0",
+		},
+	}, priv)
+	themeSum := sha256.Sum256(themeBytes)
+	themeDigest := "sha256:" + hex.EncodeToString(themeSum[:])
+
+	srvURL := "https://catalog.example.test"
+	indexBytes, _ := json.Marshal(catalog.Index{
+		SchemaVersion: 1,
+		GeneratedAt:   time.Now().UTC(),
+		Publisher:     "partner-pub",
+		Plugins: []catalog.CatalogItem{{
+			ID:          "catalog-bot",
+			Name:        "Catalog Bot",
+			Kind:        catalog.KindPlugin,
+			Publisher:   "partner-pub",
+			Description: "Official bot plugin",
+			Releases: []catalog.ReleaseEntry{{
+				Version:     "1.2.0",
+				Digest:      plugDigest,
+				DownloadURL: srvURL + "/catalog-bot-1.2.0.urplug",
+				PublishedAt: time.Now().UTC(),
+				Compatibility: &catalog.CatalogCompatibility{
+					HostABI:       ">=2.0.0 <3.0.0",
+					HostAPI:       ">=1.0.0 <2.0.0",
+					UrmailVersion: ">=1.0.0",
+				},
+			}},
+		}},
+		Themes: []catalog.CatalogItem{{
+			ID:          "catalog-frost",
+			Name:        "Catalog Frost",
+			Kind:        catalog.KindTheme,
+			ThemeType:   theme.ThemeTypeSkin,
+			Publisher:   "partner-pub",
+			Description: "Official frost theme",
+			Releases: []catalog.ReleaseEntry{{
+				Version:     "1.1.0",
+				Digest:      themeDigest,
+				DownloadURL: srvURL + "/catalog-frost-1.1.0.urtheme",
+				PublishedAt: time.Now().UTC(),
+				Compatibility: &catalog.CatalogCompatibility{
+					WebmailAPI:    ">=1.0.0 <2.0.0",
+					ThemeSDK:      ">=1.0.0 <2.0.0",
+					UrmailVersion: ">=1.0.0",
+				},
+			}},
+		}},
+	})
+	indexSig, err := catalog.SignIndex(indexBytes, priv)
+	if err != nil {
+		t.Fatalf("SignIndex: %v", err)
+	}
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Path {
+			case "/index.json":
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.Write(indexBytes)
+			case "/index.json.sig":
+				_, _ = rec.WriteString(indexSig)
+			case "/catalog-bot-1.2.0.urplug":
+				_, _ = rec.Write(plugBytes)
+			case "/catalog-frost-1.1.0.urtheme":
+				_, _ = rec.Write(themeBytes)
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	pStore := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: make(map[string]plugin.PluginRecord),
+		},
+		packages: make(map[string][]plugin.PackageRecord),
+		publishers: map[string]plugin.TrustedPublisherRecord{
+			"partner-pub": {Publisher: "partner-pub", PublicKeyB64: pubB64},
+		},
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+	}
+	pluginSvc, err := plugin.NewService(pStore, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+
+	tStore := newMemThemeCompatStore()
+	tStore.publishers["partner-pub"] = theme.TrustedPublisherRecord{
+		Publisher:    "partner-pub",
+		PublicKeyB64: pubB64,
+	}
+	themeSvc := theme.NewService(tStore)
+
+	catStore := newMemCatalogStore()
+	catalogSvc := catalog.NewService(catStore, httpClient)
+	src, err := catalogSvc.AddSource(context.Background(), catalog.SourceRecord{
+		Name:         "official",
+		IndexURL:     srvURL + "/index.json",
+		Publisher:    "partner-pub",
+		PublicKeyB64: pubB64,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("AddSource: %v", err)
+	}
+
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Plugins: pluginSvc,
+			Themes:  themeSvc,
+			Catalog: catalogSvc,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:   1,
+					TenantID: 1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Browse all catalog entries (auto-syncs empty cached_index).
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/catalog/entries?kind=all", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w := httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /catalog/entries expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var browseResp struct {
+		Entries []struct {
+			ID               string `json:"id"`
+			Kind             string `json:"kind"`
+			SourceID         int64  `json:"source_id"`
+			SourceName       string `json:"source_name"`
+			Installed        bool   `json:"installed"`
+			InstalledVersion string `json:"installed_version"`
+			UpdateAvailable  bool   `json:"update_available"`
+			Compatible       bool   `json:"compatible"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &browseResp); err != nil {
+		t.Fatalf("unmarshal browseResp: %v", err)
+	}
+	if len(browseResp.Entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d: %+v", len(browseResp.Entries), browseResp.Entries)
+	}
+	if browseResp.Entries[0].SourceID != src.ID || browseResp.Entries[0].SourceName != "official" || !browseResp.Entries[0].Compatible || browseResp.Entries[0].Installed {
+		t.Fatalf("unexpected first entry: %+v", browseResp.Entries[0])
+	}
+
+	// 2. Install plugin from catalog.
+	plugInstallBody, _ := json.Marshal(map[string]any{
+		"source_id": src.ID,
+		"id":        "catalog-bot",
+		"version":   "1.2.0",
+	})
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/install-from-catalog", bytes.NewReader(plugInstallBody))
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /plugins/install-from-catalog expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	if pStore.plugins["catalog-bot"].Version != "1.2.0" {
+		t.Fatalf("expected catalog-bot v1.2.0 installed, got %+v", pStore.plugins["catalog-bot"])
+	}
+
+	// 3. Install theme from catalog.
+	themeInstallBody, _ := json.Marshal(map[string]any{
+		"source_id": src.ID,
+		"id":        "catalog-frost",
+		"version":   "1.1.0",
+	})
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/install-from-catalog", bytes.NewReader(themeInstallBody))
+	req.Header.Set("Authorization", "Bearer session-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /themes/install-from-catalog expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	if tStore.themes["catalog-frost"].ActiveVersion != "1.1.0" {
+		t.Fatalf("expected catalog-frost v1.1.0 installed, got %+v", tStore.themes["catalog-frost"])
+	}
+
+	// 4. Browse themes only reflects installed state.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/catalog/entries?kind=theme", nil)
+	req.Header.Set("Authorization", "Bearer session-tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /catalog/entries?kind=theme expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &browseResp); err != nil {
+		t.Fatalf("unmarshal theme browseResp: %v", err)
+	}
+	if len(browseResp.Entries) != 1 || !browseResp.Entries[0].Installed || browseResp.Entries[0].InstalledVersion != "1.1.0" || browseResp.Entries[0].UpdateAvailable {
+		t.Fatalf("unexpected theme entry after install: %+v", browseResp.Entries)
+	}
+}

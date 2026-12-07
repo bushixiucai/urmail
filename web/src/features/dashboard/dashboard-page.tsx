@@ -128,6 +128,16 @@ const PILL_TONE_CLASS: Record<StatusTone, string> = {
   neutral: "border-[var(--console-border,var(--border))] bg-background/50",
 };
 
+function formatPlatformVersion(version: string): string {
+  const trimmed = version.trim();
+  if (!trimmed) return "";
+  if (/^v\d/i.test(trimmed)) return trimmed;
+  if (/^\d+\.\d+(\.\d+)?([+-].*)?$/.test(trimmed)) {
+    return `v${trimmed}`;
+  }
+  return trimmed;
+}
+
 export function DashboardPage() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
@@ -383,7 +393,7 @@ export function DashboardPage() {
         badge={
           data?.platform?.version ? (
             <Badge variant="outline" className="font-mono text-xs">
-              v{data.platform.version}
+              {formatPlatformVersion(data.platform.version)}
             </Badge>
           ) : undefined
         }

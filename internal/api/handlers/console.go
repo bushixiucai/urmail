@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -23,6 +24,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
+// AgentStatusReader reads the applied configuration status from the privileged agent.
+type AgentStatusReader interface {
+	ApplyStatus(ctx context.Context) (agentd.ApplyStatus, error)
+}
+
 // ConsoleHandler serves aggregated single-platform console overview and quick search.
 type ConsoleHandler struct {
 	Store        *store.Queries
@@ -30,6 +36,7 @@ type ConsoleHandler struct {
 	PlatformPool *db.Pool
 	AdminStore   AdminStore
 	Queue        QueueReader
+	Agent        AgentStatusReader
 	Stream       string
 	Version      string
 	DevMode      bool
@@ -57,7 +64,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 	q := requestStore(c, h.Store)
 
 	// 1. Platform & Agent health
-	agentInfo := h.readAgentStatus()
+	agentInfo := h.readAgentStatus(c.Request.Context())
 	dbOK := q != nil
 
 	// 2. Effective brand theme for the console shell
@@ -388,17 +395,30 @@ func (h *ConsoleHandler) Search(c *gin.Context) {
 	})
 }
 
-func (h *ConsoleHandler) readAgentStatus() consoleAgentStatus {
+func (h *ConsoleHandler) readAgentStatus(ctx context.Context) consoleAgentStatus {
 	manifestPath := filepath.Clean(strings.TrimSpace(h.ManifestPath))
 	if manifestPath == "." || manifestPath == "" {
 		manifestPath = filepath.Join(agentd.StateRoot, "manifest.json")
 	}
-	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- trusted agent manifest path or test override
-	if err != nil {
-		return consoleAgentStatus{Status: "unknown"}
-	}
 	var status agentd.ApplyStatus
-	if json.Unmarshal(raw, &status) != nil {
+	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- trusted agent manifest path or test override
+	switch {
+	case err == nil:
+		var wrapper struct {
+			Status *agentd.ApplyStatus `json:"status"`
+		}
+		if json.Unmarshal(raw, &wrapper) == nil && wrapper.Status != nil {
+			status = *wrapper.Status
+		} else if json.Unmarshal(raw, &status) != nil {
+			return consoleAgentStatus{Status: "unknown"}
+		}
+	case h.Agent != nil:
+		rpcStatus, rpcErr := h.Agent.ApplyStatus(ctx)
+		if rpcErr != nil {
+			return consoleAgentStatus{Status: "unknown"}
+		}
+		status = rpcStatus
+	default:
 		return consoleAgentStatus{Status: "unknown"}
 	}
 	state := "synced"

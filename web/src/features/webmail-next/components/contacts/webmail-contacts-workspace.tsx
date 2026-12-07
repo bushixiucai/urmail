@@ -80,6 +80,7 @@ export interface WebmailContactsWorkspaceProps {
   onComposeTo: (address: string) => void;
   onComposeMany?: (addresses: string[]) => void;
   onViewCorrespondence?: (email: string) => void;
+  hideBackToMail?: boolean;
 }
 
 function ContactsWorkspaceInner({
@@ -87,6 +88,7 @@ function ContactsWorkspaceInner({
   onComposeTo,
   onComposeMany,
   onViewCorrespondence,
+  hideBackToMail = false,
 }: WebmailContactsWorkspaceProps) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
@@ -701,6 +703,7 @@ function ContactsWorkspaceInner({
           onOpenImport={() => setImportOpen(true)}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          hideBackToMail={hideBackToMail}
         />
 
         <div

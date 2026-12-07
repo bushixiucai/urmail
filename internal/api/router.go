@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/autoconfig"
@@ -915,12 +916,19 @@ func New(opts Options) *gin.Engine {
 		protected.Use(middleware.RequireCSRF())
 		{
 			// Console Ops Command Center & Quick Search
+			var agentStatusReader handlers.AgentStatusReader
+			if r, ok := opts.DNSAuthorityAgent.(handlers.AgentStatusReader); ok && r != nil {
+				agentStatusReader = r
+			} else if strings.TrimSpace(opts.AgentSocket) != "" {
+				agentStatusReader = agent.NewClient(opts.AgentSocket)
+			}
 			consoleHandler := &handlers.ConsoleHandler{
 				Store:        appQueries,
 				Platform:     platformQueries,
 				PlatformPool: opts.PlatformPool,
 				AdminStore:   handlers.NewAdminsHandler(opts.PlatformPool).Store,
 				Queue:        opts.Queue,
+				Agent:        agentStatusReader,
 				Stream:       opts.TelemetryStream,
 				Version:      opts.Version,
 				DevMode:      opts.DevMode,

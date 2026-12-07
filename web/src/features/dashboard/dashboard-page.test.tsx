@@ -323,4 +323,18 @@ describe("DashboardPage", () => {
     expect(screen.getByText("statfs permission denied")).toBeTruthy();
     expect(screen.getByText("3 项预警")).toBeTruthy();
   });
+
+  it("does not prepend v to raw git short-SHA platform version", async () => {
+    mockRequest.mockResolvedValue({
+      ...baseOverview,
+      platform: {
+        ...baseOverview.platform,
+        version: "cc553615",
+      },
+    });
+    renderDashboard();
+
+    expect(await screen.findByText("cc553615")).toBeTruthy();
+    expect(screen.queryByText("vcc553615")).toBeNull();
+  });
 });

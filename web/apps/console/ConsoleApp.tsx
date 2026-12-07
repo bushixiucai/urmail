@@ -22,6 +22,9 @@ import { ForbiddenState } from "@/components/console";
 const LoginPage = lazyWithRetry(() =>
   import("@/features/auth/login-page").then((m) => ({ default: m.LoginPage })),
 );
+const SetupPage = lazyWithRetry(() =>
+  import("@/features/setup/setup-page").then((m) => ({ default: m.SetupPage })),
+);
 const MonitoringAccessPage = lazyWithRetry(() =>
   import("@/features/dashboard/monitoring-access").then((m) => ({
     default: m.MonitoringAccessPage,
@@ -254,6 +257,14 @@ export function ConsoleApp() {
                   }
                 />
                 <Route
+                  path="/setup"
+                  element={
+                    <LazyPage>
+                      <SetupPage />
+                    </LazyPage>
+                  }
+                />
+                <Route
                   path="/guides/clients"
                   element={
                     <LazyPage>
@@ -273,11 +284,7 @@ export function ConsoleApp() {
                 />
                 <Route
                   path="/console/login"
-                  element={
-                    <LazyPage>
-                      <LoginPage />
-                    </LazyPage>
-                  }
+                  element={<Navigate to="/login?next=/console" replace />}
                 />
                 <Route
                   path="/"

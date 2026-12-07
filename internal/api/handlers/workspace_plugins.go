@@ -29,13 +29,17 @@ type WorkspacePluginCatalogStore interface {
 
 // WorkspaceAppItem describes an enabled, visible plugin in GET /workspace/apps.
 type WorkspaceAppItem struct {
+	PluginID         string          `json:"plugin_id"`
 	ID               string          `json:"id"`
 	Name             string          `json:"name,omitempty"`
+	Publisher        string          `json:"publisher,omitempty"`
+	Description      string          `json:"description,omitempty"`
 	Version          string          `json:"version"`
+	Connected        bool            `json:"connected"`
+	AddedToWorkspace bool            `json:"added_to_workspace"`
 	Provides         []string        `json:"provides"`
 	UISlots          json.RawMessage `json:"ui_slots"`
 	DelegatedScopes  []string        `json:"delegated_scopes"`
-	AddedToWorkspace bool            `json:"added_to_workspace"`
 	GrantedScopes    []string        `json:"granted_scopes"`
 	NeedsConsent     bool            `json:"needs_consent"`
 }
@@ -323,13 +327,17 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 
 		apps = append(apps, WorkspaceAppItem{
+			PluginID:         rec.ID,
 			ID:               rec.ID,
 			Name:             rec.Manifest.Name,
+			Publisher:        rec.Manifest.Publisher,
+			Description:      rec.Manifest.Description,
 			Version:          rec.Version,
+			Connected:        activeGrant,
+			AddedToWorkspace: activeGrant,
 			Provides:         provides,
 			UISlots:          uiSlots,
 			DelegatedScopes:  delegated,
-			AddedToWorkspace: activeGrant,
 			GrantedScopes:    grantedScopes,
 			NeedsConsent:     needsConsent,
 		})

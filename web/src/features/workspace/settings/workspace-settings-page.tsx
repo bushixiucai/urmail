@@ -1,0 +1,618 @@
+import { lazy, Suspense, useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import {
+  Blocks,
+  FileText,
+  Filter,
+  Forward,
+  HardDrive,
+  KeyRound,
+  MailPlus,
+  Palette,
+  Palmtree,
+  PenTool,
+  Plug,
+  Settings as SettingsIcon,
+  Shield,
+  Sparkles,
+  Upload,
+} from "lucide-react";
+import { AppearanceControls } from "@/components/appearance-controls";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  useWebmailPreferences,
+  type ReadMarkDelay,
+} from "@/features/webmail-next/use-webmail-preferences";
+import { WorkspaceAppFrame } from "../apps/workspace-app-frame";
+import {
+  normalizeWorkspaceApps,
+  type NormalizedWorkspaceAppItem,
+  type WorkspaceAppsResponse,
+} from "../apps/workspace-apps-page";
+import { useWorkspaceTheme } from "../workspace-shell";
+import { cn } from "@/lib/utils";
+
+const AccountSecuritySection = lazy(() =>
+  import("@/features/webmail-next/components/settings/account-security-section").then(
+    (m) => ({ default: m.AccountSecuritySection }),
+  ),
+);
+const StorageQuotaSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/storage-quota-section").then(
+    (m) => ({ default: m.StorageQuotaSection }),
+  ),
+);
+const MailboxConnectedAppsSection = lazy(() =>
+  import("@/features/webmail/mailbox-connected-apps-section").then((m) => ({
+    default: m.MailboxConnectedAppsSection,
+  })),
+);
+const IdentitiesSignaturesSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/identities-signatures-section").then(
+    (m) => ({ default: m.IdentitiesSignaturesSection }),
+  ),
+);
+const SnippetsSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/snippets-section").then(
+    (m) => ({ default: m.SnippetsSection }),
+  ),
+);
+const SieveRulesSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/sieve-rules-section").then(
+    (m) => ({ default: m.SieveRulesSection }),
+  ),
+);
+const VacationSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/vacation-section").then(
+    (m) => ({ default: m.VacationSection }),
+  ),
+);
+const ForwardingSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/forwarding-section").then(
+    (m) => ({ default: m.ForwardingSection }),
+  ),
+);
+const RemoteImagesSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/remote-images-section").then(
+    (m) => ({ default: m.RemoteImagesSection }),
+  ),
+);
+const ImportMigrationSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/import-migration-section").then(
+    (m) => ({ default: m.ImportMigrationSection }),
+  ),
+);
+const AiSettingsSection = lazy(() =>
+  import("@/features/webmail-next/components/settings/ai-settings-section").then(
+    (m) => ({ default: m.AiSettingsSection }),
+  ),
+);
+const MailSourceAccountsSection = lazy(() =>
+  import("@/features/webmail-next/extensions/mail-source/settings-section").then(
+    (m) => ({ default: m.MailSourceAccountsSection }),
+  ),
+);
+
+const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
+
+export function hasSettingsNavSlot(app: NormalizedWorkspaceAppItem): boolean {
+  if (app.slot === SETTINGS_NAV_SLOT) return true;
+  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
+  return slots.some(
+    (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
+  );
+}
+
+interface NavItemDef {
+  id: string;
+  label: string;
+  icon: typeof KeyRound;
+}
+
+export function WorkspaceSettingsPage() {
+  const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const workspaceTheme = useWorkspaceTheme();
+
+  const activeTab = searchParams.get("tab") || "account";
+  const ruleFrom = searchParams.get("rule_from") || undefined;
+  const ruleFolder = searchParams.get("rule_folder") || undefined;
+  const initialRuleDraft = useMemo(
+    () =>
+      ruleFrom || ruleFolder
+        ? { from: ruleFrom, folder: ruleFolder }
+        : undefined,
+    [ruleFrom, ruleFolder],
+  );
+
+  const setActiveTab = (tabId: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("tab", tabId);
+        if (tabId !== "rules") {
+          next.delete("rule_from");
+          next.delete("rule_folder");
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const {
+    readMarkDelay,
+    setReadMarkDelay,
+    selectedThemeId,
+    setSelectedThemeId,
+  } = useWebmailPreferences({
+    serverPreferences: workspaceTheme?.userPreferences,
+    colorModeLocked: workspaceTheme?.themeOptions?.color_mode_locked,
+    colorModeDefault: workspaceTheme?.themeOptions?.color_mode_default,
+    fetchOnMount: !workspaceTheme,
+  });
+
+  const handleSelectTheme = useCallback(
+    (themeId: string | null) => {
+      void setSelectedThemeId(themeId).finally(() => {
+        workspaceTheme?.reloadThemeBootstrap();
+      });
+    },
+    [setSelectedThemeId, workspaceTheme],
+  );
+
+  const appsQuery = useQuery({
+    queryKey: ["workspace", "apps"],
+    queryFn: async () => {
+      const res = await mailboxRequest<WorkspaceAppsResponse>(
+        "/api/v1/mailbox/workspace/apps",
+      );
+      return normalizeWorkspaceApps(res);
+    },
+  });
+
+  const pluginSettingsApps = useMemo(
+    () => (appsQuery.data ?? []).filter(hasSettingsNavSlot),
+    [appsQuery.data],
+  );
+
+  const accountGroup: NavItemDef[] = [
+    {
+      id: "account",
+      label: t("settings.nav.account", "Security"),
+      icon: KeyRound,
+    },
+    {
+      id: "appearance",
+      label: t("settings.nav.appearance", "Appearance"),
+      icon: Palette,
+    },
+    {
+      id: "quota",
+      label: t("settings.nav.quota", "Storage"),
+      icon: HardDrive,
+    },
+    {
+      id: "connected_apps",
+      label: t("settings.nav.connected_apps", "Connected Apps"),
+      icon: Plug,
+    },
+  ];
+
+  const mailGroup: NavItemDef[] = [
+    {
+      id: "signatures",
+      label: t("settings.nav.signatures", "Identities & Signatures"),
+      icon: PenTool,
+    },
+    {
+      id: "snippets",
+      label: t("settings.nav.snippets", "Snippets"),
+      icon: FileText,
+    },
+    {
+      id: "rules",
+      label: t("settings.nav.rules", "Sieve Filters"),
+      icon: Filter,
+    },
+    {
+      id: "vacation",
+      label: t("settings.nav.vacation", "Vacation"),
+      icon: Palmtree,
+    },
+    {
+      id: "forwarding",
+      label: t("settings.nav.forwarding", "Forwarding"),
+      icon: Forward,
+    },
+    {
+      id: "privacy",
+      label: t("settings.nav.privacy", "Privacy & Security"),
+      icon: Shield,
+    },
+    {
+      id: "import",
+      label: t("settings.nav.import", "Import & Export"),
+      icon: Upload,
+    },
+  ];
+
+  const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
+    id: `plugin:${app.plugin_id}`,
+    label: app.name?.trim() || app.plugin_id,
+    icon:
+      app.plugin_id === "urmail-ai"
+        ? Sparkles
+        : app.plugin_id === "external-mail" || app.plugin_id === "mail-source"
+          ? MailPlus
+          : Blocks,
+  }));
+
+  const activePluginId = activeTab.startsWith("plugin:")
+    ? activeTab.slice("plugin:".length)
+    : null;
+  const activePluginApp = activePluginId
+    ? (appsQuery.data ?? []).find((a) => a.plugin_id === activePluginId)
+    : undefined;
+
+  const userChoice = workspaceTheme?.userChoice;
+  const colorModeLocked = Boolean(
+    workspaceTheme?.themeOptions?.color_mode_locked,
+  );
+  const colorModeDefault = workspaceTheme?.themeOptions?.color_mode_default;
+
+  return (
+    <div
+      data-testid="workspace-settings-page"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row"
+    >
+      {/* Left grouped navigation */}
+      <aside
+        data-testid="workspace-settings-nav"
+        className="w-full shrink-0 border-b border-border bg-muted/20 p-4 overflow-y-auto md:w-64 md:border-b-0 md:border-r"
+      >
+        <div className="mb-4 flex items-center gap-2 px-2">
+          <SettingsIcon className="h-4 w-4 text-muted-foreground" />
+          <h1 className="text-sm font-semibold text-foreground">
+            {t("workspace.settings.title")}
+          </h1>
+        </div>
+
+        <nav className="space-y-5">
+          <div>
+            <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("workspace.settings.group_account")}
+            </div>
+            <div className="space-y-0.5">
+              {accountGroup.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`workspace-settings-nav-${item.id}`}
+                    onClick={() => setActiveTab(item.id)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
+                      isActive
+                        ? "bg-accent font-semibold text-accent-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("workspace.settings.group_mail")}
+            </div>
+            <div className="space-y-0.5">
+              {mailGroup.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`workspace-settings-nav-${item.id}`}
+                    onClick={() => setActiveTab(item.id)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
+                      isActive
+                        ? "bg-accent font-semibold text-accent-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {pluginGroup.length > 0 && (
+            <div>
+              <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {t("workspace.settings.group_plugins")}
+              </div>
+              <div className="space-y-0.5">
+                {pluginGroup.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`workspace-settings-nav-${item.id}`}
+                      onClick={() => setActiveTab(item.id)}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
+                        isActive
+                          ? "bg-accent font-semibold text-accent-foreground shadow-sm"
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </nav>
+      </aside>
+
+      {/* Right content panel */}
+      <main
+        data-testid="workspace-settings-content"
+        className="flex-1 overflow-y-auto p-6"
+      >
+        <div className="mx-auto max-w-3xl">
+          <Suspense
+            fallback={
+              <div className="space-y-3 py-4">
+                <div className="h-5 w-40 rounded bg-muted animate-pulse" />
+                <div className="h-28 w-full rounded bg-muted animate-pulse" />
+              </div>
+            }
+          >
+            {activeTab === "account" && <AccountSecuritySection />}
+
+            {activeTab === "appearance" && (
+              <section
+                data-testid="settings-appearance-section"
+                className="space-y-5"
+              >
+                <div>
+                  <h2 className="text-base font-semibold text-foreground">
+                    {t("settings.appearance.title", "Appearance")}
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {t(
+                      "settings.appearance.description",
+                      "Language and theme preferences for this browser.",
+                    )}
+                  </p>
+                </div>
+
+                <div className="max-w-sm space-y-4">
+                  <AppearanceControls
+                    className="w-full"
+                    colorModeLocked={colorModeLocked}
+                    colorModeDefault={colorModeDefault}
+                  />
+                  {colorModeLocked && (
+                    <p
+                      data-testid="color-mode-locked-hint"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t("webmail_next.appearance.color_mode_locked_hint", {
+                        defaultValue:
+                          "Color mode is locked by your administrator.",
+                      })}
+                    </p>
+                  )}
+
+                  {userChoice?.enabled &&
+                    (userChoice.allowed_themes?.length ?? 0) > 0 &&
+                    (() => {
+                      const effectiveThemeId =
+                        selectedThemeId ??
+                        userChoice.selected_theme_id ??
+                        null;
+                      const skinThemes = (
+                        userChoice.allowed_themes ?? []
+                      ).filter(
+                        (item) =>
+                          !item.theme_type || item.theme_type === "skin",
+                      );
+                      if (skinThemes.length === 0) return null;
+                      return (
+                        <div
+                          data-testid="webmail-theme-selector"
+                          className="space-y-2"
+                        >
+                          <div className="text-xs font-medium text-muted-foreground">
+                            {t("webmail_next.appearance.webmail_theme", {
+                              defaultValue: "Webmail Theme",
+                            })}
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <button
+                              type="button"
+                              data-testid="theme-option-default"
+                              aria-pressed={!effectiveThemeId}
+                              onClick={() => handleSelectTheme(null)}
+                              className={cn(
+                                "flex flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left text-xs transition-colors",
+                                !effectiveThemeId
+                                  ? "border-primary bg-accent font-medium text-accent-foreground"
+                                  : "border-input bg-background text-foreground hover:bg-muted/50",
+                              )}
+                            >
+                              <span>
+                                {t(
+                                  "webmail_next.appearance.organization_default",
+                                  { defaultValue: "Organization Default" },
+                                )}
+                              </span>
+                            </button>
+                            {skinThemes.map((themeItem) => {
+                              const isActive =
+                                effectiveThemeId === themeItem.id;
+                              return (
+                                <button
+                                  key={themeItem.id}
+                                  type="button"
+                                  data-testid={`theme-option-${themeItem.id}`}
+                                  aria-pressed={isActive}
+                                  onClick={() =>
+                                    handleSelectTheme(themeItem.id)
+                                  }
+                                  className={cn(
+                                    "flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors",
+                                    isActive
+                                      ? "border-primary bg-accent font-medium text-accent-foreground"
+                                      : "border-input bg-background text-foreground hover:bg-muted/50",
+                                  )}
+                                >
+                                  <span className="truncate">
+                                    {themeItem.name || themeItem.id}
+                                  </span>
+                                  {themeItem.primary_color_light && (
+                                    <span
+                                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
+                                      style={{
+                                        backgroundColor:
+                                          themeItem.primary_color_light,
+                                      }}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                  <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                    {t("webmail_next.mark_read")}
+                    <select
+                      value={readMarkDelay}
+                      onChange={(e) =>
+                        setReadMarkDelay(e.target.value as ReadMarkDelay)
+                      }
+                      className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="5s">
+                        {t("page.webmail.read_timer_5s")}
+                      </option>
+                      <option value="instant">
+                        {t("page.webmail.read_timer_immediate")}
+                      </option>
+                      <option value="manual">
+                        {t("page.webmail.read_timer_manual")}
+                      </option>
+                    </select>
+                  </label>
+                </div>
+              </section>
+            )}
+
+            {activeTab === "quota" && <StorageQuotaSection />}
+
+            {activeTab === "connected_apps" && (
+              <section
+                data-testid="settings-connected-apps-section"
+                className="space-y-4"
+              >
+                <div>
+                  <h2 className="text-base font-semibold text-foreground">
+                    {t("page.webmail.connected_apps.title")}
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {t("page.webmail.connected_apps.desc")}
+                  </p>
+                </div>
+                <MailboxConnectedAppsSection />
+              </section>
+            )}
+
+            {activeTab === "signatures" && <IdentitiesSignaturesSection />}
+            {activeTab === "snippets" && <SnippetsSection />}
+            {activeTab === "rules" && (
+              <SieveRulesSection initialRuleDraft={initialRuleDraft} />
+            )}
+            {activeTab === "vacation" && <VacationSection />}
+            {activeTab === "forwarding" && <ForwardingSection />}
+            {activeTab === "privacy" && <RemoteImagesSection />}
+            {activeTab === "import" && <ImportMigrationSection />}
+
+            {activePluginId === "external-mail" ||
+            activePluginId === "mail-source" ? (
+              <MailSourceAccountsSection />
+            ) : activePluginId === "urmail-ai" ? (
+              <AiSettingsSection />
+            ) : activePluginId ? (
+              activePluginApp &&
+              activePluginApp.connected &&
+              !activePluginApp.needs_consent ? (
+                <WorkspaceAppFrame
+                  pluginId={activePluginApp.plugin_id}
+                  slots={
+                    activePluginApp.ui_slots ?? activePluginApp.slots
+                  }
+                  slot={SETTINGS_NAV_SLOT}
+                  title={activePluginApp.name?.trim() || activePluginApp.plugin_id}
+                  grantedScopes={
+                    activePluginApp.granted_scopes ??
+                    activePluginApp.delegated_scopes ??
+                    []
+                  }
+                  className="min-h-[520px]"
+                />
+              ) : (
+                <Card className="border-border">
+                  <CardHeader>
+                    <CardTitle className="text-base">
+                      {activePluginApp?.name?.trim() || activePluginId}
+                    </CardTitle>
+                    <CardDescription>
+                      {t("workspace.settings.plugin_not_connected_desc")}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardFooter>
+                    <Button asChild size="sm">
+                      <Link to="/workspace/apps">
+                        {t("workspace.settings.go_to_apps")}
+                      </Link>
+                    </Button>
+                  </CardFooter>
+                </Card>
+              )
+            ) : null}
+          </Suspense>
+        </div>
+      </main>
+    </div>
+  );
+}

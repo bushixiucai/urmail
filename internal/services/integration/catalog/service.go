@@ -125,6 +125,11 @@ func (s *Service) ListSources(ctx context.Context) ([]SourceRecord, error) {
 	return s.store.ListSources(ctx)
 }
 
+// GetSource returns a single catalog source by ID.
+func (s *Service) GetSource(ctx context.Context, id int64) (SourceRecord, error) {
+	return s.store.GetSource(ctx, id)
+}
+
 // DeleteSource removes a catalog source by ID.
 func (s *Service) DeleteSource(ctx context.Context, id int64) error {
 	return s.store.DeleteSource(ctx, id)

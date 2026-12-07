@@ -85,10 +85,6 @@ vi.mock("@/features/auth/public-status", () => ({
   usePublicStatus: () => ({ quarantined: statusState.quarantined }),
 }));
 
-vi.mock("@/features/webmail/use-mailbox-native", () => ({
-  useMailboxNative: () => ({ native: true }),
-}));
-
 vi.mock("@/lib/api/client", () => ({
   request: vi.fn().mockResolvedValue({}),
 }));
@@ -170,6 +166,9 @@ describe("ConsoleLayout", () => {
     expect(screen.getByText("身份与权限")).toBeTruthy();
     expect(screen.getByText("通知与告警")).toBeTruthy();
     expect(screen.getByText("审计日志")).toBeTruthy();
+
+    const workspaceLink = screen.getByRole("link", { name: "工作台" });
+    expect(workspaceLink.getAttribute("href")).toBe("/workspace/mail");
   });
 
   it("renders system health indicator and global domain selector when domains load", async () => {

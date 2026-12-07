@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { WorkspaceShell } from "./workspace-shell";
 import {
@@ -16,8 +16,18 @@ const authState = {
   logout: vi.fn(),
 };
 
+const themeState = {
+  mode: "light" as "light" | "dark" | "system",
+  resolvedTheme: "light" as "light" | "dark",
+  setMode: vi.fn(),
+};
+
 vi.mock("@/app/auth-context", () => ({
   useOptionalAuth: () => authState,
+}));
+
+vi.mock("@/app/theme-provider", () => ({
+  useOptionalThemeMode: () => themeState,
 }));
 
 vi.mock("@/components/brand/public-brand", () => ({
@@ -30,14 +40,22 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 
+beforeEach(() => {
+  themeState.mode = "light";
+  themeState.resolvedTheme = "light";
+  themeState.setMode.mockReset();
+  authState.logout.mockReset();
+});
+
 afterEach(() => {
   cleanup();
   authState.isAdmin = false;
   authState.admin = null;
+  document.getElementById("urmail-theme-tokens")?.remove();
 });
 
 describe("WorkspaceShell", () => {
-  it("renders all 6 app switcher rail items and hides Admin Console for regular members", () => {
+  it("renders single-shell rail without outer top bar and hides Admin Console for regular members", () => {
     render(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
         <Routes>
@@ -47,6 +65,8 @@ describe("WorkspaceShell", () => {
         </Routes>
       </MemoryRouter>,
     );
+
+    expect(screen.queryByTestId("workspace-context-bar")).toBeNull();
 
     expect(screen.getByTestId("workspace-nav-mail").getAttribute("href")).toBe(
       "/workspace/mail",
@@ -66,15 +86,28 @@ describe("WorkspaceShell", () => {
     expect(screen.getByTestId("workspace-nav-apps").getAttribute("href")).toBe(
       "/workspace/apps",
     );
+    expect(
+      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
+    ).toBe("/workspace/settings");
 
     expect(screen.queryByTestId("workspace-nav-console")).toBeNull();
+    expect(screen.getByText("Mail App View")).toBeTruthy();
+    expect(document.title).toBe("workspace.nav.mail · Acme Workspace");
+
+    // Open user popover to verify email, help, and sign out
+    expect(screen.queryByTestId("workspace-user-menu")).toBeNull();
+    fireEvent.click(screen.getByTestId("workspace-user-menu-btn"));
+    expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
     expect(screen.getByTestId("workspace-user-email").textContent).toBe(
       "member@acme.test",
     );
-    expect(screen.getByText("Mail App View")).toBeTruthy();
+    expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
+      "/webmail/help",
+    );
+    expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
   });
 
-  it("shows Admin Console link when user is an admin", () => {
+  it("shows Admin Console link when user is an admin and toggles theme", () => {
     authState.isAdmin = true;
 
     render(
@@ -90,24 +123,53 @@ describe("WorkspaceShell", () => {
     const consoleNav = screen.getByTestId("workspace-nav-console");
     expect(consoleNav.getAttribute("href")).toBe("/console");
     expect(screen.getByTestId("workspace-tasks-view")).toBeTruthy();
+    expect(document.title).toBe("workspace.nav.tasks · Acme Workspace");
+
+    fireEvent.click(screen.getByTestId("workspace-theme-toggle"));
+    expect(themeState.setMode).toHaveBeenCalledWith("dark");
   });
 
-  it("renders Notes and Apps placeholders with pluginId", () => {
-    render(
-      <MemoryRouter initialEntries={["/workspace/apps/urmail-ai"]}>
-        <Routes>
-          <Route path="/workspace" element={<WorkspaceShell />}>
-            <Route path="notes" element={<WorkspaceNotesPlaceholder />} />
-            <Route
-              path="apps/:pluginId"
-              element={<WorkspaceAppsPlaceholder />}
-            />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
+  it("applies theme bootstrap tokens and cleans up on unmount", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        theme: {
+          theme_type: "skin",
+          tokens: {
+            light: { "--vellum-surface": "#fafafa" },
+            dark: { "--vellum-surface": "#111111" },
+          },
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
-    expect(screen.getByTestId("workspace-apps-view")).toBeTruthy();
-    expect(screen.getByText("workspace.apps.plugin_label")).toBeTruthy();
+    try {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={["/workspace/apps/urmail-ai"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route path="notes" element={<WorkspaceNotesPlaceholder />} />
+              <Route
+                path="apps/:pluginId"
+                element={<WorkspaceAppsPlaceholder />}
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByTestId("workspace-apps-view")).toBeTruthy();
+      expect(screen.getByText("workspace.apps.plugin_label")).toBeTruthy();
+
+      await waitFor(() => {
+        expect(document.getElementById("urmail-theme-tokens")).toBeTruthy();
+      });
+
+      unmount();
+      expect(document.getElementById("urmail-theme-tokens")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

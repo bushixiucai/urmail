@@ -1,4 +1,20 @@
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
@@ -7,10 +23,15 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  HelpCircle,
   LogOut,
   Mail,
+  Moon,
+  Settings,
+  Sun,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { useOptionalThemeMode } from "@/app/theme-provider";
 import {
   BrandAppearance,
   safeBrandURL,
@@ -19,18 +40,60 @@ import {
 import {
   clearMailboxSession,
   getMailboxAddress,
+  getMailboxToken,
 } from "@/features/webmail/mailbox-api";
-import { Button } from "@/components/ui/button";
+import {
+  applyThemeBootstrapTokens,
+  type ThemeBootstrapIdentity,
+  type ThemeBootstrapOptions,
+  type ThemeUserChoice,
+} from "@/features/webmail-next/theme-tokens";
+import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
+
+interface ThemeBootstrapRecord {
+  theme_type?: string;
+  tokens?: unknown;
+  options?: ThemeBootstrapOptions;
+  identity?: ThemeBootstrapIdentity;
+}
+
+interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
+  theme?: ThemeBootstrapRecord;
+  user_choice?: ThemeUserChoice;
+  user_preferences?: UserAppearanceSyncPayload;
+}
+
+export interface WorkspaceThemeContextValue {
+  themeOptions?: ThemeBootstrapOptions;
+  themeIdentity?: ThemeBootstrapIdentity;
+  userChoice?: ThemeUserChoice;
+  userPreferences?: UserAppearanceSyncPayload;
+  reloadThemeBootstrap: () => void;
+}
+
+const WorkspaceThemeContext = createContext<WorkspaceThemeContextValue | null>(
+  null,
+);
+
+export function useWorkspaceTheme(): WorkspaceThemeContextValue | null {
+  return useContext(WorkspaceThemeContext);
+}
 
 interface NavItem {
   id: string;
   to: string;
   labelKey: string;
   icon: typeof Mail;
+  matchPrefixes?: string[];
 }
 
 const WORKSPACE_NAV_ITEMS: NavItem[] = [
-  { id: "mail", to: "/workspace/mail", labelKey: "workspace.nav.mail", icon: Mail },
+  {
+    id: "mail",
+    to: "/workspace/mail",
+    labelKey: "workspace.nav.mail",
+    icon: Mail,
+  },
   {
     id: "calendar",
     to: "/workspace/calendar",
@@ -42,6 +105,7 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
     to: "/workspace/contacts",
     labelKey: "workspace.nav.contacts",
     icon: BookUser,
+    matchPrefixes: ["/workspace/contacts", "/workspace/directory"],
   },
   {
     id: "tasks",
@@ -63,27 +127,213 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
   },
 ];
 
+function userInitials(email: string, displayName?: string): string {
+  const source = (displayName || email || "U").trim();
+  const parts = source.split(/[\s@.]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function WorkspaceShell() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
+  const themeCtx = useOptionalThemeMode();
   const brand = usePublicBrand();
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const [themeOptions, setThemeOptions] = useState<
+    ThemeBootstrapOptions | undefined
+  >(undefined);
+  const [themeIdentity, setThemeIdentity] = useState<
+    ThemeBootstrapIdentity | undefined
+  >(undefined);
+  const [userChoice, setUserChoice] = useState<ThemeUserChoice | undefined>(
+    undefined,
+  );
+  const [userPreferences, setUserPreferences] = useState<
+    UserAppearanceSyncPayload | undefined
+  >(undefined);
+  const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuBtnRef = useRef<HTMLButtonElement>(null);
+
+  const reloadThemeBootstrap = useCallback(() => {
+    setBootstrapReloadNonce((n) => n + 1);
+  }, []);
+
+  const fallbackThemeParam = searchParams.get("fallback_theme");
+  const previewThemeParam = searchParams.get("preview_theme");
+  const themeBootstrapUrl = useMemo(() => {
+    const query = new URLSearchParams();
+    if (fallbackThemeParam === "1") {
+      query.set("fallback_theme", "1");
+    }
+    if (previewThemeParam) {
+      query.set("preview_theme", previewThemeParam);
+    }
+    const qs = query.toString();
+    return qs
+      ? `/api/v1/mailbox/theme/bootstrap?${qs}`
+      : "/api/v1/mailbox/theme/bootstrap";
+  }, [fallbackThemeParam, previewThemeParam]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== "undefined") {
+        document.getElementById("urmail-theme-tokens")?.remove();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof fetch !== "function" || typeof document === "undefined") {
+      return;
+    }
+    let cancelled = false;
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
+    const token = getMailboxToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    void fetch(themeBootstrapUrl, {
+      method: "GET",
+      credentials: "include",
+      headers,
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (!res || !res.ok || cancelled) return;
+        const data = (await res.json()) as ThemeBootstrapResponse | null;
+        if (cancelled || !data || typeof data !== "object") return;
+        const theme =
+          data.theme && typeof data.theme === "object" ? data.theme : data;
+        const nextOptions = data.options ?? theme.options;
+        const nextIdentity = data.identity ?? theme.identity;
+        setThemeOptions(
+          nextOptions && typeof nextOptions === "object"
+            ? nextOptions
+            : undefined,
+        );
+        setThemeIdentity(
+          nextIdentity && typeof nextIdentity === "object"
+            ? nextIdentity
+            : undefined,
+        );
+        setUserChoice(
+          data.user_choice && typeof data.user_choice === "object"
+            ? data.user_choice
+            : undefined,
+        );
+        setUserPreferences(
+          data.user_preferences && typeof data.user_preferences === "object"
+            ? data.user_preferences
+            : undefined,
+        );
+        const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
+        applyThemeBootstrapTokens(skinTokens, nextIdentity);
+      })
+      .catch(() => {
+        // Ignore network/abort errors gracefully so tests & fallback stay intact.
+      });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [themeBootstrapUrl, bootstrapReloadNonce]);
+
+  useEffect(() => {
+    if (!themeCtx) return;
+    if (
+      themeOptions?.color_mode_locked &&
+      (themeOptions.color_mode_default === "light" ||
+        themeOptions.color_mode_default === "dark") &&
+      themeCtx.mode !== themeOptions.color_mode_default
+    ) {
+      themeCtx.setMode(themeOptions.color_mode_default);
+    }
+  }, [
+    themeCtx,
+    themeOptions?.color_mode_locked,
+    themeOptions?.color_mode_default,
+  ]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !userMenuRef.current?.contains(target) &&
+        !userMenuBtnRef.current?.contains(target)
+      ) {
+        setUserMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUserMenuOpen(false);
+        userMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [userMenuOpen]);
+
+  const effectiveBrand = useMemo(() => {
+    if (!brand || (!themeIdentity?.site_name && !themeIdentity?.logo_url)) {
+      return brand;
+    }
+    return {
+      ...brand,
+      ...(themeIdentity.site_name ? { name: themeIdentity.site_name } : {}),
+      ...(themeIdentity.logo_url ? { logo_url: themeIdentity.logo_url } : {}),
+    };
+  }, [brand, themeIdentity]);
 
   const isAdmin = Boolean(
     auth?.isAuthenticated && (auth.isAdmin || auth.admin),
   );
   const brandName =
-    brand?.name?.trim() || t("workspace.context.brand_default");
-  const logoUrl = safeBrandURL(brand?.logo_url);
+    effectiveBrand?.name?.trim() ||
+    themeIdentity?.site_name?.trim() ||
+    t("workspace.context.brand_default");
+  const logoUrl = safeBrandURL(effectiveBrand?.logo_url);
   const userEmail = auth?.user?.email || getMailboxAddress() || "";
 
-  const activeNav =
-    WORKSPACE_NAV_ITEMS.find((item) =>
-      location.pathname.startsWith(item.to),
-    ) ?? WORKSPACE_NAV_ITEMS[0];
+  const activeNav = WORKSPACE_NAV_ITEMS.find((item) => {
+    const prefixes = item.matchPrefixes ?? [item.to];
+    return prefixes.some((prefix) => location.pathname.startsWith(prefix));
+  });
+
+  const activeSectionLabel = location.pathname.startsWith("/workspace/settings")
+    ? t("workspace.nav.settings")
+    : t((activeNav ?? WORKSPACE_NAV_ITEMS[0]).labelKey);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = `${activeSectionLabel} · ${brandName}`;
+    }
+  }, [activeSectionLabel, brandName]);
 
   const handleSignOut = async () => {
+    setUserMenuOpen(false);
     clearMailboxSession();
     if (auth?.logout) {
       await auth.logout();
@@ -91,120 +341,195 @@ export function WorkspaceShell() {
     navigate("/login", { replace: true });
   };
 
+  const resolvedTheme = themeCtx?.resolvedTheme ?? "light";
+  const colorModeLocked = Boolean(themeOptions?.color_mode_locked);
+  const handleToggleTheme = () => {
+    if (colorModeLocked || !themeCtx) return;
+    themeCtx.setMode(resolvedTheme === "dark" ? "light" : "dark");
+  };
+
+  const themeContextValue = useMemo<WorkspaceThemeContextValue>(
+    () => ({
+      themeOptions,
+      themeIdentity,
+      userChoice,
+      userPreferences,
+      reloadThemeBootstrap,
+    }),
+    [
+      themeOptions,
+      themeIdentity,
+      userChoice,
+      userPreferences,
+      reloadThemeBootstrap,
+    ],
+  );
+
+  const isSettingsActive = location.pathname.startsWith("/workspace/settings");
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-      <BrandAppearance brand={brand} applyTitle={false} />
+    <WorkspaceThemeContext.Provider value={themeContextValue}>
+      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+        <BrandAppearance brand={effectiveBrand} applyTitle={false} />
 
-      <aside
-        data-testid="workspace-app-rail"
-        className="w-16 shrink-0 border-r border-border bg-muted/30 flex flex-col items-center justify-between py-3 select-none"
-      >
-        <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
-          <Link
-            to="/workspace/mail"
-            className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm"
-            title={brandName}
-          >
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt={brandName}
-                className="h-6 w-6 object-contain"
-              />
-            ) : (
-              brandName.charAt(0)
-            )}
-          </Link>
-
-          {WORKSPACE_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const label = t(item.labelKey);
-            return (
-              <NavLink
-                key={item.id}
-                to={item.to}
-                data-testid={`workspace-nav-${item.id}`}
-                aria-label={label}
-                className={({ isActive }) =>
-                  [
-                    "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors",
-                    isActive
-                      ? "bg-accent text-accent-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  ].join(" ")
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{label}</span>
-              </NavLink>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
-          {isAdmin && (
-            <Link
-              to="/console"
-              data-testid="workspace-nav-console"
-              aria-label={t("workspace.nav.console")}
-              title={t("workspace.nav.console")}
-              className="flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-            >
-              <Building2 className="h-4 w-4 shrink-0" />
-              <span className="truncate max-w-full">
-                {t("workspace.nav.console")}
-              </span>
-            </Link>
-          )}
-          <button
-            type="button"
-            data-testid="workspace-sign-out"
-            onClick={() => void handleSignOut()}
-            aria-label={t("workspace.nav.sign_out")}
-            title={t("workspace.nav.sign_out")}
-            className="flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
-          >
-            <LogOut className="h-4 w-4 shrink-0" />
-            <span className="truncate max-w-full">
-              {t("workspace.nav.sign_out")}
-            </span>
-          </button>
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header
-          data-testid="workspace-context-bar"
-          className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-card px-4"
+        <aside
+          data-testid="workspace-app-rail"
+          className="w-[68px] shrink-0 border-r border-border bg-muted/30 flex flex-col items-center justify-between py-3 select-none z-40"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-semibold truncate">{brandName}</span>
-            <span className="text-muted-foreground text-xs">/</span>
-            <span className="text-sm text-muted-foreground truncate">
-              {t(activeNav.labelKey)}
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            {userEmail && (
-              <span
-                data-testid="workspace-user-email"
-                className="text-xs text-muted-foreground truncate max-w-[220px]"
-              >
-                {userEmail}
-              </span>
-            )}
-            {isAdmin && (
-              <Button asChild size="sm" variant="outline" className="h-7 text-xs">
-                <Link to="/console">{t("workspace.context.admin_console")}</Link>
-              </Button>
-            )}
-          </div>
-        </header>
+          <div className="flex flex-col items-center gap-1.5 w-full px-1">
+            <Link
+              to="/workspace/mail"
+              className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm"
+              title={brandName}
+              aria-label={brandName}
+            >
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={brandName}
+                  className="h-6 w-6 object-contain"
+                />
+              ) : (
+                brandName.charAt(0)
+              )}
+            </Link>
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-auto">
+            {WORKSPACE_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const label = t(item.labelKey);
+              const prefixes = item.matchPrefixes ?? [item.to];
+              const isItemActive = prefixes.some((prefix) =>
+                location.pathname.startsWith(prefix),
+              );
+              return (
+                <NavLink
+                  key={item.id}
+                  to={item.to}
+                  data-testid={`workspace-nav-${item.id}`}
+                  aria-label={label}
+                  title={label}
+                  className={() =>
+                    [
+                      "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
+                      isItemActive
+                        ? "bg-accent text-accent-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    ].join(" ")
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap text-center">{label}</span>
+                </NavLink>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+            <Link
+              to="/workspace/settings"
+              data-testid="workspace-nav-settings"
+              aria-label={t("workspace.nav.settings")}
+              title={t("workspace.nav.settings")}
+              className={[
+                "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
+                isSettingsActive
+                  ? "bg-accent text-accent-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              ].join(" ")}
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+            </Link>
+
+            {isAdmin && (
+              <Link
+                to="/console"
+                data-testid="workspace-nav-console"
+                aria-label={t("workspace.nav.console")}
+                title={t("workspace.nav.console")}
+                className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              >
+                <Building2 className="h-4 w-4 shrink-0" />
+              </Link>
+            )}
+
+            <button
+              type="button"
+              data-testid="workspace-theme-toggle"
+              onClick={handleToggleTheme}
+              disabled={colorModeLocked}
+              aria-label={t("workspace.nav.toggle_theme")}
+              title={t("workspace.nav.toggle_theme")}
+              className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            >
+              {resolvedTheme === "dark" ? (
+                <Sun className="h-4 w-4 shrink-0" />
+              ) : (
+                <Moon className="h-4 w-4 shrink-0" />
+              )}
+            </button>
+
+            <div className="relative mt-1">
+              <button
+                ref={userMenuBtnRef}
+                type="button"
+                data-testid="workspace-user-menu-btn"
+                onClick={() => setUserMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                aria-label={userEmail || t("workspace.nav.account_menu")}
+                title={userEmail || t("workspace.nav.account_menu")}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
+              >
+                {userInitials(userEmail, auth?.user?.display_name)}
+              </button>
+
+              {userMenuOpen && (
+                <div
+                  ref={userMenuRef}
+                  role="menu"
+                  data-testid="workspace-user-menu"
+                  className="absolute bottom-0 left-full ml-2 z-50 w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
+                >
+                  {userEmail && (
+                    <div className="px-3 py-2 border-b border-border">
+                      <div
+                        data-testid="workspace-user-email"
+                        className="text-xs font-medium text-foreground truncate"
+                      >
+                        {userEmail}
+                      </div>
+                    </div>
+                  )}
+                  <Link
+                    to="/webmail/help"
+                    role="menuitem"
+                    data-testid="workspace-user-help"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{t("workspace.nav.help")}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="workspace-sign-out"
+                    onClick={() => void handleSignOut()}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{t("workspace.nav.sign_out")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col overflow-auto">
           <Outlet />
         </main>
       </div>
-    </div>
+    </WorkspaceThemeContext.Provider>
   );
 }

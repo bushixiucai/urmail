@@ -6,6 +6,7 @@ import type {
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
   AppearanceThemeSummary,
+  CatalogEntryRecord,
   SiteIdentity,
   ThemeOptionsPayload,
 } from "./types";
@@ -112,4 +113,24 @@ export async function dismissAppearanceMigrationReport(
       ? `/api/v1/console/appearance/migration-reports/${id}`
       : "/api/v1/console/appearance/migration-reports";
   await request(path, { method: "DELETE" });
+}
+
+export async function listCatalogThemes(): Promise<
+  | CatalogEntryRecord[]
+  | { entries?: CatalogEntryRecord[]; items?: CatalogEntryRecord[] }
+> {
+  return request("/api/open/v1/catalog/entries?kind=theme", {
+    cache: "no-store",
+  });
+}
+
+export async function installThemeFromCatalog(payload: {
+  id: string;
+  version?: string;
+  source_id?: number | string;
+}): Promise<unknown> {
+  return request("/api/open/v1/themes/install-from-catalog", {
+    method: "POST",
+    body: payload,
+  });
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import "./extensions/mail-source";
 import { WebmailNextWorkbench } from "./webmail-next-workbench";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
@@ -47,6 +48,8 @@ export function WebmailNextEntry() {
   const params = useParams<{ folderEnc?: string }>();
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  const workspaceTheme = useWorkspaceTheme();
+  const embeddedInWorkspace = location.pathname.startsWith("/workspace");
 
   const folder = params.folderEnc || searchParams.get("folder") || "INBOX";
 
@@ -100,16 +103,22 @@ export function WebmailNextEntry() {
     setBootstrapReloadNonce((n) => n + 1);
   }, []);
 
+  // When rendered standalone (outside WorkspaceShell), manage theme bootstrap locally.
   useEffect(() => {
+    if (workspaceTheme) return;
     return () => {
       if (typeof document !== "undefined") {
         document.getElementById("urmail-theme-tokens")?.remove();
       }
     };
-  }, []);
+  }, [workspaceTheme]);
 
   useEffect(() => {
-    if (typeof fetch !== "function" || typeof document === "undefined") {
+    if (
+      workspaceTheme ||
+      typeof fetch !== "function" ||
+      typeof document === "undefined"
+    ) {
       return;
     }
     let cancelled = false;
@@ -169,7 +178,7 @@ export function WebmailNextEntry() {
       cancelled = true;
       controller?.abort();
     };
-  }, [themeBootstrapUrl, bootstrapReloadNonce]);
+  }, [workspaceTheme, themeBootstrapUrl, bootstrapReloadNonce]);
 
   return (
     <WebmailErrorBoundary>
@@ -177,15 +186,22 @@ export function WebmailNextEntry() {
           routes re-login back to the current position (REVIEW-UX-001). */}
       <WebmailSessionExpiredBanner />
       <WebmailNextWorkbench
+        embeddedInWorkspace={embeddedInWorkspace}
         initialFolder={folder}
         initialModule={initialModule}
         initialSettingsTab={initialSettingsTab}
         initialOpenGuides={initialOpenGuides}
-        themeOptions={themeOptions}
-        themeIdentity={themeIdentity}
-        userChoice={userChoice}
-        userPreferences={userPreferences}
-        reloadThemeBootstrap={reloadThemeBootstrap}
+        themeOptions={workspaceTheme ? workspaceTheme.themeOptions : themeOptions}
+        themeIdentity={workspaceTheme ? workspaceTheme.themeIdentity : themeIdentity}
+        userChoice={workspaceTheme ? workspaceTheme.userChoice : userChoice}
+        userPreferences={
+          workspaceTheme ? workspaceTheme.userPreferences : userPreferences
+        }
+        reloadThemeBootstrap={
+          workspaceTheme
+            ? workspaceTheme.reloadThemeBootstrap
+            : reloadThemeBootstrap
+        }
       />
     </WebmailErrorBoundary>
   );

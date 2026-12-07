@@ -1,0 +1,137 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { WorkspaceSettingsPage } from "./workspace-settings-page";
+
+const mocks = vi.hoisted(() => ({
+  mailboxRequest: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (k: string, opts?: unknown) =>
+      typeof opts === "string"
+        ? opts
+        : ((opts as Record<string, unknown> | undefined)?.defaultValue as
+            | string
+            | undefined) ?? k,
+  }),
+}));
+
+vi.mock("@/features/webmail/mailbox-api", () => ({
+  mailboxRequest: mocks.mailboxRequest,
+  getMailboxAddress: () => "member@acme.test",
+  getMailboxToken: () => "tok",
+}));
+
+vi.mock("@/app/providers", () => ({
+  useI18nLocale: () => ({ locale: "en", setLocale: vi.fn() }),
+}));
+
+vi.mock("@/app/theme-provider", () => ({
+  useThemeMode: () => ({ mode: "light", setMode: vi.fn(), resolvedTheme: "light" }),
+}));
+
+vi.mock("@/features/webmail-next/components/settings/account-security-section", () => ({
+  AccountSecuritySection: () => <div data-testid="mock-account-section">Account</div>,
+}));
+
+vi.mock("@/features/webmail-next/components/settings/sieve-rules-section", () => ({
+  SieveRulesSection: ({
+    initialRuleDraft,
+  }: {
+    initialRuleDraft?: { from?: string; folder?: string };
+  }) => (
+    <div data-testid="mock-rules-section" data-from={initialRuleDraft?.from ?? ""}>
+      Rules
+    </div>
+  ),
+}));
+
+vi.mock("@/features/webmail-next/components/settings/ai-settings-section", () => ({
+  AiSettingsSection: () => <div data-testid="mock-ai-section">AI Settings</div>,
+}));
+
+vi.mock("@/features/webmail-next/extensions/mail-source/settings-section", () => ({
+  MailSourceAccountsSection: () => (
+    <div data-testid="mock-external-mail-section">External Mail</div>
+  ),
+}));
+
+function renderSettings(initialEntry = "/workspace/settings") {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route
+            path="/workspace/settings"
+            element={<WorkspaceSettingsPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  mocks.mailboxRequest.mockReset();
+  mocks.mailboxRequest.mockResolvedValue({
+    apps: [
+      {
+        plugin_id: "external-mail",
+        name: "External Mail",
+        connected: true,
+        ui_slots: [{ slot: "workspace.settings.nav@1", entry: "ui/settings.html" }],
+      },
+      {
+        plugin_id: "urmail-ai",
+        name: "urMail AI",
+        connected: true,
+        ui_slots: [{ slot: "workspace.settings.nav@1", entry: "ui/settings.html" }],
+      },
+    ],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("WorkspaceSettingsPage", () => {
+  it("renders grouped nav and switches between account, rules, and plugin tabs", async () => {
+    renderSettings("/workspace/settings?tab=account");
+
+    expect(await screen.findByTestId("mock-account-section")).toBeTruthy();
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
+      ).toBeTruthy();
+      expect(
+        screen.getByTestId("workspace-settings-nav-plugin:urmail-ai"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("workspace-settings-nav-rules"));
+    expect(await screen.findByTestId("mock-rules-section")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
+    );
+    expect(await screen.findByTestId("mock-external-mail-section")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("workspace-settings-nav-plugin:urmail-ai"));
+    expect(await screen.findByTestId("mock-ai-section")).toBeTruthy();
+  });
+
+  it("passes rule_from query parameter to SieveRulesSection", async () => {
+    renderSettings("/workspace/settings?tab=rules&rule_from=boss@acme.test");
+
+    const rules = await screen.findByTestId("mock-rules-section");
+    expect(rules.getAttribute("data-from")).toBe("boss@acme.test");
+  });
+});

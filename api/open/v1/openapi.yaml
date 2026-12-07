@@ -1402,6 +1402,37 @@ paths:
         "200":
           description: Trusted publisher revoked
 
+  /catalog/entries:
+    get:
+      operationId: listCatalogEntries
+      summary: Browse verified catalog plugin and theme entries (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [plugin, theme, all]
+      responses:
+        "200":
+          description: Enriched catalog entries
+
+  /plugins/install-from-catalog:
+    post:
+      operationId: installPluginFromCatalog
+      summary: Download, verify, and install a signed plugin package from a catalog source (platform admin)
+      tags: [Plugins]
+      responses:
+        "201":
+          description: Plugin installed from catalog
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Catalog source or release not found
+        "422":
+          description: Plugin incompatible with core contracts
+
   /plugins/catalog-sources:
     get:
       operationId: listCatalogSources
@@ -1545,6 +1576,21 @@ paths:
           description: Theme package installed
         "403":
           $ref: "#/components/responses/Forbidden"
+        "422":
+          description: Theme incompatible with core contracts
+
+  /themes/install-from-catalog:
+    post:
+      operationId: installThemeFromCatalog
+      summary: Download, verify, and install a signed theme package from a catalog source (platform admin)
+      tags: [Themes]
+      responses:
+        "201":
+          description: Theme installed from catalog
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Catalog source or release not found
         "422":
           description: Theme incompatible with core contracts
 

@@ -528,7 +528,8 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"  handle_path /workspace/* {\n    root * /srv/urmail/web/workspace\n",
 		"  redir /console /console/ 301\n",
 		"  redir /workspace /workspace/ 301\n",
-		// Legacy webmail 301 redirects (W-03)
+		// Legacy webmail 301 redirects (W-03) and unified login redirect
+		"  redir /console/login /login?next=/console 301\n",
 		"  redir /webmail/login /login 301\n",
 		"  redir /webmail /workspace/mail 301\n",
 		"  redir /webmail/ /workspace/mail 301\n",
@@ -537,11 +538,9 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"  redir /webmail/contacts /workspace/contacts 301\n",
 		"  handle_path /webmail/* {\n    redir * /workspace/mail{uri} 301\n  }\n",
 		// Default root landing page (serves homepage directly without redirecting)
-		"  @root_landing path / /guides/clients\n",
+		"  @root_landing path / /guides/clients /login /setup\n",
 		"  handle @root_landing {\n    root * /srv/urmail/web/console\n    rewrite * /index.html\n    header Cache-Control \"no-cache\"\n    file_server\n  }\n",
 		// Legacy console 301 redirects
-		"  redir /login /console{uri} 301\n",
-		"  redir /login/* /console{uri} 301\n",
 		"  redir /admins /console{uri} 301\n",
 		"  redir /admins/* /console{uri} 301\n",
 		"  redir /system /console{uri} 301\n",
@@ -580,6 +579,9 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 	}
 	if strings.Contains(out, "  redir / /webmail/ 302\n") {
 		t.Fatalf("default static frontend must not redirect / to /webmail/:\n%s", out)
+	}
+	if strings.Contains(out, "redir /login ") || strings.Contains(out, "redir /login/* ") {
+		t.Fatalf("unexpected /login redirect in Caddyfile:\n%s", out)
 	}
 
 	// Custom DefaultLanding overrides "/" redirect target.

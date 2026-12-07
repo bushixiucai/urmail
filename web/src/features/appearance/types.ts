@@ -146,3 +146,41 @@ export interface PreviewFrameSnapshot {
   identity: SiteIdentity;
   options: ThemeOptionsPayload;
 }
+
+export interface CatalogEntryCompatibility {
+  host_abi?: string;
+  host_api?: string;
+  webmail_api?: string;
+  theme_sdk?: string;
+  urmail_version?: string;
+  tested_up_to?: string;
+}
+
+export interface CatalogEntryRelease {
+  version: string;
+  digest?: string;
+  download_url?: string;
+  published_at?: string;
+  compatibility?: CatalogEntryCompatibility;
+}
+
+export interface CatalogEntryRecord {
+  id: string;
+  name: string;
+  kind: "theme" | "plugin" | string;
+  theme_type?: "skin" | "app" | string;
+  publisher?: string;
+  description?: string;
+  source_id?: number | string;
+  source_name?: string;
+  version?: string;
+  latest_version?: string;
+  compatible?: boolean;
+  warning_untested?: boolean;
+  compatibility_reason?: string;
+  installed?: boolean;
+  installed_version?: string;
+  upgrade_available?: boolean;
+  release?: CatalogEntryRelease;
+  releases?: CatalogEntryRelease[];
+}

@@ -93,3 +93,16 @@ func (c *Client) ExpungeRecall(ctx context.Context, tenantID, recallID int64) er
 	_, err := c.Do(ctx, agentd.OpMailboxExpunge, agentd.RecallParams{TenantID: tenantID, RecallID: recallID})
 	return err
 }
+
+// ApplyStatus requests the read-only applied configuration generation snapshot.
+func (c *Client) ApplyStatus(ctx context.Context) (agentd.ApplyStatus, error) {
+	var status agentd.ApplyStatus
+	response, err := c.Do(ctx, agentd.OpConfigStatus, struct{}{})
+	if err != nil {
+		return status, err
+	}
+	if err := json.Unmarshal([]byte(response.Stdout), &status); err != nil {
+		return status, fmt.Errorf("invalid typed apply status response: %w", err)
+	}
+	return status, nil
+}

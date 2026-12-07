@@ -335,6 +335,29 @@ func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
 	return tx.Commit(ctx)
 }
 
+// DeleteStaleBuiltinTheme removes a retired built-in theme (not in builtinThemeRegistry)
+// and its stored packages. Active built-in themes are always rejected.
+func (s *PGStore) DeleteStaleBuiltinTheme(ctx context.Context, themeID string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	if IsBuiltinThemeID(themeID) {
+		return ErrBuiltinThemeImmutable
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.themes WHERE id = $1 AND is_builtin = true`, themeID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.theme_packages WHERE theme_id = $1`, themeID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // SetThemeCompatState updates compatibility status, reason, and rollback state on integration.themes.
 func (s *PGStore) SetThemeCompatState(
 	ctx context.Context,

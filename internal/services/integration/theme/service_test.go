@@ -177,6 +177,21 @@ func (m *memoryThemeStore) DeleteTheme(_ context.Context, themeID string) error 
 	return nil
 }
 
+func (m *memoryThemeStore) DeleteStaleBuiltinTheme(_ context.Context, themeID string) error {
+	if IsBuiltinThemeID(themeID) {
+		return ErrBuiltinThemeImmutable
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.themes[themeID]
+	if !ok || !rec.IsBuiltin {
+		return nil
+	}
+	delete(m.themes, themeID)
+	delete(m.packages, themeID)
+	return nil
+}
+
 func (m *memoryThemeStore) SetThemeCompatState(
 	_ context.Context,
 	themeID, status string,

@@ -31,6 +31,61 @@ func (s stubQueueReader) QueueSnapshot(context.Context) (agentd.QueueSnapshot, e
 	return s.snap, nil
 }
 
+type stubAgentStatusReader struct {
+	status agentd.ApplyStatus
+	err    error
+}
+
+func (s stubAgentStatusReader) ApplyStatus(context.Context) (agentd.ApplyStatus, error) {
+	return s.status, s.err
+}
+
+func TestConsoleReadAgentStatusWrappedAndRPCFallback(t *testing.T) {
+	t.Run("wrapped applyManifest JSON", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		manifestPath := filepath.Join(tmpDir, "manifest.json")
+		now := time.Now().UTC().Truncate(time.Second)
+		raw, err := json.Marshal(struct {
+			Status agentd.ApplyStatus `json:"status"`
+		}{
+			Status: agentd.ApplyStatus{
+				Desired:   "gen-99",
+				Applied:   "gen-99",
+				AppliedAt: now,
+				Ready:     true,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manifestPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h := &ConsoleHandler{ManifestPath: manifestPath}
+		got := h.readAgentStatus(t.Context())
+		if got.Status != "synced" || got.DesiredGeneration != "gen-99" || got.AppliedGeneration != "gen-99" || !got.Ready {
+			t.Fatalf("unexpected wrapped status: %#v", got)
+		}
+	})
+
+	t.Run("RPC fallback when manifest unreadable", func(t *testing.T) {
+		h := &ConsoleHandler{
+			ManifestPath: filepath.Join(t.TempDir(), "missing-manifest.json"),
+			Agent: stubAgentStatusReader{
+				status: agentd.ApplyStatus{
+					Desired: "gen-101",
+					Applied: "gen-100",
+					Ready:   false,
+				},
+			},
+		}
+		got := h.readAgentStatus(t.Context())
+		if got.Status != "pending" || got.DesiredGeneration != "gen-101" || got.AppliedGeneration != "gen-100" {
+			t.Fatalf("unexpected RPC fallback status: %#v", got)
+		}
+	})
+}
+
 func TestConsoleOverviewAgentManifestAndRBAC(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tmpDir := t.TempDir()

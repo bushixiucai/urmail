@@ -169,10 +169,17 @@ const WorkspaceNotesPage = lazyWithRetry(() =>
     default: m.NotesPage,
   })),
 );
-const OrgDirectoryView = lazyWithRetry(() =>
-  import("@/features/workspace/org-directory-view").then((m) => ({
-    default: m.OrgDirectoryView,
+const WorkspaceContactsPage = lazyWithRetry(() =>
+  import("@/features/workspace/workspace-contacts-page").then((m) => ({
+    default: m.WorkspaceContactsPage,
   })),
+);
+const WorkspaceSettingsPage = lazyWithRetry(() =>
+  import("@/features/workspace/settings/workspace-settings-page").then(
+    (m) => ({
+      default: m.WorkspaceSettingsPage,
+    }),
+  ),
 );
 const OrganizationPage = lazyWithRetry(() =>
   import("@/features/organization/organization-page").then((m) => ({
@@ -379,7 +386,7 @@ export function App() {
                 <Route
                   path="/mailbox/sieve"
                   element={
-                    <Navigate to="/workspace/mail?settings=rules" replace />
+                    <Navigate to="/workspace/settings?tab=rules" replace />
                   }
                 />
                 <Route
@@ -413,7 +420,7 @@ export function App() {
                 <Route
                   path="/webmail/settings"
                   element={
-                    <Navigate to="/workspace/mail?settings=account" replace />
+                    <Navigate to="/workspace/settings?tab=account" replace />
                   }
                 />
                 <Route path="/webmail/people" element={<PeopleRedirect />} />
@@ -534,7 +541,7 @@ export function App() {
                     path="contacts"
                     element={
                       <LazyPage>
-                        <WebmailNextEntry />
+                        <WorkspaceContactsPage defaultTab="org" />
                       </LazyPage>
                     }
                   />
@@ -542,7 +549,15 @@ export function App() {
                     path="directory"
                     element={
                       <LazyPage>
-                        <OrgDirectoryView />
+                        <WorkspaceContactsPage defaultTab="org" />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="settings"
+                    element={
+                      <LazyPage>
+                        <WorkspaceSettingsPage />
                       </LazyPage>
                     }
                   />

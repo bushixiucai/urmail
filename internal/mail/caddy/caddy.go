@@ -335,27 +335,29 @@ func writePluginRoutes(b *strings.Builder, routes []nginx.PluginRoute) {
 }
 
 func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding string) {
-	for _, legacy := range []string{"/login", "/admins", "/system", "/open-api"} {
+	for _, legacy := range []string{"/admins", "/system", "/open-api"} {
 		fmt.Fprintf(b, "  redir %s /console{uri} 301\n", legacy)
 		fmt.Fprintf(b, "  redir %s/* /console{uri} 301\n", legacy)
 	}
 	if defaultLanding != "" {
 		fmt.Fprintf(b, "  redir / %s 302\n", defaultLanding)
+		fmt.Fprintf(b, "  @root_landing path /login /setup\n")
 	} else {
-		fmt.Fprintf(b, "  @root_landing path / /guides/clients\n")
-		fmt.Fprintf(b, "  handle @root_landing {\n")
-		fmt.Fprintf(b, "    root * %s\n", path.Join(webRoot, "console"))
-		fmt.Fprintf(b, "    rewrite * /index.html\n")
-		fmt.Fprintf(b, "    header Cache-Control \"no-cache\"\n")
-		fmt.Fprintf(b, "    file_server\n")
-		fmt.Fprintf(b, "  }\n")
+		fmt.Fprintf(b, "  @root_landing path / /guides/clients /login /setup\n")
 	}
+	fmt.Fprintf(b, "  handle @root_landing {\n")
+	fmt.Fprintf(b, "    root * %s\n", path.Join(webRoot, "console"))
+	fmt.Fprintf(b, "    rewrite * /index.html\n")
+	fmt.Fprintf(b, "    header Cache-Control \"no-cache\"\n")
+	fmt.Fprintf(b, "    file_server\n")
+	fmt.Fprintf(b, "  }\n")
 	for _, app := range []string{"console", "workspace"} {
 		fmt.Fprintf(b, "  redir /%s /%s/ 301\n", app, app)
 		fmt.Fprintf(b, "  handle_path /%s/* {\n", app)
 		writeFE001StaticApp(b, "    ", path.Join(webRoot, app), app)
 		b.WriteString("  }\n")
 	}
+	b.WriteString("  redir /console/login /login?next=/console 301\n")
 	b.WriteString("  redir /webmail/login /login 301\n")
 	b.WriteString("  redir /webmail /workspace/mail 301\n")
 	b.WriteString("  redir /webmail/ /workspace/mail 301\n")

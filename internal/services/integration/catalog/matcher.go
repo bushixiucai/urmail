@@ -74,7 +74,7 @@ func findBestCompatibleUpdateWithSource(
 					}
 				}
 
-				if !isReleaseCompatible(kind, item.ThemeType, rel, core) {
+				if !IsReleaseCompatible(kind, item.ThemeType, rel, core) {
 					continue
 				}
 
@@ -91,7 +91,8 @@ func findBestCompatibleUpdateWithSource(
 	return bestRel, bestSource
 }
 
-func isReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contracts.CoreContracts) bool {
+// IsReleaseCompatible reports whether a catalog release satisfies the given core contracts.
+func IsReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contracts.CoreContracts) bool {
 	var compat CatalogCompatibility
 	if rel.Compatibility != nil {
 		compat = *rel.Compatibility

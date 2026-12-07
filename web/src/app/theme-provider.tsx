@@ -97,3 +97,7 @@ export function useThemeMode() {
   if (!value) throw new Error("useThemeMode must be inside ThemeProvider");
   return value;
 }
+
+export function useOptionalThemeMode() {
+  return useContext(ThemeContext);
+}

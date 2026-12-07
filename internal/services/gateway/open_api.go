@@ -2098,6 +2098,180 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusOK, gin.H{"publisher": publisher, "revoked": true, "disabled_plugins": disabledIDs})
 		})
 
+		authed.GET("/catalog/entries", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || (!p.HasScope("plugins:read") && !p.HasScope("appearance:read")) {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			kindFilter := strings.TrimSpace(c.DefaultQuery("kind", "all"))
+			if kindFilter != "all" && kindFilter != catalog.KindPlugin && kindFilter != catalog.KindTheme {
+				problem.Write(c, problem.BadRequest("INVALID_KIND", "Bad Request", "kind must be plugin, theme, or all"))
+				return
+			}
+
+			installedPlugins := make(map[string]plugin.PluginRecord)
+			if deps.Plugins != nil && (kindFilter == "all" || kindFilter == catalog.KindPlugin) {
+				list, err := deps.Plugins.ListPlugins(c.Request.Context())
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				for _, pl := range list {
+					installedPlugins[pl.ID] = pl
+				}
+			}
+			installedThemes := make(map[string]theme.ThemeRecord)
+			if deps.Themes != nil && (kindFilter == "all" || kindFilter == catalog.KindTheme) {
+				list, err := deps.Themes.ListThemes(c.Request.Context())
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				for _, th := range list {
+					installedThemes[th.ID] = th
+				}
+			}
+
+			sources, err := deps.Catalog.ListSources(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			entries := make([]catalogEntryItem, 0)
+			for _, src := range sources {
+				if !src.Enabled {
+					continue
+				}
+				idx, idxErr := loadVerifiedCatalogIndex(c.Request.Context(), deps.Catalog, src)
+				if idxErr != nil || idx == nil {
+					continue
+				}
+				if kindFilter == "all" || kindFilter == catalog.KindPlugin {
+					for _, item := range idx.Plugins {
+						item.Kind = catalog.KindPlugin
+						pl, isInst := installedPlugins[item.ID]
+						var instVer string
+						var incompat bool
+						if isInst {
+							instVer = pl.Version
+							incompat = pl.Status == plugin.StatusDisabledIncompatible
+						}
+						entries = append(entries, buildCatalogEntryItem(src, catalog.KindPlugin, item, isInst, instVer, incompat, core))
+					}
+				}
+				if kindFilter == "all" || kindFilter == catalog.KindTheme {
+					for _, item := range idx.Themes {
+						item.Kind = catalog.KindTheme
+						th, isInst := installedThemes[item.ID]
+						var instVer string
+						var incompat bool
+						if isInst {
+							instVer = th.ActiveVersion
+							incompat = th.Status == theme.StatusDisabledIncompatible
+						}
+						entries = append(entries, buildCatalogEntryItem(src, catalog.KindTheme, item, isInst, instVer, incompat, core))
+					}
+				}
+			}
+			c.JSON(http.StatusOK, gin.H{"entries": entries})
+		})
+
+		authed.POST("/plugins/install-from-catalog", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			if deps.Plugins == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_UNAVAILABLE", "Service Unavailable", "plugin service is not configured"))
+				return
+			}
+			var req catalogInstallRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rel, ok := resolveCatalogReleaseForRequest(c, deps.Catalog, req, catalog.KindPlugin)
+			if !ok {
+				return
+			}
+			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), rel)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
+				AllowUnsigned: false,
+			})
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install_from_catalog", pkg.PluginID, pkg.Digest, "", pkg.Version)
+			}
+			rec, err := deps.Plugins.GetPlugin(c.Request.Context(), pkg.PluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{"plugin": rec, "package": pkg})
+		})
+
+		authed.POST("/themes/install-from-catalog", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			var req catalogInstallRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rel, ok := resolveCatalogReleaseForRequest(c, deps.Catalog, req, catalog.KindTheme)
+			if !ok {
+				return
+			}
+			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), rel)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_install_from_catalog", pkg.ThemeID, pkg.Digest, "", pkg.Version)
+			}
+			rec, err := deps.Themes.GetTheme(c.Request.Context(), pkg.ThemeID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{"theme": rec, "package": pkg})
+		})
+
 		authed.GET("/plugins/catalog-sources", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || !p.HasScope("plugins:read") {
@@ -3114,6 +3288,120 @@ func parseIDQuery(c *gin.Context, name string) (int64, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+type catalogEntryItem struct {
+	catalog.CatalogItem
+	SourceID         int64  `json:"source_id"`
+	SourceName       string `json:"source_name"`
+	Installed        bool   `json:"installed"`
+	InstalledVersion string `json:"installed_version,omitempty"`
+	UpdateAvailable  bool   `json:"update_available"`
+	Compatible       bool   `json:"compatible"`
+}
+
+type catalogInstallRequest struct {
+	SourceID int64  `json:"source_id" binding:"required"`
+	ID       string `json:"id" binding:"required"`
+	Version  string `json:"version" binding:"required"`
+}
+
+func loadVerifiedCatalogIndex(ctx context.Context, cat *catalog.Service, src catalog.SourceRecord) (*catalog.Index, error) {
+	if len(bytes.TrimSpace(src.CachedIndex)) == 0 {
+		return cat.SyncSource(ctx, src.ID)
+	}
+	var idx catalog.Index
+	if err := json.Unmarshal(src.CachedIndex, &idx); err != nil {
+		return nil, err
+	}
+	return &idx, nil
+}
+
+func buildCatalogEntryItem(
+	src catalog.SourceRecord,
+	kind string,
+	item catalog.CatalogItem,
+	installed bool,
+	installedVersion string,
+	incompatible bool,
+	core contracts.CoreContracts,
+) catalogEntryItem {
+	compatible := false
+	updateAvailable := false
+	curVer, curErr := contracts.ParseSemVer(installedVersion)
+	hasValidCurrent := curErr == nil
+
+	for _, rel := range item.Releases {
+		if !catalog.IsReleaseCompatible(kind, item.ThemeType, rel, core) {
+			continue
+		}
+		compatible = true
+		if installed {
+			if incompatible {
+				updateAvailable = true
+			} else if relVer, err := contracts.ParseSemVer(rel.Version); err == nil && hasValidCurrent && contracts.CompareSemVer(relVer, curVer) > 0 {
+				updateAvailable = true
+			}
+		}
+	}
+
+	return catalogEntryItem{
+		CatalogItem:      item,
+		SourceID:         src.ID,
+		SourceName:       src.Name,
+		Installed:        installed,
+		InstalledVersion: installedVersion,
+		UpdateAvailable:  updateAvailable,
+		Compatible:       compatible,
+	}
+}
+
+func resolveCatalogReleaseForRequest(
+	c *gin.Context,
+	cat *catalog.Service,
+	req catalogInstallRequest,
+	kind string,
+) (catalog.ReleaseEntry, bool) {
+	id := strings.TrimSpace(req.ID)
+	ver := strings.TrimSpace(req.Version)
+	if req.SourceID <= 0 || id == "" || ver == "" {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "source_id, id, and version are required"))
+		return catalog.ReleaseEntry{}, false
+	}
+	src, err := cat.GetSource(c.Request.Context(), req.SourceID)
+	if err != nil {
+		writeDomainError(c, err)
+		return catalog.ReleaseEntry{}, false
+	}
+	if !src.Enabled {
+		problem.Write(c, problem.NotFound("SOURCE_DISABLED", "Not Found", "catalog source is disabled"))
+		return catalog.ReleaseEntry{}, false
+	}
+	idx, err := loadVerifiedCatalogIndex(c.Request.Context(), cat, src)
+	if err != nil {
+		writeDomainError(c, err)
+		return catalog.ReleaseEntry{}, false
+	}
+	items := idx.Plugins
+	if kind == catalog.KindTheme {
+		items = idx.Themes
+	}
+	for _, item := range items {
+		if item.ID != id {
+			continue
+		}
+		for _, rel := range item.Releases {
+			if rel.Version == ver {
+				if strings.TrimSpace(rel.Digest) == "" {
+					problem.Write(c, problem.BadRequest("MISSING_DIGEST", "Bad Request", "catalog release is missing sha256 digest"))
+					return catalog.ReleaseEntry{}, false
+				}
+				return rel, true
+			}
+		}
+	}
+	problem.Write(c, problem.NotFound("RELEASE_NOT_FOUND", "Not Found", "matching catalog release not found"))
+	return catalog.ReleaseEntry{}, false
 }
 
 func writeDomainError(c *gin.Context, err error) {
