@@ -83,6 +83,22 @@
   --vellum-danger-text: #fca5a5;
 }
 
+.console-shell {
+  --console-canvas: oklch(0.978 0.003 250);
+  --console-surface: oklch(1 0 0);
+  --console-sidebar: oklch(0.985 0.002 250);
+  --console-border: oklch(0.91 0.005 250);
+  --console-sidebar-border: oklch(0.915 0.004 250);
+}
+
+.dark .console-shell {
+  --console-canvas: oklch(0.13 0.008 260);
+  --console-surface: oklch(0.17 0.009 260);
+  --console-sidebar: oklch(0.15 0.008 260);
+  --console-border: oklch(1 0 0 / 9%);
+  --console-sidebar-border: oklch(1 0 0 / 8%);
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

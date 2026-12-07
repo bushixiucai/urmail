@@ -20,6 +20,7 @@ import {
   ForbiddenState,
   InlineAlert,
   PageHeader,
+  SettingsShell,
   StatCard,
   type CommandPaletteRouteItem,
 } from "./index";
@@ -73,6 +74,79 @@ describe("Console Primitives", () => {
       expect(screen.getByText("管理所有绑定域名与 DNS 记录")).toBeTruthy();
       expect(screen.getByText("3 个域名")).toBeTruthy();
       expect(screen.getByRole("button", { name: "添加域名" })).toBeTruthy();
+    });
+
+    it("renders optional backTo link with ArrowLeft and backLabel", () => {
+      render(
+        <MemoryRouter>
+          <PageHeader
+            title="域名详情"
+            backTo="/console/domains"
+            backLabel="返回域名列表"
+          />
+        </MemoryRouter>,
+      );
+
+      const backLink = screen.getByRole("link", { name: "返回域名列表" });
+      expect(backLink.getAttribute("href")).toBe("/console/domains");
+    });
+  });
+
+  describe("SettingsShell", () => {
+    it("renders visible nav items, switches tabs, filters hidden items, and applies width constraint", () => {
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <SettingsShell
+          items={[
+            { id: "general", label: "基本设置", icon: Home },
+            {
+              id: "security",
+              label: "安全策略",
+              badge: <span>2</span>,
+            },
+            { id: "secret", label: "隐藏项", hidden: true },
+          ]}
+          value="general"
+          onChange={onChange}
+          ariaLabel="系统设置导航"
+        >
+          <div>当前设置内容</div>
+        </SettingsShell>,
+      );
+
+      const tablist = screen.getByRole("tablist", { name: "系统设置导航" });
+      expect(tablist.className).toContain("md:w-52");
+
+      const generalTab = screen.getByRole("tab", { name: /基本设置/ });
+      const securityTab = screen.getByRole("tab", { name: /安全策略/ });
+      expect(generalTab.getAttribute("aria-selected")).toBe("true");
+      expect(generalTab.className).toContain("bg-accent");
+      expect(securityTab.getAttribute("aria-selected")).toBe("false");
+      expect(screen.getByText("2")).toBeTruthy();
+      expect(screen.queryByRole("tab", { name: "隐藏项" })).toBeNull();
+
+      const tabpanel = screen.getByRole("tabpanel");
+      expect(tabpanel.className).toContain("max-w-3xl");
+      expect(tabpanel.className).not.toContain("max-w-5xl");
+
+      fireEvent.click(securityTab);
+      expect(onChange).toHaveBeenCalledWith("security");
+
+      rerender(
+        <SettingsShell
+          items={[
+            { id: "general", label: "基本设置" },
+            { id: "security", label: "安全策略" },
+          ]}
+          value="security"
+          onChange={onChange}
+          wide
+        >
+          <div>宽屏设置内容</div>
+        </SettingsShell>,
+      );
+
+      expect(screen.getByRole("tabpanel").className).toContain("max-w-5xl");
     });
   });
 

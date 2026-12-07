@@ -24,12 +24,12 @@ export function StatCard({
   const inner = (
     <Card
       className={cn(
-        "transition-colors",
+        "bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] transition-colors",
         to && "hover:border-foreground/30",
         className,
       )}
     >
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1.5">
         <CardTitle className="text-xs font-medium text-muted-foreground">
           {title}
         </CardTitle>

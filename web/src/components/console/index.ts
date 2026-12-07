@@ -10,3 +10,4 @@ export {
   CommandPalette,
   type CommandPaletteRouteItem,
 } from "./command-palette";
+export { SettingsShell, type SettingsShellItem } from "./settings-shell";

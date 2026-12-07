@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
@@ -6,6 +8,8 @@ interface PageHeaderProps {
   description?: string;
   badge?: ReactNode;
   actions?: ReactNode;
+  backTo?: string;
+  backLabel?: string;
   className?: string;
 }
 
@@ -14,6 +18,8 @@ export function PageHeader({
   description,
   badge,
   actions,
+  backTo,
+  backLabel,
   className,
 }: PageHeaderProps) {
   return (
@@ -24,8 +30,17 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0 space-y-1">
+        {backTo && (
+          <Link
+            to={backTo}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mb-1"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{backLabel ?? "返回"}</span>
+          </Link>
+        )}
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {title}
           </h1>
           {badge}
