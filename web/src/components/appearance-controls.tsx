@@ -5,10 +5,20 @@ import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
 import { cn } from "@/lib/utils";
 
 // Native labelled selects preserve keyboard, touch and screen reader behavior.
-export function AppearanceControls({ className }: { className?: string }) {
+export function AppearanceControls({
+  className,
+  colorModeLocked = false,
+  colorModeDefault,
+}: {
+  className?: string;
+  colorModeLocked?: boolean;
+  colorModeDefault?: ThemeMode;
+}) {
   const { t } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
   const { mode, setMode } = useThemeMode();
+  const effectiveMode =
+    colorModeLocked && colorModeDefault ? colorModeDefault : mode;
   const id = useId();
   const selectClass =
     "h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -41,8 +51,13 @@ export function AppearanceControls({ className }: { className?: string }) {
         <select
           id={`${id}-theme`}
           className={selectClass}
-          value={mode}
-          onChange={(event) => setMode(event.target.value as ThemeMode)}
+          value={effectiveMode}
+          disabled={colorModeLocked}
+          onChange={(event) => {
+            if (!colorModeLocked) {
+              setMode(event.target.value as ThemeMode);
+            }
+          }}
         >
           <option value="system">{t("appearance.system")}</option>
           <option value="light">{t("appearance.light")}</option>

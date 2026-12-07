@@ -509,4 +509,75 @@ describe("appearance section (REVIEW-UIUX-008)", () => {
       0,
     );
   });
+
+  it("disables color mode select and shows notice when colorModeLocked is true", async () => {
+    const { I18nProvider } = await import("@/app/providers");
+    render(
+      <I18nProvider>
+        <WebmailSettingsDrawer
+          isOpen={true}
+          onClose={vi.fn()}
+          initialTab="appearance"
+          colorModeLocked={true}
+          colorModeDefault="dark"
+        />
+      </I18nProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("color-mode-locked-hint")).toBeTruthy(),
+    );
+    const themeSelect = screen.getByLabelText("appearance.theme") as HTMLSelectElement;
+    expect(themeSelect.disabled).toBe(true);
+    expect(themeSelect.value).toBe("dark");
+  });
+
+  it("renders allowlisted skin themes and invokes onSelectTheme", async () => {
+    const { I18nProvider } = await import("@/app/providers");
+    const onSelectTheme = vi.fn();
+    render(
+      <I18nProvider>
+        <WebmailSettingsDrawer
+          isOpen={true}
+          onClose={vi.fn()}
+          initialTab="appearance"
+          selectedThemeId="ocean-skin"
+          onSelectTheme={onSelectTheme}
+          userChoice={{
+            enabled: true,
+            allowed_themes: [
+              {
+                id: "ocean-skin",
+                name: "Ocean",
+                theme_type: "skin",
+                primary_color_light: "#0284c7",
+              },
+              {
+                id: "sunset-skin",
+                name: "Sunset",
+                theme_type: "skin",
+                primary_color_light: "#ea580c",
+              },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("webmail-theme-selector")).toBeTruthy(),
+    );
+    const oceanBtn = screen.getByTestId("theme-option-ocean-skin");
+    const sunsetBtn = screen.getByTestId("theme-option-sunset-skin");
+    const defaultBtn = screen.getByTestId("theme-option-default");
+
+    expect(oceanBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sunsetBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(sunsetBtn);
+    expect(onSelectTheme).toHaveBeenCalledWith("sunset-skin");
+
+    fireEvent.click(defaultBtn);
+    expect(onSelectTheme).toHaveBeenCalledWith(null);
+  });
 });

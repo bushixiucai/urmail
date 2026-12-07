@@ -35,6 +35,22 @@ export interface ThemeBootstrapIdentity {
   logo_url?: string;
 }
 
+export interface AllowedSkinTheme {
+  id: string;
+  name?: string;
+  description?: string;
+  theme_type?: string;
+  primary_color_light?: string;
+  primary_color_dark?: string;
+}
+
+export interface ThemeUserChoice {
+  enabled: boolean;
+  theme_ids?: string[];
+  allowed_themes?: AllowedSkinTheme[];
+  selected_theme_id?: string | null;
+}
+
 const SAFE_SKIN_TOKEN_NAME_RE = /^--(vellum|brand)-[a-z0-9-]+$/;
 const UNSAFE_CHARS_RE = /[{};<>]/;
 const UNSAFE_CSS_FN_RE = /(?:url\(|@import|expression\()/i;

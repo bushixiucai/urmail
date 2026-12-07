@@ -98,7 +98,10 @@ import {
   type InlineReplyDraftTransfer,
 } from "./components/webmail-inline-reply";
 import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
-import { useWebmailPreferences } from "./use-webmail-preferences";
+import {
+  useWebmailPreferences,
+  type UserAppearanceSyncPayload,
+} from "./use-webmail-preferences";
 import { useIsMobileViewport } from "./hooks/use-is-mobile-viewport";
 import { clearStoredDraftForUids } from "./hooks/use-debounced-draft";
 import {
@@ -157,6 +160,7 @@ import { ApiRequestError } from "@/lib/api/client";
 import type {
   ThemeBootstrapIdentity,
   ThemeBootstrapOptions,
+  ThemeUserChoice,
 } from "./theme-tokens";
 import "./theme-vellum.css";
 
@@ -167,6 +171,9 @@ interface WebmailNextWorkbenchProps {
   initialOpenGuides?: boolean;
   themeOptions?: ThemeBootstrapOptions;
   themeIdentity?: ThemeBootstrapIdentity;
+  userChoice?: ThemeUserChoice;
+  userPreferences?: UserAppearanceSyncPayload;
+  reloadThemeBootstrap?: () => void;
 }
 
 // Pure search query builder aligned with backend grammar (internal/webmail/search.go).
@@ -252,6 +259,9 @@ export function WebmailNextWorkbench({
   initialOpenGuides = false,
   themeOptions,
   themeIdentity,
+  userChoice,
+  userPreferences,
+  reloadThemeBootstrap,
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
@@ -477,7 +487,22 @@ export function WebmailNextWorkbench({
     readMarkDelay,
     setReadMarkDelay,
     undoSendDelay,
-  } = useWebmailPreferences();
+    selectedThemeId,
+    setSelectedThemeId,
+  } = useWebmailPreferences({
+    serverPreferences: userPreferences,
+    colorModeLocked: themeOptions?.color_mode_locked,
+    colorModeDefault: themeOptions?.color_mode_default,
+  });
+
+  const handleSelectTheme = useCallback(
+    (themeId: string | null) => {
+      void setSelectedThemeId(themeId).finally(() => {
+        reloadThemeBootstrap?.();
+      });
+    },
+    [setSelectedThemeId, reloadThemeBootstrap],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -5256,6 +5281,13 @@ export function WebmailNextWorkbench({
           initialRuleDraft={initialRuleDraft}
           onVacationUpdated={refetchRules}
           activeExtensions={activeExtensions}
+          colorModeLocked={themeOptions?.color_mode_locked}
+          colorModeDefault={themeOptions?.color_mode_default}
+          userChoice={userChoice}
+          selectedThemeId={
+            selectedThemeId ?? userChoice?.selected_theme_id ?? null
+          }
+          onSelectTheme={handleSelectTheme}
         />
       </WebmailErrorBoundary>
     </div>

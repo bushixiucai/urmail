@@ -1,6 +1,10 @@
 // web/src/features/webmail-next/use-webmail-preferences.ts
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
+import {
+  getMailboxAddress,
+  getMailboxToken,
+} from "@/features/webmail/mailbox-api";
 import type { DensityMode, SplitViewMode } from "./types";
 
 export type VellumThemeMode = ThemeMode;
@@ -8,6 +12,28 @@ export type DesktopLayoutMode = "split" | "list";
 export type ReadMarkDelay = "5s" | "instant" | "manual";
 export type UndoSendDelay = 0 | 5 | 10 | 30;
 
+export interface UserAppearanceSyncPayload {
+  theme_id?: string | null;
+  theme_mode?: ThemeMode;
+  density?: DensityMode;
+  split_mode?: SplitViewMode;
+  mail_paper_light?: boolean;
+}
+
+export interface UseWebmailPreferencesOptions {
+  serverPreferences?: UserAppearanceSyncPayload | null;
+  colorModeLocked?: boolean;
+  colorModeDefault?: ThemeMode;
+  /** Override auth check; defaults to active mailbox token or address. */
+  authenticated?: boolean;
+  /** When true, fetches GET /api/v1/mailbox/preferences/appearance on mount. */
+  fetchOnMount?: boolean;
+}
+
+const APPEARANCE_ENDPOINT = "/api/v1/mailbox/preferences/appearance";
+const SYNC_DEBOUNCE_MS = 300;
+
+const THEME_ID_KEY = "urmail.webmail.theme_id";
 const DENSITY_KEY = "urmail.webmail.density";
 const SPLIT_MODE_KEY = "urmail.webmail.split_mode";
 const PAPER_LIGHT_KEY = "urmail.webmail.paper_light";
@@ -34,17 +60,90 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-export function useWebmailPreferences() {
+function removeStorage(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function normalizeThemeId(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isDensityMode(value: unknown): value is DensityMode {
+  return (
+    value === "comfortable" || value === "compact" || value === "list_only"
+  );
+}
+
+function isSplitViewMode(value: unknown): value is SplitViewMode {
+  return value === "vertical" || value === "horizontal" || value === "none";
+}
+
+function isThemeMode(value: unknown): value is ThemeMode {
+  return value === "light" || value === "dark" || value === "system";
+}
+
+function buildAuthHeaders(jsonBody = false): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (jsonBody) {
+    headers["Content-Type"] = "application/json";
+  }
+  const token = getMailboxToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function sendAppearancePut(
+  payload: UserAppearanceSyncPayload,
+): Promise<void> {
+  if (typeof fetch !== "function") return;
+  try {
+    await fetch(APPEARANCE_ENDPOINT, {
+      method: "PUT",
+      credentials: "include",
+      headers: buildAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Swallow network errors gracefully so unit tests without backend mocks never break.
+  }
+}
+
+export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
+  const colorModeLocked = Boolean(options?.colorModeLocked);
+  const colorModeDefault = options?.colorModeDefault;
+  const isAuthenticated =
+    options?.authenticated ??
+    Boolean(getMailboxToken() || getMailboxAddress());
+
+  const [selectedThemeId, setSelectedThemeIdState] = useState<string | null>(
+    () => normalizeThemeId(readStorage(THEME_ID_KEY)),
+  );
   const [density, setDensityState] = useState<DensityMode>(() => {
-    return (readStorage(DENSITY_KEY) as DensityMode) || "compact";
+    const raw = readStorage(DENSITY_KEY);
+    return isDensityMode(raw) ? raw : "compact";
   });
   const [hasExplicitDensity, setHasExplicitDensity] = useState<boolean>(
     () => readStorage(DENSITY_KEY) != null,
   );
   const [splitMode, setSplitModeState] = useState<SplitViewMode>(() => {
-    return (readStorage(SPLIT_MODE_KEY) as SplitViewMode) || "vertical";
+    const raw = readStorage(SPLIT_MODE_KEY);
+    return isSplitViewMode(raw) ? raw : "vertical";
   });
-  const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
+  const { mode: rawThemeMode, setMode: setRawThemeMode } = useThemeMode();
+  const themeMode: ThemeMode =
+    colorModeLocked && colorModeDefault ? colorModeDefault : rawThemeMode;
+
   const [mailPaperLight, setMailPaperLightState] = useState<boolean>(() => {
     const raw = readStorage(PAPER_LIGHT_KEY);
     return raw == null ? true : raw === "1";
@@ -65,21 +164,195 @@ export function useWebmailPreferences() {
     return raw === 0 || raw === 5 || raw === 10 || raw === 30 ? raw : 5;
   });
 
+  const [dirtyVersion, setDirtyVersion] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestRef = useRef({
+    selectedThemeId,
+    themeMode,
+    density,
+    splitMode,
+    mailPaperLight,
+  });
+  latestRef.current = {
+    selectedThemeId,
+    themeMode,
+    density,
+    splitMode,
+    mailPaperLight,
+  };
+
+  useEffect(() => {
+    if (
+      colorModeLocked &&
+      colorModeDefault &&
+      rawThemeMode !== colorModeDefault
+    ) {
+      setRawThemeMode(colorModeDefault);
+    }
+  }, [colorModeLocked, colorModeDefault, rawThemeMode, setRawThemeMode]);
+
+  const hydrateFromServer = useCallback(
+    (prefs: UserAppearanceSyncPayload | null | undefined) => {
+      if (!prefs || typeof prefs !== "object") return;
+
+      if ("theme_id" in prefs) {
+        const nextThemeId = normalizeThemeId(prefs.theme_id);
+        setSelectedThemeIdState(nextThemeId);
+        latestRef.current.selectedThemeId = nextThemeId;
+        if (nextThemeId) {
+          writeStorage(THEME_ID_KEY, nextThemeId);
+        } else {
+          removeStorage(THEME_ID_KEY);
+        }
+      }
+
+      if (!colorModeLocked && isThemeMode(prefs.theme_mode)) {
+        setRawThemeMode(prefs.theme_mode);
+        latestRef.current.themeMode = prefs.theme_mode;
+      }
+
+      if (isDensityMode(prefs.density)) {
+        setDensityState(prefs.density);
+        setHasExplicitDensity(true);
+        latestRef.current.density = prefs.density;
+        writeStorage(DENSITY_KEY, prefs.density);
+      }
+
+      if (isSplitViewMode(prefs.split_mode)) {
+        setSplitModeState(prefs.split_mode);
+        latestRef.current.splitMode = prefs.split_mode;
+        writeStorage(SPLIT_MODE_KEY, prefs.split_mode);
+      }
+
+      if (typeof prefs.mail_paper_light === "boolean") {
+        setMailPaperLightState(prefs.mail_paper_light);
+        latestRef.current.mailPaperLight = prefs.mail_paper_light;
+        writeStorage(PAPER_LIGHT_KEY, prefs.mail_paper_light ? "1" : "0");
+      }
+    },
+    [colorModeLocked, setRawThemeMode],
+  );
+
+  const lastHydratedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!options?.serverPreferences) return;
+    const serialized = JSON.stringify(options.serverPreferences);
+    if (serialized === lastHydratedRef.current) return;
+    lastHydratedRef.current = serialized;
+    hydrateFromServer(options.serverPreferences);
+  }, [options?.serverPreferences, hydrateFromServer]);
+
+  useEffect(() => {
+    if (!options?.fetchOnMount || !isAuthenticated || typeof fetch !== "function") {
+      return;
+    }
+    let cancelled = false;
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
+    void fetch(APPEARANCE_ENDPOINT, {
+      method: "GET",
+      credentials: "include",
+      headers: buildAuthHeaders(false),
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (!res || !res.ok || cancelled) return;
+        const data = (await res.json()) as UserAppearanceSyncPayload | null;
+        if (!cancelled && data) {
+          hydrateFromServer(data);
+        }
+      })
+      .catch(() => {
+        // Swallow network errors gracefully.
+      });
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [options?.fetchOnMount, isAuthenticated, hydrateFromServer]);
+
+  useEffect(() => {
+    if (dirtyVersion === 0 || !isAuthenticated) return;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      const cur = latestRef.current;
+      void sendAppearancePut({
+        theme_id: cur.selectedThemeId ?? "",
+        theme_mode: cur.themeMode,
+        density: cur.density,
+        split_mode: cur.splitMode,
+        mail_paper_light: cur.mailPaperLight,
+      });
+    }, SYNC_DEBOUNCE_MS);
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [dirtyVersion, isAuthenticated]);
+
+  const setThemeMode = useCallback(
+    (mode: ThemeMode) => {
+      if (colorModeLocked) return;
+      setRawThemeMode(mode);
+      latestRef.current.themeMode = mode;
+      setDirtyVersion((v) => v + 1);
+    },
+    [colorModeLocked, setRawThemeMode],
+  );
+
   const setDensity = useCallback((mode: DensityMode) => {
     setDensityState(mode);
     setHasExplicitDensity(true);
+    latestRef.current.density = mode;
     writeStorage(DENSITY_KEY, mode);
+    setDirtyVersion((v) => v + 1);
   }, []);
 
   const setSplitMode = useCallback((mode: SplitViewMode) => {
     setSplitModeState(mode);
+    latestRef.current.splitMode = mode;
     writeStorage(SPLIT_MODE_KEY, mode);
+    setDirtyVersion((v) => v + 1);
   }, []);
 
   const setMailPaperLight = useCallback((value: boolean) => {
     setMailPaperLightState(value);
+    latestRef.current.mailPaperLight = value;
     writeStorage(PAPER_LIGHT_KEY, value ? "1" : "0");
+    setDirtyVersion((v) => v + 1);
   }, []);
+
+  const setSelectedThemeId = useCallback(
+    async (themeId: string | null): Promise<void> => {
+      const normalized = normalizeThemeId(themeId);
+      setSelectedThemeIdState(normalized);
+      latestRef.current.selectedThemeId = normalized;
+      if (normalized) {
+        writeStorage(THEME_ID_KEY, normalized);
+      } else {
+        removeStorage(THEME_ID_KEY);
+      }
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (!isAuthenticated) return;
+      const cur = latestRef.current;
+      await sendAppearancePut({
+        theme_id: normalized ?? "",
+        theme_mode: cur.themeMode,
+        density: cur.density,
+        split_mode: cur.splitMode,
+        mail_paper_light: cur.mailPaperLight,
+      });
+    },
+    [isAuthenticated],
+  );
 
   const setDesktopLayout = useCallback((mode: DesktopLayoutMode) => {
     setDesktopLayoutState(mode);
@@ -127,6 +400,9 @@ export function useWebmailPreferences() {
   }, [density]);
 
   return {
+    selectedThemeId,
+    setSelectedThemeId,
+    hydrateFromServer,
     density,
     setDensity,
     hasExplicitDensity,

@@ -27,6 +27,8 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import type { ReadMarkDelay } from "../../use-webmail-preferences";
+import type { ThemeMode } from "@/app/theme-provider";
+import type { ThemeUserChoice } from "../../theme-tokens";
 import { AppearanceControls } from "@/components/appearance-controls";
 import { useActiveWebmailExtensions } from "../../extensions/registry";
 import type {
@@ -131,6 +133,11 @@ interface WebmailSettingsDrawerProps {
   onVacationUpdated?: () => void;
   onRemoteImagesPreferenceChanged?: (allowAll: boolean) => void;
   activeExtensions?: WebmailExtension[];
+  colorModeLocked?: boolean;
+  colorModeDefault?: ThemeMode;
+  userChoice?: ThemeUserChoice;
+  selectedThemeId?: string | null;
+  onSelectTheme?: (themeId: string | null) => void;
 }
 
 export function WebmailSettingsDrawer({
@@ -143,6 +150,11 @@ export function WebmailSettingsDrawer({
   onVacationUpdated,
   onRemoteImagesPreferenceChanged,
   activeExtensions: propExtensions,
+  colorModeLocked = false,
+  colorModeDefault,
+  userChoice,
+  selectedThemeId,
+  onSelectTheme,
 }: WebmailSettingsDrawerProps) {
   const { t } = useTranslation();
   const aiCaps = useMailboxAICapabilities(isOpen);
@@ -449,7 +461,103 @@ export function WebmailSettingsDrawer({
                     )}
                   </p>
                   <div className="max-w-sm space-y-4">
-                    <AppearanceControls className="w-full" />
+                    <AppearanceControls
+                      className="w-full"
+                      colorModeLocked={colorModeLocked}
+                      colorModeDefault={colorModeDefault}
+                    />
+                    {colorModeLocked && (
+                      <p
+                        data-testid="color-mode-locked-hint"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {t("webmail_next.appearance.color_mode_locked_hint", {
+                          defaultValue:
+                            "Color mode is locked by your administrator.",
+                        })}
+                      </p>
+                    )}
+                    {userChoice?.enabled &&
+                      (userChoice.allowed_themes?.length ?? 0) > 0 && (() => {
+                        const effectiveThemeId =
+                          selectedThemeId ??
+                          userChoice.selected_theme_id ??
+                          null;
+                        const skinThemes = (
+                          userChoice.allowed_themes ?? []
+                        ).filter(
+                          (item) =>
+                            !item.theme_type || item.theme_type === "skin",
+                        );
+                        if (skinThemes.length === 0) return null;
+                        return (
+                          <div
+                            data-testid="webmail-theme-selector"
+                            className="space-y-2"
+                          >
+                            <div className="text-xs font-medium text-muted-foreground">
+                              {t("webmail_next.appearance.webmail_theme", {
+                                defaultValue: "Webmail Theme",
+                              })}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <button
+                                type="button"
+                                data-testid="theme-option-default"
+                                aria-pressed={!effectiveThemeId}
+                                onClick={() => onSelectTheme?.(null)}
+                                className={`flex flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                                  !effectiveThemeId
+                                    ? "border-[var(--vellum-ink)] bg-[var(--vellum-hover)] font-medium text-[var(--vellum-ink)]"
+                                    : "border-input bg-background text-foreground hover:bg-muted/50"
+                                }`}
+                              >
+                                <span>
+                                  {t(
+                                    "webmail_next.appearance.organization_default",
+                                    {
+                                      defaultValue: "Organization Default",
+                                    },
+                                  )}
+                                </span>
+                              </button>
+                              {skinThemes.map((themeItem) => {
+                                const isActive =
+                                  effectiveThemeId === themeItem.id;
+                                return (
+                                  <button
+                                    key={themeItem.id}
+                                    type="button"
+                                    data-testid={`theme-option-${themeItem.id}`}
+                                    aria-pressed={isActive}
+                                    onClick={() =>
+                                      onSelectTheme?.(themeItem.id)
+                                    }
+                                    className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                                      isActive
+                                        ? "border-[var(--vellum-ink)] bg-[var(--vellum-hover)] font-medium text-[var(--vellum-ink)]"
+                                        : "border-input bg-background text-foreground hover:bg-muted/50"
+                                    }`}
+                                  >
+                                    <span className="truncate">
+                                      {themeItem.name || themeItem.id}
+                                    </span>
+                                    {themeItem.primary_color_light && (
+                                      <span
+                                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
+                                        style={{
+                                          backgroundColor:
+                                            themeItem.primary_color_light,
+                                        }}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     {onReadMarkDelayChange && (
                       <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                         {t("webmail_next.mark_read")}

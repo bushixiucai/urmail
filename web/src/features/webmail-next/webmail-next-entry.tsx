@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getMailboxToken } from "@/features/webmail/mailbox-api";
 import "./extensions/mail-source";
@@ -7,11 +7,13 @@ import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import { WebmailSessionExpiredBanner } from "./components/webmail-session-expired-banner";
 import type { AppSuiteModule } from "./components/webmail-app-rail";
 import type { SettingsTab } from "./components/settings/webmail-settings-drawer";
+import type { UserAppearanceSyncPayload } from "./use-webmail-preferences";
 
 import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
   type ThemeBootstrapOptions,
+  type ThemeUserChoice,
 } from "./theme-tokens";
 
 interface ThemeBootstrapRecord {
@@ -23,6 +25,8 @@ interface ThemeBootstrapRecord {
 
 interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
   theme?: ThemeBootstrapRecord;
+  user_choice?: ThemeUserChoice;
+  user_preferences?: UserAppearanceSyncPayload;
 }
 
 const VALID_SETTINGS_TABS = new Set<SettingsTab>([
@@ -84,6 +88,25 @@ export function WebmailNextEntry() {
   const [themeIdentity, setThemeIdentity] = useState<
     ThemeBootstrapIdentity | undefined
   >(undefined);
+  const [userChoice, setUserChoice] = useState<ThemeUserChoice | undefined>(
+    undefined,
+  );
+  const [userPreferences, setUserPreferences] = useState<
+    UserAppearanceSyncPayload | undefined
+  >(undefined);
+  const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
+
+  const reloadThemeBootstrap = useCallback(() => {
+    setBootstrapReloadNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== "undefined") {
+        document.getElementById("urmail-theme-tokens")?.remove();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof fetch !== "function" || typeof document === "undefined") {
@@ -92,7 +115,6 @@ export function WebmailNextEntry() {
     let cancelled = false;
     const controller =
       typeof AbortController === "function" ? new AbortController() : null;
-    let cleanupTokens: (() => void) | null = null;
 
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -126,9 +148,18 @@ export function WebmailNextEntry() {
             ? nextIdentity
             : undefined,
         );
+        setUserChoice(
+          data.user_choice && typeof data.user_choice === "object"
+            ? data.user_choice
+            : undefined,
+        );
+        setUserPreferences(
+          data.user_preferences && typeof data.user_preferences === "object"
+            ? data.user_preferences
+            : undefined,
+        );
         const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
-        cleanupTokens?.();
-        cleanupTokens = applyThemeBootstrapTokens(skinTokens, nextIdentity);
+        applyThemeBootstrapTokens(skinTokens, nextIdentity);
       })
       .catch(() => {
         // Ignore 404 / network / abort errors gracefully so tests & fallback stay intact.
@@ -137,10 +168,8 @@ export function WebmailNextEntry() {
     return () => {
       cancelled = true;
       controller?.abort();
-      cleanupTokens?.();
-      cleanupTokens = null;
     };
-  }, [themeBootstrapUrl]);
+  }, [themeBootstrapUrl, bootstrapReloadNonce]);
 
   return (
     <WebmailErrorBoundary>
@@ -154,6 +183,9 @@ export function WebmailNextEntry() {
         initialOpenGuides={initialOpenGuides}
         themeOptions={themeOptions}
         themeIdentity={themeIdentity}
+        userChoice={userChoice}
+        userPreferences={userPreferences}
+        reloadThemeBootstrap={reloadThemeBootstrap}
       />
     </WebmailErrorBoundary>
   );
