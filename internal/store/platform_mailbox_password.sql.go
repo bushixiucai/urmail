@@ -67,6 +67,25 @@ func (q *Queries) PlatformChangeMailboxPasswordCAS(ctx context.Context, arg Plat
 	return result.RowsAffected(), nil
 }
 
+const platformConsumeMailboxOperationTickets = `-- name: PlatformConsumeMailboxOperationTickets :execrows
+UPDATE mailbox_operation_tickets
+SET consumed_at = COALESCE(consumed_at, now())
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND consumed_at IS NULL
+`
+
+type PlatformConsumeMailboxOperationTicketsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformConsumeMailboxOperationTickets(ctx context.Context, arg PlatformConsumeMailboxOperationTicketsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformConsumeMailboxOperationTickets, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const platformMailboxAuthLookup = `-- name: PlatformMailboxAuthLookup :one
 
 SELECT m.tenant_id, m.id AS mailbox_id, m.address, m.password_hash
@@ -170,4 +189,23 @@ type PlatformRevokeMailboxCredentialsParams struct {
 func (q *Queries) PlatformRevokeMailboxCredentials(ctx context.Context, arg PlatformRevokeMailboxCredentialsParams) error {
 	_, err := q.db.Exec(ctx, platformRevokeMailboxCredentials, arg.TenantID, arg.MailboxID)
 	return err
+}
+
+const platformRevokeMailboxSessions = `-- name: PlatformRevokeMailboxSessions :execrows
+UPDATE mailbox_sessions
+SET revoked_at = COALESCE(revoked_at, now())
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint
+`
+
+type PlatformRevokeMailboxSessionsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformRevokeMailboxSessions(ctx context.Context, arg PlatformRevokeMailboxSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformRevokeMailboxSessions, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

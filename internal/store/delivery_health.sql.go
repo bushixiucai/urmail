@@ -12,15 +12,13 @@ import (
 )
 
 const tenantDeliveryOutcomeCounts = `-- name: TenantDeliveryOutcomeCounts :many
-
-SELECT status,count(*) AS count FROM (
- SELECT status, ROW_NUMBER() OVER (
-   PARTITION BY instance,lifecycle_id,recipient
-   ORDER BY occurred_at DESC,id DESC) AS rn
+SELECT status,count(*)::bigint AS count FROM (
+ SELECT DISTINCT ON(instance,lifecycle_id,recipient) status
  FROM delivery_events
- WHERE tenant_id=?1 AND occurred_at >= ?2 AND occurred_at <= ?3
+ WHERE tenant_id=$1 AND occurred_at >= $2 AND occurred_at <= $3::timestamptz
    AND recipient IS NOT NULL AND status IN('sent','bounced','expired','deferred')
-) AS latest WHERE rn=1 GROUP BY status ORDER BY status
+ ORDER BY instance,lifecycle_id,recipient,occurred_at DESC,id DESC
+) AS latest GROUP BY status ORDER BY status
 `
 
 type TenantDeliveryOutcomeCountsParams struct {
@@ -36,7 +34,6 @@ type TenantDeliveryOutcomeCountsRow struct {
 
 // Tenant outcomes use the last observation per queue lifecycle/recipient,
 // not the number of log lines or deferred retries.
-// scope: tenant
 func (q *Queries) TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDeliveryOutcomeCountsParams) ([]TenantDeliveryOutcomeCountsRow, error) {
 	rows, err := q.db.Query(ctx, tenantDeliveryOutcomeCounts, arg.TenantID, arg.OccurredAt, arg.WindowEnd)
 	if err != nil {

@@ -10,11 +10,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -51,7 +50,7 @@ func toMailboxSnoozeView(r storepg.Snoozes) mailboxSnoozeView {
 		FolderEnc:   webmail.EncodeFolderName(r.Folder),
 		UID:         r.Uid,
 		UIDValidity: r.UidValidity,
-		SnoozeUntil: r.SnoozeUntil.Time.UTC(),
+		SnoozeUntil: time.UnixMicro(r.SnoozeUntil).UTC(),
 		Status:      r.Status,
 	}
 }
@@ -64,7 +63,7 @@ func toEnrichedMailboxSnoozeView(r storepg.PlatformListMailboxSnoozesEnrichedRow
 		FolderEnc:   webmail.EncodeFolderName(r.Folder),
 		UID:         r.Uid,
 		UIDValidity: r.UidValidity,
-		SnoozeUntil: r.SnoozeUntil.Time.UTC(),
+		SnoozeUntil: time.UnixMicro(r.SnoozeUntil).UTC(),
 		Status:      r.Status,
 		Subject:     r.Subject,
 		FromName:    fromName,
@@ -186,7 +185,7 @@ func (h *MailboxNativeHandler) CreateMailboxSnooze(c *gin.Context) {
 		Folder:      snoozedFolderName,
 		Uid:         destUID,
 		UidValidity: destValidity,
-		SnoozeUntil: pgtype.Timestamptz{Time: until.UTC(), Valid: true},
+		SnoozeUntil: until.UTC().UnixMicro(),
 	})
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
@@ -286,7 +285,7 @@ func (h *MailboxNativeHandler) wakeDueSnoozes(ctx context.Context, session webma
 	now := time.Now().UTC()
 	changed := false
 	for _, r := range rows {
-		if r.SnoozeUntil.Valid && !r.SnoozeUntil.Time.After(now) {
+		if r.SnoozeUntil > 0 && !time.UnixMicro(r.SnoozeUntil).UTC().After(now) {
 			if r.Uid > 0 && r.Uid <= math.MaxUint32 {
 				_, _ = client.MoveMessages(ctx, r.Folder, []uint32{uint32(r.Uid)}, "INBOX")
 			}

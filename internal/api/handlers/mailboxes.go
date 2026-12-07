@@ -22,12 +22,12 @@ import (
 
 // MailboxStore defines the tenant mail management contract.
 type MailboxStore interface {
-	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]store.Mailboxes, error)
-	GetMailboxByID(ctx context.Context, arg store.GetMailboxByIDParams) (store.Mailboxes, error)
+	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]store.ListMailboxesByTenantRow, error)
+	GetMailboxByID(ctx context.Context, arg store.GetMailboxByIDParams) (store.GetMailboxByIDRow, error)
 	GetDomainByID(ctx context.Context, arg store.GetDomainByIDParams) (store.GetDomainByIDRow, error)
-	CreateMailbox(ctx context.Context, arg store.CreateMailboxParams) (store.Mailboxes, error)
-	UpdateMailboxPassword(ctx context.Context, arg store.UpdateMailboxPasswordParams) (store.Mailboxes, error)
-	UpdateMailboxQuota(ctx context.Context, arg store.UpdateMailboxQuotaParams) (store.Mailboxes, error)
+	CreateMailbox(ctx context.Context, arg store.CreateMailboxParams) (store.CreateMailboxRow, error)
+	UpdateMailboxPassword(ctx context.Context, arg store.UpdateMailboxPasswordParams) (store.UpdateMailboxPasswordRow, error)
+	UpdateMailboxQuota(ctx context.Context, arg store.UpdateMailboxQuotaParams) (store.UpdateMailboxQuotaRow, error)
 	UpdateMailboxSettings(ctx context.Context, arg store.UpdateMailboxSettingsParams) (store.UpdateMailboxSettingsRow, error)
 	DeleteMailbox(ctx context.Context, arg store.DeleteMailboxParams) error
 	CountMailboxesByTenant(ctx context.Context, tenantID int64) (int64, error)
@@ -122,7 +122,13 @@ func (h *MailboxHandler) List(c *gin.Context) {
 				continue
 			}
 		}
-		items = append(items, newMailboxResponse(m))
+		items = append(items, newMailboxResponse(store.Mailboxes{
+			ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+			DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+			SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+			UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+			PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+		}))
 	}
 
 	paged, total := slicePage(items, p.Page, p.PageSize)
@@ -228,7 +234,26 @@ func (h *MailboxHandler) Create(c *gin.Context) {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"mailbox": newMailboxResponse(mailbox)})
+	c.JSON(http.StatusCreated, gin.H{"mailbox": newMailboxResponse(store.Mailboxes{
+		ID:                    mailbox.ID,
+		TenantID:              mailbox.TenantID,
+		DomainID:              mailbox.DomainID,
+		LocalPart:             mailbox.LocalPart,
+		Address:               mailbox.Address,
+		DisplayName:           mailbox.DisplayName,
+		PasswordHash:          mailbox.PasswordHash,
+		QuotaBytes:            mailbox.QuotaBytes,
+		Status:                mailbox.Status,
+		SendEnabled:           mailbox.SendEnabled,
+		SieveScript:           mailbox.SieveScript,
+		CreatedAt:             mailbox.CreatedAt,
+		BytesUsed:             mailbox.BytesUsed,
+		UsageMeasuredAt:       mailbox.UsageMeasuredAt,
+		UsageError:            mailbox.UsageError,
+		PasswordVersion:       mailbox.PasswordVersion,
+		PasswordRevokePending: mailbox.PasswordRevokePending,
+		SieveMode:             mailbox.SieveMode,
+	})})
 }
 
 // UpdatePasswordRequest defines the tenant mail management contract.
@@ -290,7 +315,13 @@ func (h *MailboxHandler) UpdatePassword(c *gin.Context) {
 	if h.Vault != nil {
 		middleware.AfterCommit(c, func() { h.Vault.DeleteMailbox(tenantID, id) })
 	}
-	c.JSON(http.StatusOK, gin.H{"mailbox": newMailboxResponse(mailbox)})
+	c.JSON(http.StatusOK, gin.H{"mailbox": newMailboxResponse(store.Mailboxes{
+		ID: mailbox.ID, TenantID: mailbox.TenantID, DomainID: mailbox.DomainID, LocalPart: mailbox.LocalPart, Address: mailbox.Address,
+		DisplayName: mailbox.DisplayName, PasswordHash: mailbox.PasswordHash, QuotaBytes: mailbox.QuotaBytes, Status: mailbox.Status,
+		SendEnabled: mailbox.SendEnabled, SieveScript: mailbox.SieveScript, CreatedAt: mailbox.CreatedAt, BytesUsed: mailbox.BytesUsed,
+		UsageMeasuredAt: mailbox.UsageMeasuredAt, UsageError: mailbox.UsageError, PasswordVersion: mailbox.PasswordVersion,
+		PasswordRevokePending: mailbox.PasswordRevokePending, SieveMode: mailbox.SieveMode,
+	})})
 }
 
 // UpdateQuotaRequest defines the tenant mail management contract.
@@ -340,7 +371,13 @@ func (h *MailboxHandler) UpdateQuota(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"mailbox": newMailboxResponse(mailbox)})
+	c.JSON(http.StatusOK, gin.H{"mailbox": newMailboxResponse(store.Mailboxes{
+		ID: mailbox.ID, TenantID: mailbox.TenantID, DomainID: mailbox.DomainID, LocalPart: mailbox.LocalPart, Address: mailbox.Address,
+		DisplayName: mailbox.DisplayName, PasswordHash: mailbox.PasswordHash, QuotaBytes: mailbox.QuotaBytes, Status: mailbox.Status,
+		SendEnabled: mailbox.SendEnabled, SieveScript: mailbox.SieveScript, CreatedAt: mailbox.CreatedAt, BytesUsed: mailbox.BytesUsed,
+		UsageMeasuredAt: mailbox.UsageMeasuredAt, UsageError: mailbox.UsageError, PasswordVersion: mailbox.PasswordVersion,
+		PasswordRevokePending: mailbox.PasswordRevokePending, SieveMode: mailbox.SieveMode,
+	})})
 }
 
 // Delete handles the tenant mail management request.

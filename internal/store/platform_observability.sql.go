@@ -20,27 +20,6 @@ func (q *Queries) PlatformArchivePathIndexed(ctx context.Context, path string) (
 	return column_1, err
 }
 
-const platformBackupFreshness = `-- name: PlatformBackupFreshness :one
-SELECT
- coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
- (SELECT max(finished_at) FROM backup_runs WHERE state='success')::timestamptz AS last_success_at
-`
-
-type PlatformBackupFreshnessRow struct {
-	LatestState   string `json:"latest_state"`
-	LastSuccessAt int64  `json:"last_success_at"`
-}
-
-// OPS-003: single-row backup freshness facts for the alert evaluator. The
-// latest run's state detects a failed pipeline; the newest successful
-// finished_at detects a stale (missed) backup schedule.
-func (q *Queries) PlatformBackupFreshness(ctx context.Context) (PlatformBackupFreshnessRow, error) {
-	row := q.db.QueryRow(ctx, platformBackupFreshness)
-	var i PlatformBackupFreshnessRow
-	err := row.Scan(&i.LatestState, &i.LastSuccessAt)
-	return i, err
-}
-
 const platformBackupChainMetrics = `-- name: PlatformBackupChainMetrics :one
 SELECT
  coalesce(max(id),0)::bigint AS last_id,
@@ -75,6 +54,27 @@ func (q *Queries) PlatformBackupChainMetrics(ctx context.Context) (PlatformBacku
 		&i.LastSuccessAt,
 		&i.OffsiteLastSuccessAt,
 	)
+	return i, err
+}
+
+const platformBackupFreshness = `-- name: PlatformBackupFreshness :one
+SELECT
+ coalesce((SELECT state FROM backup_runs ORDER BY started_at DESC,id DESC LIMIT 1),'')::text AS latest_state,
+ (SELECT max(finished_at) FROM backup_runs WHERE state='success')::timestamptz AS last_success_at
+`
+
+type PlatformBackupFreshnessRow struct {
+	LatestState   string `json:"latest_state"`
+	LastSuccessAt int64  `json:"last_success_at"`
+}
+
+// OPS-003: single-row backup freshness facts for the alert evaluator. The
+// latest run's state detects a failed pipeline; the newest successful
+// finished_at detects a stale (missed) backup schedule.
+func (q *Queries) PlatformBackupFreshness(ctx context.Context) (PlatformBackupFreshnessRow, error) {
+	row := q.db.QueryRow(ctx, platformBackupFreshness)
+	var i PlatformBackupFreshnessRow
+	err := row.Scan(&i.LatestState, &i.LastSuccessAt)
 	return i, err
 }
 

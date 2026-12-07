@@ -44,8 +44,8 @@ type DiscoveredRecord struct {
 
 func workflowToDomainRow(d store.PlatformDNSDomainWorkflow) store.PlatformDNSDomainRow {
 	var verifiedAt int64
-	if d.VerifiedAt.Valid {
-		verifiedAt = d.VerifiedAt.Time.Unix()
+	if d.VerifiedAt > 0 {
+		verifiedAt = time.UnixMicro(d.VerifiedAt).Unix()
 		if verifiedAt == 0 {
 			verifiedAt = 1
 		}

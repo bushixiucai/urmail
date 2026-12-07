@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 func TestDuplicateMessageIDsDoNotJoinIndependentPhysicalCopies(t *testing.T) {

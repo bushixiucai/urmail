@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/hex"
@@ -58,7 +57,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 	}
 	if raw := c.Query("limit"); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 32); err == nil && v > 0 && v <= 500 {
-			params.Limit = v
+			params.Limit = int32(v)
 		} else {
 			authError(c, 400, "INVALID_PARAMS")
 			return
@@ -66,18 +65,18 @@ func (h *AuditHandler) List(c *gin.Context) {
 	}
 	if raw := c.Query("actor_user_id"); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
-			params.ActorUserID = sql.NullInt64{Int64: v, Valid: true}
+			params.ActorUserID = pgtype.Int8{Int64: v, Valid: true}
 		} else {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
 	}
 	if raw := c.Query("action"); raw != "" {
-		params.Action = sql.NullString{String: raw, Valid: true}
+		params.Action = pgtype.Text{String: raw, Valid: true}
 	}
 	if raw := c.Query("from"); raw != "" {
 		if t, err := parseTimeParam(raw); err == nil {
-			params.FromTime = sql.NullInt64{Int64: t.UnixMicro(), Valid: true}
+			params.FromTime = t.UnixMicro()
 		} else {
 			authError(c, 400, "INVALID_PARAMS")
 			return
@@ -85,7 +84,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 	}
 	if raw := c.Query("to"); raw != "" {
 		if t, err := parseTimeParam(raw); err == nil {
-			params.ToTime = sql.NullInt64{Int64: t.UnixMicro(), Valid: true}
+			params.ToTime = t.UnixMicro()
 		} else {
 			authError(c, 400, "INVALID_PARAMS")
 			return
@@ -93,21 +92,21 @@ func (h *AuditHandler) List(c *gin.Context) {
 	}
 	if raw := c.Query("before_id"); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
-			params.BeforeID = sql.NullInt64{Int64: v, Valid: true}
+			params.BeforeID = pgtype.Int8{Int64: v, Valid: true}
 		} else {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
 	}
-	if params.FromTime.Valid && params.ToTime.Valid && params.FromTime.Int64 >= params.ToTime.Int64 {
+	if params.FromTime != 0 && params.ToTime != 0 && params.FromTime >= params.ToTime {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
 	if raw := c.Query("target_type"); raw != "" {
-		params.TargetType = sql.NullString{String: raw, Valid: true}
+		params.TargetType = pgtype.Text{String: raw, Valid: true}
 	}
 	if raw := c.Query("target_id"); raw != "" {
-		params.TargetID = sql.NullString{String: raw, Valid: true}
+		params.TargetID = pgtype.Text{String: raw, Valid: true}
 	}
 	q := requestStore(c, h.Store)
 	if export, _ := c.Get("urmail.audit_export"); export == true {
@@ -131,8 +130,8 @@ func (h *AuditHandler) List(c *gin.Context) {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
-		params.BeforeID = sql.NullInt64{Int64: cursor.ID, Valid: true}
-		params.BeforeTime = sql.NullInt64{Int64: cursor.Time.UnixMicro(), Valid: true}
+		params.BeforeID = pgtype.Int8{Int64: cursor.ID, Valid: true}
+		params.BeforeTime = cursor.Time.UnixMicro()
 	}
 	logs, err := requestStore(c, h.Store).ListAuditLogsByTenant(isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: tenantID}), params)
 	if err != nil {

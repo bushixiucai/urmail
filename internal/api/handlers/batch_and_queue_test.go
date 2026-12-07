@@ -35,36 +35,49 @@ type fakeBatchMailboxStore struct {
 	updatedQuot map[int64]int64
 }
 
-func (f *fakeBatchMailboxStore) ListMailboxesByTenant(context.Context, int64) ([]store.Mailboxes, error) {
+func (f *fakeBatchMailboxStore) ListMailboxesByTenant(context.Context, int64) ([]store.ListMailboxesByTenantRow, error) {
 	return nil, nil
 }
 
-func (f *fakeBatchMailboxStore) GetMailboxByID(_ context.Context, arg store.GetMailboxByIDParams) (store.Mailboxes, error) {
+func (f *fakeBatchMailboxStore) GetMailboxByID(_ context.Context, arg store.GetMailboxByIDParams) (store.GetMailboxByIDRow, error) {
 	mb, ok := f.mailboxes[arg.ID]
 	if !ok {
-		return store.Mailboxes{}, errors.New("not found")
+		return store.GetMailboxByIDRow{}, errors.New("not found")
 	}
-	return mb, nil
+	return store.GetMailboxByIDRow{
+		ID: mb.ID, TenantID: mb.TenantID, DomainID: mb.DomainID, LocalPart: mb.LocalPart, Address: mb.Address,
+		DisplayName: mb.DisplayName, PasswordHash: mb.PasswordHash, QuotaBytes: mb.QuotaBytes, Status: mb.Status,
+		SendEnabled: mb.SendEnabled, SieveScript: mb.SieveScript, CreatedAt: mb.CreatedAt, BytesUsed: mb.BytesUsed,
+		UsageMeasuredAt: mb.UsageMeasuredAt, UsageError: mb.UsageError, PasswordVersion: mb.PasswordVersion,
+		PasswordRevokePending: mb.PasswordRevokePending, SieveMode: mb.SieveMode,
+	}, nil
 }
 
 func (f *fakeBatchMailboxStore) GetDomainByID(context.Context, store.GetDomainByIDParams) (store.GetDomainByIDRow, error) {
 	return store.GetDomainByIDRow{}, errors.New("not implemented")
 }
 
-func (f *fakeBatchMailboxStore) CreateMailbox(context.Context, store.CreateMailboxParams) (store.Mailboxes, error) {
-	return store.Mailboxes{}, errors.New("not implemented")
+func (f *fakeBatchMailboxStore) CreateMailbox(context.Context, store.CreateMailboxParams) (store.CreateMailboxRow, error) {
+	return store.CreateMailboxRow{}, errors.New("not implemented")
 }
 
-func (f *fakeBatchMailboxStore) UpdateMailboxPassword(context.Context, store.UpdateMailboxPasswordParams) (store.Mailboxes, error) {
-	return store.Mailboxes{}, errors.New("not implemented")
+func (f *fakeBatchMailboxStore) UpdateMailboxPassword(context.Context, store.UpdateMailboxPasswordParams) (store.UpdateMailboxPasswordRow, error) {
+	return store.UpdateMailboxPasswordRow{}, errors.New("not implemented")
 }
 
-func (f *fakeBatchMailboxStore) UpdateMailboxQuota(_ context.Context, arg store.UpdateMailboxQuotaParams) (store.Mailboxes, error) {
+func (f *fakeBatchMailboxStore) UpdateMailboxQuota(_ context.Context, arg store.UpdateMailboxQuotaParams) (store.UpdateMailboxQuotaRow, error) {
 	if f.updatedQuot == nil {
 		f.updatedQuot = make(map[int64]int64)
 	}
 	f.updatedQuot[arg.ID] = arg.QuotaBytes
-	return f.mailboxes[arg.ID], nil
+	mb := f.mailboxes[arg.ID]
+	return store.UpdateMailboxQuotaRow{
+		ID: mb.ID, TenantID: mb.TenantID, DomainID: mb.DomainID, LocalPart: mb.LocalPart, Address: mb.Address,
+		DisplayName: mb.DisplayName, PasswordHash: mb.PasswordHash, QuotaBytes: mb.QuotaBytes, Status: mb.Status,
+		SendEnabled: mb.SendEnabled, SieveScript: mb.SieveScript, CreatedAt: mb.CreatedAt, BytesUsed: mb.BytesUsed,
+		UsageMeasuredAt: mb.UsageMeasuredAt, UsageError: mb.UsageError, PasswordVersion: mb.PasswordVersion,
+		PasswordRevokePending: mb.PasswordRevokePending, SieveMode: mb.SieveMode,
+	}, nil
 }
 
 func (f *fakeBatchMailboxStore) UpdateMailboxSettings(_ context.Context, arg store.UpdateMailboxSettingsParams) (store.UpdateMailboxSettingsRow, error) {
@@ -102,7 +115,7 @@ func (f *fakeBatchAliasStore) ListAliasesByTenant(context.Context, int64) ([]sto
 	return nil, nil
 }
 
-func (f *fakeBatchAliasStore) ListMailboxesByTenant(context.Context, int64) ([]store.Mailboxes, error) {
+func (f *fakeBatchAliasStore) ListMailboxesByTenant(context.Context, int64) ([]store.ListMailboxesByTenantRow, error) {
 	return nil, nil
 }
 
@@ -110,8 +123,8 @@ func (f *fakeBatchAliasStore) GetDomainByID(context.Context, store.GetDomainByID
 	return store.GetDomainByIDRow{}, errors.New("not implemented")
 }
 
-func (f *fakeBatchAliasStore) CreateAlias(context.Context, store.CreateAliasParams) (store.MailboxAliases, error) {
-	return store.MailboxAliases{}, errors.New("not implemented")
+func (f *fakeBatchAliasStore) CreateAlias(context.Context, store.CreateAliasParams) (store.CreateAliasRow, error) {
+	return store.CreateAliasRow{}, errors.New("not implemented")
 }
 
 func (f *fakeBatchAliasStore) DeleteAlias(_ context.Context, arg store.DeleteAliasParams) error {

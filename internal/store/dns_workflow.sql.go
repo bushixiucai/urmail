@@ -3,7 +3,7 @@
 //   sqlc v1.30.0
 // source: dns_workflow.sql
 
-package storepg
+package store
 
 import (
 	"context"
@@ -80,11 +80,11 @@ type GetDomainWorkflowFieldsParams struct {
 }
 
 type GetDomainWorkflowFieldsRow struct {
-	ID               int64              `json:"id"`
-	DnsSetupMode     string             `json:"dns_setup_mode"`
-	DnsHealthStatus  string             `json:"dns_health_status"`
-	DnsLastCheckedAt pgtype.Timestamptz `json:"dns_last_checked_at"`
-	DnsHealthDetail  []byte             `json:"dns_health_detail"`
+	ID               int64  `json:"id"`
+	DnsSetupMode     string `json:"dns_setup_mode"`
+	DnsHealthStatus  string `json:"dns_health_status"`
+	DnsLastCheckedAt int64  `json:"dns_last_checked_at"`
+	DnsHealthDetail  []byte `json:"dns_health_detail"`
 }
 
 func (q *Queries) GetDomainWorkflowFields(ctx context.Context, arg GetDomainWorkflowFieldsParams) (GetDomainWorkflowFieldsRow, error) {
@@ -143,11 +143,11 @@ WHERE tenant_id = $1
 `
 
 type ListDomainsWorkflowFieldsRow struct {
-	ID               int64              `json:"id"`
-	DnsSetupMode     string             `json:"dns_setup_mode"`
-	DnsHealthStatus  string             `json:"dns_health_status"`
-	DnsLastCheckedAt pgtype.Timestamptz `json:"dns_last_checked_at"`
-	DnsHealthDetail  []byte             `json:"dns_health_detail"`
+	ID               int64  `json:"id"`
+	DnsSetupMode     string `json:"dns_setup_mode"`
+	DnsHealthStatus  string `json:"dns_health_status"`
+	DnsLastCheckedAt int64  `json:"dns_last_checked_at"`
+	DnsHealthDetail  []byte `json:"dns_health_detail"`
 }
 
 func (q *Queries) ListDomainsWorkflowFields(ctx context.Context, tenantID int64) ([]ListDomainsWorkflowFieldsRow, error) {
@@ -184,14 +184,14 @@ ORDER BY id DESC
 `
 
 type ListPlatformDNSCredentialsRow struct {
-	ID         int64              `json:"id"`
-	TenantID   int64              `json:"tenant_id"`
-	Name       string             `json:"name"`
-	Provider   string             `json:"provider"`
-	Enabled    bool               `json:"enabled"`
-	VerifiedAt pgtype.Timestamptz `json:"verified_at"`
-	CreatedAt  pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+	ID         int64  `json:"id"`
+	TenantID   int64  `json:"tenant_id"`
+	Name       string `json:"name"`
+	Provider   string `json:"provider"`
+	Enabled    bool   `json:"enabled"`
+	VerifiedAt int64  `json:"verified_at"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
 }
 
 func (q *Queries) ListPlatformDNSCredentials(ctx context.Context, tenantID int64) ([]ListPlatformDNSCredentialsRow, error) {
@@ -235,22 +235,22 @@ type PlatformGetDNSDomainWorkflowParams struct {
 }
 
 type PlatformGetDNSDomainWorkflowRow struct {
-	ID                int64              `json:"id"`
-	TenantID          int64              `json:"tenant_id"`
-	Fqdn              string             `json:"fqdn"`
-	Mode              string             `json:"mode"`
-	Status            string             `json:"status"`
-	VerifiedAt        pgtype.Timestamptz `json:"verified_at"`
-	ProvisioningState string             `json:"provisioning_state"`
-	DnsExplicit       bool               `json:"dns_explicit"`
-	DkimSelector      string             `json:"dkim_selector"`
-	DkimPrivateKey    pgtype.Text        `json:"dkim_private_key"`
-	MxHost            pgtype.Text        `json:"mx_host"`
-	DnsSetupMode      string             `json:"dns_setup_mode"`
-	DnsHealthStatus   string             `json:"dns_health_status"`
-	DnsLastCheckedAt  pgtype.Timestamptz `json:"dns_last_checked_at"`
-	DnsHealthDetail   []byte             `json:"dns_health_detail"`
-	VerificationToken string             `json:"verification_token"`
+	ID                int64       `json:"id"`
+	TenantID          int64       `json:"tenant_id"`
+	Fqdn              string      `json:"fqdn"`
+	Mode              string      `json:"mode"`
+	Status            string      `json:"status"`
+	VerifiedAt        int64       `json:"verified_at"`
+	ProvisioningState string      `json:"provisioning_state"`
+	DnsExplicit       bool        `json:"dns_explicit"`
+	DkimSelector      string      `json:"dkim_selector"`
+	DkimPrivateKey    pgtype.Text `json:"dkim_private_key"`
+	MxHost            pgtype.Text `json:"mx_host"`
+	DnsSetupMode      string      `json:"dns_setup_mode"`
+	DnsHealthStatus   string      `json:"dns_health_status"`
+	DnsLastCheckedAt  int64       `json:"dns_last_checked_at"`
+	DnsHealthDetail   []byte      `json:"dns_health_detail"`
+	VerificationToken string      `json:"verification_token"`
 }
 
 func (q *Queries) PlatformGetDNSDomainWorkflow(ctx context.Context, arg PlatformGetDNSDomainWorkflowParams) (PlatformGetDNSDomainWorkflowRow, error) {
@@ -314,22 +314,22 @@ LIMIT $1
 `
 
 type PlatformListReadyDomainsForHealthCheckRow struct {
-	ID                int64              `json:"id"`
-	TenantID          int64              `json:"tenant_id"`
-	Fqdn              string             `json:"fqdn"`
-	Mode              string             `json:"mode"`
-	Status            string             `json:"status"`
-	VerifiedAt        pgtype.Timestamptz `json:"verified_at"`
-	ProvisioningState string             `json:"provisioning_state"`
-	DnsExplicit       bool               `json:"dns_explicit"`
-	DkimSelector      string             `json:"dkim_selector"`
-	DkimPrivateKey    pgtype.Text        `json:"dkim_private_key"`
-	MxHost            pgtype.Text        `json:"mx_host"`
-	DnsSetupMode      string             `json:"dns_setup_mode"`
-	DnsHealthStatus   string             `json:"dns_health_status"`
-	DnsLastCheckedAt  pgtype.Timestamptz `json:"dns_last_checked_at"`
-	DnsHealthDetail   []byte             `json:"dns_health_detail"`
-	VerificationToken string             `json:"verification_token"`
+	ID                int64       `json:"id"`
+	TenantID          int64       `json:"tenant_id"`
+	Fqdn              string      `json:"fqdn"`
+	Mode              string      `json:"mode"`
+	Status            string      `json:"status"`
+	VerifiedAt        int64       `json:"verified_at"`
+	ProvisioningState string      `json:"provisioning_state"`
+	DnsExplicit       bool        `json:"dns_explicit"`
+	DkimSelector      string      `json:"dkim_selector"`
+	DkimPrivateKey    pgtype.Text `json:"dkim_private_key"`
+	MxHost            pgtype.Text `json:"mx_host"`
+	DnsSetupMode      string      `json:"dns_setup_mode"`
+	DnsHealthStatus   string      `json:"dns_health_status"`
+	DnsLastCheckedAt  int64       `json:"dns_last_checked_at"`
+	DnsHealthDetail   []byte      `json:"dns_health_detail"`
+	VerificationToken string      `json:"verification_token"`
 }
 
 func (q *Queries) PlatformListReadyDomainsForHealthCheck(ctx context.Context, limit int32) ([]PlatformListReadyDomainsForHealthCheckRow, error) {

@@ -461,7 +461,7 @@ func (h *CaddySitesHandler) List(c *gin.Context) {
 				continue
 			}
 		}
-		routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, s.ID)
+		routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: s.ID})
 		items = append(items, serializeCaddySite(s, routes, certsByID))
 	}
 	paged, total := slicePage(items, pp.Page, pp.PageSize)
@@ -485,7 +485,7 @@ func (h *CaddySitesHandler) Get(c *gin.Context) {
 		return
 	}
 	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -494,7 +494,7 @@ func (h *CaddySitesHandler) Get(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_LOAD_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, site.ID)
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: site.ID})
 	certsByID := loadTLSCertMap(c.Request.Context(), q, tenant)
 	c.JSON(http.StatusOK, gin.H{"site": serializeCaddySite(site, routes, certsByID)})
 }
@@ -631,7 +631,7 @@ func (h *CaddySitesHandler) Update(c *gin.Context) {
 		return
 	}
 	q := requestStore(c, h.Store)
-	existing, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	existing, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -760,7 +760,7 @@ func (h *CaddySitesHandler) Update(c *gin.Context) {
 }
 
 func replaceCaddySiteRoutes(ctx context.Context, q *store.Queries, tenantID, siteID int64, inputs []caddySiteRouteInput) ([]store.CaddySiteRoute, error) {
-	if err := q.DeleteCaddySiteRoutes(ctx, tenantID, siteID); err != nil {
+	if err := q.DeleteCaddySiteRoutes(ctx, store.DeleteCaddySiteRoutesParams{TenantID: tenantID, SiteID: siteID}); err != nil {
 		return nil, err
 	}
 	out := make([]store.CaddySiteRoute, 0, len(inputs))
@@ -801,7 +801,7 @@ func (h *CaddySitesHandler) Delete(c *gin.Context) {
 	}
 	cleanupDNS := strings.EqualFold(c.Query("cleanup_dns"), "true") || c.Query("cleanup_dns") == "1"
 	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -811,7 +811,7 @@ func (h *CaddySitesHandler) Delete(c *gin.Context) {
 	if cleanupDNS && site.PlatformCredentialID.Valid {
 		dnsCleaned = h.cleanupSiteDNSRecords(c.Request.Context(), tenant, site)
 	}
-	if err := q.DeleteCaddySite(c.Request.Context(), tenant, id); err != nil {
+	if err := q.DeleteCaddySite(c.Request.Context(), store.DeleteCaddySiteParams{TenantID: tenant, ID: id}); err != nil {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_DELETE_FAILED")
 		return
 	}
@@ -830,7 +830,10 @@ func (h *CaddySitesHandler) cleanupSiteDNSRecords(ctx context.Context, tenant in
 	if h.PlatformPool == nil || h.Secrets == nil || !site.PlatformCredentialID.Valid {
 		return 0
 	}
-	credRow, err := db.Queries(h.PlatformPool).PlatformGetPlatformDNSCredential(ctx, tenant, site.PlatformCredentialID.Int64)
+	credRow, err := db.Queries(h.PlatformPool).PlatformGetPlatformDNSCredential(ctx, store.PlatformGetPlatformDNSCredentialParams{
+		TenantID: tenant,
+		ID:       site.PlatformCredentialID.Int64,
+	})
 	if err != nil {
 		return 0
 	}
@@ -1045,7 +1048,10 @@ func (h *CaddySitesHandler) DNSProbe(c *gin.Context) {
 			if !cr.Enabled {
 				continue
 			}
-			full, err := q.PlatformGetPlatformDNSCredential(c.Request.Context(), tenant, cr.ID)
+			full, err := q.PlatformGetPlatformDNSCredential(c.Request.Context(), store.PlatformGetPlatformDNSCredentialParams{
+				TenantID: tenant,
+				ID:       cr.ID,
+			})
 			if err != nil {
 				continue
 			}
@@ -1108,7 +1114,7 @@ func (h *CaddySitesHandler) DNSSync(c *gin.Context) {
 		return
 	}
 	q := db.Queries(h.PlatformPool)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -1125,7 +1131,10 @@ func (h *CaddySitesHandler) DNSSync(c *gin.Context) {
 		}
 	}
 
-	credRow, err := q.PlatformGetPlatformDNSCredential(c.Request.Context(), tenant, site.PlatformCredentialID.Int64)
+	credRow, err := q.PlatformGetPlatformDNSCredential(c.Request.Context(), store.PlatformGetPlatformDNSCredentialParams{
+		TenantID: tenant,
+		ID:       site.PlatformCredentialID.Int64,
+	})
 	if err != nil {
 		authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_UNAVAILABLE")
 		return
@@ -1209,7 +1218,7 @@ func (h *CaddySitesHandler) DNSCheck(c *gin.Context) {
 		return
 	}
 	q := db.Queries(h.PlatformPool)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -1220,7 +1229,10 @@ func (h *CaddySitesHandler) DNSCheck(c *gin.Context) {
 	status := "healthy"
 
 	if site.CloudflareProxied && site.PlatformCredentialID.Valid && h.Secrets != nil {
-		credRow, cErr := q.PlatformGetPlatformDNSCredential(c.Request.Context(), tenant, site.PlatformCredentialID.Int64)
+		credRow, cErr := q.PlatformGetPlatformDNSCredential(c.Request.Context(), store.PlatformGetPlatformDNSCredentialParams{
+			TenantID: tenant,
+			ID:       site.PlatformCredentialID.Int64,
+		})
 		if cErr == nil && credRow.Provider == "cloudflare" {
 			if dec, dErr := h.Secrets.DecryptString(credRow.EncryptedSecret); dErr == nil {
 				var creds dnsprovider.Credentials
@@ -1316,7 +1328,7 @@ func (h *CaddySitesHandler) DeployZip(c *gin.Context) {
 		return
 	}
 	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -1377,7 +1389,7 @@ func (h *CaddySitesHandler) ListFiles(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
-	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -1412,7 +1424,7 @@ func (h *CaddySitesHandler) ClearFiles(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
-	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
@@ -1450,13 +1462,17 @@ func (h *CaddySitesHandler) Toggle(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_INPUT")
 		return
 	}
-	var actorID *int64
+	var actorID pgtype.Int8
 	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
-		uid := access.UserID
-		actorID = &uid
+		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
 	q := requestStore(c, h.Store)
-	site, err := q.ToggleCaddySiteEnabled(c.Request.Context(), tenant, id, *input.Enabled, actorID)
+	site, err := q.ToggleCaddySiteEnabled(c.Request.Context(), store.ToggleCaddySiteEnabledParams{
+		TenantID:  tenant,
+		ID:        id,
+		Enabled:   *input.Enabled,
+		UpdatedBy: actorID,
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -1465,7 +1481,7 @@ func (h *CaddySitesHandler) Toggle(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_TOGGLE_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, site.ID)
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: site.ID})
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
@@ -1535,7 +1551,7 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 		return
 	}
 	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -1588,17 +1604,22 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 		}
 	}
 
-	var actorID *int64
+	var actorID pgtype.Int8
 	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
-		uid := access.UserID
-		actorID = &uid
+		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
-	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), tenant, site.ID, "certificate", &certRow.ID, actorID)
+	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
+		TenantID:      tenant,
+		ID:            site.ID,
+		TlsMode:       "certificate",
+		CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
+		UpdatedBy:     actorID,
+	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, updatedSite.ID)
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}
@@ -1646,7 +1667,7 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 	}
 
 	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -1687,8 +1708,8 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 		Sans:          sans,
 		Source:        "uploaded",
 		Issuer:        leaf.Issuer.CommonName,
-		NotBefore:     pgtype.Timestamptz{Time: leaf.NotBefore.UTC(), Valid: true},
-		NotAfter:      pgtype.Timestamptz{Time: leaf.NotAfter.UTC(), Valid: true},
+		NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
+		NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
 		Status:        status,
 		AutoRenew:     false,
 		CertPem:       certPEM,
@@ -1712,17 +1733,22 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 		}
 	}
 
-	var actorID *int64
+	var actorID pgtype.Int8
 	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
-		uid := access.UserID
-		actorID = &uid
+		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
-	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), tenant, site.ID, "certificate", &certRow.ID, actorID)
+	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
+		TenantID:      tenant,
+		ID:            site.ID,
+		TlsMode:       "certificate",
+		CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
+		UpdatedBy:     actorID,
+	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), tenant, updatedSite.ID)
+	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
 	}

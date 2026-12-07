@@ -18,6 +18,7 @@ import (
 	domainmail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
 // DNSPlanHandler exposes explicit DNS previews and writes encrypted tenant
@@ -398,7 +399,10 @@ func (h *DNSPlanHandler) Status(c *gin.Context) {
 	}
 	uid, _ := middleware.GetUserID(c)
 	platCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: uid})
-	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, tenant, domain)
+	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, store.PlatformGetDNSDomainWorkflowParams{
+		TenantID: tenant,
+		ID:       domain,
+	})
 	if err != nil {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return
@@ -409,8 +413,8 @@ func (h *DNSPlanHandler) Status(c *gin.Context) {
 		healthStatus = "unknown"
 	}
 	var lastCheckedAt *time.Time
-	if wf.DnsLastCheckedAt.Valid {
-		t := wf.DnsLastCheckedAt.Time
+	if wf.DnsLastCheckedAt != 0 {
+		t := timeutil.FromMicro(wf.DnsLastCheckedAt).UTC()
 		lastCheckedAt = &t
 	}
 
@@ -448,7 +452,10 @@ func (h *DNSPlanHandler) Check(c *gin.Context) {
 	}
 	uid, _ := middleware.GetUserID(c)
 	platCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: uid})
-	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, tenant, domain)
+	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, store.PlatformGetDNSDomainWorkflowParams{
+		TenantID: tenant,
+		ID:       domain,
+	})
 	if err != nil {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return
@@ -486,7 +493,10 @@ func (h *DNSPlanHandler) Discover(c *gin.Context) {
 	}
 	uid, _ := middleware.GetUserID(c)
 	platCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: uid})
-	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, tenant, domain)
+	wf, err := db.Queries(h.Service.Pool.Pool).PlatformGetDNSDomainWorkflow(platCtx, store.PlatformGetDNSDomainWorkflowParams{
+		TenantID: tenant,
+		ID:       domain,
+	})
 	if err != nil {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return

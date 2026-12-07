@@ -3,7 +3,7 @@
 //   sqlc v1.30.0
 // source: mailbox_conversation_build.sql
 
-package storepg
+package store
 
 import (
 	"context"

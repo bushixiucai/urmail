@@ -3,7 +3,7 @@
 //   sqlc v1.30.0
 // source: caddy_sites_acme.sql
 
-package storepg
+package store
 
 import (
 	"context"
@@ -660,25 +660,25 @@ ORDER BY id DESC
 `
 
 type ListTLSCertificatesRow struct {
-	ID                   int64              `json:"id"`
-	TenantID             int64              `json:"tenant_id"`
-	Name                 string             `json:"name"`
-	Usage                string             `json:"usage"`
-	PrimaryDomain        string             `json:"primary_domain"`
-	Sans                 []string           `json:"sans"`
-	Source               string             `json:"source"`
-	PlatformCredentialID pgtype.Int8        `json:"platform_credential_id"`
-	Issuer               string             `json:"issuer"`
-	NotBefore            pgtype.Timestamptz `json:"not_before"`
-	NotAfter             pgtype.Timestamptz `json:"not_after"`
-	Status               string             `json:"status"`
-	AutoRenew            bool               `json:"auto_renew"`
-	LastError            string             `json:"last_error"`
-	LastRenewedAt        pgtype.Timestamptz `json:"last_renewed_at"`
-	CertPath             string             `json:"cert_path"`
-	KeyPath              string             `json:"key_path"`
-	CreatedAt            pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	ID                   int64       `json:"id"`
+	TenantID             int64       `json:"tenant_id"`
+	Name                 string      `json:"name"`
+	Usage                string      `json:"usage"`
+	PrimaryDomain        string      `json:"primary_domain"`
+	Sans                 []string    `json:"sans"`
+	Source               string      `json:"source"`
+	PlatformCredentialID pgtype.Int8 `json:"platform_credential_id"`
+	Issuer               string      `json:"issuer"`
+	NotBefore            int64       `json:"not_before"`
+	NotAfter             int64       `json:"not_after"`
+	Status               string      `json:"status"`
+	AutoRenew            bool        `json:"auto_renew"`
+	LastError            string      `json:"last_error"`
+	LastRenewedAt        int64       `json:"last_renewed_at"`
+	CertPath             string      `json:"cert_path"`
+	KeyPath              string      `json:"key_path"`
+	CreatedAt            int64       `json:"created_at"`
+	UpdatedAt            int64       `json:"updated_at"`
 }
 
 // TLS certificates
@@ -996,16 +996,16 @@ WHERE id = $1
 `
 
 type PlatformUpdateTLSCertificateStatusParams struct {
-	ID            int64              `json:"id"`
-	Issuer        string             `json:"issuer"`
-	NotBefore     pgtype.Timestamptz `json:"not_before"`
-	NotAfter      pgtype.Timestamptz `json:"not_after"`
-	Status        string             `json:"status"`
-	LastError     string             `json:"last_error"`
-	LastRenewedAt pgtype.Timestamptz `json:"last_renewed_at"`
-	Column8       string             `json:"column_8"`
-	Column9       string             `json:"column_9"`
-	Column10      string             `json:"column_10"`
+	ID            int64  `json:"id"`
+	Issuer        string `json:"issuer"`
+	NotBefore     int64  `json:"not_before"`
+	NotAfter      int64  `json:"not_after"`
+	Status        string `json:"status"`
+	LastError     string `json:"last_error"`
+	LastRenewedAt int64  `json:"last_renewed_at"`
+	Column8       string `json:"column_8"`
+	Column9       string `json:"column_9"`
+	Column10      string `json:"column_10"`
 }
 
 func (q *Queries) PlatformUpdateTLSCertificateStatus(ctx context.Context, arg PlatformUpdateTLSCertificateStatusParams) error {
@@ -1339,17 +1339,17 @@ WHERE tenant_id = $1 AND id = $2
 `
 
 type UpdateTLSCertificateStatusParams struct {
-	TenantID      int64              `json:"tenant_id"`
-	ID            int64              `json:"id"`
-	Issuer        string             `json:"issuer"`
-	NotBefore     pgtype.Timestamptz `json:"not_before"`
-	NotAfter      pgtype.Timestamptz `json:"not_after"`
-	Status        string             `json:"status"`
-	LastError     string             `json:"last_error"`
-	LastRenewedAt pgtype.Timestamptz `json:"last_renewed_at"`
-	Column9       string             `json:"column_9"`
-	Column10      string             `json:"column_10"`
-	Column11      string             `json:"column_11"`
+	TenantID      int64  `json:"tenant_id"`
+	ID            int64  `json:"id"`
+	Issuer        string `json:"issuer"`
+	NotBefore     int64  `json:"not_before"`
+	NotAfter      int64  `json:"not_after"`
+	Status        string `json:"status"`
+	LastError     string `json:"last_error"`
+	LastRenewedAt int64  `json:"last_renewed_at"`
+	Column9       string `json:"column_9"`
+	Column10      string `json:"column_10"`
+	Column11      string `json:"column_11"`
 }
 
 func (q *Queries) UpdateTLSCertificateStatus(ctx context.Context, arg UpdateTLSCertificateStatusParams) error {
@@ -1457,46 +1457,46 @@ RETURNING id, tenant_id, name, usage, primary_domain, sans, source, platform_cre
 `
 
 type UpsertTLSCertificateParams struct {
-	TenantID             int64              `json:"tenant_id"`
-	Name                 string             `json:"name"`
-	Usage                string             `json:"usage"`
-	PrimaryDomain        string             `json:"primary_domain"`
-	Sans                 []string           `json:"sans"`
-	Source               string             `json:"source"`
-	PlatformCredentialID pgtype.Int8        `json:"platform_credential_id"`
-	Issuer               string             `json:"issuer"`
-	NotBefore            pgtype.Timestamptz `json:"not_before"`
-	NotAfter             pgtype.Timestamptz `json:"not_after"`
-	Status               string             `json:"status"`
-	AutoRenew            bool               `json:"auto_renew"`
-	LastError            string             `json:"last_error"`
-	LastRenewedAt        pgtype.Timestamptz `json:"last_renewed_at"`
-	CertPem              string             `json:"cert_pem"`
-	KeyPemEnc            pgtype.Text        `json:"key_pem_enc"`
-	CertPath             string             `json:"cert_path"`
-	KeyPath              string             `json:"key_path"`
+	TenantID             int64       `json:"tenant_id"`
+	Name                 string      `json:"name"`
+	Usage                string      `json:"usage"`
+	PrimaryDomain        string      `json:"primary_domain"`
+	Sans                 []string    `json:"sans"`
+	Source               string      `json:"source"`
+	PlatformCredentialID pgtype.Int8 `json:"platform_credential_id"`
+	Issuer               string      `json:"issuer"`
+	NotBefore            int64       `json:"not_before"`
+	NotAfter             int64       `json:"not_after"`
+	Status               string      `json:"status"`
+	AutoRenew            bool        `json:"auto_renew"`
+	LastError            string      `json:"last_error"`
+	LastRenewedAt        int64       `json:"last_renewed_at"`
+	CertPem              string      `json:"cert_pem"`
+	KeyPemEnc            pgtype.Text `json:"key_pem_enc"`
+	CertPath             string      `json:"cert_path"`
+	KeyPath              string      `json:"key_path"`
 }
 
 type UpsertTLSCertificateRow struct {
-	ID                   int64              `json:"id"`
-	TenantID             int64              `json:"tenant_id"`
-	Name                 string             `json:"name"`
-	Usage                string             `json:"usage"`
-	PrimaryDomain        string             `json:"primary_domain"`
-	Sans                 []string           `json:"sans"`
-	Source               string             `json:"source"`
-	PlatformCredentialID pgtype.Int8        `json:"platform_credential_id"`
-	Issuer               string             `json:"issuer"`
-	NotBefore            pgtype.Timestamptz `json:"not_before"`
-	NotAfter             pgtype.Timestamptz `json:"not_after"`
-	Status               string             `json:"status"`
-	AutoRenew            bool               `json:"auto_renew"`
-	LastError            string             `json:"last_error"`
-	LastRenewedAt        pgtype.Timestamptz `json:"last_renewed_at"`
-	CertPath             string             `json:"cert_path"`
-	KeyPath              string             `json:"key_path"`
-	CreatedAt            pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	ID                   int64       `json:"id"`
+	TenantID             int64       `json:"tenant_id"`
+	Name                 string      `json:"name"`
+	Usage                string      `json:"usage"`
+	PrimaryDomain        string      `json:"primary_domain"`
+	Sans                 []string    `json:"sans"`
+	Source               string      `json:"source"`
+	PlatformCredentialID pgtype.Int8 `json:"platform_credential_id"`
+	Issuer               string      `json:"issuer"`
+	NotBefore            int64       `json:"not_before"`
+	NotAfter             int64       `json:"not_after"`
+	Status               string      `json:"status"`
+	AutoRenew            bool        `json:"auto_renew"`
+	LastError            string      `json:"last_error"`
+	LastRenewedAt        int64       `json:"last_renewed_at"`
+	CertPath             string      `json:"cert_path"`
+	KeyPath              string      `json:"key_path"`
+	CreatedAt            int64       `json:"created_at"`
+	UpdatedAt            int64       `json:"updated_at"`
 }
 
 func (q *Queries) UpsertTLSCertificate(ctx context.Context, arg UpsertTLSCertificateParams) (UpsertTLSCertificateRow, error) {

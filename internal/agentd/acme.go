@@ -284,8 +284,8 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 	if err != nil {
 		return fmt.Errorf("compute dns-01 record: %w", err)
 	}
-	q := store.New(m.pool.Pool)
-	credRow, err := q.PlatformGetPlatformDNSCredential(ctx, 1, platformCredID.Int64)
+	q := store.New(store.PostgresCompatibleDBTX(m.pool.Pool))
+	credRow, err := q.PlatformGetPlatformDNSCredential(ctx, store.PlatformGetPlatformDNSCredentialParams{TenantID: 1, ID: platformCredID.Int64})
 	if err != nil {
 		return fmt.Errorf("load platform DNS credential: %w", err)
 	}

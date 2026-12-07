@@ -3,12 +3,10 @@
 //   sqlc v1.30.0
 // source: platform_backup.sql
 
-package storepg
+package store
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const platformListBackupRuns = `-- name: PlatformListBackupRuns :many
@@ -20,18 +18,18 @@ LIMIT 25
 `
 
 type PlatformListBackupRunsRow struct {
-	ID           int64              `json:"id"`
-	RunUid       string             `json:"run_uid"`
-	State        string             `json:"state"`
-	Scope        string             `json:"scope"`
-	StartedAt    pgtype.Timestamptz `json:"started_at"`
-	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
-	Bytes        int64              `json:"bytes"`
-	DurationMs   int64              `json:"duration_ms"`
-	Error        string             `json:"error"`
-	ManifestName string             `json:"manifest_name"`
-	OffsiteUri   string             `json:"offsite_uri"`
-	OffsiteState string             `json:"offsite_state"`
+	ID           int64  `json:"id"`
+	RunUid       string `json:"run_uid"`
+	State        string `json:"state"`
+	Scope        string `json:"scope"`
+	StartedAt    int64  `json:"started_at"`
+	FinishedAt   int64  `json:"finished_at"`
+	Bytes        int64  `json:"bytes"`
+	DurationMs   int64  `json:"duration_ms"`
+	Error        string `json:"error"`
+	ManifestName string `json:"manifest_name"`
+	OffsiteUri   string `json:"offsite_uri"`
+	OffsiteState string `json:"offsite_state"`
 }
 
 // Platform backup run history queries (platform role only; backup_runs denies tenant access).

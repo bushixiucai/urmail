@@ -8,7 +8,7 @@ import (
 )
 
 func TestValidateTenantSenderLogins(t *testing.T) {
-	mailboxes := []store.Mailboxes{
+	mailboxes := []store.ListMailboxesByTenantRow{
 		{Address: "alice@urmail.cn", Status: "active", SendEnabled: true},
 		{Address: "bob@urmail.cn", Status: "active", SendEnabled: true},
 		{Address: "disabled@urmail.cn", Status: "disabled", SendEnabled: true},

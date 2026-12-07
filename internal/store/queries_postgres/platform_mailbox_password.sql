@@ -43,3 +43,13 @@ UPDATE mailboxes SET password_revoke_pending=false
 WHERE tenant_id=sqlc.arg(tenant_id)::bigint AND id=sqlc.arg(mailbox_id)::bigint
 AND address=sqlc.arg(address)::text AND password_version=sqlc.arg(expected_version)::bigint
 AND password_revoke_pending;
+
+-- name: PlatformRevokeMailboxSessions :execrows
+UPDATE mailbox_sessions
+SET revoked_at = COALESCE(revoked_at, now())
+WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint;
+
+-- name: PlatformConsumeMailboxOperationTickets :execrows
+UPDATE mailbox_operation_tickets
+SET consumed_at = COALESCE(consumed_at, now())
+WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND consumed_at IS NULL;

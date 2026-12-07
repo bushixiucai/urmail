@@ -10,15 +10,14 @@ import (
 )
 
 const supportDiagnosticMailboxCounts = `-- name: SupportDiagnosticMailboxCounts :one
-
-SELECT count(*) AS total,
- count(*) FILTER (WHERE m.status='active') AS active,
- count(*) FILTER (WHERE m.status IN('disabled','locked')) AS suspended,
- count(*) FILTER (WHERE m.quota_bytes>0 AND coalesce(u.bytes_used,0)>=m.quota_bytes) AS over_quota
+SELECT count(*)::bigint AS total,
+ count(*) FILTER (WHERE m.status='active')::bigint AS active,
+ count(*) FILTER (WHERE m.status IN('disabled','locked'))::bigint AS suspended,
+ count(*) FILTER (WHERE m.quota_bytes>0 AND coalesce(u.bytes_used,0)>=m.quota_bytes)::bigint AS over_quota
 FROM mailboxes m
-LEFT JOIN (
- SELECT usage.bytes_used FROM mailbox_usage usage WHERE usage.tenant_id=?1 AND usage.mailbox_id=m.id ORDER BY usage.day DESC LIMIT 1
-) u ON true WHERE m.tenant_id=?1
+LEFT JOIN LATERAL (
+ SELECT usage.bytes_used FROM mailbox_usage usage WHERE usage.tenant_id=$1::bigint AND usage.mailbox_id=m.id ORDER BY usage.day DESC LIMIT 1
+) u ON true WHERE m.tenant_id=$1::bigint
 `
 
 type SupportDiagnosticMailboxCountsRow struct {
@@ -28,7 +27,6 @@ type SupportDiagnosticMailboxCountsRow struct {
 	OverQuota int64 `json:"over_quota"`
 }
 
-// scope: tenant
 func (q *Queries) SupportDiagnosticMailboxCounts(ctx context.Context, tenantID int64) (SupportDiagnosticMailboxCountsRow, error) {
 	row := q.db.QueryRow(ctx, supportDiagnosticMailboxCounts, tenantID)
 	var i SupportDiagnosticMailboxCountsRow

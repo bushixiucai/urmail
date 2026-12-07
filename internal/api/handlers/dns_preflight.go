@@ -134,7 +134,10 @@ func (h *DNSPlanHandler) prepareDNS(c *gin.Context) bool {
 			platformCredID pgtype.Int8
 		)
 		if input.PlatformCredentialID != nil {
-			platCred, credErr := db.Queries(h.Service.Pool.Pool).PlatformGetPlatformDNSCredential(platCtx, tenant, *input.PlatformCredentialID)
+			platCred, credErr := db.Queries(h.Service.Pool.Pool).PlatformGetPlatformDNSCredential(platCtx, store.PlatformGetPlatformDNSCredentialParams{
+				TenantID: tenant,
+				ID:       *input.PlatformCredentialID,
+			})
 			if credErr != nil {
 				authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
 				return false

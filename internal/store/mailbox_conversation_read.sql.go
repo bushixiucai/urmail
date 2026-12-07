@@ -3,12 +3,10 @@
 //   sqlc v1.30.0
 // source: mailbox_conversation_read.sql
 
-package storepg
+package store
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const conversationReadAnchor = `-- name: ConversationReadAnchor :one
@@ -171,7 +169,7 @@ type ConversationReadMemberDateParams struct {
 	PointUid       int64    `json:"point_uid"`
 }
 
-func (q *Queries) ConversationReadMemberDate(ctx context.Context, arg ConversationReadMemberDateParams) (pgtype.Timestamptz, error) {
+func (q *Queries) ConversationReadMemberDate(ctx context.Context, arg ConversationReadMemberDateParams) (int64, error) {
 	row := q.db.QueryRow(ctx, conversationReadMemberDate,
 		arg.TenantID,
 		arg.MailboxID,
@@ -181,7 +179,7 @@ func (q *Queries) ConversationReadMemberDate(ctx context.Context, arg Conversati
 		arg.PointFolder,
 		arg.PointUid,
 	)
-	var member_date pgtype.Timestamptz
+	var member_date int64
 	err := row.Scan(&member_date)
 	return member_date, err
 }
@@ -197,14 +195,14 @@ WHERE m.tenant_id=$1 AND m.mailbox_id=$2
 `
 
 type ConversationReadOlderCountParams struct {
-	TenantID       int64              `json:"tenant_id"`
-	MailboxID      int64              `json:"mailbox_id"`
-	ConversationID string             `json:"conversation_id"`
-	Folders        []string           `json:"folders"`
-	Validities     []int64            `json:"validities"`
-	PointDate      pgtype.Timestamptz `json:"point_date"`
-	PointFolder    string             `json:"point_folder"`
-	PointUid       int64              `json:"point_uid"`
+	TenantID       int64    `json:"tenant_id"`
+	MailboxID      int64    `json:"mailbox_id"`
+	ConversationID string   `json:"conversation_id"`
+	Folders        []string `json:"folders"`
+	Validities     []int64  `json:"validities"`
+	PointDate      int64    `json:"point_date"`
+	PointFolder    string   `json:"point_folder"`
+	PointUid       int64    `json:"point_uid"`
 }
 
 func (q *Queries) ConversationReadOlderCount(ctx context.Context, arg ConversationReadOlderCountParams) (int64, error) {
@@ -309,22 +307,22 @@ ORDER BY w.member_date, w.folder, w.uid
 `
 
 type ConversationReadWindowParams struct {
-	Direction      string             `json:"direction"`
-	PointDate      pgtype.Timestamptz `json:"point_date"`
-	PointFolder    string             `json:"point_folder"`
-	PointUid       int64              `json:"point_uid"`
-	RowLimit       int32              `json:"row_limit"`
-	TenantID       int64              `json:"tenant_id"`
-	MailboxID      int64              `json:"mailbox_id"`
-	ConversationID string             `json:"conversation_id"`
-	Folders        []string           `json:"folders"`
-	Validities     []int64            `json:"validities"`
+	Direction      string   `json:"direction"`
+	PointDate      int64    `json:"point_date"`
+	PointFolder    string   `json:"point_folder"`
+	PointUid       int64    `json:"point_uid"`
+	RowLimit       int32    `json:"row_limit"`
+	TenantID       int64    `json:"tenant_id"`
+	MailboxID      int64    `json:"mailbox_id"`
+	ConversationID string   `json:"conversation_id"`
+	Folders        []string `json:"folders"`
+	Validities     []int64  `json:"validities"`
 }
 
 type ConversationReadWindowRow struct {
-	Folder     string             `json:"folder"`
-	Uid        int64              `json:"uid"`
-	MemberDate pgtype.Timestamptz `json:"member_date"`
+	Folder     string `json:"folder"`
+	Uid        int64  `json:"uid"`
+	MemberDate int64  `json:"member_date"`
 }
 
 // Each directional branch remains an index range scan even with a generic plan.

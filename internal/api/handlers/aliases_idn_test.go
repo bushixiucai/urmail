@@ -26,10 +26,10 @@ func (f *idnAliasStore) AliasWouldCycle(_ context.Context, arg store.AliasWouldC
 	return false, nil
 }
 
-func (f *idnAliasStore) CreateAlias(_ context.Context, arg store.CreateAliasParams) (store.MailboxAliases, error) {
+func (f *idnAliasStore) CreateAlias(_ context.Context, arg store.CreateAliasParams) (store.CreateAliasRow, error) {
 	f.createCalled = true
 	f.createParams = arg
-	return store.MailboxAliases{
+	return store.CreateAliasRow{
 		ID: 21, TenantID: arg.TenantID, DomainID: arg.DomainID, LocalPart: arg.LocalPart,
 		Target: arg.Target, Kind: arg.Kind, Active: arg.Active, CreatedAt: shapeTime(),
 	}, nil
