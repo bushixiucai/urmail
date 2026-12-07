@@ -76,6 +76,7 @@ import { parseRRule, serializeRRule } from "./rrule";
 interface WebmailCalendarWorkspaceProps {
   onBackToMail: () => void;
   initialView?: CalendarViewMode;
+  hideBackToMail?: boolean;
 }
 
 type PendingRecurrenceAction =
@@ -101,6 +102,7 @@ const VIEW_MODES: readonly {
 export function WebmailCalendarWorkspace({
   onBackToMail,
   initialView = "month",
+  hideBackToMail = false,
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
@@ -872,17 +874,19 @@ export function WebmailCalendarWorkspace({
       className="flex h-full flex-1 flex-col overflow-hidden bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
     >
       {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 py-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="btn-calendar-back-to-mail"
-            onClick={onBackToMail}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 py-1.5 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{t("people.back_to_mail")}</span>
-          </button>
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 py-2 shrink-0 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {!hideBackToMail && (
+            <button
+              type="button"
+              data-testid="btn-calendar-back-to-mail"
+              onClick={onBackToMail}
+              className="flex items-center gap-1.5 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 py-1.5 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{t("people.back_to_mail")}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -936,9 +940,9 @@ export function WebmailCalendarWorkspace({
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* Search */}
-          <div className="relative w-40 sm:w-48">
+          <div className="relative w-32 xl:w-44">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--vellum-ink-secondary)]" />
             <Input
               type="search"

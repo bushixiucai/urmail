@@ -161,6 +161,7 @@ type DirectoryMember struct {
 	MailboxID     int64   `json:"mailbox_id"`
 	DomainID      int64   `json:"domain_id"`
 	Address       string  `json:"address"`
+	Email         string  `json:"email,omitempty"`
 	DisplayName   string  `json:"display_name"`
 	DepartmentIDs []int64 `json:"department_ids,omitempty"`
 	Title         string  `json:"title,omitempty"`

@@ -91,7 +91,7 @@ describe("OrgDirectoryView", () => {
             },
             {
               mailbox_id: 102,
-              email: "bob@acme.test",
+              address: "bob@acme.test",
               display_name: "Bob Li",
               title: "Product Manager",
               department_id: 1,
@@ -130,6 +130,18 @@ describe("OrgDirectoryView", () => {
     );
     expect(mailLink).toBeTruthy();
     expect(taskLink).toBeTruthy();
+
+    const bobCard = screen.getByTestId("colleague-card-102");
+    expect(
+      bobCard.querySelector(
+        'a[href="/workspace/mail/compose?to=bob%40acme.test"]',
+      ),
+    ).toBeTruthy();
+    expect(
+      bobCard.querySelector(
+        'a[href="/workspace/tasks?assignee=bob%40acme.test"]',
+      ),
+    ).toBeTruthy();
   });
 
   it("filters colleagues by search query, department, and group", async () => {

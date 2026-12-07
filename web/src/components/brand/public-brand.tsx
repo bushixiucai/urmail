@@ -56,7 +56,7 @@ export function BrandAppearance({
   applyTitle?: boolean;
 }) {
   useEffect(() => {
-    const previousTitle = document.title;
+    const previousTitle = applyTitle ? document.title : null;
     const icon = document.createElement("link");
     icon.rel = "icon";
     const favicon = safeBrandURL(brand?.favicon_url);
@@ -67,9 +67,11 @@ export function BrandAppearance({
     if (applyTitle && brand?.name) document.title = brand.name;
     return () => {
       icon.remove();
-      document.title = previousTitle;
+      if (applyTitle && previousTitle !== null) {
+        document.title = previousTitle;
+      }
     };
-  }, [brand]);
+  }, [brand, applyTitle]);
   return applyTheme ? (
     <ThemeInjector
       theme={

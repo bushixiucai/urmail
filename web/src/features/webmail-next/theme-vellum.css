@@ -173,8 +173,14 @@
 }
 
 /* Axis 1: Sidebar layout */
-.webmail-vellum-root[data-layout-sidebar="full"] .vellum-sidebar {
+.webmail-vellum-root[data-layout-sidebar="full"]
+  .vellum-sidebar:not([data-collapsed="true"]) {
   width: 14rem;
+}
+
+.webmail-vellum-root .vellum-sidebar[data-collapsed="true"] {
+  width: 4rem;
+  min-width: 4rem;
 }
 
 .webmail-vellum-root[data-layout-sidebar="rail"] .vellum-sidebar {

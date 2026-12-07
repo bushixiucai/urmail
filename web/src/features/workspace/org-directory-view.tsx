@@ -39,7 +39,8 @@ export interface DirectoryGroup {
 
 export interface DirectoryMember {
   mailbox_id: number;
-  email: string;
+  email?: string;
+  address?: string;
   display_name?: string;
   title?: string;
   department_id?: number | null;
@@ -189,9 +190,10 @@ export function OrgDirectoryView() {
         return false;
       }
       if (!q) return true;
+      const email = (member.email || member.address || "").toLowerCase();
       return (
         (member.display_name ?? "").toLowerCase().includes(q) ||
-        member.email.toLowerCase().includes(q) ||
+        email.includes(q) ||
         (member.title ?? "").toLowerCase().includes(q) ||
         (member.department_name ?? "").toLowerCase().includes(q)
       );
@@ -384,26 +386,27 @@ export function OrgDirectoryView() {
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {filteredMembers.map((member) => {
-                const displayName = member.display_name || member.email;
-                const composeHref = `/workspace/mail/compose?to=${encodeURIComponent(member.email)}`;
-                const taskHref = `/workspace/tasks?assignee=${encodeURIComponent(member.email)}`;
+                const email = (member.email || member.address || "").trim();
+                const displayName = member.display_name || email;
+                const composeHref = `/workspace/mail/compose?to=${encodeURIComponent(email)}`;
+                const taskHref = `/workspace/tasks?assignee=${encodeURIComponent(email)}`;
                 return (
                   <Card
-                    key={member.mailbox_id}
+                    key={member.mailbox_id || email}
                     data-testid={`colleague-card-${member.mailbox_id}`}
                     className="border-border"
                   >
                     <CardContent className="p-4 space-y-3">
                       <div className="flex items-start gap-3">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-                          {initialsFor(member.display_name, member.email)}
+                          {initialsFor(member.display_name, email)}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium text-sm text-foreground">
                             {displayName}
                           </div>
                           <div className="truncate text-xs text-muted-foreground">
-                            {member.email}
+                            {email}
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             {member.title && (

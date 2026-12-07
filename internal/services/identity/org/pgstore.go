@@ -481,6 +481,7 @@ func (s *PGStore) GetMailboxSummary(ctx context.Context, mailboxID int64) (*Dire
 	if err != nil {
 		return nil, mapPGError(err)
 	}
+	m.Email = m.Address
 	return &m, nil
 }
 
@@ -541,6 +542,7 @@ func (s *PGStore) ListActiveDirectoryMembers(
 		if err := rows.Scan(&m.MailboxID, &m.DomainID, &m.Address, &m.DisplayName, &m.DepartmentIDs, &m.Title); err != nil {
 			return nil, err
 		}
+		m.Email = m.Address
 		out = append(out, m)
 	}
 	return out, rows.Err()

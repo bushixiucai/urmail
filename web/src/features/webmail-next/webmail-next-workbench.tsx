@@ -761,6 +761,7 @@ export function WebmailNextWorkbench({
 
   useEffect(() => {
     if (
+      activeModule === "mail" &&
       mailSources.length > 0 &&
       mailSourceAccounts.length > 0 &&
       !routeParams.has("folder") &&
@@ -777,6 +778,7 @@ export function WebmailNextWorkbench({
       );
     }
   }, [
+    activeModule,
     mailSources.length,
     mailSourceAccounts.length,
     routeParams,
@@ -3664,12 +3666,15 @@ export function WebmailNextWorkbench({
       data-layout-compose={composeLayoutOption}
     >
       {/* FE-001 platform brand consumption: the title is unified by the effect above (unread prefix + brand name); theme and favicon inject via BrandAppearance. */}
-      <BrandAppearance brand={effectiveBrand} applyTitle={false} />
+      {!embeddedInWorkspace && (
+        <BrandAppearance brand={effectiveBrand} applyTitle={false} />
+      )}
       {/* select-none stays on navigation, list rows and controls (they opt in
           individually); the reading-pane body must stay text-selectable for
           copy, so the workbench root must not disable selection globally. */}
       {/* 1. Global Header */}
-      <WebmailHeader
+      {!(embeddedInWorkspace && activeModule !== "mail") && (
+        <WebmailHeader
         embeddedInWorkspace={embeddedInWorkspace}
         onLogout={logout}
         onOpenCommands={() => setIsCommandPaletteOpen(true)}
@@ -3717,6 +3722,7 @@ export function WebmailNextWorkbench({
           setDesktopLayout(desktopLayout === "split" ? "list" : "split")
         }
       />
+      )}
 
       {bulk.feedback}
       {/* Vacation Active Top Banner */}
@@ -3770,6 +3776,7 @@ export function WebmailNextWorkbench({
         {activeModule === "calendar" ? (
           <WebmailCalendarWorkspace
             onBackToMail={() => setActiveModule("mail")}
+            hideBackToMail={embeddedInWorkspace}
           />
         ) : activeModule === "contacts" ? (
           <WebmailContactsWorkspace
