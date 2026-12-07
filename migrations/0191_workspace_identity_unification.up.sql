@@ -12,7 +12,7 @@ SET mailbox_id = m.id,
     updated_at = now()
 FROM public.users u
 JOIN public.mailboxes m
-  ON lower(m.email) = lower(u.email)
+  ON lower(m.address) = lower(u.email)
  AND m.status = 'active'
 WHERE ap.user_id = u.id
   AND ap.mailbox_id IS NULL;
