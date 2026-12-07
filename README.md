@@ -1,14 +1,18 @@
 # urMail
 
-Self-hosted, single-platform multi-domain mail suite packaged as a single **PostgreSQL 16 + Docker Compose** stack (`urmaild`, `urmail-gateway`, `urmail-plugin-telegram`, `urmail-agent`, `urmail-signer`, `postfix`, `dovecot`, `caddy`, `postgres`), with an optional `observability` profile (`prometheus`, `alertmanager`, `grafana`, `node-exporter`).
+Self-hosted, **mailbox-identity team workspace** built on a **PostgreSQL 16 + Docker Compose** mail suite (`urmaild`, `urmail-gateway`, `urmail-plugin-host`, `urmail-agent`, `urmail-signer`, `postfix`, `dovecot`, `caddy`, `postgres`), with an optional `observability` profile (`prometheus`, `alertmanager`, `grafana`, `node-exporter`).
 
 > **Production Scope**: Official production support targets **Docker Compose with PostgreSQL 16**. Experimental SQLite single-engine tooling and `reverse-migrate` utilities remain internal/experimental and are not supported for production deployments.
 
 ## Highlights
 
-- **Single-Platform Multi-Domain & Granular RBAC**: Unified `/console` admin workspace supporting multiple owned domains, 5 built-in admin role presets (`super_admin`, `mail_admin`, `ops_admin`, `security_auditor`, `marketing_admin`) with 32 granular module permissions, optional per-domain admin scoping (`all` / `selected`), and PostgreSQL Row-Level Security (RLS).
-- **Open API & Official Telegram Bot Plugin**: `/api/open/v1` REST API (`urk_` API keys, `urp_` PATs, OAuth 2.1, Standard Webhooks, built-in SSO/LDAP) and the official out-of-container `telegram-bot` plugin (Webhook / Long Polling, real IMAP/SMTP & AI summary integration, Push 2FA approvals, and ops/admin alerts).
-- **Vellum Webmail v2**: Fast indexed conversation threading (tested on 38,000+ message mailboxes), instant non-blocking read marking with inline PG flag sync, sanitized HTML iframe rendering, 3-pane Contacts & directory, and 4-view Calendar with RSVP invites.
+- **Mailbox-Identity Team Workspace** *(evolving from Vellum Webmail v2)*:
+  - **Shipped**: Fast indexed conversation threading (tested on 38,000+ message mailboxes), instant non-blocking read marking with inline PG flag sync, sanitized HTML iframe rendering, Contacts, and 4-view Calendar with RSVP invites.
+  - **Planned (W1–W4)**: Unified mailbox identity (admins are RBAC-scoped mailbox users with mandatory console MFA), unified `/workspace` shell (`/webmail*` 301-redirected), organization directory (department tree + groups optionally bound to mailing lists/aliases), and built-in **Tasks** & **Notes** core apps.
+- **Single-Platform Multi-Domain & Granular RBAC**: Unified `/console` admin workspace supporting multiple owned domains, 5 built-in admin role presets (`super_admin`, `mail_admin`, `ops_admin`, `security_auditor`, `marketing_admin`) with granular module permissions, optional per-domain admin scoping (`all` / `selected`), and PostgreSQL Row-Level Security (RLS).
+- **WASM Plugin Ecosystem & Sandbox Apps**:
+  - **Shipped**: `/api/open/v1` REST API (`urk_` API keys, `urp_` PATs, OAuth 2.1, Standard Webhooks, built-in SSO/LDAP) and signed `.urplug` WASM plugins (`telegram-bot`, `urmail-ai`, `external-mail`).
+  - **Planned (W5–W6)**: Two-tier plugin enablement (admin visibility policies by domain/department/group + member self-add & delegated scope consent), opaque-origin sandboxed `<iframe>` micro-frontends (`workspace.*` slots + `postMessage` Host Bridge), and a third-party app SDK.
 - **Encrypted Offsite Backups**: `age`-encrypted 4-artifact complete backups (`pg_dump`, config, Maildir, Postfix queue) to S3-compatible storage with pre-upgrade fresh-backup preflight checks.
 
 ## Quick Start (Fresh Linux Server)
