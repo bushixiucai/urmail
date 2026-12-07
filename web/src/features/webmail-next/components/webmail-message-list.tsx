@@ -1778,7 +1778,7 @@ export function ExternalMailListView({
 
   return (
     <div
-      data-testid="external-mail-list-view"
+      data-testid="mail-source-list-view"
       className="h-full flex flex-col bg-[var(--vellum-surface)]"
     >
       <div className="px-3 py-2.5 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 shrink-0">

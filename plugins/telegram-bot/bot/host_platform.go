@@ -584,6 +584,17 @@ func (b *HostAPIBackend) LoadCachedConfig(ctx context.Context) (PluginConfigData
 	if cfg.ContentPolicy == "" && self.ContentPolicy != "" {
 		cfg.ContentPolicy = ContentPolicy(self.ContentPolicy)
 	}
+	if strings.TrimSpace(cfg.MiniAppURL) == "" {
+		var site struct {
+			BaseURL string `json:"base_url"`
+		}
+		if _, siteErr := b.doAPI(ctx, "GET", "/api/plugin/v1/self/site", nil, &site); siteErr == nil {
+			base := strings.TrimRight(strings.TrimSpace(site.BaseURL), "/")
+			if strings.HasPrefix(base, "https://") {
+				cfg.MiniAppURL = base + "/tg-app"
+			}
+		}
+	}
 	_ = b.SaveCachedConfig(ctx, cfg)
 	return cfg, nil
 }

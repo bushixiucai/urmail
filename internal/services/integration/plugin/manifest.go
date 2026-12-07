@@ -369,7 +369,7 @@ func (m Manifest) SupportsAccountLinking() bool {
 	if m.AccountLinking != nil {
 		return *m.AccountLinking
 	}
-	return len(m.DelegatedScopes) > 0 && m.ID != "urmail-ai"
+	return len(m.DelegatedScopes) > 0
 }
 
 // HighRiskScopes derives the high-risk subset of scopes and delegated_scopes

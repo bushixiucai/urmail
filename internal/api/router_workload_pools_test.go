@@ -41,8 +41,8 @@ func TestWorkloadAndProbeRoutesRemainAuthenticated(t *testing.T) {
 		{"GET", "/api/v1/marketing/campaigns/1/preview"},
 		{"GET", "/api/v1/marketing/campaigns/1/report"},
 		{"POST", "/api/v1/marketing/suppressions"},
-		{"GET", "/api/v1/mailbox/ai/target"},
-		{"POST", "/api/v1/mailbox/ai/assist"},
+		{"GET", "/api/v1/mailbox/plugins"},
+		{"POST", "/api/v1/mailbox/capabilities/ai.assistant@1/v1/mailbox/assist"},
 		{"GET", "/api/v1/mailbox/folders"},
 	}
 	for _, route := range routes {

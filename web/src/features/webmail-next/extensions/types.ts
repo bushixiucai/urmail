@@ -133,6 +133,7 @@ export interface WebmailMailSourceContribution {
 
 export interface WebmailExtension {
   pluginId: string;
+  capability?: string;
   settingsTabs?: WebmailSettingsTabContribution[];
   mailSources?: WebmailMailSourceContribution[];
   onMount?: () => void | (() => void);

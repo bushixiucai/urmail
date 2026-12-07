@@ -1,5 +1,5 @@
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
-import "@/plugins/external-mail";
+import "./extensions/mail-source";
 import { WebmailNextWorkbench } from "./webmail-next-workbench";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import { WebmailSessionExpiredBanner } from "./components/webmail-session-expired-banner";

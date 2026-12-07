@@ -444,17 +444,6 @@ func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string
 	if len(plain) > 0 {
 		_ = json.Unmarshal(plain, &cfgMap)
 	}
-	if pl.ID == "telegram-bot" {
-		if rawMini, _ := cfgMap["mini_app_url"].(string); strings.TrimSpace(rawMini) == "" {
-			host := strings.TrimSpace(os.Getenv("URMAIL_GRAFANA_HOSTNAME"))
-			if host == "" {
-				host = strings.TrimSpace(os.Getenv("URMAIL_MYHOSTNAME"))
-			}
-			if host != "" && host != "urmail.local" {
-				cfgMap["mini_app_url"] = "https://" + host + "/tg-app"
-			}
-		}
-	}
 	policy, _ := cfgMap["content_policy"].(string)
 	if policy == "" {
 		policy = ContentPolicyNotifyOnly
@@ -1879,10 +1868,11 @@ func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID
 	if s == nil || s.plugins == nil || s.mail == nil {
 		return PluginSummarizeResult{}, errors.New("ai summarizer unavailable")
 	}
-	pl, err := s.plugins.GetPlugin(ctx, "urmail-ai")
-	if err != nil || !pl.Enabled {
-		return PluginSummarizeResult{}, errors.New("urmail-ai plugin is disabled")
+	providers, err := s.plugins.ListCapabilityProviders(ctx, "ai.assistant@1", 0)
+	if err != nil || len(providers) == 0 {
+		return PluginSummarizeResult{}, errors.New("ai.assistant@1 capability unavailable")
 	}
+	targetPluginID := providers[0].PluginID
 	msg, err := s.mail.GetMessage(ctx, mailboxID, uid, PluginGetMessageOpts{
 		Folder:   req.Folder,
 		MarkSeen: "0",
@@ -1916,7 +1906,7 @@ func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:18082"
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/_internal/call/urmail-ai", bytes.NewReader(callReq))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/_internal/call/"+url.PathEscape(targetPluginID), bytes.NewReader(callReq))
 	if err != nil {
 		return PluginSummarizeResult{}, err
 	}
@@ -1946,7 +1936,7 @@ func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID
 		return PluginSummarizeResult{}, err
 	}
 	if pluginResp.Status < 200 || pluginResp.Status >= 300 {
-		return PluginSummarizeResult{}, fmt.Errorf("urmail-ai returned HTTP %d", pluginResp.Status)
+		return PluginSummarizeResult{}, fmt.Errorf("ai capability provider %s returned HTTP %d", targetPluginID, pluginResp.Status)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(pluginResp.BodyB64)
 	if err != nil {

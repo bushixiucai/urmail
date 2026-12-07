@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
@@ -74,7 +74,7 @@ func TestManifestV2Valid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest: %v", err)
 	}
-	if m.ID != "telegram-bot" || m.Publisher != "urmail-official" || m.MinHostVersion != "1.0.0" {
+	if m.SchemaVersion != 3 || m.ID != "telegram-bot" || m.Publisher != "urmail-official" || m.Compatibility == nil {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB != 64 || m.Wasm.TickTimeoutMS != 35000 || m.Wasm.MaxInstances != 8 {
@@ -147,12 +147,13 @@ func TestWASMCompileAndHostLoad(t *testing.T) {
 	defer manager.Close(context.Background())
 
 	err = manager.LoadOrUpdate(context.Background(), pluginhost.PluginSpec{
-		PluginID:       "telegram-bot",
-		Version:        mv2.Version,
-		Digest:         "wasm-test-digest",
-		Enabled:        true,
-		Contents:       &pluginhost.URPlugContents{Manifest: mv2, WasmBytes: wasmBytes},
-		ApprovedHosts:  []string{"api.telegram.org"},
+		PluginID:                 "telegram-bot",
+		Version:                  mv2.Version,
+		Digest:                   "wasm-test-digest",
+		Enabled:                  true,
+		Contents:                 &pluginhost.URPlugContents{Manifest: mv2, WasmBytes: wasmBytes},
+		ApprovedHostCapabilities: []string{"core:api@1", "core:kv@1", "net:http@1"},
+		ApprovedHosts:            []string{"api.telegram.org"},
 		GatewayURL:     gwSrv.URL,
 		OutboundClient: outboundClient,
 		SSRFGuard: &ssrf.Guard{

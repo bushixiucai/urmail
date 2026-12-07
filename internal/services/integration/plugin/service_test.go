@@ -915,8 +915,7 @@ func TestManifestSupportsAccountLinking(t *testing.T) {
 	}{
 		{"explicit true", Manifest{ID: "custom", AccountLinking: &yes}, true},
 		{"explicit false overrides delegated_scopes", Manifest{ID: "custom", AccountLinking: &no, DelegatedScopes: []string{"mail:read"}}, false},
-		{"nil fallback excludes urmail-ai", Manifest{ID: "urmail-ai", DelegatedScopes: []string{"mail:read"}}, false},
-		{"nil fallback allows telegram-bot", Manifest{ID: "telegram-bot", DelegatedScopes: []string{"mail:read"}}, true},
+		{"nil fallback with delegated_scopes returns true", Manifest{ID: "any-plugin", DelegatedScopes: []string{"mail:read"}}, true},
 		{"nil fallback empty delegated_scopes", Manifest{ID: "other"}, false},
 	}
 	for _, tc := range cases {

@@ -27,6 +27,33 @@ export interface ActiveMailboxPlugin {
   version?: string;
 }
 
+export interface MailboxCapabilityProvider {
+  plugin_id?: string;
+  id?: string;
+  enabled?: boolean;
+}
+
+export type MailboxCapabilitiesMap = Record<
+  string,
+  MailboxCapabilityProvider[] | string[] | boolean
+>;
+
+export function isCapabilityAvailable(
+  capabilities: MailboxCapabilitiesMap | null | undefined,
+  capability: string,
+): boolean {
+  if (!capabilities) return false;
+  const entry = capabilities[capability];
+  if (Array.isArray(entry)) {
+    return entry.some((provider) =>
+      typeof provider === "string"
+        ? provider.length > 0
+        : provider?.enabled !== false,
+    );
+  }
+  return Boolean(entry);
+}
+
 export async function fetchActiveMailboxPlugins(): Promise<
   ActiveMailboxPlugin[]
 > {
@@ -41,6 +68,20 @@ export async function fetchActiveMailboxPlugins(): Promise<
   }
 }
 
+export async function fetchMailboxPluginCapabilities(): Promise<MailboxCapabilitiesMap> {
+  if (!hasMailboxSession()) return {};
+  try {
+    const res = await mailboxRequest<{
+      capabilities?: MailboxCapabilitiesMap;
+    }>("/api/v1/mailbox/plugins");
+    return res.capabilities && typeof res.capabilities === "object"
+      ? res.capabilities
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function useActiveWebmailExtensions(enabled = true): {
   extensions: WebmailExtension[];
   loading: boolean;
@@ -50,7 +91,14 @@ export function useActiveWebmailExtensions(enabled = true): {
     getRegisteredWebmailExtensions(),
   );
   const [activeIds, setActiveIds] = useState<Set<string> | null>(null);
+  const [activeCapabilities, setActiveCapabilities] =
+    useState<MailboxCapabilitiesMap | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+
+  const hasCapabilityExtensions = useMemo(
+    () => registered.some((ext) => Boolean(ext.capability)),
+    [registered],
+  );
 
   useEffect(() => {
     const sync = () => setRegistered(getRegisteredWebmailExtensions());
@@ -63,12 +111,19 @@ export function useActiveWebmailExtensions(enabled = true): {
   const refresh = async () => {
     if (!enabled || !hasMailboxSession()) {
       setActiveIds(new Set());
+      setActiveCapabilities({});
       return;
     }
     setLoading(true);
     try {
-      const plugins = await fetchActiveMailboxPlugins();
+      const [plugins, capabilities] = await Promise.all([
+        fetchActiveMailboxPlugins(),
+        hasCapabilityExtensions
+          ? fetchMailboxPluginCapabilities()
+          : Promise.resolve<MailboxCapabilitiesMap>({}),
+      ]);
       setActiveIds(new Set(plugins.map((p) => p.id)));
+      setActiveCapabilities(capabilities);
     } finally {
       setLoading(false);
     }
@@ -78,13 +133,20 @@ export function useActiveWebmailExtensions(enabled = true): {
     let cancelled = false;
     if (!enabled || !hasMailboxSession()) {
       setActiveIds(new Set());
+      setActiveCapabilities({});
       return;
     }
     setLoading(true);
-    void fetchActiveMailboxPlugins()
-      .then((plugins) => {
+    void Promise.all([
+      fetchActiveMailboxPlugins(),
+      hasCapabilityExtensions
+        ? fetchMailboxPluginCapabilities()
+        : Promise.resolve<MailboxCapabilitiesMap>({}),
+    ])
+      .then(([plugins, capabilities]) => {
         if (!cancelled) {
           setActiveIds(new Set(plugins.map((p) => p.id)));
+          setActiveCapabilities(capabilities);
         }
       })
       .finally(() => {
@@ -93,12 +155,16 @@ export function useActiveWebmailExtensions(enabled = true): {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, hasCapabilityExtensions]);
 
   const extensions = useMemo(() => {
-    if (!activeIds || activeIds.size === 0) return [];
-    return registered.filter((ext) => activeIds.has(ext.pluginId));
-  }, [registered, activeIds]);
+    return registered.filter((ext) => {
+      if (ext.capability) {
+        return isCapabilityAvailable(activeCapabilities, ext.capability);
+      }
+      return activeIds ? activeIds.has(ext.pluginId) : false;
+    });
+  }, [registered, activeIds, activeCapabilities]);
 
   useEffect(() => {
     const cleanups: Array<() => void> = [];

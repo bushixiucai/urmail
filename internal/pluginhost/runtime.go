@@ -219,6 +219,7 @@ type URPlugContents struct {
 	Manifest    ManifestV2
 	WasmBytes   []byte
 	StaticFiles map[string]StaticFile
+	UIFiles     map[string]StaticFile
 	I18nFiles   map[string][]byte
 	Signature   string
 }
@@ -237,6 +238,7 @@ func ExtractURPlug(pkgBytes []byte) (*URPlugContents, error) {
 	tr := tar.NewReader(gz)
 	out := &URPlugContents{
 		StaticFiles: make(map[string]StaticFile),
+		UIFiles:     make(map[string]StaticFile),
 		I18nFiles:   make(map[string][]byte),
 	}
 
@@ -282,6 +284,11 @@ func ExtractURPlug(pkgBytes []byte) (*URPlugContents, error) {
 			rel := strings.TrimPrefix(clean, "static/")
 			if rel != "" {
 				out.StaticFiles[rel] = NewStaticFile(rel, data)
+			}
+		case strings.HasPrefix(clean, "ui/"):
+			rel := strings.TrimPrefix(clean, "ui/")
+			if rel != "" {
+				out.UIFiles[rel] = NewStaticFile(rel, data)
 			}
 		case strings.HasPrefix(clean, "i18n/"):
 			rel := strings.TrimPrefix(clean, "i18n/")

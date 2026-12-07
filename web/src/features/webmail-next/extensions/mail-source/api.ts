@@ -1,10 +1,17 @@
 import { ApiRequestError } from "@/lib/api/client";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
-import type { ExternalProvider, ExternalTlsMode } from "./presets";
+import {
+  fetchMailboxPluginCapabilities,
+  isCapabilityAvailable,
+} from "../registry";
+import type { MailSourceProvider, MailSourceTlsMode } from "./presets";
 
-export type ExternalAuthStatus = "ok" | "reauth_required" | "error";
+export const MAIL_SOURCE_CAPABILITY = "mail.source@1";
+const MAIL_SOURCE_CAPABILITY_BASE = `/api/v1/mailbox/capabilities/${MAIL_SOURCE_CAPABILITY}`;
 
-export interface ExternalMailStatus {
+export type MailSourceAccountAuthStatus = "ok" | "reauth_required" | "error";
+
+export interface MailSourceStatus {
   enabled: boolean;
   allow_user_binding: boolean;
   max_accounts_per_mailbox?: number;
@@ -18,47 +25,47 @@ export interface ExternalMailStatus {
   sync_window_days?: number;
 }
 
-export interface ExternalAddress {
+export interface MailSourceApiAddress {
   name?: string;
   email: string;
 }
 
-export interface ExternalAccount {
+export interface MailSourceApiAccount {
   id: string;
   mailbox_id?: number;
-  provider: ExternalProvider | string;
+  provider: MailSourceProvider | string;
   email: string;
   display_name?: string;
   enabled: boolean;
   imap_host?: string;
   imap_port?: number;
-  imap_tls_mode?: ExternalTlsMode | string;
+  imap_tls_mode?: MailSourceTlsMode | string;
   smtp_host?: string;
   smtp_port?: number;
-  smtp_tls_mode?: ExternalTlsMode | string;
+  smtp_tls_mode?: MailSourceTlsMode | string;
   username?: string;
   has_credentials?: boolean;
-  auth_status?: ExternalAuthStatus | string;
+  auth_status?: MailSourceAccountAuthStatus | string;
   last_sync_unix?: number;
   last_error?: string;
 }
 
-export interface ExternalAccountInput {
-  provider?: ExternalProvider | string;
+export interface MailSourceAccountInput {
+  provider?: MailSourceProvider | string;
   email: string;
   display_name?: string;
   enabled?: boolean;
   imap_host?: string;
   imap_port?: number;
-  imap_tls_mode?: ExternalTlsMode | string;
+  imap_tls_mode?: MailSourceTlsMode | string;
   smtp_host?: string;
   smtp_port?: number;
-  smtp_tls_mode?: ExternalTlsMode | string;
+  smtp_tls_mode?: MailSourceTlsMode | string;
   username?: string;
   password?: string;
 }
 
-export interface ExternalAccountTestResult {
+export interface MailSourceAccountTestResult {
   ok: boolean;
   imap_ok?: boolean;
   smtp_ok?: boolean;
@@ -66,7 +73,7 @@ export interface ExternalAccountTestResult {
   message?: string;
 }
 
-export interface ExternalFolder {
+export interface MailSourceApiFolder {
   id: string;
   name: string;
   delimiter?: string;
@@ -77,7 +84,7 @@ export interface ExternalFolder {
   uid_validity?: number;
 }
 
-export interface ExternalAttachmentMeta {
+export interface MailSourceApiAttachmentMeta {
   part_id: string;
   filename: string;
   content_type: string;
@@ -86,7 +93,7 @@ export interface ExternalAttachmentMeta {
   inline?: boolean;
 }
 
-export interface ExternalMessageSummary {
+export interface MailSourceApiMessageSummary {
   linked_account_id?: number;
   account_id?: string;
   provider?: string;
@@ -95,8 +102,8 @@ export interface ExternalMessageSummary {
   thread_id?: string;
   folder_labels?: string[];
   subject: string;
-  from?: ExternalAddress[];
-  to?: ExternalAddress[];
+  from?: MailSourceApiAddress[];
+  to?: MailSourceApiAddress[];
   snippet?: string;
   flags?: string[];
   read: boolean;
@@ -110,41 +117,41 @@ export interface ExternalMessageSummary {
   uid_validity?: number;
 }
 
-export interface ExternalMessageDetail extends ExternalMessageSummary {
-  cc?: ExternalAddress[];
-  bcc?: ExternalAddress[];
-  reply_to?: ExternalAddress[];
+export interface MailSourceApiMessageDetail extends MailSourceApiMessageSummary {
+  cc?: MailSourceApiAddress[];
+  bcc?: MailSourceApiAddress[];
+  reply_to?: MailSourceApiAddress[];
   text_body?: string;
   html_body?: string;
-  attachments?: ExternalAttachmentMeta[];
+  attachments?: MailSourceApiAttachmentMeta[];
 }
 
-export interface ExternalUnifiedMessage extends ExternalMessageSummary {
+export interface MailSourceUnifiedMessage extends MailSourceApiMessageSummary {
   account_id: string;
   provider: string;
   account_email: string;
   sort_unix: number;
 }
 
-export interface ExternalUnifiedInboxResponse {
-  messages: ExternalUnifiedMessage[];
+export interface MailSourceUnifiedInboxResponse {
+  messages: MailSourceUnifiedMessage[];
   total: number;
   has_more: boolean;
 }
 
-export interface ExternalListMessagesResponse {
-  messages: ExternalMessageSummary[];
+export interface MailSourceListMessagesResponse {
+  messages: MailSourceApiMessageSummary[];
   next_cursor?: string;
   total: number;
 }
 
-export interface ExternalOutgoingAttachment {
+export interface MailSourceOutgoingAttachment {
   filename: string;
   content_type: string;
   content_b64: string;
 }
 
-export interface ExternalSendMessagePayload {
+export interface MailSourceSendMessagePayload {
   from?: string;
   to: string[];
   cc?: string[];
@@ -153,12 +160,12 @@ export interface ExternalSendMessagePayload {
   text_body?: string;
   html_body?: string;
   in_reply_to?: string;
-  attachments?: ExternalOutgoingAttachment[];
+  attachments?: MailSourceOutgoingAttachment[];
 }
 
-export function resolveExternalAuthStatus(
-  account: ExternalAccount,
-): ExternalAuthStatus {
+export function resolveMailSourceAuthStatus(
+  account: MailSourceApiAccount,
+): MailSourceAccountAuthStatus {
   if (
     account.auth_status === "ok" ||
     account.auth_status === "reauth_required" ||
@@ -181,10 +188,14 @@ export function resolveExternalAuthStatus(
   return "error";
 }
 
-export async function getExternalStatus(): Promise<ExternalMailStatus> {
+export async function getMailSourceStatus(): Promise<MailSourceStatus> {
+  const capabilities = await fetchMailboxPluginCapabilities();
+  if (!isCapabilityAvailable(capabilities, MAIL_SOURCE_CAPABILITY)) {
+    return { enabled: false, allow_user_binding: false };
+  }
   try {
-    const res = await mailboxRequest<ExternalMailStatus>(
-      "/api/v1/mailbox/external/status",
+    const res = await mailboxRequest<MailSourceStatus>(
+      `${MAIL_SOURCE_CAPABILITY_BASE}/status`,
     );
     return {
       ...res,
@@ -206,18 +217,20 @@ export async function getExternalStatus(): Promise<ExternalMailStatus> {
   }
 }
 
-export async function listExternalAccounts(): Promise<ExternalAccount[]> {
-  const res = await mailboxRequest<{ accounts?: ExternalAccount[] }>(
-    "/api/v1/mailbox/external/accounts",
+export async function listMailSourceAccounts(): Promise<
+  MailSourceApiAccount[]
+> {
+  const res = await mailboxRequest<{ accounts?: MailSourceApiAccount[] }>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts`,
   );
   return res.accounts ?? [];
 }
 
-export async function testExternalAccount(
-  payload: ExternalAccountInput,
-): Promise<ExternalAccountTestResult> {
-  return mailboxRequest<ExternalAccountTestResult>(
-    "/api/v1/mailbox/external/accounts/test",
+export async function testMailSourceAccount(
+  payload: MailSourceAccountInput,
+): Promise<MailSourceAccountTestResult> {
+  return mailboxRequest<MailSourceAccountTestResult>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/test`,
     {
       method: "POST",
       body: payload,
@@ -225,59 +238,57 @@ export async function testExternalAccount(
   );
 }
 
-export async function createExternalAccount(
-  payload: ExternalAccountInput,
-): Promise<ExternalAccount> {
-  const res = await mailboxRequest<{ account?: ExternalAccount } & ExternalAccount>(
-    "/api/v1/mailbox/external/accounts",
-    {
-      method: "POST",
-      body: payload,
-    },
-  );
+export async function createMailSourceAccount(
+  payload: MailSourceAccountInput,
+): Promise<MailSourceApiAccount> {
+  const res = await mailboxRequest<
+    { account?: MailSourceApiAccount } & MailSourceApiAccount
+  >(`${MAIL_SOURCE_CAPABILITY_BASE}/accounts`, {
+    method: "POST",
+    body: payload,
+  });
   return res.account ?? res;
 }
 
-export async function updateExternalAccount(
+export async function updateMailSourceAccount(
   id: string,
-  payload: Partial<ExternalAccountInput>,
-): Promise<ExternalAccount> {
-  const res = await mailboxRequest<{ account?: ExternalAccount } & ExternalAccount>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(id)}`,
-    {
-      method: "PATCH",
-      body: payload,
-    },
-  );
+  payload: Partial<MailSourceAccountInput>,
+): Promise<MailSourceApiAccount> {
+  const res = await mailboxRequest<
+    { account?: MailSourceApiAccount } & MailSourceApiAccount
+  >(`${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: payload,
+  });
   return res.account ?? res;
 }
 
-export async function deleteExternalAccount(id: string): Promise<void> {
+export async function deleteMailSourceAccount(id: string): Promise<void> {
   await mailboxRequest<{ ok?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(id)}`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(id)}`,
     {
       method: "DELETE",
     },
   );
 }
 
-export async function syncExternalAccount(
+export async function syncMailSourceAccount(
   id: string,
 ): Promise<{ ok: boolean; synced?: number; error?: string }> {
   return mailboxRequest<{ ok: boolean; synced?: number; error?: string }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(id)}/sync`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(id)}/sync`,
     {
       method: "POST",
     },
   );
 }
 
-export async function startExternalOAuth(
+export async function startMailSourceOAuth(
   provider: "gmail" | "msgraph",
   redirectUri?: string,
 ): Promise<{ auth_url: string; state?: string }> {
   return mailboxRequest<{ auth_url: string; state?: string }>(
-    "/api/v1/mailbox/external/oauth/start",
+    `${MAIL_SOURCE_CAPABILITY_BASE}/oauth/start`,
     {
       method: "POST",
       body: {
@@ -288,29 +299,34 @@ export async function startExternalOAuth(
   );
 }
 
-export async function completeExternalOAuth(
+export async function completeMailSourceOAuth(
   code: string,
   state: string,
-): Promise<{ account: ExternalAccount }> {
-  return mailboxRequest<{ account: ExternalAccount }>(
-    "/api/v1/mailbox/external/oauth/callback",
+  pluginOAuthId?: string,
+): Promise<{ account: MailSourceApiAccount }> {
+  return mailboxRequest<{ account: MailSourceApiAccount }>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/oauth/callback`,
     {
       method: "POST",
-      body: { code, state },
+      body: {
+        code,
+        state,
+        ...(pluginOAuthId ? { plugin_oauth_id: pluginOAuthId } : {}),
+      },
     },
   );
 }
 
-export async function listExternalFolders(
+export async function listMailSourceFolders(
   accountId: string,
-): Promise<ExternalFolder[]> {
-  const res = await mailboxRequest<{ folders?: ExternalFolder[] }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/folders`,
+): Promise<MailSourceApiFolder[]> {
+  const res = await mailboxRequest<{ folders?: MailSourceApiFolder[] }>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/folders`,
   );
   return res.folders ?? [];
 }
 
-export async function listExternalMessages(
+export async function listMailSourceMessages(
   accountId: string,
   params: {
     folder?: string;
@@ -319,7 +335,7 @@ export async function listExternalMessages(
     limit?: number;
     offset?: number;
   } = {},
-): Promise<ExternalListMessagesResponse> {
+): Promise<MailSourceListMessagesResponse> {
   const search = new URLSearchParams();
   if (params.folder) search.set("folder", params.folder);
   if (params.q) search.set("q", params.q);
@@ -327,8 +343,8 @@ export async function listExternalMessages(
   if (params.limit != null) search.set("limit", String(params.limit));
   if (params.offset != null) search.set("offset", String(params.offset));
   const qs = search.toString();
-  const res = await mailboxRequest<ExternalListMessagesResponse>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages${qs ? `?${qs}` : ""}`,
+  const res = await mailboxRequest<MailSourceListMessagesResponse>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages${qs ? `?${qs}` : ""}`,
   );
   return {
     messages: res.messages ?? [],
@@ -337,30 +353,33 @@ export async function listExternalMessages(
   };
 }
 
-export async function getExternalMessage(
+export async function getMailSourceMessage(
   accountId: string,
   msgId: string,
-): Promise<{ message: ExternalMessageDetail; cached?: boolean }> {
-  return mailboxRequest<{ message: ExternalMessageDetail; cached?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(msgId)}`,
+): Promise<{ message: MailSourceApiMessageDetail; cached?: boolean }> {
+  return mailboxRequest<{
+    message: MailSourceApiMessageDetail;
+    cached?: boolean;
+  }>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(msgId)}`,
   );
 }
 
-export function getExternalAttachmentUrl(
+export function getMailSourceAttachmentUrl(
   accountId: string,
   msgId: string,
   partId: string,
 ): string {
-  return `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(msgId)}/attachments/${encodeURIComponent(partId)}`;
+  return `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(msgId)}/attachments/${encodeURIComponent(partId)}`;
 }
 
-export async function markExternalRead(
+export async function markMailSourceRead(
   accountId: string,
   ids: string[],
   read: boolean,
 ): Promise<void> {
   await mailboxRequest<{ ok?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages/read`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages/read`,
     {
       method: "POST",
       body: { ids, read },
@@ -368,13 +387,13 @@ export async function markExternalRead(
   );
 }
 
-export async function markExternalStarred(
+export async function markMailSourceStarred(
   accountId: string,
   ids: string[],
   starred: boolean,
 ): Promise<void> {
   await mailboxRequest<{ ok?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages/star`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages/star`,
     {
       method: "POST",
       body: { ids, starred },
@@ -382,12 +401,12 @@ export async function markExternalStarred(
   );
 }
 
-export async function deleteExternalMessages(
+export async function deleteMailSourceMessages(
   accountId: string,
   ids: string[],
 ): Promise<void> {
   await mailboxRequest<{ ok?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/messages/delete`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages/delete`,
     {
       method: "POST",
       body: { ids },
@@ -395,12 +414,12 @@ export async function deleteExternalMessages(
   );
 }
 
-export async function sendExternalMessage(
+export async function sendMailSourceMessage(
   accountId: string,
-  payload: ExternalSendMessagePayload,
+  payload: MailSourceSendMessagePayload,
 ): Promise<void> {
   await mailboxRequest<{ ok?: boolean }>(
-    `/api/v1/mailbox/external/accounts/${encodeURIComponent(accountId)}/send`,
+    `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/send`,
     {
       method: "POST",
       body: payload,
@@ -408,22 +427,22 @@ export async function sendExternalMessage(
   );
 }
 
-export async function getUnifiedExternalInbox(
+export async function getUnifiedMailSourceInbox(
   params: {
     folder?: string;
     q?: string;
     limit?: number;
     offset?: number;
   } = {},
-): Promise<ExternalUnifiedInboxResponse> {
+): Promise<MailSourceUnifiedInboxResponse> {
   const search = new URLSearchParams();
   if (params.folder) search.set("folder", params.folder);
   if (params.q) search.set("q", params.q);
   if (params.limit != null) search.set("limit", String(params.limit));
   if (params.offset != null) search.set("offset", String(params.offset));
   const qs = search.toString();
-  const res = await mailboxRequest<ExternalUnifiedInboxResponse>(
-    `/api/v1/mailbox/external/unified-inbox${qs ? `?${qs}` : ""}`,
+  const res = await mailboxRequest<MailSourceUnifiedInboxResponse>(
+    `${MAIL_SOURCE_CAPABILITY_BASE}/unified-inbox${qs ? `?${qs}` : ""}`,
   );
   return {
     messages: res.messages ?? [],

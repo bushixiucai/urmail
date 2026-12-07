@@ -20,6 +20,12 @@ import (
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
+type proxyRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f proxyRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 type stubPluginResolver struct {
 	plugins         map[string]plugin.PluginRecord
 	domainAllowed   map[string]map[int64]bool
@@ -164,7 +170,13 @@ func TestMailboxPluginBridgeRPCDomainDenialAndForwarding(t *testing.T) {
 	if capturedReq.Method != http.MethodPost || capturedReq.Path != "/v1/notes" || capturedReq.Query != "tag=work" {
 		t.Fatalf("unexpected forwarded HTTPRequest: %+v", capturedReq)
 	}
-	if capturedReq.Headers["X-Urmail-Mailbox-ID"] != "42" || capturedReq.Headers["X-Urmail-Tenant-ID"] != "1" || capturedReq.Headers["X-Urmail-Domain"] != "example.com" {
+	if capturedReq.Headers["X-Urmail-Mailbox-ID"] != "42" ||
+		capturedReq.Headers["X-Urmail-Tenant-ID"] != "1" ||
+		capturedReq.Headers["X-Urmail-Domain"] != "example.com" ||
+		capturedReq.Headers["X-Mailbox-ID"] != "42" ||
+		capturedReq.Headers["X-Tenant-ID"] != "1" ||
+		capturedReq.Headers["X-Mailbox-Email"] != "alice@example.com" ||
+		capturedReq.Headers["X-Urmail-Mailbox-Address"] != "alice@example.com" {
 		t.Fatalf("unexpected injected headers: %+v", capturedReq.Headers)
 	}
 }

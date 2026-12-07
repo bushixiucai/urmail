@@ -12,29 +12,30 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { WEBMAIL_EXTENSIONS_REFRESH_EVENT } from "@/features/webmail-next/extensions/registry";
 import {
-  createExternalAccount,
-  deleteExternalAccount,
-  getExternalStatus,
-  listExternalAccounts,
-  resolveExternalAuthStatus,
-  startExternalOAuth,
-  syncExternalAccount,
-  testExternalAccount,
-  updateExternalAccount,
-  type ExternalAccount,
-  type ExternalAccountInput,
-  type ExternalMailStatus,
+  createMailSourceAccount,
+  deleteMailSourceAccount,
+  getMailSourceStatus,
+  listMailSourceAccounts,
+  resolveMailSourceAuthStatus,
+  startMailSourceOAuth,
+  syncMailSourceAccount,
+  testMailSourceAccount,
+  updateMailSourceAccount,
+  type MailSourceAccountInput,
+  type MailSourceApiAccount,
+  type MailSourceStatus,
 } from "./api";
 import {
-  EXTERNAL_SERVER_PRESETS,
-  type ExternalTlsMode,
+  MAIL_SOURCE_SERVER_PRESETS,
+  type MailSourceTlsMode,
 } from "./presets";
 
-interface ExternalAccountsSectionProps {
-  status?: ExternalMailStatus;
-  accounts?: ExternalAccount[];
+interface MailSourceAccountsSectionProps {
+  status?: MailSourceStatus;
+  accounts?: MailSourceApiAccount[];
   onAccountsChanged?: () => Promise<void> | void;
 }
 
@@ -46,16 +47,16 @@ interface FormState {
   password: string;
   imapHost: string;
   imapPort: string;
-  imapTlsMode: ExternalTlsMode;
+  imapTlsMode: MailSourceTlsMode;
   smtpHost: string;
   smtpPort: string;
-  smtpTlsMode: ExternalTlsMode;
+  smtpTlsMode: MailSourceTlsMode;
 }
 
 function emptyForm(presetId = "qq"): FormState {
   const preset =
-    EXTERNAL_SERVER_PRESETS.find((p) => p.id === presetId) ??
-    EXTERNAL_SERVER_PRESETS[EXTERNAL_SERVER_PRESETS.length - 1];
+    MAIL_SOURCE_SERVER_PRESETS.find((p) => p.id === presetId) ??
+    MAIL_SOURCE_SERVER_PRESETS[MAIL_SOURCE_SERVER_PRESETS.length - 1];
   return {
     presetId: preset.id,
     email: "",
@@ -73,11 +74,7 @@ function emptyForm(presetId = "qq"): FormState {
 
 function formatSyncTime(unix?: number): string {
   if (!unix || unix <= 0) return "";
-  try {
-    return new Date(unix * 1000).toLocaleString();
-  } catch {
-    return "";
-  }
+  return formatH23DateTime(new Date(unix * 1000)) ?? "";
 }
 
 function notifyExtensionsChanged() {
@@ -86,25 +83,24 @@ function notifyExtensionsChanged() {
   }
 }
 
-export function ExternalAccountsSection({
+export function MailSourceAccountsSection({
   status: propStatus,
   accounts: propAccounts,
   onAccountsChanged,
-}: ExternalAccountsSectionProps) {
+}: MailSourceAccountsSectionProps) {
   const { t } = useTranslation();
-  const [localStatus, setLocalStatus] = useState<ExternalMailStatus>(
+  const [localStatus, setLocalStatus] = useState<MailSourceStatus>(
     propStatus ?? { enabled: false, allow_user_binding: false },
   );
-  const [localAccounts, setLocalAccounts] = useState<ExternalAccount[]>(
+  const [localAccounts, setLocalAccounts] = useState<MailSourceApiAccount[]>(
     propAccounts ?? [],
   );
   const [loading, setLoading] = useState<boolean>(
     propStatus === undefined || propAccounts === undefined,
   );
   const [showForm, setShowForm] = useState(false);
-  const [editingAccount, setEditingAccount] = useState<ExternalAccount | null>(
-    null,
-  );
+  const [editingAccount, setEditingAccount] =
+    useState<MailSourceApiAccount | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm("qq"));
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -135,10 +131,10 @@ export function ExternalAccountsSection({
     }
     setLoading(true);
     try {
-      const nextStatus = await getExternalStatus();
+      const nextStatus = await getMailSourceStatus();
       setLocalStatus(nextStatus);
       if (nextStatus.enabled) {
-        const list = await listExternalAccounts();
+        const list = await listMailSourceAccounts();
         setLocalAccounts(list);
       } else {
         setLocalAccounts([]);
@@ -160,7 +156,7 @@ export function ExternalAccountsSection({
   }, [propStatus, propAccounts, reload]);
 
   const applyPreset = (presetId: string) => {
-    const preset = EXTERNAL_SERVER_PRESETS.find((p) => p.id === presetId);
+    const preset = MAIL_SOURCE_SERVER_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setForm((prev) => ({
       ...prev,
@@ -184,9 +180,9 @@ export function ExternalAccountsSection({
     setShowForm(true);
   };
 
-  const openEditForm = (account: ExternalAccount) => {
+  const openEditForm = (account: MailSourceApiAccount) => {
     setEditingAccount(account);
-    const matchingPreset = EXTERNAL_SERVER_PRESETS.find(
+    const matchingPreset = MAIL_SOURCE_SERVER_PRESETS.find(
       (p) =>
         p.imapHost &&
         p.imapHost.toLowerCase() === (account.imap_host ?? "").toLowerCase(),
@@ -199,17 +195,17 @@ export function ExternalAccountsSection({
       password: "",
       imapHost: account.imap_host ?? "",
       imapPort: String(account.imap_port ?? 993),
-      imapTlsMode: (account.imap_tls_mode as ExternalTlsMode) || "tls",
+      imapTlsMode: (account.imap_tls_mode as MailSourceTlsMode) || "tls",
       smtpHost: account.smtp_host ?? "",
       smtpPort: String(account.smtp_port ?? 465),
-      smtpTlsMode: (account.smtp_tls_mode as ExternalTlsMode) || "tls",
+      smtpTlsMode: (account.smtp_tls_mode as MailSourceTlsMode) || "tls",
     });
     setTestResult(null);
     setFormError(null);
     setShowForm(true);
   };
 
-  const buildPayload = (): ExternalAccountInput => ({
+  const buildPayload = (): MailSourceAccountInput => ({
     provider: editingAccount?.provider ?? "generic_imap_smtp",
     email: form.email.trim(),
     display_name: form.displayName.trim() || undefined,
@@ -237,7 +233,7 @@ export function ExternalAccountsSection({
     }
     setTesting(true);
     try {
-      const res = await testExternalAccount(buildPayload());
+      const res = await testMailSourceAccount(buildPayload());
       if (res.ok) {
         setTestResult({
           ok: true,
@@ -295,7 +291,7 @@ export function ExternalAccountsSection({
     try {
       const payload = buildPayload();
       if (editingAccount) {
-        await updateExternalAccount(editingAccount.id, payload);
+        await updateMailSourceAccount(editingAccount.id, payload);
         setListMessage({
           ok: true,
           message: t(
@@ -304,7 +300,7 @@ export function ExternalAccountsSection({
           ),
         });
       } else {
-        await createExternalAccount(payload);
+        await createMailSourceAccount(payload);
         setListMessage({
           ok: true,
           message: t(
@@ -327,7 +323,7 @@ export function ExternalAccountsSection({
     setOauthStarting(provider);
     setListMessage(null);
     try {
-      const res = await startExternalOAuth(provider);
+      const res = await startMailSourceOAuth(provider);
       if (res.auth_url && typeof window !== "undefined") {
         window.location.assign(res.auth_url);
       }
@@ -344,7 +340,7 @@ export function ExternalAccountsSection({
     setListMessage(null);
     setSyncingId(accountId);
     try {
-      const res = await syncExternalAccount(accountId);
+      const res = await syncMailSourceAccount(accountId);
       setListMessage({
         ok: res.ok !== false,
         message:
@@ -366,7 +362,7 @@ export function ExternalAccountsSection({
     setDeletingId(accountId);
     setListMessage(null);
     try {
-      await deleteExternalAccount(accountId);
+      await deleteMailSourceAccount(accountId);
       setConfirmDeleteId(null);
       setListMessage({
         ok: true,
@@ -386,7 +382,7 @@ export function ExternalAccountsSection({
     }
   };
 
-  const selectedPreset = EXTERNAL_SERVER_PRESETS.find(
+  const selectedPreset = MAIL_SOURCE_SERVER_PRESETS.find(
     (p) => p.id === form.presetId,
   );
 
@@ -536,7 +532,7 @@ export function ExternalAccountsSection({
                 onChange={(e) => applyPreset(e.target.value)}
                 className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
               >
-                {EXTERNAL_SERVER_PRESETS.map((preset) => (
+                {MAIL_SOURCE_SERVER_PRESETS.map((preset) => (
                   <option key={preset.id} value={preset.id}>
                     {t(preset.labelKey, preset.fallbackLabel)}
                   </option>
@@ -651,7 +647,7 @@ export function ExternalAccountsSection({
                 onChange={(e) =>
                   setForm((prev) => ({
                     ...prev,
-                    imapTlsMode: e.target.value as ExternalTlsMode,
+                    imapTlsMode: e.target.value as MailSourceTlsMode,
                   }))
                 }
                 className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
@@ -702,7 +698,7 @@ export function ExternalAccountsSection({
                 onChange={(e) =>
                   setForm((prev) => ({
                     ...prev,
-                    smtpTlsMode: e.target.value as ExternalTlsMode,
+                    smtpTlsMode: e.target.value as MailSourceTlsMode,
                   }))
                 }
                 className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
@@ -796,7 +792,7 @@ export function ExternalAccountsSection({
       ) : (
         <div data-testid="external-accounts-list" className="space-y-2.5">
           {accounts.map((acct) => {
-            const authStatus = resolveExternalAuthStatus(acct);
+            const authStatus = resolveMailSourceAuthStatus(acct);
             const isSyncing = syncingId === acct.id;
             const lastSyncText = formatSyncTime(acct.last_sync_unix);
             const isOAuthAccount =

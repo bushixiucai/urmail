@@ -6,7 +6,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { ExternalAccountsSection } from "./settings-section";
+import { MailSourceAccountsSection } from "./settings-section";
 import * as api from "./api";
 
 vi.mock("react-i18next", () => ({
@@ -21,31 +21,31 @@ vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof api>();
   return {
     ...actual,
-    getExternalStatus: vi.fn(),
-    listExternalAccounts: vi.fn(),
-    testExternalAccount: vi.fn(),
-    createExternalAccount: vi.fn(),
-    updateExternalAccount: vi.fn(),
-    deleteExternalAccount: vi.fn(),
-    syncExternalAccount: vi.fn(),
-    startExternalOAuth: vi.fn(),
+    getMailSourceStatus: vi.fn(),
+    listMailSourceAccounts: vi.fn(),
+    testMailSourceAccount: vi.fn(),
+    createMailSourceAccount: vi.fn(),
+    updateMailSourceAccount: vi.fn(),
+    deleteMailSourceAccount: vi.fn(),
+    syncMailSourceAccount: vi.fn(),
+    startMailSourceOAuth: vi.fn(),
   };
 });
 
-describe("ExternalAccountsSection", () => {
+describe("MailSourceAccountsSection", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
   });
 
   it("renders linked accounts with auth_status badges and triggers manual sync", async () => {
-    vi.mocked(api.syncExternalAccount).mockResolvedValue({
+    vi.mocked(api.syncMailSourceAccount).mockResolvedValue({
       ok: true,
       synced: 3,
     });
 
     render(
-      <ExternalAccountsSection
+      <MailSourceAccountsSection
         status={{
           enabled: true,
           allow_user_binding: true,
@@ -86,30 +86,30 @@ describe("ExternalAccountsSection", () => {
 
     fireEvent.click(screen.getByTestId("btn-sync-external-acc-ok"));
     await waitFor(() => {
-      expect(api.syncExternalAccount).toHaveBeenCalledWith("acc-ok");
+      expect(api.syncMailSourceAccount).toHaveBeenCalledWith("acc-ok");
     });
 
-    vi.mocked(api.startExternalOAuth).mockResolvedValue({
+    vi.mocked(api.startMailSourceOAuth).mockResolvedValue({
       auth_url: "",
       state: "s1",
     });
     fireEvent.click(screen.getByTestId("btn-oauth-gmail"));
     await waitFor(() => {
-      expect(api.startExternalOAuth).toHaveBeenCalledWith("gmail");
+      expect(api.startMailSourceOAuth).toHaveBeenCalledWith("gmail");
     });
   });
 
-  it("normalizes oauth_providers from getExternalStatus response", async () => {
-    vi.mocked(api.getExternalStatus).mockResolvedValue({
+  it("normalizes oauth_providers from getMailSourceStatus response", async () => {
+    vi.mocked(api.getMailSourceStatus).mockResolvedValue({
       enabled: true,
       allow_user_binding: true,
       google_oauth_enabled: true,
       msgraph_oauth_enabled: false,
       oauth_providers: { gmail: true, msgraph: false },
     });
-    vi.mocked(api.listExternalAccounts).mockResolvedValue([]);
+    vi.mocked(api.listMailSourceAccounts).mockResolvedValue([]);
 
-    render(<ExternalAccountsSection />);
+    render(<MailSourceAccountsSection />);
 
     await waitFor(() => {
       expect(screen.getByTestId("btn-oauth-gmail")).toBeTruthy();
@@ -118,14 +118,14 @@ describe("ExternalAccountsSection", () => {
   });
 
   it("populates IMAP/SMTP fields from preset picker and runs connection test", async () => {
-    vi.mocked(api.testExternalAccount).mockResolvedValue({
+    vi.mocked(api.testMailSourceAccount).mockResolvedValue({
       ok: true,
       imap_ok: true,
       smtp_ok: true,
     });
 
     render(
-      <ExternalAccountsSection
+      <MailSourceAccountsSection
         status={{ enabled: true, allow_user_binding: true }}
         accounts={[]}
         onAccountsChanged={vi.fn()}
@@ -157,7 +157,7 @@ describe("ExternalAccountsSection", () => {
 
     fireEvent.click(screen.getByTestId("btn-test-external-connection"));
     await waitFor(() => {
-      expect(api.testExternalAccount).toHaveBeenCalledWith(
+      expect(api.testMailSourceAccount).toHaveBeenCalledWith(
         expect.objectContaining({
           email: "alex@icloud.com",
           imap_host: "imap.mail.me.com",

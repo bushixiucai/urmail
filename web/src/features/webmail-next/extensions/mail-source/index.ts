@@ -9,32 +9,33 @@ import type {
   MailSourceMessageSummary,
 } from "@/features/webmail-next/extensions/types";
 import {
-  completeExternalOAuth,
-  deleteExternalMessages,
-  getExternalAttachmentUrl,
-  getExternalMessage,
-  getExternalStatus,
-  getUnifiedExternalInbox,
-  listExternalAccounts,
-  listExternalFolders,
-  listExternalMessages,
-  markExternalRead,
-  markExternalStarred,
-  resolveExternalAuthStatus,
-  sendExternalMessage,
-  syncExternalAccount,
-  type ExternalAccount,
-  type ExternalMessageSummary,
+  completeMailSourceOAuth,
+  deleteMailSourceMessages,
+  getMailSourceAttachmentUrl,
+  getMailSourceMessage,
+  getMailSourceStatus,
+  getUnifiedMailSourceInbox,
+  listMailSourceAccounts,
+  listMailSourceFolders,
+  listMailSourceMessages,
+  MAIL_SOURCE_CAPABILITY,
+  markMailSourceRead,
+  markMailSourceStarred,
+  resolveMailSourceAuthStatus,
+  sendMailSourceMessage,
+  syncMailSourceAccount,
+  type MailSourceApiAccount,
+  type MailSourceApiMessageSummary,
 } from "./api";
-import { ExternalAccountsSection } from "./settings-section";
+import { MailSourceAccountsSection } from "./settings-section";
 
-const PLUGIN_ID = "external-mail";
-const SOURCE_ID = "external-mail";
+const EXTENSION_ID = "mail-source";
+const SOURCE_ID = "mail-source";
 const SETTINGS_TAB_ID = "external_accounts";
 
 let oauthHandled = false;
 
-function mapAccount(acct: ExternalAccount): MailSourceAccount {
+function mapAccount(acct: MailSourceApiAccount): MailSourceAccount {
   return {
     id: acct.id,
     sourceId: SOURCE_ID,
@@ -46,13 +47,13 @@ function mapAccount(acct: ExternalAccount): MailSourceAccount {
         : acct.provider === "msgraph"
           ? "Microsoft"
           : acct.imap_host || "IMAP/SMTP",
-    authStatus: resolveExternalAuthStatus(acct),
+    authStatus: resolveMailSourceAuthStatus(acct),
     lastSyncUnix: acct.last_sync_unix,
     lastError: acct.last_error,
   };
 }
 
-function mapSummary(m: ExternalMessageSummary): MailSourceMessageSummary {
+function mapSummary(m: MailSourceApiMessageSummary): MailSourceMessageSummary {
   const dateStr = m.date || m.internal_date;
   const parsed = dateStr ? Date.parse(dateStr) : 0;
   return {
@@ -73,37 +74,42 @@ function mapSummary(m: ExternalMessageSummary): MailSourceMessageSummary {
   };
 }
 
-export function registerExternalMailPlugin(): void {
+export function registerMailSourceExtension(): void {
   registerWebmailExtension({
-    pluginId: PLUGIN_ID,
+    pluginId: EXTENSION_ID,
+    capability: MAIL_SOURCE_CAPABILITY,
     onMount: () => {
       if (oauthHandled || typeof window === "undefined") return;
       const params = new URLSearchParams(window.location.search);
-      const oauthErr = params.get("external_oauth_error");
-      const code = params.get("external_oauth_code");
-      const state = params.get("external_oauth_state");
-      if (!oauthErr && (!code || !state)) return;
+      const pluginOAuthId = params.get("plugin_oauth_id");
+      const oauthErr = params.get("error");
+      const code = params.get("code");
+      const state = params.get("state");
+      if (!pluginOAuthId || (!oauthErr && (!code || !state))) return;
 
       oauthHandled = true;
-      params.delete("external_oauth_error");
-      params.delete("external_oauth_code");
-      params.delete("external_oauth_state");
+      params.delete("plugin_oauth_id");
+      params.delete("error");
+      params.delete("code");
+      params.delete("state");
       const nextSearch = params.toString();
       const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
       window.history.replaceState(window.history.state, "", cleanUrl);
 
       if (oauthErr) {
-        console.error("[external-mail] OAuth error:", oauthErr);
+        console.error("[mail-source] OAuth error:", oauthErr);
         return;
       }
       if (!code || !state) return;
 
-      void completeExternalOAuth(code, state)
+      void completeMailSourceOAuth(code, state, pluginOAuthId)
         .then(() => {
-          window.dispatchEvent(new CustomEvent(WEBMAIL_EXTENSIONS_REFRESH_EVENT));
+          window.dispatchEvent(
+            new CustomEvent(WEBMAIL_EXTENSIONS_REFRESH_EVENT),
+          );
         })
         .catch((err: unknown) => {
-          console.error("[external-mail] OAuth callback failed:", err);
+          console.error("[mail-source] OAuth callback failed:", err);
         });
     },
     settingsTabs: [
@@ -113,13 +119,13 @@ export function registerExternalMailPlugin(): void {
         fallbackLabel: "External Mail",
         iconName: "mail-plus",
         isVisible: async () => {
-          const st = await getExternalStatus().catch(() => ({
+          const st = await getMailSourceStatus().catch(() => ({
             enabled: false,
             allow_user_binding: false,
           }));
           return Boolean(st.enabled && st.allow_user_binding);
         },
-        render: () => createElement(ExternalAccountsSection),
+        render: () => createElement(MailSourceAccountsSection),
       },
     ],
     mailSources: [
@@ -130,18 +136,18 @@ export function registerExternalMailPlugin(): void {
         supportsComposeFrom: true,
         settingsTabId: SETTINGS_TAB_ID,
         canAddAccount: async () => {
-          const st = await getExternalStatus().catch(() => ({
+          const st = await getMailSourceStatus().catch(() => ({
             enabled: false,
             allow_user_binding: false,
           }));
           return Boolean(st.enabled && st.allow_user_binding);
         },
         listAccounts: async () => {
-          const list = await listExternalAccounts();
+          const list = await listMailSourceAccounts();
           return list.map(mapAccount);
         },
         listFolders: async (accountId) => {
-          const folders = await listExternalFolders(accountId);
+          const folders = await listMailSourceFolders(accountId);
           return folders.map((f) => ({
             id: f.id,
             name: f.name,
@@ -150,7 +156,7 @@ export function registerExternalMailPlugin(): void {
           }));
         },
         listMessages: async (accountId, params) => {
-          const res = await listExternalMessages(accountId, params);
+          const res = await listMailSourceMessages(accountId, params);
           return {
             messages: res.messages.map((m) =>
               mapSummary({ ...m, account_id: m.account_id || accountId }),
@@ -159,7 +165,7 @@ export function registerExternalMailPlugin(): void {
           };
         },
         getUnifiedMessages: async (params) => {
-          const res = await getUnifiedExternalInbox(params);
+          const res = await getUnifiedMailSourceInbox(params);
           return {
             messages: res.messages.map((m) => {
               const mapped = mapSummary(m);
@@ -170,8 +176,11 @@ export function registerExternalMailPlugin(): void {
             hasMore: res.has_more,
           };
         },
-        getMessage: async (accountId, msgId): Promise<MailSourceMessageDetail> => {
-          const res = await getExternalMessage(accountId, msgId);
+        getMessage: async (
+          accountId,
+          msgId,
+        ): Promise<MailSourceMessageDetail> => {
+          const res = await getMailSourceMessage(accountId, msgId);
           const d = res.message;
           return {
             ...mapSummary({ ...d, account_id: d.account_id || accountId }),
@@ -187,13 +196,13 @@ export function registerExternalMailPlugin(): void {
             })),
           };
         },
-        getAttachmentUrl: getExternalAttachmentUrl,
-        markRead: markExternalRead,
-        markStarred: markExternalStarred,
-        deleteMessages: deleteExternalMessages,
-        syncAccount: syncExternalAccount,
+        getAttachmentUrl: getMailSourceAttachmentUrl,
+        markRead: markMailSourceRead,
+        markStarred: markMailSourceStarred,
+        deleteMessages: deleteMailSourceMessages,
+        syncAccount: syncMailSourceAccount,
         sendMessage: async (accountId, payload) => {
-          await sendExternalMessage(accountId, {
+          await sendMailSourceMessage(accountId, {
             from: payload.from,
             to: payload.to,
             cc: payload.cc,
@@ -214,4 +223,4 @@ export function registerExternalMailPlugin(): void {
   });
 }
 
-registerExternalMailPlugin();
+registerMailSourceExtension();

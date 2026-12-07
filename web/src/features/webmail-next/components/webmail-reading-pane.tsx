@@ -2224,7 +2224,7 @@ export function WebmailReadingPane({
                 )}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {securityDetails}
-                  {/* On-demand phishing/safety check entry: shown when urmail-ai phishing check is enabled */}
+                  {/* On-demand phishing/safety check entry: shown when AI assistant capability phishing check is enabled */}
                   {aiCaps.canPhishingCheck && (
                     <button
                       data-testid="btn-security-check"

@@ -54,6 +54,10 @@ type pgPluginResolver struct {
 	store *plugin.PGStore
 }
 
+func (r *pgPluginResolver) ListPlugins(ctx context.Context) ([]plugin.PluginRecord, error) {
+	return r.store.ListPlugins(ctx)
+}
+
 func (r *pgPluginResolver) GetPlugin(ctx context.Context, pluginID string) (plugin.PluginRecord, error) {
 	return r.store.GetPlugin(ctx, pluginID)
 }
@@ -171,7 +175,7 @@ func (h *MailboxPluginBridgeHandler) HandlePluginRPC(c *gin.Context) {
 		return
 	}
 
-	h.forwardToPlugin(c, pluginID, sess.TenantID, sess.MailboxID, domainName, c.Param("path"))
+	h.forwardToPlugin(c, pluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, c.Param("path"))
 }
 
 // HandleCapabilityRPC resolves a capability provider for the mailbox's domain and proxies the request.
@@ -229,10 +233,10 @@ func (h *MailboxPluginBridgeHandler) HandleCapabilityRPC(c *gin.Context) {
 		return
 	}
 
-	h.forwardToPlugin(c, target.PluginID, sess.TenantID, sess.MailboxID, domainName, c.Param("path"))
+	h.forwardToPlugin(c, target.PluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, c.Param("path"))
 }
 
-func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID string, tenantID, mailboxID int64, domainName, subPath string) {
+func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID string, tenantID, mailboxID int64, domainName, mailboxAddress, subPath string) {
 	path := strings.TrimSpace(subPath)
 	if path == "" {
 		path = "/"
@@ -269,8 +273,14 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 	}
 	headers["X-Urmail-Mailbox-ID"] = strconv.FormatInt(mailboxID, 10)
 	headers["X-Urmail-Tenant-ID"] = strconv.FormatInt(tenantID, 10)
+	headers["X-Mailbox-ID"] = strconv.FormatInt(mailboxID, 10)
+	headers["X-Tenant-ID"] = strconv.FormatInt(tenantID, 10)
 	if domainName != "" {
 		headers["X-Urmail-Domain"] = domainName
+	}
+	if addr := strings.TrimSpace(mailboxAddress); addr != "" {
+		headers["X-Mailbox-Email"] = addr
+		headers["X-Urmail-Mailbox-Address"] = addr
 	}
 
 	var bodyB64 string

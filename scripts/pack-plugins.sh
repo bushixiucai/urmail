@@ -35,6 +35,11 @@ GOOS=wasip1 GOARCH=wasm "$GO" build -buildmode=c-shared -trimpath \
   -o "$TG_STAGE/plugin.wasm" ./plugins/telegram-bot
 cp -a "$TG_DIST_DIR/." "$TG_STAGE/static/"
 
+if [[ -d "$REPO_ROOT/plugins/telegram-bot/ui" ]]; then
+  mkdir -p "$TG_STAGE/ui"
+  cp -a "$REPO_ROOT/plugins/telegram-bot/ui/." "$TG_STAGE/ui/"
+fi
+
 if [[ -d "$REPO_ROOT/plugins/telegram-bot/i18n" ]]; then
   mkdir -p "$TG_STAGE/i18n"
   cp -a "$REPO_ROOT/plugins/telegram-bot/i18n/." "$TG_STAGE/i18n/"
@@ -57,6 +62,11 @@ mkdir -p "$AI_STAGE"
 cp "$REPO_ROOT/plugins/urmail-ai/manifest.json" "$AI_STAGE/manifest.json"
 GOOS=wasip1 GOARCH=wasm "$GO" build -buildmode=c-shared -trimpath \
   -o "$AI_STAGE/plugin.wasm" ./plugins/urmail-ai
+if [[ -d "$REPO_ROOT/plugins/urmail-ai/ui" ]]; then
+  mkdir -p "$AI_STAGE/ui"
+  cp -a "$REPO_ROOT/plugins/urmail-ai/ui/." "$AI_STAGE/ui/"
+fi
+
 if [[ -d "$REPO_ROOT/plugins/urmail-ai/i18n" ]]; then
   mkdir -p "$AI_STAGE/i18n"
   cp -a "$REPO_ROOT/plugins/urmail-ai/i18n/." "$AI_STAGE/i18n/"
@@ -78,6 +88,11 @@ mkdir -p "$EXT_STAGE"
 cp "$REPO_ROOT/plugins/external-mail/manifest.json" "$EXT_STAGE/manifest.json"
 GOOS=wasip1 GOARCH=wasm "$GO" build -buildmode=c-shared -trimpath \
   -o "$EXT_STAGE/plugin.wasm" ./plugins/external-mail
+if [[ -d "$REPO_ROOT/plugins/external-mail/ui" ]]; then
+  mkdir -p "$EXT_STAGE/ui"
+  cp -a "$REPO_ROOT/plugins/external-mail/ui/." "$EXT_STAGE/ui/"
+fi
+
 if [[ -d "$REPO_ROOT/plugins/external-mail/i18n" ]]; then
   mkdir -p "$EXT_STAGE/i18n"
   cp -a "$REPO_ROOT/plugins/external-mail/i18n/." "$EXT_STAGE/i18n/"

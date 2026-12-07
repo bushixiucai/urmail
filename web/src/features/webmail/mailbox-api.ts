@@ -1706,7 +1706,10 @@ export interface MailboxAIAssistResponse {
 }
 
 export const fetchMailboxAITarget = (signal?: AbortSignal) =>
-  mailboxRequest<MailboxAITarget>("/api/v1/mailbox/ai/target", { signal });
+  mailboxRequest<MailboxAITarget>(
+    "/api/v1/mailbox/capabilities/ai.assistant@1/target",
+    { signal },
+  );
 
 export function runMailboxAI(
   body: {
@@ -1726,11 +1729,14 @@ export function runMailboxAI(
   } & Partial<MailboxAISource>,
   signal?: AbortSignal,
 ) {
-  return mailboxRequest<MailboxAIAssistResponse>("/api/v1/mailbox/ai/assist", {
-    method: "POST",
-    body,
-    signal,
-  });
+  return mailboxRequest<MailboxAIAssistResponse>(
+    "/api/v1/mailbox/capabilities/ai.assistant@1/assist",
+    {
+      method: "POST",
+      body,
+      signal,
+    },
+  );
 }
 
 export interface MailboxPersonalAIConfig {
@@ -1757,23 +1763,26 @@ export interface MailboxAISettingsResponse {
 }
 
 export const fetchMailboxAISettings = (signal?: AbortSignal) =>
-  mailboxRequest<MailboxAISettingsResponse>("/api/v1/mailbox/ai/settings", {
-    signal,
-  });
+  mailboxRequest<MailboxAISettingsResponse>(
+    "/api/v1/mailbox/capabilities/ai.assistant@1/settings",
+    {
+      signal,
+    },
+  );
 
 export function updateMailboxAISettings(
   body: MailboxPersonalAIConfig,
   signal?: AbortSignal,
 ) {
   return mailboxRequest<{ saved: boolean; ai: MailboxPersonalAIConfig }>(
-    "/api/v1/mailbox/ai/settings",
+    "/api/v1/mailbox/capabilities/ai.assistant@1/settings",
     { method: "PUT", body, signal },
   );
 }
 
 export function grantMailboxAIConsent(consented = true, signal?: AbortSignal) {
   return mailboxRequest<{ cloud_consented: boolean }>(
-    "/api/v1/mailbox/ai/consent",
+    "/api/v1/mailbox/capabilities/ai.assistant@1/consent",
     { method: "POST", body: { consented }, signal },
   );
 }
@@ -1788,7 +1797,7 @@ export function fetchMailboxAIPhishing(
     uid_validity: String(source.uid_validity),
   });
   return mailboxRequest<{ phishing?: MailboxPhishingFinding }>(
-    `/api/v1/mailbox/ai/phishing?${params}`,
+    `/api/v1/mailbox/capabilities/ai.assistant@1/phishing?${params}`,
     { signal },
   );
 }
@@ -1803,7 +1812,7 @@ export function fetchMailboxAIModels(
   signal?: AbortSignal,
 ) {
   return mailboxRequest<{ status: string; models: string[] }>(
-    "/api/v1/mailbox/ai/models",
+    "/api/v1/mailbox/capabilities/ai.assistant@1/models",
     { method: "POST", body: body ?? {}, signal },
   );
 }

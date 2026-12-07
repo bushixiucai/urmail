@@ -1,21 +1,21 @@
-export type ExternalProvider = "gmail" | "msgraph" | "generic_imap_smtp";
-export type ExternalTlsMode = "tls" | "starttls" | "none";
+export type MailSourceProvider = "gmail" | "msgraph" | "generic_imap_smtp";
+export type MailSourceTlsMode = "tls" | "starttls" | "none";
 
-export interface ExternalServerPreset {
+export interface MailSourceServerPreset {
   id: string;
   labelKey: string;
   fallbackLabel: string;
-  provider: ExternalProvider;
+  provider: MailSourceProvider;
   imapHost: string;
   imapPort: number;
-  imapTlsMode: ExternalTlsMode;
+  imapTlsMode: MailSourceTlsMode;
   smtpHost: string;
   smtpPort: number;
-  smtpTlsMode: ExternalTlsMode;
+  smtpTlsMode: MailSourceTlsMode;
   helpKey?: string;
 }
 
-export const EXTERNAL_SERVER_PRESETS: ExternalServerPreset[] = [
+export const MAIL_SOURCE_SERVER_PRESETS: MailSourceServerPreset[] = [
   {
     id: "qq",
     labelKey: "webmail_next.external_mail.presets.qq",

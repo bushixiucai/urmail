@@ -3164,6 +3164,17 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 }
 
 func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principal.Principal, method, path string, body []byte) {
+	if deps == nil || deps.Plugins == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "CAPABILITY_UNAVAILABLE", "Service Unavailable", "mail.source@1 capability is unavailable"))
+		return
+	}
+	providers, err := deps.Plugins.ListCapabilityProviders(c.Request.Context(), "mail.source@1", 0)
+	if err != nil || len(providers) == 0 {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "CAPABILITY_UNAVAILABLE", "Service Unavailable", "mail.source@1 capability is unavailable"))
+		return
+	}
+	targetPluginID := providers[0].PluginID
+
 	baseURL := strings.TrimRight(strings.TrimSpace(deps.PluginHostBaseURL), "/")
 	if baseURL == "" {
 		baseURL = defaultPluginHostBaseURL
@@ -3191,7 +3202,7 @@ func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principa
 	}
 	reqCtx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/_internal/call/external-mail", bytes.NewReader(envelope))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/_internal/call/"+url.PathEscape(targetPluginID), bytes.NewReader(envelope))
 	if err != nil {
 		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
 		return

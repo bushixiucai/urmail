@@ -29,6 +29,9 @@ func TestPackUnpackAndVerifySignature(t *testing.T) {
 		StaticFiles: map[string][]byte{
 			"index.html": []byte("<h1>Hello</h1>"),
 		},
+		UIFiles: map[string][]byte{
+			"index.html": []byte("<div>Plugin UI</div>"),
+		},
 		I18nFiles: map[string][]byte{
 			"en.json":    []byte(`{"hello":"Hello"}`),
 			"zh-CN.json": []byte(`{"hello":"你好"}`),
@@ -53,6 +56,9 @@ func TestPackUnpackAndVerifySignature(t *testing.T) {
 	}
 	if string(unpacked.StaticFiles["index.html"]) != "<h1>Hello</h1>" {
 		t.Fatalf("unexpected static file: %q", unpacked.StaticFiles["index.html"])
+	}
+	if string(unpacked.UIFiles["index.html"]) != "<div>Plugin UI</div>" {
+		t.Fatalf("unexpected ui file: %q", unpacked.UIFiles["index.html"])
 	}
 	if string(unpacked.I18nFiles["en.json"]) != `{"hello":"Hello"}` {
 		t.Fatalf("unexpected i18n file: %q", unpacked.I18nFiles["en.json"])

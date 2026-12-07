@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -581,30 +580,8 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/caldav/calendar", calendarHandler.CalDAVWrite)
 			mailboxAuthed.OPTIONS("/eas", mailboxNative.EASOptions)
 			mailboxAuthed.POST("/eas", mailboxNative.EASCommand)
-			mailboxAIProxy := &handlers.MailboxAIPluginProxy{
-				PlatformPool:   opts.PlatformPool,
-				Native:         mailboxNative,
-				Secrets:        opts.Secrets,
-				PluginHostURL:  os.Getenv("URMAIL_PLUGIN_HOST_URL"),
-				InternalSecret: []byte(opts.PluginInternalSecret),
-				ConfigPepper:   firstNonEmptyEnv("URMAIL_PLUGIN_CONFIG_PEPPER", "URMAIL_API_KEY_PEPPER", "URMAIL_PRINCIPAL_SECRET"),
-			}
-			if len(mailboxAIProxy.InternalSecret) == 0 {
-				mailboxAIProxy.InternalSecret = []byte(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-			}
-			if mailboxAIProxy.ConfigPepper == "" {
-				mailboxAIProxy.ConfigPepper = string(mailboxAIProxy.InternalSecret)
-			}
-			handlers.RegisterNativeMailboxAIPluginProxy(mailboxAuthed, mailboxAIProxy)
-			mailboxExternalProxy := &handlers.MailboxExternalPluginProxy{
-				PlatformPool:   opts.PlatformPool,
-				PluginHostURL:  os.Getenv("URMAIL_PLUGIN_HOST_URL"),
-				InternalSecret: []byte(opts.PluginInternalSecret),
-			}
-			if len(mailboxExternalProxy.InternalSecret) == 0 {
-				mailboxExternalProxy.InternalSecret = []byte(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-			}
 			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
+			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
 			if bridgeSecret == "" {
@@ -617,7 +594,6 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
 			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
-			handlers.RegisterNativeMailboxExternalPluginProxy(mailboxAuthed, mailboxExternalProxy)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
 			mailboxAuthed.GET("/calendars", calendarHandler.ListCalendars)
@@ -642,24 +618,6 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
-		v1.GET("/oauth/external/callback", func(c *gin.Context) {
-			q := url.Values{}
-			if errMsg := strings.TrimSpace(c.Query("error")); errMsg != "" {
-				q.Set("external_oauth_error", errMsg)
-			} else {
-				if code := strings.TrimSpace(c.Query("code")); code != "" {
-					q.Set("external_oauth_code", code)
-				}
-				if state := strings.TrimSpace(c.Query("state")); state != "" {
-					q.Set("external_oauth_state", state)
-				}
-			}
-			target := "/webmail/inbox"
-			if encoded := q.Encode(); encoded != "" {
-				target += "?" + encoded
-			}
-			c.Redirect(http.StatusFound, target)
-		})
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
 		// Public Auth
