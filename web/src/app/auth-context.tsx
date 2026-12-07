@@ -32,11 +32,7 @@ export interface TenantInfo {
 
 export interface AdminAccess {
   role_preset:
-    | "super_admin"
-    | "mail_admin"
-    | "ops_admin"
-    | "security_auditor"
-    | "custom";
+    "super_admin" | "mail_admin" | "ops_admin" | "security_auditor" | "custom";
   is_super_admin: boolean;
   permissions: string[];
   domain_scope: "all" | "selected";

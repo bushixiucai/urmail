@@ -185,9 +185,7 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
       />,
     );
     expect(screen.queryByTestId("nav-folder-Snoozed")).toBeNull();
-    expect(
-      screen.queryByTestId("nav-folder-Trash.Deleted-1254d86"),
-    ).toBeNull();
+    expect(screen.queryByTestId("nav-folder-Trash.Deleted-1254d86")).toBeNull();
     expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
     expect(screen.getByTestId("nav-folder-Notes")).toBeTruthy();
   });

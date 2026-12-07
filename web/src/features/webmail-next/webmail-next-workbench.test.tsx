@@ -3418,3 +3418,411 @@ describe("instant read mark & optimistic unread update", () => {
     resolveFlags();
   });
 });
+
+describe("WebmailNextWorkbench QA origin & refresh lifecycle", () => {
+  const qaInbox = {
+    uid: 148,
+    subject: "Inbox origin",
+    from: [{ name: "Sender", email: "s@x" }],
+    date: "2026-11-06T10:00:00Z",
+    flags: [],
+    size: 1,
+    folder: "INBOX",
+    folder_enc: "INBOX",
+    thread_id: 148,
+    thread_count: 2,
+  };
+  const {
+    folder: _qaFolder,
+    folder_enc: _qaFolderEnc,
+    ...qaInboxRow
+  } = qaInbox;
+  const qaInboxMember = { ...qaInbox, uid: 149, subject: "Inbox member" };
+  const qaSentStackMember = {
+    ...qaInbox,
+    uid: 149,
+    subject: "Sent stack member",
+    folder: "Sent",
+    folder_enc: "Sent",
+    thread_id: undefined,
+  };
+  const qaSent = {
+    ...qaInbox,
+    subject: "Sent same uid",
+    from: [{ name: "Other sender", email: "other@x" }],
+    folder: "Sent",
+    folder_enc: "Sent",
+    thread_id: 777,
+  };
+  const qaSentMember = { ...qaSent, uid: 888, subject: "Sent member" };
+  const qaUnverified = {
+    ...qaInbox,
+    subject: "Unverified INBOX refresh",
+    thread_id: undefined,
+    thread_count: undefined,
+    thread_verification: "unverified",
+  };
+  const qaPage = (messages: unknown[]) => ({
+    messages,
+    total: messages.length,
+    limit: 50,
+    offset: 0,
+    uid_validity: 7,
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+  });
+
+  function setupQaWorkbench(opts?: { sentStackMember?: boolean }) {
+    localStorage.setItem("urmail.webmail.read_mark_delay", "manual");
+    vi.stubGlobal("innerWidth", 1440);
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "Inbox", name_enc: "INBOX", delimiter: "/" },
+        { name: "Sent", name_enc: "Sent", delimiter: "/" },
+        {
+          name: "Archive",
+          name_enc: "Archive",
+          delimiter: "/",
+          special_use: "\\Archive",
+        },
+        {
+          name: "Trash",
+          name_enc: "Trash",
+          delimiter: "/",
+          special_use: "\\Trash",
+        },
+        { name: "Projects", name_enc: "Projects", delimiter: "/" },
+      ] as never,
+    });
+    vi.mocked(mailboxApi.moveMessages).mockResolvedValue({} as never);
+    vi.mocked(mailboxApi.flagMessages).mockResolvedValue({} as never);
+    vi.mocked(mailboxApi.createMailboxFolder).mockResolvedValue({} as never);
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue(
+      qaPage([opts?.sentStackMember ? qaInbox : qaInboxRow]) as never,
+    );
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [qaInbox],
+      total: 1,
+      q: "origin",
+    });
+    vi.mocked(mailboxApi.getMessage).mockImplementation(((
+      folder: string,
+      uid: number,
+    ) =>
+      Promise.resolve({
+        ...(folder === "Sent" ? qaSent : qaInbox),
+        uid,
+        to: [],
+        html: `<p>${folder} body ${uid}</p>`,
+        text: `${folder} body ${uid}`,
+        notes: [],
+        attachments: [],
+      })) as never);
+    vi.mocked(mailboxApi.getMailboxQuota).mockRejectedValue(new Error("quota"));
+    vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValue({
+      display_name: "User",
+      signature_text: "",
+      signature_html: "",
+    } as never);
+    vi.mocked(mailboxApi.getMailboxRules).mockResolvedValue({
+      rules: [],
+    } as never);
+    vi.mocked(mailboxApi.listScheduledSends).mockResolvedValue({ items: [] });
+    vi.mocked(fetchThreadMembers).mockImplementation(((
+      folder: string,
+      uid: number,
+    ) =>
+      Promise.resolve({
+        thread_id: uid,
+        total: 2,
+        unread_count: 0,
+        scope: "server",
+        messages: opts?.sentStackMember
+          ? [qaInbox, qaSentStackMember]
+          : folder === "Sent"
+            ? [qaSent, qaSentMember]
+            : [qaInbox, qaInboxMember],
+        has_more_older: false,
+      })) as never);
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return client;
+  }
+
+  async function selectInitialQaMessage(client?: QueryClient) {
+    fireEvent.click(await screen.findByTestId("mail-row-148"));
+    await waitFor(() =>
+      expect(fetchThreadMembers).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.anything(),
+      ),
+    );
+    await screen.findByTestId("thread-card-149");
+    await waitFor(() =>
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.anything(),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector("iframe")?.getAttribute("srcdoc"),
+      ).toContain("INBOX body 148"),
+    );
+    if (client) {
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+    }
+  }
+
+  async function refreshQaList(
+    client: QueryClient,
+    rows: unknown[],
+    marker: string,
+  ) {
+    const before = vi.mocked(mailboxApi.listMessages).mock.calls.length;
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue(qaPage(rows) as never);
+    fireEvent.click(screen.getByTestId("webmail-refresh-btn"));
+    await waitFor(() => {
+      expect(
+        vi.mocked(mailboxApi.listMessages).mock.calls.length,
+      ).toBeGreaterThan(before);
+      expect(screen.getAllByText(marker).length).toBeGreaterThan(0);
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
+
+  async function invalidateQaAll(client: QueryClient) {
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
+
+  it.each(["members query", "old thread cards", "original folder body"])(
+    "verified to explicit unverified refresh preserves %s",
+    async (check) => {
+      const client = setupQaWorkbench({ sentStackMember: true });
+      await selectInitialQaMessage(client);
+      await refreshQaList(
+        client,
+        [qaUnverified, qaSent],
+        "Unverified INBOX refresh",
+      );
+      const count = vi.mocked(fetchThreadMembers).mock.calls.length;
+      await invalidateQaAll(client);
+      if (check === "members query") {
+        expect(fetchThreadMembers).toHaveBeenCalledTimes(count);
+      }
+      if (check === "old thread cards") {
+        expect(screen.queryByTestId("thread-card-149")).toBeNull();
+      }
+      if (check === "original folder body") {
+        expect(
+          document.querySelector("iframe")?.getAttribute("srcdoc"),
+        ).toContain("INBOX body 148");
+        expect(
+          vi
+            .mocked(mailboxApi.getMessage)
+            .mock.calls.every(
+              ([folder, uid]) => uid !== 148 || folder === "INBOX",
+            ),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it("ends safely when an unverified origin is removed and foreign same UID remains", async () => {
+    const client = setupQaWorkbench({ sentStackMember: true });
+    await selectInitialQaMessage(client);
+    await refreshQaList(
+      client,
+      [qaUnverified, qaSent],
+      "Unverified INBOX refresh",
+    );
+    await refreshQaList(client, [qaSent], "Sent same uid");
+    const count = vi.mocked(fetchThreadMembers).mock.calls.length;
+    await invalidateQaAll(client);
+    expect(fetchThreadMembers).toHaveBeenCalledTimes(count);
+    expect(
+      vi
+        .mocked(fetchThreadMembers)
+        .mock.calls.every(([folder, uid]) => folder !== "Sent" || uid !== 148),
+    ).toBe(true);
+    expect(
+      Array.from(document.querySelectorAll("iframe")).some((f) =>
+        (f.getAttribute("srcdoc") ?? "").includes("Sent body 148"),
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps a legal stack member without a list row anchored after invalidation", async () => {
+    const client = setupQaWorkbench({ sentStackMember: true });
+    await selectInitialQaMessage(client);
+    fireEvent.click(screen.getByTestId("thread-card-header-149"));
+    await waitFor(() =>
+      expect(fetchThreadMembers).toHaveBeenLastCalledWith(
+        "Sent",
+        149,
+        expect.anything(),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        Array.from(document.querySelectorAll("iframe")).some((f) =>
+          (f.getAttribute("srcdoc") ?? "").includes("Sent body 149"),
+        ),
+      ).toBe(true),
+    );
+    const count = vi.mocked(fetchThreadMembers).mock.calls.length;
+    await invalidateQaAll(client);
+    expect(vi.mocked(fetchThreadMembers).mock.calls.length).toBeGreaterThan(
+      count,
+    );
+    expect(fetchThreadMembers).toHaveBeenLastCalledWith(
+      "Sent",
+      149,
+      expect.anything(),
+    );
+    expect(screen.getByTestId("thread-card-149")).toBeTruthy();
+  });
+
+  it("refuses stale context reply after INBOX disappears and Sent with the same UID remains", async () => {
+    const client = setupQaWorkbench();
+    await selectInitialQaMessage();
+    const input = screen.getByTestId("webmail-search-input");
+    fireEvent.change(input, { target: { value: "origin" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(mailboxApi.crossFolderSearch).toHaveBeenCalled(),
+    );
+    fireEvent.contextMenu(await screen.findByTestId("mail-row-148"));
+    expect(screen.getByTestId("ctx-reply")).toBeTruthy();
+    expect(screen.queryByTestId("webmail-compose-dock")).toBeNull();
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [qaSent],
+      total: 1,
+      q: "origin",
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["webmail"] });
+    });
+    await screen.findByText("Sent same uid");
+    expect(screen.getByTestId("mail-row-148").textContent).toContain(
+      "Sent same uid",
+    );
+    expect(screen.queryByTestId("ctx-reply")).toBeNull();
+    expect(screen.queryByTestId("webmail-compose-dock")).toBeNull();
+    expect(screen.queryByTestId("compose-subject-input")).toBeNull();
+  });
+
+  it.each(["archive", "delete", "toggle-read", "move"])(
+    "stale INBOX %s",
+    async (action) => {
+      const client = setupQaWorkbench();
+      await selectInitialQaMessage();
+      const { thread_id: _i, thread_count: _ic, ...searchInbox } = qaInbox;
+      const { thread_id: _s, thread_count: _sc, ...searchSent } = qaSent;
+      vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+        messages: [searchInbox, searchSent],
+        total: 2,
+        q: "origin",
+      });
+      const input = screen.getByTestId("webmail-search-input");
+      fireEvent.change(input, { target: { value: "origin" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(screen.getAllByTestId("mail-row-148")).toHaveLength(2),
+      );
+      const row = screen
+        .getAllByTestId("mail-row-148")
+        .find((r) => r.textContent?.includes("Inbox origin"));
+      expect(row).toBeTruthy();
+      fireEvent.contextMenu(row!);
+      expect(screen.getByTestId("ctx-archive")).toBeTruthy();
+      vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+        messages: [searchSent],
+        total: 1,
+        q: "origin",
+      });
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ["webmail"] });
+      });
+      await waitFor(() => {
+        expect(screen.getAllByTestId("mail-row-148")).toHaveLength(1);
+        expect(screen.getByTestId("mail-row-148").textContent).toContain(
+          "Sent same uid",
+        );
+      });
+      expect(screen.queryByTestId(`ctx-${action}`)).toBeNull();
+      expect(mailboxApi.moveMessages).not.toHaveBeenCalled();
+      expect(mailboxApi.flagMessages).not.toHaveBeenCalled();
+      expect(mailboxApi.createMailboxFolder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("probes disabled gate fallback with compatibility search thread metadata", async () => {
+    const client = setupQaWorkbench();
+    await selectInitialQaMessage();
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [qaInbox, qaSent, qaSentMember],
+      total: 3,
+      q: "origin",
+    });
+    const input = screen.getByTestId("webmail-search-input");
+    fireEvent.change(input, { target: { value: "origin" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("mail-row-148")).toHaveLength(2),
+    );
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [qaSent, qaSentMember],
+      total: 2,
+      q: "origin",
+    });
+    vi.mocked(fetchThreadMembers).mockClear();
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["webmail", "messages"] });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("mail-row-148")).toHaveLength(1),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(fetchThreadMembers).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("thread-card-149")).toBeNull();
+    expect(screen.queryByTestId("thread-card-888")).toBeNull();
+    expect(
+      screen.queryByTestId("thread-card-148")?.textContent ?? "",
+    ).not.toContain("Sent same uid");
+  });
+
+  it("positive control: valid INBOX move to Projects calls the API", async () => {
+    setupQaWorkbench();
+    await selectInitialQaMessage();
+    fireEvent.contextMenu(screen.getByTestId("mail-row-148"));
+    fireEvent.click(screen.getByTestId("ctx-move"));
+    expect(screen.getByTestId("ctx-move-submenu")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ctx-move-Projects"));
+    await waitFor(() =>
+      expect(mailboxApi.moveMessages).toHaveBeenCalledTimes(1),
+    );
+    expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
+      "INBOX",
+      expect.objectContaining({ uids: [148], to: "Projects", uid_validity: 7 }),
+    );
+  });
+});

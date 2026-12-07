@@ -345,9 +345,7 @@ function renderSchemaField(
             {isReq && <span className="text-destructive ml-0.5">*</span>}
           </div>
           {description && (
-            <p className="text-[11px] text-muted-foreground">
-              {description}
-            </p>
+            <p className="text-[11px] text-muted-foreground">{description}</p>
           )}
         </div>
         <Switch
@@ -388,9 +386,7 @@ function renderSchemaField(
           </SelectContent>
         </Select>
         {description && (
-          <p className="text-[11px] text-muted-foreground">
-            {description}
-          </p>
+          <p className="text-[11px] text-muted-foreground">{description}</p>
         )}
       </div>
     );
@@ -411,9 +407,7 @@ function renderSchemaField(
           onChange={(arr) => onChange({ ...value, [key]: arr })}
         />
         {description && (
-          <p className="text-[11px] text-muted-foreground">
-            {description}
-          </p>
+          <p className="text-[11px] text-muted-foreground">{description}</p>
         )}
       </div>
     );
@@ -433,9 +427,7 @@ function renderSchemaField(
         <div className="space-y-0.5">
           <div className="text-xs font-medium">{label}</div>
           {description && (
-            <p className="text-[11px] text-muted-foreground">
-              {description}
-            </p>
+            <p className="text-[11px] text-muted-foreground">{description}</p>
           )}
         </div>
         <div className="space-y-2.5">

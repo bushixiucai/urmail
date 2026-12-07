@@ -3,15 +3,149 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/maintenance"
 )
+
+type readinessTestEnv struct {
+	maintDir  string
+	dropInDir string
+	key       ed25519.PrivateKey
+}
+
+func newReadinessTestEnv(t *testing.T) *readinessTestEnv {
+	t.Helper()
+	allowUpgradeTestUser(t)
+
+	env := &readinessTestEnv{
+		maintDir:  t.TempDir(),
+		dropInDir: t.TempDir(),
+	}
+	_, env.key, _ = ed25519.GenerateKey(rand.Reader)
+	keyPath := filepath.Join(t.TempDir(), "release-signing.key")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(env.key)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("URMAIL_MAINTENANCE_ROOT", env.maintDir)
+	envFile := filepath.Join(env.maintDir, "urmail.env")
+	if err := os.WriteFile(envFile, []byte("URMAIL_DATABASE_URL=postgres://app@localhost/urmail\nURMAIL_DATABASE_URL_PLATFORM=postgres://platform@localhost/urmail\nURMAIL_QUOTE_HMAC_KEY=test-key\nURMAIL_POLICY_ENABLED=true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("URMAIL_ENV_FILE", envFile)
+
+	prevRuntime := activeReleaseRuntimeVerifier
+	activeReleaseRuntimeVerifier = func(context.Context, *config.Config, string) error { return nil }
+	t.Cleanup(func() { activeReleaseRuntimeVerifier = prevRuntime })
+	prevAgent, prevVersion, prevNow, prevWindow, prevKey := activeAgentConfigStatus, activeMigrationVersion, readinessNow, readinessFreshnessWindow, releaseSigningKeyPath
+	fixtureGeneration, genErr := latestEmbeddedMigrationVersion()
+	if genErr != nil {
+		t.Fatal(genErr)
+	}
+	fixtureDesired := fmt.Sprintf("gen-%d", fixtureGeneration)
+	activeAgentConfigStatus = func(_ context.Context) (*readinessAgentSnapshot, error) {
+		return &readinessAgentSnapshot{Ready: false, Desired: fixtureDesired, Applied: "old", Step: "prepared", ManifestSHA256: strings.Repeat("a", 64), AppliedAt: time.Now().UTC()}, nil
+	}
+	activeMigrationVersion = func(_ context.Context) (uint64, error) { return fixtureGeneration, nil }
+	readinessNow = func() time.Time { return time.Now().UTC() }
+	releaseSigningKeyPath = keyPath
+	t.Cleanup(func() {
+		activeAgentConfigStatus, activeMigrationVersion, readinessNow, releaseSigningKeyPath = prevAgent, prevVersion, prevNow, prevKey
+		readinessFreshnessWindow = prevWindow
+	})
+	return env
+}
+
+func (e *readinessTestEnv) createV2Fence(t *testing.T, units []string) {
+	t.Helper()
+	meta := maintenance.UpgradeFenceMeta{
+		Version:    2,
+		CreatedAt:  time.Now().UTC(),
+		Reason:     "readiness test fence",
+		Operator:   "test-operator",
+		Generation: readinessFixtureGeneration(t),
+		Units:      units,
+	}
+	if err := maintenance.CreateUpgradeFence(e.maintDir, meta); err != nil {
+		t.Fatalf("CreateUpgradeFence failed: %v", err)
+	}
+}
+
+func (e *readinessTestEnv) writeReadiness(t *testing.T, key ed25519.PrivateKey, mutate func(*upgradeReadinessDoc)) {
+	t.Helper()
+	holdRaw, receiptRaw, err := maintenance.ReadUpgradeFenceRaw(e.maintDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := upgradeReadinessDoc{
+		Version:       readinessRecordVersion,
+		RecordedAt:    readinessNow().UTC(),
+		HoldSHA256:    sha256Sum(holdRaw),
+		ReceiptSHA256: sha256Sum(receiptRaw),
+		Generation:    readinessFixtureGeneration(t),
+		AgentStatus:   &readinessAgentSnapshot{Ready: false, Desired: fmt.Sprintf("gen-%d", readinessFixtureGeneration(t)), Applied: "old", Step: "prepared", ManifestSHA256: strings.Repeat("a", 64)},
+	}
+	if mutate != nil {
+		mutate(&doc)
+	}
+	payload, err := canonicalJSON(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(e.maintDir, DefaultReadinessRecordName)
+	if err = os.WriteFile(recordPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(recordPath+".sig", []byte(hex.EncodeToString(ed25519.Sign(key, payload))+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setReadinessUnitMock(t *testing.T, active map[string]bool, failStart string) func() {
+	t.Helper()
+	return setBackupUnitActionForTest(func(_ context.Context, action, unit string) (bool, error) {
+		switch action {
+		case "state":
+			return active[unit], nil
+		case "stop":
+			active[unit] = false
+			return false, nil
+		case "start":
+			if unit == failStart {
+				return false, errors.New("simulated start failure")
+			}
+			active[unit] = true
+			return true, nil
+		default:
+			return false, errors.New("unknown unit action")
+		}
+	})
+}
+
+func setMigrationVersionVerifierForTest(t *testing.T) func() {
+	t.Helper()
+	return setMigrationVerifierForTest(func(_ context.Context, _ string) error { return nil })
+}
+
+func readinessFixtureGeneration(t *testing.T) uint64 {
+	t.Helper()
+	version, err := latestEmbeddedMigrationVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
 
 // readySnapshot builds a converged, ready live agent snapshot for one
 // generation string.
