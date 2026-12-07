@@ -433,7 +433,7 @@
   "appearance.gallery.step_up_app_activate_desc": "启用独立应用（App）主题 {{name}} 将在工作台中运行自定义前端代码，请先验证您的身份。",
   "appearance.gallery.step_up_app_activate_title": "确认启用独立应用主题",
   "appearance.gallery.step_up_desc": "请验证您的身份以完成此操作。",
-  "appearance.gallery.subheading": "选择适用于工作台与登录页的主题，或自定义其配色、身份与布局。",
+  "appearance.gallery.subheading": "选择适用于工作台的主题，或自定义配色、站点身份与布局（登录页始终使用内置安全样式）。",
   "appearance.gallery.upload_button": "上传 .urtheme",
   "appearance.gallery.upload_dialog_desc": "选择一个已签名的 .urtheme 归档包安装到主题库。",
   "appearance.gallery.upload_dialog_title": "上传 .urtheme 主题包",

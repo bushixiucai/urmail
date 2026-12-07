@@ -433,7 +433,7 @@
   "appearance.gallery.step_up_app_activate_desc": "Activating App SPA theme {{name}} runs custom frontend code in Workspace. Verify your identity to continue.",
   "appearance.gallery.step_up_app_activate_title": "Confirm App Theme Activation",
   "appearance.gallery.step_up_desc": "Verify your identity to complete this action.",
-  "appearance.gallery.subheading": "Choose a theme for your workspace and sign-in experience, or customize its colors and layout.",
+  "appearance.gallery.subheading": "Choose a theme for Workspace or customize colors, site identity, and layout (the login page always uses built-in safe styling).",
   "appearance.gallery.upload_button": "Upload .urtheme",
   "appearance.gallery.upload_dialog_desc": "Select a signed .urtheme archive to install into the theme gallery.",
   "appearance.gallery.upload_dialog_title": "Upload .urtheme Package",

@@ -60,6 +60,9 @@ func NormalizeCoreVersion(v string) string {
 	if trimmed == "" || strings.EqualFold(trimmed, "dev") || strings.EqualFold(trimmed, "snapshot") {
 		return "1.0.0"
 	}
+	if !strings.Contains(trimmed, ".") {
+		return "1.0.0"
+	}
 	if _, err := ParseSemVer(trimmed); err != nil {
 		return "1.0.0"
 	}
