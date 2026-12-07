@@ -29,6 +29,9 @@ const (
 	PermPluginsRead  = "plugins:read"
 	PermPluginsWrite = "plugins:write"
 
+	PermAppearanceRead  = "appearance:read"
+	PermAppearanceWrite = "appearance:write"
+
 	PermSSORead  = "sso:read"
 	PermSSOWrite = "sso:write"
 
@@ -77,6 +80,8 @@ var allPermissions = []string{
 	PermOpenAPIWrite,
 	PermPluginsRead,
 	PermPluginsWrite,
+	PermAppearanceRead,
+	PermAppearanceWrite,
 	PermSSORead,
 	PermSSOWrite,
 	PermNotificationsRead,
@@ -105,6 +110,7 @@ var presetPermissionsMap = map[string][]string{
 		PermMailboxesRead, PermMailboxesWrite,
 		PermAliasesRead, PermAliasesWrite,
 		PermDeliveryRead,
+		PermAppearanceRead, PermAppearanceWrite,
 		PermNotificationsRead,
 	},
 	PresetOpsAdmin: {
@@ -112,6 +118,7 @@ var presetPermissionsMap = map[string][]string{
 		PermDeliveryRead, PermDeliveryManage,
 		PermOpenAPIRead, PermOpenAPIWrite,
 		PermPluginsRead, PermPluginsWrite,
+		PermAppearanceRead,
 		PermSSORead, PermSSOWrite,
 		PermNotificationsRead, PermNotificationsManage,
 		PermSystemRead, PermSystemManage,
@@ -120,6 +127,7 @@ var presetPermissionsMap = map[string][]string{
 	},
 	PresetSecurityAuditor: {
 		PermAuditRead, PermAuditExport,
+		PermAppearanceRead,
 		PermNotificationsRead,
 	},
 }
