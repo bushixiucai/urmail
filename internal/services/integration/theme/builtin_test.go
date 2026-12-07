@@ -3,21 +3,17 @@ package theme
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"image/png"
 	"testing"
 )
 
 func TestBuiltinThemeRegistry(t *testing.T) {
 	themes := BuiltinThemes()
-	if len(themes) == 0 {
-		t.Fatal("expected at least one builtin theme")
+	if len(themes) != 1 {
+		t.Fatalf("expected 1 builtin theme (vellum), got %d", len(themes))
 	}
 	if !IsBuiltinThemeID(BuiltinVellumID) {
 		t.Fatalf("expected %q to be a builtin theme ID", BuiltinVellumID)
-	}
-	if !IsBuiltinThemeID(BuiltinFrostID) {
-		t.Fatalf("expected %q to be a builtin theme ID", BuiltinFrostID)
 	}
 	if IsBuiltinThemeID("custom-theme") {
 		t.Fatal("expected custom-theme not to be a builtin theme ID")
@@ -41,41 +37,12 @@ func TestBuiltinThemeRegistry(t *testing.T) {
 		t.Fatalf("registry mutated via returned slice: %s", string(vellum2.TokensJSON))
 	}
 
-	frost, ok := GetBuiltinTheme(BuiltinFrostID)
-	if !ok {
-		t.Fatalf("expected GetBuiltinTheme(%q) to succeed", BuiltinFrostID)
-	}
-	if frost.ID != BuiltinFrostID || frost.Manifest.ID != BuiltinFrostID {
-		t.Fatalf("unexpected frost builtin def: %+v", frost)
-	}
-	if frost.Manifest.Compatibility == nil || frost.Manifest.Compatibility.WebmailAPI != "^1.1.0" {
-		t.Fatalf("unexpected frost compatibility: %+v", frost.Manifest.Compatibility)
-	}
-	parsedTokens, err := ParseThemeTokens(frost.TokensJSON)
+	cfg, err := png.DecodeConfig(bytes.NewReader(vellum.PreviewPNG))
 	if err != nil {
-		t.Fatalf("ParseThemeTokens(frost): %v", err)
+		t.Fatalf("decode preview PNG for %s: %v", vellum.ID, err)
 	}
-	if parsedTokens.Light["--brand-primary"] != "#0284c7" || parsedTokens.Dark["--brand-primary"] != "#38bdf8" {
-		t.Fatalf("unexpected frost tokens: light=%q dark=%q", parsedTokens.Light["--brand-primary"], parsedTokens.Dark["--brand-primary"])
-	}
-	if len(parsedTokens.Light) != 17 || len(parsedTokens.Dark) != 17 {
-		t.Fatalf("expected 17 light and 17 dark tokens for frost, got %d light, %d dark", len(parsedTokens.Light), len(parsedTokens.Dark))
-	}
-	var opts ThemeOptionsPayload
-	if err := json.Unmarshal(frost.DefaultOptions, &opts); err != nil {
-		t.Fatalf("unmarshal frost DefaultOptions: %v", err)
-	}
-	if opts.Radius != "sharp" || opts.FontStack != "sans" || opts.DensityDefault != "compact" || opts.Layout.Sidebar != "floating" {
-		t.Fatalf("unexpected frost DefaultOptions: %+v", opts)
-	}
-	for _, b := range []BuiltinThemeDef{vellum, frost} {
-		cfg, err := png.DecodeConfig(bytes.NewReader(b.PreviewPNG))
-		if err != nil {
-			t.Fatalf("decode preview PNG for %s: %v", b.ID, err)
-		}
-		if cfg.Width != 800 || cfg.Height != 500 {
-			t.Fatalf("unexpected preview dimensions for %s: %dx%d", b.ID, cfg.Width, cfg.Height)
-		}
+	if cfg.Width != 800 || cfg.Height != 500 {
+		t.Fatalf("unexpected preview dimensions for %s: %dx%d", vellum.ID, cfg.Width, cfg.Height)
 	}
 }
 

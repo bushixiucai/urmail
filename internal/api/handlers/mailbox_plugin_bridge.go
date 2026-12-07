@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 const (

@@ -21,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
@@ -41,7 +42,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 // IdempotencyBackend persists or caches idempotent POST responses.

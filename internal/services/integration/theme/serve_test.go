@@ -192,13 +192,6 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if http.DetectContentType(vellumPreview) != "image/png" {
 			t.Fatalf("expected image/png for %q, got %s", BuiltinVellumID, http.DetectContentType(vellumPreview))
 		}
-		frostPreview, err := svc.LoadThemePreviewPNG(ctx, BuiltinFrostID, "1.0.0")
-		if err != nil {
-			t.Fatalf("LoadThemePreviewPNG(%q): %v", BuiltinFrostID, err)
-		}
-		if http.DetectContentType(frostPreview) != "image/png" {
-			t.Fatalf("expected image/png for %q, got %s", BuiltinFrostID, http.DetectContentType(frostPreview))
-		}
 	})
 
 	t.Run("caches unpacked dist by (themeID, version, digest) and refreshes on new digest", func(t *testing.T) {

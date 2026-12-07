@@ -12,7 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
 const authBeforeLoginStage = "auth.before_login@1"

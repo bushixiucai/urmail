@@ -433,21 +433,6 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err := svc.DeleteTheme(ctx, BuiltinVellumID); !errors.Is(err, ErrBuiltinThemeImmutable) {
 		t.Fatalf("expected ErrBuiltinThemeImmutable for vellum, got %v", err)
 	}
-	if err := svc.DeleteTheme(ctx, BuiltinFrostID); !errors.Is(err, ErrBuiltinThemeImmutable) {
-		t.Fatalf("expected ErrBuiltinThemeImmutable for frost, got %v", err)
-	}
-
-	frostRec, err := svc.GetTheme(ctx, BuiltinFrostID)
-	if err != nil {
-		t.Fatalf("GetTheme(frost): %v", err)
-	}
-	if len(frostRec.DefaultOptions) == 0 {
-		t.Fatal("expected frost GetTheme to expose DefaultOptions")
-	}
-	frostResolved := svc.buildResolvedTheme(ctx, frostRec, false)
-	if len(frostResolved.DefaultOptions) == 0 || len(frostResolved.Tokens) == 0 {
-		t.Fatalf("expected frost buildResolvedTheme to expose DefaultOptions and Tokens, got %+v", frostResolved)
-	}
 
 	// Before any assignments, ResolveThemeForDomain falls back to builtin-vellum.
 	res, err := svc.ResolveThemeForDomain(ctx, 10, false)

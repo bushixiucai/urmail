@@ -12,8 +12,9 @@ import (
 	"strings"
 	"time"
 
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
 	"github.com/bushixiucai/urmail/internal/mailspam"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 const (

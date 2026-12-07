@@ -12,7 +12,6 @@ GOFLAGS     ?=
 SQLC        ?= $(shell go env GOPATH)/bin/sqlc
 NPM         ?= npm
 DIST        := bin
-PLUGIN_DIST := dist/plugins
 WEB         := web
 EMBED_DIR   := internal/web/dist
 # The version comes from the VERSION file so that a checkout of the old
@@ -46,12 +45,6 @@ build-go: ## 只构建 Go 二进制（静态前端由 Caddy 镜像独立交付�
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/urmail-milter ./cmd/urmail-milter
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/urmail-readproxy ./cmd/urmail-readproxy
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/urmail-plugin-host ./cmd/urmail-plugin-host
-
-.PHONY: plugin-pack plugins
-plugin-pack: ## 构建并打包官方 WASM 插件 (.urplug)
-	@GO="$(GO)" NPM="$(NPM)" OUT_DIR="$(PLUGIN_DIST)" bash scripts/pack-plugins.sh
-
-plugins: plugin-pack
 
 .PHONY: frontend
 frontend: ## 构建前端并拷贝到 embed 目录

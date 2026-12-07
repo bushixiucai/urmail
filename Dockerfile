@@ -11,18 +11,6 @@
 # is a pointer file, git calls fail, and Go omits VCS stamps. upgrade.sh gate
 # work (Phase 2 continuation) must build from a real clone.
 
-# ------------------------------------------------------------- web-tg build
-FROM node:22-alpine AS web-tg
-ARG https_proxy=""
-ARG http_proxy=""
-ARG NODE_OPTIONS=""
-ENV https_proxy=$https_proxy http_proxy=$http_proxy NODE_OPTIONS=$NODE_OPTIONS
-WORKDIR /src
-COPY plugins/telegram-bot/web/package.json plugins/telegram-bot/web/package-lock.json /src/plugins/telegram-bot/web/
-RUN cd plugins/telegram-bot/web && npm ci --no-audit --no-fund
-COPY plugins/telegram-bot/web/ /src/plugins/telegram-bot/web/
-RUN cd plugins/telegram-bot/web && npm run build
-
 # ------------------------------------------------------------- go build
 FROM golang:1.27-alpine AS build
 ARG VERSION=snapshot
@@ -32,12 +20,10 @@ ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto GOMAXPROCS=$GOMAXPROCS
 RUN apk add --no-cache git bash make
 WORKDIR /src
 COPY . /src
-COPY --from=web-tg /src/plugins/telegram-bot/web/dist /src/plugins/telegram-bot/web/dist
 # Cache mounts keep the module and build caches across retries (cold networks).
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    make build-go VERSION="$VERSION" DIST=/out/bin \
-    && SKIP_WEB_BUILD=1 OUT_DIR=/out/plugins bash scripts/pack-plugins.sh
+    make build-go VERSION="$VERSION" DIST=/out/bin
 
 # ------------------------------------------------------------- pg16 client tools
 FROM postgres:16-bookworm AS pg16
@@ -107,10 +93,7 @@ COPY --from=build /out/bin/urmail-readproxy /usr/local/bin/urmail-readproxy
 RUN chmod 0755 /usr/local/bin/urmail-readproxy
 COPY --from=build /out/bin/urmail-plugin-host /usr/local/bin/urmail-plugin-host
 RUN chmod 0755 /usr/local/bin/urmail-plugin-host
-COPY --from=build --chmod=0644 /out/plugins/telegram-bot.urplug /usr/share/urmail/plugins/telegram-bot.urplug
-COPY --from=build --chmod=0644 /out/plugins/urmail-ai.urplug /usr/share/urmail/plugins/urmail-ai.urplug
-COPY --from=build --chmod=0644 /out/plugins/external-mail.urplug /usr/share/urmail/plugins/external-mail.urplug
-RUN chmod 0755 /usr/share/urmail /usr/share/urmail/plugins
+RUN mkdir -p /usr/share/urmail /usr/share/urmail/plugins && chmod 0755 /usr/share/urmail /usr/share/urmail/plugins
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/urmaild \
     /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent \

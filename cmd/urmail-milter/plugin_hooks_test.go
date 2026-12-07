@@ -18,10 +18,10 @@ import (
 	"testing"
 
 	"github.com/emersion/go-msgauth/dkim"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/dkimsign"
 	"github.com/bushixiucai/urmail/internal/mailspam"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 type mockHookInvoker struct {

@@ -15,6 +15,7 @@ require (
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/teambition/rrule-go v1.8.2
+	github.com/urApps-app/urmail/sdk/plugin-go v0.0.0
 	github.com/vanng822/go-premailer v1.38.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.58.0
@@ -24,6 +25,8 @@ require (
 	google.golang.org/grpc v1.82.0
 	modernc.org/sqlite v1.62.0
 )
+
+replace github.com/urApps-app/urmail/sdk/plugin-go => ./sdk/plugin-go
 
 require (
 	github.com/PuerkitoBio/goquery v1.13.0 // indirect

@@ -18,12 +18,13 @@ import (
 	"testing"
 	"time"
 
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 type compatMemPluginStore struct {
@@ -1346,8 +1347,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if len(body.Themes) != 2 || body.Themes[0].ID != theme.BuiltinVellumID || body.Themes[1].ID != theme.BuiltinFrostID {
-			t.Fatalf("expected builtin-vellum and builtin-frost in list, got %+v", body.Themes)
+		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinVellumID {
+			t.Fatalf("expected only builtin-vellum in list, got %+v", body.Themes)
 		}
 	})
 

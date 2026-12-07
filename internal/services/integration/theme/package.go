@@ -25,7 +25,7 @@ const (
 
 	// OfficialPublicKeyB64 is the built-in Ed25519 public key (Base64) for verifying
 	// official urMail.cn .urtheme packages.
-	OfficialPublicKeyB64 = "7sW2q+1G8k2V2m0w6sF7j9v2y4L8n1p3q5r7t9v1x3Y="
+	OfficialPublicKeyB64 = "RqJggYE8qjuWH+U+s2BDbM/njdu+53cYUXcSOEdssTg="
 
 	maxArchiveEntryBytes = 32 << 20 // 32 MiB per entry
 	maxArchiveTotalBytes = 64 << 20 // 64 MiB total uncompressed

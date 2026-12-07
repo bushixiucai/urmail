@@ -3,24 +3,12 @@ package theme
 import (
 	_ "embed"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 )
 
-//go:embed builtin/frost/manifest.json
-var frostManifestJSON []byte
-
-//go:embed builtin/frost/tokens.json
-var frostTokensJSON []byte
-
-//go:embed builtin/frost/preview.png
-var frostPreviewPNG []byte
-
 //go:embed builtin/vellum/preview.png
 var vellumPreviewPNG []byte
-
-var frostDefaultOptions = json.RawMessage(`{"radius":"sharp","font_stack":"sans","color_mode_default":"system","density_default":"compact","layout":{"sidebar":"floating","list_row":"two_line","reading_pane":"card","compose":"dock","topbar":"standalone"}}`)
 
 // BuiltinThemeDef describes a built-in theme shipped with urMail.
 type BuiltinThemeDef struct {
@@ -31,27 +19,12 @@ type BuiltinThemeDef struct {
 	DefaultOptions json.RawMessage
 }
 
-func mustParseBuiltinManifest(raw []byte) ThemeManifest {
-	m, err := ParseThemeManifest(raw)
-	if err != nil {
-		panic(fmt.Sprintf("theme: invalid embedded builtin manifest: %v", err))
-	}
-	return m
-}
-
 var builtinThemeRegistry = []BuiltinThemeDef{
 	{
 		ID:         BuiltinVellumID,
 		Manifest:   BuiltinVellumManifest(),
 		TokensJSON: []byte(`{"light":{},"dark":{}}`),
 		PreviewPNG: vellumPreviewPNG,
-	},
-	{
-		ID:             BuiltinFrostID,
-		Manifest:       mustParseBuiltinManifest(frostManifestJSON),
-		TokensJSON:     NormalizeThemeTokensJSON(frostTokensJSON),
-		PreviewPNG:     frostPreviewPNG,
-		DefaultOptions: frostDefaultOptions,
 	},
 }
 

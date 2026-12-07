@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 const pluginIdentityContextKey = "urmail.plugin_identity"

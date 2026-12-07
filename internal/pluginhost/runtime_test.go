@@ -25,9 +25,10 @@ import (
 	"testing"
 	"time"
 
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 const testPluginSource = `package main
@@ -36,7 +37,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
 //go:wasmexport handle_http
@@ -195,7 +196,8 @@ func buildTestWasm(t *testing.T, source string) []byte {
 	}
 
 	dir := t.TempDir()
-	goMod := fmt.Sprintf("module testplugin\n\ngo 1.24\n\nrequire github.com/bushixiucai/urmail v0.0.0\n\nreplace github.com/bushixiucai/urmail => %s\n", repoRoot)
+	sdkDir := filepath.Join(repoRoot, "sdk", "plugin-go")
+	goMod := fmt.Sprintf("module testplugin\n\ngo 1.24\n\nrequire github.com/urApps-app/urmail/sdk/plugin-go v0.0.0\n\nreplace github.com/urApps-app/urmail/sdk/plugin-go => %s\n", sdkDir)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

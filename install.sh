@@ -9,7 +9,7 @@
 #                     [--pg-password SECRET] [--pg-password-file FILE]
 #                     [--data-root DIR] [--admin-ip-port PORT|auto|none]
 #                     [--cloudflare-token TOKEN] [--with-observability|--no-observability]
-#                     [--proxy URL] [--skip-acme] [--yes] [--dry-run]
+#                     [--proxy URL] [--skip-acme] [--skip-dns-check] [--yes] [--dry-run]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +29,7 @@ CLOUDFLARE_TOKEN=""
 OBSERVABILITY_MODE="auto" # auto | on | off
 PROXY=""
 SKIP_ACME=0
+SKIP_DNS_CHECK=0
 YES=0
 DRY_RUN=0
 
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
         --no-observability)  OBSERVABILITY_MODE="off"; shift ;;
         --proxy)             need_arg $# "$1"; PROXY=$2; shift 2 ;;
         --skip-acme)         SKIP_ACME=1; shift ;;
+        --skip-dns-check)    SKIP_DNS_CHECK=1; shift ;;
         --yes|-y)            YES=1; shift ;;
         --dry-run)           DRY_RUN=1; shift ;;
         -h|--help)           usage ;;
@@ -79,8 +81,8 @@ command -v python3 >/dev/null 2>&1 || die "python3 is required"
 command -v openssl >/dev/null 2>&1 || die "openssl is required"
 
 # ---- 1. hardware / RAM / swap detection ----------------------------------
-MEM_MIB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
-SWAP_MIB=$(awk '/SwapTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+MEM_MIB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' "${URMAIL_MEMINFO:-/proc/meminfo}" 2>/dev/null || echo 0)
+SWAP_MIB=$(awk '/SwapTotal:/ {printf "%d", $2/1024}' "${URMAIL_MEMINFO:-/proc/meminfo}" 2>/dev/null || echo 0)
 log "system memory: ${MEM_MIB} MiB RAM, ${SWAP_MIB} MiB swap"
 
 if [ "$OBSERVABILITY_MODE" = "auto" ]; then
@@ -130,6 +132,12 @@ fi
 root_helper="$SCRIPT_DIR/scripts/install-compose-root.py"
 DATA_ROOT=$(python3 "$root_helper" resolve "$DATA_ROOT") || die "invalid installation data root"
 export URMAIL_DATA_ROOT="$DATA_ROOT"
+
+[ -f "$SCRIPT_DIR/scripts/install-preflight.sh" ] || die "scripts/install-preflight.sh missing"
+# shellcheck source=scripts/install-preflight.sh
+. "$SCRIPT_DIR/scripts/install-preflight.sh"
+preflight_validate_identity "$DOMAIN" "$PRIMARY_DOMAIN" "$ADMIN_EMAIL"
+preflight_check_data_root "$DATA_ROOT"
 
 # ---- 3. auto swap + Docker/Compose installation --------------------------
 if [ "${MEM_MIB:-0}" -lt 2048 ] && [ "${SWAP_MIB:-0}" -eq 0 ]; then
@@ -200,6 +208,8 @@ if ! docker_ok; then
     fi
 fi
 log "prerequisites: Docker and Compose v2 ready"
+SWAP_MIB=$(awk '/SwapTotal:/ {printf "%d", $2/1024}' "${URMAIL_MEMINFO:-/proc/meminfo}" 2>/dev/null || echo "${SWAP_MIB:-0}")
+preflight_check_resources "$DATA_ROOT" "$MEM_MIB" "$SWAP_MIB"
 
 # ---- 4. port checks & random IP admin port -------------------------------
 port_in_use() {
@@ -208,12 +218,7 @@ port_in_use() {
     ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${p}\$"
 }
 
-for port in 25 80 443 465 587 993; do
-    if port_in_use "$port"; then
-        die "port $port is already in use on this host (free 25/80/443/465/587/993 first)"
-    fi
-done
-log "ports 25/80/443/465/587/993 are free"
+preflight_check_ports
 
 if [ "$ADMIN_IP_PORT" = "none" ] || [ "$ADMIN_IP_PORT" = "0" ]; then
     ADMIN_IP_PORT=""
@@ -256,7 +261,9 @@ fi
 if [ -n "$PUBLIC_IPV4" ]; then
     log "detected public IPv4: $PUBLIC_IPV4"
 fi
+preflight_validate_public_ipv4 "$PUBLIC_IPV4"
 
+CF_UPSERTED=0
 if [ -n "$CLOUDFLARE_TOKEN" ] && [ -n "$PUBLIC_IPV4" ]; then
     if [ "$DRY_RUN" = 1 ]; then
         printf '[dry-run] would upsert Cloudflare DNS A record %s -> %s (proxied=false)\n' "$DOMAIN" "$PUBLIC_IPV4"
@@ -291,8 +298,12 @@ if existing:
 else:
     cf_req("POST", f"/zones/{zone['id']}/dns_records", record_body)
 PY
+        CF_UPSERTED=1
     fi
 fi
+
+preflight_check_dns_a "$DOMAIN" "$PUBLIC_IPV4" "$CF_UPSERTED" "$SKIP_DNS_CHECK" "$DRY_RUN"
+preflight_advisory_dns_checks "$DOMAIN" "$PRIMARY_DOMAIN" "$PUBLIC_IPV4"
 
 # ---- 6. write .env (never echoes secrets) --------------------------------
 get_env_var() {

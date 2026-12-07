@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
@@ -44,7 +45,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.Signer, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {

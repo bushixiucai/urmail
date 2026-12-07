@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
 const defaultMinTickInterval = 500 * time.Millisecond

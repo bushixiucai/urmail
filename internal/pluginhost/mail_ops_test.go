@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 func TestMailOpsSSRFAndHostValidation(t *testing.T) {

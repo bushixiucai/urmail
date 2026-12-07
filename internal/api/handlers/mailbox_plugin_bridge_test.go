@@ -13,11 +13,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/webmail"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
 type proxyRoundTripFunc func(*http.Request) (*http.Response, error)
