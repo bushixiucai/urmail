@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { useOptionalConsoleDomain } from "@/app/console-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatBytes } from "@/lib/format-bytes";
@@ -64,6 +65,8 @@ interface Queue {
 export function DeliveryPage() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
+  const consoleDomain = useOptionalConsoleDomain();
+  const activeDomainFqdn = consoleDomain?.selectedDomain?.fqdn ?? null;
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const canManage = auth ? auth.hasPermission("delivery:manage") : false;
@@ -139,6 +142,18 @@ export function DeliveryPage() {
   const queue = queueQuery.data;
 
   const filteredEntries = (queue?.entries ?? []).filter((entry) => {
+    if (activeDomainFqdn) {
+      const suffix = `@${activeDomainFqdn.toLowerCase()}`;
+      const normalize = (addr: string) =>
+        addr.trim().toLowerCase().replace(/^<|>$/g, "");
+      const senderMatch = normalize(entry.sender).endsWith(suffix);
+      const rcptMatch = (entry.recipients ?? []).some((r) =>
+        normalize(r.address).endsWith(suffix),
+      );
+      if (!senderMatch && !rcptMatch) {
+        return false;
+      }
+    }
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     if (
@@ -401,6 +416,26 @@ export function DeliveryPage() {
             </Select>
           }
         />
+
+        {activeDomainFqdn && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            <span>
+              {t("delivery.domain_filter_active", {
+                domain: activeDomainFqdn,
+                defaultValue: `已按域名 @${activeDomainFqdn} 筛选队列`,
+              })}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={() => consoleDomain?.setSelectedDomainId(null)}
+            >
+              {t("common.clear", { defaultValue: "清除筛选" })}
+            </Button>
+          </div>
+        )}
 
         {queueQuery.error && (
           <InlineAlert

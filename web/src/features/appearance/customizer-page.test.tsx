@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { CustomizerPage } from "./customizer-page";
 import * as appearanceApi from "./api";
 import { request } from "@/lib/api/client";
@@ -194,7 +195,11 @@ describe("CustomizerPage", () => {
   });
 
   it("loads settings, edits site_name and layout, and saves draft", async () => {
-    render(<CustomizerPage />);
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
 
     const siteNameInput = (await screen.findByLabelText(
       "Site Name",
@@ -227,7 +232,11 @@ describe("CustomizerPage", () => {
   });
 
   it("publishes a skin theme without requiring step-up verification", async () => {
-    render(<CustomizerPage />);
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(
@@ -257,7 +266,11 @@ describe("CustomizerPage", () => {
       revision: 4,
     });
 
-    render(<CustomizerPage />);
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(

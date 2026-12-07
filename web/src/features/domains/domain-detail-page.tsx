@@ -17,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAuth, useOptionalAuth } from "@/app/auth-context";
+import { useConsoleBreadcrumb } from "@/app/console-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
@@ -134,6 +135,7 @@ export function DomainDetailPage() {
   };
 
   const [domain, setDomain] = useState<DomainItem | null>(null);
+  useConsoleBreadcrumb(domain?.fqdn ?? null);
   const [guidance, setGuidance] = useState<DNSGuidance | null>(null);
   const [dnsCheck, setDnsCheck] = useState<DNSCheckResult | null>(null);
   const [loading, setLoading] = useState(true);

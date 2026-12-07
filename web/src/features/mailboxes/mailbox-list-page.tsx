@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { HardDrive, KeyRound, Mail, Plus, Power, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { useOptionalConsoleDomain } from "@/app/console-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatQuotaBytes } from "@/lib/format-bytes";
@@ -75,18 +76,40 @@ export function MailboxListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const auth = useOptionalAuth();
+  const consoleDomain = useOptionalConsoleDomain();
   const canWrite = auth ? auth.hasPermission("mailboxes:write") : true;
   const errorMessage = useApiErrorMessage();
 
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
-  const [domainFilter, setDomainFilter] = useState<string>("all");
+  const [domainFilter, setDomainFilter] = useState<string>(() =>
+    consoleDomain?.selectedDomainId
+      ? String(consoleDomain.selectedDomainId)
+      : "all",
+  );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   // Create dialog state
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedDomainId, setSelectedDomainId] = useState<string>("");
+  const [selectedDomainId, setSelectedDomainId] = useState<string>(() =>
+    consoleDomain?.selectedDomainId
+      ? String(consoleDomain.selectedDomainId)
+      : "",
+  );
+
+  useEffect(() => {
+    const nextFilter = consoleDomain?.selectedDomainId
+      ? String(consoleDomain.selectedDomainId)
+      : "all";
+    setDomainFilter(nextFilter);
+    setPage(1);
+    setSelectedDomainId(
+      consoleDomain?.selectedDomainId
+        ? String(consoleDomain.selectedDomainId)
+        : "",
+    );
+  }, [consoleDomain?.selectedDomainId]);
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");

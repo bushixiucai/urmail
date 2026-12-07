@@ -7,7 +7,9 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Laptop,
@@ -22,6 +24,10 @@ import {
   Upload,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
+import {
+  useConsoleFullBleed,
+  useOptionalConsoleDomain,
+} from "@/app/console-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -190,14 +196,28 @@ export function CustomizerPage() {
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
   const { isSuperAdmin, domainScope, allowedDomainIds } = useAuth();
+  const consoleDomain = useOptionalConsoleDomain();
+  useConsoleFullBleed(true);
 
   const canManagePlatform = isSuperAdmin || domainScope === "all";
+  const userOverrodeScopeRef = useRef(false);
 
-  const [scope, setScope] = useState<AppearanceScope>(
-    canManagePlatform ? "platform" : "domain",
-  );
+  const [scope, setScope] = useState<AppearanceScope>(() => {
+    if (consoleDomain?.selectedDomainId) return "domain";
+    return canManagePlatform ? "platform" : "domain";
+  });
   const [domains, setDomains] = useState<DomainSummary[]>([]);
-  const [selectedDomainId, setSelectedDomainId] = useState<number | null>(null);
+  const [selectedDomainId, setSelectedDomainId] = useState<number | null>(
+    () => consoleDomain?.selectedDomainId ?? null,
+  );
+
+  useEffect(() => {
+    if (userOverrodeScopeRef.current) return;
+    if (consoleDomain?.selectedDomainId) {
+      setScope("domain");
+      setSelectedDomainId(consoleDomain.selectedDomainId);
+    }
+  }, [consoleDomain?.selectedDomainId]);
 
   const [themes, setThemes] = useState<AppearanceThemeSummary[]>([]);
   const [settingsRes, setSettingsRes] =
@@ -639,6 +659,19 @@ export function CustomizerPage() {
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         {/* Left Panel: Controls */}
         <div className="w-full lg:w-[400px] shrink-0 space-y-4">
+          <div className="flex items-center justify-between px-1">
+            <Link
+              to="/console/appearance/themes"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>
+                {t("appearance.customizer.back_to_themes", {
+                  defaultValue: "返回主题",
+                })}
+              </span>
+            </Link>
+          </div>
           {/* Scope Selector */}
           <div className="rounded-lg border bg-card p-4 space-y-3">
             <div className="text-xs font-medium text-muted-foreground">
@@ -652,7 +685,10 @@ export function CustomizerPage() {
                 size="sm"
                 variant={scope === "platform" ? "default" : "outline"}
                 disabled={!canManagePlatform}
-                onClick={() => setScope("platform")}
+                onClick={() => {
+                  userOverrodeScopeRef.current = true;
+                  setScope("platform");
+                }}
               >
                 {t("appearance.customizer.scope_platform", {
                   defaultValue: "Platform Default",
@@ -664,6 +700,7 @@ export function CustomizerPage() {
                 variant={scope === "domain" ? "default" : "outline"}
                 disabled={domains.length === 0}
                 onClick={() => {
+                  userOverrodeScopeRef.current = true;
                   setScope("domain");
                   if (!selectedDomainId && domains.length > 0) {
                     setSelectedDomainId(domains[0].id);
@@ -678,7 +715,10 @@ export function CustomizerPage() {
             {scope === "domain" && (
               <Select
                 value={selectedDomainId ? String(selectedDomainId) : ""}
-                onValueChange={(val) => setSelectedDomainId(Number(val))}
+                onValueChange={(val) => {
+                  userOverrodeScopeRef.current = true;
+                  setSelectedDomainId(Number(val));
+                }}
               >
                 <SelectTrigger
                   aria-label={t("appearance.customizer.select_domain", {
