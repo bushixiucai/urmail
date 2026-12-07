@@ -159,14 +159,24 @@ const WorkspaceShell = lazyWithRetry(() =>
     default: m.WorkspaceShell,
   })),
 );
-const WorkspaceTasksPlaceholder = lazyWithRetry(() =>
-  import("@/features/workspace/workspace-placeholders").then((m) => ({
-    default: m.WorkspaceTasksPlaceholder,
+const WorkspaceTasksPage = lazyWithRetry(() =>
+  import("@/features/workspace/tasks/tasks-page").then((m) => ({
+    default: m.TasksPage,
   })),
 );
-const WorkspaceNotesPlaceholder = lazyWithRetry(() =>
-  import("@/features/workspace/workspace-placeholders").then((m) => ({
-    default: m.WorkspaceNotesPlaceholder,
+const WorkspaceNotesPage = lazyWithRetry(() =>
+  import("@/features/workspace/notes/notes-page").then((m) => ({
+    default: m.NotesPage,
+  })),
+);
+const OrgDirectoryView = lazyWithRetry(() =>
+  import("@/features/workspace/org-directory-view").then((m) => ({
+    default: m.OrgDirectoryView,
+  })),
+);
+const OrganizationPage = lazyWithRetry(() =>
+  import("@/features/organization/organization-page").then((m) => ({
+    default: m.OrganizationPage,
   })),
 );
 const WorkspaceAppsPlaceholder = lazyWithRetry(() =>
@@ -529,10 +539,18 @@ export function App() {
                     }
                   />
                   <Route
+                    path="directory"
+                    element={
+                      <LazyPage>
+                        <OrgDirectoryView />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
                     path="tasks"
                     element={
                       <LazyPage>
-                        <WorkspaceTasksPlaceholder />
+                        <WorkspaceTasksPage />
                       </LazyPage>
                     }
                   />
@@ -540,7 +558,7 @@ export function App() {
                     path="notes"
                     element={
                       <LazyPage>
-                        <WorkspaceNotesPlaceholder />
+                        <WorkspaceNotesPage />
                       </LazyPage>
                     }
                   />
@@ -618,6 +636,18 @@ export function App() {
                       >
                         <LazyPage>
                           <MailboxListPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="organization"
+                    element={
+                      <PermissionGate
+                        anyOf={["mailboxes:read", "mailboxes:write"]}
+                      >
+                        <LazyPage>
+                          <OrganizationPage />
                         </LazyPage>
                       </PermissionGate>
                     }

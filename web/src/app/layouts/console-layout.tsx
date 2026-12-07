@@ -13,6 +13,7 @@ import {
   AtSign,
   Bell,
   Blocks,
+  Building2,
   ChevronRight,
   ExternalLink,
   Globe,
@@ -262,6 +263,12 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             name: t("layout.mailboxes", { defaultValue: "邮箱" }),
             href: "/console/mailboxes",
             icon: Inbox,
+            permissions: ["mailboxes:read", "mailboxes:write"],
+          },
+          {
+            name: t("nav.organization", { defaultValue: "组织架构" }),
+            href: "/console/organization",
+            icon: Building2,
             permissions: ["mailboxes:read", "mailboxes:write"],
           },
           {

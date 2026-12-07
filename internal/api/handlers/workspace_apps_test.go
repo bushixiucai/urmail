@@ -1,0 +1,562 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/services/workspace"
+	"github.com/bushixiucai/urmail/internal/webmail"
+)
+
+type stubWorkspaceStore struct {
+	mu           sync.Mutex
+	nextID       int64
+	activeMboxes map[int64]map[int64]bool
+	deptMembers  map[int64]map[int64]map[int64]bool
+	groupMembers map[int64]map[int64]map[int64]bool
+	tasks        map[int64]workspace.Task
+	spaces       map[int64]workspace.NoteSpace
+	notes        map[int64]workspace.Note
+	revisions    map[int64][]workspace.NoteRevision
+	comments     map[int64][]workspace.NoteComment
+	attachments  map[int64]workspace.NoteAttachment
+}
+
+func newStubWorkspaceStore() *stubWorkspaceStore {
+	return &stubWorkspaceStore{
+		nextID:       1,
+		activeMboxes: map[int64]map[int64]bool{1: {10: true, 20: true}},
+		deptMembers:  make(map[int64]map[int64]map[int64]bool),
+		groupMembers: make(map[int64]map[int64]map[int64]bool),
+		tasks:        make(map[int64]workspace.Task),
+		spaces:       make(map[int64]workspace.NoteSpace),
+		notes:        make(map[int64]workspace.Note),
+		revisions:    make(map[int64][]workspace.NoteRevision),
+		comments:     make(map[int64][]workspace.NoteComment),
+		attachments:  make(map[int64]workspace.NoteAttachment),
+	}
+}
+
+func (s *stubWorkspaceStore) alloc() int64 {
+	id := s.nextID
+	s.nextID++
+	return id
+}
+
+func (s *stubWorkspaceStore) IsActiveMailbox(_ context.Context, tenantID, mailboxID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeMboxes[tenantID][mailboxID], nil
+}
+
+func (s *stubWorkspaceStore) IsDepartmentMember(_ context.Context, tenantID, departmentID, mailboxID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deptMembers[tenantID] == nil {
+		return false, nil
+	}
+	return s.deptMembers[tenantID][departmentID][mailboxID], nil
+}
+
+func (s *stubWorkspaceStore) IsGroupMember(_ context.Context, tenantID, groupID, mailboxID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.groupMembers[tenantID] == nil {
+		return false, nil
+	}
+	return s.groupMembers[tenantID][groupID][mailboxID], nil
+}
+
+func (s *stubWorkspaceStore) CreateTask(_ context.Context, task workspace.Task) (*workspace.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	task.ID = s.alloc()
+	task.CreatedAt = now
+	task.UpdatedAt = now
+	s.tasks[task.ID] = task
+	cp := task
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) GetTask(_ context.Context, tenantID, taskID int64) (*workspace.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[taskID]
+	if !ok || t.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	cp := t
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) ListTasks(_ context.Context, tenantID int64, filter workspace.TaskFilter) ([]workspace.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workspace.Task
+	for _, t := range s.tasks {
+		if t.TenantID != tenantID {
+			continue
+		}
+		if filter.Status != "" && t.Status != filter.Status {
+			continue
+		}
+		if filter.ScopeType != "" && t.ScopeType != filter.ScopeType {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (s *stubWorkspaceStore) UpdateTask(_ context.Context, task workspace.Task) (*workspace.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tasks[task.ID]; !ok {
+		return nil, workspace.ErrNotFound
+	}
+	task.UpdatedAt = time.Now().UTC()
+	s.tasks[task.ID] = task
+	cp := task
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) DeleteTask(_ context.Context, tenantID, taskID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[taskID]
+	if !ok || t.TenantID != tenantID {
+		return workspace.ErrNotFound
+	}
+	delete(s.tasks, taskID)
+	return nil
+}
+
+func (s *stubWorkspaceStore) CreateNoteSpace(_ context.Context, space workspace.NoteSpace) (*workspace.NoteSpace, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	space.ID = s.alloc()
+	space.CreatedAt = now
+	space.UpdatedAt = now
+	s.spaces[space.ID] = space
+	cp := space
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) GetNoteSpace(_ context.Context, tenantID, spaceID int64) (*workspace.NoteSpace, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, ok := s.spaces[spaceID]
+	if !ok || sp.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	cp := sp
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) ListNoteSpaces(_ context.Context, tenantID int64) ([]workspace.NoteSpace, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workspace.NoteSpace
+	for _, sp := range s.spaces {
+		if sp.TenantID == tenantID {
+			out = append(out, sp)
+		}
+	}
+	return out, nil
+}
+
+func (s *stubWorkspaceStore) CreateNote(_ context.Context, note workspace.Note) (*workspace.Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	note.ID = s.alloc()
+	note.CreatedAt = now
+	note.UpdatedAt = now
+	ed := note.AuthorMailboxID
+	note.UpdatedByMailboxID = &ed
+	s.notes[note.ID] = note
+	s.revisions[note.ID] = append(s.revisions[note.ID], workspace.NoteRevision{
+		ID:              s.alloc(),
+		NoteID:          note.ID,
+		Version:         note.Version,
+		Title:           note.Title,
+		ContentMD:       note.ContentMD,
+		EditorMailboxID: &ed,
+		CreatedAt:       now,
+	})
+	cp := note
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) GetNote(_ context.Context, tenantID, noteID int64) (*workspace.Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.notes[noteID]
+	if !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	cp := n
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) ListNotes(_ context.Context, tenantID, spaceID int64) ([]workspace.Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workspace.Note
+	for _, n := range s.notes {
+		if n.TenantID == tenantID && n.SpaceID == spaceID {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (s *stubWorkspaceStore) UpdateNote(_ context.Context, note workspace.Note, recordRevision bool) (*workspace.Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.notes[note.ID]; !ok {
+		return nil, workspace.ErrNotFound
+	}
+	now := time.Now().UTC()
+	note.UpdatedAt = now
+	s.notes[note.ID] = note
+	if recordRevision {
+		s.revisions[note.ID] = append(s.revisions[note.ID], workspace.NoteRevision{
+			ID:              s.alloc(),
+			NoteID:          note.ID,
+			Version:         note.Version,
+			Title:           note.Title,
+			ContentMD:       note.ContentMD,
+			EditorMailboxID: note.UpdatedByMailboxID,
+			CreatedAt:       now,
+		})
+	}
+	cp := note
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) DeleteNote(_ context.Context, tenantID, noteID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.notes[noteID]
+	if !ok || n.TenantID != tenantID {
+		return workspace.ErrNotFound
+	}
+	delete(s.notes, noteID)
+	return nil
+}
+
+func (s *stubWorkspaceStore) ListRevisions(_ context.Context, tenantID, noteID int64) ([]workspace.NoteRevision, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.notes[noteID]; !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	revs := slices.Clone(s.revisions[noteID])
+	slices.Reverse(revs)
+	return revs, nil
+}
+
+func (s *stubWorkspaceStore) GetRevision(_ context.Context, tenantID, noteID, revisionID int64) (*workspace.NoteRevision, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.notes[noteID]; !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	for _, r := range s.revisions[noteID] {
+		if r.ID == revisionID {
+			cp := r
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrNotFound
+}
+
+func (s *stubWorkspaceStore) ListComments(_ context.Context, tenantID, noteID int64) ([]workspace.NoteComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.notes[noteID]; !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	return slices.Clone(s.comments[noteID]), nil
+}
+
+func (s *stubWorkspaceStore) GetComment(_ context.Context, tenantID, noteID, commentID int64) (*workspace.NoteComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.notes[noteID]; !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	for _, c := range s.comments[noteID] {
+		if c.ID == commentID {
+			cp := c
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrNotFound
+}
+
+func (s *stubWorkspaceStore) AddComment(_ context.Context, comment workspace.NoteComment) (*workspace.NoteComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	comment.ID = s.alloc()
+	comment.CreatedAt = now
+	comment.UpdatedAt = now
+	s.comments[comment.NoteID] = append(s.comments[comment.NoteID], comment)
+	cp := comment
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) DeleteComment(_ context.Context, tenantID, noteID, commentID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.notes[noteID]; !ok || n.TenantID != tenantID {
+		return workspace.ErrNotFound
+	}
+	list := s.comments[noteID]
+	for i, c := range list {
+		if c.ID == commentID {
+			s.comments[noteID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return workspace.ErrNotFound
+}
+
+func (s *stubWorkspaceStore) CreateAttachment(_ context.Context, att workspace.NoteAttachment) (*workspace.NoteAttachment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att.ID = s.alloc()
+	att.CreatedAt = time.Now().UTC()
+	att.Data = slices.Clone(att.Data)
+	s.attachments[att.ID] = att
+	cp := att
+	return &cp, nil
+}
+
+func (s *stubWorkspaceStore) GetAttachment(_ context.Context, tenantID, attachmentID int64) (*workspace.NoteAttachment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att, ok := s.attachments[attachmentID]
+	if !ok {
+		return nil, workspace.ErrNotFound
+	}
+	if n, ok := s.notes[att.NoteID]; !ok || n.TenantID != tenantID {
+		return nil, workspace.ErrNotFound
+	}
+	cp := att
+	return &cp, nil
+}
+
+func newWorkspaceTestRouter(h *WorkspaceAppsHandler, mailboxID int64) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	grp := r.Group("/api/v1/mailbox")
+	grp.Use(func(c *gin.Context) {
+		if mailboxID > 0 {
+			c.Set(middleware.ContextMailboxSession, webmail.Session{
+				TenantID:  1,
+				MailboxID: mailboxID,
+				Address:   fmt.Sprintf("user%d@example.com", mailboxID),
+			})
+		}
+		c.Next()
+	})
+	h.RegisterMailboxRoutes(grp)
+	return r
+}
+
+func TestWorkspaceAppsHandlerTasksFlow(t *testing.T) {
+	st := newStubWorkspaceStore()
+	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	r := newWorkspaceTestRouter(h, 10)
+
+	// Unauthenticated check
+	unauthR := newWorkspaceTestRouter(h, 0)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/workspace/tasks", nil)
+	w := httptest.NewRecorder()
+	unauthR.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without session, got %d", w.Code)
+	}
+
+	// Create task
+	body := `{"title":"Ship W4","priority":"high","scope_type":"personal"}`
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/tasks", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateTask status=%d body=%s", w.Code, w.Body.String())
+	}
+	var createResp struct {
+		Task workspace.Task `json:"task"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &createResp); err != nil {
+		t.Fatalf("unmarshal task: %v", err)
+	}
+
+	// Update task status
+	patchBody := `{"status":"in_progress","position":2}`
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPatch, fmt.Sprintf("/api/v1/mailbox/workspace/tasks/%d", createResp.Task.ID), bytes.NewBufferString(patchBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("UpdateTask status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Create task from email
+	emailBody := `{"source_folder":"INBOX","source_message_uid":77,"source_subject":"Follow up","scope_type":"team"}`
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/tasks/from-email", bytes.NewBufferString(emailBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateTaskFromEmail status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// List tasks
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/workspace/tasks?scope_type=team", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListTasks status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Cross-user isolation on personal task
+	otherR := newWorkspaceTestRouter(h, 20)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodDelete, fmt.Sprintf("/api/v1/mailbox/workspace/tasks/%d", createResp.Task.ID), nil)
+	w = httptest.NewRecorder()
+	otherR.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-user delete, got %d", w.Code)
+	}
+}
+
+func TestWorkspaceAppsHandlerNotesAndAttachmentsFlow(t *testing.T) {
+	st := newStubWorkspaceStore()
+	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	r := newWorkspaceTestRouter(h, 10)
+
+	// Create note space
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/note-spaces", bytes.NewBufferString(`{"name":"Team Space","visibility":"team"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateNoteSpace status=%d body=%s", w.Code, w.Body.String())
+	}
+	var spResp struct {
+		Space workspace.NoteSpace `json:"space"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &spResp)
+
+	// Create note
+	noteReq := fmt.Sprintf(`{"space_id":%d,"title":"Runbook","content_md":"# V1"}`, spResp.Space.ID)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/notes", bytes.NewBufferString(noteReq))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateNote status=%d body=%s", w.Code, w.Body.String())
+	}
+	var noteResp struct {
+		Note workspace.Note `json:"note"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &noteResp)
+
+	// Update note -> version 2
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPatch, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d", noteResp.Note.ID), bytes.NewBufferString(`{"content_md":"# V2"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("UpdateNote status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// List revisions
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d/revisions", noteResp.Note.ID), nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListRevisions status=%d body=%s", w.Code, w.Body.String())
+	}
+	var revResp struct {
+		Revisions []workspace.NoteRevision `json:"revisions"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &revResp)
+	if len(revResp.Revisions) != 2 {
+		t.Fatalf("expected 2 revisions, got %d", len(revResp.Revisions))
+	}
+
+	// Restore v1
+	var v1ID int64
+	for _, rev := range revResp.Revisions {
+		if rev.Version == 1 {
+			v1ID = rev.ID
+		}
+	}
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d/revisions/%d/restore", noteResp.Note.ID, v1ID), nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("RestoreRevision status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Add comment
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d/comments", noteResp.Note.ID), bytes.NewBufferString(`{"body":"Nice!"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("AddComment status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Upload PNG attachment
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", `form-data; name="file"; filename="shot.png"`)
+	hdr.Set("Content-Type", "image/png")
+	part, _ := mw.CreatePart(hdr)
+	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D}
+	_, _ = part.Write(pngBytes)
+	_ = mw.Close()
+
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d/attachments", noteResp.Note.ID), &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("UploadAttachment status=%d body=%s", w.Code, w.Body.String())
+	}
+	var attResp struct {
+		Attachment workspace.NoteAttachment `json:"attachment"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &attResp)
+
+	// Download attachment
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/mailbox/workspace/notes/attachments/%d", attResp.Attachment.ID), nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), pngBytes) {
+		t.Fatalf("GetAttachment status=%d len=%d", w.Code, w.Body.Len())
+	}
+}

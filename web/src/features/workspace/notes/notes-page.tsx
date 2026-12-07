@@ -1,0 +1,1067 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  CheckSquare,
+  Columns,
+  Eye,
+  FileText,
+  FolderPlus,
+  History,
+  ImagePlus,
+  Mail,
+  MessageSquare,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useToast } from "@/components/ui/toast";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  createNote,
+  createNoteComment,
+  createNoteSpace,
+  deleteNote,
+  deleteNoteComment,
+  listNoteComments,
+  listNoteRevisions,
+  listNoteSpaces,
+  listNotes,
+  restoreNoteRevision,
+  updateNote,
+  uploadNoteAttachment,
+} from "./api";
+import { MarkdownPreview } from "./markdown-preview";
+import type {
+  LinkedMessageRef,
+  NoteComment,
+  NoteRevision,
+  NoteSpace,
+  NoteSpaceVisibility,
+  WorkspaceNote,
+} from "./types";
+
+type EditorMode = "split" | "edit" | "preview";
+type SidePanel = "none" | "revisions" | "comments";
+
+export function NotesPage() {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const formatApiError = useApiErrorMessage();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const formatApiErrorRef = useRef(formatApiError);
+  formatApiErrorRef.current = formatApiError;
+
+  const [spaces, setSpaces] = useState<NoteSpace[]>([]);
+  const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
+  const [notes, setNotes] = useState<WorkspaceNote[]>([]);
+  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
+
+  const [loadingSpaces, setLoadingSpaces] = useState(true);
+  const [loadingNotes, setLoadingNotes] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Draft state for selected note
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftContent, setDraftContent] = useState("");
+  const [draftTaskIds, setDraftTaskIds] = useState<number[]>([]);
+  const [draftMessageRefs, setDraftMessageRefs] = useState<LinkedMessageRef[]>(
+    [],
+  );
+  const [editorMode, setEditorMode] = useState<EditorMode>("split");
+  const [sidePanel, setSidePanel] = useState<SidePanel>("none");
+
+  // Link inputs
+  const [linkTaskInput, setLinkTaskInput] = useState("");
+  const [showLinkTaskInput, setShowLinkTaskInput] = useState(false);
+  const [linkEmailSubject, setLinkEmailSubject] = useState("");
+  const [showLinkEmailInput, setShowLinkEmailInput] = useState(false);
+
+  // Revisions & Comments
+  const [revisions, setRevisions] = useState<NoteRevision[]>([]);
+  const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [comments, setComments] = useState<NoteComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [commentBody, setCommentBody] = useState("");
+
+  // Create Space dialog
+  const [spaceDialogOpen, setSpaceDialogOpen] = useState(false);
+  const [newSpaceName, setNewSpaceName] = useState("");
+  const [newSpaceVisibility, setNewSpaceVisibility] =
+    useState<NoteSpaceVisibility>("personal");
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const selectedNote = useMemo(
+    () => notes.find((n) => n.id === selectedNoteId) ?? null,
+    [notes, selectedNoteId],
+  );
+
+  const syncDraftFromNote = useCallback((note: WorkspaceNote | null) => {
+    if (!note) {
+      setDraftTitle("");
+      setDraftContent("");
+      setDraftTaskIds([]);
+      setDraftMessageRefs([]);
+      return;
+    }
+    setDraftTitle(note.title);
+    setDraftContent(note.content_md);
+    setDraftTaskIds(note.linked_task_ids ?? []);
+    setDraftMessageRefs(note.linked_message_refs ?? []);
+  }, []);
+
+  const loadSpaces = useCallback(async () => {
+    setLoadingSpaces(true);
+    try {
+      const data = await listNoteSpaces();
+      setSpaces(data);
+      setSelectedSpaceId((prev) => {
+        if (prev && data.some((s) => s.id === prev)) return prev;
+        return data[0]?.id ?? null;
+      });
+    } catch (err) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(err),
+      });
+    } finally {
+      setLoadingSpaces(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSpaces();
+  }, [loadSpaces]);
+
+  useEffect(() => {
+    if (selectedSpaceId == null) {
+      setNotes([]);
+      setSelectedNoteId(null);
+      syncDraftFromNote(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingNotes(true);
+    void listNotes(selectedSpaceId)
+      .then((data) => {
+        if (cancelled) return;
+        setNotes(data);
+        const first = data[0] ?? null;
+        setSelectedNoteId(first?.id ?? null);
+        syncDraftFromNote(first);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        toastRef.current({
+          variant: "destructive",
+          title: formatApiErrorRef.current(err),
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNotes(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSpaceId, syncDraftFromNote]);
+
+  const handleSelectNote = (note: WorkspaceNote) => {
+    setSelectedNoteId(note.id);
+    syncDraftFromNote(note);
+  };
+
+  const loadRevisions = useCallback(async (noteId: number) => {
+    setLoadingRevisions(true);
+    try {
+      const data = await listNoteRevisions(noteId);
+      setRevisions(data);
+    } catch (err) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(err),
+      });
+    } finally {
+      setLoadingRevisions(false);
+    }
+  }, []);
+
+  const loadComments = useCallback(async (noteId: number) => {
+    setLoadingComments(true);
+    try {
+      const data = await listNoteComments(noteId);
+      setComments(data);
+    } catch (err) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(err),
+      });
+    } finally {
+      setLoadingComments(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedNoteId) {
+      setRevisions([]);
+      setComments([]);
+      return;
+    }
+    if (sidePanel === "revisions") {
+      void loadRevisions(selectedNoteId);
+    } else if (sidePanel === "comments") {
+      void loadComments(selectedNoteId);
+    }
+  }, [selectedNoteId, sidePanel, loadRevisions, loadComments]);
+
+  const handleCreateSpace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newSpaceName.trim();
+    if (!name) return;
+    try {
+      const created = await createNoteSpace({
+        name,
+        visibility: newSpaceVisibility,
+      });
+      setSpaces((prev) => [...prev, created]);
+      setSelectedSpaceId(created.id);
+      setNewSpaceName("");
+      setSpaceDialogOpen(false);
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.space_created"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleCreateNote = async () => {
+    if (!selectedSpaceId) return;
+    try {
+      const created = await createNote({
+        space_id: selectedSpaceId,
+        title: t("workspace.notes.untitled"),
+        content_md: "",
+      });
+      setNotes((prev) => [created, ...prev]);
+      setSelectedNoteId(created.id);
+      syncDraftFromNote(created);
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.note_created"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleSaveNote = async () => {
+    if (!selectedNote) return;
+    setSavingNote(true);
+    try {
+      const updated = await updateNote(selectedNote.id, {
+        title: draftTitle.trim() || t("workspace.notes.untitled"),
+        content_md: draftContent,
+        linked_task_ids: draftTaskIds,
+        linked_message_refs: draftMessageRefs,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      syncDraftFromNote(updated);
+      if (sidePanel === "revisions") {
+        void loadRevisions(updated.id);
+      }
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.note_saved"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    if (!selectedNote) return;
+    try {
+      await deleteNote(selectedNote.id);
+      const remaining = notes.filter((n) => n.id !== selectedNote.id);
+      setNotes(remaining);
+      const next = remaining[0] ?? null;
+      setSelectedNoteId(next?.id ?? null);
+      syncDraftFromNote(next);
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.note_deleted"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !selectedNote) return;
+    setUploadingImage(true);
+    try {
+      const { markdown } = await uploadNoteAttachment(selectedNote.id, file);
+      const el = textareaRef.current;
+      if (el && typeof el.selectionStart === "number") {
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        const nextContent = `${draftContent.slice(0, start)}${markdown}${draftContent.slice(end)}`;
+        setDraftContent(nextContent);
+      } else {
+        setDraftContent((prev) => (prev ? `${prev}\n${markdown}` : markdown));
+      }
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.image_uploaded"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleRestoreRevision = async (revisionId: number) => {
+    if (!selectedNote) return;
+    try {
+      const restored = await restoreNoteRevision(selectedNote.id, revisionId);
+      setNotes((prev) =>
+        prev.map((item) => (item.id === restored.id ? restored : item)),
+      );
+      syncDraftFromNote(restored);
+      void loadRevisions(selectedNote.id);
+      toast({
+        variant: "success",
+        title: t("workspace.notes.toast.revision_restored"),
+      });
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNote) return;
+    const body = commentBody.trim();
+    if (!body) return;
+    try {
+      const created = await createNoteComment(selectedNote.id, body);
+      setComments((prev) => [...prev, created]);
+      setCommentBody("");
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleDeleteComment = async (commentId: number) => {
+    if (!selectedNote) return;
+    try {
+      await deleteNoteComment(selectedNote.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    } catch (err) {
+      toast({ variant: "destructive", title: formatApiError(err) });
+    }
+  };
+
+  const handleAddLinkedTask = () => {
+    const num = Number(linkTaskInput.trim());
+    if (!Number.isInteger(num) || num <= 0) return;
+    if (!draftTaskIds.includes(num)) {
+      setDraftTaskIds((prev) => [...prev, num]);
+    }
+    setLinkTaskInput("");
+    setShowLinkTaskInput(false);
+  };
+
+  const handleAddLinkedEmail = () => {
+    const subject = linkEmailSubject.trim();
+    if (!subject) return;
+    setDraftMessageRefs((prev) => [...prev, { subject }]);
+    setLinkEmailSubject("");
+    setShowLinkEmailInput(false);
+  };
+
+  return (
+    <div
+      data-testid="workspace-notes-page"
+      className="flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground"
+    >
+      {/* Left Sidebar: Spaces & Notes */}
+      <aside
+        data-testid="notes-sidebar"
+        className="flex w-72 shrink-0 flex-col border-r border-border bg-muted/20"
+      >
+        <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("workspace.notes.spaces_title")}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-testid="notes-new-space-btn"
+            onClick={() => setSpaceDialogOpen(true)}
+            className="h-7 gap-1 px-2 text-xs"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            {t("workspace.notes.action.new_space")}
+          </Button>
+        </div>
+
+        <div
+          data-testid="notes-spaces-list"
+          className="max-h-48 space-y-0.5 overflow-auto border-b border-border p-2"
+        >
+          {loadingSpaces ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              {t("workspace.notes.loading_spaces")}
+            </p>
+          ) : spaces.length === 0 ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              {t("workspace.notes.empty_spaces")}
+            </p>
+          ) : (
+            spaces.map((space) => {
+              const active = space.id === selectedSpaceId;
+              return (
+                <button
+                  key={space.id}
+                  type="button"
+                  data-testid={`note-space-item-${space.id}`}
+                  onClick={() => setSelectedSpaceId(space.id)}
+                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    active
+                      ? "bg-accent text-accent-foreground font-medium"
+                      : "text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span className="truncate">{space.name}</span>
+                  <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">
+                    {t(`workspace.notes.visibility.${space.visibility}`)}
+                  </Badge>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-b border-border px-3 py-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("workspace.notes.notes_list_title")}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="notes-new-note-btn"
+            disabled={!selectedSpaceId}
+            onClick={() => void handleCreateNote()}
+            className="h-7 gap-1 px-2 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("workspace.notes.action.new_note")}
+          </Button>
+        </div>
+
+        <div
+          data-testid="notes-list"
+          className="flex-1 space-y-1 overflow-auto p-2"
+        >
+          {loadingNotes ? (
+            <p className="px-2 py-2 text-xs text-muted-foreground">
+              {t("workspace.notes.loading_notes")}
+            </p>
+          ) : notes.length === 0 ? (
+            <p className="px-2 py-2 text-xs text-muted-foreground">
+              {t("workspace.notes.empty_notes")}
+            </p>
+          ) : (
+            notes.map((note) => {
+              const active = note.id === selectedNoteId;
+              return (
+                <button
+                  key={note.id}
+                  type="button"
+                  data-testid={`note-item-${note.id}`}
+                  onClick={() => handleSelectNote(note)}
+                  className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+                    active
+                      ? "bg-accent text-accent-foreground"
+                      : "hover:bg-muted text-foreground"
+                  }`}
+                >
+                  <span className="truncate text-sm font-medium">
+                    {note.title || t("workspace.notes.untitled")}
+                  </span>
+                  <span className="truncate text-[11px] text-muted-foreground">
+                    v{note.version}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* Main Editor + Preview Pane */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {!selectedNote ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={<FileText className="h-5 w-5" />}
+              title={t("workspace.notes.empty_selection_title")}
+              description={t("workspace.notes.empty_selection_desc")}
+              action={
+                selectedSpaceId ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleCreateNote()}
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" />
+                    {t("workspace.notes.action.new_note")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {/* Note Header Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Input
+                  data-testid="note-title-input"
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder={t("workspace.notes.title_placeholder")}
+                  className="h-8 max-w-md border-transparent bg-transparent px-2 text-base font-semibold hover:border-input focus:border-input"
+                />
+                <Badge variant="secondary" className="shrink-0 text-[11px]">
+                  v{selectedNote.version}
+                </Badge>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={editorMode === "edit" ? "secondary" : "ghost"}
+                    data-testid="notes-mode-edit"
+                    onClick={() => setEditorMode("edit")}
+                    className="h-7 gap-1 px-2 text-xs"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {t("workspace.notes.mode.edit")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={editorMode === "split" ? "secondary" : "ghost"}
+                    data-testid="notes-mode-split"
+                    onClick={() => setEditorMode("split")}
+                    className="h-7 gap-1 px-2 text-xs"
+                  >
+                    <Columns className="h-3 w-3" />
+                    {t("workspace.notes.mode.split")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={editorMode === "preview" ? "secondary" : "ghost"}
+                    data-testid="notes-mode-preview"
+                    onClick={() => setEditorMode("preview")}
+                    className="h-7 gap-1 px-2 text-xs"
+                  >
+                    <Eye className="h-3 w-3" />
+                    {t("workspace.notes.mode.preview")}
+                  </Button>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  data-testid="note-image-input"
+                  onChange={(e) => void handleUploadImage(e)}
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="note-upload-image-btn"
+                  disabled={uploadingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  {t("workspace.notes.action.upload_image")}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={sidePanel === "revisions" ? "secondary" : "outline"}
+                  data-testid="note-revisions-btn"
+                  onClick={() =>
+                    setSidePanel((prev) =>
+                      prev === "revisions" ? "none" : "revisions",
+                    )
+                  }
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  {t("workspace.notes.action.revisions")}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={sidePanel === "comments" ? "secondary" : "outline"}
+                  data-testid="note-comments-btn"
+                  onClick={() =>
+                    setSidePanel((prev) =>
+                      prev === "comments" ? "none" : "comments",
+                    )
+                  }
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  {t("workspace.notes.action.comments")}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="note-save-btn"
+                  disabled={savingNote}
+                  onClick={() => void handleSaveNote()}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingNote ? t("action.saving") : t("action.save")}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  data-testid="note-delete-btn"
+                  aria-label={t("action.delete")}
+                  onClick={() => void handleDeleteNote()}
+                  className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Linked Tasks & Linked Email Reference Chips */}
+            <div
+              data-testid="note-links-bar"
+              className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs"
+            >
+              {draftTaskIds.map((taskId) => (
+                <Badge
+                  key={`task-${taskId}`}
+                  variant="secondary"
+                  data-testid={`note-linked-task-${taskId}`}
+                  className="gap-1"
+                >
+                  <CheckSquare className="h-3 w-3" />
+                  <span>
+                    {t("workspace.notes.linked_task_prefix")}#{taskId}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t("action.remove")}
+                    onClick={() =>
+                      setDraftTaskIds((prev) => prev.filter((id) => id !== taskId))
+                    }
+                    className="ml-0.5 hover:text-destructive"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              ))}
+
+              {draftMessageRefs.map((ref, idx) => (
+                <Badge
+                  key={`msg-${idx}`}
+                  variant="secondary"
+                  data-testid={`note-linked-email-${idx}`}
+                  className="gap-1 max-w-[260px]"
+                >
+                  <Mail className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{ref.subject}</span>
+                  <button
+                    type="button"
+                    aria-label={t("action.remove")}
+                    onClick={() =>
+                      setDraftMessageRefs((prev) =>
+                        prev.filter((_, i) => i !== idx),
+                      )
+                    }
+                    className="ml-0.5 shrink-0 hover:text-destructive"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              ))}
+
+              {showLinkTaskInput ? (
+                <div className="inline-flex items-center gap-1">
+                  <Input
+                    value={linkTaskInput}
+                    onChange={(e) => setLinkTaskInput(e.target.value)}
+                    placeholder={t("workspace.notes.link_task_placeholder")}
+                    className="h-6 w-24 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleAddLinkedTask}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    {t("action.add")}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="note-add-task-link-btn"
+                  onClick={() => setShowLinkTaskInput(true)}
+                  className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                >
+                  <CheckSquare className="h-3 w-3" />
+                  {t("workspace.notes.action.link_task")}
+                </Button>
+              )}
+
+              {showLinkEmailInput ? (
+                <div className="inline-flex items-center gap-1">
+                  <Input
+                    value={linkEmailSubject}
+                    onChange={(e) => setLinkEmailSubject(e.target.value)}
+                    placeholder={t("workspace.notes.link_email_placeholder")}
+                    className="h-6 w-40 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleAddLinkedEmail}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    {t("action.add")}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="note-add-email-link-btn"
+                  onClick={() => setShowLinkEmailInput(true)}
+                  className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                >
+                  <Mail className="h-3 w-3" />
+                  {t("workspace.notes.action.link_email")}
+                </Button>
+              )}
+            </div>
+
+            {/* Editor & Split Preview */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {(editorMode === "edit" || editorMode === "split") && (
+                <div
+                  className={`flex min-h-0 flex-1 flex-col ${
+                    editorMode === "split" ? "border-r border-border" : ""
+                  }`}
+                >
+                  <textarea
+                    ref={textareaRef}
+                    data-testid="note-markdown-editor"
+                    value={draftContent}
+                    onChange={(e) => setDraftContent(e.target.value)}
+                    placeholder={t("workspace.notes.editor_placeholder")}
+                    className="h-full w-full flex-1 resize-none bg-background p-4 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {(editorMode === "preview" || editorMode === "split") && (
+                <div
+                  data-testid="note-preview-pane"
+                  className="min-h-0 flex-1 overflow-auto bg-card/40 p-4"
+                >
+                  <MarkdownPreview
+                    content={draftContent}
+                    emptyText={t("workspace.notes.preview_empty")}
+                  />
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Right Panel: Revision History or Comments */}
+      {selectedNote && sidePanel !== "none" && (
+        <aside
+          data-testid={`notes-panel-${sidePanel}`}
+          className="flex w-80 shrink-0 flex-col border-l border-border bg-card"
+        >
+          <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-foreground">
+              {sidePanel === "revisions"
+                ? t("workspace.notes.revisions.title")
+                : t("workspace.notes.comments.title")}
+            </span>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={t("action.close")}
+              onClick={() => setSidePanel("none")}
+              className="h-7 w-7"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+
+          {sidePanel === "revisions" ? (
+            <div className="flex-1 space-y-2 overflow-auto p-3">
+              {loadingRevisions ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("workspace.notes.revisions.loading")}
+                </p>
+              ) : revisions.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("workspace.notes.revisions.empty")}
+                </p>
+              ) : (
+                revisions.map((rev) => (
+                  <div
+                    key={rev.id}
+                    data-testid={`note-revision-${rev.id}`}
+                    className="rounded-md border border-border bg-background p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="secondary" className="text-[11px]">
+                        v{rev.version}
+                      </Badge>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid={`note-restore-revision-${rev.id}`}
+                        onClick={() => void handleRestoreRevision(rev.id)}
+                        className="h-6 gap-1 px-2 text-[11px]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {t("workspace.notes.revisions.restore")}
+                      </Button>
+                    </div>
+                    <p className="truncate text-xs font-medium text-foreground">
+                      {rev.title}
+                    </p>
+                    {rev.editor_email && (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {rev.editor_email}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex-1 space-y-2 overflow-auto p-3">
+                {loadingComments ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("workspace.notes.comments.loading")}
+                  </p>
+                ) : comments.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("workspace.notes.comments.empty")}
+                  </p>
+                ) : (
+                  comments.map((comment) => (
+                    <div
+                      key={comment.id}
+                      data-testid={`note-comment-${comment.id}`}
+                      className="rounded-md border border-border bg-background p-2.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] font-medium text-muted-foreground">
+                          {comment.author_email ||
+                            t("workspace.notes.comments.anonymous")}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          data-testid={`note-comment-delete-${comment.id}`}
+                          aria-label={t("action.delete")}
+                          onClick={() => void handleDeleteComment(comment.id)}
+                          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                      <p className="whitespace-pre-wrap text-xs text-foreground">
+                        {comment.body}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => void handleAddComment(e)}
+                className="flex items-center gap-1.5 border-t border-border p-3"
+              >
+                <Input
+                  data-testid="note-comment-input"
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder={t("workspace.notes.comments.placeholder")}
+                  className="h-8 flex-1 text-xs"
+                />
+                <Button
+                  type="submit"
+                  size="icon"
+                  data-testid="note-comment-submit"
+                  aria-label={t("workspace.notes.comments.send")}
+                  className="h-8 w-8 shrink-0"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
+              </form>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Create Note Space Dialog */}
+      <Dialog open={spaceDialogOpen} onOpenChange={setSpaceDialogOpen}>
+        <DialogContent
+          data-testid="note-space-dialog"
+          className="sm:max-w-md border-border bg-background text-foreground"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {t("workspace.notes.space_dialog.title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("workspace.notes.space_dialog.desc")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={(e) => void handleCreateSpace(e)} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="note-space-name"
+                className="text-xs font-medium text-foreground"
+              >
+                {t("workspace.notes.space_dialog.name")}
+              </label>
+              <Input
+                id="note-space-name"
+                data-testid="note-space-name-input"
+                value={newSpaceName}
+                onChange={(e) => setNewSpaceName(e.target.value)}
+                placeholder={t("workspace.notes.space_dialog.name_placeholder")}
+                autoFocus
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">
+                {t("workspace.notes.space_dialog.visibility")}
+              </label>
+              <Select
+                value={newSpaceVisibility}
+                onValueChange={(v) =>
+                  setNewSpaceVisibility(v as NoteSpaceVisibility)
+                }
+              >
+                <SelectTrigger data-testid="note-space-visibility-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="personal">
+                    {t("workspace.notes.visibility.personal")}
+                  </SelectItem>
+                  <SelectItem value="department">
+                    {t("workspace.notes.visibility.department")}
+                  </SelectItem>
+                  <SelectItem value="group">
+                    {t("workspace.notes.visibility.group")}
+                  </SelectItem>
+                  <SelectItem value="team">
+                    {t("workspace.notes.visibility.team")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setSpaceDialogOpen(false)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button type="submit" data-testid="note-space-submit">
+                {t("workspace.notes.action.create_space")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+export default NotesPage;

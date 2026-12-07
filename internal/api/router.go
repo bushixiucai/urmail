@@ -32,6 +32,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/rendercache"
+	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -563,6 +564,16 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/quota", mailboxNative.GetQuota)
 			// WEBMAIL-006 user self-service managed-sieve rules.
 			mailboxAuthed.GET("/rules", mailboxNative.GetRules)
+
+			var orgSvc *org.Service
+			if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+				orgSvc, _ = org.NewService(org.NewPGStore(opts.PlatformPool.Pool))
+			}
+			orgDirectoryHandler := &handlers.OrgDirectoryHandler{Service: orgSvc}
+			orgDirectoryHandler.RegisterMailboxRoutes(mailboxAuthed)
+
+			workspaceAppsHandler := &handlers.WorkspaceAppsHandler{PlatformPool: opts.PlatformPool}
+			workspaceAppsHandler.RegisterMailboxRoutes(mailboxAuthed)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
 			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
 			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)
@@ -725,6 +736,19 @@ func New(opts Options) *gin.Engine {
 				admins.POST("/:id/revoke-sessions", middleware.RequirePermission(rbac.PermAdminsManage), adminHandler.RevokeSessions)
 				admins.DELETE("/:id", middleware.RequirePermission(rbac.PermAdminsManage), adminHandler.Delete)
 			}
+
+			var orgConsoleSvc *org.Service
+			if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+				orgConsoleSvc, _ = org.NewService(org.NewPGStore(opts.PlatformPool.Pool))
+			}
+			orgConsoleHandler := &handlers.OrgDirectoryHandler{Service: orgConsoleSvc}
+			orgConsoleGroup := v1.Group("")
+			orgConsoleGroup.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
+			orgConsoleGroup.Use(middleware.RequireAuth(authStore))
+			orgConsoleGroup.Use(middleware.AttachAdminAccess(adminAccessStore))
+			orgConsoleGroup.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
+			orgConsoleGroup.Use(middleware.RequireCSRF())
+			orgConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}
