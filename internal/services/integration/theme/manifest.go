@@ -19,6 +19,7 @@ import (
 // Built-in theme ID, theme types, assignment scopes, and runtime status constants.
 const (
 	BuiltinVellumID = "builtin-vellum"
+	BuiltinFrostID  = "builtin-frost"
 
 	ThemeTypeSkin = "skin"
 	ThemeTypeApp  = "app"

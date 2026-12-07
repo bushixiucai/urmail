@@ -9,7 +9,7 @@ import (
 const (
 	CurrentPluginHostABI = "2.0.0"
 	CurrentPluginHostAPI = "1.0.0"
-	CurrentWebmailAPI    = "1.0.0"
+	CurrentWebmailAPI    = "1.1.0"
 	CurrentThemeSDK      = "1.0.0"
 )
 
@@ -50,6 +50,7 @@ type CoreContracts struct {
 	Events           map[string]ContractEntry `json:"events"`
 	HostCapabilities map[string]ContractEntry `json:"host_capabilities"`
 	UISlots          map[string]ContractEntry `json:"ui_slots"`
+	WebmailFeatures  map[string]ContractEntry `json:"webmail_features,omitempty"`
 }
 
 // NormalizeCoreVersion normalizes a core build version string into a valid SemVer string.
@@ -187,6 +188,9 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 				ScopedTo: "console.plugin.detail",
 			},
 		},
+		WebmailFeatures: contractMap("webmail_feature", "1",
+			"webmail.layout@1",
+		),
 	}
 }
 
@@ -233,6 +237,7 @@ func ValidateLifecycleTransition(prev, next CoreContracts) error {
 		{"event", prev.Events, next.Events},
 		{"host_capability", prev.HostCapabilities, next.HostCapabilities},
 		{"ui_slot", prev.UISlots, next.UISlots},
+		{"webmail_feature", prev.WebmailFeatures, next.WebmailFeatures},
 	}
 
 	for _, g := range groups {

@@ -137,7 +137,11 @@ func (h *ThemeBootstrapHandler) resolveAppearance(ctx context.Context, domainID 
 			}
 		}
 	}
-	options := theme.MergeThemeOptions(platformOpts.Options, domainOpts.Options)
+	var baseOpts theme.ThemeOptionsPayload
+	if b, ok := theme.GetBuiltinTheme(themeID); ok && len(b.DefaultOptions) > 0 {
+		_ = json.Unmarshal(b.DefaultOptions, &baseOpts)
+	}
+	options := theme.MergeThemeOptions(baseOpts, platformOpts.Options, domainOpts.Options)
 
 	ucEnabled := platformSettings.UserChoiceEnabled
 	ucThemeIDs := platformSettings.UserChoiceThemeIDs

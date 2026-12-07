@@ -124,6 +124,39 @@ func TestEvaluateTheme(t *testing.T) {
 			t.Fatal("expected WarningUntested=true")
 		}
 	})
+
+	t.Run("webmail_api 1.1.0 accepts both ^1.0.0 and ^1.1.0 themes", func(t *testing.T) {
+		if core.WebmailAPI != "1.1.0" {
+			t.Fatalf("expected core.WebmailAPI = 1.1.0, got %q", core.WebmailAPI)
+		}
+		repVellum := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:     "skin",
+			WebmailAPI:    "^1.0.0",
+			ThemeSDK:      "^1.0.0",
+			UrmailVersion: "*",
+		})
+		if !repVellum.Compatible {
+			t.Fatalf("expected ^1.0.0 theme compatible with webmail_api 1.1.0, failed: %+v", repVellum.FailedContracts)
+		}
+		repFrost := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:     "skin",
+			WebmailAPI:    "^1.1.0",
+			ThemeSDK:      "^1.0.0",
+			UrmailVersion: "*",
+		})
+		if !repFrost.Compatible {
+			t.Fatalf("expected ^1.1.0 theme compatible with webmail_api 1.1.0, failed: %+v", repFrost.FailedContracts)
+		}
+		repFuture := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:     "skin",
+			WebmailAPI:    "^1.2.0",
+			ThemeSDK:      "^1.0.0",
+			UrmailVersion: "*",
+		})
+		if repFuture.Compatible {
+			t.Fatal("expected ^1.2.0 theme to be incompatible with webmail_api 1.1.0")
+		}
+	})
 }
 
 func TestComputePermissionDiff(t *testing.T) {

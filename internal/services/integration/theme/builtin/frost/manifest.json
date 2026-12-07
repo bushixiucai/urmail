@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "theme",
+  "theme_type": "skin",
+  "id": "builtin-frost",
+  "name": "Frost",
+  "version": "1.0.0",
+  "publisher": "urmail-official",
+  "license": "AGPL-3.0",
+  "description": "Cool modern enterprise webmail theme with glacier blue accents, sharp corners, and floating card layout.",
+  "compatibility": {
+    "webmail_api": "^1.1.0",
+    "theme_sdk": "^1.0.0",
+    "urmail_version": "*"
+  },
+  "supported_ui_slots": [
+    "webmail.sidebar.nav@1",
+    "webmail.message.toolbar@1",
+    "webmail.message.banner@1",
+    "webmail.compose.toolbar@1",
+    "webmail.settings.nav@1"
+  ],
+  "supported_capabilities": [
+    "ai.assistant@1",
+    "mail.source@1"
+  ]
+}

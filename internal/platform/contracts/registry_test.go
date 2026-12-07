@@ -42,6 +42,12 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if len(c.UISlots) != 6 {
 		t.Fatalf("len(UISlots) = %d, want 6", len(c.UISlots))
 	}
+	if len(c.WebmailFeatures) != 1 {
+		t.Fatalf("len(WebmailFeatures) = %d, want 1", len(c.WebmailFeatures))
+	}
+	if got := c.WebmailFeatures["webmail.layout@1"]; got.Kind != "webmail_feature" || got.State != StateActive {
+		t.Fatalf("unexpected webmail.layout@1 entry: %+v", got)
+	}
 }
 
 func TestValidateLifecycleTransition(t *testing.T) {

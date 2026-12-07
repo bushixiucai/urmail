@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -184,8 +185,19 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if string(got) != string(previewBytes) {
 			t.Fatalf("preview bytes mismatch: %q", string(got))
 		}
-		if _, err := svc.LoadThemePreviewPNG(ctx, BuiltinVellumID, "1.0.0"); !errors.Is(err, ErrAssetNotFound) {
-			t.Fatalf("expected ErrAssetNotFound for builtin-vellum without preview, got %v", err)
+		vellumPreview, err := svc.LoadThemePreviewPNG(ctx, BuiltinVellumID, "1.0.0")
+		if err != nil {
+			t.Fatalf("LoadThemePreviewPNG(%q): %v", BuiltinVellumID, err)
+		}
+		if http.DetectContentType(vellumPreview) != "image/png" {
+			t.Fatalf("expected image/png for %q, got %s", BuiltinVellumID, http.DetectContentType(vellumPreview))
+		}
+		frostPreview, err := svc.LoadThemePreviewPNG(ctx, BuiltinFrostID, "1.0.0")
+		if err != nil {
+			t.Fatalf("LoadThemePreviewPNG(%q): %v", BuiltinFrostID, err)
+		}
+		if http.DetectContentType(frostPreview) != "image/png" {
+			t.Fatalf("expected image/png for %q, got %s", BuiltinFrostID, http.DetectContentType(frostPreview))
 		}
 	})
 

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -254,11 +255,15 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		}
 	}
 
+	var baseOpts theme.ThemeOptionsPayload
+	if b, ok := theme.GetBuiltinTheme(targetThemeID); ok && len(b.DefaultOptions) > 0 {
+		_ = json.Unmarshal(b.DefaultOptions, &baseOpts)
+	}
 	effIdentity := platformBaseline.Identity
-	effOptions := theme.MergeThemeOptions(platformOptions.Options)
+	effOptions := theme.MergeThemeOptions(baseOpts, platformOptions.Options)
 	if scope == theme.ScopeDomain {
 		effIdentity = theme.MergeSiteIdentity(platformBaseline.Identity, settings.Identity)
-		effOptions = theme.MergeThemeOptions(platformOptions.Options, themeOptions.Options)
+		effOptions = theme.MergeThemeOptions(baseOpts, platformOptions.Options, themeOptions.Options)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

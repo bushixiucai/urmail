@@ -55,6 +55,7 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 	CheckedCoreVersion      string                         `json:"checked_core_version,omitempty"`
 	WasActiveBeforeIncompat bool                           `json:"was_active_before_incompat"`
 	ConfigEncrypted         string                         `json:"-"`
+	DefaultOptions          json.RawMessage                `json:"default_options,omitempty"`
 	WarningUntested         bool                           `json:"warning_untested,omitempty"`
 	InstalledAt             time.Time                      `json:"installed_at"`
 	UpdatedAt               time.Time                      `json:"updated_at"`
@@ -88,6 +89,7 @@ type ResolvedTheme struct {
 	Version         string          `json:"version"`
 	Tokens          json.RawMessage `json:"tokens,omitempty"`
 	Config          json.RawMessage `json:"config,omitempty"`
+	DefaultOptions  json.RawMessage `json:"default_options,omitempty"`
 	Fallback        bool            `json:"fallback"`
 	CSPHeader       string          `json:"csp_header"`
 	WarningUntested bool            `json:"warning_untested,omitempty"`
@@ -477,9 +479,15 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 		version = "1.0.0"
 	}
 
-	var tokens json.RawMessage
+	var (
+		tokens         json.RawMessage
+		defaultOptions json.RawMessage
+	)
 	if b, ok := GetBuiltinTheme(rec.ID); ok {
 		tokens = NormalizeThemeTokensJSON(b.TokensJSON)
+		if len(b.DefaultOptions) > 0 {
+			defaultOptions = slices.Clone(b.DefaultOptions)
+		}
 	} else if rec.IsBuiltin {
 		tokens = NormalizeThemeTokensJSON(nil)
 	} else {
@@ -512,6 +520,7 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 		Version:         version,
 		Tokens:          tokens,
 		Config:          cfg,
+		DefaultOptions:  defaultOptions,
 		Fallback:        fallback,
 		CSPHeader:       BuildThemeCSP(rec.Manifest),
 		WarningUntested: warningUntested,
@@ -616,7 +625,13 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 }
 
 func (s *Service) annotateWarningUntested(rec *ThemeRecord) {
-	if rec == nil || rec.Manifest.Compatibility == nil {
+	if rec == nil {
+		return
+	}
+	if b, ok := GetBuiltinTheme(rec.ID); ok && len(b.DefaultOptions) > 0 {
+		rec.DefaultOptions = slices.Clone(b.DefaultOptions)
+	}
+	if rec.Manifest.Compatibility == nil {
 		return
 	}
 	rec.WarningUntested = evaluateThemeCompat(s.CoreContracts(), rec.Manifest).WarningUntested
