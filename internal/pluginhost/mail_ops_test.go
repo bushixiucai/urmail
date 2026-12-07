@@ -383,8 +383,11 @@ func serveMockIMAP(conn net.Conn) {
 			_, _ = fmt.Fprintf(conn, "* STATUS \"INBOX\" (UIDVALIDITY 100 UIDNEXT 43 MESSAGES 1 UNSEEN 1)\r\n%s OK STATUS\r\n", tag)
 		case strings.HasPrefix(upper, "SELECT "):
 			_, _ = fmt.Fprintf(conn, "* 1 EXISTS\r\n* OK [UIDVALIDITY 100] UIDs valid\r\n%s OK SELECT\r\n", tag)
-		case strings.HasPrefix(upper, "UID SEARCH "):
-			_, _ = fmt.Fprintf(conn, "* SEARCH 42\r\n%s OK SEARCH\r\n", tag)
+		case strings.HasPrefix(upper, "FETCH ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
+			hdr := "Subject: Hello WASM\r\nFrom: sender@example.com\r\nTo: alice@example.com\r\n\r\n"
+			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n%s OK FETCH\r\n", len(hdr), len(hdr), hdr, tag)
+		case strings.HasPrefix(upper, "FETCH ") && strings.Contains(upper, "(UID)"):
+			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42)\r\n%s OK FETCH\r\n", tag)
 		case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
 			hdr := "Subject: Hello WASM\r\nFrom: sender@example.com\r\nTo: alice@example.com\r\n\r\n"
 			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n%s OK FETCH\r\n", len(hdr), len(hdr), hdr, tag)
@@ -444,6 +447,7 @@ func serveMockSMTP(conn net.Conn, dataOut *strings.Builder) {
 
 func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 	ctx := context.Background()
+	var seenCmds []string
 	env := &HostEnv{
 		ApprovedHosts:            []string{"imap.example.com"},
 		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
@@ -470,20 +474,32 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 					}
 					tag, cmd := parts[0], parts[1]
 					upper := strings.ToUpper(cmd)
+					seenCmds = append(seenCmds, upper)
 					switch {
 					case upper == "CAPABILITY":
 						_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK CAPABILITY\r\n", tag)
 					case strings.HasPrefix(upper, "LOGIN "):
 						_, _ = fmt.Fprintf(conn, "%s OK LOGIN\r\n", tag)
 					case strings.HasPrefix(upper, "SELECT "):
-						_, _ = fmt.Fprintf(conn, "* 5 EXISTS\r\n* OK [UIDVALIDITY 200] UIDs valid\r\n%s OK SELECT\r\n", tag)
+						_, _ = fmt.Fprintf(conn, "* 10789 EXISTS\r\n* OK [UIDVALIDITY 200] UIDs valid\r\n%s OK SELECT\r\n", tag)
 					case strings.HasPrefix(upper, "UID SEARCH "):
-						_, _ = fmt.Fprintf(conn, "* SEARCH 10 5 30 20 50 40\r\n%s OK SEARCH\r\n", tag)
-					case strings.HasPrefix(upper, "UID FETCH "):
-						// Return headers for UIDs 30, 40, 50
-						for i, uid := range []int{30, 40, 50} {
+						t.Errorf("unexpected UID SEARCH command: %s", cmd)
+						_, _ = fmt.Fprintf(conn, "%s BAD should not use UID SEARCH\r\n", tag)
+					case strings.HasPrefix(upper, "FETCH 10787:10789 ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
+						for i, uid := range []int{50030, 50040, 50050} {
 							hdr := fmt.Sprintf("Subject: Msg %d\r\nFrom: s@example.com\r\n\r\n", uid)
-							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", i+1, uid, len(hdr), len(hdr), hdr)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", 10787+i, uid, len(hdr), len(hdr), hdr)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case strings.HasPrefix(upper, "FETCH 10787:10789 (UID)"):
+						for i, uid := range []int{50030, 50040, 50050} {
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d)\r\n", 10787+i, uid)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH 50040,50050 "):
+						for i, uid := range []int{50040, 50050} {
+							hdr := fmt.Sprintf("Subject: Msg %d\r\nFrom: s@example.com\r\n\r\n", uid)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", 10788+i, uid, len(hdr), len(hdr), hdr)
 						}
 						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
 					case upper == "LOGOUT":
@@ -513,8 +529,29 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 	if !resp.OK {
 		t.Fatalf("sync_uids failed: %+v", resp)
 	}
-	if len(resp.UIDs) != 3 || resp.UIDs[0] != 30 || resp.UIDs[1] != 40 || resp.UIDs[2] != 50 {
-		t.Fatalf("expected newest 3 UIDs [30 40 50], got %v", resp.UIDs)
+	if len(resp.UIDs) != 3 || resp.UIDs[0] != 50030 || resp.UIDs[1] != 50040 || resp.UIDs[2] != 50050 {
+		t.Fatalf("expected newest 3 UIDs [50030 50040 50050], got %v", resp.UIDs)
+	}
+
+	// Incremental sync with SinceUID=50030 should use FETCH 10787:10789 (UID) and fetch only 50040, 50050.
+	rawInc, _ := json.Marshal(plugingo.IMAPOpRequest{
+		Host:        "imap.example.com",
+		Port:        143,
+		TLSMode:     "plain",
+		Username:    "alice@example.com",
+		Password:    "pw",
+		Op:          "sync_uids",
+		Folder:      "INBOX",
+		SinceUID:    50030,
+		UIDValidity: 200,
+		Limit:       3,
+	})
+	respInc := env.handleMailIMAPOp(ctx, rawInc)
+	if !respInc.OK {
+		t.Fatalf("incremental sync_uids failed: %+v", respInc)
+	}
+	if len(respInc.UIDs) != 2 || respInc.UIDs[0] != 50040 || respInc.UIDs[1] != 50050 {
+		t.Fatalf("expected incremental UIDs [50040 50050], got %v", respInc.UIDs)
 	}
 }
 
