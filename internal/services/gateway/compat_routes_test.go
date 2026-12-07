@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
@@ -1101,4 +1104,437 @@ func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
 	if capCalledURL != "http://plugin-host.invalid/_internal/call/ai-beta" {
 		t.Fatalf("expected default provider ai-beta to be called, got %q", capCalledURL)
 	}
+}
+
+type memThemeCompatStore struct {
+	themes      map[string]theme.ThemeRecord
+	packages    map[string][]theme.ThemePackageRecord
+	assignments map[string]theme.ThemeAssignmentRecord
+	publishers  map[string]theme.TrustedPublisherRecord
+	nextPkgID   int64
+}
+
+func newMemThemeCompatStore() *memThemeCompatStore {
+	return &memThemeCompatStore{
+		themes:      make(map[string]theme.ThemeRecord),
+		packages:    make(map[string][]theme.ThemePackageRecord),
+		assignments: make(map[string]theme.ThemeAssignmentRecord),
+		publishers:  make(map[string]theme.TrustedPublisherRecord),
+		nextPkgID:   1,
+	}
+}
+
+func (m *memThemeCompatStore) EnsureBuiltinTheme(_ context.Context, rec theme.ThemeRecord) error {
+	now := time.Now().UTC()
+	rec.IsBuiltin = true
+	rec.Status = theme.StatusRunning
+	if rec.InstalledAt.IsZero() {
+		rec.InstalledAt = now
+	}
+	rec.UpdatedAt = now
+	m.themes[rec.ID] = rec
+	return nil
+}
+
+func (m *memThemeCompatStore) SaveThemePackage(_ context.Context, pkg theme.ThemePackageRecord, checkedCoreVersion string) (theme.ThemePackageRecord, error) {
+	now := time.Now().UTC()
+	if pkg.InstalledAt.IsZero() {
+		pkg.InstalledAt = now
+	}
+	pkg.ID = m.nextPkgID
+	m.nextPkgID++
+	m.packages[pkg.ThemeID] = append([]theme.ThemePackageRecord{pkg}, m.packages[pkg.ThemeID]...)
+	m.themes[pkg.ThemeID] = theme.ThemeRecord{
+		ID:                 pkg.ThemeID,
+		ThemeType:          pkg.Manifest.ThemeType,
+		ActiveVersion:      pkg.Version,
+		Publisher:          pkg.Publisher,
+		Manifest:           pkg.Manifest,
+		Status:             theme.StatusStopped,
+		CheckedCoreVersion: checkedCoreVersion,
+		InstalledAt:        now,
+		UpdatedAt:          now,
+	}
+	return pkg, nil
+}
+
+func (m *memThemeCompatStore) GetThemePackage(_ context.Context, themeID, version string) (theme.ThemePackageRecord, error) {
+	for _, pkg := range m.packages[themeID] {
+		if pkg.Version == version {
+			return pkg, nil
+		}
+	}
+	return theme.ThemePackageRecord{}, theme.ErrPackageNotFound
+}
+
+func (m *memThemeCompatStore) ListThemePackages(_ context.Context, themeID string) ([]theme.ThemePackageRecord, error) {
+	return slices.Clone(m.packages[themeID]), nil
+}
+
+func (m *memThemeCompatStore) GetTheme(_ context.Context, themeID string) (theme.ThemeRecord, error) {
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return theme.ThemeRecord{}, theme.ErrThemeNotFound
+	}
+	return rec, nil
+}
+
+func (m *memThemeCompatStore) ListThemes(_ context.Context) ([]theme.ThemeRecord, error) {
+	out := make([]theme.ThemeRecord, 0, len(m.themes))
+	for _, rec := range m.themes {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (m *memThemeCompatStore) DeleteTheme(_ context.Context, themeID string) error {
+	if themeID == theme.BuiltinVellumID {
+		return theme.ErrBuiltinThemeImmutable
+	}
+	if _, ok := m.themes[themeID]; !ok {
+		return theme.ErrThemeNotFound
+	}
+	delete(m.themes, themeID)
+	delete(m.packages, themeID)
+	for k, a := range m.assignments {
+		if a.ThemeID == themeID {
+			delete(m.assignments, k)
+		}
+	}
+	return nil
+}
+
+func (m *memThemeCompatStore) SetThemeCompatState(_ context.Context, themeID, status string, incompatibleReason *contracts.CompatibilityReport, checkedCoreVersion string, wasActiveBeforeIncompat bool) (theme.ThemeRecord, error) {
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return theme.ThemeRecord{}, theme.ErrThemeNotFound
+	}
+	rec.Status = status
+	rec.IncompatibleReason = incompatibleReason
+	rec.CheckedCoreVersion = checkedCoreVersion
+	rec.WasActiveBeforeIncompat = wasActiveBeforeIncompat
+	m.themes[themeID] = rec
+	return rec, nil
+}
+
+func (m *memThemeCompatStore) SetThemeAutoUpdate(_ context.Context, themeID string, autoUpdate bool) (theme.ThemeRecord, error) {
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return theme.ThemeRecord{}, theme.ErrThemeNotFound
+	}
+	rec.AutoUpdate = autoUpdate
+	m.themes[themeID] = rec
+	return rec, nil
+}
+
+func themeAssignKey(scope string, domainID *int64) string {
+	if scope == theme.ScopePlatform || domainID == nil {
+		return theme.ScopePlatform
+	}
+	return fmt.Sprintf("%s:%d", theme.ScopeDomain, *domainID)
+}
+
+func (m *memThemeCompatStore) AssignTheme(_ context.Context, scope string, domainID *int64, themeID string) error {
+	if _, ok := m.themes[themeID]; !ok {
+		return theme.ErrThemeNotFound
+	}
+	m.assignments[themeAssignKey(scope, domainID)] = theme.ThemeAssignmentRecord{
+		Scope:    scope,
+		DomainID: domainID,
+		ThemeID:  themeID,
+	}
+	rec := m.themes[themeID]
+	if rec.Status == theme.StatusStopped {
+		rec.Status = theme.StatusRunning
+		m.themes[themeID] = rec
+	}
+	return nil
+}
+
+func (m *memThemeCompatStore) GetThemeAssignment(_ context.Context, scope string, domainID *int64) (theme.ThemeAssignmentRecord, error) {
+	rec, ok := m.assignments[themeAssignKey(scope, domainID)]
+	if !ok {
+		return theme.ThemeAssignmentRecord{}, theme.ErrThemeNotFound
+	}
+	return rec, nil
+}
+
+func (m *memThemeCompatStore) ListThemeAssignments(_ context.Context) ([]theme.ThemeAssignmentRecord, error) {
+	out := make([]theme.ThemeAssignmentRecord, 0, len(m.assignments))
+	for _, rec := range m.assignments {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (m *memThemeCompatStore) GetTrustedPublisher(_ context.Context, publisher string) (theme.TrustedPublisherRecord, error) {
+	rec, ok := m.publishers[publisher]
+	if !ok || rec.RevokedAt != nil {
+		return theme.TrustedPublisherRecord{}, theme.ErrUntrustedPublisher
+	}
+	return rec, nil
+}
+
+func buildCompatThemeArchive(t *testing.T, manifest theme.ThemeManifest, priv ed25519.PrivateKey) []byte {
+	t.Helper()
+	b, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
+		Manifest:   manifest,
+		TokensJSON: []byte(`{"--vellum-ground":"#123456"}`),
+		DistFiles: map[string][]byte{
+			"theme.css": []byte(":root { --vellum-ground: #123456; }"),
+		},
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackThemeArchive: %v", err)
+	}
+	return b
+}
+
+func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
+	pubB64, priv, err := theme.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+
+	tStore := newMemThemeCompatStore()
+	tStore.publishers["acme-themes"] = theme.TrustedPublisherRecord{
+		Publisher:    "acme-themes",
+		PublicKeyB64: pubB64,
+	}
+	themeSvc := theme.NewService(tStore)
+	if err := themeSvc.EnsureBuiltinVellum(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	}
+
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Themes:     themeSvc,
+			ThemeStore: tStore,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:   1,
+					TenantID: 1,
+					Role:     "platform_admin",
+					AuthType: principal.AuthTypeSession,
+					Scopes:   []string{"plugins:read", "plugins:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	t.Run("GET /themes lists installed themes", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/themes", nil)
+		req.Header.Set("Authorization", "Bearer session-tok")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var body struct {
+			Themes []theme.ThemeRecord `json:"themes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinVellumID {
+			t.Fatalf("expected builtin-vellum in list, got %+v", body.Themes)
+		}
+	})
+
+	t.Run("POST /themes rejects allow_unsigned with 403", func(t *testing.T) {
+		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
+			SchemaVersion: 1,
+			Kind:          "theme",
+			ThemeType:     theme.ThemeTypeSkin,
+			ID:            "unsigned-skin",
+			Version:       "1.0.0",
+			Publisher:     "acme-themes",
+			Compatibility: &theme.ThemeCompatibilityManifest{
+				WebmailAPI: "^1.0.0",
+			},
+		}, nil)
+		payload, _ := json.Marshal(map[string]any{
+			"package_b64":    base64.StdEncoding.EncodeToString(archive),
+			"allow_unsigned": true,
+		})
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for allow_unsigned, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("POST /themes returns 422 THEME_INCOMPATIBLE for incompatible signed archive", func(t *testing.T) {
+		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
+			SchemaVersion: 1,
+			Kind:          "theme",
+			ThemeType:     theme.ThemeTypeSkin,
+			ID:            "future-skin",
+			Version:       "1.0.0",
+			Publisher:     "acme-themes",
+			Compatibility: &theme.ThemeCompatibilityManifest{
+				WebmailAPI:    ">=99.0.0",
+				UrmailVersion: "^1.0.0",
+			},
+		}, priv)
+		payload, _ := json.Marshal(map[string]any{
+			"package_b64": base64.StdEncoding.EncodeToString(archive),
+		})
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
+		}
+		var prob map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &prob); err != nil {
+			t.Fatalf("unmarshal problem: %v", err)
+		}
+		if prob["code"] != "THEME_INCOMPATIBLE" {
+			t.Fatalf("expected code THEME_INCOMPATIBLE, got %v", prob["code"])
+		}
+	})
+
+	t.Run("POST /themes install, assign, assignments, auto-update, and delete protection", func(t *testing.T) {
+		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
+			SchemaVersion: 1,
+			Kind:          "theme",
+			ThemeType:     theme.ThemeTypeSkin,
+			ID:            "nordic-skin",
+			Version:       "1.0.0",
+			Publisher:     "acme-themes",
+			Compatibility: &theme.ThemeCompatibilityManifest{
+				WebmailAPI:    "^1.0.0",
+				UrmailVersion: "^1.0.0",
+			},
+		}, priv)
+		payload, _ := json.Marshal(map[string]any{
+			"package_b64": base64.StdEncoding.EncodeToString(archive),
+		})
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+		}
+
+		// Assign to domain 7.
+		reqAssign := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/nordic-skin/assign",
+			bytes.NewBufferString(`{"scope":"domain","domain_id":7}`))
+		reqAssign.Header.Set("Authorization", "Bearer session-tok")
+		reqAssign.Header.Set("Content-Type", "application/json")
+		reqAssign.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		wAssign := httptest.NewRecorder()
+		svc.Router().ServeHTTP(wAssign, reqAssign)
+		if wAssign.Code != http.StatusOK {
+			t.Fatalf("expected 200 on assign, got %d: %s", wAssign.Code, wAssign.Body.String())
+		}
+
+		// List assignments.
+		reqList := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/themes/assignments", nil)
+		reqList.Header.Set("Authorization", "Bearer session-tok")
+		wList := httptest.NewRecorder()
+		svc.Router().ServeHTTP(wList, reqList)
+		if wList.Code != http.StatusOK {
+			t.Fatalf("expected 200 on assignments, got %d: %s", wList.Code, wList.Body.String())
+		}
+		var assignResp struct {
+			Assignments []theme.ThemeAssignmentRecord `json:"assignments"`
+		}
+		if err := json.Unmarshal(wList.Body.Bytes(), &assignResp); err != nil {
+			t.Fatalf("unmarshal assignments: %v", err)
+		}
+		if len(assignResp.Assignments) != 1 || assignResp.Assignments[0].ThemeID != "nordic-skin" {
+			t.Fatalf("unexpected assignments: %+v", assignResp.Assignments)
+		}
+
+		// Toggle auto-update.
+		reqAuto := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/nordic-skin/auto-update",
+			bytes.NewBufferString(`{"auto_update":true}`))
+		reqAuto.Header.Set("Authorization", "Bearer session-tok")
+		reqAuto.Header.Set("Content-Type", "application/json")
+		wAuto := httptest.NewRecorder()
+		svc.Router().ServeHTTP(wAuto, reqAuto)
+		if wAuto.Code != http.StatusOK {
+			t.Fatalf("expected 200 on auto-update, got %d: %s", wAuto.Code, wAuto.Body.String())
+		}
+		if !tStore.themes["nordic-skin"].AutoUpdate {
+			t.Fatal("expected AutoUpdate=true after toggle")
+		}
+
+		// Forbid deleting builtin-vellum.
+		reqDelBuiltin := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/builtin-vellum", nil)
+		reqDelBuiltin.Header.Set("Authorization", "Bearer session-tok")
+		reqDelBuiltin.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		wDelBuiltin := httptest.NewRecorder()
+		svc.Router().ServeHTTP(wDelBuiltin, reqDelBuiltin)
+		if wDelBuiltin.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 deleting builtin-vellum, got %d: %s", wDelBuiltin.Code, wDelBuiltin.Body.String())
+		}
+
+		// Delete non-builtin theme succeeds.
+		reqDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/nordic-skin", nil)
+		reqDel.Header.Set("Authorization", "Bearer session-tok")
+		reqDel.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		wDel := httptest.NewRecorder()
+		svc.Router().ServeHTTP(wDel, reqDel)
+		if wDel.Code != http.StatusNoContent {
+			t.Fatalf("expected 204 deleting nordic-skin, got %d: %s", wDel.Code, wDel.Body.String())
+		}
+	})
+
+	t.Run("RunBootCompatibilityCheck reconciles incompatible themes", func(t *testing.T) {
+		dom9 := int64(9)
+		tStore.themes["legacy-skin"] = theme.ThemeRecord{
+			ID:        "legacy-skin",
+			ThemeType: theme.ThemeTypeSkin,
+			Status:    theme.StatusRunning,
+			Manifest: theme.ThemeManifest{
+				SchemaVersion: 1,
+				Kind:          "theme",
+				ThemeType:     theme.ThemeTypeSkin,
+				ID:            "legacy-skin",
+				Version:       "1.0.0",
+				Compatibility: &theme.ThemeCompatibilityManifest{
+					WebmailAPI:    "<1.0.0",
+					UrmailVersion: "^1.0.0",
+				},
+			},
+		}
+		tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)] = theme.ThemeAssignmentRecord{
+			Scope:    theme.ScopeDomain,
+			DomainID: &dom9,
+			ThemeID:  "legacy-skin",
+		}
+
+		if err := svc.RunBootCompatibilityCheck(context.Background(), nil); err != nil {
+			t.Fatalf("RunBootCompatibilityCheck: %v", err)
+		}
+		if tStore.themes["legacy-skin"].Status != theme.StatusDisabledIncompatible {
+			t.Fatalf("expected legacy-skin disabled_incompatible, got %q", tStore.themes["legacy-skin"].Status)
+		}
+		if tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)].ThemeID != theme.BuiltinVellumID {
+			t.Fatalf("expected domain 9 fallback to builtin-vellum, got %+v", tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)])
+		}
+	})
 }

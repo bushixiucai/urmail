@@ -1528,6 +1528,82 @@ paths:
         "200":
           description: Default capability provider updated
 
+  /themes:
+    get:
+      operationId: listThemes
+      summary: List installed Webmail themes (platform admin)
+      tags: [Themes]
+      responses:
+        "200":
+          description: Installed themes list
+    post:
+      operationId: uploadTheme
+      summary: Upload and install a signed .urtheme package (platform admin)
+      tags: [Themes]
+      responses:
+        "201":
+          description: Theme package installed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: Theme incompatible with core contracts
+
+  /themes/assignments:
+    get:
+      operationId: listThemeAssignments
+      summary: List platform and per-domain theme assignments (platform admin)
+      tags: [Themes]
+      responses:
+        "200":
+          description: Theme assignments list
+
+  /themes/{id}:
+    delete:
+      operationId: deleteTheme
+      summary: Delete a non-builtin Webmail theme (platform admin)
+      tags: [Themes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Theme deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /themes/{id}/assign:
+    post:
+      operationId: assignTheme
+      summary: Assign a theme to platform default or a specific domain (platform admin)
+      tags: [Themes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Theme assignment updated
+
+  /themes/{id}/auto-update:
+    post:
+      operationId: setThemeAutoUpdate
+      summary: Toggle per-theme compatibility auto-update setting (platform admin)
+      tags: [Themes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Theme auto-update preference updated
+
 components:
   responses:
     BadRequest:

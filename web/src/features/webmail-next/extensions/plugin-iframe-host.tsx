@@ -1,0 +1,319 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "@/components/ui/toast";
+import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { cn } from "@/lib/utils";
+
+const BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
+const MIN_IFRAME_HEIGHT = 120;
+const MAX_IFRAME_HEIGHT = 2000;
+const DEFAULT_IFRAME_HEIGHT = 420;
+type AllowedRpcMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+const ALLOWED_RPC_METHODS = new Set<AllowedRpcMethod>([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+
+function normalizeRpcMethod(raw: unknown): AllowedRpcMethod {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "GET";
+  if (ALLOWED_RPC_METHODS.has(upper as AllowedRpcMethod)) {
+    return upper as AllowedRpcMethod;
+  }
+  throw new Error(`Unsupported RPC method: ${upper}`);
+}
+
+const KNOWN_THEME_TOKENS = [
+  "--vellum-ground",
+  "--vellum-surface",
+  "--vellum-surface-muted",
+  "--vellum-surface-subtle",
+  "--vellum-surface-inset",
+  "--vellum-border",
+  "--vellum-border-subtle",
+  "--vellum-border-strong",
+  "--vellum-ink",
+  "--vellum-ink-secondary",
+  "--vellum-ink-muted",
+  "--vellum-ink-emphasis",
+  "--vellum-cta",
+  "--vellum-color-success",
+  "--vellum-color-warning",
+  "--vellum-color-danger",
+  "--vellum-radius-sm",
+  "--vellum-radius-md",
+  "--vellum-radius-lg",
+  "--background",
+  "--foreground",
+  "--card",
+  "--card-foreground",
+  "--border",
+  "--primary",
+  "--primary-foreground",
+];
+
+export interface PluginIframeHostProps {
+  pluginId: string;
+  entry?: string;
+  context?: Record<string, unknown>;
+  onAction?: (type: string, payload?: unknown) => void | Promise<void>;
+  rpcBasePath?: string;
+  title?: string;
+  className?: string;
+  initialHeight?: number;
+}
+
+interface IncomingBridgeMessage {
+  channel?: unknown;
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+}
+
+function clampHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_IFRAME_HEIGHT;
+  return Math.min(MAX_IFRAME_HEIGHT, Math.max(MIN_IFRAME_HEIGHT, Math.round(height)));
+}
+
+function sanitizePluginEntry(entry: string | undefined): string {
+  const trimmed = (entry ?? "").trim().replace(/^\/+/, "");
+  if (!trimmed) return "index.html";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return "index.html";
+  const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? "";
+  if (pathOnly.split("/").some((segment) => segment === "..")) {
+    return "index.html";
+  }
+  return trimmed;
+}
+
+function sanitizeRpcPath(rawPath: unknown): string {
+  if (typeof rawPath !== "string") return "";
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    throw new Error("Invalid plugin RPC path");
+  }
+  const clean = trimmed.replace(/^\/+/, "");
+  const pathOnly = clean.split(/[?#]/, 1)[0] ?? "";
+  if (pathOnly.split("/").some((segment) => segment === "..")) {
+    throw new Error("Invalid plugin RPC path");
+  }
+  return clean;
+}
+
+function collectThemeTokens(): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  if (typeof document === "undefined") return tokens;
+  const root = document.documentElement;
+  const computed =
+    typeof getComputedStyle === "function" ? getComputedStyle(root) : null;
+
+  if (computed) {
+    for (let i = 0; i < computed.length; i += 1) {
+      const prop = computed.item(i);
+      if (prop && prop.startsWith("--")) {
+        const val = computed.getPropertyValue(prop).trim();
+        if (val) tokens[prop] = val;
+      }
+    }
+    for (const prop of KNOWN_THEME_TOKENS) {
+      if (!(prop in tokens)) {
+        const val = computed.getPropertyValue(prop).trim();
+        if (val) tokens[prop] = val;
+      }
+    }
+  }
+
+  for (let i = 0; i < root.style.length; i += 1) {
+    const prop = root.style.item(i);
+    if (prop && prop.startsWith("--")) {
+      const val = root.style.getPropertyValue(prop).trim();
+      if (val) tokens[prop] = val;
+    }
+  }
+  return tokens;
+}
+
+function postReply(
+  source: MessageEventSource | null,
+  payload: { id: string; result?: unknown; error?: { message: string } },
+): void {
+  if (!source || typeof (source as Window).postMessage !== "function") return;
+  (source as Window).postMessage(payload, "*");
+}
+
+export function PluginIframeHost({
+  pluginId,
+  entry = "index.html",
+  context,
+  onAction,
+  rpcBasePath,
+  title,
+  className,
+  initialHeight = DEFAULT_IFRAME_HEIGHT,
+}: PluginIframeHostProps) {
+  const { t } = useTranslation();
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [height, setHeight] = useState<number>(() => clampHeight(initialHeight));
+
+  const contextRef = useRef(context);
+  contextRef.current = context;
+
+  const onActionRef = useRef(onAction);
+  onActionRef.current = onAction;
+
+  const rpcBasePathRef = useRef(rpcBasePath);
+  rpcBasePathRef.current = rpcBasePath;
+
+  const pluginIdRef = useRef(pluginId);
+  pluginIdRef.current = pluginId;
+
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const src = useMemo(() => {
+    const cleanEntry = sanitizePluginEntry(entry);
+    return `/_plugin-ui/${encodeURIComponent(pluginId)}/${cleanEntry}`;
+  }, [pluginId, entry]);
+
+  useEffect(() => {
+    const handleMessage = async (event: MessageEvent<unknown>) => {
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) {
+        return;
+      }
+
+      const data = event.data as IncomingBridgeMessage | null | undefined;
+      if (!data || typeof data !== "object") return;
+      if (data.channel !== undefined && data.channel !== BRIDGE_CHANNEL) {
+        return;
+      }
+      if (typeof data.id !== "string" || typeof data.method !== "string") {
+        return;
+      }
+
+      const id = data.id;
+      const method = data.method;
+      const params =
+        data.params && typeof data.params === "object"
+          ? (data.params as Record<string, unknown>)
+          : {};
+
+      try {
+        switch (method) {
+          case "rpc": {
+            const rpcMethod = normalizeRpcMethod(params.method);
+            const cleanPath = sanitizeRpcPath(params.path);
+            const base = (
+              rpcBasePathRef.current ??
+              `/api/v1/mailbox/plugins/${encodeURIComponent(pluginIdRef.current)}/rpc`
+            ).replace(/\/+$/, "");
+            const targetUrl = cleanPath ? `${base}/${cleanPath}` : base;
+            const body = rpcMethod === "GET" ? undefined : params.body;
+            const result = await mailboxRequest<unknown>(targetUrl, {
+              method: rpcMethod,
+              body,
+            });
+            postReply(event.source, { id, result });
+            return;
+          }
+
+          case "getThemeTokens": {
+            postReply(event.source, { id, result: collectThemeTokens() });
+            return;
+          }
+
+          case "getContext": {
+            postReply(event.source, { id, result: contextRef.current ?? {} });
+            return;
+          }
+
+          case "emitAction": {
+            const actionType =
+              typeof params.type === "string" ? params.type.trim() : "";
+            if (!actionType) {
+              throw new Error("Missing action type");
+            }
+            await onActionRef.current?.(actionType, params.payload);
+            postReply(event.source, { id, result: { ok: true } });
+            return;
+          }
+
+          case "resize": {
+            const nextHeight = clampHeight(Number(params.height));
+            setHeight(nextHeight);
+            postReply(event.source, { id, result: { height: nextHeight } });
+            return;
+          }
+
+          case "notify": {
+            const level =
+              typeof params.level === "string" ? params.level : "info";
+            const messageKey =
+              typeof params.messageKey === "string" ? params.messageKey : "";
+            const msgParams =
+              params.params && typeof params.params === "object"
+                ? (params.params as Record<string, unknown>)
+                : undefined;
+            const translated = messageKey
+              ? String(
+                  tRef.current(
+                    messageKey,
+                    msgParams as Record<string, string> | undefined,
+                  ) ?? messageKey,
+                )
+              : "";
+            if (translated) {
+              if (level === "success") {
+                toast.success(translated);
+              } else if (level === "warning") {
+                toast.warning(translated);
+              } else if (level === "error") {
+                toast.error(translated);
+              } else {
+                toast(translated);
+              }
+            }
+            postReply(event.source, { id, result: { ok: true } });
+            return;
+          }
+
+          default: {
+            postReply(event.source, {
+              id,
+              error: { message: `Unsupported bridge method: ${method}` },
+            });
+          }
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Plugin bridge request failed";
+        postReply(event.source, { id, error: { message } });
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+    };
+  }, []);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title={title ?? pluginId}
+      src={src}
+      sandbox="allow-scripts allow-forms"
+      referrerPolicy="no-referrer"
+      style={{ height: `${height}px` }}
+      className={cn(
+        "w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)]",
+        className,
+      )}
+      data-testid={`plugin-iframe-${pluginId}`}
+    />
+  );
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -68,6 +69,8 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
+	mux.HandleFunc("GET /_plugin-ui/{plugin_id}", s.handlePluginUI)
+	mux.HandleFunc("GET /_plugin-ui/{plugin_id}/{path...}", s.handlePluginUI)
 	mux.HandleFunc("/", s.handlePluginRoute)
 	s.handler = mux
 	return s
@@ -75,6 +78,10 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isPluginUIRequest(r) && hasPluginUITraversal(r) {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
 	s.handler.ServeHTTP(w, r)
 }
 
@@ -327,6 +334,92 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match Route
 		http.NotFound(w, r)
 		return
 	}
+
+	if file.ETag != "" && r.Header.Get("If-None-Match") == file.ETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if file.ContentType != "" {
+		w.Header().Set("Content-Type", file.ContentType)
+	}
+	if file.ETag != "" {
+		w.Header().Set("ETag", file.ETag)
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(file.Content)
+	}
+}
+
+const pluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+
+func isPluginUIRequest(r *http.Request) bool {
+	return r.URL.Path == "/_plugin-ui" ||
+		strings.HasPrefix(r.URL.Path, "/_plugin-ui/") ||
+		strings.HasPrefix(r.URL.RawPath, "/_plugin-ui/")
+}
+
+func hasPluginUITraversal(r *http.Request) bool {
+	if hasRawTraversal(r.URL.Path) || hasRawTraversal(r.URL.RawPath) {
+		return true
+	}
+	if r.RequestURI != "" {
+		rawURI := r.RequestURI
+		if q := strings.IndexByte(rawURI, '?'); q >= 0 {
+			rawURI = rawURI[:q]
+		}
+		if hasRawTraversal(rawURI) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRawTraversal(p string) bool {
+	if p == "" {
+		return false
+	}
+	if strings.ContainsRune(p, '\\') || strings.ContainsRune(p, '\x00') {
+		return true
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+		if decoded, err := url.PathUnescape(seg); err == nil {
+			if decoded == ".." || strings.ContainsRune(decoded, '\\') || strings.ContainsRune(decoded, '\x00') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) handlePluginUI(w http.ResponseWriter, r *http.Request) {
+	pluginID := r.PathValue("plugin_id")
+	relPath := r.PathValue("path")
+	if pluginID == "" || hasRawTraversal(pluginID) || hasRawTraversal(relPath) {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
+
+	rt, ok := s.manager.Get(pluginID)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	file, ok := rt.GetUIFile(relPath)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	w.Header().Set("Content-Security-Policy", pluginUICSP)
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	if file.ETag != "" && r.Header.Get("If-None-Match") == file.ETag {
 		w.WriteHeader(http.StatusNotModified)

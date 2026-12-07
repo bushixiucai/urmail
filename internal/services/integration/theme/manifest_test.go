@@ -1,0 +1,136 @@
+package theme
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+func TestParseThemeManifestValidSkinAndApp(t *testing.T) {
+	t.Run("skin manifest without theme_sdk or entry", func(t *testing.T) {
+		raw := []byte(`{
+			"schema_version": 1,
+			"kind": "theme",
+			"theme_type": "skin",
+			"id": "warm-paper",
+			"name": "Warm Paper",
+			"version": "1.0.0",
+			"publisher": "urmail-official",
+			"license": "AGPL-3.0",
+			"compatibility": {
+				"webmail_api": "^1.0.0"
+			},
+			"supported_ui_slots": ["webmail.sidebar.nav@1"],
+			"csp_connect_src": ["'self'", "https://CDN.Example.COM:8443"],
+			"config_schema": { "type": "object", "properties": { "accent": { "type": "string" } } }
+		}`)
+
+		m, err := ParseThemeManifest(raw)
+		if err != nil {
+			t.Fatalf("ParseThemeManifest unexpected error: %v", err)
+		}
+		if m.ID != "warm-paper" || m.ThemeType != ThemeTypeSkin {
+			t.Fatalf("unexpected manifest identity: %+v", m)
+		}
+		if len(m.CSPConnectSrc) != 2 || m.CSPConnectSrc[1] != "https://cdn.example.com:8443" {
+			t.Fatalf("unexpected normalized csp_connect_src: %v", m.CSPConnectSrc)
+		}
+		compat := m.EffectiveCompatibility()
+		if compat.ThemeType != ThemeTypeSkin || compat.WebmailAPI != "^1.0.0" || compat.UrmailVersion != "*" {
+			t.Fatalf("unexpected EffectiveCompatibility: %+v", compat)
+		}
+		rep := contracts.EvaluateTheme(contracts.CurrentCoreContracts("1.0.0"), compat)
+		if !rep.Compatible {
+			t.Fatalf("expected skin theme compatible, failed: %+v", rep.FailedContracts)
+		}
+	})
+
+	t.Run("app manifest with theme_sdk and entry", func(t *testing.T) {
+		raw := []byte(`{
+			"schema_version": 1,
+			"kind": "theme",
+			"theme_type": "app",
+			"id": "nordic-clean",
+			"name": "Nordic Clean",
+			"version": "1.2.0",
+			"publisher": "urmail-official",
+			"compatibility": {
+				"webmail_api": "^1.0.0",
+				"theme_sdk": "^1.0.0",
+				"urmail_version": ">=1.0.0 <2.0.0",
+				"tested_up_to": "1.1.0"
+			},
+			"entry": "dist/index.html",
+			"supported_ui_slots": ["webmail.sidebar.nav@1", "webmail.message.toolbar@1"],
+			"supported_capabilities": ["ai.assistant@1", "mail.source@1"],
+			"csp_connect_src": ["http://localhost:8080", "https://api.example.com"]
+		}`)
+
+		m, err := ParseThemeManifest(raw)
+		if err != nil {
+			t.Fatalf("ParseThemeManifest unexpected error: %v", err)
+		}
+		if m.Entry != "dist/index.html" {
+			t.Fatalf("unexpected entry: %q", m.Entry)
+		}
+		compat := m.EffectiveCompatibility()
+		want := contracts.ThemeCompatInput{
+			ThemeType:             "app",
+			WebmailAPI:            "^1.0.0",
+			ThemeSDK:              "^1.0.0",
+			UrmailVersion:         ">=1.0.0 <2.0.0",
+			TestedUpTo:            "1.1.0",
+			SupportedUISlots:      []string{"webmail.sidebar.nav@1", "webmail.message.toolbar@1"},
+			SupportedCapabilities: []string{"ai.assistant@1", "mail.source@1"},
+		}
+		if !reflect.DeepEqual(compat, want) {
+			t.Fatalf("EffectiveCompatibility = %+v, want %+v", compat, want)
+		}
+		rep := contracts.EvaluateTheme(contracts.CurrentCoreContracts("1.2.0"), compat)
+		if !rep.Compatible || !rep.WarningUntested {
+			t.Fatalf("expected compatible + warning_untested, got %+v", rep)
+		}
+		csp := BuildThemeCSP(m)
+		if strings.Contains(csp, "unsafe-eval") {
+			t.Fatalf("CSP must never contain unsafe-eval: %s", csp)
+		}
+		if !strings.Contains(csp, "connect-src 'self' http://localhost:8080 https://api.example.com;") {
+			t.Fatalf("unexpected connect-src in CSP: %s", csp)
+		}
+	})
+}
+
+func TestParseThemeManifestValidationErrors(t *testing.T) {
+	cases := map[string]string{
+		"empty":                  ``,
+		"wrong schema_version":   `{"schema_version":2,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"wrong kind":             `{"schema_version":1,"kind":"plugin","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"invalid theme_type":     `{"schema_version":1,"kind":"theme","theme_type":"widget","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"invalid id uppercase":   `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"BadTheme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"invalid version":        `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"not-semver","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"missing compatibility":  `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0"}`,
+		"invalid webmail_api":    `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"invalid"}}`,
+		"app missing theme_sdk":  `{"schema_version":1,"kind":"theme","theme_type":"app","id":"a-theme","version":"1.0.0","entry":"dist/index.html","compatibility":{"webmail_api":"^1.0.0"}}`,
+		"app missing entry":      `{"schema_version":1,"kind":"theme","theme_type":"app","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0","theme_sdk":"^1.0.0"}}`,
+		"entry traversal":        `{"schema_version":1,"kind":"theme","theme_type":"app","id":"a-theme","version":"1.0.0","entry":"../index.html","compatibility":{"webmail_api":"^1.0.0","theme_sdk":"^1.0.0"}}`,
+		"csp wildcard":           `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"csp_connect_src":["*"]}`,
+		"csp javascript":         `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"csp_connect_src":["javascript:alert(1)"]}`,
+		"csp path":               `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"csp_connect_src":["https://example.com/api"]}`,
+		"csp semicolon inject":   `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"csp_connect_src":["https://example.com;script-src"]}`,
+		"unknown field":          `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"extra":1}`,
+		"config_schema non-obj":  `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"},"config_schema":[]}`,
+		"invalid tested_up_to":   `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0","tested_up_to":"abc"}}`,
+		"invalid urmail_version": `{"schema_version":1,"kind":"theme","theme_type":"skin","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0","urmail_version":"bad"}}`,
+	}
+
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseThemeManifest([]byte(raw)); !errors.Is(err, ErrInvalidManifest) {
+				t.Fatalf("%s: expected ErrInvalidManifest, got %v", name, err)
+			}
+		})
+	}
+}

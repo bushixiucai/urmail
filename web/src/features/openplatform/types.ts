@@ -104,6 +104,35 @@ export interface PluginActionManifest {
   kind?: string;
 }
 
+export interface PluginUISlotActionManifest {
+  type?: string;
+  entry?: string;
+  iframe_url?: string;
+  title_key?: string;
+  title?: string;
+  method?: string;
+  path?: string;
+  body?: unknown;
+  route?: string;
+}
+
+export interface PluginUISlotManifest {
+  id?: string;
+  slot: string;
+  kind?: string;
+  label_key?: string;
+  label?: string;
+  title_key?: string;
+  title?: string;
+  icon?: string;
+  entry?: string;
+  iframe_url?: string;
+  path?: string;
+  sandbox?: string[];
+  action?: PluginUISlotActionManifest;
+  visible_when?: Record<string, unknown>;
+}
+
 export interface PluginManifest {
   id?: string;
   name?: string;
@@ -118,6 +147,7 @@ export interface PluginManifest {
   events?: string[];
   allowed_hosts?: string[];
   actions?: PluginActionManifest[];
+  ui_slots?: PluginUISlotManifest[];
   homepage_url?: string;
   config_schema?: Record<string, unknown>;
 }
@@ -311,6 +341,56 @@ export interface LdapSyncRun {
   error?: string;
   started_at: string;
   finished_at?: string | null;
+}
+
+export interface ThemeCompatibilityManifest {
+  webmail_api: string;
+  theme_sdk?: string;
+  urmail_version?: string;
+  tested_up_to?: string;
+}
+
+export interface ThemeManifest {
+  schema_version?: number;
+  kind?: string;
+  theme_type?: "skin" | "app" | string;
+  id?: string;
+  name?: string;
+  version?: string;
+  publisher?: string;
+  description?: string;
+  license?: string;
+  compatibility?: ThemeCompatibilityManifest;
+  entry?: string;
+  supported_ui_slots?: string[];
+  supported_capabilities?: string[];
+  csp_connect_src?: string[];
+  config_schema?: Record<string, unknown>;
+}
+
+export interface ThemeRecord {
+  id: string;
+  theme_type: "skin" | "app" | string;
+  active_version: string;
+  publisher?: string;
+  manifest?: ThemeManifest;
+  is_builtin: boolean;
+  auto_update: boolean;
+  status: "running" | "stopped" | "disabled_incompatible" | string;
+  incompatible_reason?: CompatibilityReport | null;
+  checked_core_version?: string;
+  was_active_before_incompat?: boolean;
+  warning_untested?: boolean;
+  tokens?: Record<string, string>;
+  installed_at?: string;
+  updated_at?: string;
+}
+
+export interface ThemeAssignmentRecord {
+  scope: "platform" | "domain" | string;
+  domain_id?: number | null;
+  domain_name?: string;
+  theme_id: string;
 }
 
 export interface TenantSummary {

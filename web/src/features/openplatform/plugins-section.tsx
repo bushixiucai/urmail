@@ -58,6 +58,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PluginIframeHost } from "@/features/webmail-next/extensions/plugin-iframe-host";
 import { JsonSchemaForm } from "./json-schema-form";
 import { StepUpDialog } from "./step-up-dialog";
 import type {
@@ -1589,47 +1590,112 @@ export function PluginsSection() {
           if (!open) setConfigPlugin(null);
         }}
       >
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {t("page.open_platform.plugins.configure_title", {
-                name: configPlugin
-                  ? t(`plugin.${getPluginId(configPlugin)}.name`, {
-                      defaultValue: getPluginName(configPlugin),
-                    })
-                  : "",
-              })}
-            </DialogTitle>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleSavePluginConfig(e)}
-            className="space-y-4"
-          >
-            <JsonSchemaForm
-              schema={configPlugin?.manifest?.config_schema}
-              value={configDraft}
-              configuredFields={configSecrets}
-              i18nPrefix={
-                configPlugin
-                  ? `plugin.${getPluginId(configPlugin)}.config`
-                  : undefined
-              }
-              onChange={setConfigDraft}
-            />
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setConfigPlugin(null)}
+        {(() => {
+          const configPid = configPlugin ? getPluginId(configPlugin) : "";
+          const settingsSlotItems = (
+            configPlugin?.manifest?.ui_slots ?? []
+          ).filter((item) => {
+            if (item.slot !== "console.plugin.settings@1") return false;
+            const entry =
+              item.action?.entry ??
+              item.action?.iframe_url ??
+              item.entry ??
+              item.iframe_url;
+            return typeof entry === "string" && entry.trim().length > 0;
+          });
+          return (
+            <DialogContent
+              className={`${
+                settingsSlotItems.length > 0 ? "max-w-2xl" : "max-w-lg"
+              } max-h-[85vh] overflow-y-auto`}
+            >
+              <DialogHeader>
+                <DialogTitle>
+                  {t("page.open_platform.plugins.configure_title", {
+                    name: configPlugin
+                      ? t(`plugin.${configPid}.name`, {
+                          defaultValue: getPluginName(configPlugin),
+                        })
+                      : "",
+                  })}
+                </DialogTitle>
+              </DialogHeader>
+              <form
+                onSubmit={(e) => void handleSavePluginConfig(e)}
+                className="space-y-4"
               >
-                {t("action.cancel")}
-              </Button>
-              <Button type="submit" disabled={savingConfig}>
-                {t("action.save")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
+                <JsonSchemaForm
+                  schema={configPlugin?.manifest?.config_schema}
+                  value={configDraft}
+                  configuredFields={configSecrets}
+                  i18nPrefix={
+                    configPlugin ? `plugin.${configPid}.config` : undefined
+                  }
+                  onChange={setConfigDraft}
+                />
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setConfigPlugin(null)}
+                  >
+                    {t("action.cancel")}
+                  </Button>
+                  <Button type="submit" disabled={savingConfig}>
+                    {t("action.save")}
+                  </Button>
+                </DialogFooter>
+              </form>
+              {configPlugin && settingsSlotItems.length > 0 && (
+                <div
+                  className="space-y-3 border-t pt-4"
+                  data-testid="plugin-settings-ui-slots"
+                >
+                  {settingsSlotItems.map((slotItem, idx) => {
+                    const entry = (
+                      slotItem.action?.entry ??
+                      slotItem.action?.iframe_url ??
+                      slotItem.entry ??
+                      slotItem.iframe_url ??
+                      ""
+                    ).trim();
+                    const slotTitleKey =
+                      slotItem.action?.title_key ??
+                      slotItem.title_key ??
+                      slotItem.label_key;
+                    const slotTitleFallback =
+                      slotItem.action?.title ??
+                      slotItem.title ??
+                      slotItem.label ??
+                      getPluginName(configPlugin);
+                    const resolvedTitle = slotTitleKey
+                      ? String(
+                          t(slotTitleKey, { defaultValue: slotTitleFallback }),
+                        )
+                      : slotTitleFallback;
+                    return (
+                      <div
+                        key={slotItem.id ?? `${configPid}-settings-${idx}`}
+                        className="space-y-2"
+                      >
+                        <div className="text-xs font-medium text-muted-foreground">
+                          {resolvedTitle}
+                        </div>
+                        <PluginIframeHost
+                          pluginId={configPid}
+                          entry={entry}
+                          title={resolvedTitle}
+                          context={{ pluginId: configPid, slot: slotItem.slot }}
+                          rpcBasePath={`/api/open/v1/plugins/${encodeURIComponent(configPid)}/actions`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </DialogContent>
+          );
+        })()}
       </Dialog>
 
       {/* Scope & Host Approval Dialog */}

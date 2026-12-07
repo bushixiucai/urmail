@@ -25,6 +25,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	mailsync "github.com/bushixiucai/urmail/internal/services/mailbox/sync"
 	"github.com/bushixiucai/urmail/internal/services/mcp"
 )
@@ -62,6 +63,7 @@ type Service struct {
 	signer             principal.Signer
 	logger             *zap.Logger
 	openAPI            *OpenAPIDeps
+	Themes             *theme.Service
 	oauthBrowser       *OAuthBrowserHandler
 	clientBFF          *ClientBFFHandler
 	mcpServer          *mcp.Server
@@ -113,8 +115,15 @@ func New(opts Options) (*Service, error) {
 			return nil, err
 		}
 	}
-	if openAPI != nil && openAPI.Plugins != nil {
-		openAPI.Plugins.SetCoreVersion(coreVer)
+	var themeSvc *theme.Service
+	if openAPI != nil {
+		if openAPI.Plugins != nil {
+			openAPI.Plugins.SetCoreVersion(coreVer)
+		}
+		if openAPI.Themes != nil {
+			openAPI.Themes.SetCoreVersion(coreVer)
+			themeSvc = openAPI.Themes
+		}
 	}
 
 	oauthBrowser := opts.OAuthBrowser
@@ -162,6 +171,7 @@ func New(opts Options) (*Service, error) {
 		signer:             signer,
 		logger:             logger,
 		openAPI:            openAPI,
+		Themes:             themeSvc,
 		oauthBrowser:       oauthBrowser,
 		clientBFF:          clientBFF,
 		mcpServer:          mcpServer,

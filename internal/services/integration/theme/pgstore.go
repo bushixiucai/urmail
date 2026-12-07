@@ -1,0 +1,536 @@
+package theme
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+// PGStore implements Store against PostgreSQL integration.themes,
+// integration.theme_packages, integration.theme_assignments, and
+// integration.plugin_trusted_publishers.
+type PGStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGStore returns a PostgreSQL-backed theme Store.
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+
+var _ Store = (*PGStore)(nil)
+
+const themeSelectColumns = `id,
+		theme_type,
+		active_version,
+		publisher,
+		manifest,
+		is_builtin,
+		auto_update,
+		status,
+		incompatible_reason,
+		checked_core_version,
+		was_active_before_incompat,
+		config_encrypted,
+		installed_at,
+		updated_at`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
+	var rec ThemeRecord
+	var manifestBytes []byte
+	var incompatBytes []byte
+	if err := row.Scan(
+		&rec.ID,
+		&rec.ThemeType,
+		&rec.ActiveVersion,
+		&rec.Publisher,
+		&manifestBytes,
+		&rec.IsBuiltin,
+		&rec.AutoUpdate,
+		&rec.Status,
+		&incompatBytes,
+		&rec.CheckedCoreVersion,
+		&rec.WasActiveBeforeIncompat,
+		&rec.ConfigEncrypted,
+		&rec.InstalledAt,
+		&rec.UpdatedAt,
+	); err != nil {
+		return ThemeRecord{}, err
+	}
+	if len(manifestBytes) > 0 && string(manifestBytes) != "{}" && string(manifestBytes) != "null" {
+		if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+			return ThemeRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
+		}
+	}
+	if len(incompatBytes) > 0 && string(incompatBytes) != "null" {
+		var rep contracts.CompatibilityReport
+		if err := json.Unmarshal(incompatBytes, &rep); err != nil {
+			return ThemeRecord{}, fmt.Errorf("theme: unmarshal incompatible_reason: %w", err)
+		}
+		rec.IncompatibleReason = &rep
+	}
+	return rec, nil
+}
+
+func (s *PGStore) checkPool() error {
+	if s == nil || s.pool == nil {
+		return ErrNilStore
+	}
+	return nil
+}
+
+// EnsureBuiltinTheme upserts the built-in theme record into integration.themes.
+func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	manifestBytes, err := json.Marshal(rec.Manifest)
+	if err != nil {
+		return fmt.Errorf("theme: marshal manifest: %w", err)
+	}
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO integration.themes
+		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, true, false, 'running', NULL, '', false, now(), now())
+		 ON CONFLICT (id) DO UPDATE SET
+		   theme_type = EXCLUDED.theme_type,
+		   active_version = EXCLUDED.active_version,
+		   publisher = EXCLUDED.publisher,
+		   manifest = EXCLUDED.manifest,
+		   is_builtin = true,
+		   status = 'running',
+		   incompatible_reason = NULL,
+		   was_active_before_incompat = false,
+		   updated_at = now()`,
+		rec.ID, rec.ThemeType, rec.ActiveVersion, rec.Publisher, manifestBytes,
+	)
+	return err
+}
+
+// SaveThemePackage persists a .urtheme archive and upserts integration.themes.
+func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, checkedCoreVersion string) (ThemePackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemePackageRecord{}, err
+	}
+	manifestBytes, err := json.Marshal(pkg.Manifest)
+	if err != nil {
+		return ThemePackageRecord{}, fmt.Errorf("theme: marshal manifest: %w", err)
+	}
+	installedAt := pkg.InstalledAt
+	if installedAt.IsZero() {
+		installedAt = time.Now().UTC()
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ThemePackageRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var out ThemePackageRecord
+	var outManifestBytes []byte
+	err = tx.QueryRow(ctx,
+		`INSERT INTO integration.theme_packages
+		 (theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (theme_id, version) DO UPDATE SET
+		   digest = EXCLUDED.digest,
+		   package_bytes = EXCLUDED.package_bytes,
+		   signature = EXCLUDED.signature,
+		   publisher = EXCLUDED.publisher,
+		   manifest = EXCLUDED.manifest,
+		   installed_at = EXCLUDED.installed_at
+		 RETURNING id, theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at`,
+		pkg.ThemeID, pkg.Version, pkg.Digest, pkg.PackageBytes, pkg.Signature, pkg.Publisher, manifestBytes, installedAt,
+	).Scan(
+		&out.ID, &out.ThemeID, &out.Version, &out.Digest, &out.PackageBytes,
+		&out.Signature, &out.Publisher, &outManifestBytes, &out.InstalledAt,
+	)
+	if err != nil {
+		return ThemePackageRecord{}, err
+	}
+	if err := json.Unmarshal(outManifestBytes, &out.Manifest); err != nil {
+		return ThemePackageRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
+	}
+
+	autoUpdateDefault := pkg.Publisher == OfficialPublisher
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.themes
+		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, false, $6, 'stopped', NULL, $7, false, $8, $8)
+		 ON CONFLICT (id) DO UPDATE SET
+		   theme_type = EXCLUDED.theme_type,
+		   active_version = EXCLUDED.active_version,
+		   publisher = EXCLUDED.publisher,
+		   manifest = EXCLUDED.manifest,
+		   incompatible_reason = NULL,
+		   checked_core_version = EXCLUDED.checked_core_version,
+		   status = CASE
+		     WHEN integration.themes.status = 'disabled_incompatible' THEN 'stopped'
+		     ELSE integration.themes.status
+		   END,
+		   updated_at = EXCLUDED.updated_at`,
+		pkg.ThemeID, pkg.Manifest.ThemeType, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, checkedCoreVersion, installedAt,
+	); err != nil {
+		return ThemePackageRecord{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ThemePackageRecord{}, err
+	}
+	return out, nil
+}
+
+// GetThemePackage fetches a specific stored .urtheme package version.
+func (s *PGStore) GetThemePackage(ctx context.Context, themeID, version string) (ThemePackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemePackageRecord{}, err
+	}
+	var rec ThemePackageRecord
+	var manifestBytes []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at
+		 FROM integration.theme_packages
+		 WHERE theme_id = $1 AND version = $2`,
+		themeID, version,
+	).Scan(
+		&rec.ID, &rec.ThemeID, &rec.Version, &rec.Digest, &rec.PackageBytes,
+		&rec.Signature, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemePackageRecord{}, ErrPackageNotFound
+	}
+	if err != nil {
+		return ThemePackageRecord{}, err
+	}
+	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+		return ThemePackageRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
+	}
+	return rec, nil
+}
+
+// ListThemePackages returns all stored .urtheme versions for themeID, newest first.
+func (s *PGStore) ListThemePackages(ctx context.Context, themeID string) ([]ThemePackageRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, theme_id, version, digest, signature, publisher, manifest, installed_at
+		 FROM integration.theme_packages
+		 WHERE theme_id = $1
+		 ORDER BY installed_at DESC, id DESC`,
+		themeID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ThemePackageRecord
+	for rows.Next() {
+		var rec ThemePackageRecord
+		var manifestBytes []byte
+		if err := rows.Scan(
+			&rec.ID, &rec.ThemeID, &rec.Version, &rec.Digest,
+			&rec.Signature, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
+		); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
+			return nil, fmt.Errorf("theme: unmarshal manifest: %w", err)
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// GetTheme fetches a theme record by ID.
+func (s *PGStore) GetTheme(ctx context.Context, themeID string) (ThemeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemeRecord{}, err
+	}
+	rec, err := scanThemeRecord(s.pool.QueryRow(ctx,
+		`SELECT `+themeSelectColumns+`
+		 FROM integration.themes
+		 WHERE id = $1`,
+		themeID,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	return rec, err
+}
+
+// ListThemes returns all installed themes ordered by ID.
+func (s *PGStore) ListThemes(ctx context.Context) ([]ThemeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+themeSelectColumns+`
+		 FROM integration.themes
+		 ORDER BY id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ThemeRecord
+	for rows.Next() {
+		rec, err := scanThemeRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// DeleteTheme removes a non-builtin theme, its assignments, and its stored packages.
+func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	if themeID == BuiltinVellumID {
+		return ErrBuiltinThemeImmutable
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var isBuiltin bool
+	err = tx.QueryRow(ctx, `SELECT is_builtin FROM integration.themes WHERE id = $1 FOR UPDATE`, themeID).Scan(&isBuiltin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrThemeNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if isBuiltin {
+		return ErrBuiltinThemeImmutable
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.themes WHERE id = $1`, themeID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM integration.theme_packages WHERE theme_id = $1`, themeID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// SetThemeCompatState updates compatibility status, reason, and rollback state on integration.themes.
+func (s *PGStore) SetThemeCompatState(
+	ctx context.Context,
+	themeID, status string,
+	incompatibleReason *contracts.CompatibilityReport,
+	checkedCoreVersion string,
+	wasActiveBeforeIncompat bool,
+) (ThemeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemeRecord{}, err
+	}
+	var reasonParam any
+	if incompatibleReason != nil {
+		b, err := json.Marshal(incompatibleReason)
+		if err != nil {
+			return ThemeRecord{}, fmt.Errorf("theme: marshal incompatible_reason: %w", err)
+		}
+		reasonParam = b
+	}
+
+	rec, err := scanThemeRecord(s.pool.QueryRow(ctx,
+		`UPDATE integration.themes
+		 SET status = $2,
+		     incompatible_reason = $3,
+		     checked_core_version = $4,
+		     was_active_before_incompat = $5,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING `+themeSelectColumns,
+		themeID, status, reasonParam, checkedCoreVersion, wasActiveBeforeIncompat,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	return rec, err
+}
+
+// SetThemeAutoUpdate updates a theme's auto_update flag.
+func (s *PGStore) SetThemeAutoUpdate(ctx context.Context, themeID string, autoUpdate bool) (ThemeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemeRecord{}, err
+	}
+	rec, err := scanThemeRecord(s.pool.QueryRow(ctx,
+		`UPDATE integration.themes
+		 SET auto_update = $2,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING `+themeSelectColumns,
+		themeID, autoUpdate,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	return rec, err
+}
+
+// AssignTheme assigns themeID to the platform or a specific domain.
+func (s *PGStore) AssignTheme(ctx context.Context, scope string, domainID *int64, themeID string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM integration.themes WHERE id = $1`, themeID).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrThemeNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	switch scope {
+	case ScopePlatform:
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.theme_assignments (scope, domain_id, theme_id)
+			 VALUES ('platform', NULL, $1)
+			 ON CONFLICT (scope) WHERE scope = 'platform'
+			 DO UPDATE SET theme_id = EXCLUDED.theme_id`,
+			themeID,
+		); err != nil {
+			return err
+		}
+	case ScopeDomain:
+		if domainID == nil || *domainID <= 0 {
+			return ErrInvalidScope
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.theme_assignments (scope, domain_id, theme_id)
+			 VALUES ('domain', $1, $2)
+			 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL
+			 DO UPDATE SET theme_id = EXCLUDED.theme_id`,
+			*domainID, themeID,
+		); err != nil {
+			return err
+		}
+	default:
+		return ErrInvalidScope
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.themes
+		 SET status = 'running', updated_at = now()
+		 WHERE id = $1 AND status = 'stopped'`,
+		themeID,
+	); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+// GetThemeAssignment returns the assignment for scope and optional domainID.
+func (s *PGStore) GetThemeAssignment(ctx context.Context, scope string, domainID *int64) (ThemeAssignmentRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemeAssignmentRecord{}, err
+	}
+	var out ThemeAssignmentRecord
+	var err error
+	switch scope {
+	case ScopePlatform:
+		err = s.pool.QueryRow(ctx,
+			`SELECT scope, domain_id, theme_id
+			 FROM integration.theme_assignments
+			 WHERE scope = 'platform'`,
+		).Scan(&out.Scope, &out.DomainID, &out.ThemeID)
+	case ScopeDomain:
+		if domainID == nil || *domainID <= 0 {
+			return ThemeAssignmentRecord{}, ErrInvalidScope
+		}
+		err = s.pool.QueryRow(ctx,
+			`SELECT scope, domain_id, theme_id
+			 FROM integration.theme_assignments
+			 WHERE scope = 'domain' AND domain_id = $1`,
+			*domainID,
+		).Scan(&out.Scope, &out.DomainID, &out.ThemeID)
+	default:
+		return ThemeAssignmentRecord{}, ErrInvalidScope
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeAssignmentRecord{}, ErrThemeNotFound
+	}
+	return out, err
+}
+
+// ListThemeAssignments returns all platform and domain theme assignments.
+func (s *PGStore) ListThemeAssignments(ctx context.Context) ([]ThemeAssignmentRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT scope, domain_id, theme_id
+		 FROM integration.theme_assignments
+		 ORDER BY scope ASC, domain_id ASC NULLS FIRST`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ThemeAssignmentRecord
+	for rows.Next() {
+		var rec ThemeAssignmentRecord
+		if err := rows.Scan(&rec.Scope, &rec.DomainID, &rec.ThemeID); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// GetTrustedPublisher fetches a trusted publisher record from integration.plugin_trusted_publishers.
+// Revoked publishers (revoked_at IS NOT NULL) are rejected with ErrUntrustedPublisher.
+func (s *PGStore) GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	var out TrustedPublisherRecord
+	err := s.pool.QueryRow(ctx,
+		`SELECT publisher, public_key_b64, builtin, added_by, added_at, revoked_at
+		 FROM integration.plugin_trusted_publishers
+		 WHERE publisher = $1`,
+		publisher,
+	).Scan(&out.Publisher, &out.PublicKeyB64, &out.Builtin, &out.AddedBy, &out.AddedAt, &out.RevokedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TrustedPublisherRecord{}, ErrUntrustedPublisher
+	}
+	if err != nil {
+		return TrustedPublisherRecord{}, err
+	}
+	if out.RevokedAt != nil {
+		return TrustedPublisherRecord{}, ErrUntrustedPublisher
+	}
+	return out, nil
+}

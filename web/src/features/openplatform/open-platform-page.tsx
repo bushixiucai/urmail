@@ -1,16 +1,29 @@
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Blocks, Code2, KeyRound, Shield, Webhook } from "lucide-react";
+import {
+  Blocks,
+  Code2,
+  KeyRound,
+  Palette,
+  Shield,
+  Webhook,
+} from "lucide-react";
 import { ConsoleTabs, PageHeader } from "@/components/console";
 import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
 import { PluginsSection } from "./plugins-section";
+import { ThemesSection } from "./themes-section";
 import { WebhooksSection } from "./webhooks-section";
 import { SsoSection } from "./sso-section";
 
 type OpenPlatformTab =
-  "overview" | "credentials" | "plugins" | "webhooks" | "sso";
+  | "overview"
+  | "credentials"
+  | "plugins"
+  | "themes"
+  | "webhooks"
+  | "sso";
 
 export function OpenPlatformPage() {
   const { t } = useTranslation();
@@ -69,6 +82,13 @@ export function OpenPlatformPage() {
               defaultValue: "插件市场",
             }),
             icon: Blocks,
+          },
+          {
+            id: "themes" as const,
+            label: t("page.open_platform.tab_themes", {
+              defaultValue: "Themes",
+            }),
+            icon: Palette,
           },
         ]
       : []),
@@ -131,6 +151,7 @@ export function OpenPlatformPage() {
       {activeTab === "overview" && canOverview && <OverviewSection />}
       {activeTab === "credentials" && canCredentials && <CredentialsSection />}
       {activeTab === "plugins" && canPlugins && <PluginsSection />}
+      {activeTab === "themes" && canPlugins && <ThemesSection />}
       {activeTab === "webhooks" && canWebhooks && <WebhooksSection />}
       {activeTab === "sso" && canSso && <SsoSection />}
     </div>

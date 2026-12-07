@@ -383,6 +383,7 @@ type PluginRuntime struct {
 	spec         PluginSpec
 	manifest     ManifestV2
 	staticFiles  map[string]StaticFile
+	uiFiles      map[string]StaticFile
 	compiled     *extism.CompiledPlugin
 	callTimeout  time.Duration
 	tickTimeout  time.Duration
@@ -562,6 +563,7 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		spec:           spec,
 		manifest:       contents.Manifest,
 		staticFiles:    contents.StaticFiles,
+		uiFiles:        contents.UIFiles,
 		compiled:       compiled,
 		callTimeout:    callTimeout,
 		tickTimeout:    tickTimeout,
@@ -598,6 +600,40 @@ func (r *PluginRuntime) Status() PluginStatus {
 		LastError:           r.lastError,
 		ConsecutiveFailures: r.consecutiveFailures,
 	}
+}
+
+// GetUIFile looks up a static UI asset from the plugin's ui/ bundle,
+// defaulting empty or directory paths to index.html and rejecting traversal.
+func (r *PluginRuntime) GetUIFile(rel string) (StaticFile, bool) {
+	if r == nil || len(r.uiFiles) == 0 {
+		return StaticFile{}, false
+	}
+	if strings.ContainsRune(rel, '\\') || strings.ContainsRune(rel, '\x00') {
+		return StaticFile{}, false
+	}
+	trimmed := strings.TrimLeft(rel, "/")
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." {
+			return StaticFile{}, false
+		}
+	}
+	cleaned := path.Clean("/" + trimmed)
+	cleaned = strings.TrimLeft(cleaned, "/")
+	if cleaned == "" || cleaned == "." {
+		cleaned = "index.html"
+	}
+	if f, ok := r.uiFiles[cleaned]; ok {
+		return f, true
+	}
+	if f, ok := r.uiFiles[path.Join(cleaned, "index.html")]; ok {
+		return f, true
+	}
+	if !strings.Contains(path.Base(cleaned), ".") {
+		if f, ok := r.uiFiles["index.html"]; ok {
+			return f, true
+		}
+	}
+	return StaticFile{}, false
 }
 
 // Call invokes an exported WASM function with the given input and timeout.

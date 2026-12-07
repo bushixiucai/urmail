@@ -1,0 +1,275 @@
+// Package theme implements the urMail.cn Webmail theme manifest parser,
+// .urtheme package verification, compatibility evaluation, and theme lifecycle service.
+package theme
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+// Built-in theme ID, theme types, assignment scopes, and runtime status constants.
+const (
+	BuiltinVellumID = "builtin-vellum"
+
+	ThemeTypeSkin = "skin"
+	ThemeTypeApp  = "app"
+
+	ScopePlatform = "platform"
+	ScopeDomain   = "domain"
+
+	StatusStopped              = "stopped"
+	StatusRunning              = "running"
+	StatusDisabledIncompatible = "disabled_incompatible"
+)
+
+// Theme manifest validation sentinel errors and patterns.
+var (
+	ErrInvalidManifest = errors.New("theme: invalid manifest")
+
+	themeIDPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+	publisherPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	versionPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+	contractTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]+$`)
+)
+
+// ThemeCompatibilityManifest declares the core platform version ranges required by a theme.
+type ThemeCompatibilityManifest struct { //nolint:revive // public API type name specified by theme contract
+	WebmailAPI    string `json:"webmail_api"`
+	ThemeSDK      string `json:"theme_sdk,omitempty"`
+	UrmailVersion string `json:"urmail_version,omitempty"`
+	TestedUpTo    string `json:"tested_up_to,omitempty"`
+}
+
+// ThemeManifest describes a urMail.cn Theme Manifest v1 payload.
+type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
+	SchemaVersion         int                         `json:"schema_version"`
+	Kind                  string                      `json:"kind"`
+	ThemeType             string                      `json:"theme_type"`
+	ID                    string                      `json:"id"`
+	Name                  string                      `json:"name,omitempty"`
+	Version               string                      `json:"version"`
+	Publisher             string                      `json:"publisher,omitempty"`
+	Description           string                      `json:"description,omitempty"`
+	License               string                      `json:"license,omitempty"`
+	Compatibility         *ThemeCompatibilityManifest `json:"compatibility,omitempty"`
+	Entry                 string                      `json:"entry,omitempty"`
+	SupportedUISlots      []string                    `json:"supported_ui_slots,omitempty"`
+	SupportedCapabilities []string                    `json:"supported_capabilities,omitempty"`
+	CSPConnectSrc         []string                    `json:"csp_connect_src,omitempty"`
+	ConfigSchema          json.RawMessage             `json:"config_schema,omitempty"`
+}
+
+// ParseThemeManifest decodes and strictly validates a Theme Manifest v1 manifest.json payload.
+func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return ThemeManifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
+	}
+
+	var m ThemeManifest
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return ThemeManifest{}, fmt.Errorf("%w: decode: %w", ErrInvalidManifest, err)
+	}
+	if dec.More() {
+		return ThemeManifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
+	}
+
+	if m.SchemaVersion != 1 {
+		return ThemeManifest{}, fmt.Errorf("%w: schema_version must be 1, got %d", ErrInvalidManifest, m.SchemaVersion)
+	}
+	if m.Kind != "theme" {
+		return ThemeManifest{}, fmt.Errorf("%w: kind must be \"theme\", got %q", ErrInvalidManifest, m.Kind)
+	}
+	if m.ThemeType != ThemeTypeSkin && m.ThemeType != ThemeTypeApp {
+		return ThemeManifest{}, fmt.Errorf("%w: theme_type must be \"skin\" or \"app\", got %q", ErrInvalidManifest, m.ThemeType)
+	}
+	if !themeIDPattern.MatchString(m.ID) {
+		return ThemeManifest{}, fmt.Errorf("%w: id %q must be a lowercase slug (2-49 chars, [a-z0-9-])", ErrInvalidManifest, m.ID)
+	}
+	if !versionPattern.MatchString(m.Version) {
+		return ThemeManifest{}, fmt.Errorf("%w: invalid version %q", ErrInvalidManifest, m.Version)
+	}
+	if _, err := contracts.ParseSemVer(m.Version); err != nil {
+		return ThemeManifest{}, fmt.Errorf("%w: invalid semver version %q: %w", ErrInvalidManifest, m.Version, err)
+	}
+	if m.Publisher != "" && !publisherPattern.MatchString(m.Publisher) {
+		return ThemeManifest{}, fmt.Errorf("%w: invalid publisher %q", ErrInvalidManifest, m.Publisher)
+	}
+
+	if err := validateThemeCompatibility(&m); err != nil {
+		return ThemeManifest{}, err
+	}
+	if err := validateThemeEntry(&m); err != nil {
+		return ThemeManifest{}, err
+	}
+
+	for i, slot := range m.SupportedUISlots {
+		if !contractTokenPattern.MatchString(slot) {
+			return ThemeManifest{}, fmt.Errorf("%w: supported_ui_slots[%d] invalid %q", ErrInvalidManifest, i, slot)
+		}
+	}
+	for i, capID := range m.SupportedCapabilities {
+		if !contractTokenPattern.MatchString(capID) {
+			return ThemeManifest{}, fmt.Errorf("%w: supported_capabilities[%d] invalid %q", ErrInvalidManifest, i, capID)
+		}
+	}
+
+	for i, src := range m.CSPConnectSrc {
+		normalized, err := normalizeCSPConnectOrigin(src)
+		if err != nil {
+			return ThemeManifest{}, fmt.Errorf("%w: csp_connect_src[%d] %w", ErrInvalidManifest, i, err)
+		}
+		m.CSPConnectSrc[i] = normalized
+	}
+
+	if len(bytes.TrimSpace(m.ConfigSchema)) > 0 {
+		trimmed := bytes.TrimSpace(m.ConfigSchema)
+		var obj map[string]any
+		if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+			return ThemeManifest{}, fmt.Errorf("%w: config_schema must be a valid JSON object", ErrInvalidManifest)
+		}
+		m.ConfigSchema = trimmed
+	}
+
+	return m, nil
+}
+
+func validateThemeCompatibility(m *ThemeManifest) error {
+	if m.Compatibility == nil {
+		return fmt.Errorf("%w: compatibility block is required", ErrInvalidManifest)
+	}
+	if err := contracts.ValidateRange(m.Compatibility.WebmailAPI); err != nil {
+		return fmt.Errorf("%w: compatibility.webmail_api %q: %w", ErrInvalidManifest, m.Compatibility.WebmailAPI, err)
+	}
+	if m.ThemeType == ThemeTypeApp || strings.TrimSpace(m.Compatibility.ThemeSDK) != "" {
+		if err := contracts.ValidateRange(m.Compatibility.ThemeSDK); err != nil {
+			return fmt.Errorf("%w: compatibility.theme_sdk %q: %w", ErrInvalidManifest, m.Compatibility.ThemeSDK, err)
+		}
+	}
+	if strings.TrimSpace(m.Compatibility.UrmailVersion) != "" {
+		if err := contracts.ValidateRange(m.Compatibility.UrmailVersion); err != nil {
+			return fmt.Errorf("%w: compatibility.urmail_version %q: %w", ErrInvalidManifest, m.Compatibility.UrmailVersion, err)
+		}
+	}
+	if strings.TrimSpace(m.Compatibility.TestedUpTo) != "" {
+		if _, err := contracts.ParseSemVer(m.Compatibility.TestedUpTo); err != nil {
+			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
+		}
+	}
+	return nil
+}
+
+func validateThemeEntry(m *ThemeManifest) error {
+	entry := strings.TrimSpace(m.Entry)
+	if m.ThemeType == ThemeTypeApp && entry == "" {
+		return fmt.Errorf("%w: entry is required when theme_type is %q", ErrInvalidManifest, ThemeTypeApp)
+	}
+	if entry == "" {
+		return nil
+	}
+	cleaned, err := sanitizeArchiveRelPath(entry)
+	if err != nil {
+		return fmt.Errorf("%w: invalid entry %q: %w", ErrInvalidManifest, m.Entry, err)
+	}
+	m.Entry = cleaned
+	return nil
+}
+
+func normalizeCSPConnectOrigin(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("cannot be empty")
+	}
+	if s == "'self'" {
+		return s, nil
+	}
+	if strings.ContainsAny(s, ";, \t\r\n") {
+		return "", fmt.Errorf("invalid origin %q", raw)
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid origin %q: %w", raw, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("origin %q must use http or https scheme", raw)
+	}
+	if u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("origin %q must be a bare scheme://host[:port] origin", raw)
+	}
+	if strings.Contains(u.Host, "*") {
+		return "", fmt.Errorf("wildcard host not allowed in csp_connect_src %q", raw)
+	}
+	return scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+// EffectiveCompatibility converts a ThemeManifest into contracts.ThemeCompatInput.
+func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
+	var webmailAPI, themeSDK, urmailVer, testedUpTo string
+	if m.Compatibility != nil {
+		webmailAPI = m.Compatibility.WebmailAPI
+		themeSDK = m.Compatibility.ThemeSDK
+		urmailVer = m.Compatibility.UrmailVersion
+		testedUpTo = m.Compatibility.TestedUpTo
+	}
+	if strings.TrimSpace(urmailVer) == "" {
+		urmailVer = "*"
+	}
+	return contracts.ThemeCompatInput{
+		ThemeType:             m.ThemeType,
+		WebmailAPI:            webmailAPI,
+		ThemeSDK:              themeSDK,
+		UrmailVersion:         urmailVer,
+		TestedUpTo:            testedUpTo,
+		SupportedUISlots:      slices.Clone(m.SupportedUISlots),
+		SupportedCapabilities: slices.Clone(m.SupportedCapabilities),
+	}
+}
+
+// BuildThemeCSP constructs a strict Content-Security-Policy header for a theme,
+// forbidding unsafe-eval and restricting connect-src to 'self' plus declared origins.
+func BuildThemeCSP(m ThemeManifest) string {
+	connectSrc := []string{"'self'"}
+	seen := map[string]struct{}{"'self'": {}}
+	for _, raw := range m.CSPConnectSrc {
+		norm, err := normalizeCSPConnectOrigin(raw)
+		if err != nil {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		connectSrc = append(connectSrc, norm)
+	}
+	return fmt.Sprintf(
+		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src %s; frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+		strings.Join(connectSrc, " "),
+	)
+}
+
+func sanitizeArchiveRelPath(raw string) (string, error) {
+	if raw == "" || strings.ContainsRune(raw, '\\') || strings.HasPrefix(raw, "/") {
+		return "", errors.New("path must be relative")
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errors.New("invalid path segment")
+		}
+	}
+	cleaned := path.Clean(raw)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", errors.New("path escapes root")
+	}
+	return cleaned, nil
+}

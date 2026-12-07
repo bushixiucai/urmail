@@ -34,6 +34,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
@@ -67,6 +68,8 @@ type OpenAPIDeps struct {
 	Grants               *grants.Service
 	Webhooks             *webhook.Dispatcher
 	Plugins              *plugin.Service
+	Themes               *theme.Service
+	ThemeStore           theme.Store
 	Catalog              *catalog.Service
 	BundledPluginsDir    string
 	Marketplace          *marketplace.Service
@@ -2429,6 +2432,218 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusOK, gin.H{"capability": capability, "plugin_id": pluginID})
 		})
 	}
+	if deps.Themes != nil || deps.Plugins != nil {
+		authed.GET("/themes", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			themes, err := deps.Themes.ListThemes(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if themes == nil {
+				themes = []theme.ThemeRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"themes": themes})
+		})
+
+		authed.POST("/themes", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			var req struct {
+				PackageB64    string `json:"package_b64"`
+				AllowUnsigned bool   `json:"allow_unsigned"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			if req.AllowUnsigned {
+				problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", "unsigned theme packages are not permitted via HTTP upload; use urmailctl in development mode"))
+				return
+			}
+			if strings.TrimSpace(req.PackageB64) == "" {
+				problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "package_b64 is required"))
+				return
+			}
+			archiveBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PackageB64))
+			if err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "invalid base64 package_b64"))
+				return
+			}
+			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_install", pkg.ThemeID, pkg.Digest, authMethod, pkg.Version)
+			}
+			resp := gin.H{"package": pkg}
+			if rec, getErr := deps.Themes.GetTheme(c.Request.Context(), pkg.ThemeID); getErr == nil {
+				resp["theme"] = rec
+			}
+			c.JSON(http.StatusCreated, resp)
+		})
+
+		authed.DELETE("/themes/:id", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			themeID := strings.TrimSpace(c.Param("id"))
+			if themeID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid theme id"))
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			if themeID == theme.BuiltinVellumID {
+				problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", theme.ErrBuiltinThemeImmutable.Error()))
+				return
+			}
+			if err := deps.Themes.DeleteTheme(c.Request.Context(), themeID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_delete", themeID, "", authMethod, "")
+			}
+			c.Status(http.StatusNoContent)
+		})
+
+		authed.GET("/themes/assignments", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+				writeForbidden(c)
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			tStore := deps.ThemeStore
+			if tStore == nil && s.platformPool != nil {
+				tStore = theme.NewPGStore(s.platformPool)
+			}
+			var (
+				assignments []theme.ThemeAssignmentRecord
+				err         error
+			)
+			if tStore != nil {
+				assignments, err = tStore.ListThemeAssignments(c.Request.Context())
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+			}
+			if assignments == nil {
+				assignments = []theme.ThemeAssignmentRecord{}
+			}
+			c.JSON(http.StatusOK, gin.H{"assignments": assignments})
+		})
+
+		authed.POST("/themes/:id/assign", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			themeID := strings.TrimSpace(c.Param("id"))
+			if themeID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid theme id"))
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			var req struct {
+				Scope    string `json:"scope" binding:"required"`
+				DomainID *int64 `json:"domain_id"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			scope := strings.TrimSpace(req.Scope)
+			if err := deps.Themes.AssignTheme(c.Request.Context(), scope, req.DomainID, themeID); err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			detail := "scope=" + scope
+			if req.DomainID != nil {
+				detail += " domain_id=" + strconv.FormatInt(*req.DomainID, 10)
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_assign", themeID, "", authMethod, detail)
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"scope":     scope,
+				"domain_id": req.DomainID,
+				"theme_id":  themeID,
+			})
+		})
+
+		authed.POST("/themes/:id/auto-update", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+				writeForbidden(c)
+				return
+			}
+			themeID := strings.TrimSpace(c.Param("id"))
+			if themeID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid theme id"))
+				return
+			}
+			if deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
+				return
+			}
+			var req struct {
+				AutoUpdate bool `json:"auto_update"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			rec, err := deps.Themes.SetThemeAutoUpdate(c.Request.Context(), themeID, req.AutoUpdate)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"theme": rec})
+		})
+	}
 	if deps.Marketplace != nil {
 		authed.GET("/marketplace/catalog", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -2915,6 +3130,19 @@ func writeDomainError(c *gin.Context, err error) {
 		}))
 		return
 	}
+	var themeCompatErr *theme.ThemeCompatibilityError
+	if errors.As(err, &themeCompatErr) {
+		problem.Write(c, problem.New(
+			http.StatusUnprocessableEntity,
+			"THEME_INCOMPATIBLE",
+			"Unprocessable Entity",
+			themeCompatErr.Error(),
+		).WithI18n("theme.incompatible", map[string]any{
+			"theme_id":             themeCompatErr.ThemeID,
+			"compatibility_report": themeCompatErr.Report,
+		}))
+		return
+	}
 	switch {
 	case errors.Is(err, principal.ErrTenantMismatch),
 		errors.Is(err, principal.ErrPlatformRequired),
@@ -2929,7 +3157,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, openmail.ErrWriteDeniedForAPIKey),
 		errors.Is(err, send.ErrUnauthorized),
 		errors.Is(err, grants.ErrGrantNotFound),
-		errors.Is(err, plugin.ErrBuiltinPublisherImmutable):
+		errors.Is(err, plugin.ErrBuiltinPublisherImmutable),
+		errors.Is(err, theme.ErrBuiltinThemeImmutable):
 		problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", err.Error()))
 	case errors.Is(err, admin.ErrNotFound),
 		errors.Is(err, openmail.ErrNotFound),
@@ -2939,6 +3168,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, opsopenapi.ErrNotFound),
 		errors.Is(err, plugin.ErrPluginNotFound),
 		errors.Is(err, plugin.ErrSafeModeStageNotFound),
+		errors.Is(err, theme.ErrThemeNotFound),
+		errors.Is(err, theme.ErrPackageNotFound),
 		errors.Is(err, catalog.ErrSourceNotFound),
 		errors.Is(err, webhook.ErrEndpointNotFound),
 		errors.Is(err, webhook.ErrDeliveryNotFound):
@@ -2981,6 +3212,13 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, plugin.ErrInvalidDomainScope),
 		errors.Is(err, plugin.ErrUntrustedPublisher),
 		errors.Is(err, plugin.ErrPackageSignatureInvalid),
+		errors.Is(err, theme.ErrInvalidManifest),
+		errors.Is(err, theme.ErrInvalidPackage),
+		errors.Is(err, theme.ErrPackageSignatureInvalid),
+		errors.Is(err, theme.ErrPackageUnsigned),
+		errors.Is(err, theme.ErrUntrustedPublisher),
+		errors.Is(err, theme.ErrInvalidScope),
+		errors.Is(err, theme.ErrSkinScriptForbidden),
 		errors.Is(err, catalog.ErrInvalidSource),
 		errors.Is(err, catalog.ErrInvalidPublicKey),
 		errors.Is(err, catalog.ErrInvalidSignature),

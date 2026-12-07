@@ -67,6 +67,7 @@ describe("OpenPlatformPage", () => {
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_credentials")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_plugins")).toBeTruthy();
+    expect(screen.getByText("page.open_platform.tab_themes")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_webhooks")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
   });
@@ -86,6 +87,7 @@ describe("OpenPlatformPage", () => {
     expect(screen.getByText("page.open_platform.tab_sso")).toBeTruthy();
     expect(screen.queryByText("page.open_platform.tab_credentials")).toBeNull();
     expect(screen.queryByText("page.open_platform.tab_plugins")).toBeNull();
+    expect(screen.queryByText("page.open_platform.tab_themes")).toBeNull();
     expect(screen.queryByText("page.open_platform.tab_webhooks")).toBeNull();
   });
 });
@@ -115,6 +117,17 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
             id: "test_connection",
             label_key: "plugin.acme.action.test",
             kind: "primary",
+          },
+        ],
+        ui_slots: [
+          {
+            id: "acme-settings",
+            slot: "console.plugin.settings@1",
+            title: "Acme Custom Settings",
+            action: {
+              type: "open_iframe_panel",
+              entry: "ui/settings.html",
+            },
           },
         ],
         config_schema: {
@@ -283,6 +296,7 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
     });
 
     // Open generic Configure dialog
+    expect(screen.queryByTestId("plugin-iframe-acme-notifier")).toBeNull();
     const configureButtons = screen.getAllByText(
       "page.open_platform.plugins.configure",
     );
@@ -294,6 +308,15 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
       ).toBeTruthy();
     });
     expect(screen.getByLabelText("Endpoint URL")).toBeTruthy();
+    const settingsIframe = screen.getByTestId(
+      "plugin-iframe-acme-notifier",
+    ) as HTMLIFrameElement;
+    expect(settingsIframe.getAttribute("src")).toBe(
+      "/_plugin-ui/acme-notifier/ui/settings.html",
+    );
+    expect(settingsIframe.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-forms",
+    );
     fireEvent.click(screen.getByText("action.cancel"));
 
     // Open Versions & Rollback dialog

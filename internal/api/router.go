@@ -212,6 +212,16 @@ func New(opts Options) *gin.Engine {
 	// Bundled web assets
 	engine.GET("/assets/*filepath", gin.WrapH(web.AssetHandler()))
 
+	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
+		PlatformPool:      opts.PlatformPool,
+		PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+		AppName:           opts.AppName,
+		PrimaryHost:       opts.MyHostname,
+		CoreVersion:       opts.Version,
+	}
+	engine.GET("/_plugin-ui/:plugin_id", themeBootstrapHandler.ProxyPluginUI)
+	engine.GET("/_plugin-ui/:plugin_id/*path", themeBootstrapHandler.ProxyPluginUI)
+
 	// Authentication runs against the platform pool: users, sessions and
 	// tenants are covered by RLS, and the platform role bypasses it. All
 	// tenant-scoped handlers run inside the RequireTenantTx transaction
@@ -583,6 +593,7 @@ func New(opts Options) *gin.Engine {
 			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
+			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
 			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
 			if bridgeSecret == "" {
 				bridgeSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
@@ -617,6 +628,7 @@ func New(opts Options) *gin.Engine {
 		v1.PUT("/mailbox/sieve/rules", sieveBridge.Save)
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
+		v1.GET("/themes/public/login-skin", themeBootstrapHandler.GetPublicLoginSkin)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 

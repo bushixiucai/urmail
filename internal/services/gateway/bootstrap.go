@@ -37,6 +37,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
@@ -182,7 +183,11 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
-	pluginSvc.SetCoreVersion(normalizeCoreVersion(opts.CoreVersion))
+	coreVer := normalizeCoreVersion(opts.CoreVersion)
+	pluginSvc.SetCoreVersion(coreVer)
+	themeStore := theme.NewPGStore(platformPool)
+	themeSvc := theme.NewService(themeStore)
+	themeSvc.SetCoreVersion(coreVer)
 	bundledDir := strings.TrimSpace(opts.BundledPluginsDir)
 	if bundledDir == "" {
 		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
@@ -298,6 +303,8 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Grants:             grantsSvc,
 		Webhooks:           webhookDispatcher,
 		Plugins:            pluginSvc,
+		Themes:             themeSvc,
+		ThemeStore:         themeStore,
 		Catalog:            catalogSvc,
 		BundledPluginsDir:  bundledDir,
 		Marketplace:        marketplaceSvc,
@@ -1316,41 +1323,64 @@ func normalizeCoreVersion(v string) string {
 	return strings.TrimPrefix(trimmed, "v")
 }
 
-// RunBootCompatibilityCheck evaluates installed plugins against the running core
-// contracts, disabling incompatible plugins (and activating hook safe mode where
-// required) or auto-restoring previously disabled plugins after a core rollback.
+// RunBootCompatibilityCheck evaluates installed plugins and themes against the running core
+// contracts, disabling incompatible extensions (and activating hook safe mode where
+// required) or auto-restoring previously disabled extensions after a core rollback.
 func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(context.Context)) error {
-	if s == nil || s.openAPI == nil || s.openAPI.Plugins == nil {
+	if s == nil {
 		return nil
 	}
 	coreVer := normalizeCoreVersion(s.coreVersion)
-	bundledDir := strings.TrimSpace(s.bundledPluginsDir)
-	if bundledDir == "" && s.openAPI != nil {
-		bundledDir = strings.TrimSpace(s.openAPI.BundledPluginsDir)
+	core := contracts.CurrentCoreContracts(coreVer)
+
+	if s.openAPI != nil && s.openAPI.Plugins != nil {
+		bundledDir := strings.TrimSpace(s.bundledPluginsDir)
+		if bundledDir == "" {
+			bundledDir = strings.TrimSpace(s.openAPI.BundledPluginsDir)
+		}
+		if bundledDir == "" {
+			bundledDir = catalog.DefaultBundledDir
+		}
+		hooks := &bootCompatHooks{
+			pool:       s.platformPool,
+			auditor:    s.openAPI.PluginAuditor,
+			catalog:    s.openAPI.Catalog,
+			bundledDir: bundledDir,
+			logger:     s.logger,
+			onChanged:  onChanged,
+		}
+		res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, core, hooks)
+		if err != nil {
+			return err
+		}
+		if s.logger != nil && (len(res.DisabledIDs) > 0 || len(res.RestoredIDs) > 0 || len(res.SafeModeStages) > 0) {
+			s.logger.Info("boot plugin compatibility check completed",
+				zap.String("core_version", coreVer),
+				zap.Int("checked", res.CheckedCount),
+				zap.Strings("disabled", res.DisabledIDs),
+				zap.Strings("restored", res.RestoredIDs),
+				zap.Strings("safe_mode_stages", res.SafeModeStages),
+			)
+		}
 	}
-	if bundledDir == "" {
-		bundledDir = catalog.DefaultBundledDir
+
+	themeSvc := s.Themes
+	if themeSvc == nil && s.openAPI != nil {
+		themeSvc = s.openAPI.Themes
 	}
-	hooks := &bootCompatHooks{
-		pool:       s.platformPool,
-		auditor:    s.openAPI.PluginAuditor,
-		catalog:    s.openAPI.Catalog,
-		bundledDir: bundledDir,
-		logger:     s.logger,
-		onChanged:  onChanged,
-	}
-	res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, contracts.CurrentCoreContracts(coreVer), hooks)
-	if err != nil {
-		return err
-	}
-	if s.logger != nil && (len(res.DisabledIDs) > 0 || len(res.RestoredIDs) > 0 || len(res.SafeModeStages) > 0) {
-		s.logger.Info("boot plugin compatibility check completed",
-			zap.String("core_version", coreVer),
-			zap.Int("checked", res.CheckedCount),
-			zap.Strings("disabled", res.DisabledIDs),
-			zap.Strings("restored", res.RestoredIDs),
-			zap.Strings("safe_mode_stages", res.SafeModeStages),
-		)
+	if themeSvc != nil {
+		tres, err := themeSvc.ReconcileBootCompatibility(ctx, core)
+		if err != nil {
+			return err
+		}
+		if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0) {
+			s.logger.Info("boot theme compatibility check completed",
+				zap.String("core_version", coreVer),
+				zap.Int("checked", tres.CheckedCount),
+				zap.Strings("disabled", tres.DisabledIDs),
+				zap.Strings("restored", tres.RestoredIDs),
+			)
+		}
 	}
 	return nil
 }
