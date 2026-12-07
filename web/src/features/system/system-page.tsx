@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Globe, KeyRound, Settings, Stethoscope } from "lucide-react";
+import {
+  ArrowRight,
+  Globe,
+  KeyRound,
+  Paintbrush,
+  Settings,
+  Stethoscope,
+} from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -38,9 +45,6 @@ interface ManagedBrand {
   slug: string;
   name: string;
   status: string;
-  logo_url?: string;
-  favicon_url?: string;
-  primary_color?: string;
 }
 
 interface BrandHost {
@@ -65,7 +69,6 @@ interface Announcement {
 
 type SystemTab = "branding" | "settings" | "dns-vault" | "diagnostics";
 
-const DEFAULT_BRAND_COLOR = ["#", "2563eb"].join("");
 const textAreaClass =
   "min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm";
 
@@ -114,10 +117,6 @@ export function SystemPage() {
   };
 
   const [primaryBrand, setPrimaryBrand] = useState<ManagedBrand | null>(null);
-  const [brandName, setBrandName] = useState("");
-  const [logoURL, setLogoURL] = useState("");
-  const [faviconURL, setFaviconURL] = useState("");
-  const [primaryColor, setPrimaryColor] = useState(DEFAULT_BRAND_COLOR);
   const [hostItems, setHostItems] = useState<BrandHost[]>([]);
   const [newHost, setNewHost] = useState("");
   const [unbindHostTarget, setUnbindHostTarget] = useState<string | null>(null);
@@ -139,12 +138,6 @@ export function SystemPage() {
       const list = brandsRes.brands ?? [];
       const primary = list.find((b) => b.slug === "default") ?? list[0] ?? null;
       setPrimaryBrand(primary);
-      if (primary) {
-        setBrandName(primary.name ?? "");
-        setLogoURL(primary.logo_url ?? "");
-        setFaviconURL(primary.favicon_url ?? "");
-        setPrimaryColor(primary.primary_color ?? DEFAULT_BRAND_COLOR);
-      }
       setHostItems(hostsRes.hosts ?? []);
     } catch {
       // Ignore if endpoint unavailable for limited scope
@@ -166,26 +159,6 @@ export function SystemPage() {
     void loadBranding();
     void loadAnnouncements();
   }, [loadBranding, loadAnnouncements]);
-
-  const savePrimaryBrand = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await request("/api/v1/system/brands", {
-        method: "POST",
-        body: {
-          slug: primaryBrand?.slug ?? "default",
-          name: brandName,
-          logo_url: logoURL,
-          favicon_url: faviconURL,
-          primary_color: primaryColor,
-        },
-      });
-      toast.success(t("page.settings.saved", { defaultValue: "已保存" }));
-      await loadBranding();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    }
-  };
 
   const addHost = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,93 +209,30 @@ export function SystemPage() {
       {activeTab === "branding" && (
         <div className="space-y-6">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                {t("system.brand_editor_title", {
-                  defaultValue: "平台品牌配置",
-                })}
-              </CardTitle>
-              <CardDescription>
-                {t("system.brand_editor_desc", {
-                  defaultValue:
-                    "配置默认登录页、Webmail 与控制台展示的品牌名称、图标与主题色",
-                })}
-              </CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
+              <div className="space-y-1">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Paintbrush className="h-4 w-4 text-primary" />
+                  {t("appearance.system_notice.title", {
+                    defaultValue: "Brand Identity & Appearance",
+                  })}
+                </CardTitle>
+                <CardDescription>
+                  {t("appearance.system_notice.desc", {
+                    defaultValue:
+                      "Brand identity, logos, and colors have moved to Appearance → Customize.",
+                  })}
+                </CardDescription>
+              </div>
+              <Button asChild variant="outline" size="sm" className="gap-1.5">
+                <Link to="/console/appearance/customize">
+                  {t("appearance.system_notice.cta", {
+                    defaultValue: "Open Appearance → Customize",
+                  })}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
             </CardHeader>
-            <CardContent>
-              <form onSubmit={savePrimaryBrand} className="grid gap-3 max-w-xl">
-                <label className="grid gap-1 text-xs">
-                  <span>{t("page.platform.brand_name")}</span>
-                  <Input
-                    value={brandName}
-                    onChange={(e) => setBrandName(e.target.value)}
-                    disabled={!canManageSystem}
-                  />
-                </label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    type="color"
-                    className="w-14 h-9 p-1 cursor-pointer"
-                    value={primaryColor}
-                    onChange={(e) => setPrimaryColor(e.target.value)}
-                    disabled={!canManageSystem}
-                  />
-                  <span className="text-xs text-muted-foreground font-mono">
-                    {primaryColor}
-                  </span>
-                </div>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("page.platform.logo_url")}</span>
-                  <Input
-                    type="url"
-                    value={logoURL}
-                    onChange={(e) => setLogoURL(e.target.value)}
-                    disabled={!canManageSystem}
-                  />
-                </label>
-                <label className="grid gap-1 text-xs">
-                  <span>{t("page.platform.favicon_url")}</span>
-                  <Input
-                    type="url"
-                    value={faviconURL}
-                    onChange={(e) => setFaviconURL(e.target.value)}
-                    disabled={!canManageSystem}
-                  />
-                </label>
-                {canManageSystem && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="submit">
-                      {t("page.platform.save_brand")}
-                    </Button>
-                    {primaryBrand && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          void request(
-                            `/api/v1/system/brands/${primaryBrand.id}/reset-theme`,
-                            { method: "POST" },
-                          )
-                            .then(() => {
-                              toast.success(
-                                t("page.settings.saved", {
-                                  defaultValue: "已重置",
-                                }),
-                              );
-                              return loadBranding();
-                            })
-                            .catch((err: unknown) =>
-                              toast.error(errorMessage(err)),
-                            );
-                        }}
-                      >
-                        {t("page.settings.reset_theme")}
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </form>
-            </CardContent>
           </Card>
 
           <Card>

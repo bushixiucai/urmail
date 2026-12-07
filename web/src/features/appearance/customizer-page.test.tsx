@@ -1,0 +1,287 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CustomizerPage } from "./customizer-page";
+import * as appearanceApi from "./api";
+import { request } from "@/lib/api/client";
+import type {
+  AppearanceSettingsRecord,
+  AppearanceSettingsResponse,
+  AppearanceThemeSummary,
+} from "./types";
+
+const authMock = vi.hoisted(() => ({
+  value: {
+    isSuperAdmin: true,
+    domainScope: "all" as "all" | "selected",
+    allowedDomainIds: [] as number[],
+    hasPermission: () => true,
+    hasAnyPermission: () => true,
+  },
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (_key: string, opts?: { defaultValue?: string }) =>
+      opts?.defaultValue ?? _key,
+    i18n: { language: "en" },
+  }),
+}));
+
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => authMock.value,
+}));
+
+vi.mock("@/lib/api/client", () => ({
+  request: vi.fn(),
+  ApiRequestError: class MockApiRequestError extends Error {},
+}));
+
+vi.mock("@/lib/api/use-api-error-message", () => ({
+  useApiErrorMessage: () => (err: unknown) =>
+    err instanceof Error ? err.message : "Error",
+}));
+
+vi.mock("@/components/ui/toast", () => ({
+  useToast: () => ({
+    toast: vi.fn(),
+    toasts: [],
+    dismiss: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/openplatform/step-up-dialog", () => ({
+  StepUpDialog: ({
+    open,
+    onVerified,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onVerified: (token: string, authMethod: string) => void;
+  }) =>
+    open ? (
+      <div data-testid="step-up-dialog">
+        <button
+          type="button"
+          onClick={() => onVerified("stepup-tok-123", "totp")}
+        >
+          Verify Step-Up
+        </button>
+      </div>
+    ) : null,
+}));
+
+vi.mock("./api", () => ({
+  listAppearanceThemes: vi.fn(),
+  getAppearanceSettings: vi.fn(),
+  saveAppearanceDraft: vi.fn(),
+  publishAppearance: vi.fn(),
+  discardAppearanceDraft: vi.fn(),
+  resetDomainInheritance: vi.fn(),
+  uploadAppearanceAsset: vi.fn(),
+}));
+
+const MOCK_THEMES: AppearanceThemeSummary[] = [
+  {
+    id: "vellum",
+    theme_type: "skin",
+    active_version: "1.0.0",
+    is_builtin: true,
+    auto_update: false,
+    status: "active",
+    manifest: { name: "Vellum" },
+  },
+  {
+    id: "custom-app",
+    theme_type: "app",
+    active_version: "2.0.0",
+    is_builtin: false,
+    auto_update: false,
+    status: "active",
+    manifest: { name: "Custom App Theme" },
+  },
+];
+
+function makeSettingsResponse(
+  themeId = "vellum",
+): AppearanceSettingsResponse {
+  const baseSettings: AppearanceSettingsRecord = {
+    id: 1,
+    scope: "platform",
+    domain_id: null,
+    theme_id: themeId,
+    draft_theme_id: null,
+    identity: {
+      site_name: "Initial Mail",
+      primary_color_light: "#2563eb",
+      primary_color_dark: "#60a5fa",
+    },
+    identity_draft: null,
+    user_choice_enabled: false,
+    user_choice_theme_ids: [],
+    revision: 3,
+    updated_at: "2026-12-07T00:00:00Z",
+  };
+  return {
+    settings: baseSettings,
+    platform_baseline: baseSettings,
+    theme_options: {
+      id: 1,
+      scope: "platform",
+      domain_id: null,
+      theme_id: themeId,
+      options: {
+        radius: "standard",
+        font_stack: "system",
+        color_mode_default: "light",
+        layout: {
+          sidebar: "full",
+          list_row: "two_line",
+          reading_pane: "flat",
+          compose: "dock",
+          topbar: "standalone",
+        },
+      },
+      options_draft: null,
+      revision: 3,
+      updated_at: "2026-12-07T00:00:00Z",
+    },
+    platform_options: {
+      id: 1,
+      scope: "platform",
+      domain_id: null,
+      theme_id: themeId,
+      options: {},
+      revision: 3,
+      updated_at: "2026-12-07T00:00:00Z",
+    },
+    effective: {
+      theme_id: themeId,
+      identity: baseSettings.identity,
+      options: {},
+    },
+  };
+}
+
+describe("CustomizerPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(request).mockResolvedValue({
+      domains: [{ id: 10, name: "example.com" }],
+    });
+    vi.mocked(appearanceApi.listAppearanceThemes).mockResolvedValue({
+      themes: MOCK_THEMES,
+      assignments: [],
+    });
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
+      makeSettingsResponse("vellum"),
+    );
+    vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
+      ...makeSettingsResponse("vellum").settings,
+      revision: 4,
+    });
+    vi.mocked(appearanceApi.publishAppearance).mockResolvedValue({
+      ...makeSettingsResponse("vellum").settings,
+      revision: 5,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("loads settings, edits site_name and layout, and saves draft", async () => {
+    render(<CustomizerPage />);
+
+    const siteNameInput = (await screen.findByLabelText(
+      "Site Name",
+    )) as HTMLInputElement;
+    await waitFor(() => {
+      expect(siteNameInput.value).toBe("Initial Mail");
+    });
+
+    fireEvent.change(siteNameInput, { target: { value: "Updated Mail" } });
+
+    // Open Layout Variants section and verify it renders
+    fireEvent.click(screen.getByRole("button", { name: "Layout Variants" }));
+    expect(screen.getByLabelText("Sidebar")).toBeTruthy();
+
+    // Save draft
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+
+    await waitFor(() => {
+      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: "platform",
+          domain_id: null,
+          theme_id: "vellum",
+          identity_draft: expect.objectContaining({
+            site_name: "Updated Mail",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("publishes a skin theme without requiring step-up verification", async () => {
+    render(<CustomizerPage />);
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+    await waitFor(() => {
+      expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
+        scope: "platform",
+        domain_id: null,
+        expected_revision: 3,
+        step_up_token: undefined,
+      });
+    });
+    expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+  });
+
+  it("requires step-up verification when publishing an app theme", async () => {
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
+      makeSettingsResponse("custom-app"),
+    );
+    vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
+      ...makeSettingsResponse("custom-app").settings,
+      revision: 4,
+    });
+
+    render(<CustomizerPage />);
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+    const dialog = await screen.findByTestId("step-up-dialog");
+    expect(dialog).toBeTruthy();
+    expect(appearanceApi.publishAppearance).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
+
+    await waitFor(() => {
+      expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
+        scope: "platform",
+        domain_id: null,
+        expected_revision: 3,
+        step_up_token: "stepup-tok-123",
+      });
+    });
+  });
+});

@@ -1,0 +1,101 @@
+import { request } from "@/lib/api/client";
+import type {
+  AppearanceAssetUploadResult,
+  AppearanceMigrationReport,
+  AppearanceScope,
+  AppearanceSettingsRecord,
+  AppearanceSettingsResponse,
+  AppearanceThemeSummary,
+  SiteIdentity,
+  ThemeOptionsPayload,
+} from "./types";
+
+export async function listAppearanceThemes(): Promise<{
+  themes: AppearanceThemeSummary[];
+  assignments: Array<{ scope: string; domain_id?: number | null; theme_id: string }>;
+}> {
+  return request("/api/v1/console/appearance/themes", { cache: "no-store" });
+}
+
+export async function getAppearanceSettings(
+  scope: AppearanceScope,
+  domainId?: number | null,
+  themeId?: string,
+): Promise<AppearanceSettingsResponse> {
+  const qs = new URLSearchParams({ scope });
+  if (scope === "domain" && domainId) {
+    qs.set("domain_id", String(domainId));
+  }
+  if (themeId) {
+    qs.set("theme_id", themeId);
+  }
+  return request(`/api/v1/console/appearance/settings?${qs.toString()}`, {
+    cache: "no-store",
+  });
+}
+
+export async function saveAppearanceDraft(payload: {
+  scope: AppearanceScope;
+  domain_id?: number | null;
+  theme_id?: string;
+  identity_draft?: SiteIdentity;
+  options_draft?: ThemeOptionsPayload;
+  user_choice_enabled?: boolean;
+  user_choice_theme_ids?: string[];
+}): Promise<AppearanceSettingsRecord> {
+  return request("/api/v1/console/appearance/draft", {
+    method: "PUT",
+    body: payload,
+  });
+}
+
+export async function publishAppearance(payload: {
+  scope: AppearanceScope;
+  domain_id?: number | null;
+  expected_revision?: number;
+  step_up_token?: string;
+}): Promise<AppearanceSettingsRecord> {
+  return request("/api/v1/console/appearance/publish", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function discardAppearanceDraft(payload: {
+  scope: AppearanceScope;
+  domain_id?: number | null;
+}): Promise<AppearanceSettingsRecord> {
+  return request("/api/v1/console/appearance/discard", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function resetDomainInheritance(payload: {
+  domain_id: number;
+  keys?: string[];
+}): Promise<void> {
+  await request("/api/v1/console/appearance/reset-inheritance", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function uploadAppearanceAsset(
+  file: File,
+): Promise<AppearanceAssetUploadResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return request("/api/v1/console/appearance/assets", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function listAppearanceMigrationReports(): Promise<{
+  reports: AppearanceMigrationReport[];
+}> {
+  return request("/api/v1/console/appearance/migration-reports", {
+    cache: "no-store",
+  });
+}

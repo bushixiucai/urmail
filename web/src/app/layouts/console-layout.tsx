@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   MailCheck,
   Menu,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
@@ -230,6 +231,18 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             href: "/console/backup",
             icon: HardDriveDownload,
             permissions: ["backup:read", "backup:manage"],
+          },
+          {
+            name: t("nav.appearance", { defaultValue: "外观与主题" }),
+            href: "/console/appearance/themes",
+            icon: Palette,
+            permissions: ["appearance:read", "appearance:write"],
+          },
+          {
+            name: t("nav.appearance_customize", { defaultValue: "自定义外观" }),
+            href: "/console/appearance/customize",
+            icon: Palette,
+            permissions: ["appearance:read", "appearance:write"],
           },
           {
             name: t("nav.system", { defaultValue: "系统设置与诊断" }),

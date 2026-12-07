@@ -1,0 +1,807 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import {
+  AlertTriangle,
+  Check,
+  Info,
+  Palette,
+  Paintbrush,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
+import { ApiRequestError, request } from "@/lib/api/client";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import {
+  listAppearanceMigrationReports,
+  listAppearanceThemes,
+  publishAppearance,
+  saveAppearanceDraft,
+} from "./api";
+import { ThemeDetailDrawer } from "./theme-detail-drawer";
+import type { AppearanceMigrationReport, AppearanceThemeSummary } from "./types";
+
+const BUILTIN_VELLUM_ID = "builtin-vellum";
+
+interface FailedContract {
+  kind: string;
+  id: string;
+  required: string;
+  actual: string;
+}
+
+type GalleryStepUpTarget =
+  | { kind: "upload"; file: File }
+  | { kind: "activate"; theme: AppearanceThemeSummary }
+  | { kind: "delete"; theme: AppearanceThemeSummary };
+
+function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function isBuiltinTheme(theme: AppearanceThemeSummary): boolean {
+  return Boolean(theme.is_builtin) || theme.id === BUILTIN_VELLUM_ID;
+}
+
+function getThemeName(theme: AppearanceThemeSummary): string {
+  return theme.manifest?.name?.trim() || theme.id;
+}
+
+function getCardSwatch(themeId: string): {
+  bg: string;
+  sidebar: string;
+  accent: string;
+} {
+  let hash = 0;
+  for (let i = 0; i < themeId.length; i++) {
+    hash = (hash * 31 + themeId.charCodeAt(i)) >>> 0;
+  }
+  const palettes = [
+    { bg: "#faf9f5", sidebar: "#f0efe9", accent: "#2563eb" },
+    { bg: "#f0f9ff", sidebar: "#e0f2fe", accent: "#0284c7" },
+    { bg: "#f8fafc", sidebar: "#e2e8f0", accent: "#0f766e" },
+    { bg: "#fdf4ff", sidebar: "#fae8ff", accent: "#9333ea" },
+    { bg: "#fffbeb", sidebar: "#fef3c7", accent: "#d97706" },
+  ];
+  return palettes[hash % palettes.length];
+}
+
+export function ThemesGalleryPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const errorMessage = useApiErrorMessage();
+  const errorMessageRef = useRef(errorMessage);
+  errorMessageRef.current = errorMessage;
+
+  const auth = useOptionalAuth();
+  const canWriteThemes = auth ? auth.hasPermission("plugins:write") : true;
+
+  const [themes, setThemes] = useState<AppearanceThemeSummary[]>([]);
+  const [assignments, setAssignments] = useState<
+    Array<{ scope: string; domain_id?: number | null; theme_id: string }>
+  >([]);
+  const [migrationReports, setMigrationReports] = useState<
+    AppearanceMigrationReport[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
+  const [activatingId, setActivatingId] = useState<string | null>(null);
+
+  // Detail drawer
+  const [detailTheme, setDetailTheme] = useState<AppearanceThemeSummary | null>(
+    null,
+  );
+
+  // Upload .urtheme dialog
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadIncompatible, setUploadIncompatible] = useState<{
+    message: string;
+    failedContracts: FailedContract[];
+  } | null>(null);
+
+  // Step-up dialog
+  const [stepUpAction, setStepUpAction] = useState<GalleryStepUpTarget | null>(
+    null,
+  );
+
+  const loadGallery = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [themesRes, reportsRes] = await Promise.all([
+        listAppearanceThemes(),
+        listAppearanceMigrationReports().catch(() => ({ reports: [] })),
+      ]);
+      const list = Array.isArray(themesRes?.themes) ? themesRes.themes : [];
+      list.sort((a, b) => {
+        if (a.id === BUILTIN_VELLUM_ID) return -1;
+        if (b.id === BUILTIN_VELLUM_ID) return 1;
+        return a.id.localeCompare(b.id);
+      });
+      setThemes(list);
+      setAssignments(
+        Array.isArray(themesRes?.assignments) ? themesRes.assignments : [],
+      );
+      setMigrationReports(
+        Array.isArray(reportsRes?.reports) ? reportsRes.reports : [],
+      );
+      setImageErrors({});
+    } catch (err: unknown) {
+      setLoadError(errorMessageRef.current(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGallery();
+  }, [loadGallery]);
+
+  const activePlatformThemeId = useMemo(() => {
+    const found = assignments.find((a) => a.scope === "platform");
+    return found?.theme_id ?? BUILTIN_VELLUM_ID;
+  }, [assignments]);
+
+  const domainAssignmentsByThemeId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const a of assignments) {
+      if (a.scope === "domain" && a.domain_id) {
+        const list = map.get(a.theme_id) ?? [];
+        list.push(`#${a.domain_id}`);
+        map.set(a.theme_id, list);
+      }
+    }
+    return map;
+  }, [assignments]);
+
+  const activatePlatformTheme = async (
+    theme: AppearanceThemeSummary,
+    stepUpToken?: string,
+  ) => {
+    setActivatingId(theme.id);
+    try {
+      await saveAppearanceDraft({
+        scope: "platform",
+        theme_id: theme.id,
+      });
+      await publishAppearance({
+        scope: "platform",
+        ...(stepUpToken ? { step_up_token: stepUpToken } : {}),
+      });
+      toast.success(
+        t("appearance.gallery.activate_succeeded", {
+          defaultValue: "Theme {{name}} activated",
+          name: getThemeName(theme),
+        }),
+      );
+      await loadGallery();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setActivatingId(null);
+    }
+  };
+
+  const handleActivateClick = (theme: AppearanceThemeSummary) => {
+    if (theme.theme_type === "app") {
+      setStepUpAction({ kind: "activate", theme });
+      return;
+    }
+    void activatePlatformTheme(theme);
+  };
+
+  const handleUploadSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!uploadFile) return;
+    const file = uploadFile;
+    setUploadOpen(false);
+    setUploadFile(null);
+    setStepUpAction({ kind: "upload", file });
+  };
+
+  const handleStepUpVerified = async (stepUpToken: string) => {
+    if (!stepUpAction) return;
+    const action = stepUpAction;
+    setStepUpAction(null);
+
+    if (action.kind === "upload") {
+      setUploading(true);
+      setUploadIncompatible(null);
+      try {
+        const packageB64 = encodeArrayBufferToBase64(
+          await action.file.arrayBuffer(),
+        );
+        await request("/api/open/v1/themes", {
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": stepUpToken },
+          body: { package_b64: packageB64 },
+        });
+        toast.success(
+          t("appearance.gallery.upload_succeeded", {
+            defaultValue: "Theme package uploaded",
+          }),
+        );
+        await loadGallery();
+      } catch (err: unknown) {
+        if (
+          err instanceof ApiRequestError &&
+          (err.status === 422 ||
+            err.code === "THEME_INCOMPATIBLE" ||
+            err.code === "PLUGIN_INCOMPATIBLE")
+        ) {
+          const paramsObj = err.params as
+            | {
+                failed_contracts?: FailedContract[];
+                report?: { failed_contracts?: FailedContract[] };
+              }
+            | undefined;
+          const failedContracts = Array.isArray(paramsObj?.failed_contracts)
+            ? paramsObj.failed_contracts
+            : Array.isArray(paramsObj?.report?.failed_contracts)
+              ? paramsObj.report.failed_contracts
+              : [];
+          const msg = errorMessage(err);
+          setUploadIncompatible({ message: msg, failedContracts });
+          toast.error(msg);
+        } else {
+          toast.error(errorMessage(err));
+        }
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
+
+    if (action.kind === "activate") {
+      await activatePlatformTheme(action.theme, stepUpToken);
+      return;
+    }
+
+    if (action.kind === "delete") {
+      try {
+        await request(
+          `/api/open/v1/themes/${encodeURIComponent(action.theme.id)}`,
+          {
+            method: "DELETE",
+            headers: { "X-UrMail-Step-Up": stepUpToken },
+          },
+        );
+        toast.success(
+          t("appearance.gallery.delete_succeeded", {
+            defaultValue: "Theme deleted",
+          }),
+        );
+        if (detailTheme?.id === action.theme.id) {
+          setDetailTheme(null);
+        }
+        await loadGallery();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-6" data-testid="themes-gallery-page">
+      {/* Top Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">
+            {t("appearance.gallery.heading", {
+              defaultValue: "Installed Themes",
+            })}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {t("appearance.gallery.subheading", {
+              defaultValue:
+                "Choose a theme for your webmail and login experience, or customize its colors and layout.",
+            })}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {canWriteThemes && (
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => setUploadOpen(true)}
+              disabled={uploading}
+              data-testid="upload-theme-btn"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {t("appearance.gallery.upload_button", {
+                defaultValue: "Upload .urtheme",
+              })}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => void loadGallery()}
+            disabled={loading}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+            {t("action.refresh", { defaultValue: "Refresh" })}
+          </Button>
+        </div>
+      </div>
+
+      {/* Migration Reports Banner */}
+      {migrationReports.length > 0 && (
+        <div
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1.5"
+          data-testid="appearance-migration-banner"
+        >
+          <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+            <Info className="h-4 w-4 shrink-0" />
+            <span>
+              {t("appearance.gallery.migration_banner_title", {
+                defaultValue:
+                  "Legacy brand settings migration notice ({{count}})",
+                count: migrationReports.length,
+              })}
+            </span>
+          </div>
+          <ul className="space-y-1 pl-6 list-disc text-amber-900/90 dark:text-amber-200/90">
+            {migrationReports.map((r) => (
+              <li key={r.id}>
+                <span className="font-medium">
+                  {r.brand_name || r.brand_slug}
+                </span>
+                {r.reason ? ` — ${r.reason}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Upload Incompatibility Report */}
+      {uploadIncompatible && (
+        <div
+          className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-destructive space-y-2"
+          data-testid="upload-incompatible-banner"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4" />
+              {t("appearance.gallery.upload_incompatible_title", {
+                defaultValue: "Theme package is incompatible",
+              })}
+            </span>
+            <button
+              type="button"
+              className="text-xs underline cursor-pointer"
+              onClick={() => setUploadIncompatible(null)}
+            >
+              {t("action.close", { defaultValue: "Close" })}
+            </button>
+          </div>
+          <p>{uploadIncompatible.message}</p>
+          {uploadIncompatible.failedContracts.length > 0 && (
+            <div className="space-y-1">
+              {uploadIncompatible.failedContracts.map((fc, idx) => (
+                <div
+                  key={`${fc.kind}-${fc.id}-${idx}`}
+                  className="font-mono text-[11px] rounded bg-background/60 px-2 py-1 border border-destructive/20"
+                >
+                  {fc.kind} · {fc.id}: {fc.required} ({fc.actual})
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Theme Card Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <Skeleton className="h-72 w-full rounded-xl" />
+          <Skeleton className="h-72 w-full rounded-xl" />
+          <Skeleton className="h-72 w-full rounded-xl" />
+        </div>
+      ) : loadError ? (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+          {loadError}
+        </div>
+      ) : themes.length === 0 ? (
+        <EmptyState
+          icon={<Palette className="h-6 w-6" />}
+          title={t("appearance.gallery.empty_title", {
+            defaultValue: "No themes installed",
+          })}
+          description={t("appearance.gallery.empty_desc", {
+            defaultValue: "Upload a .urtheme package to get started.",
+          })}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {themes.map((theme) => {
+            const builtin = isBuiltinTheme(theme);
+            const isApp = theme.theme_type === "app";
+            const isActivePlatform = activePlatformThemeId === theme.id;
+            const domainBadges = domainAssignmentsByThemeId.get(theme.id) ?? [];
+            const publisher = theme.publisher;
+            const swatch = getCardSwatch(theme.id);
+            const imgFailed = Boolean(imageErrors[theme.id]);
+            const incompatible = theme.status === "disabled_incompatible";
+
+            return (
+              <Card
+                key={theme.id}
+                data-testid={`theme-card-${theme.id}`}
+                className={`overflow-hidden flex flex-col justify-between ${
+                  isActivePlatform ? "ring-2 ring-primary/70" : ""
+                }`}
+              >
+                <div>
+                  {/* Preview Thumbnail */}
+                  <div className="relative h-40 border-b bg-muted/20 overflow-hidden">
+                    {!imgFailed ? (
+                      <img
+                        src={`/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview.png`}
+                        alt={getThemeName(theme)}
+                        onError={() =>
+                          setImageErrors((prev) => ({
+                            ...prev,
+                            [theme.id]: true,
+                          }))
+                        }
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        data-testid={`theme-card-swatch-${theme.id}`}
+                        style={{ backgroundColor: swatch.bg }}
+                        className="w-full h-full p-3 flex gap-2"
+                      >
+                        <div
+                          style={{ backgroundColor: swatch.sidebar }}
+                          className="w-1/3 rounded p-2 flex flex-col gap-1.5 border border-black/5"
+                        >
+                          <div
+                            style={{ backgroundColor: swatch.accent }}
+                            className="h-4 rounded"
+                          />
+                          <div className="h-2 w-3/4 rounded bg-black/10" />
+                          <div className="h-2 w-1/2 rounded bg-black/10" />
+                        </div>
+                        <div className="flex-1 rounded bg-white/85 border border-black/5 p-2.5 flex flex-col gap-1.5">
+                          <div className="h-2.5 w-1/2 rounded bg-black/15" />
+                          <div className="h-2 w-full rounded bg-black/10" />
+                          <div className="h-2 w-4/5 rounded bg-black/10" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Active Badge Overlay */}
+                    {(isActivePlatform || domainBadges.length > 0) && (
+                      <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1">
+                        {isActivePlatform && (
+                          <Badge
+                            variant="default"
+                            className="text-[11px] shadow-xs"
+                          >
+                            <Check className="h-3 w-3" />
+                            {t("appearance.badge.active_platform", {
+                              defaultValue: "Active",
+                            })}
+                          </Badge>
+                        )}
+                        {domainBadges.map((d) => (
+                          <Badge
+                            key={d}
+                            variant="secondary"
+                            className="text-[11px] shadow-xs"
+                          >
+                            {d}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <CardHeader className="pb-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <CardTitle className="text-base truncate">
+                          {getThemeName(theme)}
+                        </CardTitle>
+                        <CardDescription className="text-xs font-mono truncate mt-0.5">
+                          {publisher ? `${publisher} · ` : ""}v
+                          {theme.active_version || "1.0.0"}
+                        </CardDescription>
+                      </div>
+                      {builtin && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] shrink-0"
+                        >
+                          {t("appearance.badge.builtin", {
+                            defaultValue: "Built-in",
+                          })}
+                        </Badge>
+                      )}
+                    </div>
+                  </CardHeader>
+
+                  <CardContent className="pb-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant={isApp ? "outline" : "secondary"}
+                        className="text-[11px]"
+                      >
+                        {isApp
+                          ? t("appearance.badge.type_app", {
+                              defaultValue: "App",
+                            })
+                          : t("appearance.badge.type_skin", {
+                              defaultValue: "Skin",
+                            })}
+                      </Badge>
+                      <Badge
+                        variant={isApp ? "destructive" : "success"}
+                        className="text-[11px]"
+                      >
+                        {isApp ? (
+                          <ShieldAlert className="h-3 w-3" />
+                        ) : (
+                          <ShieldCheck className="h-3 w-3" />
+                        )}
+                        {isApp
+                          ? t("appearance.badge.risk_high", {
+                              defaultValue: "High Risk",
+                            })
+                          : t("appearance.badge.risk_low", {
+                              defaultValue: "Low Risk",
+                            })}
+                      </Badge>
+                      {incompatible && (
+                        <Badge variant="destructive" className="text-[11px]">
+                          {t("appearance.badge.incompatible", {
+                            defaultValue: "Incompatible",
+                          })}
+                        </Badge>
+                      )}
+                    </div>
+                  </CardContent>
+                </div>
+
+                <CardFooter className="border-t bg-muted/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canWriteThemes && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isActivePlatform ? "secondary" : "default"}
+                        className="h-7 text-xs"
+                        disabled={
+                          isActivePlatform ||
+                          incompatible ||
+                          activatingId === theme.id
+                        }
+                        onClick={() => handleActivateClick(theme)}
+                        data-testid={`theme-activate-btn-${theme.id}`}
+                      >
+                        {isActivePlatform
+                          ? t("appearance.gallery.activated", {
+                              defaultValue: "Active",
+                            })
+                          : t("appearance.gallery.activate", {
+                              defaultValue: "Activate",
+                            })}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs gap-1"
+                      onClick={() =>
+                        navigate(
+                          `/console/appearance/customize?theme=${encodeURIComponent(theme.id)}`,
+                        )
+                      }
+                      data-testid={`theme-customize-btn-${theme.id}`}
+                    >
+                      <Paintbrush className="h-3 w-3" />
+                      {t("appearance.gallery.customize", {
+                        defaultValue: "Customize",
+                      })}
+                    </Button>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => setDetailTheme(theme)}
+                      data-testid={`theme-details-btn-${theme.id}`}
+                    >
+                      {t("appearance.gallery.details", {
+                        defaultValue: "Details",
+                      })}
+                    </Button>
+                    {canWriteThemes && !builtin && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                        onClick={() =>
+                          setStepUpAction({ kind: "delete", theme })
+                        }
+                        aria-label={t("appearance.gallery.delete_aria", {
+                          defaultValue: "Delete {{id}}",
+                          id: theme.id,
+                        })}
+                        data-testid={`theme-delete-btn-${theme.id}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Theme Detail Drawer */}
+      <ThemeDetailDrawer
+        theme={detailTheme}
+        open={Boolean(detailTheme)}
+        onOpenChange={(open) => {
+          if (!open) setDetailTheme(null);
+        }}
+        canWriteThemes={canWriteThemes}
+        onAutoUpdateChanged={loadGallery}
+        isActivePlatform={
+          detailTheme ? activePlatformThemeId === detailTheme.id : false
+        }
+        assignedDomains={
+          detailTheme
+            ? (domainAssignmentsByThemeId.get(detailTheme.id) ?? [])
+            : []
+        }
+      />
+
+      {/* Upload .urtheme Package Dialog */}
+      <Dialog
+        open={uploadOpen}
+        onOpenChange={(open) => {
+          setUploadOpen(open);
+          if (!open) setUploadFile(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("appearance.gallery.upload_dialog_title", {
+                defaultValue: "Upload .urtheme Package",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("appearance.gallery.upload_dialog_desc", {
+                defaultValue:
+                  "Select a signed .urtheme archive to install into the theme gallery.",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleUploadSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="appearance-urtheme-file"
+                className="text-xs font-medium"
+              >
+                {t("appearance.gallery.upload_file_label", {
+                  defaultValue: "Theme package (.urtheme)",
+                })}
+              </label>
+              <Input
+                id="appearance-urtheme-file"
+                type="file"
+                accept=".urtheme"
+                onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setUploadOpen(false);
+                  setUploadFile(null);
+                }}
+              >
+                {t("action.cancel", { defaultValue: "Cancel" })}
+              </Button>
+              <Button
+                type="submit"
+                disabled={!uploadFile || uploading}
+                data-testid="upload-theme-submit-btn"
+              >
+                {t("appearance.gallery.upload_submit", {
+                  defaultValue: "Upload",
+                })}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Step-Up MFA Dialog */}
+      <StepUpDialog
+        open={Boolean(stepUpAction)}
+        onOpenChange={(open) => {
+          if (!open) setStepUpAction(null);
+        }}
+        title={
+          stepUpAction?.kind === "activate" &&
+          stepUpAction.theme.theme_type === "app"
+            ? t("appearance.gallery.step_up_app_activate_title", {
+                defaultValue: "Confirm App Theme Activation",
+              })
+            : undefined
+        }
+        description={
+          stepUpAction?.kind === "activate" &&
+          stepUpAction.theme.theme_type === "app"
+            ? t("appearance.gallery.step_up_app_activate_desc", {
+                defaultValue:
+                  "Activating App SPA theme {{name}} runs custom frontend code in webmail. Verify your identity to continue.",
+                name: getThemeName(stepUpAction.theme),
+              })
+            : t("appearance.gallery.step_up_desc", {
+                defaultValue: "Verify your identity to complete this action.",
+              })
+        }
+        onVerified={(tok) => void handleStepUpVerified(tok)}
+      />
+    </div>
+  );
+}
