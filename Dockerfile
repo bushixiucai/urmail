@@ -109,6 +109,7 @@ COPY --from=build /out/bin/urmail-plugin-host /usr/local/bin/urmail-plugin-host
 RUN chmod 0755 /usr/local/bin/urmail-plugin-host
 COPY --from=build --chmod=0644 /out/plugins/telegram-bot.urplug /usr/share/urmail/plugins/telegram-bot.urplug
 COPY --from=build --chmod=0644 /out/plugins/urmail-ai.urplug /usr/share/urmail/plugins/urmail-ai.urplug
+COPY --from=build --chmod=0644 /out/plugins/external-mail.urplug /usr/share/urmail/plugins/external-mail.urplug
 RUN chmod 0755 /usr/share/urmail /usr/share/urmail/plugins
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/urmaild \
