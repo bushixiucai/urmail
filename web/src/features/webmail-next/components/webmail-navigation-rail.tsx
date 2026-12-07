@@ -36,6 +36,37 @@ import {
 import { sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
 
+function isHiddenInternalFolder(
+  folder: MailboxFolder,
+  trashFolder: MailboxFolder | null,
+): boolean {
+  const nameLower = folder.name.toLowerCase();
+  const encLower = folder.name_enc.toLowerCase();
+  if (nameLower === "snoozed" || encLower === "snoozed") {
+    return true;
+  }
+  if (
+    nameLower.startsWith("trash.") ||
+    nameLower.startsWith("trash/") ||
+    encLower.startsWith("trash.") ||
+    encLower.startsWith("trash/")
+  ) {
+    return true;
+  }
+  if (trashFolder) {
+    const delim = trashFolder.delimiter || ".";
+    const trashNamePrefix = `${trashFolder.name.toLowerCase()}${delim.toLowerCase()}`;
+    const trashEncPrefix = `${trashFolder.name_enc.toLowerCase()}${delim.toLowerCase()}`;
+    if (
+      nameLower.startsWith(trashNamePrefix) ||
+      encLower.startsWith(trashEncPrefix)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface WebmailNavigationRailProps {
   isCollapsed: boolean;
   activeFolder: string;
@@ -181,8 +212,12 @@ export function WebmailNavigationRail({
   const systemEnc = new Set(
     resolved.map((item) => item.folder?.name_enc.toLowerCase()),
   );
+  const trashFolder =
+    resolved.find((item) => item.flag === "\\Trash")?.folder ?? null;
   const custom = folders.filter(
-    (folder) => !systemEnc.has(folder.name_enc.toLowerCase()),
+    (folder) =>
+      !systemEnc.has(folder.name_enc.toLowerCase()) &&
+      !isHiddenInternalFolder(folder, trashFolder),
   );
   const showQuota =
     quota != null &&
@@ -226,8 +261,12 @@ export function WebmailNavigationRail({
     }
   };
 
-  const itemClass = (active: boolean) =>
+  const itemClass = (active: boolean, hasMenu = false) =>
     `w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
+      hasMenu && !isCollapsed
+        ? "group-hover:pr-7 group-focus-within:pr-7"
+        : ""
+    } ${
       active
         ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold"
         : "text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
@@ -273,7 +312,7 @@ export function WebmailNavigationRail({
         type="button"
         aria-haspopup="menu"
         aria-label={t("webmail_next.folder_menu_label", { folder: name })}
-        className="shrink-0 rounded px-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-hover)]"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-active)]"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setFolderMenu({
@@ -389,14 +428,18 @@ export function WebmailNavigationRail({
             const isActive = sameMailbox(activeFolder, folder.name_enc);
             const isInbox = item.flag === "\\Inbox";
             const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
+            const hasMenu = !isCollapsed && Boolean(onFolderAction);
             return (
-              <div className="group flex" key={item.testId}>
+              <div
+                className="group relative flex items-center"
+                key={item.testId}
+              >
                 <button
                   data-testid={`nav-folder-${item.testId}`}
                   type="button"
                   onClick={() => onSelectFolder(folder.name_enc)}
                   aria-current={isActive ? "page" : undefined}
-                  className={itemClass(isActive)}
+                  className={itemClass(isActive, hasMenu)}
                   style={
                     dropTargetEnc === folder.name_enc
                       ? { backgroundColor: "var(--vellum-row-active)" }
@@ -467,96 +510,113 @@ export function WebmailNavigationRail({
               </span>
             )}
           </button>
-
-          {custom.map((folder) =>
-            renaming?.nameEnc === folder.name_enc ? (
-              <input
-                key={folder.name_enc}
-                data-testid="folder-rename-input"
-                autoFocus
-                value={renameValue}
-                onChange={(event) => setRenameValue(event.target.value)}
-                onBlur={submitRename}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void submitRename();
-                  if (event.key === "Escape") setRenaming(null);
-                }}
-                className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
-                aria-label={t("webmail_next.rename_folder")}
-              />
-            ) : (
-              <div className="group flex" key={folder.name_enc}>
-                <button
-                  data-testid={`nav-folder-${folder.name_enc}`}
-                  type="button"
-                  onClick={() => onSelectFolder(folder.name_enc)}
-                  {...folderMenuHandlers(folder, folder.name)}
-                  className={itemClass(
-                    sameMailbox(activeFolder, folder.name_enc),
-                  )}
-                  style={
-                    dropTargetEnc === folder.name_enc
-                      ? { backgroundColor: "var(--vellum-row-active)" }
-                      : undefined
-                  }
-                  title={folder.name}
-                  {...dropHandlers(folder.name_enc)}
-                >
-                  <Folder className="w-4 h-4 shrink-0" />
-                  {!isCollapsed && (
-                    <div className="flex-1 flex items-center justify-between overflow-hidden">
-                      <span className="truncate">{folder.name}</span>
-                      {!!folder.unseen && (
-                        <span
-                          data-testid="folder-unread-badge"
-                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
-                        >
-                          {folder.unseen}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </button>
-                {moreFolderActions(folder, folder.name)}
-              </div>
-            ),
-          )}
         </nav>
 
-        {/* P1-7: create folder at the bottom of the folder list. */}
-        {onCreateFolder && !isCollapsed && (
-          <div className="mt-2">
-            {createOpen ? (
-              <input
-                data-testid="folder-create-input"
-                autoFocus
-                value={createName}
-                placeholder={t("webmail_next.new_folder")}
-                aria-label={t("webmail_next.new_folder")}
-                onChange={(event) => setCreateName(event.target.value)}
-                onBlur={() => void submitCreate()}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void submitCreate();
-                  if (event.key === "Escape") {
-                    setCreateOpen(false);
-                    setCreateName("");
-                  }
-                }}
-                className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
-              />
-            ) : (
-              <button
-                data-testid="folder-create-button"
-                type="button"
-                onClick={() => {
-                  setCreateName("");
-                  setCreateOpen(true);
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-              >
-                <FolderPlus className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t("webmail_next.new_folder")}</span>
-              </button>
+        {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
+          <div className="mt-3 pt-3 border-t border-[var(--vellum-border)] space-y-1">
+            {!isCollapsed && (
+              <div className="px-2 pb-1 text-xs font-medium text-[var(--vellum-ink-secondary)]">
+                {t("page.webmail.folders", "Folders")}
+              </div>
+            )}
+            <div className="space-y-0.5 w-full">
+              {custom.map((folder) =>
+                renaming?.nameEnc === folder.name_enc ? (
+                  <input
+                    key={folder.name_enc}
+                    data-testid="folder-rename-input"
+                    autoFocus
+                    value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    onBlur={submitRename}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void submitRename();
+                      if (event.key === "Escape") setRenaming(null);
+                    }}
+                    className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
+                    aria-label={t("webmail_next.rename_folder")}
+                  />
+                ) : (
+                  <div
+                    className="group relative flex items-center"
+                    key={folder.name_enc}
+                  >
+                    <button
+                      data-testid={`nav-folder-${folder.name_enc}`}
+                      type="button"
+                      onClick={() => onSelectFolder(folder.name_enc)}
+                      {...folderMenuHandlers(folder, folder.name)}
+                      className={itemClass(
+                        sameMailbox(activeFolder, folder.name_enc),
+                        true,
+                      )}
+                      style={
+                        dropTargetEnc === folder.name_enc
+                          ? { backgroundColor: "var(--vellum-row-active)" }
+                          : undefined
+                      }
+                      title={folder.name}
+                      {...dropHandlers(folder.name_enc)}
+                    >
+                      <Folder className="w-4 h-4 shrink-0" />
+                      {!isCollapsed && (
+                        <div className="flex-1 flex items-center justify-between overflow-hidden">
+                          <span className="truncate">{folder.name}</span>
+                          {!!folder.unseen && (
+                            <span
+                              data-testid="folder-unread-badge"
+                              className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                            >
+                              {folder.unseen}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                    {moreFolderActions(folder, folder.name)}
+                  </div>
+                ),
+              )}
+            </div>
+
+            {/* P1-7: create folder at the bottom of the folder list. */}
+            {onCreateFolder && !isCollapsed && (
+              <div className="pt-0.5">
+                {createOpen ? (
+                  <input
+                    data-testid="folder-create-input"
+                    autoFocus
+                    value={createName}
+                    placeholder={t("webmail_next.new_folder")}
+                    aria-label={t("webmail_next.new_folder")}
+                    onChange={(event) => setCreateName(event.target.value)}
+                    onBlur={() => void submitCreate()}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void submitCreate();
+                      if (event.key === "Escape") {
+                        setCreateOpen(false);
+                        setCreateName("");
+                      }
+                    }}
+                    className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
+                  />
+                ) : (
+                  <button
+                    data-testid="folder-create-button"
+                    type="button"
+                    onClick={() => {
+                      setCreateName("");
+                      setCreateOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                  >
+                    <FolderPlus className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {t("webmail_next.new_folder")}
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

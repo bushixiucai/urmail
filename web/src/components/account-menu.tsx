@@ -116,7 +116,7 @@ export function AccountMenu({
           aria-label={t("account_menu.label", { defaultValue: "Account menu" })}
           className={cn(
             "inline-flex items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            compact && "px-1.5",
+            compact && "h-9 w-9 justify-center gap-0 p-0",
             className,
           )}
         >
@@ -128,11 +128,17 @@ export function AccountMenu({
               {displayName}
             </span>
           )}
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          {!compact && (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          )}
         </button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" className="w-64">
+      <DropdownMenuContent
+        side={compact ? "right" : undefined}
+        align="end"
+        className="w-64"
+      >
         <DropdownMenuLabel className="font-normal">
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">

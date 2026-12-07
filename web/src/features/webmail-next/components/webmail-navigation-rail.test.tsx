@@ -167,4 +167,28 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
       expect(target.style.getPropertyValue("background-color")).toBe(""),
     );
   });
+
+  it("hides internal Snoozed and Trash.* subfolders while keeping custom folders", () => {
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        folders={[
+          ...folders,
+          { name: "Snoozed", name_enc: "Snoozed", delimiter: "." },
+          { name: "Notes", name_enc: "Notes", delimiter: "." },
+          {
+            name: "Trash.Deleted-1254d86",
+            name_enc: "Trash.Deleted-1254d86",
+            delimiter: ".",
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByTestId("nav-folder-Snoozed")).toBeNull();
+    expect(
+      screen.queryByTestId("nav-folder-Trash.Deleted-1254d86"),
+    ).toBeNull();
+    expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
+    expect(screen.getByTestId("nav-folder-Notes")).toBeTruthy();
+  });
 });
