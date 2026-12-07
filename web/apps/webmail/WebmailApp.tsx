@@ -1,14 +1,27 @@
-import { Suspense, useRef } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { I18nProvider } from "@urmail/i18n";
+import { AuthProvider } from "@/app/auth-context";
 import {
   AppErrorBoundary,
   RouteErrorBoundary,
   lazyWithRetry,
 } from "@/app/app-error-boundary";
-import { hasMailboxSession } from "@/features/webmail/mailbox-api";
+import {
+  clearMailboxSession,
+  hasMailboxSession,
+  hydrateMailboxSession,
+} from "@/features/webmail/mailbox-api";
+import { subscribeAuthSync } from "@/lib/auth-sync";
 
 const MailboxStandaloneRead = lazyWithRetry(() =>
   import("@/features/webmail/mailbox-standalone-read").then((m) => ({
@@ -91,7 +104,25 @@ function MailAliasRoute() {
 }
 
 function WebmailRoute() {
-  if (hasMailboxSession()) {
+  const [status, setStatus] = useState<"checking" | "authed" | "guest">(() =>
+    hasMailboxSession() ? "authed" : "checking",
+  );
+
+  useEffect(() => {
+    if (status !== "checking") return;
+    let active = true;
+    void hydrateMailboxSession().then((ok) => {
+      if (active) setStatus(ok ? "authed" : "guest");
+    });
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  if (status === "checking") {
+    return <RouteFallback />;
+  }
+  if (status === "authed") {
     const brand = new URLSearchParams(window.location.search).get("brand");
     return (
       <Navigate
@@ -107,11 +138,58 @@ function WebmailRoute() {
 }
 
 function WebmailInboxRoute() {
-  const mountedWithSessionRef = useRef(hasMailboxSession());
-  if (!mountedWithSessionRef.current) {
+  const [status, setStatus] = useState<"checking" | "authed" | "guest">(() =>
+    hasMailboxSession() ? "authed" : "checking",
+  );
+
+  useEffect(() => {
+    if (status !== "checking") return;
+    let active = true;
+    void hydrateMailboxSession().then((ok) => {
+      if (active) setStatus(ok ? "authed" : "guest");
+    });
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  if (status === "checking") {
+    return <RouteFallback />;
+  }
+  if (status === "guest") {
     return <Navigate to="/webmail/login" replace />;
   }
   return <WebmailNextEntry />;
+}
+
+function MailboxAuthSyncBridge() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    return subscribeAuthSync((type) => {
+      if (type === "mailbox:logout") {
+        clearMailboxSession({ silent: true });
+        if (
+          location.pathname.startsWith("/webmail") &&
+          location.pathname !== "/webmail/login"
+        ) {
+          navigate("/webmail/login", { replace: true });
+        }
+      } else if (type === "mailbox:login") {
+        if (
+          location.pathname === "/webmail/login" ||
+          location.pathname === "/webmail"
+        ) {
+          void hydrateMailboxSession().then((ok) => {
+            if (ok) navigate("/webmail/inbox", { replace: true });
+          });
+        }
+      }
+    });
+  }, [location.pathname, navigate]);
+
+  return null;
 }
 
 function PeopleRedirect() {
@@ -127,9 +205,11 @@ export function WebmailApp() {
   return (
     <AppErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <I18nProvider>
-          <BrowserRouter>
-            <Routes>
+        <AuthProvider>
+          <I18nProvider>
+            <BrowserRouter>
+              <MailboxAuthSyncBridge />
+              <Routes>
               <Route
                 path="/"
                 element={
@@ -261,6 +341,7 @@ export function WebmailApp() {
             </Routes>
           </BrowserRouter>
         </I18nProvider>
+        </AuthProvider>
       </QueryClientProvider>
     </AppErrorBoundary>
   );

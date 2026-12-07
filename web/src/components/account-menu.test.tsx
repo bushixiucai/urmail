@@ -1,8 +1,14 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
 import { AccountMenu } from "./account-menu";
+
+let mockAuth: Record<string, unknown> | null = null;
+
+vi.mock("@/app/auth-context", () => ({
+  useOptionalAuth: () => mockAuth,
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -19,6 +25,7 @@ vi.mock("@/features/webmail/mailbox-api", () => ({
 }));
 
 afterEach(() => {
+  mockAuth = null;
   cleanup();
 });
 
@@ -35,5 +42,34 @@ describe("AccountMenu", () => {
     const trigger = screen.getByRole("button", { name: "account_menu.label" });
     expect(trigger).toBeTruthy();
     expect(trigger.textContent).toContain("AL");
+  });
+
+  it("shows Console and Dashboard links on webmail surface when admin session is active", async () => {
+    mockAuth = {
+      isAuthenticated: true,
+      isAdmin: true,
+      admin: {
+        role_preset: "super_admin",
+        is_super_admin: true,
+        permissions: ["monitoring:read"],
+        domain_scope: "all",
+        allowed_domain_ids: [],
+      },
+      user: { id: 1, email: "admin@example.test", display_name: "Admin", locale: "zh-CN" },
+      hasAnyPermission: () => true,
+    };
+
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <AccountMenu compact currentSurface="webmail" />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "account_menu.label" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByText("account_menu.admin_console")).toBeTruthy();
+    expect(await screen.findByText("nav.monitoring")).toBeTruthy();
   });
 });

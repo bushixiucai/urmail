@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  Activity,
   Building2,
   Check,
   ChevronDown,
@@ -72,9 +73,18 @@ export function AccountMenu({
   const isAdmin = Boolean(auth?.isAdmin);
   const admin = auth?.admin ?? null;
 
-  const displayName = user?.display_name || user?.email || mailboxAddress || "";
-  const email = user?.email || mailboxAddress || "";
-  const initials = getInitials(user?.display_name, email);
+  const email =
+    (currentSurface === "webmail"
+      ? mailboxAddress || user?.email
+      : user?.email) || "";
+  const displayName =
+    (currentSurface === "webmail"
+      ? mailboxAddress || user?.display_name || user?.email
+      : user?.display_name || user?.email) || "";
+  const initials = getInitials(
+    currentSurface === "webmail" ? null : user?.display_name,
+    email,
+  );
   const roleLabel = admin?.role_preset
     ? t(`admins.preset_${admin.role_preset}`, {
         defaultValue: admin.role_preset,
@@ -85,7 +95,10 @@ export function AccountMenu({
 
   const isConsoleSurface =
     currentSurface === "console" || currentSurface === "platform";
-  const showWorkspaces = Boolean(auth && (admin || isAdmin));
+  const showWorkspaces = Boolean(auth?.isAuthenticated && (admin || isAdmin));
+  const canOpenDashboard = Boolean(
+    showWorkspaces && auth?.hasAnyPermission("monitoring:read"),
+  );
 
   const handleSignOut = async () => {
     if (onSignOut) {
@@ -200,6 +213,18 @@ export function AccountMenu({
                   <Check className="h-3.5 w-3.5 text-primary" />
                 )}
               </DropdownMenuItem>
+              {canOpenDashboard && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    window.location.assign("/dashboard/?__urmail_enter=1");
+                  }}
+                >
+                  <Activity className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex-1">
+                    {t("nav.monitoring", { defaultValue: "系统监控" })}
+                  </span>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuGroup>
           </>
         )}

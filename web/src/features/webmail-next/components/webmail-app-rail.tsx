@@ -6,7 +6,10 @@ import {
   Settings,
   HelpCircle,
   LogOut,
+  Building2,
+  Activity,
 } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
 import { AccountMenu } from "@/components/account-menu";
 
 export type AppSuiteModule = "mail" | "calendar" | "contacts";
@@ -27,6 +30,13 @@ export function WebmailAppRail({
   onLogout,
 }: WebmailAppRailProps) {
   const { t } = useTranslation();
+  const auth = useOptionalAuth();
+  const canOpenConsole = Boolean(
+    auth?.isAuthenticated && (auth.isAdmin || auth.admin),
+  );
+  const canOpenDashboard = Boolean(
+    canOpenConsole && auth?.hasAnyPermission("monitoring:read"),
+  );
 
   const items: Array<{
     id: AppSuiteModule;
@@ -78,6 +88,32 @@ export function WebmailAppRail({
         </div>
 
         <div className="flex flex-col items-center gap-1.5">
+          {canOpenConsole && (
+            <button
+              data-testid="app-rail-console"
+              type="button"
+              onClick={() => window.location.assign("/console/")}
+              title={t("account_menu.admin_console", "Admin Console")}
+              aria-label={t("account_menu.admin_console", "Admin Console")}
+              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+            >
+              <Building2 className="w-[18px] h-[18px]" />
+            </button>
+          )}
+          {canOpenDashboard && (
+            <button
+              data-testid="app-rail-dashboard"
+              type="button"
+              onClick={() =>
+                window.location.assign("/dashboard/?__urmail_enter=1")
+              }
+              title={t("nav.monitoring", "System Monitoring")}
+              aria-label={t("nav.monitoring", "System Monitoring")}
+              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+            >
+              <Activity className="w-[18px] h-[18px]" />
+            </button>
+          )}
           {onOpenHelp && (
             <button
               data-testid="app-rail-help"

@@ -934,6 +934,36 @@ export function WebmailNextWorkbench({
     [mailSourceAccounts],
   );
 
+  const prefetchExternalItem = useCallback(
+    (item: UnifiedOrExternalItem) => {
+      if (
+        item.kind !== "external" ||
+        !item.sourceId ||
+        !item.accountId ||
+        !item.providerNativeId
+      ) {
+        return;
+      }
+      const src = mailSources.find((s) => s.id === item.sourceId);
+      if (!src) return;
+      const acctId = item.accountId;
+      const msgId = item.providerNativeId;
+      void queryClient.prefetchQuery({
+        queryKey: [
+          "webmail",
+          "mail-sources",
+          "detail",
+          item.sourceId,
+          acctId,
+          msgId,
+        ],
+        queryFn: () => src.getMessage(acctId, msgId),
+        staleTime: 60_000,
+      });
+    },
+    [mailSources, queryClient],
+  );
+
   const handleSyncMailSourceAccount = useCallback(
     async (sourceId: string, accountId: string) => {
       const src = mailSources.find((s) => s.id === sourceId);
@@ -1095,6 +1125,23 @@ export function WebmailNextWorkbench({
     unifiedExternalQuery.data,
     inboxEnc,
     t,
+  ]);
+
+  useEffect(() => {
+    if (!isUnifiedInboxView && !activeSourceFolder) return;
+    let count = 0;
+    for (const item of unifiedOrExternalItems) {
+      if (item.kind === "external") {
+        prefetchExternalItem(item);
+        count++;
+        if (count >= 2) break;
+      }
+    }
+  }, [
+    isUnifiedInboxView,
+    activeSourceFolder,
+    unifiedOrExternalItems,
+    prefetchExternalItem,
   ]);
 
   const labelsQuery = useQuery({
@@ -4121,10 +4168,39 @@ export function WebmailNextWorkbench({
                       if (isUnifiedInboxView) {
                         void unifiedExternalQuery.refetch();
                         void unifiedNativeInboxQuery.refetch();
+                      } else if (activeSourceFolder && activeMailSource) {
+                        void activeMailSource
+                          .listMessages(activeSourceFolder.accountId, {
+                            folder: activeSourceFolder.folderId,
+                            q: debouncedText || undefined,
+                            limit: 50,
+                            refresh: true,
+                          })
+                          .then((firstPage) => {
+                            queryClient.setQueryData(
+                              [
+                                "webmail",
+                                "mail-sources",
+                                "messages",
+                                activeSourceFolder.sourceId,
+                                activeSourceFolder.accountId,
+                                activeSourceFolder.folderId,
+                                debouncedText,
+                              ],
+                              {
+                                pages: [firstPage],
+                                pageParams: [undefined],
+                              },
+                            );
+                          })
+                          .catch(() => {
+                            void externalFolderMessagesQuery.refetch();
+                          });
                       } else {
                         void externalFolderMessagesQuery.refetch();
                       }
                     }}
+                    onPrefetchItem={prefetchExternalItem}
                     onBatchRead={(selected, read) => {
                       const nativeUids = selected
                         .filter((i) => i.kind === "native" && i.uid != null)

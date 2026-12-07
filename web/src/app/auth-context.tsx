@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -14,6 +15,7 @@ import {
   setCSRFToken,
   setSessionToken,
 } from "@/lib/api/client";
+import { publishAuthSync, subscribeAuthSync } from "@/lib/auth-sync";
 
 export interface User {
   id: number;
@@ -64,6 +66,7 @@ interface AuthState {
     admin?: AdminAccess | null,
   ) => void;
   logout: () => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -79,49 +82,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [admin, setAdmin] = useState<AdminAccess | null>(null);
   const authEpochRef = useRef(0);
+  const lastRefreshAtRef = useRef(0);
+
+  const fetchAuthMe = useCallback(async () => {
+    const epoch = authEpochRef.current;
+    lastRefreshAtRef.current = Date.now();
+    try {
+      const data = await request<{
+        user: User;
+        tenants: TenantInfo[];
+        is_admin: boolean;
+        admin?: AdminAccess | null;
+        current_tenant_id?: number | null;
+      }>("/api/v1/auth/me");
+      if (authEpochRef.current !== epoch) return;
+      setUser(data.user);
+      setTenants(data.tenants);
+      const current =
+        data.current_tenant_id != null
+          ? data.tenants.find((t) => t.id === data.current_tenant_id)
+          : undefined;
+      setCurrentTenant(current ?? data.tenants[0] ?? null);
+      setAdmin(data.admin ?? null);
+      setIsAdmin(Boolean(data.admin?.is_super_admin || data.is_admin));
+      setSessionUnavailable(false);
+      setIsAuthenticated(true);
+    } catch (error: unknown) {
+      if (authEpochRef.current !== epoch) return;
+      if (
+        error instanceof ApiRequestError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        clearAuth({ keepMailbox: true });
+        setUser(null);
+        setTenants([]);
+        setCurrentTenant(null);
+        setAdmin(null);
+        setIsAdmin(false);
+      } else {
+        setSessionUnavailable(true);
+      }
+      setIsAuthenticated(false);
+    } finally {
+      if (authEpochRef.current === epoch) setIsLoading(false);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    authEpochRef.current += 1;
+    await fetchAuthMe();
+  }, [fetchAuthMe]);
 
   useEffect(() => {
-    const epoch = authEpochRef.current;
-    let active = true;
-    request<{
-      user: User;
-      tenants: TenantInfo[];
-      is_admin: boolean;
-      admin?: AdminAccess | null;
-      current_tenant_id?: number | null;
-    }>("/api/v1/auth/me")
-      .then((data) => {
-        if (!active || authEpochRef.current !== epoch) return;
-        setUser(data.user);
-        setTenants(data.tenants);
-        const current =
-          data.current_tenant_id != null
-            ? data.tenants.find((t) => t.id === data.current_tenant_id)
-            : undefined;
-        setCurrentTenant(current ?? data.tenants[0] ?? null);
-        setAdmin(data.admin ?? null);
-        setIsAdmin(Boolean(data.admin?.is_super_admin || data.is_admin));
-        setIsAuthenticated(true);
-      })
-      .catch((error: unknown) => {
-        if (!active || authEpochRef.current !== epoch) return;
-        if (
-          error instanceof ApiRequestError &&
-          (error.status === 401 || error.status === 403)
-        ) {
-          clearAuth({ keepMailbox: true });
-        } else {
-          setSessionUnavailable(true);
-        }
+    void fetchAuthMe();
+  }, [fetchAuthMe]);
+
+  useEffect(() => {
+    const unsub = subscribeAuthSync((type) => {
+      if (type === "admin:login") {
+        void refresh();
+      } else if (type === "admin:logout") {
+        authEpochRef.current += 1;
+        clearAuth({ keepMailbox: true });
+        setSessionUnavailable(false);
+        setUser(null);
+        setTenants([]);
+        setCurrentTenant(null);
+        setAdmin(null);
+        setIsAdmin(false);
         setIsAuthenticated(false);
-      })
-      .finally(() => {
-        if (active && authEpochRef.current === epoch) setIsLoading(false);
-      });
-    return () => {
-      active = false;
+        setIsLoading(false);
+      }
+    });
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshAtRef.current < 5000) return;
+      void refresh();
     };
-  }, []);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [refresh]);
 
   const login = (
     token: string,
@@ -148,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAdmin(adminData ?? null);
     setIsAdmin(Boolean(adminData?.is_super_admin || isAdminFlag));
     setIsAuthenticated(true);
+    publishAuthSync("admin:login");
   };
 
   const logout = async () => {
@@ -156,7 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore error on logout
     } finally {
-      clearAuth();
+      authEpochRef.current += 1;
+      clearAuth({ keepMailbox: true });
       setSessionUnavailable(false);
       setUser(null);
       setTenants([]);
@@ -164,6 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAdmin(null);
       setIsAdmin(false);
       setIsAuthenticated(false);
+      publishAuthSync("admin:logout");
     }
   };
 
@@ -199,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         allowedDomainIds,
         login,
         logout,
+        refresh,
       }}
     >
       {children}

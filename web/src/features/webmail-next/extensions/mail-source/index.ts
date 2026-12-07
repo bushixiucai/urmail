@@ -157,7 +157,14 @@ export function registerMailSourceExtension(): void {
           }));
         },
         listMessages: async (accountId, params) => {
-          const res = await listMailSourceMessages(accountId, params);
+          const res = await listMailSourceMessages(accountId, {
+            folder: params.folder,
+            q: params.q,
+            cursor: params.cursor,
+            limit: params.limit,
+            offset: params.offset,
+            refresh: params.refresh,
+          });
           return {
             messages: res.messages.map((m) =>
               mapSummary({ ...m, account_id: m.account_id || accountId }),

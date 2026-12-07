@@ -102,6 +102,7 @@ export interface WebmailMailSourceContribution {
       cursor?: string;
       limit?: number;
       offset?: number;
+      refresh?: boolean;
     },
   ) => Promise<{
     messages: MailSourceMessageSummary[];

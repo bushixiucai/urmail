@@ -11,6 +11,7 @@ import {
   revalidatingFetch,
 } from "@/lib/api/client";
 import { initViewportTracking, viewportHeaders } from "./viewport-headers";
+import { publishAuthSync } from "@/lib/auth-sync";
 
 // UA/viewport contract headers for server-side mail adaptation (PR #43).
 // Installed once per module load; the resize listener is debounced.
@@ -287,9 +288,12 @@ export function setMailboxSession(
   sharedOwner =
     remember && sessionSubscribers ? session.address.toLowerCase() : null;
   restoreMailboxSession();
+  publishAuthSync("mailbox:login");
 }
 
-export function clearMailboxSession(): void {
+export function clearMailboxSession({
+  silent = false,
+}: { silent?: boolean } = {}): void {
   inMemoryMailboxToken = null;
   inMemoryMailboxAddress = null;
   inMemoryMailboxExpiresAt = null;
@@ -318,6 +322,35 @@ export function clearMailboxSession(): void {
       removeStoredMailboxSession(shared);
   } catch {
     // Ignore storage errors
+  }
+  if (!silent) {
+    publishAuthSync("mailbox:logout");
+  }
+}
+
+export async function hydrateMailboxSession(): Promise<boolean> {
+  if (hasMailboxSession()) return true;
+  if (typeof window === "undefined" || typeof fetch === "undefined") {
+    return false;
+  }
+  try {
+    const res = await fetch("/api/v1/mailbox/me", {
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { address?: string };
+    const address = typeof data?.address === "string" ? data.address.trim() : "";
+    if (!address) return false;
+    inMemoryMailboxAddress = address;
+    try {
+      window.sessionStorage.setItem(MAILBOX_ADDRESS_KEY, address);
+    } catch {
+      // Ignore storage errors
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 

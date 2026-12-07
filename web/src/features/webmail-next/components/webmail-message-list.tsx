@@ -1773,6 +1773,7 @@ interface ExternalMailListViewProps {
   loadError?: Error | null;
   onRefresh?: () => void;
   onSelectItem: (item: UnifiedOrExternalItem) => void;
+  onPrefetchItem?: (item: UnifiedOrExternalItem) => void;
   onToggleRead: (item: UnifiedOrExternalItem) => void;
   onToggleStar: (item: UnifiedOrExternalItem) => void;
   onDeleteItem: (item: UnifiedOrExternalItem) => void;
@@ -1803,6 +1804,7 @@ export function ExternalMailListView({
   loadError = null,
   onRefresh,
   onSelectItem,
+  onPrefetchItem,
   onToggleRead,
   onToggleStar,
   onDeleteItem,
@@ -2134,6 +2136,7 @@ export function ExternalMailListView({
                     data-testid={`unified-row-${item.key}`}
                     data-active={isActive ? "true" : "false"}
                     onClick={() => onSelectItem(item)}
+                    onMouseEnter={() => onPrefetchItem?.(item)}
                     className={`group px-3 ${
                       isCompact ? "py-1.5" : "py-2.5"
                     } cursor-pointer transition-colors flex items-start gap-2 ${

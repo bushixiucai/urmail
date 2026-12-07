@@ -334,6 +334,7 @@ export async function listMailSourceMessages(
     cursor?: string;
     limit?: number;
     offset?: number;
+    refresh?: boolean;
   } = {},
 ): Promise<MailSourceListMessagesResponse> {
   const search = new URLSearchParams();
@@ -342,6 +343,7 @@ export async function listMailSourceMessages(
   if (params.cursor) search.set("cursor", params.cursor);
   if (params.limit != null) search.set("limit", String(params.limit));
   if (params.offset != null) search.set("offset", String(params.offset));
+  if (params.refresh) search.set("refresh", "1");
   const qs = search.toString();
   const res = await mailboxRequest<MailSourceListMessagesResponse>(
     `${MAIL_SOURCE_CAPABILITY_BASE}/accounts/${encodeURIComponent(accountId)}/messages${qs ? `?${qs}` : ""}`,
