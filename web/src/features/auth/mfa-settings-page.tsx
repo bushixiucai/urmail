@@ -9,17 +9,14 @@ import {
   Download,
   ExternalLink,
   Laptop,
-  RefreshCw,
   Send,
   ShieldCheck,
   KeyRound,
-  Unlink,
 } from "lucide-react";
 import { ApiRequestError, getApiErrorKey, request } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
   Card,
@@ -46,23 +43,27 @@ interface MFADisableResponse {
   mfa_enabled: boolean;
 }
 
-interface AuthTelegramBinding {
-  plugin_enabled?: boolean;
+interface WorkspaceAppSummary {
+  id?: string;
+  plugin_id?: string;
   enabled?: boolean;
-  bot_username?: string;
-  bound: boolean;
-  telegram_username?: string;
-  receive_ops_alerts: boolean;
-  receive_tenant_alerts: boolean;
-  is_platform_admin: boolean;
-  is_tenant_admin: boolean;
+  connected?: boolean;
+  added_to_workspace?: boolean;
 }
 
-interface TelegramBindTokenResponse {
-  token: string;
-  deep_link: string;
-  bot_username?: string;
-  expires_at: string;
+function extractWorkspaceApps(res: unknown): WorkspaceAppSummary[] {
+  if (Array.isArray(res)) {
+    return res as WorkspaceAppSummary[];
+  }
+  if (res && typeof res === "object") {
+    const obj = res as {
+      apps?: WorkspaceAppSummary[];
+      plugins?: WorkspaceAppSummary[];
+      items?: WorkspaceAppSummary[];
+    };
+    return obj.apps ?? obj.plugins ?? obj.items ?? [];
+  }
+  return [];
 }
 
 export type AccountSecuritySection = "password" | "mfa" | "sessions" | "all";
@@ -96,88 +97,63 @@ export function MfaSettingsPage({
   >([]);
 
   // Telegram Security & Alerts state
-  const [tgBinding, setTgBinding] = useState<AuthTelegramBinding | null>(null);
-  const [tgBindingUnavailable, setTgBindingUnavailable] = useState(false);
   const [tgLoading, setTgLoading] = useState(false);
-  const [tgBindToken, setTgBindToken] =
-    useState<TelegramBindTokenResponse | null>(null);
-  const [tgError, setTgError] = useState<string | null>(null);
+  const [tgPluginActive, setTgPluginActive] = useState(false);
+  const [tgPluginConnected, setTgPluginConnected] = useState(false);
+  const showMfa = section === "all" || section === "mfa";
 
-  const checkTelegramPluginActive = useCallback(async (): Promise<boolean> => {
-    try {
-      const pluginsRes = await request<{
-        plugins?: Array<{
-          id?: string;
-          plugin_id?: string;
-          status?: string;
-          enabled?: boolean;
-        }>;
-      }>("/api/v1/plugins", { cache: "no-store" });
-      const found = (pluginsRes.plugins ?? []).find(
-        (p) => (p.id ?? p.plugin_id) === "telegram-bot",
-      );
-      if (
-        found &&
-        (found.enabled === true ||
-          found.status === "active" ||
-          found.status === "enabled")
-      ) {
-        return true;
-      }
-    } catch {
-      // Fallback to workspace apps endpoint (e.g., mailbox-scoped session)
-    }
-    try {
-      const appsRes = await request<{
-        apps?: Array<{
-          plugin_id?: string;
-          status?: string;
-          enabled?: boolean;
-        }>;
-      }>("/api/v1/mailbox/workspace/apps", { cache: "no-store" });
-      const found = (appsRes.apps ?? []).find(
-        (a) => a.plugin_id === "telegram-bot",
-      );
-      if (
-        found &&
-        (found.enabled === true ||
-          found.status === "active" ||
-          found.status === "enabled")
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore fallback errors
-    }
-    return false;
-  }, []);
-
-  const loadTelegramBinding = useCallback(() => {
+  const loadTelegramPluginStatus = useCallback(async () => {
     setTgLoading(true);
-    setTgBindingUnavailable(false);
-    request<AuthTelegramBinding>("/api/v1/auth/telegram/binding", {
-      cache: "no-store",
-    })
-      .then((data) => {
-        setTgBinding({
-          ...data,
-          plugin_enabled: Boolean(data.plugin_enabled ?? data.enabled),
-        });
-        if (data.bound) setTgBindToken(null);
-      })
-      .catch(async (err: unknown) => {
-        setTgBinding(null);
-        if (err instanceof ApiRequestError && err.status === 404) {
-          const active = await checkTelegramPluginActive();
-          if (active) {
-            setTgBindingUnavailable(true);
-          }
+    try {
+      try {
+        const appsRes = await request<unknown>(
+          "/api/v1/mailbox/workspace/apps",
+          {
+            cache: "no-store",
+          },
+        );
+        const found = extractWorkspaceApps(appsRes).find(
+          (a) => (a.plugin_id ?? a.id) === "telegram-bot",
+        );
+        if (found && found.enabled !== false) {
+          setTgPluginActive(true);
+          setTgPluginConnected(
+            Boolean(found.connected || found.added_to_workspace),
+          );
+          return;
         }
-      })
-      .finally(() => {
-        setTgLoading(false);
-      });
-  }, [checkTelegramPluginActive]);
+      } catch {
+        // Fallback to open platform plugins endpoint for console-only sessions
+      }
+      try {
+        const pluginsRes = await request<{
+          plugins?: Array<{
+            id?: string;
+            plugin_id?: string;
+            status?: string;
+            enabled?: boolean;
+          }>;
+        }>("/api/open/v1/plugins", { cache: "no-store" });
+        const found = (pluginsRes.plugins ?? []).find(
+          (p) => (p.id ?? p.plugin_id) === "telegram-bot",
+        );
+        const isActive = Boolean(
+          found &&
+          (found.enabled === true ||
+            found.status === "running" ||
+            found.status === "active" ||
+            found.status === "enabled"),
+        );
+        setTgPluginActive(isActive);
+        setTgPluginConnected(false);
+      } catch {
+        setTgPluginActive(false);
+        setTgPluginConnected(false);
+      }
+    } finally {
+      setTgLoading(false);
+    }
+  }, []);
 
   const loadSessions = () => {
     request<{
@@ -194,8 +170,10 @@ export function MfaSettingsPage({
       .then((data) => setEnabled(data.mfa_enabled))
       .catch(() => {});
     loadSessions();
-    loadTelegramBinding();
-  }, [loadTelegramBinding]);
+    if (showMfa) {
+      void loadTelegramPluginStatus();
+    }
+  }, [showMfa, loadTelegramPluginStatus]);
 
   const errorText = (err: unknown, fallback: string): string => {
     const { key } = getApiErrorKey(err, fallback);
@@ -348,56 +326,6 @@ export function MfaSettingsPage({
     }
   };
 
-  const handleTgBindStart = async () => {
-    setTgError(null);
-    setTgLoading(true);
-    try {
-      const data = await request<TelegramBindTokenResponse>(
-        "/api/v1/auth/telegram/bind-token",
-        { method: "POST", body: {} },
-      );
-      setTgBindToken(data);
-      if (data.deep_link) {
-        window.open(data.deep_link, "_blank", "noopener,noreferrer");
-      }
-    } catch (err: unknown) {
-      setTgError(errorText(err, "common.invalid_params"));
-    } finally {
-      setTgLoading(false);
-    }
-  };
-
-  const handleTgAlertToggle = async (
-    field: "receive_ops_alerts" | "receive_tenant_alerts",
-    value: boolean,
-  ) => {
-    if (!tgBinding) return;
-    setTgError(null);
-    try {
-      await request("/api/v1/auth/telegram/binding", {
-        method: "PATCH",
-        body: { [field]: value },
-      });
-      setTgBinding({ ...tgBinding, [field]: value });
-    } catch (err: unknown) {
-      setTgError(errorText(err, "common.invalid_params"));
-    }
-  };
-
-  const handleTgUnbind = async () => {
-    setTgError(null);
-    setTgLoading(true);
-    try {
-      await request("/api/v1/auth/telegram/binding", { method: "DELETE" });
-      setTgBindToken(null);
-      loadTelegramBinding();
-    } catch (err: unknown) {
-      setTgError(errorText(err, "common.invalid_params"));
-      setTgLoading(false);
-    }
-  };
-
-  const showMfa = section === "all" || section === "mfa";
   const showPassword = section === "all" || section === "password";
   const showSessions = section === "all" || section === "sessions";
 
@@ -567,166 +495,38 @@ export function MfaSettingsPage({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {tgError && (
-                <div className="p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{tgError}</span>
-                </div>
-              )}
-
-              {tgBindingUnavailable ? (
+              {tgLoading ? (
                 <p className="text-sm text-muted-foreground">
-                  {t("page.settings.telegram.binding_unavailable", {
-                    defaultValue:
-                      "Telegram Bot 插件已启用，但当前绑定接口不可用，请联系管理员或稍后重试。",
-                  })}
+                  {t("common.loading", { defaultValue: "加载中…" })}
                 </p>
-              ) : !tgBinding || !tgBinding.plugin_enabled ? (
+              ) : tgPluginActive ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Badge variant="success">
+                      {t("page.settings.telegram.plugin_active")}
+                    </Badge>
+                    {tgPluginConnected && (
+                      <Badge variant="secondary">
+                        {t("page.settings.telegram.bound")}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {t("page.settings.telegram.workspace_managed")}
+                  </p>
+                  <div>
+                    <Button asChild size="sm">
+                      <a href="/workspace/apps/telegram-bot">
+                        <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+                        {t("page.settings.telegram.open_workspace_app")}
+                      </a>
+                    </Button>
+                  </div>
+                </div>
+              ) : (
                 <p className="text-sm text-muted-foreground">
                   {t("page.settings.telegram.plugin_disabled")}
                 </p>
-              ) : tgBinding.bound ? (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-sm">
-                      <Badge variant="success">
-                        {t("page.settings.telegram.bound")}
-                      </Badge>
-                      {tgBinding.telegram_username && (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          @{tgBinding.telegram_username}
-                        </span>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="text-destructive"
-                      disabled={tgLoading}
-                      onClick={() => void handleTgUnbind()}
-                    >
-                      <Unlink className="h-3.5 w-3.5 mr-1.5" />
-                      {t("page.settings.telegram.unbind")}
-                    </Button>
-                  </div>
-
-                  {(tgBinding.is_platform_admin ||
-                    tgBinding.is_tenant_admin) && (
-                    <div className="space-y-2 border-t pt-3">
-                      {tgBinding.is_platform_admin && (
-                        <div className="flex items-center justify-between gap-3 rounded-md border p-2.5">
-                          <div className="space-y-0.5">
-                            <div className="text-sm font-medium">
-                              {t("page.settings.telegram.ops_alerts")}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              {t("page.settings.telegram.ops_alerts_desc")}
-                            </div>
-                          </div>
-                          <Switch
-                            checked={tgBinding.receive_ops_alerts}
-                            onCheckedChange={(checked) =>
-                              void handleTgAlertToggle(
-                                "receive_ops_alerts",
-                                checked,
-                              )
-                            }
-                            aria-label={t("page.settings.telegram.ops_alerts")}
-                          />
-                        </div>
-                      )}
-                      {tgBinding.is_tenant_admin && (
-                        <div className="flex items-center justify-between gap-3 rounded-md border p-2.5">
-                          <div className="space-y-0.5">
-                            <div className="text-sm font-medium">
-                              {t("page.settings.telegram.tenant_alerts")}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              {t("page.settings.telegram.tenant_alerts_desc")}
-                            </div>
-                          </div>
-                          <Switch
-                            checked={tgBinding.receive_tenant_alerts}
-                            onCheckedChange={(checked) =>
-                              void handleTgAlertToggle(
-                                "receive_tenant_alerts",
-                                checked,
-                              )
-                            }
-                            aria-label={t(
-                              "page.settings.telegram.tenant_alerts",
-                            )}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={tgLoading}
-                      onClick={() => void handleTgBindStart()}
-                    >
-                      <Send className="h-3.5 w-3.5 mr-1.5" />
-                      {t("page.settings.telegram.bind_button")}
-                    </Button>
-                    {tgBindToken && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={tgLoading}
-                        onClick={loadTelegramBinding}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                        {t("page.settings.telegram.refresh_status")}
-                      </Button>
-                    )}
-                  </div>
-
-                  {tgBindToken && (
-                    <div className="rounded-md border bg-muted/40 p-3 space-y-2 text-xs">
-                      <p className="text-muted-foreground">
-                        {t("page.settings.telegram.bind_instructions")}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={tgBindToken.deep_link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          {tgBindToken.deep_link}
-                        </a>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <code className="flex-1 rounded bg-background border px-2 py-1 font-mono text-xs select-all">
-                          /bind {tgBindToken.token}
-                        </code>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            void copyText(
-                              `/bind ${tgBindToken.token}`,
-                              t("page.settings.telegram.command_copied"),
-                            )
-                          }
-                        >
-                          <Copy className="h-3.5 w-3.5 mr-1" />
-                          {t("action.copy")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
               )}
             </CardContent>
           </Card>
