@@ -17,6 +17,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
@@ -69,15 +70,20 @@ type AdminStore interface {
 
 // AdminCreateInput holds validated fields for creating an administrator.
 type AdminCreateInput struct {
-	Email            string
-	DisplayName      string
-	PasswordHash     string
-	RolePreset       string
-	IsSuperAdmin     bool
-	Permissions      []string
-	DomainScope      string
-	AllowedDomainIDs []int64
-	CreatedBy        int64
+	Email               string
+	DisplayName         string
+	PasswordHash        string
+	MailboxPasswordHash string
+	RolePreset          string
+	IsSuperAdmin        bool
+	Permissions         []string
+	DomainScope         string
+	AllowedDomainIDs    []int64
+	CreatedBy           int64
+}
+
+type mailboxPasswordResetter interface {
+	ResetAdminPasswords(ctx context.Context, targetID int64, panelHash, mailboxHash string) error
 }
 
 // AdminUpdateInput holds validated fields for updating an administrator.
@@ -216,17 +222,23 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "HASH_FAILED")
 		return
 	}
+	mboxHash, mboxErr := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
+	if mboxErr != nil {
+		authError(c, http.StatusInternalServerError, "HASH_FAILED")
+		return
+	}
 	actorID, _ := middleware.GetUserID(c)
 	created, err := h.Store.CreateAdmin(c.Request.Context(), AdminCreateInput{
-		Email:            email,
-		DisplayName:      strings.TrimSpace(req.DisplayName),
-		PasswordHash:     hash,
-		RolePreset:       preset,
-		IsSuperAdmin:     isSuper,
-		Permissions:      perms,
-		DomainScope:      domainScope,
-		AllowedDomainIDs: domainIDs,
-		CreatedBy:        actorID,
+		Email:               email,
+		DisplayName:         strings.TrimSpace(req.DisplayName),
+		PasswordHash:        hash,
+		MailboxPasswordHash: mboxHash,
+		RolePreset:          preset,
+		IsSuperAdmin:        isSuper,
+		Permissions:         perms,
+		DomainScope:         domainScope,
+		AllowedDomainIDs:    domainIDs,
+		CreatedBy:           actorID,
 	})
 	if errors.Is(err, errAdminExists) {
 		authError(c, http.StatusConflict, "ADMIN_ALREADY_EXISTS")
@@ -363,7 +375,16 @@ func (h *AdminsHandler) ResetPassword(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "HASH_FAILED")
 		return
 	}
-	err = h.Store.ResetAdminPassword(c.Request.Context(), targetID, hash)
+	mboxHash, mboxErr := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
+	if mboxErr != nil {
+		authError(c, http.StatusInternalServerError, "HASH_FAILED")
+		return
+	}
+	if resetter, ok := h.Store.(mailboxPasswordResetter); ok {
+		err = resetter.ResetAdminPasswords(c.Request.Context(), targetID, hash, mboxHash)
+	} else {
+		err = h.Store.ResetAdminPassword(c.Request.Context(), targetID, hash)
+	}
 	if errors.Is(err, errAdminNotFound) {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return
@@ -665,11 +686,15 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 				in.Email,
 			).Scan(&existingMailboxID)
 			if errors.Is(mbErr, pgx.ErrNoRows) {
+				mboxHash := in.MailboxPasswordHash
+				if mboxHash == "" {
+					mboxHash = in.PasswordHash
+				}
 				if insErr := tx.QueryRow(ctx,
 					`INSERT INTO public.mailboxes (tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, user_id)
 					 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, 0, 'active', $7)
 					 RETURNING id`,
-					tenantID, domainID, localPart, in.Email, in.DisplayName, in.PasswordHash, rec.ID,
+					tenantID, domainID, localPart, in.Email, in.DisplayName, mboxHash, rec.ID,
 				).Scan(&existingMailboxID); insErr != nil {
 					return AdminRecord{}, insErr
 				}
@@ -878,6 +903,13 @@ func (s *pgAdminStore) UpdateAdmin(ctx context.Context, targetID int64, in Admin
 }
 
 func (s *pgAdminStore) ResetAdminPassword(ctx context.Context, targetID int64, passwordHash string) error {
+	return s.ResetAdminPasswords(ctx, targetID, passwordHash, passwordHash)
+}
+
+func (s *pgAdminStore) ResetAdminPasswords(ctx context.Context, targetID int64, passwordHash, mailboxHash string) error {
+	if mailboxHash == "" {
+		mailboxHash = passwordHash
+	}
 	tx, err := s.pool.PlatformTx(ctx)
 	if err != nil {
 		return err
@@ -904,7 +936,7 @@ func (s *pgAdminStore) ResetAdminPassword(ctx context.Context, targetID int64, p
 		 FROM identity.admin_profiles ap
 		 WHERE ap.user_id = $1
 		   AND ap.mailbox_id = m.id`,
-		targetID, passwordHash,
+		targetID, mailboxHash,
 	); err != nil {
 		return err
 	}

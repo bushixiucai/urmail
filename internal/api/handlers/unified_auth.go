@@ -82,11 +82,29 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 	if h.Mailbox != nil && h.Mailbox.Auth != nil {
 		tenantID, mailboxID, canonical, hash, err := h.Mailbox.Auth.Lookup(ctx, email)
 		if err == nil {
-			matches, verifyErr := domainMail.VerifyPasswordContext(ctx, password, hash)
-			if verifyErr != nil {
-				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "RATE_LIMITED", "mailbox_id": mailboxID})
-				authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
-				return
+			var matches bool
+			if strings.HasPrefix(hash, "{SHA512-CRYPT}") {
+				var verifyErr error
+				matches, verifyErr = domainMail.VerifyPasswordContext(ctx, password, hash)
+				if verifyErr != nil {
+					recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "RATE_LIMITED", "mailbox_id": mailboxID})
+					authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
+					return
+				}
+			} else {
+				var available bool
+				matches, available = panelPasswordMatches(c, password, hash)
+				if !available {
+					return
+				}
+				if matches {
+					if upgradedHash, hErr := domainMail.HashPasswordContext(ctx, password); hErr == nil {
+						hash = upgradedHash
+						if h.PlatformPool != nil {
+							_ = h.upgradeMailboxPasswordHash(ctx, tenantID, mailboxID, upgradedHash)
+						}
+					}
+				}
 			}
 			if !matches {
 				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS", "mailbox_id": mailboxID})
@@ -556,4 +574,25 @@ func recordPlatformAudit(ctx context.Context, pool *db.Pool, c *gin.Context, ten
 	}); err != nil {
 		middleware.RecordAuditFailure(false)
 	}
+}
+
+func (h *UnifiedAuthHandler) upgradeMailboxPasswordHash(ctx context.Context, tenantID, mailboxID int64, newHash string) error {
+	if h == nil || h.PlatformPool == nil || mailboxID <= 0 || !strings.HasPrefix(newHash, "{SHA512-CRYPT}") {
+		return nil
+	}
+	if tenantID <= 0 {
+		tenantID = 1
+	}
+	tx, err := h.PlatformPool.TenantTx(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx,
+		`UPDATE public.mailboxes SET password_hash = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3`,
+		newHash, mailboxID, tenantID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

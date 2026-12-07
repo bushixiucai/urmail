@@ -375,4 +375,40 @@ func TestUnifiedLogin(t *testing.T) {
 			t.Fatalf("expected old admin session deleted, got %d remaining", len(authStore.sessions))
 		}
 	})
+
+	t.Run("backfilled argon2id mailbox hash authenticates and upgrades session hash", func(t *testing.T) {
+		argonHash, err := panelpassword.Hash("correct-horse-battery")
+		if err != nil {
+			t.Fatalf("hash panel password: %v", err)
+		}
+		sessions := &stubUnifiedMailboxSessions{}
+		h := &UnifiedAuthHandler{
+			Mailbox: &MailboxNativeHandler{
+				Auth: &stubUnifiedMailboxAuth{
+					tenantID:  1,
+					mailboxID: 92,
+					address:   "ops@example.com",
+					hash:      argonHash,
+				},
+				Sessions: sessions,
+			},
+		}
+		r := gin.New()
+		h.RegisterRoutes(r)
+
+		body, _ := json.Marshal(map[string]string{
+			"email":    "ops@example.com",
+			"password": "correct-horse-battery",
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 for backfilled argon2id mailbox, got %d: %s", w.Code, w.Body.String())
+		}
+		if sessions.created != 1 {
+			t.Fatalf("expected mailbox session created, got %d", sessions.created)
+		}
+	})
 }
