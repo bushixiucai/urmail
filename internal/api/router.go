@@ -237,6 +237,11 @@ func New(opts Options) *gin.Engine {
 		SigningKey:   themePreviewKey,
 		CoreVersion:  opts.Version,
 	}
+	appearanceHandler := &handlers.AppearanceHandler{
+		PlatformPool:   opts.PlatformPool,
+		StepUpVerifier: handlers.NewLocalStepUpVerifier(),
+		CoreVersion:    opts.Version,
+	}
 
 	// Authentication runs against the platform pool: users, sessions and
 	// tenants are covered by RLS, and the platform role bypasses it. All
@@ -311,6 +316,7 @@ func New(opts Options) *gin.Engine {
 	auditHandler := handlers.NewAuditHandler(appQueries)
 	complianceGrantHandler := &handlers.ComplianceGrantHandler{Store: appQueries}
 	brandingHandler := handlers.NewBrandingHandler(platformQueries)
+	brandingHandler.Pool = opts.PlatformPool
 	brandingHandler.PrimaryHost = opts.MyHostname
 	brandingHandler.AppName = opts.AppName
 	brandingHandler.Reconcile = opts.Reconcile
@@ -645,6 +651,7 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/themes/public/login-skin", themeBootstrapHandler.GetPublicLoginSkin)
+		v1.GET("/appearance/assets/:sha256", appearanceHandler.GetAsset)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
@@ -832,6 +839,15 @@ func New(opts Options) *gin.Engine {
 		platformOps.Use(middleware.RequireCSRF())
 		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
 		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
+
+		platformOps.GET("/console/appearance/themes", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListThemes)
+		platformOps.GET("/console/appearance/settings", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.GetSettings)
+		platformOps.PUT("/console/appearance/draft", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.SaveDraft)
+		platformOps.POST("/console/appearance/publish", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.Publish)
+		platformOps.POST("/console/appearance/discard", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DiscardDraft)
+		platformOps.POST("/console/appearance/reset-inheritance", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.ResetInheritance)
+		platformOps.POST("/console/appearance/assets", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.UploadAsset)
+		platformOps.GET("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListMigrationReports)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {

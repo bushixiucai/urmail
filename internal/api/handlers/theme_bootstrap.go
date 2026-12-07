@@ -81,6 +81,7 @@ type ThemeBootstrapHandler struct {
 	PlatformPool      *db.Pool
 	Themes            *theme.Service
 	ThemeStore        theme.Store
+	AppearanceStore   theme.AppearanceStore
 	PluginStore       ThemePluginStore
 	DomainResolver    ThemeDomainResolver
 	BrandResolver     ThemeBrandResolver
@@ -89,6 +90,69 @@ type ThemeBootstrapHandler struct {
 	AppName           string
 	PrimaryHost       string
 	CoreVersion       string
+}
+
+func (h *ThemeBootstrapHandler) appearanceStore() theme.AppearanceStore {
+	if h == nil {
+		return nil
+	}
+	if h.AppearanceStore != nil {
+		return h.AppearanceStore
+	}
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return theme.NewPGStore(h.PlatformPool.Pool)
+	}
+	return nil
+}
+
+func (h *ThemeBootstrapHandler) resolveAppearance(ctx context.Context, domainID int64, themeID string) (theme.SiteIdentity, theme.ThemeOptionsPayload, gin.H) {
+	aStore := h.appearanceStore()
+	if aStore == nil {
+		return theme.SiteIdentity{}, theme.MergeThemeOptions(), gin.H{
+			"enabled":   false,
+			"theme_ids": []string{},
+		}
+	}
+
+	var platformSettings, domainSettings theme.AppearanceSettingsRecord
+	if ps, err := aStore.GetAppearanceSettings(ctx, theme.ScopePlatform, nil); err == nil {
+		platformSettings = ps
+	}
+	if domainID > 0 {
+		if ds, err := aStore.GetAppearanceSettings(ctx, theme.ScopeDomain, &domainID); err == nil {
+			domainSettings = ds
+		}
+	}
+
+	identity := theme.MergeSiteIdentity(platformSettings.Identity, domainSettings.Identity)
+
+	var platformOpts, domainOpts theme.ThemeOptionsRecord
+	if themeID != "" {
+		if po, err := aStore.GetThemeOptions(ctx, theme.ScopePlatform, nil, themeID); err == nil {
+			platformOpts = po
+		}
+		if domainID > 0 {
+			if do, err := aStore.GetThemeOptions(ctx, theme.ScopeDomain, &domainID, themeID); err == nil {
+				domainOpts = do
+			}
+		}
+	}
+	options := theme.MergeThemeOptions(platformOpts.Options, domainOpts.Options)
+
+	ucEnabled := platformSettings.UserChoiceEnabled
+	ucThemeIDs := platformSettings.UserChoiceThemeIDs
+	if domainID > 0 && domainSettings.Scope == theme.ScopeDomain && (domainSettings.UserChoiceEnabled || len(domainSettings.UserChoiceThemeIDs) > 0) {
+		ucEnabled = domainSettings.UserChoiceEnabled
+		ucThemeIDs = domainSettings.UserChoiceThemeIDs
+	}
+	if ucThemeIDs == nil {
+		ucThemeIDs = []string{}
+	}
+
+	return identity, options, gin.H{
+		"enabled":   ucEnabled,
+		"theme_ids": ucThemeIDs,
+	}
 }
 
 func (h *ThemeBootstrapHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
@@ -232,8 +296,13 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 		}
 	}
 
+	identity, options, userChoice := h.resolveAppearance(ctx, domainID, resolved.ID)
+
 	c.JSON(http.StatusOK, gin.H{
 		"theme":        resolved,
+		"identity":     identity,
+		"options":      options,
+		"user_choice":  userChoice,
 		"ui_slots":     uiSlots,
 		"capabilities": capabilities,
 	})
@@ -418,11 +487,17 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 		CSPHeader: resolved.CSPHeader,
 	}
 
+	identity, options, _ := h.resolveAppearance(ctx, domainID, resolved.ID)
+
 	c.JSON(http.StatusOK, gin.H{
-		"domain": resolvedDomain,
-		"skin":   skin,
-		"tokens": tokens,
-		"brand":  brand,
+		"domain":           resolvedDomain,
+		"skin":             skin,
+		"tokens":           tokens,
+		"brand":            brand,
+		"identity":         identity,
+		"login_background": options.LoginBackground,
+		"login_tagline":    options.LoginTagline,
+		"options":          options,
 	})
 }
 

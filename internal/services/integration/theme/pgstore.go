@@ -14,7 +14,8 @@ import (
 )
 
 // PGStore implements Store against PostgreSQL integration.themes,
-// integration.theme_packages, integration.theme_assignments, and
+// integration.theme_packages, integration.appearance_settings,
+// integration.theme_options, integration.appearance_assets, and
 // integration.plugin_trusted_publishers.
 type PGStore struct {
 	pool *pgxpool.Pool
@@ -414,10 +415,10 @@ func (s *PGStore) AssignTheme(ctx context.Context, scope string, domainID *int64
 	switch scope {
 	case ScopePlatform:
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.theme_assignments (scope, domain_id, theme_id)
-			 VALUES ('platform', NULL, $1)
+			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id, published_at, updated_at)
+			 VALUES ('platform', NULL, $1, now(), now())
 			 ON CONFLICT (scope) WHERE scope = 'platform'
-			 DO UPDATE SET theme_id = EXCLUDED.theme_id`,
+			 DO UPDATE SET theme_id = EXCLUDED.theme_id, draft_theme_id = NULL, updated_at = now()`,
 			themeID,
 		); err != nil {
 			return err
@@ -427,10 +428,10 @@ func (s *PGStore) AssignTheme(ctx context.Context, scope string, domainID *int64
 			return ErrInvalidScope
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.theme_assignments (scope, domain_id, theme_id)
-			 VALUES ('domain', $1, $2)
+			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id, published_at, updated_at)
+			 VALUES ('domain', $1, $2, now(), now())
 			 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL
-			 DO UPDATE SET theme_id = EXCLUDED.theme_id`,
+			 DO UPDATE SET theme_id = EXCLUDED.theme_id, draft_theme_id = NULL, updated_at = now()`,
 			*domainID, themeID,
 		); err != nil {
 			return err
@@ -462,7 +463,7 @@ func (s *PGStore) GetThemeAssignment(ctx context.Context, scope string, domainID
 	case ScopePlatform:
 		err = s.pool.QueryRow(ctx,
 			`SELECT scope, domain_id, theme_id
-			 FROM integration.theme_assignments
+			 FROM integration.appearance_settings
 			 WHERE scope = 'platform'`,
 		).Scan(&out.Scope, &out.DomainID, &out.ThemeID)
 	case ScopeDomain:
@@ -471,7 +472,7 @@ func (s *PGStore) GetThemeAssignment(ctx context.Context, scope string, domainID
 		}
 		err = s.pool.QueryRow(ctx,
 			`SELECT scope, domain_id, theme_id
-			 FROM integration.theme_assignments
+			 FROM integration.appearance_settings
 			 WHERE scope = 'domain' AND domain_id = $1`,
 			*domainID,
 		).Scan(&out.Scope, &out.DomainID, &out.ThemeID)
@@ -491,7 +492,7 @@ func (s *PGStore) ListThemeAssignments(ctx context.Context) ([]ThemeAssignmentRe
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT scope, domain_id, theme_id
-		 FROM integration.theme_assignments
+		 FROM integration.appearance_settings
 		 ORDER BY scope ASC, domain_id ASC NULLS FIRST`,
 	)
 	if err != nil {

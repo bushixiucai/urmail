@@ -20,9 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -43,10 +45,12 @@ type BrandingStore interface {
 
 // BrandingHandler resolves visual branding and manages authorized host bindings.
 type BrandingHandler struct {
-	Store       BrandingStore
-	PrimaryHost string
-	AppName     string
-	Reconcile   ReconcileTrigger
+	Store           BrandingStore
+	Pool            *db.Pool
+	AppearanceStore theme.AppearanceStore
+	PrimaryHost     string
+	AppName         string
+	Reconcile       ReconcileTrigger
 
 	// PublicReads serves the public branding reads on the slice runtime
 	// (SQLite, application-layer tenant binding). nil on the PG engine,
@@ -96,6 +100,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 	// brand read path dead code there. PG engine keeps Store!=nil and behaves
 	// exactly as before; dual-nil still returns the hardcoded fallback.
 	if h.Store == nil && h.PublicReads == nil {
+		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
 		return
 	}
@@ -121,6 +126,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		c.Request = c.Request.WithContext(isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform}))
 		q = requestStore(c, h.Store)
 	default:
+		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
 		return
 	}
@@ -163,6 +169,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		}
 	}
 	if !found {
+		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
 		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
 		return
 	}
@@ -189,7 +196,45 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 	if primary != nil && !validBrandThemeValue("primary", *primary) {
 		primary = nil
 	}
-	c.JSON(http.StatusOK, gin.H{"brand": PublicBrand{Slug: row.Slug, Name: row.Name, MailHost: h.PrimaryHost, Theme: theme, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}, "source": source})
+	out := PublicBrand{Slug: row.Slug, Name: row.Name, MailHost: h.PrimaryHost, Theme: theme, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}
+	h.overlayPlatformAppearance(c.Request.Context(), &out)
+	c.JSON(http.StatusOK, gin.H{"brand": out, "source": source})
+}
+
+func (h *BrandingHandler) overlayPlatformAppearance(ctx context.Context, brand *PublicBrand) {
+	if h == nil || brand == nil {
+		return
+	}
+	aStore := h.AppearanceStore
+	if aStore == nil && h.Pool != nil && h.Pool.Pool != nil {
+		aStore = theme.NewPGStore(h.Pool.Pool)
+	}
+	if aStore == nil {
+		return
+	}
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	settings, err := aStore.GetAppearanceSettings(pctx, theme.ScopePlatform, nil)
+	if err != nil {
+		return
+	}
+	if name := strings.TrimSpace(settings.Identity.SiteName); name != "" {
+		brand.Name = name
+	}
+	if logo := strings.TrimSpace(settings.Identity.LogoURL); logo != "" {
+		brand.LogoURL = &logo
+	} else if sha := strings.TrimSpace(settings.Identity.LogoAssetSHA256); sha != "" {
+		u := "/api/v1/appearance/assets/" + sha
+		brand.LogoURL = &u
+	}
+	if fav := strings.TrimSpace(settings.Identity.FaviconURL); fav != "" {
+		brand.FaviconURL = &fav
+	} else if sha := strings.TrimSpace(settings.Identity.FaviconAssetSHA); sha != "" {
+		u := "/api/v1/appearance/assets/" + sha
+		brand.FaviconURL = &u
+	}
+	if primary := strings.TrimSpace(settings.Identity.PrimaryColorLight); primary != "" {
+		brand.PrimaryColor = &primary
+	}
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)

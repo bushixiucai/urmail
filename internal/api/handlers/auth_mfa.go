@@ -611,6 +611,27 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 	})
 }
 
+// ValidateStepUpToken checks a previously issued step-up token for userID and
+// returns its auth method when valid.
+func ValidateStepUpToken(userID int64, tok string) (string, bool) {
+	tok = strings.TrimSpace(tok)
+	if userID <= 0 || tok == "" {
+		return "", false
+	}
+	now := time.Now().UTC()
+	stepUpMu.Lock()
+	entry, exists := stepUpTokens[tok]
+	if exists && !now.Before(entry.ExpiresAt) {
+		delete(stepUpTokens, tok)
+		exists = false
+	}
+	stepUpMu.Unlock()
+	if !exists || entry.UserID != userID {
+		return "", false
+	}
+	return entry.AuthMethod, true
+}
+
 // VerifyStepUp validates a previously issued step-up token for the authenticated user.
 func (h *AuthHandler) VerifyStepUp(c *gin.Context) {
 	userID, ok := middleware.GetUserID(c)
