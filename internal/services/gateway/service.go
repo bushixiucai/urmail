@@ -47,7 +47,6 @@ type Options struct {
 	ClientBFF           *ClientBFFHandler
 	MCP                 *mcp.Server
 	MCPResourceBaseURL  string
-	Shadow              *ShadowComparator
 	UrmaildTransport    http.RoundTripper
 }
 
@@ -64,7 +63,6 @@ type Service struct {
 	clientBFF          *ClientBFFHandler
 	mcpServer          *mcp.Server
 	mcpResourceBaseURL string
-	shadow             *ShadowComparator
 	pool               *pgxpool.Pool
 	platformPool       *pgxpool.Pool
 	relay              *outbox.Relay
@@ -146,7 +144,6 @@ func New(opts Options) (*Service, error) {
 		clientBFF:          clientBFF,
 		mcpServer:          mcpServer,
 		mcpResourceBaseURL: opts.MCPResourceBaseURL,
-		shadow:             opts.Shadow,
 		urmaildTransport:   opts.UrmaildTransport,
 		pool:               pool,
 		platformPool:       platformPool,
@@ -311,9 +308,6 @@ func (s *Service) buildRouter() *gin.Engine {
 			}
 
 			v1 := r.Group("/api/v1")
-			if s.shadow != nil {
-				v1.Use(s.shadow.Middleware())
-			}
 			v1.Any("/*path", func(c *gin.Context) {
 				if s.openAPI != nil && s.signer != nil && strings.TrimSpace(c.GetHeader("X-UrMail-Principal")) == "" {
 					if p, ok := s.tryResolvePrincipal(c); ok {
