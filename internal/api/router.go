@@ -616,6 +616,12 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
+			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
+				PlatformPool: opts.PlatformPool,
+				CoreVersion:  opts.Version,
+			}
+			mailboxAuthed.GET("/preferences/appearance", mailboxAppearancePrefsHandler.Get)
+			mailboxAuthed.PUT("/preferences/appearance", mailboxAppearancePrefsHandler.Put)
 			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
 			if bridgeSecret == "" {
 				bridgeSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))

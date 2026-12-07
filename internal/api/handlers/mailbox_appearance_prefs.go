@@ -1,0 +1,358 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
+)
+
+const mailboxAppearancePrefsKey = "appearance"
+
+var structuralAppearanceKeys = map[string]bool{
+	"sidebar":             true,
+	"list_row":            true,
+	"reading_pane":        true,
+	"compose":             true,
+	"topbar":              true,
+	"radius":              true,
+	"font_stack":          true,
+	"layout":              true,
+	"login_background":    true,
+	"login_tagline":       true,
+	"identity":            true,
+	"site_name":           true,
+	"logo_url":            true,
+	"favicon_url":         true,
+	"primary_color_light": true,
+	"primary_color_dark":  true,
+	"color_mode_default":  true,
+	"color_mode_locked":   true,
+	"density_default":     true,
+	"custom":              true,
+}
+
+var allowedAppearancePrefKeys = map[string]bool{
+	"theme_id":         true,
+	"theme_mode":       true,
+	"density":          true,
+	"split_mode":       true,
+	"mail_paper_light": true,
+}
+
+// MailboxAppearancePrefsHandler serves per-mailbox non-structural appearance preferences
+// synced via mailbox_settings.preferences["appearance"].
+type MailboxAppearancePrefsHandler struct {
+	PlatformPool    *db.Pool
+	SettingsStore   MailboxSelfSettingsStore
+	Themes          *theme.Service
+	ThemeStore      theme.Store
+	AppearanceStore theme.AppearanceStore
+	DomainResolver  ThemeDomainResolver
+	CoreVersion     string
+}
+
+func (h *MailboxAppearancePrefsHandler) settingsStore() MailboxSelfSettingsStore {
+	if h == nil {
+		return nil
+	}
+	if h.SettingsStore != nil {
+		return h.SettingsStore
+	}
+	if h.PlatformPool != nil {
+		return StoreMailboxSelfSettings{Pool: h.PlatformPool}
+	}
+	return nil
+}
+
+func (h *MailboxAppearancePrefsHandler) appearanceStore() theme.AppearanceStore {
+	if h == nil {
+		return nil
+	}
+	if h.AppearanceStore != nil {
+		return h.AppearanceStore
+	}
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return theme.NewPGStore(h.PlatformPool.Pool)
+	}
+	return nil
+}
+
+func (h *MailboxAppearancePrefsHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
+	if h == nil {
+		return nil, nil
+	}
+	tStore := h.ThemeStore
+	if tStore == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		tStore = theme.NewPGStore(h.PlatformPool.Pool)
+	}
+	tSvc := h.Themes
+	if tSvc == nil && tStore != nil {
+		tSvc = theme.NewService(tStore)
+		if strings.TrimSpace(h.CoreVersion) != "" {
+			tSvc.SetCoreVersion(h.CoreVersion)
+		}
+	}
+	return tSvc, tStore
+}
+
+func (h *MailboxAppearancePrefsHandler) domainResolver() ThemeDomainResolver {
+	if h != nil && h.DomainResolver != nil {
+		return h.DomainResolver
+	}
+	var pool *db.Pool
+	if h != nil {
+		pool = h.PlatformPool
+	}
+	return &pgThemeDomainResolver{pool: pool}
+}
+
+// Get handles GET /api/v1/mailbox/preferences/appearance.
+func (h *MailboxAppearancePrefsHandler) Get(c *gin.Context) {
+	sess, ok := middleware.GetMailboxSession(c)
+	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	sStore := h.settingsStore()
+	if sStore == nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	settings, err := sStore.Settings(c.Request.Context(), sess.TenantID, sess.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	prefs := extractAppearancePrefs(settings.Preferences)
+	c.JSON(http.StatusOK, gin.H{
+		"preferences": prefs,
+		"version":     settings.Version,
+	})
+}
+
+// Put handles PUT /api/v1/mailbox/preferences/appearance.
+func (h *MailboxAppearancePrefsHandler) Put(c *gin.Context) {
+	sess, ok := middleware.GetMailboxSession(c)
+	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	sStore := h.settingsStore()
+	if sStore == nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+
+	var rawBody map[string]json.RawMessage
+	if err := c.ShouldBindJSON(&rawBody); err != nil || rawBody == nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	for key := range rawBody {
+		if structuralAppearanceKeys[key] {
+			authError(c, http.StatusBadRequest, "APPEARANCE_STRUCTURAL_OVERRIDE_FORBIDDEN")
+			return
+		}
+		if !allowedAppearancePrefKeys[key] {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+	}
+
+	prefs, ok := parseUserAppearancePrefs(rawBody)
+	if !ok {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	domainID, _, _ := h.domainResolver().ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
+	aStore := h.appearanceStore()
+	tSvc, _ := h.themeServiceAndStore()
+
+	_, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
+
+	if prefs.ThemeID != "" {
+		if !ucEnabled || !slices.Contains(ucThemeIDs, prefs.ThemeID) {
+			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
+			return
+		}
+		rec, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
+		if !valid || effectiveThemeType(rec) != theme.ThemeTypeSkin {
+			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
+			return
+		}
+	}
+
+	effectiveThemeID := prefs.ThemeID
+	if effectiveThemeID == "" {
+		if tSvc != nil {
+			if resolved, err := tSvc.ResolveThemeForDomain(ctx, domainID, false); err == nil && resolved.ID != "" {
+				effectiveThemeID = resolved.ID
+			}
+		}
+		if effectiveThemeID == "" {
+			effectiveThemeID = theme.BuiltinVellumID
+		}
+	}
+
+	options := resolveThemeOptions(ctx, aStore, domainID, effectiveThemeID)
+	if options.ColorModeLocked != nil && *options.ColorModeLocked &&
+		prefs.ThemeMode != "" && prefs.ThemeMode != options.ColorModeDefault {
+		authError(c, http.StatusForbidden, "APPEARANCE_COLOR_MODE_LOCKED")
+		return
+	}
+
+	nextVersion, err := h.saveAppearancePrefs(c.Request.Context(), sStore, sess.TenantID, sess.MailboxID, prefs)
+	if errors.Is(err, ErrSettingsConflict) {
+		authError(c, http.StatusConflict, "MAILBOX_SETTINGS_VERSION_CONFLICT")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"preferences": prefs,
+		"version":     nextVersion,
+	})
+}
+
+func (h *MailboxAppearancePrefsHandler) saveAppearancePrefs(
+	ctx context.Context,
+	sStore MailboxSelfSettingsStore,
+	tenantID, mailboxID int64,
+	prefs theme.UserAppearancePrefs,
+) (int64, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		existing, err := sStore.Settings(ctx, tenantID, mailboxID)
+		if err != nil {
+			return 0, err
+		}
+		merged, err := mergeAppearancePrefsIntoJSON(existing.Preferences, prefs)
+		if err != nil {
+			return 0, err
+		}
+		nextVersion, saveErr := sStore.SaveSettings(ctx, MailboxSettingsSave{
+			TenantID:         tenantID,
+			MailboxID:        mailboxID,
+			DisplayName:      existing.DisplayName,
+			SignatureText:    existing.SignatureText,
+			SignatureHTML:    existing.SignatureHTML,
+			Preferences:      merged,
+			IdentityProfiles: existing.IdentityProfiles,
+			ExpectedVersion:  existing.Version,
+		})
+		if errors.Is(saveErr, ErrSettingsConflict) && attempt == 0 {
+			continue
+		}
+		return nextVersion, saveErr
+	}
+	return 0, ErrSettingsConflict
+}
+
+func parseUserAppearancePrefs(rawBody map[string]json.RawMessage) (theme.UserAppearancePrefs, bool) {
+	var prefs theme.UserAppearancePrefs
+	if raw, ok := rawBody["theme_id"]; ok && !isNullJSON(raw) {
+		var val string
+		if json.Unmarshal(raw, &val) != nil {
+			return theme.UserAppearancePrefs{}, false
+		}
+		prefs.ThemeID = strings.TrimSpace(val)
+	}
+	if raw, ok := rawBody["theme_mode"]; ok && !isNullJSON(raw) {
+		var val string
+		if json.Unmarshal(raw, &val) != nil {
+			return theme.UserAppearancePrefs{}, false
+		}
+		val = strings.TrimSpace(val)
+		if val != "" && !slices.Contains([]string{"light", "dark", "system"}, val) {
+			return theme.UserAppearancePrefs{}, false
+		}
+		prefs.ThemeMode = val
+	}
+	if raw, ok := rawBody["density"]; ok && !isNullJSON(raw) {
+		var val string
+		if json.Unmarshal(raw, &val) != nil {
+			return theme.UserAppearancePrefs{}, false
+		}
+		val = strings.TrimSpace(val)
+		if val != "" && !slices.Contains([]string{"compact", "comfortable", "list_only"}, val) {
+			return theme.UserAppearancePrefs{}, false
+		}
+		prefs.Density = val
+	}
+	if raw, ok := rawBody["split_mode"]; ok && !isNullJSON(raw) {
+		var val string
+		if json.Unmarshal(raw, &val) != nil {
+			return theme.UserAppearancePrefs{}, false
+		}
+		val = strings.TrimSpace(val)
+		if val != "" && !slices.Contains([]string{"vertical", "horizontal"}, val) {
+			return theme.UserAppearancePrefs{}, false
+		}
+		prefs.SplitMode = val
+	}
+	if raw, ok := rawBody["mail_paper_light"]; ok && !isNullJSON(raw) {
+		var val bool
+		if json.Unmarshal(raw, &val) != nil {
+			return theme.UserAppearancePrefs{}, false
+		}
+		prefs.MailPaperLight = &val
+	}
+	return prefs, true
+}
+
+func isNullJSON(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+func extractAppearancePrefs(raw json.RawMessage) theme.UserAppearancePrefs {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return theme.UserAppearancePrefs{}
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
+		return theme.UserAppearancePrefs{}
+	}
+	appRaw, ok := obj[mailboxAppearancePrefsKey]
+	if !ok || isNullJSON(appRaw) {
+		return theme.UserAppearancePrefs{}
+	}
+	var prefs theme.UserAppearancePrefs
+	if json.Unmarshal(appRaw, &prefs) != nil {
+		return theme.UserAppearancePrefs{}
+	}
+	return prefs
+}
+
+func mergeAppearancePrefsIntoJSON(existingRaw json.RawMessage, prefs theme.UserAppearancePrefs) (json.RawMessage, error) {
+	prefsMap := make(map[string]json.RawMessage)
+	if trimmed := bytes.TrimSpace(existingRaw); len(trimmed) > 0 {
+		var existing map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &existing) == nil && existing != nil {
+			prefsMap = existing
+		}
+	}
+	appBytes, err := json.Marshal(prefs)
+	if err != nil {
+		return nil, err
+	}
+	prefsMap[mailboxAppearancePrefsKey] = appBytes
+	return json.Marshal(prefsMap)
+}
