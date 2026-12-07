@@ -10,7 +10,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 const (

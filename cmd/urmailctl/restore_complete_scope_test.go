@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -14,6 +19,143 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
+
+var (
+	ops009PGBinResolved bool
+	ops009PGBin         struct {
+		dump, restore, psql string
+	}
+)
+
+func ops009RequireBinaries(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"pg_dump", "pg_restore", "psql"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip("PostgreSQL utilities unavailable; skipping OPS-009 drill")
+		}
+	}
+	if !ops009PGBinResolved {
+		dump, _ := exec.LookPath("pg_dump")
+		restore, _ := exec.LookPath("pg_restore")
+		psql, _ := exec.LookPath("psql")
+		ops009PGBin.dump, ops009PGBin.restore, ops009PGBin.psql = dump, restore, psql
+		ops009PGBinResolved = true
+	}
+}
+
+func ops009RoleURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	q.Set("role", "urmail_migrate")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func ops009PSToolURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	if role := q.Get("role"); role != "" {
+		q.Del("role")
+		options := "-c role=" + role
+		if existing := q.Get("options"); existing != "" {
+			options = existing + " " + options
+		}
+		q.Set("options", options)
+	}
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+	return u.String()
+}
+
+func ops009Release(t *testing.T, dsn string) bool {
+	t.Helper()
+	pool, err := db.OpenPlatform(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.PlatformTx(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var released bool
+	if err = tx.QueryRow(context.Background(), "SELECT urmail_release_restore_quarantine()").Scan(&released); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return released
+}
+
+func ops009RestoreDatabaseArchive(ctx context.Context, dsn, dump, workDir string) error {
+	list := exec.CommandContext(ctx, ops009PGBin.restore, "--list", "--", dump)
+	var toc restoreTOCBuffer
+	list.Stdout = &toc
+	list.Stderr = io.Discard
+	if err := list.Run(); err != nil {
+		return fmt.Errorf("read restore object list: %w", err)
+	}
+	filtered, err := db.FilterRestoreTOC(toc.String())
+	if err != nil {
+		return err
+	}
+	listPath := filepath.Join(workDir, "ops009-restore.list")
+	if err = os.WriteFile(listPath, []byte(filtered), 0o600); err != nil {
+		return err
+	}
+	sqlPath := filepath.Join(workDir, "ops009-restore.sql")
+	producer := exec.CommandContext(ctx, ops009PGBin.restore, "--no-owner", "--use-list", listPath, "--file=-", "--", dump)
+	var sqlBuffer bytes.Buffer
+	producer.Stdout = &sqlBuffer
+	producer.Stderr = io.Discard
+	if err = producer.Run(); err != nil {
+		return fmt.Errorf("prepare complete restore SQL: %w", err)
+	}
+	full := db.RestoreSQLPrefix + sqlBuffer.String() + "\nCOMMIT;\n"
+	if err = os.WriteFile(sqlPath, []byte(full), 0o600); err != nil {
+		return err
+	}
+	consumer := exec.CommandContext(ctx, ops009PGBin.psql, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file", sqlPath, "--dbname", ops009PSToolURL(ops009RoleURL(dsn)))
+	var stderr bytes.Buffer
+	consumer.Stderr = &stderr
+	if err = consumer.Run(); err != nil {
+		return fmt.Errorf("atomic database restore failed; writers remain quarantined: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func ops009RestorePipeline(t *testing.T, dsn, dump, restoreID string) {
+	t.Helper()
+	ctx := context.Background()
+	work := t.TempDir()
+	if err := ops009RestoreDatabaseArchive(ctx, dsn, dump, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinalizeRestore(ctx, ops009RoleURL(dsn), restoreID); err != nil {
+		t.Fatal(err)
+	}
+	migrator, err := db.NewMigrator(ops009RoleURL(dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = migrator.Close() }()
+	if err = migrator.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.HoldRestoredSideEffects(ctx, ops009RoleURL(dsn), restoreID); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyRuntimePrivileges(ctx, ops009RoleURL(dsn)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type completeScopeRunner struct{ dump, config, mail, queue string }
 

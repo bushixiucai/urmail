@@ -15,13 +15,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/sieve"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -40,23 +39,23 @@ type forwardingTargetView struct {
 	LastError       string     `json:"last_error,omitempty"`
 }
 
-func toForwardingTargetView(id int64, targetEmail string, verifiedAt, verifyExpiresAt, lastForwardedAt pgtype.Timestamptz, lastError string) forwardingTargetView {
+func toForwardingTargetView(id int64, targetEmail string, verifiedAt, verifyExpiresAt, lastForwardedAt int64, lastError string) forwardingTargetView {
 	v := forwardingTargetView{
 		ID:          id,
 		TargetEmail: targetEmail,
-		Verified:    verifiedAt.Valid,
+		Verified:    verifiedAt > 0,
 		LastError:   lastError,
 	}
-	if verifiedAt.Valid {
-		t := verifiedAt.Time.UTC()
+	if verifiedAt > 0 {
+		t := time.UnixMicro(verifiedAt).UTC()
 		v.VerifiedAt = &t
 	}
-	if verifyExpiresAt.Valid {
-		t := verifyExpiresAt.Time.UTC()
+	if verifyExpiresAt > 0 {
+		t := time.UnixMicro(verifyExpiresAt).UTC()
 		v.VerifyExpiresAt = &t
 	}
-	if lastForwardedAt.Valid {
-		t := lastForwardedAt.Time.UTC()
+	if lastForwardedAt > 0 {
+		t := time.UnixMicro(lastForwardedAt).UTC()
 		v.LastForwardedAt = &t
 	}
 	return v
@@ -161,7 +160,7 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 	alreadyPresent := false
 	for _, item := range existing {
 		if item.TargetEmail == target {
-			if item.VerifiedAt.Valid {
+			if item.VerifiedAt > 0 {
 				c.JSON(http.StatusOK, gin.H{"target": toForwardingTargetView(item.ID, item.TargetEmail, item.VerifiedAt, item.VerifyExpiresAt, item.LastForwardedAt, item.LastError)})
 				return
 			}
@@ -182,12 +181,12 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 		return
 	}
 
-	var verifiedAt pgtype.Timestamptz
-	var expiresAt pgtype.Timestamptz
+	var verifiedAt int64
+	var expiresAt int64
 	var codeHash string
 	var plainCode string
 	if sameTenantActive {
-		verifiedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		verifiedAt = time.Now().UTC().UnixMicro()
 	} else {
 		plainCode, err = generateSixDigitCode()
 		if err != nil {
@@ -195,7 +194,7 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 			return
 		}
 		codeHash = hashVerificationCode(plainCode)
-		expiresAt = pgtype.Timestamptz{Time: time.Now().UTC().Add(forwardingCodeTTL), Valid: true}
+		expiresAt = time.Now().UTC().Add(forwardingCodeTTL).UnixMicro()
 	}
 
 	row, err := q.PlatformUpsertMailboxForwardingTarget(ctx, storepg.PlatformUpsertMailboxForwardingTargetParams{
@@ -420,7 +419,7 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 	}
 	verified := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		if r.VerifiedAt.Valid {
+		if r.VerifiedAt > 0 {
 			verified[strings.ToLower(r.TargetEmail)] = true
 		}
 	}

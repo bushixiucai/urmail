@@ -210,12 +210,12 @@ func (h *RecallHandler) Preview(c *gin.Context) {
 				authError(c, 503, "ARCHIVE_UNAVAILABLE")
 				return
 			}
-			stored, saveErr := q.StoreRecallReviewPreview(ctx, store.StoreRecallReviewPreviewParams{TenantID: tenant, ActorID: actor, EntryID: source.ID, Token: pgtype.Text{String: uuid.NewString(), Valid: true}, Digest: pgtype.Text{String: digest, Valid: true}, Snapshot: encoded})
+			stored, saveErr := q.StoreRecallReviewPreview(ctx, store.StoreRecallReviewPreviewParams{TenantID: tenant, ActorID: actor, EntryID: source.ID, Token: uuid.NewString(), Digest: digest, Snapshot: encoded})
 			if saveErr != nil {
 				recallProductError(c, saveErr)
 				return
 			}
-			row := stored
+			row := store.RecallRequests(stored)
 			projection := recallPreviewProjection(row)
 			projection["entry_id"] = source.ID
 			if row.Status == "pending" {
@@ -383,7 +383,7 @@ func (h *RecallHandler) confirmReviewed(c *gin.Context) {
 				recallProductError(c, e)
 				return
 			}
-			row := confirmed
+			row := store.RecallRequests(confirmed)
 			if !recallAudit(c, q, tenant, actor, row.ID, "compliance.recall.confirm", gin.H{"epoch": row.AttemptEpoch, "digest": row.PreviewDigest, "copy_keys": target.CopyKeys, "scope": "local_mailbox"}) {
 				return
 			}

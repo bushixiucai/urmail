@@ -15,7 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 func runMailboxPlatformTx(ctx context.Context, pool *db.Pool, fn func(pgx.Tx) error) error {

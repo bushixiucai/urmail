@@ -263,9 +263,7 @@ export function WebmailNavigationRail({
 
   const itemClass = (active: boolean, hasMenu = false) =>
     `w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
-      hasMenu && !isCollapsed
-        ? "group-hover:pr-7 group-focus-within:pr-7"
-        : ""
+      hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
     } ${
       active
         ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold"

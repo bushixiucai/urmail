@@ -72,3 +72,24 @@ if [[ -n "$SIGNING_KEY" ]]; then
 fi
 
 "$GO" "${AI_PACK_ARGS[@]}"
+
+EXT_STAGE="$STAGE_DIR/external-mail"
+mkdir -p "$EXT_STAGE"
+cp "$REPO_ROOT/plugins/external-mail/manifest.json" "$EXT_STAGE/manifest.json"
+GOOS=wasip1 GOARCH=wasm "$GO" build -buildmode=c-shared -trimpath \
+  -o "$EXT_STAGE/plugin.wasm" ./plugins/external-mail
+if [[ -d "$REPO_ROOT/plugins/external-mail/i18n" ]]; then
+  mkdir -p "$EXT_STAGE/i18n"
+  cp -a "$REPO_ROOT/plugins/external-mail/i18n/." "$EXT_STAGE/i18n/"
+fi
+
+EXT_PACK_ARGS=(
+  run ./cmd/urmailctl plugin pack
+  --dir "$EXT_STAGE"
+  --out "$OUT_DIR/external-mail.urplug"
+)
+if [[ -n "$SIGNING_KEY" ]]; then
+  EXT_PACK_ARGS+=(--key "$SIGNING_KEY")
+fi
+
+"$GO" "${EXT_PACK_ARGS[@]}"

@@ -153,3 +153,90 @@ type LogRequest struct {
 	Message string         `json:"message"`
 	Fields  map[string]any `json:"fields,omitempty"`
 }
+
+// IMAPFolder describes a folder returned by mail_imap_op.
+type IMAPFolder struct {
+	Name        string   `json:"name"`
+	Delimiter   string   `json:"delimiter,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	Total       int      `json:"total"`
+	Unread      int      `json:"unread"`
+	UIDValidity uint32   `json:"uid_validity,omitempty"`
+}
+
+// IMAPMessage describes a message header/metadata or body returned by mail_imap_op.
+type IMAPMessage struct {
+	UID            uint32   `json:"uid"`
+	UIDValidity    uint32   `json:"uid_validity,omitempty"`
+	MessageID      string   `json:"message_id,omitempty"`
+	InReplyTo      string   `json:"in_reply_to,omitempty"`
+	Subject        string   `json:"subject,omitempty"`
+	From           string   `json:"from,omitempty"`
+	To             []string `json:"to,omitempty"`
+	Cc             []string `json:"cc,omitempty"`
+	Date           string   `json:"date,omitempty"`
+	InternalDate   string   `json:"internal_date,omitempty"`
+	Flags          []string `json:"flags,omitempty"`
+	SizeBytes      int64    `json:"size_bytes,omitempty"`
+	Read           bool     `json:"read"`
+	Starred        bool     `json:"starred"`
+	HasAttachments bool     `json:"has_attachments,omitempty"`
+	RawB64         string   `json:"raw_b64,omitempty"`
+}
+
+// IMAPOpRequest is passed as JSON to the mail_imap_op host function.
+type IMAPOpRequest struct {
+	Host        string   `json:"host"`
+	Port        int      `json:"port,omitempty"`
+	TLSMode     string   `json:"tls_mode,omitempty"`
+	Username    string   `json:"username"`
+	Password    string   `json:"password,omitempty"`
+	AccessToken string   `json:"access_token,omitempty"`
+	AuthMethod  string   `json:"auth_method,omitempty"`
+	Op          string   `json:"op"`
+	Folder      string   `json:"folder,omitempty"`
+	UID         uint32   `json:"uid,omitempty"`
+	UIDs        []uint32 `json:"uids,omitempty"`
+	SinceUID    uint32   `json:"since_uid,omitempty"`
+	UIDValidity uint32   `json:"uid_validity,omitempty"`
+	Limit       int      `json:"limit,omitempty"`
+	Offset      int      `json:"offset,omitempty"`
+	Read        bool     `json:"read,omitempty"`
+	TimeoutMS   int      `json:"timeout_ms,omitempty"`
+}
+
+// IMAPOpResponse is returned as JSON from the mail_imap_op host function.
+type IMAPOpResponse struct {
+	OK          bool          `json:"ok"`
+	Folders     []IMAPFolder  `json:"folders,omitempty"`
+	Messages    []IMAPMessage `json:"messages,omitempty"`
+	BodyB64     string        `json:"body_b64,omitempty"`
+	UIDs        []uint32      `json:"uids,omitempty"`
+	UIDValidity uint32        `json:"uid_validity,omitempty"`
+	UIDNext     uint32        `json:"uid_next,omitempty"`
+	Total       int           `json:"total,omitempty"`
+	Error       string        `json:"error,omitempty"`
+}
+
+// SMTPSendRequest is passed as JSON to the mail_smtp_send host function.
+type SMTPSendRequest struct {
+	Host          string   `json:"host"`
+	Port          int      `json:"port,omitempty"`
+	TLSMode       string   `json:"tls_mode,omitempty"`
+	Username      string   `json:"username"`
+	Password      string   `json:"password,omitempty"`
+	AccessToken   string   `json:"access_token,omitempty"`
+	AuthMethod    string   `json:"auth_method,omitempty"`
+	From          string   `json:"from"`
+	To            []string `json:"to"`
+	Cc            []string `json:"cc,omitempty"`
+	Bcc           []string `json:"bcc,omitempty"`
+	RawMessageB64 string   `json:"raw_message_b64"`
+	TimeoutMS     int      `json:"timeout_ms,omitempty"`
+}
+
+// SMTPSendResponse is returned as JSON from the mail_smtp_send host function.
+type SMTPSendResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}

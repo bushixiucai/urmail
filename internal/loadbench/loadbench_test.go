@@ -91,11 +91,6 @@ func TestBudgetEnforcement(t *testing.T) {
 	// structured raw line so all runs stay comparable.
 	for _, name := range AllScenarios() {
 		cfg := FullConfig()
-		if name == ScenarioMarketingStep {
-			// The marketing path serializes per tenant by design;
-			// the frozen reference profile uses two workers.
-			cfg.VUs = MarketingVUs
-		}
 		var best Result
 		for attempt := 0; attempt < 3; attempt++ {
 			r := runScenario(t, h, f, name, cfg)
@@ -154,49 +149,5 @@ func TestHarnessDeterminism(t *testing.T) {
 	}
 	if maxP95 > 5*minP95 && maxP95 > 100*time.Millisecond {
 		t.Errorf("p95 spread too wide across runs: min %s max %s", minP95, maxP95)
-	}
-}
-
-// TestIsolationMarketingBurst checks foreground PostgreSQL metadata isolation.
-// It does not measure SMTP, IMAP or native Webmail message reads. A marketing
-// claim burst runs concurrently while mailbox metadata latency is sampled.
-// The mailbox p95 must stay within the frozen isolation budget, proving the
-// independently bounded marketing pool does not starve foreground metadata
-// reads. Actual mail protocol budgets use the isolated runtime journey.
-func TestIsolationMarketingBurst(t *testing.T) {
-	if testing.Short() {
-		t.Skip("isolation proof uses the full profile")
-	}
-	h, f := openFixture(t)
-	// The marketing claim path is platform-scoped, while mailbox list/read
-	// queries are tenant-scoped exactly as the panel handler principal is.
-	// Sharing one platform context here made every mailbox iteration fail in
-	// the isolation layer before any SQL ran (error_rate 1.0000 at ~4µs).
-	platformCtx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	tenantCtx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: f.TenantID})
-	mailOp, err := h.Scenario(tenantCtx, ScenarioMailboxListRead, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	marketingOp, err := h.Scenario(platformCtx, ScenarioMarketingStep, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	window := 10 * time.Second
-	burstDone := make(chan Result, 1)
-	go func() {
-		burstDone <- h.Run(platformCtx, ScenarioMarketingStep, Config{VUs: FullVUs, Duration: window}, marketingOp)
-	}()
-	sample := h.Run(tenantCtx, ScenarioMailboxListRead, Config{VUs: 4, Duration: window}, mailOp)
-	burst := <-burstDone
-
-	if burst.Count == 0 {
-		t.Fatal("marketing burst produced no work")
-	}
-	t.Logf("marketing burst under load: %s", burst.Report())
-	t.Logf("mailbox reads under marketing burst: %s", sample.Report())
-	if v := sample.Check(IsolationBudget); len(v) > 0 {
-		t.Fatalf("isolation budget violated while marketing burst ran:\n%s", strings.Join(v, "\n"))
 	}
 }

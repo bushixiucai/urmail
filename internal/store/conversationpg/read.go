@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 // Scope names a published generation. Readers check Revision again after IMAP

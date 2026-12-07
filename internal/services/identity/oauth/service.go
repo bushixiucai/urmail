@@ -1445,8 +1445,6 @@ func isAdminScope(scope string) bool {
 		"mailboxes:",
 		"aliases:",
 		"delivery:",
-		"archive:",
-		"marketing:",
 		"audit:",
 		"open_api:",
 		"api_keys:",

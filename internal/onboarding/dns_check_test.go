@@ -104,7 +104,7 @@ func TestCheckDomainDNSStatuses(t *testing.T) {
 		Fqdn:           "example.test",
 		Mode:           "delegated",
 		Status:         "active",
-		VerifiedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		VerifiedAt:     time.Now().UTC().UnixMicro(),
 		DkimSelector:   "mail",
 		DkimPrivateKey: pgtype.Text{String: privPEM, Valid: true},
 	}
@@ -176,7 +176,7 @@ func TestCheckDomainDNSStatuses(t *testing.T) {
 		pending := wf
 		pending.Mode = "managed"
 		pending.Status = "pending_dns"
-		pending.VerifiedAt = pgtype.Timestamptz{}
+		pending.VerifiedAt = 0
 		pending.VerificationToken = "verify-token-123"
 		res := &stubFullResolver{
 			txt: map[string][]string{
@@ -304,7 +304,7 @@ func TestCheckDomainDNSDKIMSemanticMatch(t *testing.T) {
 		Fqdn:           "example.test",
 		Mode:           "delegated",
 		Status:         "active",
-		VerifiedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		VerifiedAt:     time.Now().UTC().UnixMicro(),
 		DkimSelector:   "mail",
 		DkimPrivateKey: pgtype.Text{String: privPEM, Valid: true},
 	}

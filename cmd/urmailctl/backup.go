@@ -20,11 +20,6 @@ import (
 )
 
 func runBackup(ctx context.Context, args []string) (returnErr error) {
-	if _, selected, err := selectedFileProfile(args); err != nil {
-		return err
-	} else if selected {
-		return runV80Backup(ctx, args, os.Stdout)
-	}
 	if len(args) > 0 && (args[0] == "offsite" || args[0] == "upload" || args[0] == "verify-offsite" || args[0] == "decrypt") {
 		return runBackupOffsite(ctx, args)
 	}

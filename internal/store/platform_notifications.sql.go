@@ -252,7 +252,6 @@ func (q *Queries) PlatformNotificationOutboxCounts(ctx context.Context) ([]Platf
 
 const platformOperationalStateCounts = `-- name: PlatformOperationalStateCounts :many
 SELECT 'notification'::text AS kind,state AS status,count(*)::bigint AS count FROM notification_outbox GROUP BY state
-UNION ALL SELECT 'marketing_recipient',status,count(*) FROM marketing_recipients GROUP BY status
 UNION ALL SELECT 'dns',status,count(*) FROM dns_change_plans GROUP BY status
 UNION ALL SELECT 'onboarding',status,count(*) FROM onboarding_tasks GROUP BY status
 `

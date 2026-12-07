@@ -24,7 +24,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -240,22 +240,8 @@ func (h *MailboxNativeHandler) returnScheduleReplay(c *gin.Context, row store.Ma
 	c.JSON(http.StatusOK, scheduledSendJSON(row))
 }
 
-func pgTimestamptzMicro(ts pgtype.Timestamptz) int64 {
-	if !ts.Valid {
-		return 0
-	}
-	return timeutil.Micro(ts.Time)
-}
-
 func scheduledSendFromPG(v storepg.MailboxScheduledSends) store.MailboxScheduledSends {
-	return store.MailboxScheduledSends{
-		ID: v.ID, TenantID: v.TenantID, MailboxID: v.MailboxID, DraftFolder: v.DraftFolder, DraftUid: v.DraftUid,
-		SendAt: pgTimestamptzMicro(v.SendAt), Status: v.Status, Attempts: v.Attempts, LastError: v.LastError, SmtpSecret: v.SmtpSecret,
-		CreatedAt: pgTimestamptzMicro(v.CreatedAt), UpdatedAt: pgTimestamptzMicro(v.UpdatedAt), DraftUidvalidity: v.DraftUidvalidity, IdempotencyKey: v.IdempotencyKey,
-		RequestHash: v.RequestHash, NextAttemptAt: pgTimestamptzMicro(v.NextAttemptAt), ClaimToken: v.ClaimToken, LeaseUntil: pgTimestamptzMicro(v.LeaseUntil),
-		SentAt: pgTimestamptzMicro(v.SentAt), SentCopyState: v.SentCopyState, SentRaw: v.SentRaw, SentRawSecret: v.SentRawSecret,
-		CopyPendingSince: pgTimestamptzMicro(v.CopyPendingSince), CopyAttempts: v.CopyAttempts, SmtpPasswordVersion: v.SmtpPasswordVersion,
-	}
+	return v
 }
 
 // ListScheduledSends includes terminal results so disappearance is never
@@ -365,7 +351,7 @@ func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
 		ID:        id,
-		SendAt:    pgtype.Timestamptz{Time: sendAt, Valid: true},
+		SendAt:    timeutil.Micro(sendAt),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, getErr := q.PlatformGetMailboxScheduledSend(ctx, storepg.PlatformGetMailboxScheduledSendParams{TenantID: session.TenantID, MailboxID: session.MailboxID, ID: id})

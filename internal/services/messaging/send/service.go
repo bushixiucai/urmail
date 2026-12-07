@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 )
 
@@ -138,12 +137,17 @@ type OutboxPublisher interface {
 	Publish(ctx context.Context, tenantID int64, eventType string, payload any) (int64, error)
 }
 
+// SuppressionChecker reports whether a recipient address is suppressed.
+type SuppressionChecker interface {
+	IsSuppressed(ctx context.Context, tenantID int64, address string) (bool, error)
+}
+
 // Options configures a unified send Service.
 type Options struct {
 	Directory           Directory
 	MailboxSender       MailboxSender
 	TransactionalSender TransactionalSender
-	SuppressionChecker  mail.SuppressionChecker
+	SuppressionChecker  SuppressionChecker
 	RateQuotaLimiter    RateQuotaLimiter
 	Outbox              OutboxPublisher
 	Clock               func() time.Time
@@ -155,7 +159,7 @@ type Service struct {
 	directory     Directory
 	mailboxSender MailboxSender
 	txSender      TransactionalSender
-	suppression   mail.SuppressionChecker
+	suppression   SuppressionChecker
 	rateQuota     RateQuotaLimiter
 	outbox        OutboxPublisher
 	now           func() time.Time

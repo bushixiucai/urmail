@@ -11,20 +11,19 @@ import (
 // Scale controls how much seed data a fixture carries. The numbers are part
 // of the documented reference environment in CORE004_BUDGETS.md.
 type Scale struct {
-	Contacts            int
-	RecurringEvents     int
-	MarketingRecipients int
-	Notifications       int
+	Contacts        int
+	RecurringEvents int
+	Notifications   int
 }
 
 // DefaultScale is the reference data volume.
 func DefaultScale() Scale {
-	return Scale{Contacts: 500, RecurringEvents: 50, MarketingRecipients: 4000, Notifications: 2000}
+	return Scale{Contacts: 500, RecurringEvents: 50, Notifications: 2000}
 }
 
 // SmokeScale is the tiny data volume for -short runs.
 func SmokeScale() Scale {
-	return Scale{Contacts: 20, RecurringEvents: 5, MarketingRecipients: 200, Notifications: 200}
+	return Scale{Contacts: 20, RecurringEvents: 5, Notifications: 200}
 }
 
 // Fixture holds the seeded identifiers the scenario operations need.
@@ -35,7 +34,6 @@ type Fixture struct {
 	MailboxID   int64
 	Addressbook int64
 	CalendarID  int64
-	CampaignID  int64
 }
 
 // Seed populates a disposable fixture using the platform role. It uses raw
@@ -79,38 +77,6 @@ func Seed(ctx context.Context, pool *db.Pool, scale Scale) (*Fixture, error) {
 			'Asia/Shanghai','FREQ=WEEKLY;COUNT=10','confirmed'
 		FROM generate_series(1,$4) g`, f.TenantID, f.MailboxID, f.CalendarID, scale.RecurringEvents); err != nil {
 		return nil, fmt.Errorf("seed events: %w", err)
-	}
-	// Marketing campaign with an enabled dedicated_gateway channel and
-	// opted-in recipients, so the full claim/authorize/finish step is legal.
-	var channelID int64
-	err = q.QueryRow(ctx, `INSERT INTO marketing_channels(tenant_id,name,kind,sender_address,encrypted_config,enabled)
-		VALUES($1,'bench','dedicated_gateway','ops@loadbench.test','enc:v1:bench',true) RETURNING id`, f.TenantID).Scan(&channelID)
-	if err != nil {
-		return nil, fmt.Errorf("seed channel: %w", err)
-	}
-	var templateID, listID int64
-	err = q.QueryRow(ctx, `INSERT INTO marketing_templates(tenant_id,name,subject,text_body) VALUES($1,'bench','Bench','Body') RETURNING id`, f.TenantID).Scan(&templateID)
-	if err != nil {
-		return nil, fmt.Errorf("seed template: %w", err)
-	}
-	err = q.QueryRow(ctx, `INSERT INTO marketing_lists(tenant_id,name) VALUES($1,'bench') RETURNING id`, f.TenantID).Scan(&listID)
-	if err != nil {
-		return nil, fmt.Errorf("seed list: %w", err)
-	}
-	if _, err = q.Exec(ctx, `INSERT INTO marketing_contacts(tenant_id,list_id,email,consent_source)
-		SELECT $1,$2,'r'||g||'@loadbench.test','bench-import' FROM generate_series(1,$3) g
-		ON CONFLICT DO NOTHING`, f.TenantID, listID, scale.MarketingRecipients); err != nil {
-		return nil, fmt.Errorf("seed marketing contacts: %w", err)
-	}
-	err = q.QueryRow(ctx, `INSERT INTO marketing_campaigns(tenant_id,name,channel_id,template_id,list_id,status,subject_snapshot,body_snapshot,scheduled_at)
-		VALUES($1,'bench',$2,$3,$4,'scheduled','Bench','Body',now()-interval '1 minute') RETURNING id`,
-		f.TenantID, channelID, templateID, listID).Scan(&f.CampaignID)
-	if err != nil {
-		return nil, fmt.Errorf("seed campaign: %w", err)
-	}
-	if _, err = q.Exec(ctx, `INSERT INTO marketing_recipients(tenant_id,campaign_id,email)
-		SELECT $1,$2,'r'||g||'@loadbench.test' FROM generate_series(1,$3) g`, f.TenantID, f.CampaignID, scale.MarketingRecipients); err != nil {
-		return nil, fmt.Errorf("seed recipients: %w", err)
 	}
 	if _, err = q.Exec(ctx, `INSERT INTO notification_outbox(tenant_id,kind,message_key,params,dedupe_key,channel,state,recipient,recipient_verified)
 		SELECT $1,'bench','notification.bench','{}'::jsonb,'loadbench:'||g,'email','pending','ops@loadbench.test',true

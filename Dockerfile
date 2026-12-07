@@ -37,7 +37,6 @@ COPY --from=web-tg /src/plugins/telegram-bot/web/dist /src/plugins/telegram-bot/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     make build-go VERSION="$VERSION" DIST=/out/bin \
-    && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/bin/urmail ./cmd/urmail \
     && SKIP_WEB_BUILD=1 OUT_DIR=/out/plugins bash scripts/pack-plugins.sh
 
 # ------------------------------------------------------------- pg16 client tools
@@ -94,7 +93,6 @@ RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
     && install -o 0 -g 0 -m 0600 /dev/null /etc/urmail/agent.env
 
 COPY --from=build /out/bin/urmaild /usr/local/bin/urmaild
-COPY --from=build /out/bin/urmail /usr/local/bin/urmail
 # The cluster bootstrap SQL is read by the PostgreSQL process (uid 70) from a
 # bind mount or /usr/share/urmail; a restrictive checkout umask must not make it
 # unreadable, so pin the mode in the image and assert it here.
@@ -114,7 +112,7 @@ COPY --from=build --chmod=0644 /out/plugins/urmail-ai.urplug /usr/share/urmail/p
 RUN chmod 0755 /usr/share/urmail /usr/share/urmail/plugins
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/urmaild \
-    /usr/local/bin/urmail /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent \
+    /usr/local/bin/urmailctl /usr/local/bin/urmaild-agent \
     && ln -sf /usr/local/bin/urmailctl /usr/bin/urmailctl
 
 ENV URMAIL_CONFIG_DIR=/srv/urmail/config

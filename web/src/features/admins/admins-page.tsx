@@ -84,11 +84,6 @@ const DEFAULT_PERMISSION_GROUPS: { group: string; perms: string[] }[] = [
   { group: "mailboxes", perms: ["mailboxes:read", "mailboxes:write"] },
   { group: "aliases", perms: ["aliases:read", "aliases:write"] },
   { group: "delivery", perms: ["delivery:read", "delivery:manage"] },
-  {
-    group: "archive",
-    perms: ["archive:read", "archive:content", "archive:manage"],
-  },
-  { group: "marketing", perms: ["marketing:read", "marketing:write"] },
   { group: "audit", perms: ["audit:read", "audit:export"] },
   { group: "open_api", perms: ["open_api:read", "open_api:write"] },
   { group: "plugins", perms: ["plugins:read", "plugins:write"] },

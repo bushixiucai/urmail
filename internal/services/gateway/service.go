@@ -47,7 +47,6 @@ type Options struct {
 	ClientBFF           *ClientBFFHandler
 	MCP                 *mcp.Server
 	MCPResourceBaseURL  string
-	Shadow              *ShadowComparator
 	UrmaildTransport    http.RoundTripper
 }
 
@@ -64,7 +63,6 @@ type Service struct {
 	clientBFF          *ClientBFFHandler
 	mcpServer          *mcp.Server
 	mcpResourceBaseURL string
-	shadow             *ShadowComparator
 	pool               *pgxpool.Pool
 	platformPool       *pgxpool.Pool
 	relay              *outbox.Relay
@@ -146,7 +144,6 @@ func New(opts Options) (*Service, error) {
 		clientBFF:          clientBFF,
 		mcpServer:          mcpServer,
 		mcpResourceBaseURL: opts.MCPResourceBaseURL,
-		shadow:             opts.Shadow,
 		urmaildTransport:   opts.UrmaildTransport,
 		pool:               pool,
 		platformPool:       platformPool,
@@ -179,19 +176,8 @@ func (s *Service) Router() *gin.Engine {
 
 // Run starts the HTTP server and blocks until ctx is cancelled or the server fails.
 func (s *Service) Run(ctx context.Context) error {
-	if s.pool != nil {
-		defer s.pool.Close()
-	}
-	if s.platformPool != nil && s.platformPool != s.pool {
-		defer s.platformPool.Close()
-	}
-	if s.relay != nil {
-		go func() {
-			if err := s.relay.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				s.logger.Warn("outbox relay stopped", zap.Error(err))
-			}
-		}()
-	}
+	defer s.Close()
+	s.StartBackground(ctx)
 
 	srv := &http.Server{
 		Addr:              s.listenAddr,
@@ -242,10 +228,45 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
+// StartBackground starts gateway background workers (such as the outbox relay).
+func (s *Service) StartBackground(ctx context.Context) {
+	if s.relay != nil {
+		go func() {
+			if err := s.relay.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				s.logger.Warn("outbox relay stopped", zap.Error(err))
+			}
+		}()
+	}
+}
+
+// Close releases database connection pools held by the gateway service.
+func (s *Service) Close() {
+	if s.pool != nil {
+		s.pool.Close()
+	}
+	if s.platformPool != nil && s.platformPool != s.pool {
+		s.platformPool.Close()
+	}
+}
+
+// MountRoutes mounts gateway HTTP routes onto an existing gin.Engine without
+// the /api/v1 reverse proxy or NoRoute fallback.
+func (s *Service) MountRoutes(r *gin.Engine) {
+	if r == nil {
+		return
+	}
+	s.mountRoutes(r, false)
+}
+
 func (s *Service) buildRouter() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
+	s.mountRoutes(r, true)
+	return r
+}
+
+func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
@@ -289,7 +310,7 @@ func (s *Service) buildRouter() *gin.Engine {
 		s.clientBFF.RegisterRoutes(clientV1)
 	}
 
-	if s.urmaildBaseURL != "" {
+	if includeProxyAndNoRoute && s.urmaildBaseURL != "" {
 		if targetURL, err := url.Parse(s.urmaildBaseURL); err == nil {
 			proxy := httputil.NewSingleHostReverseProxy(targetURL)
 			if s.urmaildTransport != nil {
@@ -311,9 +332,6 @@ func (s *Service) buildRouter() *gin.Engine {
 			}
 
 			v1 := r.Group("/api/v1")
-			if s.shadow != nil {
-				v1.Use(s.shadow.Middleware())
-			}
 			v1.Any("/*path", func(c *gin.Context) {
 				if s.openAPI != nil && s.signer != nil && strings.TrimSpace(c.GetHeader("X-UrMail-Principal")) == "" {
 					if p, ok := s.tryResolvePrincipal(c); ok {
@@ -358,11 +376,11 @@ func (s *Service) buildRouter() *gin.Engine {
 		}
 	}
 
-	r.NoRoute(func(c *gin.Context) {
-		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", "route not found"))
-	})
-
-	return r
+	if includeProxyAndNoRoute {
+		r.NoRoute(func(c *gin.Context) {
+			problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", "route not found"))
+		})
+	}
 }
 
 func (s *Service) handleOpenMeta(c *gin.Context) {

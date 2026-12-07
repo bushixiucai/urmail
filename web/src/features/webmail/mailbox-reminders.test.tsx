@@ -3,13 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { MailboxReminders, WebmailReminderBell } from "./mailbox-reminders";
-import { PeopleCalendarPanel } from "./people-calendar-panel";
 
 const state = vi.hoisted(() => ({
   list: vi.fn(),
   ack: vi.fn(),
-  save: vi.fn(),
-  events: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -19,17 +16,10 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("./mailbox-invitation", () => ({
-  InvitationStatus: () => null,
-  SendInvitationsButton: () => null,
-}));
-
 vi.mock("./mailbox-people-api", async (original) => ({
   ...(await original<typeof import("./mailbox-people-api")>()),
   mailboxReminders: state.list,
   acknowledgeMailboxReminder: state.ack,
-  peopleEvents: state.events,
-  savePeopleEvent: state.save,
 }));
 
 let rows: {
@@ -72,8 +62,6 @@ beforeEach(() => {
     rows = rows.filter((item) => item.id !== id);
     return { acknowledged: true };
   });
-  state.events.mockResolvedValue({ events: [], next_cursor: 0 });
-  state.save.mockResolvedValue({});
 });
 
 afterEach(cleanup);
@@ -118,62 +106,6 @@ it("reports list failures without claiming there are no reminders", async () => 
   const view = mount();
   await view.findByRole("alert");
   expect(view.queryByText("reminders.empty")).toBeNull();
-});
-
-it("creates without reminders by default, bounds entries, and can clear them", async () => {
-  const view = mount(<PeopleCalendarPanel />);
-  fireEvent.click(view.getByText("page.webmail.event_add"));
-  const title = view.getByLabelText("page.webmail.event_summary");
-  fireEvent.change(title, { target: { value: "No reminders" } });
-  fireEvent.click(view.getByText("action.save"));
-  await waitFor(() => expect(state.save).toHaveBeenCalled());
-  expect(state.save.mock.calls[0][0].reminders).toEqual([]);
-  fireEvent.click(view.getByText("page.webmail.event_add"));
-  for (let i = 0; i < 5; i++) fireEvent.click(view.getByText("reminders.add"));
-  expect(view.getByText("reminders.add").hasAttribute("disabled")).toBe(true);
-  const inputs = view.getAllByRole("spinbutton");
-  expect(inputs).toHaveLength(5);
-  expect(inputs[0].getAttribute("min")).toBe("0");
-  expect(inputs[0].getAttribute("max")).toBe("40320");
-  fireEvent.click(view.getByText("reminders.clear"));
-  expect(view.queryAllByRole("spinbutton")).toHaveLength(0);
-});
-
-it("reads existing reminder settings, saves unique values, and explicitly clears them", async () => {
-  const existing = {
-    id: 7,
-    version: 2,
-    uid: "event-seven",
-    summary: "Existing event",
-    description: "",
-    location: "",
-    starts_at: new Date(Date.now() + 3600000).toISOString(),
-    ends_at: new Date(Date.now() + 7200000).toISOString(),
-    all_day: false,
-    timezone: "UTC",
-    rrule: "",
-    status: "confirmed",
-    occurrences: [],
-    instances: [],
-    attendees: [],
-    recurrence_overrides: [],
-    reminders: [5, 30],
-  };
-  state.events.mockResolvedValue({ events: [existing], next_cursor: 0 });
-  const view = mount(<PeopleCalendarPanel />);
-  await view.findByText("Existing event");
-  fireEvent.click(view.getByText("action.edit"));
-  const inputs = view.getAllByRole("spinbutton") as HTMLInputElement[];
-  expect(inputs.map((input) => input.value)).toEqual(["5", "30"]);
-  fireEvent.change(inputs[1], { target: { value: "5" } });
-  fireEvent.click(view.getByText("action.save"));
-  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
-  expect(state.save.mock.calls[0][0].reminders).toEqual([5]);
-  fireEvent.click(view.getByText("action.edit"));
-  fireEvent.click(view.getByText("reminders.clear"));
-  fireEvent.click(view.getByText("action.save"));
-  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
-  expect(state.save.mock.calls[1][0].reminders).toEqual([]);
 });
 
 it("renders WebmailReminderBell with badge, popover, floating toast, and open calendar action", async () => {

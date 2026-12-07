@@ -33,7 +33,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
-	"github.com/bushixiucai/urmail/internal/services/mailbox/external"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
@@ -62,7 +61,6 @@ type OpenAPIDeps struct {
 	Send                 *send.Service
 	OpenMail             *openmail.Service
 	Profiles             *profile.Service
-	ExternalOAuth        *external.BYOOAuthManager
 	Grants               *grants.Service
 	Webhooks             *webhook.Dispatcher
 	Plugins              *plugin.Service
@@ -1392,16 +1390,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			if deps.ExternalOAuth == nil {
-				c.JSON(http.StatusOK, gin.H{"apps": []any{}})
-				return
-			}
-			apps, err := deps.ExternalOAuth.ListApps(c.Request.Context(), p.TenantID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"apps": apps})
+			forwardExternalMailPluginCall(c, deps, p, http.MethodGet, "/v1/external/oauth/apps", nil)
 		})
 		authed.PUT("/admin/external-oauth-apps", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -1409,21 +1398,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			if deps.ExternalOAuth == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "external oauth manager unavailable"))
-				return
-			}
-			var req external.SaveOAuthAppRequest
-			if err := c.ShouldBindJSON(&req); err != nil {
+			rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+			if err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
 			}
-			app, err := deps.ExternalOAuth.SaveApp(c.Request.Context(), p.TenantID, req)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"app": app})
+			forwardExternalMailPluginCall(c, deps, p, http.MethodPut, "/v1/external/oauth/apps", rawBody)
 		})
 		authed.GET("/oauth/authorizations", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -2675,4 +2655,56 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 		return nil, 0, err
 	}
 	return body, resp.StatusCode, nil
+}
+
+func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principal.Principal, method, path string, body []byte) {
+	baseURL := strings.TrimRight(strings.TrimSpace(deps.PluginHostBaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultPluginHostBaseURL
+	}
+	client := deps.PluginHostHTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	envelope, err := json.Marshal(map[string]any{
+		"method":  method,
+		"path":    path,
+		"headers": map[string]string{"Content-Type": "application/json", "X-Tenant-Id": strconv.FormatInt(p.TenantID, 10)},
+		"body":    string(body),
+	})
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/_internal/call/external-mail", bytes.NewReader(envelope))
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if sec := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); sec != "" {
+		req.Header.Set("X-Internal-Secret", sec)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", err.Error()))
+		return
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))
+		return
+	}
+	var pluginResp struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal(respBody, &pluginResp); err == nil && pluginResp.Status > 0 {
+		c.Data(pluginResp.Status, "application/json", []byte(pluginResp.Body))
+		return
+	}
+	c.Data(resp.StatusCode, "application/json", respBody)
 }

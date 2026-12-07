@@ -189,29 +189,60 @@ type shapeFakeMailboxStore struct {
 	createParams store.CreateMailboxParams
 }
 
-func (f *shapeFakeMailboxStore) ListMailboxesByTenant(_ context.Context, _ int64) ([]store.Mailboxes, error) {
-	return f.mailboxes, f.listErr
+func (f *shapeFakeMailboxStore) ListMailboxesByTenant(_ context.Context, _ int64) ([]store.ListMailboxesByTenantRow, error) {
+	out := make([]store.ListMailboxesByTenantRow, 0, len(f.mailboxes))
+	for _, m := range f.mailboxes {
+		out = append(out, store.ListMailboxesByTenantRow{
+			ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+			DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+			SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+			UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+			PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+		})
+	}
+	return out, f.listErr
 }
 
-func (f *shapeFakeMailboxStore) GetMailboxByID(_ context.Context, _ store.GetMailboxByIDParams) (store.Mailboxes, error) {
-	return store.Mailboxes{}, errors.New("not implemented")
+func (f *shapeFakeMailboxStore) GetMailboxByID(_ context.Context, _ store.GetMailboxByIDParams) (store.GetMailboxByIDRow, error) {
+	return store.GetMailboxByIDRow{}, errors.New("not implemented")
 }
 
 func (f *shapeFakeMailboxStore) GetDomainByID(_ context.Context, _ store.GetDomainByIDParams) (store.GetDomainByIDRow, error) {
 	return f.domain, f.getDomainErr
 }
 
-func (f *shapeFakeMailboxStore) CreateMailbox(_ context.Context, arg store.CreateMailboxParams) (store.Mailboxes, error) {
+func (f *shapeFakeMailboxStore) CreateMailbox(_ context.Context, arg store.CreateMailboxParams) (store.CreateMailboxRow, error) {
 	f.createParams = arg
-	return f.created, f.createErr
+	m := f.created
+	return store.CreateMailboxRow{
+		ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+		DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+		SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+		UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+		PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+	}, f.createErr
 }
 
-func (f *shapeFakeMailboxStore) UpdateMailboxPassword(_ context.Context, _ store.UpdateMailboxPasswordParams) (store.Mailboxes, error) {
-	return f.updated, f.updateErr
+func (f *shapeFakeMailboxStore) UpdateMailboxPassword(_ context.Context, _ store.UpdateMailboxPasswordParams) (store.UpdateMailboxPasswordRow, error) {
+	m := f.updated
+	return store.UpdateMailboxPasswordRow{
+		ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+		DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+		SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+		UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+		PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+	}, f.updateErr
 }
 
-func (f *shapeFakeMailboxStore) UpdateMailboxQuota(_ context.Context, _ store.UpdateMailboxQuotaParams) (store.Mailboxes, error) {
-	return f.updated, f.updateErr
+func (f *shapeFakeMailboxStore) UpdateMailboxQuota(_ context.Context, _ store.UpdateMailboxQuotaParams) (store.UpdateMailboxQuotaRow, error) {
+	m := f.updated
+	return store.UpdateMailboxQuotaRow{
+		ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+		DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+		SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+		UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+		PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+	}, f.updateErr
 }
 
 func (f *shapeFakeMailboxStore) UpdateMailboxSettings(_ context.Context, arg store.UpdateMailboxSettingsParams) (store.UpdateMailboxSettingsRow, error) {
@@ -253,17 +284,31 @@ func (f *shapeFakeAliasStore) ListAliasesByTenant(_ context.Context, _ int64) ([
 	return f.aliases, f.listErr
 }
 
-func (f *shapeFakeAliasStore) ListMailboxesByTenant(_ context.Context, _ int64) ([]store.Mailboxes, error) {
-	return f.mailboxes, nil
+func (f *shapeFakeAliasStore) ListMailboxesByTenant(_ context.Context, _ int64) ([]store.ListMailboxesByTenantRow, error) {
+	out := make([]store.ListMailboxesByTenantRow, 0, len(f.mailboxes))
+	for _, m := range f.mailboxes {
+		out = append(out, store.ListMailboxesByTenantRow{
+			ID: m.ID, TenantID: m.TenantID, DomainID: m.DomainID, LocalPart: m.LocalPart, Address: m.Address,
+			DisplayName: m.DisplayName, PasswordHash: m.PasswordHash, QuotaBytes: m.QuotaBytes, Status: m.Status,
+			SendEnabled: m.SendEnabled, SieveScript: m.SieveScript, CreatedAt: m.CreatedAt, BytesUsed: m.BytesUsed,
+			UsageMeasuredAt: m.UsageMeasuredAt, UsageError: m.UsageError, PasswordVersion: m.PasswordVersion,
+			PasswordRevokePending: m.PasswordRevokePending, SieveMode: m.SieveMode,
+		})
+	}
+	return out, nil
 }
 
 func (f *shapeFakeAliasStore) GetDomainByID(_ context.Context, _ store.GetDomainByIDParams) (store.GetDomainByIDRow, error) {
 	return f.domain, f.getDomainErr
 }
 
-func (f *shapeFakeAliasStore) CreateAlias(_ context.Context, arg store.CreateAliasParams) (store.MailboxAliases, error) {
+func (f *shapeFakeAliasStore) CreateAlias(_ context.Context, arg store.CreateAliasParams) (store.CreateAliasRow, error) {
 	f.createParams = arg
-	return f.created, f.createErr
+	a := f.created
+	return store.CreateAliasRow{
+		ID: a.ID, TenantID: a.TenantID, DomainID: a.DomainID, LocalPart: a.LocalPart, Target: a.Target,
+		Kind: a.Kind, Active: a.Active, CreatedAt: a.CreatedAt, SenderLogins: a.SenderLogins,
+	}, f.createErr
 }
 
 func (f *shapeFakeAliasStore) DeleteAlias(_ context.Context, _ store.DeleteAliasParams) error {

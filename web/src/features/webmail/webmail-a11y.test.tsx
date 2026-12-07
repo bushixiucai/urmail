@@ -7,7 +7,6 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { ClientGuidesPage } from "@/features/guides/client-guides-page";
 import { MailboxComposeDialog } from "./mailbox-compose-dialog";
-import { MailboxSearchBox } from "./mailbox-search-box";
 import { MailboxLoginPage } from "./mailbox-login-page";
 
 vi.mock("react-i18next", () => {
@@ -120,12 +119,5 @@ describe("webmail accessibility pass (WEBMAIL-011)", () => {
     );
     expect(screen.getByLabelText("page.webmail.field_email")).toBeTruthy();
     expect(screen.getByLabelText("page.webmail.field_password")).toBeTruthy();
-  });
-
-  it("keeps list toolbar touch targets at 44px on mobile", () => {
-    const view = render(<MailboxSearchBox value="" onSearch={vi.fn()} />);
-    const button = view.getByRole("button") as HTMLButtonElement;
-    expect(button.className).toContain("min-h-11");
-    expect(button.className).toContain("md:min-h-8");
   });
 });

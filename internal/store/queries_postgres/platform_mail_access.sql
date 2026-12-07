@@ -6,3 +6,9 @@ ORDER BY m.address;
 -- name: PlatformNextMailAccessBoundary :one
 -- Sending no longer expires with a subscription. There is no planned boundary.
 SELECT NULL::timestamptz AS next_boundary;
+
+-- name: PlatformGetMailboxByAddress :one
+SELECT m.id, m.tenant_id, m.address
+FROM mailboxes m
+JOIN tenants t ON t.id = m.tenant_id
+WHERE m.address = $1 AND m.status = 'active' AND t.status = 'active';

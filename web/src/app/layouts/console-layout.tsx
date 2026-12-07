@@ -11,7 +11,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  Archive,
   AtSign,
   Bell,
   Blocks,
@@ -22,7 +21,6 @@ import {
   Inbox,
   LayoutDashboard,
   MailCheck,
-  Megaphone,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -205,22 +203,10 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             permissions: ["delivery:read", "delivery:manage"],
           },
           {
-            name: t("archive.title", { defaultValue: "邮件归档与撤回" }),
-            href: "/console/archive",
-            icon: Archive,
-            permissions: ["archive:read", "archive:content", "archive:manage"],
-          },
-          {
             name: t("nav.audit", { defaultValue: "审计日志" }),
             href: "/console/audit",
             icon: ScrollText,
             permissions: ["audit:read", "audit:export"],
-          },
-          {
-            name: t("nav.marketing", { defaultValue: "群发营销" }),
-            href: "/console/marketing",
-            icon: Megaphone,
-            permissions: ["marketing:read", "marketing:write"],
           },
         ],
       },

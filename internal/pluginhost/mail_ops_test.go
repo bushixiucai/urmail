@@ -1,0 +1,366 @@
+package pluginhost
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
+	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+)
+
+func TestMailOpsSSRFAndHostValidation(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		env     *HostEnv
+		host    string
+		port    int
+		wantErr string
+	}{
+		{
+			name:    "unapproved host rejected",
+			env:     &HostEnv{ApprovedHosts: []string{"imap.gmail.com"}},
+			host:    "imap.evil.com",
+			port:    993,
+			wantErr: "not in approved_hosts",
+		},
+		{
+			name:    "hard denied internal host dovecot",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "dovecot",
+			port:    993,
+			wantErr: "forbidden",
+		},
+		{
+			name:    "hard denied internal host postfix",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "postfix",
+			port:    587,
+			wantErr: "forbidden",
+		},
+		{
+			name:    "hard denied metadata host",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "metadata.google.internal",
+			port:    993,
+			wantErr: "forbidden",
+		},
+		{
+			name:    "hard denied link-local IP",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "169.254.169.254",
+			port:    993,
+			wantErr: "forbidden",
+		},
+		{
+			name:    "private RFC1918 IP blocked by SSRFGuard",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "10.0.0.5",
+			port:    993,
+			wantErr: "blocked",
+		},
+		{
+			name:    "loopback IP blocked by SSRFGuard",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "127.0.0.1",
+			port:    993,
+			wantErr: "blocked",
+		},
+		{
+			name: "DNS resolving to private IP blocked",
+			env: &HostEnv{
+				ApprovedHosts: []string{"*"},
+				SSRFGuard: &ssrf.Guard{
+					LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+						return []net.IP{net.ParseIP("192.168.1.10")}, nil
+					},
+				},
+			},
+			host:    "mail.example.com",
+			port:    993,
+			wantErr: "blocked",
+		},
+		{
+			name:    "non-mail port rejected",
+			env:     &HostEnv{ApprovedHosts: []string{"*"}},
+			host:    "93.184.216.34",
+			port:    8080,
+			wantErr: "not allowed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawIMAP, _ := json.Marshal(plugingo.IMAPOpRequest{
+				Host:     tc.host,
+				Port:     tc.port,
+				Username: "user@example.com",
+				Password: "secret",
+				Op:       "ping",
+			})
+			imapResp := tc.env.handleMailIMAPOp(ctx, rawIMAP)
+			if imapResp.OK || !strings.Contains(strings.ToLower(imapResp.Error), tc.wantErr) {
+				t.Fatalf("expected IMAP error containing %q, got %+v", tc.wantErr, imapResp)
+			}
+
+			rawSMTP, _ := json.Marshal(plugingo.SMTPSendRequest{
+				Host:          tc.host,
+				Port:          tc.port,
+				Username:      "user@example.com",
+				Password:      "secret",
+				From:          "user@example.com",
+				To:            []string{"to@example.com"},
+				RawMessageB64: base64.StdEncoding.EncodeToString([]byte("Subject: hi\r\n\r\nbody")),
+			})
+			smtpResp := tc.env.handleMailSMTPSend(ctx, rawSMTP)
+			if smtpResp.OK || !strings.Contains(strings.ToLower(smtpResp.Error), tc.wantErr) {
+				t.Fatalf("expected SMTP error containing %q, got %+v", tc.wantErr, smtpResp)
+			}
+		})
+	}
+
+	t.Run("explicitly allowlisted private host passes validation", func(t *testing.T) {
+		env := &HostEnv{
+			ApprovedHosts:          []string{},
+			ExplicitAllowedOrigins: []string{"imap://10.0.0.50:993"},
+		}
+		allowed, err := env.validateMailTarget(ctx, "10.0.0.50", 993)
+		if err != nil || !allowed {
+			t.Fatalf("expected explicit allowlist to pass, got allowed=%v err=%v", allowed, err)
+		}
+	})
+
+	t.Run("explicit allowlist never bypasses hard denied IP", func(t *testing.T) {
+		env := &HostEnv{
+			ExplicitAllowedOrigins: []string{"169.254.169.254:993"},
+		}
+		if _, err := env.validateMailTarget(ctx, "169.254.169.254", 993); err == nil {
+			t.Fatalf("expected hard denied IP to fail even when explicitly allowlisted")
+		}
+	})
+}
+
+func TestMailIMAPOpMockServer(t *testing.T) {
+	ctx := context.Background()
+	env := &HostEnv{
+		ApprovedHosts: []string{"imap.example.com"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go serveMockIMAP(s)
+			return c, nil
+		},
+	}
+
+	callIMAP := func(req plugingo.IMAPOpRequest) plugingo.IMAPOpResponse {
+		req.Host = "imap.example.com"
+		req.Port = 143
+		req.TLSMode = "plain"
+		req.Username = "alice@example.com"
+		req.Password = "pw"
+		raw, _ := json.Marshal(req)
+		return env.handleMailIMAPOp(ctx, raw)
+	}
+
+	foldersResp := callIMAP(plugingo.IMAPOpRequest{Op: "list_folders"})
+	if !foldersResp.OK || len(foldersResp.Folders) != 1 || foldersResp.Folders[0].Name != "INBOX" {
+		t.Fatalf("unexpected list_folders response: %+v", foldersResp)
+	}
+
+	hdrResp := callIMAP(plugingo.IMAPOpRequest{Op: "fetch_headers", Folder: "INBOX"})
+	if !hdrResp.OK || len(hdrResp.Messages) != 1 || hdrResp.Messages[0].Subject != "Hello WASM" {
+		t.Fatalf("unexpected fetch_headers response: %+v", hdrResp)
+	}
+
+	bodyResp := callIMAP(plugingo.IMAPOpRequest{Op: "fetch_body", Folder: "INBOX", UID: 42})
+	if !bodyResp.OK || bodyResp.BodyB64 == "" {
+		t.Fatalf("unexpected fetch_body response: %+v", bodyResp)
+	}
+	rawBody, _ := base64.StdEncoding.DecodeString(bodyResp.BodyB64)
+	if !strings.Contains(string(rawBody), "Hello world body") {
+		t.Fatalf("unexpected fetched body: %s", string(rawBody))
+	}
+
+	syncResp := callIMAP(plugingo.IMAPOpRequest{Op: "sync_uids", Folder: "INBOX", SinceUID: 10, UIDValidity: 100})
+	if !syncResp.OK || len(syncResp.UIDs) != 1 || syncResp.UIDs[0] != 42 {
+		t.Fatalf("unexpected sync_uids response: %+v", syncResp)
+	}
+
+	readResp := callIMAP(plugingo.IMAPOpRequest{Op: "mark_read", Folder: "INBOX", UIDs: []uint32{42}, Read: true})
+	if !readResp.OK {
+		t.Fatalf("unexpected mark_read response: %+v", readResp)
+	}
+
+	delResp := callIMAP(plugingo.IMAPOpRequest{Op: "delete", Folder: "INBOX", UIDs: []uint32{42}})
+	if !delResp.OK {
+		t.Fatalf("unexpected delete response: %+v", delResp)
+	}
+}
+
+func TestMailSMTPSendMockServer(t *testing.T) {
+	ctx := context.Background()
+	cert := generateSelfSignedCert(t, "smtp.example.com")
+	var receivedData strings.Builder
+	env := &HostEnv{
+		ApprovedHosts: []string{"smtp.example.com"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailTLSConfig: &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // test-only self-signed cert
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			tlsSrv := tls.Server(s, &tls.Config{Certificates: []tls.Certificate{cert}})
+			go serveMockSMTP(tlsSrv, &receivedData)
+			return c, nil
+		},
+	}
+
+	raw, _ := json.Marshal(plugingo.SMTPSendRequest{
+		Host:          "smtp.example.com",
+		Port:          465,
+		TLSMode:       "tls",
+		Username:      "alice@example.com",
+		Password:      "pw",
+		From:          "alice@example.com",
+		To:            []string{"bob@example.com"},
+		RawMessageB64: base64.StdEncoding.EncodeToString([]byte("Subject: Test\r\n\r\nHello Bob")),
+	})
+	resp := env.handleMailSMTPSend(ctx, raw)
+	if !resp.OK {
+		t.Fatalf("expected SMTP send OK, got %+v", resp)
+	}
+	if !strings.Contains(receivedData.String(), "Hello Bob") {
+		t.Fatalf("mock SMTP did not receive message body, got: %q", receivedData.String())
+	}
+}
+
+func generateSelfSignedCert(t *testing.T, dnsName string) tls.Certificate {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		DNSNames:     []string{dnsName},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("create cert: %v", err)
+	}
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  priv,
+	}
+}
+
+func serveMockIMAP(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
+	_, _ = fmt.Fprintf(conn, "* OK Mock IMAP Ready\r\n")
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		line = strings.TrimRight(line, "\r\n")
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) < 2 {
+			continue
+		}
+		tag, cmd := parts[0], parts[1]
+		upper := strings.ToUpper(cmd)
+		switch {
+		case upper == "CAPABILITY":
+			_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK CAPABILITY\r\n", tag)
+		case strings.HasPrefix(upper, "LOGIN "):
+			_, _ = fmt.Fprintf(conn, "%s OK LOGIN\r\n", tag)
+		case strings.HasPrefix(upper, "LIST "):
+			_, _ = fmt.Fprintf(conn, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n%s OK LIST\r\n", tag)
+		case strings.HasPrefix(upper, "STATUS "):
+			_, _ = fmt.Fprintf(conn, "* STATUS \"INBOX\" (UIDVALIDITY 100 UIDNEXT 43 MESSAGES 1 UNSEEN 1)\r\n%s OK STATUS\r\n", tag)
+		case strings.HasPrefix(upper, "SELECT "):
+			_, _ = fmt.Fprintf(conn, "* 1 EXISTS\r\n* OK [UIDVALIDITY 100] UIDs valid\r\n%s OK SELECT\r\n", tag)
+		case strings.HasPrefix(upper, "UID SEARCH "):
+			_, _ = fmt.Fprintf(conn, "* SEARCH 42\r\n%s OK SEARCH\r\n", tag)
+		case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "BODY.PEEK[HEADER]"):
+			hdr := "Subject: Hello WASM\r\nFrom: sender@example.com\r\nTo: alice@example.com\r\n\r\n"
+			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 FLAGS () RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n%s OK FETCH\r\n", len(hdr), len(hdr), hdr, tag)
+		case strings.HasPrefix(upper, "UID FETCH ") && strings.Contains(upper, "BODY.PEEK[]"):
+			full := "Subject: Hello WASM\r\nFrom: sender@example.com\r\n\r\nHello world body"
+			_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 42 FLAGS (\\Seen) RFC822.SIZE %d BODY[] {%d}\r\n%s)\r\n%s OK FETCH\r\n", len(full), len(full), full, tag)
+		case strings.HasPrefix(upper, "UID STORE ") || strings.HasPrefix(upper, "UID EXPUNGE ") || upper == "EXPUNGE":
+			_, _ = fmt.Fprintf(conn, "%s OK done\r\n", tag)
+		case upper == "LOGOUT":
+			_, _ = fmt.Fprintf(conn, "* BYE\r\n%s OK LOGOUT\r\n", tag)
+			return
+		default:
+			_, _ = fmt.Fprintf(conn, "%s OK\r\n", tag)
+		}
+	}
+}
+
+func serveMockSMTP(conn net.Conn, dataOut *strings.Builder) {
+	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
+	_, _ = fmt.Fprintf(conn, "220 mock.smtp.local ESMTP\r\n")
+	inData := false
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if inData {
+			if trimmed == "." {
+				inData = false
+				_, _ = fmt.Fprintf(conn, "250 2.0.0 OK queued\r\n")
+				continue
+			}
+			dataOut.WriteString(line)
+			continue
+		}
+		upper := strings.ToUpper(trimmed)
+		switch {
+		case strings.HasPrefix(upper, "EHLO "), strings.HasPrefix(upper, "HELO "):
+			_, _ = fmt.Fprintf(conn, "250-mock.smtp.local\r\n250 AUTH PLAIN\r\n")
+		case strings.HasPrefix(upper, "AUTH PLAIN "):
+			_, _ = fmt.Fprintf(conn, "235 2.7.0 Authentication successful\r\n")
+		case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+			_, _ = fmt.Fprintf(conn, "250 2.1.0 OK\r\n")
+		case upper == "DATA":
+			inData = true
+			_, _ = fmt.Fprintf(conn, "354 End data with <CR><LF>.<CR><LF>\r\n")
+		case upper == "QUIT":
+			_, _ = fmt.Fprintf(conn, "221 Bye\r\n")
+			return
+		default:
+			_, _ = fmt.Fprintf(conn, "250 OK\r\n")
+		}
+	}
+}

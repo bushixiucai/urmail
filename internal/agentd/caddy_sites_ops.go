@@ -804,11 +804,11 @@ func (m *ApplyManager) ManageCertificate(raw json.RawMessage) (string, string, e
 		_ = q.PlatformUpdateTLSCertificateStatus(ctx, store.PlatformUpdateTLSCertificateParams{
 			ID:            row.ID,
 			Issuer:        leaf.Issuer.CommonName,
-			NotBefore:     pgTimestamptz(leaf.NotBefore),
-			NotAfter:      pgTimestamptz(leaf.NotAfter),
+			NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
+			NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
 			Status:        "active",
 			LastError:     "",
-			LastRenewedAt: pgTimestamptz(now),
+			LastRenewedAt: now.UnixMicro(),
 			Column8:       string(issuedPEM),
 			Column9:       certPath,
 			Column10:      keyPath,
@@ -878,7 +878,7 @@ func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	q := store.New(m.pool.Pool)
+	q := store.New(store.PostgresCompatibleDBTX(m.pool.Pool))
 	rows, err := q.PlatformListRenewableTLSCertificates(ctx)
 	if err != nil {
 		return
@@ -887,7 +887,7 @@ func (m *ApplyManager) renewManagedTLSCertificates(deadline time.Time, renewBefo
 		if time.Now().After(deadline) {
 			break
 		}
-		if row.Status == "active" && row.NotAfter.Valid && time.Until(row.NotAfter.Time) > renewBefore {
+		if row.Status == "active" && row.NotAfter > 0 && time.Until(time.UnixMicro(row.NotAfter)) > renewBefore {
 			continue
 		}
 		payload, _ := json.Marshal(map[string]any{

@@ -9,9 +9,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	domaincollab "github.com/bushixiucai/urmail/internal/domain/collab"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -84,61 +82,10 @@ func (h *Harness) Scenario(_ context.Context, name string, f *Fixture) (Op, erro
 			}
 			return nil
 		}, nil
-	case ScenarioMarketingStep:
-		background := h
-		if h.BackgroundPool != nil {
-			background = &Harness{Pool: h.BackgroundPool}
-		}
-		return background.marketingStep(queries(background.Pool), f), nil
 	case ScenarioNotifyDrain:
 		return h.notifyDrain(q, f), nil
 	default:
 		return nil, fmt.Errorf("unknown scenario %q", name)
-	}
-}
-
-// marketingStep replicates one marketing worker iteration using the durable
-// claim/authorize/finish path with SKIP LOCKED leases and quota windows.
-// No SMTP sender is attached: nothing leaves the machine.
-func (h *Harness) marketingStep(q *store.Queries, f *Fixture) Op {
-	owner := "loadbench-" + uuid.NewString()
-	return func(ctx context.Context) error {
-		r, err := q.PlatformClaimMarketingRecipient(ctx, owner)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Recipients exhausted for this run window: recycle sent rows so
-			// the claim path keeps exercising real work at a steady state.
-			_, err = h.Pool.Exec(ctx, `UPDATE marketing_recipients SET status='queued',completed_at=NULL
-				WHERE tenant_id=$1 AND campaign_id=$2 AND status='sent'`, f.TenantID, f.CampaignID)
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		_, err = q.PlatformGetMarketingDelivery(ctx, store.PlatformGetMarketingDeliveryParams{TenantID: f.TenantID, ID: r.ID})
-		if err != nil {
-			return err
-		}
-		outcome, err := q.PlatformAuthorizeMarketingSend(ctx, store.PlatformAuthorizeMarketingSendParams{
-			TenantID: f.TenantID, RecipientID: r.ID, LeaseOwner: owner, Fence: r.Fence,
-		})
-		if err != nil {
-			return err
-		}
-		if outcome != "authorized" {
-			// Mirror the production worker: rate_limited and other soft
-			// outcomes release the durable claim and retry later; they are
-			// not step errors.
-			if _, relErr := q.PlatformReleaseMarketingClaim(ctx, store.PlatformReleaseMarketingClaimParams{
-				TenantID: f.TenantID, ID: r.ID, LeaseOwner: pgtype.Text{String: owner, Valid: true}, Fence: r.Fence,
-			}); relErr != nil {
-				return relErr
-			}
-			return nil
-		}
-		_, err = q.PlatformFinishMarketingSend(ctx, store.PlatformFinishMarketingSendParams{
-			TenantID: f.TenantID, RecipientID: r.ID, LeaseOwner: owner, Fence: r.Fence, Result: "sent",
-		})
-		return err
 	}
 }
 
@@ -170,5 +117,5 @@ func (h *Harness) notifyDrain(q *store.Queries, f *Fixture) Op {
 
 // AllScenarios lists the budgeted scenarios in reporting order.
 func AllScenarios() []string {
-	return []string{ScenarioMailboxListRead, ScenarioContactCRUD, ScenarioCalendarExpand, ScenarioMarketingStep, ScenarioNotifyDrain}
+	return []string{ScenarioMailboxListRead, ScenarioContactCRUD, ScenarioCalendarExpand, ScenarioNotifyDrain}
 }

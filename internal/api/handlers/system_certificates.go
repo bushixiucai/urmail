@@ -34,6 +34,14 @@ type SystemCertificateHandler struct {
 	AdminEmail  string
 }
 
+func certTimePtr(us int64) *time.Time {
+	if us <= 0 {
+		return nil
+	}
+	t := time.UnixMicro(us).UTC()
+	return &t
+}
+
 func (h *SystemCertificateHandler) agentClient() *agent.Client {
 	if strings.TrimSpace(h.AgentSocket) == "" {
 		return nil
@@ -73,7 +81,7 @@ func (h *SystemCertificateHandler) GetACMESettings(c *gin.Context) {
 		"has_eab_hmac":      row.EabHmacEnc.Valid && row.EabHmacEnc.String != "",
 		"renew_before_days": row.RenewBeforeDays,
 		"default_challenge": row.DefaultChallenge,
-		"updated_at":        pgTimePtr(row.UpdatedAt),
+		"updated_at":        certTimePtr(row.UpdatedAt),
 	})
 }
 
@@ -159,7 +167,7 @@ func (h *SystemCertificateHandler) UpdateACMESettings(c *gin.Context) {
 		"has_eab_hmac":      row.EabHmacEnc.Valid && row.EabHmacEnc.String != "",
 		"renew_before_days": row.RenewBeforeDays,
 		"default_challenge": row.DefaultChallenge,
-		"updated_at":        pgTimePtr(row.UpdatedAt),
+		"updated_at":        certTimePtr(row.UpdatedAt),
 	})
 }
 
@@ -197,15 +205,15 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 			"source":                 r.Source,
 			"platform_credential_id": credID,
 			"issuer":                 r.Issuer,
-			"not_before":             pgTimePtr(r.NotBefore),
-			"not_after":              pgTimePtr(r.NotAfter),
+			"not_before":             certTimePtr(r.NotBefore),
+			"not_after":              certTimePtr(r.NotAfter),
 			"status":                 r.Status,
 			"auto_renew":             r.AutoRenew,
 			"last_error":             r.LastError,
-			"last_renewed_at":        pgTimePtr(r.LastRenewedAt),
+			"last_renewed_at":        certTimePtr(r.LastRenewedAt),
 			"cert_path":              r.CertPath,
-			"created_at":             pgTimePtr(r.CreatedAt),
-			"updated_at":             pgTimePtr(r.UpdatedAt),
+			"created_at":             certTimePtr(r.CreatedAt),
+			"updated_at":             certTimePtr(r.UpdatedAt),
 		})
 	}
 
@@ -475,8 +483,8 @@ func (h *SystemCertificateHandler) UploadCertificate(c *gin.Context) {
 		Sans:          sans,
 		Source:        "uploaded",
 		Issuer:        leaf.Issuer.CommonName,
-		NotBefore:     pgtype.Timestamptz{Time: leaf.NotBefore.UTC(), Valid: true},
-		NotAfter:      pgtype.Timestamptz{Time: leaf.NotAfter.UTC(), Valid: true},
+		NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
+		NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
 		Status:        status,
 		AutoRenew:     false,
 		CertPem:       certPEM,
@@ -515,7 +523,7 @@ func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
-	row, err := requestStore(c, h.Store).GetTLSCertificate(c.Request.Context(), tenant, id)
+	row, err := requestStore(c, h.Store).GetTLSCertificate(c.Request.Context(), store.GetTLSCertificateParams{TenantID: tenant, ID: id})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CERTIFICATE_NOT_FOUND")
 		return
@@ -589,7 +597,7 @@ func (h *SystemCertificateHandler) DeleteCertificate(c *gin.Context) {
 		return
 	}
 	q := requestStore(c, h.Store)
-	cnt, err := q.CountCaddySitesUsingCertificate(c.Request.Context(), tenant, id)
+	cnt, err := q.CountCaddySitesUsingCertificate(c.Request.Context(), store.CountCaddySitesUsingCertificateParams{TenantID: tenant, CertificateID: pgtype.Int8{Int64: id, Valid: true}})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_DELETE_FAILED")
 		return
@@ -598,7 +606,7 @@ func (h *SystemCertificateHandler) DeleteCertificate(c *gin.Context) {
 		authError(c, http.StatusConflict, "CERTIFICATE_IN_USE")
 		return
 	}
-	if err := q.DeleteTLSCertificate(c.Request.Context(), tenant, id); err != nil {
+	if err := q.DeleteTLSCertificate(c.Request.Context(), store.DeleteTLSCertificateParams{TenantID: tenant, ID: id}); err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_DELETE_FAILED")
 		return
 	}

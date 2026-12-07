@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
@@ -18,6 +17,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
 // PlatformDNSCredentialHandler manages platform-wide reusable DNS provider credentials.
@@ -26,11 +26,11 @@ type PlatformDNSCredentialHandler struct {
 	Service *onboarding.Service
 }
 
-func pgTimePtr(t pgtype.Timestamptz) *time.Time {
-	if !t.Valid {
+func pgTimePtr(t int64) *time.Time {
+	if t == 0 {
 		return nil
 	}
-	v := t.Time
+	v := timeutil.FromMicro(t).UTC()
 	return &v
 }
 
@@ -213,7 +213,10 @@ func (h *PlatformDNSCredentialHandler) MatchZone(c *gin.Context) {
 	}
 	uid, _ := middleware.GetUserID(c)
 	platCtx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform, ActorID: uid})
-	cred, err := db.Queries(h.Service.Pool.Pool).PlatformGetPlatformDNSCredential(platCtx, tenant, credID)
+	cred, err := db.Queries(h.Service.Pool.Pool).PlatformGetPlatformDNSCredential(platCtx, store.PlatformGetPlatformDNSCredentialParams{
+		TenantID: tenant,
+		ID:       credID,
+	})
 	if err != nil {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return

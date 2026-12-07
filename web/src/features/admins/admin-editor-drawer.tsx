@@ -21,7 +21,6 @@ const PRESET_ORDER: AdminAccess["role_preset"][] = [
   "mail_admin",
   "ops_admin",
   "security_auditor",
-  "marketing_admin",
   "custom",
 ];
 

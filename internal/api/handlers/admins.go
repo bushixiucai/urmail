@@ -110,7 +110,6 @@ func presetOptions() []AdminPresetOption {
 		rbac.PresetMailAdmin,
 		rbac.PresetOpsAdmin,
 		rbac.PresetSecurityAuditor,
-		rbac.PresetMarketingAdmin,
 	}
 	out := make([]AdminPresetOption, 0, len(presets))
 	for _, id := range presets {

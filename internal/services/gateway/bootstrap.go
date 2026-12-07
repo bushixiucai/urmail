@@ -36,7 +36,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
-	"github.com/bushixiucai/urmail/internal/services/mailbox/external"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
@@ -159,20 +158,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
-	extCipher, err := external.NewEnvelopeCipher(cipherKey[:])
-	if err != nil {
-		closePools()
-		return nil, nil, nil, nil, err
-	}
-	extOAuthMgr, err := external.NewBYOOAuthManager(external.BYOOAuthConfig{
-		Store:       external.NewMemoryOAuthAppStore(),
-		Cipher:      extCipher,
-		StateSecret: cipherKey[:],
-	})
-	if err != nil {
-		closePools()
-		return nil, nil, nil, nil, err
-	}
 
 	webhookDispatcher, err := webhook.NewDispatcher(webhook.NewPGStore(pool), webhook.Config{
 		SecretEncryptor: func(_ context.Context, plaintext string) (string, error) {
@@ -276,7 +261,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Send:               sendSvc,
 		OpenMail:           openMailSvc,
 		Profiles:           profileSvc,
-		ExternalOAuth:      extOAuthMgr,
 		Grants:             grantsSvc,
 		Webhooks:           webhookDispatcher,
 		Plugins:            pluginSvc,
@@ -1187,30 +1171,8 @@ type pgSuppressionChecker struct {
 	pool *pgxpool.Pool
 }
 
-func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64, address string) (bool, error) {
-	var suppressed bool
-	tx, err := c.pool.Begin(ctx)
-	if err != nil {
-		return true, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
-		return true, err
-	}
-	err = tx.QueryRow(ctx,
-		`SELECT EXISTS(
-		   SELECT 1 FROM public.marketing_suppressions
-		   WHERE tenant_id = $1 AND lower(email) = $2
-		 )`,
-		tenantID, strings.ToLower(strings.TrimSpace(address)),
-	).Scan(&suppressed)
-	if err != nil {
-		return true, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return true, err
-	}
-	return suppressed, nil
+func (c *pgSuppressionChecker) IsSuppressed(_ context.Context, _ int64, _ string) (bool, error) {
+	return false, nil
 }
 
 type pgSendQuotaLimiter struct {

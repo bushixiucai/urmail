@@ -22,9 +22,9 @@ import (
 // AliasStore exposes tenant-scoped alias operations.
 type AliasStore interface {
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]store.ListAliasesByTenantRow, error)
-	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]store.Mailboxes, error)
+	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]store.ListMailboxesByTenantRow, error)
 	GetDomainByID(ctx context.Context, arg store.GetDomainByIDParams) (store.GetDomainByIDRow, error)
-	CreateAlias(ctx context.Context, arg store.CreateAliasParams) (store.MailboxAliases, error)
+	CreateAlias(ctx context.Context, arg store.CreateAliasParams) (store.CreateAliasRow, error)
 	DeleteAlias(ctx context.Context, arg store.DeleteAliasParams) error
 	// MAIL-02: boolean cross-tenant routing-cycle preflight.
 	AliasWouldCycle(ctx context.Context, arg store.AliasWouldCycleParams) (bool, error)
@@ -147,7 +147,7 @@ type aliasSenderLoginsStore interface {
 	UpdateAliasSenderLogins(context.Context, store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error)
 }
 
-func validateTenantSenderLogins(kind string, raw []string, mailboxes []store.Mailboxes) ([]string, bool) {
+func validateTenantSenderLogins(kind string, raw []string, mailboxes []store.ListMailboxesByTenantRow) ([]string, bool) {
 	if len(raw) > 50 || (kind == "catchall" && len(raw) > 0) {
 		return nil, false
 	}
@@ -344,7 +344,17 @@ func (h *AliasHandler) Create(c *gin.Context) {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 				return
 			}
-			alias = updated
+			alias = store.CreateAliasRow{
+				ID:           updated.ID,
+				TenantID:     updated.TenantID,
+				DomainID:     updated.DomainID,
+				LocalPart:    updated.LocalPart,
+				Target:       updated.Target,
+				Kind:         updated.Kind,
+				Active:       updated.Active,
+				CreatedAt:    updated.CreatedAt,
+				SenderLogins: updated.SenderLogins,
+			}
 		}
 	}
 

@@ -182,8 +182,8 @@ func enrichDomainResponse(resp *DomainResponse, verifiedAt int64, wf *store.Doma
 		if wf.DnsHealthStatus != "" {
 			resp.DNSHealthStatus = wf.DnsHealthStatus
 		}
-		if wf.DnsLastCheckedAt.Valid {
-			t := wf.DnsLastCheckedAt.Time
+		if wf.DnsLastCheckedAt > 0 {
+			t := timeutil.FromMicro(wf.DnsLastCheckedAt)
 			resp.DNSLastCheckedAt = &t
 		}
 		if len(wf.DnsHealthDetail) > 0 {
@@ -316,7 +316,7 @@ func (h *DomainHandler) Get(c *gin.Context) {
 	}
 	item := newDomainResponse(d.ID, d.Fqdn, d.Mode, d.Status, d.DkimSelector, timeutil.FromMicro(d.CreatedAt), d.ProvisioningState)
 	if sq, ok := q.(*store.Queries); ok {
-		if wf, wfErr := sq.GetDomainWorkflowFields(c.Request.Context(), tenantID, d.ID); wfErr == nil {
+		if wf, wfErr := sq.GetDomainWorkflowFields(c.Request.Context(), store.GetDomainWorkflowFieldsParams{TenantID: tenantID, ID: d.ID}); wfErr == nil {
 			wfCopy := store.DomainWorkflowFields(wf)
 			enrichDomainResponse(&item, d.VerifiedAt, &wfCopy)
 		} else {

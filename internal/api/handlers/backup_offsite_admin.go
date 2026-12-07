@@ -17,7 +17,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
 // probeTimeout bounds one test-connection roundtrip.
@@ -325,8 +326,8 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 	runs := make([]backupRunView, 0, len(rows))
 	for _, r := range rows {
 		var finishedAt *time.Time
-		if r.FinishedAt.Valid {
-			t := r.FinishedAt.Time.UTC()
+		if r.FinishedAt != 0 {
+			t := timeutil.FromMicro(r.FinishedAt).UTC()
 			finishedAt = &t
 		}
 		runs = append(runs, backupRunView{
@@ -334,7 +335,7 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 			RunUID:       r.RunUid,
 			State:        r.State,
 			Scope:        r.Scope,
-			StartedAt:    r.StartedAt.Time.UTC(),
+			StartedAt:    timeutil.FromMicro(r.StartedAt).UTC(),
 			FinishedAt:   finishedAt,
 			Bytes:        r.Bytes,
 			DurationMs:   r.DurationMs,

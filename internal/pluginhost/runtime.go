@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"path"
 	"sort"
@@ -225,6 +227,9 @@ type PluginSpec struct {
 	GatewayURL        string
 	GatewayClient     *http.Client
 	OutboundClient    *http.Client
+	MailDialContext   func(ctx context.Context, network, addr string) (net.Conn, error)
+	MailTLSConfig     *tls.Config
+	ExtraMailPorts    []int
 	ProxyURL          string
 	AllowHTTP         bool
 	SSRFGuard         *ssrf.Guard
@@ -332,8 +337,11 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	env := &HostEnv{
 		PluginID:      spec.PluginID,
 		GatewayURL:     spec.GatewayURL,
-		GatewayClient:  spec.GatewayClient,
-		OutboundClient: spec.OutboundClient,
+		GatewayClient:          spec.GatewayClient,
+		OutboundClient:         spec.OutboundClient,
+		MailDialContext:        spec.MailDialContext,
+		MailTLSConfig:          spec.MailTLSConfig,
+		ExtraMailPorts:         append([]int(nil), spec.ExtraMailPorts...),
 		TokenProvider:          tokenProvider,
 		ApprovedHosts:          append([]string(nil), spec.ApprovedHosts...),
 		ExplicitAllowedOrigins: append([]string(nil), spec.ExplicitAllowedOrigins...),

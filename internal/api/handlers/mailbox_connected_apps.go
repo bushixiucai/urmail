@@ -13,13 +13,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 const connectedAppBindTokenTTL = 5 * time.Minute
@@ -348,7 +347,7 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 				Prefix:       prefix,
 				PasswordHash: hash,
 				Scopes:       "imap,smtp",
-				ExpiresAt:    pgtype.Timestamptz{Valid: false},
+				ExpiresAt:    0,
 			})
 			return err
 		}); err != nil {

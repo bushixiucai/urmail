@@ -543,13 +543,20 @@ describe("WebmailCalendarWorkspace", () => {
   });
 
   it("edits all-day events with inclusive end date, preserves end date on toggle, and auto-shifts end time", async () => {
+    const now = new Date();
+    const fmtYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const todayYmd = fmtYmd(now);
+    const tomorrowYmd = fmtYmd(
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1),
+    );
     sampleEvents = [
       {
         ...sampleEvents[1],
         id: 105,
         summary: "All Day Conf",
-        starts_at: "2026-12-05T00:00:00.000Z",
-        ends_at: "2026-12-06T00:00:00.000Z",
+        starts_at: `${todayYmd}T00:00:00.000Z`,
+        ends_at: `${tomorrowYmd}T00:00:00.000Z`,
         all_day: true,
         timezone: "UTC",
       },
@@ -565,30 +572,30 @@ describe("WebmailCalendarWorkspace", () => {
 
     const startInput = view.getByLabelText("people.starts") as HTMLInputElement;
     const endInput = view.getByLabelText("people.ends") as HTMLInputElement;
-    expect(startInput.value).toBe("2026-12-05");
-    expect(endInput.value).toBe("2026-12-05");
+    expect(startInput.value).toBe(todayYmd);
+    expect(endInput.value).toBe(todayYmd);
 
-    // Toggle All-Day OFF -> preserves inclusive end date (2026-12-05T10:00, not +1 day)
+    // Toggle All-Day OFF -> preserves inclusive end date (todayYmdT10:00, not +1 day)
     const allDayCheckbox = view.getByLabelText("people.all_day");
     fireEvent.click(allDayCheckbox);
-    expect(startInput.value).toBe("2026-12-05T09:00");
-    expect(endInput.value).toBe("2026-12-05T10:00");
+    expect(startInput.value).toBe(`${todayYmd}T09:00`);
+    expect(endInput.value).toBe(`${todayYmd}T10:00`);
 
     // Auto-shift end time when moving start past end
-    fireEvent.change(startInput, { target: { value: "2026-12-05T11:30" } });
-    expect(endInput.value).toBe("2026-12-05T12:30");
+    fireEvent.change(startInput, { target: { value: `${todayYmd}T11:30` } });
+    expect(endInput.value).toBe(`${todayYmd}T12:30`);
 
     // Toggle back ON and save -> sends exclusive +1 day to API
     fireEvent.click(allDayCheckbox);
-    expect(endInput.value).toBe("2026-12-05");
+    expect(endInput.value).toBe(todayYmd);
     fireEvent.click(view.getByText("action.save"));
 
     await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
     expect(mocks.savePeopleEvent.mock.calls[0][0].starts_at).toBe(
-      "2026-12-05T00:00:00.000Z",
+      `${todayYmd}T00:00:00.000Z`,
     );
     expect(mocks.savePeopleEvent.mock.calls[0][0].ends_at).toBe(
-      "2026-12-06T00:00:00.000Z",
+      `${tomorrowYmd}T00:00:00.000Z`,
     );
   });
 

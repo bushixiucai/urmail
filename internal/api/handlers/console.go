@@ -20,7 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
@@ -223,7 +223,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 			for _, cert := range certs {
 				if cert.Status == "error" || cert.Status == "failed" || cert.Status == "expired" {
 					errorCerts++
-				} else if cert.NotAfter.Valid && cert.NotAfter.Time.Before(cutoff) {
+				} else if cert.NotAfter != 0 && timeutil.FromMicro(cert.NotAfter).Before(cutoff) {
 					expiringCerts++
 				}
 			}
@@ -240,12 +240,12 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 			if runs, err := storepg.New(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
 				latest := runs[0]
 				var finishedAt any
-				if latest.FinishedAt.Valid {
-					finishedAt = latest.FinishedAt.Time
+				if latest.FinishedAt != 0 {
+					finishedAt = timeutil.FromMicro(latest.FinishedAt).UTC()
 				}
 				var startedAt any
-				if latest.StartedAt.Valid {
-					startedAt = latest.StartedAt.Time
+				if latest.StartedAt != 0 {
+					startedAt = timeutil.FromMicro(latest.StartedAt).UTC()
 				}
 				healthPayload["last_backup"] = gin.H{
 					"state":       latest.State,

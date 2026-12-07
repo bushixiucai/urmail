@@ -57,7 +57,10 @@ func (h *CaddySitesHandler) loadCaddySiteForAgent(c *gin.Context) (store.CaddySi
 		authError(c, http.StatusServiceUnavailable, "STORE_UNAVAILABLE")
 		return store.CaddySite{}, nil, false
 	}
-	site, err := q.GetCaddySite(c.Request.Context(), tenant, id)
+	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{
+		TenantID: tenant,
+		ID:       id,
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")

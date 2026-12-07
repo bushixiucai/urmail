@@ -22,7 +22,6 @@ const usage = `urmailctl — urMail.cn administrative tool
 Usage:
   urmailctl dns status|prepare|enable|disable-check|disable|rotate|retire|rollback|secondary-configure|secondary-prepare|secondary-export|secondary-install|backup-manifest DOMAIN [--confirm]
   urmailctl sieve outbound-check   check only the trusted Pigeonhole USER identity
-  urmailctl evidence verify --manifest-sha256 SHA FILE.zip
   urmailctl bootstrap [--database-url URL]  create cluster roles (as superuser)
   urmailctl migrate up             apply pending schema migrations
   urmailctl migrate down           roll back the most recent schema migration
@@ -35,10 +34,6 @@ Usage:
   urmailctl cert renew              renew ACME certificates and install them
   urmailctl conversation-index status|sync|enable|disable|prune --tenant-id N --mailbox-id N [--folder NAME]
   urmailctl usage sync             collect canonical Dovecot storage usage
-  urmailctl import-miadb --dry-run --config FILE --sqlite FILE [--mapping FILE]
-  urmailctl import-legacy-core --apply --config FILE --sqlite FILE --mapping FILE --expected-snapshot SHA --tenant-id N --actor-id N --tenant-ref REF --reason TEXT
-  urmailctl import-legacy-dkim --apply --config FILE --sqlite FILE --mapping FILE --clone-root DIR --expected-snapshot SHA --expected-private SHA --expected-keytable SHA --expected-signing SHA --tenant-id N --actor-id N --tenant-ref REF --reason TEXT
-  urmailctl import-legacy-activate-mail --apply --expected-core-proof SHA --expected-domains N --tenant-id N --actor-id N --tenant-ref REF --reason TEXT
   urmailctl data-check             report tenant reference/allocation problems
   urmailctl telemetry acknowledge-gap --stream NAME --generation N --reason TEXT
   urmailctl secrets migrate-totp [--apply] [--batch-size N]
@@ -96,8 +91,6 @@ func run(args []string) error {
 		return runSetup(ctx, args[1:])
 	case "status":
 		return runStatus(ctx)
-	case "evidence":
-		return runEvidence(args[1:])
 	case "config":
 		return runConfig(ctx, args[1:])
 	case "alias-senders":
@@ -114,14 +107,6 @@ func run(args []string) error {
 		return runSecrets(ctx, args[1:])
 	case "domain":
 		return runDomainRecovery(ctx, args[1:])
-	case "import-miadb":
-		return runImportMIADB(ctx, args[1:])
-	case "import-legacy-core":
-		return runImportLegacyCore(ctx, args[1:])
-	case "import-legacy-dkim":
-		return runImportLegacyDKIM(ctx, args[1:])
-	case "import-legacy-activate-mail":
-		return runImportLegacyActivateMail(ctx, args[1:])
 	case "data-check":
 		return runDataCheck(ctx)
 	case "backup-auto":

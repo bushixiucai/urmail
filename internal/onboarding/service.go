@@ -63,12 +63,12 @@ func (s *Service) credentialManager(ctx context.Context, tenant, domain int64) (
 	plain, decErr := s.Secrets.DecryptString(row.EncryptedSecret)
 	if decErr != nil || plain == "" {
 		tCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: tenant})
-		if links, linkErr := db.Queries(s.Pool.Pool).ListDomainCredentialLinks(tCtx, tenant, domain); linkErr == nil {
+		if links, linkErr := db.Queries(s.Pool.Pool).ListDomainCredentialLinks(tCtx, store.ListDomainCredentialLinksParams{TenantID: tenant, DomainID: domain}); linkErr == nil {
 			for _, link := range links {
 				if !link.PlatformCredentialID.Valid {
 					continue
 				}
-				platCred, platErr := db.Queries(s.Pool.Pool).PlatformGetPlatformDNSCredential(pCtx, tenant, link.PlatformCredentialID.Int64)
+				platCred, platErr := db.Queries(s.Pool.Pool).PlatformGetPlatformDNSCredential(pCtx, store.PlatformGetPlatformDNSCredentialParams{TenantID: tenant, ID: link.PlatformCredentialID.Int64})
 				if platErr != nil {
 					continue
 				}

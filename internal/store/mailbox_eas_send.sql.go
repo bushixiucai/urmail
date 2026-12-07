@@ -12,9 +12,8 @@ import (
 )
 
 const claimEASSend = `-- name: ClaimEASSend :one
-
 INSERT INTO mailbox_jobs (tenant_id,mailbox_id,kind,idempotency_key,payload,status,attempts)
-VALUES (?1,?2,'eas_sendmail',?3,?4,'uncertain',1)
+VALUES ($1,$2,'eas_sendmail',$3,$4,'uncertain',1)
 ON CONFLICT (tenant_id,mailbox_id,kind,idempotency_key) DO NOTHING RETURNING id
 `
 
@@ -25,7 +24,6 @@ type ClaimEASSendParams struct {
 	Payload        []byte `json:"payload"`
 }
 
-// scope: tenant
 func (q *Queries) ClaimEASSend(ctx context.Context, arg ClaimEASSendParams) (int64, error) {
 	row := q.db.QueryRow(ctx, claimEASSend,
 		arg.TenantID,
@@ -39,9 +37,8 @@ func (q *Queries) ClaimEASSend(ctx context.Context, arg ClaimEASSendParams) (int
 }
 
 const finishEASSend = `-- name: FinishEASSend :exec
-
-UPDATE mailbox_jobs SET status=?4,payload=?5,last_error=?6,updated_at=(CAST(strftime('%s','now') AS INTEGER)*1000000)
-WHERE tenant_id=?1 AND mailbox_id=?2 AND kind='eas_sendmail' AND id=?3
+UPDATE mailbox_jobs SET status=$4,payload=$5,last_error=$6,updated_at=now()
+WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='eas_sendmail' AND id=$3
 `
 
 type FinishEASSendParams struct {
@@ -53,7 +50,6 @@ type FinishEASSendParams struct {
 	LastError pgtype.Text `json:"last_error"`
 }
 
-// scope: tenant
 func (q *Queries) FinishEASSend(ctx context.Context, arg FinishEASSendParams) error {
 	_, err := q.db.Exec(ctx, finishEASSend,
 		arg.TenantID,
@@ -67,8 +63,7 @@ func (q *Queries) FinishEASSend(ctx context.Context, arg FinishEASSendParams) er
 }
 
 const getEASSend = `-- name: GetEASSend :one
-
-SELECT id,payload,status FROM mailbox_jobs WHERE tenant_id=?1 AND mailbox_id=?2 AND kind='eas_sendmail' AND idempotency_key=?3
+SELECT id,payload,status FROM mailbox_jobs WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='eas_sendmail' AND idempotency_key=$3 FOR UPDATE
 `
 
 type GetEASSendParams struct {
@@ -83,7 +78,6 @@ type GetEASSendRow struct {
 	Status  string `json:"status"`
 }
 
-// scope: tenant
 func (q *Queries) GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASSendRow, error) {
 	row := q.db.QueryRow(ctx, getEASSend, arg.TenantID, arg.MailboxID, arg.IdempotencyKey)
 	var i GetEASSendRow
@@ -92,8 +86,7 @@ func (q *Queries) GetEASSend(ctx context.Context, arg GetEASSendParams) (GetEASS
 }
 
 const lockEASSendCopy = `-- name: LockEASSendCopy :one
-
-SELECT payload,status FROM mailbox_jobs WHERE tenant_id=?1 AND mailbox_id=?2 AND kind='eas_sendmail' AND id=?3
+SELECT payload,status FROM mailbox_jobs WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='eas_sendmail' AND id=$3 FOR UPDATE
 `
 
 type LockEASSendCopyParams struct {
@@ -107,7 +100,6 @@ type LockEASSendCopyRow struct {
 	Status  string `json:"status"`
 }
 
-// scope: tenant
 func (q *Queries) LockEASSendCopy(ctx context.Context, arg LockEASSendCopyParams) (LockEASSendCopyRow, error) {
 	row := q.db.QueryRow(ctx, lockEASSendCopy, arg.TenantID, arg.MailboxID, arg.ID)
 	var i LockEASSendCopyRow

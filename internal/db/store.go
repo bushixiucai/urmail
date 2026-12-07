@@ -9,7 +9,7 @@ func Queries(tx store.DBTX) *store.Queries {
 	if tx == nil {
 		panic("db.Queries: nil DBTX")
 	}
-	return store.New(tx)
+	return store.New(store.PostgresCompatibleDBTX(tx))
 }
 
 // Querier returns the store.Querier interface bound to tx.

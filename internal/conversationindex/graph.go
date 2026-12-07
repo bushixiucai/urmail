@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 // Header identifiers are case-sensitive on the left and DNS-insensitive on

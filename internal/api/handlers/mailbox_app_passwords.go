@@ -10,11 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	storepg "github.com/bushixiucai/urmail/internal/store/generated/postgres"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 )
 
 type createAppPasswordRequest struct {
@@ -33,11 +32,11 @@ type mailboxAppPasswordView struct {
 	CreatedAt  string  `json:"created_at"`
 }
 
-func formatPGTimePtr(ts pgtype.Timestamptz) *string {
-	if !ts.Valid {
+func formatPGTimePtr(ts int64) *string {
+	if ts <= 0 {
 		return nil
 	}
-	s := ts.Time.UTC().Format(time.RFC3339)
+	s := time.UnixMicro(ts).UTC().Format(time.RFC3339)
 	return &s
 }
 
@@ -118,7 +117,7 @@ func (h *MailboxNativeHandler) ListMailboxAppPasswords(c *gin.Context) {
 			LastUsedAt: formatPGTimePtr(r.LastUsedAt),
 			ExpiresAt:  formatPGTimePtr(r.ExpiresAt),
 			RevokedAt:  formatPGTimePtr(r.RevokedAt),
-			CreatedAt:  r.CreatedAt.Time.UTC().Format(time.RFC3339),
+			CreatedAt:  time.UnixMicro(r.CreatedAt).UTC().Format(time.RFC3339),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"app_passwords": out})
@@ -175,7 +174,7 @@ func (h *MailboxNativeHandler) CreateMailboxAppPassword(c *gin.Context) {
 			Prefix:       prefix,
 			PasswordHash: hash,
 			Scopes:       scopes,
-			ExpiresAt:    pgtype.Timestamptz{Valid: false},
+			ExpiresAt:    0,
 		})
 		return err
 	}); err != nil {
@@ -189,7 +188,7 @@ func (h *MailboxNativeHandler) CreateMailboxAppPassword(c *gin.Context) {
 			Name:      created.Name,
 			Prefix:    "urma_" + created.Prefix,
 			Scopes:    created.Scopes,
-			CreatedAt: created.CreatedAt.Time.UTC().Format(time.RFC3339),
+			CreatedAt: time.UnixMicro(created.CreatedAt).UTC().Format(time.RFC3339),
 		},
 		"secret": plaintext,
 	})
