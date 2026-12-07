@@ -12,6 +12,10 @@ api/docs/api-docs.html
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md
+/PRODUCT.md
+/DESIGN.md
+/gemini-code-*.md
+/web/src/features/webmail-next/THREAD-UX-DECISIONS-20261126.md
 /.opencode/
 /.claude/
 /.cursor/
