@@ -179,9 +179,9 @@ const OrganizationPage = lazyWithRetry(() =>
     default: m.OrganizationPage,
   })),
 );
-const WorkspaceAppsPlaceholder = lazyWithRetry(() =>
-  import("@/features/workspace/workspace-placeholders").then((m) => ({
-    default: m.WorkspaceAppsPlaceholder,
+const WorkspaceAppsPage = lazyWithRetry(() =>
+  import("@/features/workspace/apps/workspace-apps-page").then((m) => ({
+    default: m.WorkspaceAppsPage,
   })),
 );
 const WebmailNextEntry = lazyWithRetry(() =>
@@ -566,7 +566,7 @@ export function App() {
                     path="apps"
                     element={
                       <LazyPage>
-                        <WorkspaceAppsPlaceholder />
+                        <WorkspaceAppsPage />
                       </LazyPage>
                     }
                   />
@@ -574,7 +574,7 @@ export function App() {
                     path="apps/:pluginId"
                     element={
                       <LazyPage>
-                        <WorkspaceAppsPlaceholder />
+                        <WorkspaceAppsPage />
                       </LazyPage>
                     }
                   />

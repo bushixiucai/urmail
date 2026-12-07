@@ -9,7 +9,26 @@ export const PLUGIN_UI_BRIDGE_CHANNEL = "urmail:plugin-ui-bridge" as const;
 
 export type PluginNotifyLevel = "info" | "success" | "warning" | "error";
 
+export type WorkspaceSlotID =
+  | "workspace.app@1"
+  | "workspace.sidebar.nav@1"
+  | "workspace.mail.message.toolbar@1"
+  | "workspace.mail.message.banner@1"
+  | "workspace.mail.compose.toolbar@1"
+  | "workspace.settings.nav@1"
+  | "console.plugin.settings@1";
+
 export type PluginUIContext = Record<string, unknown>;
+
+export interface WorkspaceContext {
+  plugin_id: string;
+  slot: WorkspaceSlotID | (string & {});
+  mailbox_email: string;
+  locale: string;
+  theme_mode: "light" | "dark" | (string & {});
+  granted_scopes: string[];
+  [key: string]: unknown;
+}
 
 export type PluginBridgeMethod =
   | "rpc"
@@ -50,6 +69,7 @@ export interface PluginUIBridge {
   rpc<T = unknown>(method: string, path: string, body?: unknown): Promise<T>;
   getThemeTokens(): Promise<Record<string, string>>;
   getContext<T extends PluginUIContext = PluginUIContext>(): Promise<T>;
+  getLocale(): Promise<string>;
   emitAction(type: string, payload?: unknown): Promise<void>;
   resize(height: number): Promise<void>;
   notify(
@@ -166,6 +186,16 @@ export function createPluginUIBridge(
     },
     getContext<T extends PluginUIContext = PluginUIContext>(): Promise<T> {
       return call<T>("getContext");
+    },
+    async getLocale(): Promise<string> {
+      const ctx = await call<PluginUIContext>("getContext");
+      if (ctx && typeof ctx.locale === "string" && ctx.locale.trim()) {
+        return ctx.locale.trim();
+      }
+      if (typeof navigator !== "undefined" && navigator.language) {
+        return navigator.language;
+      }
+      return "en";
     },
     emitAction(type: string, payload?: unknown): Promise<void> {
       return call<void>("emitAction", { type, payload });

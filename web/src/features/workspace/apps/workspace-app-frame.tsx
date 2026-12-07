@@ -1,0 +1,436 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useOptionalAuth } from "@/app/auth-context";
+import { toast } from "@/components/ui/toast";
+import {
+  getMailboxAddress,
+  mailboxRequest,
+} from "@/features/webmail/mailbox-api";
+import { cn } from "@/lib/utils";
+
+export const PLUGIN_UI_BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
+const DEFAULT_APP_SLOT = "workspace.app@1";
+const DEFAULT_APP_ENTRY = "ui/index.html";
+const MIN_IFRAME_HEIGHT = 120;
+const MAX_IFRAME_HEIGHT = 2400;
+const DEFAULT_IFRAME_HEIGHT = 640;
+
+type AllowedRpcMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+const ALLOWED_RPC_METHODS = new Set<AllowedRpcMethod>([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+
+const KNOWN_THEME_TOKENS = [
+  "--background",
+  "--foreground",
+  "--card",
+  "--card-foreground",
+  "--popover",
+  "--popover-foreground",
+  "--primary",
+  "--primary-foreground",
+  "--secondary",
+  "--secondary-foreground",
+  "--muted",
+  "--muted-foreground",
+  "--accent",
+  "--accent-foreground",
+  "--destructive",
+  "--destructive-foreground",
+  "--border",
+  "--input",
+  "--ring",
+  "--radius",
+  "--vellum-ground",
+  "--vellum-surface",
+  "--vellum-surface-muted",
+  "--vellum-border",
+  "--vellum-ink",
+  "--vellum-ink-muted",
+  "--vellum-cta",
+];
+
+export interface WorkspaceAppSlotInfo {
+  slot?: string;
+  id?: string;
+  entry?: string;
+  path?: string;
+  iframe_url?: string;
+  title?: string;
+  title_key?: string;
+}
+
+export interface WorkspaceAppFrameProps {
+  pluginId: string;
+  entry?: string;
+  slots?: WorkspaceAppSlotInfo[];
+  slot?: string;
+  title?: string;
+  mailboxEmail?: string;
+  grantedScopes?: string[];
+  onAction?: (type: string, payload?: unknown) => void | Promise<void>;
+  className?: string;
+  initialHeight?: number;
+}
+
+interface IncomingBridgeMessage {
+  channel?: unknown;
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+}
+
+function clampHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_IFRAME_HEIGHT;
+  return Math.min(
+    MAX_IFRAME_HEIGHT,
+    Math.max(MIN_IFRAME_HEIGHT, Math.round(height)),
+  );
+}
+
+function sanitizeEntryPath(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/^\/+/, "");
+  if (!trimmed) return DEFAULT_APP_ENTRY;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return DEFAULT_APP_ENTRY;
+  const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? "";
+  if (pathOnly.split("/").some((segment) => segment === "..")) {
+    return DEFAULT_APP_ENTRY;
+  }
+  return trimmed;
+}
+
+export function resolveWorkspaceAppEntry(
+  entry?: string,
+  slots?: WorkspaceAppSlotInfo[],
+  slotName: string = DEFAULT_APP_SLOT,
+): string {
+  if (entry && entry.trim()) {
+    return sanitizeEntryPath(entry);
+  }
+  const matchedSlot = slots?.find(
+    (item) => item.slot === slotName || item.id === slotName,
+  );
+  const slotEntry = matchedSlot?.entry ?? matchedSlot?.path;
+  if (slotEntry && slotEntry.trim()) {
+    return sanitizeEntryPath(slotEntry);
+  }
+  return DEFAULT_APP_ENTRY;
+}
+
+function normalizeRpcMethod(raw: unknown): AllowedRpcMethod {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "GET";
+  if (ALLOWED_RPC_METHODS.has(upper as AllowedRpcMethod)) {
+    return upper as AllowedRpcMethod;
+  }
+  throw new Error(`Unsupported RPC method: ${upper}`);
+}
+
+function sanitizeRpcPath(rawPath: unknown): string {
+  if (rawPath === undefined || rawPath === null) return "";
+  if (typeof rawPath !== "string") {
+    throw new Error("Invalid plugin RPC path");
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    throw new Error("Invalid plugin RPC path");
+  }
+  const clean = trimmed.replace(/^\/+/, "");
+  const pathOnly = clean.split(/[?#]/, 1)[0] ?? "";
+  if (pathOnly.split("/").some((segment) => segment === "..")) {
+    throw new Error("Invalid plugin RPC path");
+  }
+  return clean;
+}
+
+function collectThemeTokens(): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  if (typeof document === "undefined") return tokens;
+  const root = document.documentElement;
+  const computed =
+    typeof getComputedStyle === "function" ? getComputedStyle(root) : null;
+
+  if (computed) {
+    for (let i = 0; i < computed.length; i += 1) {
+      const prop = computed.item(i);
+      if (prop && prop.startsWith("--")) {
+        const val = computed.getPropertyValue(prop).trim();
+        if (val) tokens[prop] = val;
+      }
+    }
+    for (const prop of KNOWN_THEME_TOKENS) {
+      if (!(prop in tokens)) {
+        const val = computed.getPropertyValue(prop).trim();
+        if (val) tokens[prop] = val;
+      }
+    }
+  }
+
+  for (let i = 0; i < root.style.length; i += 1) {
+    const prop = root.style.item(i);
+    if (prop && prop.startsWith("--")) {
+      const val = root.style.getPropertyValue(prop).trim();
+      if (val) tokens[prop] = val;
+    }
+  }
+
+  return tokens;
+}
+
+function getResolvedThemeMode(): "light" | "dark" {
+  if (typeof document === "undefined") return "light";
+  return document.documentElement.classList.contains("dark")
+    ? "dark"
+    : "light";
+}
+
+function postBridgeReply(
+  source: MessageEventSource | null,
+  payload: {
+    channel: string;
+    id: string;
+    result?: unknown;
+    error?: { message: string };
+  },
+): void {
+  if (!source || typeof (source as Window).postMessage !== "function") return;
+  (source as Window).postMessage(payload, "*");
+}
+
+export function WorkspaceAppFrame({
+  pluginId,
+  entry,
+  slots,
+  slot = DEFAULT_APP_SLOT,
+  title,
+  mailboxEmail,
+  grantedScopes = [],
+  onAction,
+  className,
+  initialHeight = DEFAULT_IFRAME_HEIGHT,
+}: WorkspaceAppFrameProps) {
+  const { t, i18n } = useTranslation();
+  const auth = useOptionalAuth();
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [height, setHeight] = useState<number>(() =>
+    clampHeight(initialHeight),
+  );
+
+  const resolvedEmail = mailboxEmail ?? auth?.user?.email ?? getMailboxAddress() ?? "";
+  const resolvedLocale = i18n?.language || "en";
+
+  const latestRef = useRef({
+    pluginId,
+    slot,
+    mailboxEmail: resolvedEmail,
+    locale: resolvedLocale,
+    grantedScopes,
+    onAction,
+    t,
+  });
+  latestRef.current = {
+    pluginId,
+    slot,
+    mailboxEmail: resolvedEmail,
+    locale: resolvedLocale,
+    grantedScopes,
+    onAction,
+    t,
+  };
+
+  const src = useMemo(() => {
+    const entryPath = resolveWorkspaceAppEntry(entry, slots, slot);
+    return `/_plugin-ui/${encodeURIComponent(pluginId)}/${entryPath}`;
+  }, [pluginId, entry, slots, slot]);
+
+  useEffect(() => {
+    const handleMessage = async (event: MessageEvent<unknown>) => {
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) {
+        return;
+      }
+
+      const data = event.data as IncomingBridgeMessage | null | undefined;
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return;
+      }
+      if (data.channel !== PLUGIN_UI_BRIDGE_CHANNEL) {
+        return;
+      }
+      if (
+        typeof data.id !== "string" ||
+        data.id.length === 0 ||
+        typeof data.method !== "string" ||
+        data.method.length === 0
+      ) {
+        return;
+      }
+
+      const id = data.id;
+      const method = data.method;
+      const params =
+        data.params && typeof data.params === "object" && !Array.isArray(data.params)
+          ? (data.params as Record<string, unknown>)
+          : {};
+
+      const current = latestRef.current;
+
+      try {
+        switch (method) {
+          case "rpc": {
+            const rpcMethod = normalizeRpcMethod(params.method);
+            const cleanPath = sanitizeRpcPath(params.path);
+            const base = `/api/v1/mailbox/plugins/${encodeURIComponent(current.pluginId)}/rpc`;
+            const targetUrl = cleanPath ? `${base}/${cleanPath}` : base;
+            const body = rpcMethod === "GET" ? undefined : params.body;
+            const result = await mailboxRequest<unknown>(targetUrl, {
+              method: rpcMethod,
+              body,
+            });
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result,
+            });
+            return;
+          }
+
+          case "getThemeTokens": {
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: collectThemeTokens(),
+            });
+            return;
+          }
+
+          case "getContext": {
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: {
+                mailbox_email: current.mailboxEmail,
+                locale: current.locale,
+                theme_mode: getResolvedThemeMode(),
+                granted_scopes: current.grantedScopes,
+                plugin_id: current.pluginId,
+                slot: current.slot,
+              },
+            });
+            return;
+          }
+
+          case "resize": {
+            const nextHeight = clampHeight(Number(params.height));
+            setHeight(nextHeight);
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: { height: nextHeight },
+            });
+            return;
+          }
+
+          case "notify": {
+            const level =
+              typeof params.level === "string" ? params.level : "info";
+            const messageKey =
+              typeof params.messageKey === "string" ? params.messageKey : "";
+            const rawMessage =
+              typeof params.message === "string" ? params.message : "";
+            const msgParams =
+              params.params &&
+              typeof params.params === "object" &&
+              !Array.isArray(params.params)
+                ? (params.params as Record<string, unknown>)
+                : undefined;
+
+            const text = messageKey
+              ? String(
+                  current.t(
+                    messageKey,
+                    msgParams as Record<string, string> | undefined,
+                  ) ?? messageKey,
+                )
+              : rawMessage;
+
+            if (text) {
+              if (level === "success") {
+                toast.success(text);
+              } else if (level === "warning") {
+                toast.warning(text);
+              } else if (level === "error") {
+                toast.error(text);
+              } else {
+                toast(text);
+              }
+            }
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: { ok: true },
+            });
+            return;
+          }
+
+          case "emitAction": {
+            const actionType =
+              typeof params.type === "string" ? params.type.trim() : "";
+            if (!actionType) {
+              throw new Error("Missing action type");
+            }
+            await current.onAction?.(actionType, params.payload);
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: { ok: true },
+            });
+            return;
+          }
+
+          default: {
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              error: { message: `Unsupported bridge method: ${method}` },
+            });
+          }
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Plugin bridge request failed";
+        postBridgeReply(event.source, {
+          channel: PLUGIN_UI_BRIDGE_CHANNEL,
+          id,
+          error: { message },
+        });
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+    };
+  }, []);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title={title ?? pluginId}
+      src={src}
+      sandbox="allow-scripts allow-forms"
+      referrerPolicy="no-referrer"
+      style={{ height: `${height}px` }}
+      className={cn(
+        "w-full rounded-lg border border-border bg-card",
+        className,
+      )}
+      data-testid={`workspace-app-iframe-${pluginId}`}
+    />
+  );
+}

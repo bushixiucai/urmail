@@ -1,0 +1,358 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceAppFrame } from "./workspace-app-frame";
+import { WorkspaceAppsPage, type WorkspaceAppItem } from "./workspace-apps-page";
+
+const mocks = vi.hoisted(() => ({
+  mailboxRequest: vi.fn(),
+  getMailboxAddress: vi.fn(() => "alice@acme.test"),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+  toastWarning: vi.fn(),
+  toastDefault: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      (opts?.defaultValue as string | undefined) ?? key,
+    i18n: { language: "en" },
+  }),
+}));
+
+vi.mock("@/features/webmail/mailbox-api", () => ({
+  mailboxRequest: mocks.mailboxRequest,
+  getMailboxAddress: mocks.getMailboxAddress,
+}));
+
+vi.mock("@/components/ui/toast", () => ({
+  toast: Object.assign(mocks.toastDefault, {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    warning: mocks.toastWarning,
+  }),
+}));
+
+function renderAppsPage(initialEntry = "/workspace/apps") {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/workspace/apps" element={<WorkspaceAppsPage />} />
+          <Route
+            path="/workspace/apps/:pluginId"
+            element={<WorkspaceAppsPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const SAMPLE_APPS: WorkspaceAppItem[] = [
+  {
+    plugin_id: "urmail-ai",
+    name: "urMail AI",
+    description: "Smart email assistant and thread summarizer.",
+    version: "1.2.0",
+    delegated_scopes: ["mail:read", "ai:summarize"],
+    connected: false,
+    needs_consent: true,
+    ui_slots: [
+      {
+        slot: "workspace.app@1",
+        entry: "ui/assistant.html",
+      },
+    ],
+  },
+  {
+    plugin_id: "crm-bridge",
+    name: "CRM Bridge",
+    description: "Sync contacts and deals with your team CRM.",
+    version: "2.0.1",
+    delegated_scopes: ["contacts:read"],
+    granted_scopes: ["contacts:read"],
+    connected: true,
+    needs_consent: false,
+  },
+];
+
+describe("WorkspaceAppsPage", () => {
+  beforeEach(() => {
+    mocks.mailboxRequest.mockReset();
+    mocks.toastSuccess.mockReset();
+    mocks.toastError.mockReset();
+    mocks.toastWarning.mockReset();
+    mocks.toastDefault.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("opens Consent Scope Dialog for ungranted plugins and submits POST .../grant", async () => {
+    let granted = false;
+    mocks.mailboxRequest.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/mailbox/workspace/apps" && (!init?.method || init.method === "GET")) {
+        return {
+          apps: SAMPLE_APPS.map((app) =>
+            app.plugin_id === "urmail-ai" && granted
+              ? { ...app, connected: true, needs_consent: false, granted_scopes: app.delegated_scopes }
+              : app,
+          ),
+        };
+      }
+      if (
+        url === "/api/v1/mailbox/workspace/apps/urmail-ai/grant" &&
+        init?.method === "POST"
+      ) {
+        granted = true;
+        return { granted: true };
+      }
+      return {};
+    });
+
+    renderAppsPage();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-app-card-urmail-ai")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("workspace-app-add-urmail-ai"));
+
+    const dialog = await screen.findByTestId("workspace-app-consent-dialog");
+    expect(dialog).toBeTruthy();
+    const scopeList = screen.getByTestId("workspace-app-consent-scopes");
+    expect(scopeList.textContent).toContain("mail:read");
+    expect(scopeList.textContent).toContain("ai:summarize");
+
+    fireEvent.click(screen.getByTestId("workspace-app-consent-confirm"));
+
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/workspace/apps/urmail-ai/grant",
+        expect.objectContaining({
+          method: "POST",
+          body: { delegated_scopes: ["mail:read", "ai:summarize"] },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-app-detail-view")).toBeTruthy();
+    });
+    const iframe = screen.getByTestId("workspace-app-iframe-urmail-ai");
+    expect(iframe.getAttribute("src")).toBe(
+      "/_plugin-ui/urmail-ai/ui/assistant.html",
+    );
+  });
+
+  it("revokes access for connected plugins via DELETE .../grant", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/mailbox/workspace/apps" && (!init?.method || init.method === "GET")) {
+        return { apps: SAMPLE_APPS };
+      }
+      if (
+        url === "/api/v1/mailbox/workspace/apps/crm-bridge/grant" &&
+        init?.method === "DELETE"
+      ) {
+        return { revoked: true };
+      }
+      return {};
+    });
+
+    renderAppsPage();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-app-revoke-crm-bridge")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("workspace-app-revoke-crm-bridge"));
+
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/workspace/apps/crm-bridge/grant",
+        { method: "DELETE" },
+      );
+    });
+  });
+});
+
+describe("WorkspaceAppFrame", () => {
+  beforeEach(() => {
+    mocks.mailboxRequest.mockReset();
+    document.documentElement.style.setProperty("--primary", "220 90% 56%");
+    document.documentElement.classList.remove("dark");
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.documentElement.style.removeProperty("--primary");
+    document.documentElement.classList.remove("dark");
+  });
+
+  it("renders sandboxed iframe without allow-same-origin and defaults entry to ui/index.html", () => {
+    render(<WorkspaceAppFrame pluginId="demo-plugin" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-demo-plugin",
+    ) as HTMLIFrameElement;
+
+    const sandbox = iframe.getAttribute("sandbox") ?? "";
+    expect(sandbox).toContain("allow-scripts");
+    expect(sandbox).toContain("allow-forms");
+    expect(sandbox).not.toContain("allow-same-origin");
+    expect(iframe.getAttribute("src")).toBe(
+      "/_plugin-ui/demo-plugin/ui/index.html",
+    );
+  });
+
+  it("responds to getContext and getThemeTokens postMessage calls from the iframe", async () => {
+    document.documentElement.classList.add("dark");
+
+    render(
+      <WorkspaceAppFrame
+        pluginId="urmail-ai"
+        mailboxEmail="bob@acme.test"
+        grantedScopes={["mail:read", "ai:summarize"]}
+        slot="workspace.app@1"
+      />,
+    );
+
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    // Untrusted source should be ignored
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-untrusted",
+          method: "getContext",
+        },
+      }),
+    );
+    expect(postMessageSpy).not.toHaveBeenCalled();
+
+    // Valid getContext request
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-ctx",
+          method: "getContext",
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-ctx",
+          result: {
+            mailbox_email: "bob@acme.test",
+            locale: "en",
+            theme_mode: "dark",
+            granted_scopes: ["mail:read", "ai:summarize"],
+            plugin_id: "urmail-ai",
+            slot: "workspace.app@1",
+          },
+        },
+        "*",
+      );
+    });
+
+    // Valid getThemeTokens request
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-theme",
+          method: "getThemeTokens",
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-theme",
+          result: expect.objectContaining({
+            "--primary": "220 90% 56%",
+          }),
+        }),
+        "*",
+      );
+    });
+  });
+
+  it("forwards rpc calls to /api/v1/mailbox/plugins/:pluginId/rpc/...", async () => {
+    mocks.mailboxRequest.mockResolvedValue({ ok: true, items: [1, 2] });
+
+    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-rpc",
+          method: "rpc",
+          params: {
+            method: "POST",
+            path: "/summarize",
+            body: { thread_id: 42 },
+          },
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/urmail-ai/rpc/summarize",
+        { method: "POST", body: { thread_id: 42 } },
+      );
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-rpc",
+          result: { ok: true, items: [1, 2] },
+        },
+        "*",
+      );
+    });
+  });
+});

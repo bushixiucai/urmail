@@ -1,0 +1,565 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  Blocks,
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Unlink,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  WorkspaceAppFrame,
+  type WorkspaceAppSlotInfo,
+} from "./workspace-app-frame";
+
+export interface WorkspaceAppItem {
+  plugin_id: string;
+  name?: string;
+  description?: string;
+  version?: string;
+  delegated_scopes?: string[];
+  granted_scopes?: string[];
+  connected?: boolean;
+  needs_consent?: boolean;
+  entry?: string;
+  slot?: string;
+  ui_slots?: WorkspaceAppSlotInfo[];
+  slots?: WorkspaceAppSlotInfo[];
+}
+
+type WorkspaceAppsResponse =
+  | WorkspaceAppItem[]
+  | {
+      apps?: WorkspaceAppItem[];
+      plugins?: WorkspaceAppItem[];
+      items?: WorkspaceAppItem[];
+    };
+
+const WORKSPACE_APPS_QUERY_KEY = ["workspace", "apps"] as const;
+
+function normalizeWorkspaceApps(res: WorkspaceAppsResponse | undefined): WorkspaceAppItem[] {
+  if (!res) return [];
+  if (Array.isArray(res)) return res;
+  return res.apps ?? res.plugins ?? res.items ?? [];
+}
+
+function getAppDisplayName(app: WorkspaceAppItem): string {
+  return app.name?.trim() || app.plugin_id;
+}
+
+function isConsentRequired(app: WorkspaceAppItem): boolean {
+  if (typeof app.needs_consent === "boolean") {
+    return app.needs_consent;
+  }
+  return !app.connected;
+}
+
+export function WorkspaceAppsPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
+
+  const [consentTarget, setConsentTarget] = useState<WorkspaceAppItem | null>(
+    null,
+  );
+
+  const appsQuery = useQuery({
+    queryKey: WORKSPACE_APPS_QUERY_KEY,
+    queryFn: async () => {
+      const res = await mailboxRequest<WorkspaceAppsResponse>(
+        "/api/v1/mailbox/workspace/apps",
+      );
+      return normalizeWorkspaceApps(res);
+    },
+  });
+
+  const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+
+  const activeApp = useMemo(() => {
+    if (!activePluginId) return undefined;
+    return apps.find((item) => item.plugin_id === activePluginId);
+  }, [apps, activePluginId]);
+
+  const grantMutation = useMutation({
+    mutationFn: async (app: WorkspaceAppItem) => {
+      return mailboxRequest<{ granted?: boolean; connected?: boolean }>(
+        `/api/v1/mailbox/workspace/apps/${encodeURIComponent(app.plugin_id)}/grant`,
+        {
+          method: "POST",
+          body: {
+            delegated_scopes: app.delegated_scopes ?? [],
+          },
+        },
+      );
+    },
+    onSuccess: async (_res, app) => {
+      await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      toast.success(
+        t("workspace.apps.grant_success", {
+          name: getAppDisplayName(app),
+        }),
+      );
+      setConsentTarget(null);
+      navigate(`/workspace/apps/${encodeURIComponent(app.plugin_id)}`);
+    },
+    onError: () => {
+      toast.error(t("workspace.apps.grant_error"));
+    },
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: async (app: WorkspaceAppItem) => {
+      return mailboxRequest<{ revoked?: boolean }>(
+        `/api/v1/mailbox/workspace/apps/${encodeURIComponent(app.plugin_id)}/grant`,
+        {
+          method: "DELETE",
+        },
+      );
+    },
+    onSuccess: async (_res, app) => {
+      await queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      toast.success(
+        t("workspace.apps.revoke_success", {
+          name: getAppDisplayName(app),
+        }),
+      );
+      if (activePluginId === app.plugin_id) {
+        navigate("/workspace/apps");
+      }
+    },
+    onError: () => {
+      toast.error(t("workspace.apps.revoke_error"));
+    },
+  });
+
+  const handleOpenOrAdd = (app: WorkspaceAppItem) => {
+    if (isConsentRequired(app)) {
+      setConsentTarget(app);
+      return;
+    }
+    navigate(`/workspace/apps/${encodeURIComponent(app.plugin_id)}`);
+  };
+
+  if (activePluginId) {
+    const needsConsent = activeApp ? isConsentRequired(activeApp) : false;
+    const displayName = activeApp
+      ? getAppDisplayName(activeApp)
+      : activePluginId;
+
+    return (
+      <div
+        data-testid="workspace-app-detail-view"
+        className="flex flex-1 flex-col gap-4 overflow-auto p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("/workspace/apps")}
+              data-testid="workspace-app-back-btn"
+            >
+              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              {t("workspace.apps.back_to_apps")}
+            </Button>
+            <div>
+              <h1 className="text-lg font-semibold text-foreground">
+                {displayName}
+              </h1>
+              <p className="text-xs font-mono text-muted-foreground">
+                {activePluginId}
+              </p>
+            </div>
+          </div>
+
+          {activeApp && !needsConsent && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={revokeMutation.isPending}
+              onClick={() => revokeMutation.mutate(activeApp)}
+              data-testid={`workspace-app-revoke-${activeApp.plugin_id}`}
+            >
+              <Unlink className="mr-1.5 h-4 w-4" />
+              {t("workspace.apps.revoke_access")}
+            </Button>
+          )}
+        </div>
+
+        {needsConsent && activeApp ? (
+          <Card className="mx-auto mt-8 w-full max-w-lg border-border">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldAlert className="h-5 w-5 text-primary" />
+                {t("workspace.apps.consent.title")}
+              </CardTitle>
+              <CardDescription>
+                {t("workspace.apps.consent.description", {
+                  name: displayName,
+                })}
+              </CardDescription>
+            </CardHeader>
+            <CardFooter className="justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => navigate("/workspace/apps")}
+              >
+                {t("workspace.apps.back_to_apps")}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => setConsentTarget(activeApp)}
+                data-testid={`workspace-app-authorize-${activeApp.plugin_id}`}
+              >
+                {t("workspace.apps.add_open")}
+              </Button>
+            </CardFooter>
+          </Card>
+        ) : (
+          <WorkspaceAppFrame
+            pluginId={activePluginId}
+            entry={activeApp?.entry}
+            slots={activeApp?.ui_slots ?? activeApp?.slots}
+            slot={activeApp?.slot}
+            title={displayName}
+            grantedScopes={
+              activeApp?.granted_scopes ?? activeApp?.delegated_scopes ?? []
+            }
+            className="min-h-[600px] flex-1"
+          />
+        )}
+
+        <ConsentScopeDialog
+          app={consentTarget}
+          open={Boolean(consentTarget)}
+          isSubmitting={grantMutation.isPending}
+          onClose={() => setConsentTarget(null)}
+          onConfirm={(app) => grantMutation.mutate(app)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="workspace-apps-view"
+      className="flex flex-1 flex-col gap-6 overflow-auto p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            {t("workspace.apps.title")}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {t("workspace.apps.desc")}
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={appsQuery.isFetching}
+          onClick={() => appsQuery.refetch()}
+          data-testid="workspace-apps-refresh-btn"
+        >
+          <RefreshCw
+            className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
+          />
+          {t("workspace.apps.refresh")}
+        </Button>
+      </div>
+
+      {appsQuery.isLoading ? (
+        <div
+          data-testid="workspace-apps-loading"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          {[0, 1, 2].map((idx) => (
+            <Card key={idx} className="border-border">
+              <CardHeader className="space-y-2">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-4 w-full" />
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <Skeleton className="h-5 w-24" />
+                <Skeleton className="h-8 w-full" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : appsQuery.isError ? (
+        <Card className="border-border">
+          <CardHeader>
+            <CardTitle className="text-base text-destructive">
+              {t("workspace.apps.load_error")}
+            </CardTitle>
+            <CardDescription>
+              {t("workspace.apps.load_error_desc")}
+            </CardDescription>
+          </CardHeader>
+          <CardFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => appsQuery.refetch()}
+            >
+              {t("workspace.apps.retry")}
+            </Button>
+          </CardFooter>
+        </Card>
+      ) : apps.length === 0 ? (
+        <EmptyState
+          icon={<Blocks className="h-6 w-6" />}
+          title={t("workspace.apps.empty_title")}
+          description={t("workspace.apps.empty_desc")}
+        />
+      ) : (
+        <div
+          data-testid="workspace-apps-grid"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          {apps.map((app) => {
+            const needsConsent = isConsentRequired(app);
+            const scopes = app.delegated_scopes ?? [];
+            const displayName = getAppDisplayName(app);
+
+            return (
+              <Card
+                key={app.plugin_id}
+                data-testid={`workspace-app-card-${app.plugin_id}`}
+                className="flex flex-col justify-between border-border"
+              >
+                <CardHeader className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <CardTitle className="truncate text-base">
+                        {displayName}
+                      </CardTitle>
+                      <p className="truncate text-xs font-mono text-muted-foreground">
+                        {app.plugin_id}
+                        {app.version ? ` · v${app.version}` : ""}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={needsConsent ? "secondary" : "default"}
+                      className="shrink-0"
+                    >
+                      {needsConsent ? (
+                        t("workspace.apps.status_not_connected")
+                      ) : (
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3 w-3" />
+                          {t("workspace.apps.status_connected")}
+                        </span>
+                      )}
+                    </Badge>
+                  </div>
+                  <CardDescription className="line-clamp-2 text-sm">
+                    {app.description?.trim() ||
+                      t("workspace.apps.no_description")}
+                  </CardDescription>
+                </CardHeader>
+
+                <CardContent className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {t("workspace.apps.delegated_scopes")}
+                  </div>
+                  {scopes.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {scopes.map((scope) => (
+                        <Badge
+                          key={scope}
+                          variant="outline"
+                          className="font-mono text-[11px]"
+                        >
+                          {scope}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {t("workspace.apps.no_scopes")}
+                    </p>
+                  )}
+                </CardContent>
+
+                <CardFooter className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+                  {needsConsent ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleOpenOrAdd(app)}
+                      data-testid={`workspace-app-add-${app.plugin_id}`}
+                    >
+                      <ShieldCheck className="mr-1.5 h-4 w-4" />
+                      {t("workspace.apps.add_open")}
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={revokeMutation.isPending}
+                        onClick={() => revokeMutation.mutate(app)}
+                        data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                      >
+                        <Unlink className="mr-1.5 h-4 w-4" />
+                        {t("workspace.apps.revoke_access")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleOpenOrAdd(app)}
+                        data-testid={`workspace-app-open-${app.plugin_id}`}
+                      >
+                        <ExternalLink className="mr-1.5 h-4 w-4" />
+                        {t("workspace.apps.open")}
+                      </Button>
+                    </>
+                  )}
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <ConsentScopeDialog
+        app={consentTarget}
+        open={Boolean(consentTarget)}
+        isSubmitting={grantMutation.isPending}
+        onClose={() => setConsentTarget(null)}
+        onConfirm={(app) => grantMutation.mutate(app)}
+      />
+    </div>
+  );
+}
+
+interface ConsentScopeDialogProps {
+  app: WorkspaceAppItem | null;
+  open: boolean;
+  isSubmitting: boolean;
+  onClose: () => void;
+  onConfirm: (app: WorkspaceAppItem) => void;
+}
+
+function ConsentScopeDialog({
+  app,
+  open,
+  isSubmitting,
+  onClose,
+  onConfirm,
+}: ConsentScopeDialogProps) {
+  const { t } = useTranslation();
+  const scopes = app?.delegated_scopes ?? [];
+  const appName = app ? getAppDisplayName(app) : "";
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !isSubmitting) {
+          onClose();
+        }
+      }}
+    >
+      <DialogContent data-testid="workspace-app-consent-dialog">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-primary" />
+            {t("workspace.apps.consent.title")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("workspace.apps.consent.description", { name: appName })}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 py-2">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {t("workspace.apps.consent.requested_scopes")}
+          </div>
+          {scopes.length > 0 ? (
+            <ul
+              data-testid="workspace-app-consent-scopes"
+              className="space-y-2 rounded-md border border-border bg-muted/30 p-3"
+            >
+              {scopes.map((scope) => (
+                <li
+                  key={scope}
+                  className="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span className="font-mono text-xs text-foreground">
+                    {scope}
+                  </span>
+                  <Badge variant="outline" className="text-[11px]">
+                    {t("workspace.apps.consent.delegated_badge")}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+              {t("workspace.apps.no_scopes")}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isSubmitting}
+            onClick={onClose}
+            data-testid="workspace-app-consent-cancel"
+          >
+            {t("workspace.apps.consent.cancel")}
+          </Button>
+          <Button
+            type="button"
+            disabled={!app || isSubmitting}
+            onClick={() => app && onConfirm(app)}
+            data-testid="workspace-app-consent-confirm"
+          >
+            {isSubmitting
+              ? t("workspace.apps.consent.authorizing")
+              : t("workspace.apps.consent.confirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

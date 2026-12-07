@@ -39,8 +39,41 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if len(c.HostCapabilities) != 4 {
 		t.Fatalf("len(HostCapabilities) = %d, want 4", len(c.HostCapabilities))
 	}
-	if len(c.UISlots) != 6 {
-		t.Fatalf("len(UISlots) = %d, want 6", len(c.UISlots))
+	if len(c.UISlots) != 12 {
+		t.Fatalf("len(UISlots) = %d, want 12", len(c.UISlots))
+	}
+	activeWorkspaceSlots := []string{
+		"workspace.app@1",
+		"workspace.sidebar.nav@1",
+		"workspace.mail.message.toolbar@1",
+		"workspace.mail.message.banner@1",
+		"workspace.mail.compose.toolbar@1",
+		"workspace.settings.nav@1",
+	}
+	for _, id := range activeWorkspaceSlots {
+		got, ok := c.UISlots[id]
+		if !ok {
+			t.Fatalf("missing workspace slot %q", id)
+		}
+		if got.Kind != "ui_slot" || got.Version != "1" || got.State != StateActive {
+			t.Fatalf("unexpected %s entry: %+v", id, got)
+		}
+	}
+	deprecatedWebmailSlots := map[string]string{
+		"webmail.sidebar.nav@1":     "workspace.sidebar.nav@1",
+		"webmail.message.toolbar@1": "workspace.mail.message.toolbar@1",
+		"webmail.message.banner@1":  "workspace.mail.message.banner@1",
+		"webmail.compose.toolbar@1": "workspace.mail.compose.toolbar@1",
+		"webmail.settings.nav@1":    "workspace.settings.nav@1",
+	}
+	for id, wantReplacedBy := range deprecatedWebmailSlots {
+		got, ok := c.UISlots[id]
+		if !ok {
+			t.Fatalf("missing deprecated webmail slot %q", id)
+		}
+		if got.State != StateDeprecated || got.ReplacedBy != wantReplacedBy {
+			t.Fatalf("unexpected deprecated slot %s: %+v, want replaced_by=%q", id, got, wantReplacedBy)
+		}
 	}
 	if len(c.WebmailFeatures) != 1 {
 		t.Fatalf("len(WebmailFeatures) = %d, want 1", len(c.WebmailFeatures))

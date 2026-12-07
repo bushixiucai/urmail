@@ -574,6 +574,9 @@ func New(opts Options) *gin.Engine {
 
 			workspaceAppsHandler := &handlers.WorkspaceAppsHandler{PlatformPool: opts.PlatformPool}
 			workspaceAppsHandler.RegisterMailboxRoutes(mailboxAuthed)
+
+			workspacePluginsHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
+			workspacePluginsHandler.RegisterMailboxRoutes(mailboxAuthed)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
 			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
 			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)
@@ -749,6 +752,8 @@ func New(opts Options) *gin.Engine {
 			orgConsoleGroup.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			orgConsoleGroup.Use(middleware.RequireCSRF())
 			orgConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
+			workspacePluginsConsoleHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
+			workspacePluginsConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}
