@@ -435,8 +435,8 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if body.Theme.ID != "ocean-skin" || body.Theme.Fallback {
 			t.Fatalf("expected ocean-skin non-fallback, got %+v", body.Theme)
 		}
-		var tokens map[string]string
-		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens["--vellum-ground"] != "#0b192c" {
+		var tokens theme.ThemeTokens
+		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--vellum-ground"] != "#0b192c" {
 			t.Fatalf("unexpected theme tokens: %s", string(body.Theme.Tokens))
 		}
 		if len(body.UISlots) != 1 || body.UISlots[0].PluginID != "ai-helper" || body.UISlots[0].Slot != "webmail.compose.toolbar@1" {
@@ -484,8 +484,8 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if body.Theme.ID != "sunset-skin" || body.Theme.Fallback {
 			t.Fatalf("expected sunset-skin preview, got %+v", body.Theme)
 		}
-		var tokens map[string]string
-		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens["--vellum-ground"] != "#3a1c1a" {
+		var tokens theme.ThemeTokens
+		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--vellum-ground"] != "#3a1c1a" {
 			t.Fatalf("unexpected preview tokens: %s", string(body.Theme.Tokens))
 		}
 

@@ -67,7 +67,7 @@ func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPat
 		return nil, "", "", ErrNilStore
 	}
 	themeID = strings.TrimSpace(themeID)
-	if themeID == "" || themeID == BuiltinVellumID {
+	if themeID == "" || IsBuiltinThemeID(themeID) {
 		return nil, "", "", ErrThemeNotFound
 	}
 
@@ -101,8 +101,14 @@ func (s *Service) LoadThemePreviewPNG(ctx context.Context, themeID, version stri
 		return nil, ErrNilStore
 	}
 	themeID = strings.TrimSpace(themeID)
-	if themeID == "" || themeID == BuiltinVellumID {
+	if themeID == "" {
 		return nil, ErrThemeNotFound
+	}
+	if b, ok := GetBuiltinTheme(themeID); ok {
+		if len(b.PreviewPNG) == 0 {
+			return nil, ErrAssetNotFound
+		}
+		return slices.Clone(b.PreviewPNG), nil
 	}
 
 	cached, err := s.loadCachedArchive(ctx, themeID, version)

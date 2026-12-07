@@ -162,7 +162,7 @@ func (h *ThemeServeHandler) ServeWebmailAppTheme(c *gin.Context, next gin.Handle
 	if rawCookie, err := c.Cookie(ThemePreviewCookieName); err == nil && strings.TrimSpace(rawCookie) != "" {
 		if previewThemeID, ok := h.verifyPreviewCookie(rawCookie); ok {
 			isPreview = true
-			if previewThemeID == theme.BuiltinVellumID {
+			if theme.IsBuiltinThemeID(previewThemeID) {
 				callNext(false)
 				return
 			}
@@ -183,7 +183,7 @@ func (h *ThemeServeHandler) ServeWebmailAppTheme(c *gin.Context, next gin.Handle
 		domainID, _, _ := h.domainResolver().ResolveDomainByHost(ctx, rawHost)
 
 		assign, ok, err := resolveActiveThemeAssignment(ctx, tStore, domainID)
-		if err != nil || !ok || assign.ThemeID == "" || assign.ThemeID == theme.BuiltinVellumID {
+		if err != nil || !ok || assign.ThemeID == "" || theme.IsBuiltinThemeID(assign.ThemeID) {
 			callNext(false)
 			return
 		}
@@ -303,7 +303,11 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	themeType := theme.ThemeTypeSkin
-	if themeID != theme.BuiltinVellumID {
+	if b, ok := theme.GetBuiltinTheme(themeID); ok {
+		if b.Manifest.ThemeType != "" {
+			themeType = b.Manifest.ThemeType
+		}
+	} else {
 		rec, err := tSvc.GetTheme(ctx, themeID)
 		if err != nil {
 			if errors.Is(err, theme.ErrThemeNotFound) {

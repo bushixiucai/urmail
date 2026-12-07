@@ -303,7 +303,7 @@ func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
 	if err := s.checkPool(); err != nil {
 		return err
 	}
-	if themeID == BuiltinVellumID {
+	if IsBuiltinThemeID(themeID) {
 		return ErrBuiltinThemeImmutable
 	}
 

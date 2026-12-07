@@ -290,8 +290,8 @@ func buildSignedSkinTheme(t *testing.T, id, version, publisher, webmailRange, te
 	}
 	archiveBytes, _, _, err := PackThemeArchive(ThemeArchive{
 		ManifestRaw: manifestRaw,
-		TokensJSON:  []byte(`{"--accent":"#2563eb"}`),
-		DistFiles:   map[string][]byte{"theme.css": []byte(":root{--accent:#2563eb;}")},
+		TokensJSON:  []byte(`{"--brand-accent":"#2563eb"}`),
+		DistFiles:   map[string][]byte{"theme.css": []byte(":root{--brand-accent:#2563eb;}")},
 	}, priv)
 	if err != nil {
 		t.Fatalf("PackThemeArchive: %v", err)
@@ -482,8 +482,8 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if res99.ID != "plat-skin" || res99.Fallback || !res99.WarningUntested {
 		t.Fatalf("unexpected res99: %+v", res99)
 	}
-	if string(res99.Tokens) != `{"--accent":"#2563eb"}` {
-		t.Fatalf("expected tokens.json to be surfaced, got %s", res99.Tokens)
+	if string(res99.Tokens) != `{"light":{"--brand-accent":"#2563eb"},"dark":{}}` {
+		t.Fatalf("expected normalized tokens.json to be surfaced, got %s", res99.Tokens)
 	}
 
 	// forceFallback=true returns builtin-vellum even when domain has assignment.

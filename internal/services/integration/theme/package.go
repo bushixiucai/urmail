@@ -297,11 +297,8 @@ func VerifyThemeSignature(pkg ThemeArchive, pubKeyB64 string) error {
 }
 
 func validateTokensJSON(raw []byte) error {
-	var obj map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(raw), &obj); err != nil || obj == nil {
-		return fmt.Errorf("%w: tokens.json must be a valid JSON object", ErrInvalidPackage)
-	}
-	return nil
+	_, err := ParseThemeTokens(raw)
+	return err
 }
 
 func validateSkinDistFile(rel string, data []byte) error {

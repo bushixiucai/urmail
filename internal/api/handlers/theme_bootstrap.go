@@ -274,10 +274,31 @@ func (h *ThemeBootstrapHandler) resolvePreviewTheme(
 	tStore theme.Store,
 	previewThemeID string,
 ) (theme.ResolvedTheme, bool) {
-	if previewThemeID == theme.BuiltinVellumID {
-		return builtinFallbackResolvedTheme(false), true
+	var (
+		rec theme.ThemeRecord
+		err error
+	)
+	if b, ok := theme.GetBuiltinTheme(previewThemeID); ok {
+		rec, err = tSvc.GetTheme(ctx, b.ID)
+		if err != nil {
+			themeType := b.Manifest.ThemeType
+			if themeType == "" {
+				themeType = theme.ThemeTypeSkin
+			}
+			rec = theme.ThemeRecord{
+				ID:            b.ID,
+				ThemeType:     themeType,
+				ActiveVersion: b.Manifest.Version,
+				Publisher:     b.Manifest.Publisher,
+				Manifest:      b.Manifest,
+				IsBuiltin:     true,
+				Status:        theme.StatusRunning,
+			}
+			err = nil
+		}
+	} else {
+		rec, err = tSvc.GetTheme(ctx, previewThemeID)
 	}
-	rec, err := tSvc.GetTheme(ctx, previewThemeID)
 	if err != nil {
 		return theme.ResolvedTheme{}, false
 	}
@@ -303,11 +324,18 @@ func (h *ThemeBootstrapHandler) resolvePreviewTheme(
 		version = "1.0.0"
 	}
 
-	tokens := json.RawMessage(`{}`)
-	if tStore != nil && rec.ID != theme.BuiltinVellumID && rec.ActiveVersion != "" {
-		if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
-			if unpacked, unpackErr := theme.UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
-				tokens = bytes.TrimSpace(unpacked.TokensJSON)
+	var tokens json.RawMessage
+	if b, ok := theme.GetBuiltinTheme(rec.ID); ok {
+		tokens = theme.NormalizeThemeTokensJSON(b.TokensJSON)
+	} else if rec.IsBuiltin {
+		tokens = theme.NormalizeThemeTokensJSON(nil)
+	} else {
+		tokens = theme.NormalizeThemeTokensJSON(nil)
+		if tStore != nil && rec.ActiveVersion != "" {
+			if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
+				if unpacked, unpackErr := theme.UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
+					tokens = theme.NormalizeThemeTokensJSON(unpacked.TokensJSON)
+				}
 			}
 		}
 	}
@@ -541,7 +569,7 @@ func builtinFallbackResolvedTheme(fallback bool) theme.ResolvedTheme {
 		ID:        theme.BuiltinVellumID,
 		ThemeType: theme.ThemeTypeSkin,
 		Version:   manifest.Version,
-		Tokens:    json.RawMessage(`{}`),
+		Tokens:    theme.NormalizeThemeTokensJSON(nil),
 		Config:    json.RawMessage(`{}`),
 		Fallback:  fallback,
 		CSPHeader: theme.BuildThemeCSP(manifest),
@@ -559,7 +587,7 @@ func ensureResolvedThemeDefaults(r theme.ResolvedTheme) theme.ResolvedTheme {
 		r.Version = "1.0.0"
 	}
 	if len(bytes.TrimSpace(r.Tokens)) == 0 {
-		r.Tokens = json.RawMessage(`{}`)
+		r.Tokens = theme.NormalizeThemeTokensJSON(nil)
 	}
 	if len(bytes.TrimSpace(r.Config)) == 0 {
 		r.Config = json.RawMessage(`{}`)

@@ -184,8 +184,8 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if string(got) != string(previewBytes) {
 			t.Fatalf("preview bytes mismatch: %q", string(got))
 		}
-		if _, err := svc.LoadThemePreviewPNG(ctx, BuiltinVellumID, "1.0.0"); !errors.Is(err, ErrThemeNotFound) {
-			t.Fatalf("expected ErrThemeNotFound for builtin-vellum, got %v", err)
+		if _, err := svc.LoadThemePreviewPNG(ctx, BuiltinVellumID, "1.0.0"); !errors.Is(err, ErrAssetNotFound) {
+			t.Fatalf("expected ErrAssetNotFound for builtin-vellum without preview, got %v", err)
 		}
 	})
 

@@ -2523,7 +2523,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.New(http.StatusServiceUnavailable, "THEME_UNAVAILABLE", "Service Unavailable", "theme service is not configured"))
 				return
 			}
-			if themeID == theme.BuiltinVellumID {
+			if theme.IsBuiltinThemeID(themeID) {
 				problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", theme.ErrBuiltinThemeImmutable.Error()))
 				return
 			}

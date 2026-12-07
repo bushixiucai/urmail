@@ -189,22 +189,35 @@ func BuiltinVellumManifest() ThemeManifest {
 	}
 }
 
-// EnsureBuiltinVellum ensures the built-in Vellum fallback theme record exists in storage.
-func (s *Service) EnsureBuiltinVellum(ctx context.Context) error {
+// EnsureBuiltinThemes ensures all registered built-in theme records exist in storage.
+func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return ErrNilStore
 	}
-	manifest := BuiltinVellumManifest()
-	return s.store.EnsureBuiltinTheme(ctx, ThemeRecord{
-		ID:            BuiltinVellumID,
-		ThemeType:     ThemeTypeSkin,
-		ActiveVersion: manifest.Version,
-		Publisher:     OfficialPublisher,
-		Manifest:      manifest,
-		IsBuiltin:     true,
-		AutoUpdate:    false,
-		Status:        StatusRunning,
-	})
+	for _, b := range BuiltinThemes() {
+		themeType := b.Manifest.ThemeType
+		if themeType == "" {
+			themeType = ThemeTypeSkin
+		}
+		if err := s.store.EnsureBuiltinTheme(ctx, ThemeRecord{
+			ID:            b.ID,
+			ThemeType:     themeType,
+			ActiveVersion: b.Manifest.Version,
+			Publisher:     b.Manifest.Publisher,
+			Manifest:      b.Manifest,
+			IsBuiltin:     true,
+			AutoUpdate:    false,
+			Status:        StatusRunning,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnsureBuiltinVellum ensures the built-in theme records exist in storage.
+func (s *Service) EnsureBuiltinVellum(ctx context.Context) error {
+	return s.EnsureBuiltinThemes(ctx)
 }
 
 // InstallPackage unpacks a .urtheme archive, verifies its Ed25519 signature
@@ -307,7 +320,7 @@ func (s *Service) DeleteTheme(ctx context.Context, themeID string) error {
 	if s == nil || s.store == nil {
 		return ErrNilStore
 	}
-	if themeID == BuiltinVellumID {
+	if IsBuiltinThemeID(themeID) {
 		return ErrBuiltinThemeImmutable
 	}
 	return s.store.DeleteTheme(ctx, themeID)
@@ -348,11 +361,11 @@ func (s *Service) AssignTheme(ctx context.Context, scope string, domainID *int64
 		return fmt.Errorf("%w: %q", ErrInvalidScope, scope)
 	}
 
-	if themeID == BuiltinVellumID {
-		if err := s.EnsureBuiltinVellum(ctx); err != nil {
+	if IsBuiltinThemeID(themeID) {
+		if err := s.EnsureBuiltinThemes(ctx); err != nil {
 			return err
 		}
-		return s.store.AssignTheme(ctx, scope, domainID, BuiltinVellumID)
+		return s.store.AssignTheme(ctx, scope, domainID, strings.TrimSpace(themeID))
 	}
 
 	rec, err := s.store.GetTheme(ctx, themeID)
@@ -444,7 +457,7 @@ func (s *Service) resolveBuiltinFallback(ctx context.Context, fallback bool) (Re
 		ID:        BuiltinVellumID,
 		ThemeType: ThemeTypeSkin,
 		Version:   manifest.Version,
-		Tokens:    json.RawMessage(`{}`),
+		Tokens:    NormalizeThemeTokensJSON(nil),
 		Config:    json.RawMessage(`{}`),
 		Fallback:  fallback,
 		CSPHeader: BuildThemeCSP(manifest),
@@ -464,11 +477,18 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 		version = "1.0.0"
 	}
 
-	tokens := json.RawMessage(`{}`)
-	if rec.ID != BuiltinVellumID && rec.ActiveVersion != "" {
-		if pkg, err := s.store.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); err == nil && len(pkg.PackageBytes) > 0 {
-			if unpacked, unpackErr := UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
-				tokens = bytes.TrimSpace(unpacked.TokensJSON)
+	var tokens json.RawMessage
+	if b, ok := GetBuiltinTheme(rec.ID); ok {
+		tokens = NormalizeThemeTokensJSON(b.TokensJSON)
+	} else if rec.IsBuiltin {
+		tokens = NormalizeThemeTokensJSON(nil)
+	} else {
+		tokens = NormalizeThemeTokensJSON(nil)
+		if rec.ActiveVersion != "" {
+			if pkg, err := s.store.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); err == nil && len(pkg.PackageBytes) > 0 {
+				if unpacked, unpackErr := UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
+					tokens = NormalizeThemeTokensJSON(unpacked.TokensJSON)
+				}
 			}
 		}
 	}
@@ -510,7 +530,7 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 	if s == nil || s.store == nil {
 		return BootReconcileResult{}, ErrNilStore
 	}
-	if err := s.EnsureBuiltinVellum(ctx); err != nil {
+	if err := s.EnsureBuiltinThemes(ctx); err != nil {
 		return BootReconcileResult{}, err
 	}
 
@@ -530,7 +550,7 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 
 	var res BootReconcileResult
 	for _, t := range themes {
-		if t.IsBuiltin || t.ID == BuiltinVellumID {
+		if t.IsBuiltin || IsBuiltinThemeID(t.ID) {
 			continue
 		}
 		res.CheckedCount++
