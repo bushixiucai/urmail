@@ -180,6 +180,8 @@ interface WebmailReadingPaneProps {
   onCreateRuleFromMessage?: (msg: MessageDetail) => void;
   onOpenContacts?: (email?: string) => void;
   inlineReplySlot?: React.ReactNode;
+  messageToolbarSlot?: React.ReactNode;
+  messageBannerSlot?: React.ReactNode;
   sourceMessage?: MailSourceMessageDetail | null;
   sourceAccount?: MailSourceAccount | null;
   isSourceMessageLoading?: boolean;
@@ -467,6 +469,8 @@ export function WebmailReadingPane({
   onCreateRuleFromMessage,
   onOpenContacts,
   inlineReplySlot,
+  messageToolbarSlot,
+  messageBannerSlot,
   sourceMessage = null,
   sourceAccount = null,
   isSourceMessageLoading = false,
@@ -1699,6 +1703,7 @@ export function WebmailReadingPane({
         </summary>
         <MailboxMessageTools folder={folderEnc} message={message} />
       </details>
+      {messageBannerSlot}
       {aiSlot}
       {hasBlockedImages && (
         <div
@@ -2004,6 +2009,7 @@ export function WebmailReadingPane({
             <Calendar className="w-3.5 h-3.5" />
             <span>{t("webmail_next.create_event_from_mail")}</span>
           </Button>
+          {messageToolbarSlot}
         </div>
 
         <div className="flex items-center gap-1.5 relative">

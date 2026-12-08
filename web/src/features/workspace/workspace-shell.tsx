@@ -84,6 +84,40 @@ import {
   type ThemeUserChoice,
 } from "@/features/webmail-next/theme-tokens";
 import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
+import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
+
+export interface WorkspaceThemeUISlotAction {
+  type?: string;
+  entry?: string;
+  iframe_url?: string;
+  title_key?: string;
+  title?: string;
+  method?: string;
+  path?: string;
+  body?: unknown;
+  route?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkspaceThemeUISlot {
+  plugin_id: string;
+  id?: string;
+  slot: string;
+  kind?: string;
+  label_key?: string;
+  label?: string;
+  title_key?: string;
+  title?: string;
+  icon?: string;
+  entry?: string;
+  path?: string;
+  iframe_url?: string;
+  sandbox?: string[];
+  action?: WorkspaceThemeUISlotAction;
+  visible_when?: Record<string, unknown>;
+  granted?: boolean;
+  consent_required?: boolean;
+}
 
 interface ThemeBootstrapRecord {
   theme_type?: string;
@@ -96,6 +130,8 @@ interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
   theme?: ThemeBootstrapRecord;
   user_choice?: ThemeUserChoice;
   user_preferences?: UserAppearanceSyncPayload;
+  ui_slots?: WorkspaceThemeUISlot[];
+  capabilities?: Record<string, string[]>;
 }
 
 export interface WorkspaceThemeContextValue {
@@ -103,6 +139,8 @@ export interface WorkspaceThemeContextValue {
   themeIdentity?: ThemeBootstrapIdentity;
   userChoice?: ThemeUserChoice;
   userPreferences?: UserAppearanceSyncPayload;
+  uiSlots?: WorkspaceThemeUISlot[];
+  capabilities?: Record<string, string[]>;
   reloadThemeBootstrap: () => void;
 }
 
@@ -215,6 +253,12 @@ export function WorkspaceShell() {
   const [userPreferences, setUserPreferences] = useState<
     UserAppearanceSyncPayload | undefined
   >(undefined);
+  const [uiSlots, setUiSlots] = useState<WorkspaceThemeUISlot[] | undefined>(
+    undefined,
+  );
+  const [capabilities, setCapabilities] = useState<
+    Record<string, string[]> | undefined
+  >(undefined);
   const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -301,6 +345,12 @@ export function WorkspaceShell() {
         setUserPreferences(
           data.user_preferences && typeof data.user_preferences === "object"
             ? data.user_preferences
+            : undefined,
+        );
+        setUiSlots(Array.isArray(data.ui_slots) ? data.ui_slots : undefined);
+        setCapabilities(
+          data.capabilities && typeof data.capabilities === "object"
+            ? data.capabilities
             : undefined,
         );
         const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
@@ -535,6 +585,8 @@ export function WorkspaceShell() {
       themeIdentity,
       userChoice,
       userPreferences,
+      uiSlots,
+      capabilities,
       reloadThemeBootstrap,
     }),
     [
@@ -542,6 +594,8 @@ export function WorkspaceShell() {
       themeIdentity,
       userChoice,
       userPreferences,
+      uiSlots,
+      capabilities,
       reloadThemeBootstrap,
     ],
   );
@@ -685,6 +739,10 @@ export function WorkspaceShell() {
                 })}
               </>
             )}
+            <PluginSlotHost
+              slot="workspace.sidebar.nav@1"
+              excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
+            />
           </div>
 
           <div className="flex flex-col items-center gap-1.5 w-full px-1.5">

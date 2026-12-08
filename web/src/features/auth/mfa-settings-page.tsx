@@ -49,6 +49,13 @@ interface WorkspaceAppSummary {
   enabled?: boolean;
   connected?: boolean;
   added_to_workspace?: boolean;
+  provides?: string[];
+  manifest?: { provides?: string[] };
+}
+
+function hasApprovalChannelCapability(app: WorkspaceAppSummary): boolean {
+  const provides = app.provides ?? app.manifest?.provides ?? [];
+  return provides.includes("approval.channel@1");
 }
 
 function extractWorkspaceApps(res: unknown): WorkspaceAppSummary[] {
@@ -96,10 +103,11 @@ export function MfaSettingsPage({
     { id: string; user_agent: string; current: boolean }[]
   >([]);
 
-  // Telegram Security & Alerts state
+  // Approval channel plugin state
   const [tgLoading, setTgLoading] = useState(false);
   const [tgPluginActive, setTgPluginActive] = useState(false);
   const [tgPluginConnected, setTgPluginConnected] = useState(false);
+  const [tgPluginId, setTgPluginId] = useState<string>("");
   const showMfa = section === "all" || section === "mfa";
 
   const loadTelegramPluginStatus = useCallback(async () => {
@@ -112,11 +120,12 @@ export function MfaSettingsPage({
             cache: "no-store",
           },
         );
-        const found = extractWorkspaceApps(appsRes).find(
-          (a) => (a.plugin_id ?? a.id) === "telegram-bot",
+        const found = extractWorkspaceApps(appsRes).find((a) =>
+          hasApprovalChannelCapability(a),
         );
         if (found && found.enabled !== false) {
           setTgPluginActive(true);
+          setTgPluginId(found.plugin_id ?? found.id ?? "");
           setTgPluginConnected(
             Boolean(found.connected || found.added_to_workspace),
           );
@@ -132,10 +141,12 @@ export function MfaSettingsPage({
             plugin_id?: string;
             status?: string;
             enabled?: boolean;
+            provides?: string[];
+            manifest?: { provides?: string[] };
           }>;
         }>("/api/open/v1/plugins", { cache: "no-store" });
-        const found = (pluginsRes.plugins ?? []).find(
-          (p) => (p.id ?? p.plugin_id) === "telegram-bot",
+        const found = (pluginsRes.plugins ?? []).find((p) =>
+          hasApprovalChannelCapability(p),
         );
         const isActive = Boolean(
           found &&
@@ -145,9 +156,11 @@ export function MfaSettingsPage({
             found.status === "enabled"),
         );
         setTgPluginActive(isActive);
+        setTgPluginId(found ? (found.id ?? found.plugin_id ?? "") : "");
         setTgPluginConnected(false);
       } catch {
         setTgPluginActive(false);
+        setTgPluginId("");
         setTgPluginConnected(false);
       }
     } finally {
@@ -516,7 +529,13 @@ export function MfaSettingsPage({
                   </p>
                   <div>
                     <Button asChild size="sm">
-                      <a href="/workspace/apps/telegram-bot">
+                      <a
+                        href={
+                          tgPluginId
+                            ? `/workspace/apps/${encodeURIComponent(tgPluginId)}`
+                            : "/workspace/apps"
+                        }
+                      >
                         <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
                         {t("page.settings.telegram.open_workspace_app")}
                       </a>

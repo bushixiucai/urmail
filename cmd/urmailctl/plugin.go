@@ -22,6 +22,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
@@ -68,6 +69,7 @@ type pluginCLIStore interface {
 	AddTrustedPublisher(ctx context.Context, publisher, pubkeyB64 string) error
 	ListTrustedPublishers(ctx context.Context) ([]trustedPublisherEntry, error)
 	RemoveTrustedPublisher(ctx context.Context, publisher string) error
+	RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error)
 	LookupPublisherKey(ctx context.Context, publisher string) (string, bool, error)
 }
 
@@ -262,16 +264,10 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 		}
 	}
 
-	var fullManifest plugin.Manifest
-	if err := json.Unmarshal(pkg.ManifestRaw, &fullManifest); err != nil {
-		return fmt.Errorf("parse manifest.json for compatibility check: %w", err)
+	report, err := evaluateUrplugCompatibility(pkg)
+	if err != nil {
+		return err
 	}
-	compatIn := fullManifest.EffectiveCompatibility()
-	if strings.TrimSpace(compatIn.UrmailVersion) == "" {
-		compatIn.UrmailVersion = "*"
-	}
-	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
-	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), compatIn)
 	if !report.Compatible {
 		if !*forceInstallDisabled {
 			return &plugin.CompatibilityError{
@@ -346,6 +342,16 @@ func runPluginSeedCmd(ctx context.Context, args []string, out io.Writer, store p
 				if !allowUnsigned {
 					return fmt.Errorf("verify %s: %w", entry.Name(), err)
 				}
+			}
+		}
+		report, err := evaluateUrplugCompatibility(pkg)
+		if err != nil {
+			return fmt.Errorf("compatibility %s: %w", entry.Name(), err)
+		}
+		if !report.Compatible {
+			return &plugin.CompatibilityError{
+				PluginID: pkg.Manifest.ID,
+				Report:   report,
 			}
 		}
 		if err := store.InstallPackage(ctx, pkg, allowUnsigned); err != nil {
@@ -437,7 +443,7 @@ func runPluginRemoveCmd(ctx context.Context, args []string, out io.Writer, store
 
 func runPluginTrustCmd(ctx context.Context, args []string, out io.Writer, store pluginCLIStore) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: urmailctl plugin trust <add <publisher> <pubkey_b64> | list | remove <publisher>>")
+		return fmt.Errorf("usage: urmailctl plugin trust <add <publisher> <pubkey_b64> | list | remove <publisher> | revoke <publisher>>")
 	}
 	switch args[0] {
 	case "add":
@@ -484,6 +490,20 @@ func runPluginTrustCmd(ctx context.Context, args []string, out io.Writer, store 
 			return err
 		}
 		_, _ = fmt.Fprintf(out, "removed trusted publisher %s\n", pub)
+		return nil
+	case "revoke":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: urmailctl plugin trust revoke <publisher>")
+		}
+		pub := strings.TrimSpace(args[1])
+		if pub == officialPluginPublisher {
+			return errors.New("cannot revoke built-in official publisher")
+		}
+		disabled, err := store.RevokeTrustedPublisher(ctx, pub)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "revoked trusted publisher %s (disabled %d plugins)\n", pub, len(disabled))
 		return nil
 	default:
 		return fmt.Errorf("unknown plugin trust subcommand %q", args[0])
@@ -596,6 +616,19 @@ func verifyUrplugSignature(ctx context.Context, store pluginCLIStore, pkg *urplu
 	return nil
 }
 
+func evaluateUrplugCompatibility(pkg *urplugPackage) (contracts.CompatibilityReport, error) {
+	var fullManifest plugin.Manifest
+	if err := json.Unmarshal(pkg.ManifestRaw, &fullManifest); err != nil {
+		return contracts.CompatibilityReport{}, fmt.Errorf("parse manifest.json for compatibility check: %w", err)
+	}
+	compatIn := fullManifest.EffectiveCompatibility()
+	if strings.TrimSpace(compatIn.UrmailVersion) == "" {
+		compatIn.UrmailVersion = "*"
+	}
+	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
+	return contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), compatIn), nil
+}
+
 func resolvePluginCLIStore(ctx context.Context, override pluginCLIStore) (pluginCLIStore, func(), error) {
 	if override != nil {
 		return override, func() {}, nil
@@ -614,15 +647,63 @@ func resolvePluginCLIStore(ctx context.Context, override pluginCLIStore) (plugin
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("connect database: %w", err)
 	}
-	return &pgPluginCLIStore{pool: pool}, pool.Close, nil
+	return newPGPluginCLIStore(pool), pool.Close, nil
+}
+
+type cliPluginClientBinder struct {
+	oauth *oauth.Service
+}
+
+func (b *cliPluginClientBinder) BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (string, string, error) {
+	resp, err := b.oauth.RegisterInternalClient(ctx, oauth.DynamicClientRegistrationRequest{
+		TenantID:                &tenantID,
+		ClientName:              "plugin:" + pluginID,
+		GrantTypes:              []string{"client_credentials"},
+		Scopes:                  scopes,
+		TokenEndpointAuthMethod: "client_secret_basic",
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return resp.Client.ClientID, resp.ClientSecret, nil
+}
+
+func resolvePluginCLIPepper() string {
+	if v := strings.TrimSpace(os.Getenv("URMAIL_API_KEY_PEPPER")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("URMAIL_PRINCIPAL_SECRET")); v != "" {
+		return v
+	}
+	return ""
+}
+
+func newPGPluginCLIStore(pool *pgxpool.Pool) *pgPluginCLIStore {
+	pgStore := plugin.NewPGStore(pool)
+	var svc *plugin.Service
+	if pepper := resolvePluginCLIPepper(); pepper != "" {
+		if oauthSvc, err := oauth.NewService(oauth.NewPGStore(pool), pepper); err == nil {
+			if s, err := plugin.NewService(pgStore, &cliPluginClientBinder{oauth: oauthSvc}); err == nil {
+				s.SetCoreVersion(contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION")))
+				s.SetConfigPepper(pepper)
+				svc = s
+			}
+		}
+	}
+	return &pgPluginCLIStore{
+		pool:    pool,
+		pgStore: pgStore,
+		svc:     svc,
+	}
 }
 
 type pgPluginCLIStore struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	pgStore *plugin.PGStore
+	svc     *plugin.Service
 }
 
 func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackage, allowUnsigned bool) error {
-	_ = allowUnsigned
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -722,6 +803,19 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	}
 	if err := syncPluginCapabilitiesTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Provides, isEnabled); err != nil {
 		return err
+	}
+	if allowUnsigned {
+		detail := "allow_unsigned=true; source=cli"
+		if pkg.SignatureB64 == "" {
+			detail += "; unsigned_package=true"
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO compliance.plugin_audit_logs (actor_user_id, tenant_id, action, plugin_id, digest, auth_method, detail)
+			 VALUES (0, 0, 'install_unsigned', $1, $2, 'cli', $3)`,
+			pkg.Manifest.ID, pkg.Digest, detail,
+		); err != nil {
+			return err
+		}
 	}
 
 	_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pkg.Manifest.ID)
@@ -834,38 +928,54 @@ func (s *pgPluginCLIStore) ListPlugins(ctx context.Context) ([]pluginCLISummary,
 }
 
 func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string, enabled bool) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
+	if !enabled {
+		if s.svc != nil {
+			_, err := s.svc.DisablePlugin(ctx, pluginID)
+			return err
+		}
+		_, err := s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, false, nil, nil, nil, nil, "")
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
 
-	var eventsRaw []byte
-	err = tx.QueryRow(ctx, `
-		UPDATE integration.plugins
-		SET enabled = $2,
-		    approved_by_operator = CASE WHEN $2 THEN TRUE ELSE approved_by_operator END,
-		    status = CASE WHEN $2 THEN 'running' ELSE 'stopped' END,
-		    last_error = CASE WHEN $2 THEN '' ELSE last_error END,
-		    updated_at = NOW()
-		WHERE id = $1
-		RETURNING COALESCE(manifest->'events', '[]'::jsonb)
-	`, pluginID, enabled).Scan(&eventsRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("plugin %q not found", pluginID)
-	}
+	p, err := s.pgStore.GetPluginV2(ctx, pluginID)
 	if err != nil {
 		return err
 	}
-	var events []string
-	if len(eventsRaw) > 0 {
-		_ = json.Unmarshal(eventsRaw, &events)
+	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
+	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), p.Manifest.EffectiveCompatibility())
+	if !report.Compatible {
+		return &plugin.CompatibilityError{
+			PluginID: pluginID,
+			Report:   report,
+		}
 	}
-	if err := syncPluginEventSubscriptionsTx(ctx, tx, pluginID, events, enabled); err != nil {
+
+	var opts plugin.EnablePluginOptions
+	if !p.ApprovedByOperator || len(p.ApprovedScopes) == 0 {
+		opts.ApprovedScopes = append(append([]string{}, p.Manifest.Scopes...), p.Manifest.DelegatedScopes...)
+	} else {
+		opts.ApprovedScopes = p.ApprovedScopes
+	}
+	if !p.ApprovedByOperator || len(p.ApprovedHosts) == 0 {
+		opts.ApprovedHosts = p.Manifest.AllowedHosts
+	} else {
+		opts.ApprovedHosts = p.ApprovedHosts
+	}
+	if s.svc != nil {
+		_, err := s.svc.EnablePluginWithOptions(ctx, pluginID, opts)
 		return err
 	}
-	_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pluginID)
-	return tx.Commit(ctx)
+
+	hostCaps := p.Manifest.EffectiveHostCapabilities()
+	if p.ApprovedByOperator && len(p.ApprovedHostCapabilities) > 0 {
+		hostCaps = p.ApprovedHostCapabilities
+	}
+	hooks := p.Manifest.Hooks
+	if p.ApprovedByOperator && len(p.ApprovedHooks) > 0 {
+		hooks = p.ApprovedHooks
+	}
+	_, err = s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, true, opts.ApprovedScopes, opts.ApprovedHosts, hostCaps, hooks, "")
+	return err
 }
 
 func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version string) error {
@@ -885,20 +995,27 @@ func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version
 			return err
 		}
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE integration.plugins
-		SET active_version = $2, version = $2, updated_at = NOW()
-		WHERE id = $1
-		  AND EXISTS (SELECT 1 FROM integration.plugin_packages WHERE plugin_id = $1 AND version = $2)
-	`, pluginID, version)
-	if err != nil {
+	if s.svc != nil {
+		_, err := s.svc.RollbackPlugin(ctx, pluginID, version)
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("plugin %q version %q not found", pluginID, version)
+	pkg, err := s.pgStore.GetPackage(ctx, pluginID, version)
+	if err != nil {
+		if errors.Is(err, plugin.ErrPackageNotFound) {
+			return fmt.Errorf("plugin %q version %q not found", pluginID, version)
+		}
+		return err
 	}
-	_, _ = s.pool.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pluginID)
-	return nil
+	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
+	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), pkg.Manifest.EffectiveCompatibility())
+	if !report.Compatible {
+		return &plugin.CompatibilityError{
+			PluginID: pluginID,
+			Report:   report,
+		}
+	}
+	_, err = s.pgStore.RollbackPlugin(ctx, pluginID, version)
+	return err
 }
 
 func (s *pgPluginCLIStore) RemovePlugin(ctx context.Context, pluginID string) error {
@@ -966,12 +1083,16 @@ func (s *pgPluginCLIStore) RemoveTrustedPublisher(ctx context.Context, publisher
 	return nil
 }
 
+func (s *pgPluginCLIStore) RevokeTrustedPublisher(ctx context.Context, publisher string) ([]string, error) {
+	return s.pgStore.RevokeTrustedPublisher(ctx, publisher)
+}
+
 func (s *pgPluginCLIStore) LookupPublisherKey(ctx context.Context, publisher string) (string, bool, error) {
 	if publisher == officialPluginPublisher {
 		return officialPluginPubKeyB64, true, nil
 	}
 	var key string
-	err := s.pool.QueryRow(ctx, `SELECT public_key_b64 FROM integration.plugin_trusted_publishers WHERE publisher = $1`, publisher).Scan(&key)
+	err := s.pool.QueryRow(ctx, `SELECT public_key_b64 FROM integration.plugin_trusted_publishers WHERE publisher = $1 AND revoked_at IS NULL`, publisher).Scan(&key)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", false, nil

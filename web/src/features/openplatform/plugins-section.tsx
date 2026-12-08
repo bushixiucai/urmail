@@ -2016,6 +2016,7 @@ export function PluginsSection() {
               item.action?.entry ??
               item.action?.iframe_url ??
               item.entry ??
+              item.path ??
               item.iframe_url;
             return typeof entry === "string" && entry.trim().length > 0;
           });
@@ -2094,6 +2095,7 @@ export function PluginsSection() {
                       slotItem.action?.entry ??
                       slotItem.action?.iframe_url ??
                       slotItem.entry ??
+                      slotItem.path ??
                       slotItem.iframe_url ??
                       ""
                     ).trim();
@@ -2123,7 +2125,8 @@ export function PluginsSection() {
                           pluginId={configPid}
                           entry={entry}
                           title={resolvedTitle}
-                          context={{ pluginId: configPid, slot: slotItem.slot }}
+                          authMode="console"
+                          context={{ plugin_id: configPid, slot: slotItem.slot }}
                           rpcBasePath={`/api/open/v1/plugins/${encodeURIComponent(configPid)}/actions`}
                         />
                       </div>

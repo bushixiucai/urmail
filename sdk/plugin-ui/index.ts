@@ -65,6 +65,16 @@ export interface PluginUIBridgeOptions {
   targetWindow?: Pick<Window, "postMessage">;
 }
 
+export interface ThemeChangedPayload {
+  theme_mode: "light" | "dark" | (string & {});
+  tokens: Record<string, string>;
+}
+
+export interface PluginBridgeHostOptionsLike {
+  /** Optional callback invoked when the host pushes a `themeChanged` event. */
+  onThemeChanged?: (payload: ThemeChangedPayload) => void;
+}
+
 export interface PluginUIBridge {
   rpc<T = unknown>(method: string, path: string, body?: unknown): Promise<T>;
   getThemeTokens(): Promise<Record<string, string>>;
@@ -77,6 +87,8 @@ export interface PluginUIBridge {
     messageKey: string,
     params?: Record<string, unknown>,
   ): Promise<void>;
+  onThemeChanged(cb: (payload: ThemeChangedPayload) => void): () => void;
+  syncThemeTokens(): Promise<Record<string, string>>;
   destroy(): void;
 }
 
@@ -88,12 +100,52 @@ interface PendingCall {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+const SEMANTIC_FALLBACK_MAP: Array<[string, string]> = [
+  ["--background", "--vellum-ground"],
+  ["--card", "--vellum-surface"],
+  ["--foreground", "--vellum-ink"],
+  ["--primary", "--vellum-cta"],
+  ["--primary-foreground", "--vellum-cta-foreground"],
+  ["--border", "--vellum-border"],
+  ["--muted", "--vellum-surface-muted"],
+  ["--muted-foreground", "--vellum-ink-muted"],
+];
+
+/**
+ * Applies `--vellum-*` and semantic CSS custom property fallbacks
+ * (`--background`, `--card`, `--foreground`, `--primary`, etc.) onto `document.documentElement`.
+ */
+export function applyThemeTokens(
+  tokens: Record<string, string> | null | undefined,
+  themeMode?: string,
+): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (themeMode === "dark") {
+    root.classList.add("dark");
+  } else if (themeMode === "light") {
+    root.classList.remove("dark");
+  }
+  if (!tokens || typeof tokens !== "object") return;
+  for (const [key, value] of Object.entries(tokens)) {
+    if (key.startsWith("--") && typeof value === "string" && value.trim()) {
+      root.style.setProperty(key, value);
+    }
+  }
+  for (const [semanticVar, vellumVar] of SEMANTIC_FALLBACK_MAP) {
+    if (!tokens[semanticVar] && tokens[vellumVar]) {
+      root.style.setProperty(semanticVar, tokens[vellumVar]);
+    }
+  }
+}
+
 export function createPluginUIBridge(
   options: PluginUIBridgeOptions = {},
 ): PluginUIBridge {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const targetOrigin = options.targetOrigin ?? "*";
   const pending = new Map<string, PendingCall>();
+  const themeListeners = new Set<(payload: ThemeChangedPayload) => void>();
   let sequence = 0;
   let destroyed = false;
 
@@ -110,8 +162,38 @@ export function createPluginUIBridge(
     if (target && event.source && event.source !== target) {
       return;
     }
-    const data = event.data as PluginUIBridgeResponse | null | undefined;
-    if (!data || typeof data !== "object" || typeof data.id !== "string") {
+    const raw = event.data as
+      | (PluginUIBridgeResponse & {
+          channel?: string;
+          event?: string;
+          theme_mode?: string;
+          tokens?: Record<string, string>;
+        })
+      | null
+      | undefined;
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    if (
+      raw.channel === PLUGIN_UI_BRIDGE_CHANNEL &&
+      raw.event === "themeChanged"
+    ) {
+      const payload: ThemeChangedPayload = {
+        theme_mode: typeof raw.theme_mode === "string" ? raw.theme_mode : "light",
+        tokens:
+          raw.tokens && typeof raw.tokens === "object" ? raw.tokens : {},
+      };
+      for (const listener of themeListeners) {
+        try {
+          listener(payload);
+        } catch {
+          // Ignore listener errors.
+        }
+      }
+      return;
+    }
+    const data = raw;
+    if (typeof data.id !== "string") {
       return;
     }
     const entry = pending.get(data.id);
@@ -210,9 +292,24 @@ export function createPluginUIBridge(
     ): Promise<void> {
       return call<void>("notify", { level, messageKey, params });
     },
+    onThemeChanged(cb: (payload: ThemeChangedPayload) => void): () => void {
+      themeListeners.add(cb);
+      return () => {
+        themeListeners.delete(cb);
+      };
+    },
+    async syncThemeTokens(): Promise<Record<string, string>> {
+      const tokens = await call<Record<string, string>>("getThemeTokens");
+      const ctx = await call<PluginUIContext>("getContext").catch(() => null);
+      const mode =
+        ctx && typeof ctx.theme_mode === "string" ? ctx.theme_mode : undefined;
+      applyThemeTokens(tokens, mode);
+      return tokens;
+    },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      themeListeners.clear();
       if (typeof window !== "undefined") {
         window.removeEventListener("message", handleMessage);
       }

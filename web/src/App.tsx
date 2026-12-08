@@ -501,7 +501,7 @@ export function App() {
                 />
                 <Route
                   path="/webmail/*"
-                  element={<Navigate to="/workspace/mail" replace />}
+                  element={<WebmailSearchRedirect to="/workspace/mail" />}
                 />
                 <Route
                   path="/guides/clients"
@@ -535,7 +535,7 @@ export function App() {
                 />
                 <Route
                   path="/webmail"
-                  element={<Navigate to="/workspace/mail" replace />}
+                  element={<WebmailSearchRedirect to="/workspace/mail" />}
                 />
 
                 {/* Unified Workspace (/workspace/*) */}

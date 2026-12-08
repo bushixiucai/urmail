@@ -112,6 +112,7 @@ beforeEach(() => {
       {
         plugin_id: "external-mail",
         name: "External Mail",
+        provides: ["mail.source@1"],
         connected: true,
         ui_slots: [
           { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },
@@ -120,6 +121,7 @@ beforeEach(() => {
       {
         plugin_id: "urmail-ai",
         name: "urMail AI",
+        provides: ["ai.assistant@1"],
         connected: true,
         ui_slots: [
           { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },

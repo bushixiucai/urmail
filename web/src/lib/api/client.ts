@@ -64,10 +64,21 @@ export function parseApiErrorPayload(body: unknown): ApiError | null {
         : typeof title === "string" && title.length > 0
           ? title
           : undefined;
+    const extraParams: Record<string, unknown> = {};
+    if (typeof record.plugin_id === "string") {
+      extraParams.plugin_id = record.plugin_id;
+    }
+    if (typeof record.plugin_name === "string") {
+      extraParams.plugin_name = record.plugin_name;
+    }
+    if (Array.isArray(record.required_scopes)) {
+      extraParams.required_scopes = record.required_scopes;
+    }
     return {
       error: {
         code: resolvedCode,
         ...(resolvedMessage !== undefined ? { message: resolvedMessage } : {}),
+        ...(Object.keys(extraParams).length > 0 ? { params: extraParams } : {}),
       },
     };
   }

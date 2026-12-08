@@ -24,6 +24,7 @@ type memThemeCLIStore struct {
 	packages          map[string][]theme.ThemePackageRecord
 	assignments       map[string]theme.ThemeAssignmentRecord
 	trustedPublishers map[string]theme.TrustedPublisherRecord
+	auditEvents       []string
 	nextPkgID         int64
 }
 
@@ -35,6 +36,12 @@ func newMemThemeCLIStore() *memThemeCLIStore {
 		trustedPublishers: make(map[string]theme.TrustedPublisherRecord),
 		nextPkgID:         1,
 	}
+}
+
+func (m *memThemeCLIStore) RecordThemeAudit(_ context.Context, action, themeID, digest, detail string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.auditEvents = append(m.auditEvents, fmt.Sprintf("%s:%s:%s:%s", action, themeID, digest, detail))
 }
 
 func (m *memThemeCLIStore) EnsureBuiltinTheme(_ context.Context, rec theme.ThemeRecord) error {
@@ -447,5 +454,44 @@ func TestThemeCLI_PackRejectsMissingAppEntryAndSkinJS(t *testing.T) {
 	}
 	if err := runThemeWithStore(ctx, []string{"pack", "--dir", evilSkinDir}, &out, nil); !errors.Is(err, theme.ErrSkinScriptForbidden) {
 		t.Fatalf("expected ErrSkinScriptForbidden, got %v", err)
+	}
+}
+
+func TestThemeCLI_InstallAllowUnsignedEmitsAudit(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	store := newMemThemeCLIStore()
+
+	srcDir := filepath.Join(tmp, "unsigned-skin")
+	if err := os.MkdirAll(filepath.Join(srcDir, "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "unsigned-skin",
+		"version": "1.0.0",
+		"publisher": "acme-themes",
+		"compatibility": {"webmail_api":"^1.0.0"}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(":root{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(tmp, "unsigned-skin-1.0.0.urtheme")
+	var out bytes.Buffer
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", pkgPath}, &out, nil); err != nil {
+		t.Fatalf("pack unsigned theme: %v", err)
+	}
+
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
+	out.Reset()
+	if err := runThemeWithStore(ctx, []string{"install", "--allow-unsigned", pkgPath}, &out, store); err != nil {
+		t.Fatalf("install --allow-unsigned theme: %v", err)
+	}
+	if len(store.auditEvents) != 1 || !strings.HasPrefix(store.auditEvents[0], "theme_install_unsigned:unsigned-skin:") {
+		t.Fatalf("expected theme_install_unsigned audit event, got %v", store.auditEvents)
 	}
 }

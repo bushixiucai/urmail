@@ -39,7 +39,13 @@ describe("MfaSettingsPage Telegram Bot status", () => {
       }
       if (url === "/api/v1/mailbox/workspace/apps") {
         return Promise.resolve({
-          apps: [{ plugin_id: "telegram-bot", connected: false }],
+          apps: [
+            {
+              plugin_id: "telegram-bot",
+              connected: false,
+              provides: ["approval.channel@1"],
+            },
+          ],
         });
       }
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
@@ -75,7 +81,14 @@ describe("MfaSettingsPage Telegram Bot status", () => {
       }
       if (url === "/api/open/v1/plugins") {
         return Promise.resolve({
-          plugins: [{ id: "telegram-bot", enabled: true, status: "running" }],
+          plugins: [
+            {
+              id: "telegram-bot",
+              enabled: true,
+              status: "running",
+              provides: ["approval.channel@1"],
+            },
+          ],
         });
       }
       return Promise.reject(new Error(`Unexpected URL: ${url}`));

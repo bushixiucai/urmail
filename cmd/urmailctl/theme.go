@@ -169,6 +169,11 @@ func runThemeInstallCmd(ctx context.Context, args []string, out io.Writer, store
 	if err != nil {
 		return err
 	}
+	if *allowUnsigned {
+		if rec, ok := store.(themeAuditRecorder); ok {
+			rec.RecordThemeAudit(ctx, "theme_install_unsigned", pkg.ThemeID, pkg.Digest, "allow_unsigned=true; source=cli; version="+pkg.Version)
+		}
+	}
 	_, _ = fmt.Fprintf(out, "installed theme %s@%s (%s)\n", pkg.ThemeID, pkg.Version, pkg.Digest)
 	return nil
 }
@@ -270,6 +275,26 @@ func readOptionalThemeFile(p string) ([]byte, error) {
 	return data, err
 }
 
+type themeAuditRecorder interface {
+	RecordThemeAudit(ctx context.Context, action, themeID, digest, detail string)
+}
+
+type pgThemeCLIStore struct {
+	theme.Store
+	pool *pgxpool.Pool
+}
+
+func (s *pgThemeCLIStore) RecordThemeAudit(ctx context.Context, action, themeID, digest, detail string) {
+	if s == nil || s.pool == nil {
+		return
+	}
+	_, _ = s.pool.Exec(ctx,
+		`INSERT INTO compliance.plugin_audit_logs (actor_user_id, tenant_id, action, plugin_id, digest, auth_method, detail)
+		 VALUES (0, 0, $1, $2, $3, 'cli', $4)`,
+		action, themeID, digest, detail,
+	)
+}
+
 func resolveThemeCLIStore(ctx context.Context, override theme.Store) (theme.Store, func(), error) {
 	if override != nil {
 		return override, func() {}, nil
@@ -291,5 +316,5 @@ func resolveThemeCLIStore(ctx context.Context, override theme.Store) (theme.Stor
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("connect database: %w", err)
 	}
-	return theme.NewPGStore(pool), pool.Close, nil
+	return &pgThemeCLIStore{Store: theme.NewPGStore(pool), pool: pool}, pool.Close, nil
 }

@@ -18,22 +18,31 @@ import (
 )
 
 type memPluginCLIStore struct {
-	plugins    map[string]*pluginCLISummary
-	versions   map[string][]string
-	publishers map[string]string
+	plugins         map[string]*pluginCLISummary
+	pluginPublisher map[string]string
+	versions        map[string][]string
+	publishers      map[string]string
+	revoked         map[string]bool
+	allowUnsigned   []string
 }
 
 func newMemPluginCLIStore() *memPluginCLIStore {
 	return &memPluginCLIStore{
-		plugins:    make(map[string]*pluginCLISummary),
-		versions:   make(map[string][]string),
-		publishers: make(map[string]string),
+		plugins:         make(map[string]*pluginCLISummary),
+		pluginPublisher: make(map[string]string),
+		versions:        make(map[string][]string),
+		publishers:      make(map[string]string),
+		revoked:         make(map[string]bool),
 	}
 }
 
-func (m *memPluginCLIStore) InstallPackage(_ context.Context, pkg *urplugPackage, _ bool) error {
+func (m *memPluginCLIStore) InstallPackage(_ context.Context, pkg *urplugPackage, allowUnsigned bool) error {
 	id := pkg.Manifest.ID
+	if allowUnsigned {
+		m.allowUnsigned = append(m.allowUnsigned, id)
+	}
 	m.versions[id] = append(m.versions[id], pkg.Manifest.Version)
+	m.pluginPublisher[id] = pkg.Manifest.Publisher
 	status := "stopped"
 	if pkg.CompatReport != nil {
 		status = plugin.StatusDisabledIncompatible
@@ -114,6 +123,7 @@ func (m *memPluginCLIStore) RemovePlugin(_ context.Context, pluginID string) err
 
 func (m *memPluginCLIStore) AddTrustedPublisher(_ context.Context, publisher, pubkeyB64 string) error {
 	m.publishers[publisher] = pubkeyB64
+	delete(m.revoked, publisher)
 	return nil
 }
 
@@ -138,9 +148,31 @@ func (m *memPluginCLIStore) RemoveTrustedPublisher(_ context.Context, publisher 
 	return nil
 }
 
+func (m *memPluginCLIStore) RevokeTrustedPublisher(_ context.Context, publisher string) ([]string, error) {
+	if publisher == officialPluginPublisher {
+		return nil, plugin.ErrBuiltinPublisherImmutable
+	}
+	if _, ok := m.publishers[publisher]; !ok {
+		return nil, plugin.ErrUntrustedPublisher
+	}
+	m.revoked[publisher] = true
+	var disabled []string
+	for id, p := range m.plugins {
+		if m.pluginPublisher[id] == publisher && p.Enabled {
+			p.Enabled = false
+			p.Status = plugin.StatusDisabledIncompatible
+			disabled = append(disabled, id)
+		}
+	}
+	return disabled, nil
+}
+
 func (m *memPluginCLIStore) LookupPublisherKey(_ context.Context, publisher string) (string, bool, error) {
 	if publisher == officialPluginPublisher {
 		return officialPluginPubKeyB64, true, nil
+	}
+	if m.revoked[publisher] {
+		return "", false, nil
 	}
 	k, ok := m.publishers[publisher]
 	return k, ok, nil
@@ -497,5 +529,90 @@ func TestPluginCLI_PackV3ManifestAndUI(t *testing.T) {
 	}
 	if string(pkg.UIFiles["index.html"]) != "<h1>v3</h1>" {
 		t.Fatalf("expected ui/index.html in unpacked archive, got %q", string(pkg.UIFiles["index.html"]))
+	}
+}
+
+func TestPluginCLI_TrustRevokeAndSeedCompat(t *testing.T) {
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	tmp := t.TempDir()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	privB64 := base64.StdEncoding.EncodeToString(priv)
+
+	var out bytes.Buffer
+	if err := runPluginWithStore(ctx, []string{"trust", "add", "acme-plugins", pubB64}, &out, store); err != nil {
+		t.Fatalf("trust add failed: %v", err)
+	}
+
+	srcDir := filepath.Join(tmp, "src")
+	writeTestPluginDir(t, srcDir, "1.0.0")
+	pkgPath := filepath.Join(tmp, "sample-bot-1.0.0.urplug")
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", pkgPath, "--key", privB64}, &out, store); err != nil {
+		t.Fatalf("pack signed failed: %v", err)
+	}
+	if err := runPluginWithStore(ctx, []string{"install", pkgPath}, &out, store); err != nil {
+		t.Fatalf("install signed failed: %v", err)
+	}
+	if err := runPluginWithStore(ctx, []string{"enable", "sample-bot"}, &out, store); err != nil {
+		t.Fatalf("enable failed: %v", err)
+	}
+
+	// Builtin official publisher cannot be revoked.
+	if err := runPluginWithStore(ctx, []string{"trust", "revoke", officialPluginPublisher}, &out, store); err == nil {
+		t.Fatal("expected error revoking built-in official publisher")
+	}
+
+	// Revoking acme-plugins disables sample-bot and rejects subsequent signed installs.
+	out.Reset()
+	if err := runPluginWithStore(ctx, []string{"trust", "revoke", "acme-plugins"}, &out, store); err != nil {
+		t.Fatalf("trust revoke failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "disabled 1 plugins") {
+		t.Fatalf("unexpected revoke output: %q", out.String())
+	}
+	if store.plugins["sample-bot"].Enabled {
+		t.Fatal("expected sample-bot to be disabled after publisher revocation")
+	}
+	if err := runPluginWithStore(ctx, []string{"install", pkgPath}, &out, store); err == nil || !strings.Contains(err.Error(), "untrusted publisher") {
+		t.Fatalf("expected untrusted publisher error after revocation, got %v", err)
+	}
+
+	// Seed must reject incompatible plugin with CompatibilityError.
+	seedDir := filepath.Join(tmp, "seed-incompat")
+	incompatSrc := filepath.Join(tmp, "incompat-src")
+	if err := os.MkdirAll(seedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(incompatSrc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(incompatSrc, "manifest.json"), []byte(`{
+  "schema_version": 3,
+  "id": "future-seed",
+  "name": "Future Seed",
+  "version": "1.0.0",
+  "publisher": "acme-plugins",
+  "config_schema": {},
+  "compatibility": {
+    "host_abi": ">=99.0.0",
+    "host_api": ">=1.0.0 <2.0.0",
+    "urmail_version": ">=1.0.0"
+  }
+}`), 0o644)
+	_ = os.WriteFile(filepath.Join(incompatSrc, "plugin.wasm"), []byte("\x00asm\x01\x00\x00\x00"), 0o644)
+	incompatPkg := filepath.Join(seedDir, "future-seed-1.0.0.urplug")
+	if err := runPluginWithStore(ctx, []string{"pack", "--dir", incompatSrc, "--out", incompatPkg}, &out, store); err != nil {
+		t.Fatalf("pack incompat failed: %v", err)
+	}
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
+	err = runPluginWithStore(ctx, []string{"seed", "--dir", seedDir, "--force"}, &out, store)
+	var compatErr *plugin.CompatibilityError
+	if !errors.As(err, &compatErr) {
+		t.Fatalf("expected CompatibilityError from seed, got %v", err)
 	}
 }

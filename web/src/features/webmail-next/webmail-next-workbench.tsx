@@ -44,6 +44,13 @@ import {
   type UnifiedFilterChip,
 } from "./components/webmail-message-list";
 import { useActiveWebmailExtensions } from "./extensions/registry";
+import { PluginSlotHost } from "./extensions/plugin-slot-host";
+import {
+  PluginConsentDialog,
+  extractPluginConsentRequired,
+  type PluginConsentRequest,
+} from "@/features/workspace/apps/plugin-consent-dialog";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { useWebmailMailSources } from "./extensions/use-mail-sources";
 import { UNIFIED_INBOX_VIEW, parseSourceFolderKey } from "./extensions/types";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
@@ -434,6 +441,14 @@ export function WebmailNextWorkbench({
   const [dismissedSession, setDismissedSession] =
     useState<typeof expiredSession>(null);
   const isReauthOpen = !!expiredSession && expiredSession !== dismissedSession;
+  const workspaceTheme = useWorkspaceTheme();
+  const aiPluginId =
+    workspaceTheme?.capabilities?.["ai.assistant@1"]?.[0] || "";
+  const [consentPrompt, setConsentPrompt] =
+    useState<PluginConsentRequest | null>(null);
+  const [consentRetry, setConsentRetry] = useState<
+    (() => void | Promise<void>) | undefined
+  >(undefined);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [inlineReply, setInlineReply] =
     useState<InlineReplyDraftTransfer | null>(null);
@@ -765,6 +780,10 @@ export function WebmailNextWorkbench({
     refreshAccounts: refreshMailSourceAccounts,
     loadFolders: handleLoadMailSourceFolders,
   } = mailSourcesState;
+  const mailSourcePluginId =
+    workspaceTheme?.capabilities?.["mail.source@1"]?.[0] ||
+    mailSources[0]?.id ||
+    "";
 
   const userNavigatedFolderRef = useRef(false);
   const [unifiedFilter, setUnifiedFilter] = useState<string>("all");
@@ -1038,6 +1057,29 @@ export function WebmailNextWorkbench({
       selectedDetailSource !== null,
     staleTime: 30_000,
   });
+
+  useEffect(() => {
+    const err =
+      externalMessageDetailQuery.error ??
+      externalFolderMessagesQuery.error ??
+      unifiedExternalQuery.error;
+    if (!err) return;
+    const consent = extractPluginConsentRequired(err, {
+      pluginId: mailSourcePluginId || undefined,
+    });
+    if (consent) {
+      setConsentPrompt(consent);
+      setConsentRetry(() => async () => {
+        await queryClient.invalidateQueries();
+      });
+    }
+  }, [
+    externalMessageDetailQuery.error,
+    externalFolderMessagesQuery.error,
+    unifiedExternalQuery.error,
+    mailSourcePluginId,
+    queryClient,
+  ]);
 
   const unifiedFilterChips = useMemo<UnifiedFilterChip[]>(() => {
     if (!isUnifiedInboxView) return [];
@@ -4038,7 +4080,9 @@ export function WebmailNextWorkbench({
                 onOpenMailSourceSettings={() => {
                   openSettingsTab(
                     embeddedInWorkspace
-                      ? "plugin:external-mail"
+                      ? mailSourcePluginId
+                        ? `plugin:${mailSourcePluginId}`
+                        : "account"
                       : mailSourceSettingsTabId || "account",
                   );
                 }}
@@ -4412,7 +4456,9 @@ export function WebmailNextWorkbench({
                     onOpenMailSourceSettings={() => {
                       openSettingsTab(
                         embeddedInWorkspace
-                          ? "plugin:external-mail"
+                          ? mailSourcePluginId
+                            ? `plugin:${mailSourcePluginId}`
+                            : "account"
                           : mailSourceSettingsTabId || "account",
                       );
                     }}
@@ -5266,11 +5312,41 @@ export function WebmailNextWorkbench({
                           }}
                           onOpenAISettings={() =>
                             openSettingsTab(
-                              embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
+                              embeddedInWorkspace
+                                ? aiPluginId
+                                  ? `plugin:${aiPluginId}`
+                                  : "ai"
+                                : "ai",
                             )
                           }
                         />
                       </Suspense>
+                    ) : null
+                  }
+                  messageToolbarSlot={
+                    messageDetail ? (
+                      <PluginSlotHost
+                        slot="workspace.mail.message.toolbar@1"
+                        excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
+                        context={{
+                          folder: readingFolder,
+                          uid: messageDetail.uid,
+                          subject: messageDetail.subject,
+                        }}
+                      />
+                    ) : null
+                  }
+                  messageBannerSlot={
+                    messageDetail ? (
+                      <PluginSlotHost
+                        slot="workspace.mail.message.banner@1"
+                        excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
+                        context={{
+                          folder: readingFolder,
+                          uid: messageDetail.uid,
+                          subject: messageDetail.subject,
+                        }}
+                      />
                     ) : null
                   }
                   onDelete={handleDeleteMessage}
@@ -5283,7 +5359,11 @@ export function WebmailNextWorkbench({
                   }
                   onOpenAISettings={() =>
                     openSettingsTab(
-                      embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
+                      embeddedInWorkspace
+                        ? aiPluginId
+                          ? `plugin:${aiPluginId}`
+                          : "ai"
+                        : "ai",
                     )
                   }
                   onMarkThreadRead={() => runThreadAction("read")}
@@ -5397,12 +5477,36 @@ export function WebmailNextWorkbench({
               if (!source) throw new Error("Draft folder unavailable");
               return transfer(source, [uid], validity, "trash");
             }}
+            composeToolbarSlot={
+              <PluginSlotHost
+                slot="workspace.mail.compose.toolbar@1"
+                excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
+                context={{
+                  to: composeTo,
+                  subject: composeSubject,
+                }}
+              />
+            }
             onOpenAISettings={() =>
-              openSettingsTab(embeddedInWorkspace ? "plugin:urmail-ai" : "ai")
+              openSettingsTab(
+                embeddedInWorkspace
+                  ? aiPluginId
+                    ? `plugin:${aiPluginId}`
+                    : "ai"
+                  : "ai",
+              )
             }
           />
         </Suspense>
       )}
+      <PluginConsentDialog
+        request={consentPrompt}
+        onClose={() => {
+          setConsentPrompt(null);
+          setConsentRetry(undefined);
+        }}
+        onGranted={consentRetry}
+      />
       <WebmailCommandPalette
         open={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}

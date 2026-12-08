@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { request as consoleRequest } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 const BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
 const MIN_IFRAME_HEIGHT = 120;
-const MAX_IFRAME_HEIGHT = 2000;
+const MAX_IFRAME_HEIGHT = 2400;
 const DEFAULT_IFRAME_HEIGHT = 420;
 type AllowedRpcMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -63,6 +64,7 @@ export interface PluginIframeHostProps {
   context?: Record<string, unknown>;
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
   rpcBasePath?: string;
+  authMode?: "mailbox" | "console";
   title?: string;
   className?: string;
   initialHeight?: number;
@@ -161,6 +163,7 @@ export function PluginIframeHost({
   context,
   onAction,
   rpcBasePath,
+  authMode = "mailbox",
   title,
   className,
   initialHeight = DEFAULT_IFRAME_HEIGHT,
@@ -179,6 +182,9 @@ export function PluginIframeHost({
 
   const rpcBasePathRef = useRef(rpcBasePath);
   rpcBasePathRef.current = rpcBasePath;
+
+  const authModeRef = useRef(authMode);
+  authModeRef.current = authMode;
 
   const pluginIdRef = useRef(pluginId);
   pluginIdRef.current = pluginId;
@@ -294,7 +300,7 @@ export function PluginIframeHost({
 
       const data = event.data as IncomingBridgeMessage | null | undefined;
       if (!data || typeof data !== "object") return;
-      if (data.channel !== undefined && data.channel !== BRIDGE_CHANNEL) {
+      if (data.channel !== BRIDGE_CHANNEL) {
         return;
       }
       if (typeof data.id !== "string" || typeof data.method !== "string") {
@@ -319,7 +325,11 @@ export function PluginIframeHost({
             ).replace(/\/+$/, "");
             const targetUrl = cleanPath ? `${base}/${cleanPath}` : base;
             const body = rpcMethod === "GET" ? undefined : params.body;
-            const result = await mailboxRequest<unknown>(targetUrl, {
+            const doRequest =
+              authModeRef.current === "console"
+                ? consoleRequest
+                : mailboxRequest;
+            const result = await doRequest<unknown>(targetUrl, {
               method: rpcMethod,
               body,
             });

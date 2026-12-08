@@ -20,7 +20,7 @@ const ALLOWED_HTTP_METHODS = new Set<AllowedHttpMethod>([
 ]);
 
 const MIN_IFRAME_HEIGHT = 120;
-const MAX_IFRAME_HEIGHT = 2000;
+const MAX_IFRAME_HEIGHT = 2400;
 const DEFAULT_IFRAME_HEIGHT = 420;
 
 export interface DeclarativeUISlotAction {
@@ -54,12 +54,17 @@ export interface DeclarativeUISlot {
   visible_when?: Record<string, unknown>;
 }
 
+export type ThemeTokensPayload =
+  | { light: Record<string, string>; dark: Record<string, string> }
+  | Record<string, string>;
+
 export interface ThemeBootstrapTheme {
   id: string;
   theme_type: "skin" | "app" | string;
   version: string;
-  tokens?: Record<string, string>;
+  tokens?: ThemeTokensPayload;
   config?: Record<string, unknown>;
+  default_options?: Record<string, unknown>;
   fallback: boolean;
   csp_header: string;
   warning_untested?: boolean;
@@ -67,6 +72,10 @@ export interface ThemeBootstrapTheme {
 
 export interface ThemeBootstrapPayload {
   theme: ThemeBootstrapTheme;
+  identity?: Record<string, unknown>;
+  options?: Record<string, unknown>;
+  user_choice?: Record<string, unknown>;
+  user_preferences?: Record<string, unknown>;
   ui_slots: DeclarativeUISlot[];
   capabilities: Record<string, string[]>;
 }
@@ -371,6 +380,12 @@ export async function bootstrapTheme(
       fallback: true,
       csp_header: "",
     },
+    ...(data.identity !== undefined ? { identity: data.identity } : {}),
+    ...(data.options !== undefined ? { options: data.options } : {}),
+    ...(data.user_choice !== undefined ? { user_choice: data.user_choice } : {}),
+    ...(data.user_preferences !== undefined
+      ? { user_preferences: data.user_preferences }
+      : {}),
     ui_slots: Array.isArray(data.ui_slots) ? data.ui_slots : [],
     capabilities:
       data.capabilities && typeof data.capabilities === "object"
@@ -523,7 +538,41 @@ export function createPluginBridgeHost(
     payload: { id: string; result?: unknown; error?: { message: string } },
   ): void => {
     if (!source || typeof (source as Window).postMessage !== "function") return;
-    (source as Window).postMessage(payload, targetOrigin);
+    (source as Window).postMessage(
+      { channel: THEME_PLUGIN_UI_BRIDGE_CHANNEL, ...payload },
+      targetOrigin,
+    );
+  };
+
+  const pushThemeChanged = (): void => {
+    const iframeEl = resolveIframe();
+    const iframeWindow = iframeEl?.contentWindow;
+    if (!iframeWindow || typeof iframeWindow.postMessage !== "function") return;
+    const themeMode =
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light";
+    Promise.resolve(
+      options.getThemeTokens
+        ? options.getThemeTokens()
+        : collectDocumentThemeTokens(),
+    )
+      .then((tokens) => {
+        if (destroyed) return;
+        iframeWindow.postMessage(
+          {
+            channel: THEME_PLUGIN_UI_BRIDGE_CHANNEL,
+            event: "themeChanged",
+            theme_mode: themeMode,
+            tokens,
+          },
+          targetOrigin,
+        );
+      })
+      .catch(() => {
+        // Ignore token collection errors.
+      });
   };
 
   const handleMessage = async (event: MessageEvent<unknown>): Promise<void> => {
@@ -667,8 +716,28 @@ export function createPluginBridgeHost(
     }
   };
 
+  let rootObserver: MutationObserver | null = null;
+  let rafId = 0;
+
   if (typeof window !== "undefined") {
     window.addEventListener("message", handleMessage);
+  }
+  if (
+    typeof document !== "undefined" &&
+    typeof MutationObserver !== "undefined"
+  ) {
+    const schedulePush = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        pushThemeChanged();
+      });
+    };
+    rootObserver = new MutationObserver(schedulePush);
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-urmail-skin"],
+    });
   }
 
   return {
@@ -677,6 +746,14 @@ export function createPluginBridgeHost(
       destroyed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("message", handleMessage);
+      }
+      if (rootObserver) {
+        rootObserver.disconnect();
+        rootObserver = null;
+      }
+      if (rafId && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     },
   };

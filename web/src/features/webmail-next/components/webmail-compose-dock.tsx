@@ -87,6 +87,7 @@ interface WebmailComposeDockProps {
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
   mailSourceAccounts?: MailSourceAccount[];
   initialMailSourceKey?: string;
+  composeToolbarSlot?: React.ReactNode;
   onSendMailSource?: (
     sourceId: string,
     accountId: string,
@@ -119,6 +120,7 @@ export function WebmailComposeDock({
   onTrashDraft,
   mailSourceAccounts = [],
   initialMailSourceKey,
+  composeToolbarSlot,
   onSendMailSource,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
@@ -1205,6 +1207,7 @@ export function WebmailComposeDock({
                       <span>{t("webmail_next.ai_companion_btn")}</span>
                     </Button>
                   )}
+                  {composeToolbarSlot}
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-[var(--vellum-ink-secondary)]">

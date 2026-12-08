@@ -135,6 +135,17 @@ interface NavItemDef {
   icon: typeof KeyRound;
 }
 
+function hasPluginCapability(
+  app: { plugin_id: string; provides?: string[] } | undefined,
+  capability: string,
+  capabilitiesMap?: Record<string, string[]>,
+): boolean {
+  if (!app) return false;
+  if (app.provides?.includes(capability)) return true;
+  const providers = capabilitiesMap?.[capability];
+  return Array.isArray(providers) && providers.includes(app.plugin_id);
+}
+
 export function WorkspaceSettingsPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -264,15 +275,15 @@ export function WorkspaceSettingsPage() {
     },
   ];
 
+  const capabilitiesMap = workspaceTheme?.capabilities;
   const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
     id: `plugin:${app.plugin_id}`,
     label: app.name?.trim() || app.plugin_id,
-    icon:
-      app.plugin_id === "urmail-ai"
-        ? Sparkles
-        : app.plugin_id === "external-mail" || app.plugin_id === "mail-source"
-          ? MailPlus
-          : Blocks,
+    icon: hasPluginCapability(app, "ai.assistant@1", capabilitiesMap)
+      ? Sparkles
+      : hasPluginCapability(app, "mail.source@1", capabilitiesMap)
+        ? MailPlus
+        : Blocks,
   }));
 
   const activePluginId = activeTab.startsWith("plugin:")
@@ -639,10 +650,17 @@ export function WorkspaceSettingsPage() {
             {activeTab === "privacy" && <RemoteImagesSection />}
             {activeTab === "import" && <ImportMigrationSection />}
 
-            {activePluginId === "external-mail" ||
-            activePluginId === "mail-source" ? (
+            {hasPluginCapability(
+              activePluginApp,
+              "mail.source@1",
+              capabilitiesMap,
+            ) ? (
               <MailSourceAccountsSection />
-            ) : activePluginId === "urmail-ai" ? (
+            ) : hasPluginCapability(
+                activePluginApp,
+                "ai.assistant@1",
+                capabilitiesMap,
+              ) ? (
               <AiSettingsSection />
             ) : activePluginId ? (
               activePluginApp &&
