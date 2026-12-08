@@ -306,7 +306,7 @@ func TestMilterPassesContextToHandler(t *testing.T) {
 	client.handshake()
 	_ = client.deliver("outer@bulk.example", "inbox@example.test", [][2]string{
 		{"From", "Outer <outer@bulk.example>"},
-		{"Authentication-Results", "mx.urmail.cn; spf=pass"},
+		{"Authentication-Results", "mx.example.com; spf=pass"},
 	}, strings.Repeat("payload ", 40))
 	if got.SASLUser != "user@example.test" {
 		t.Fatalf("SASL macro lost: %q", got.SASLUser)

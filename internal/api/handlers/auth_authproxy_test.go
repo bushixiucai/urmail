@@ -259,7 +259,7 @@ func TestDashboardAccessSessionAndRole(t *testing.T) {
 }
 
 func TestUnifiedAdminCookieAuthProxy(t *testing.T) {
-	const adminEmail = "ops@urmail.cn"
+	const adminEmail = "ops@example.com"
 	f := newFakeAuthStore()
 	adminID := f.addUser(t, adminEmail, false, "", nil)
 	f.admins = map[int64]bool{adminID: true}
@@ -301,7 +301,7 @@ func TestUnifiedAdminCookieAuthProxy(t *testing.T) {
 	})
 
 	t.Run("live __Host-urmail_admin_sid takes precedence over stale urmail_panel_session", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/api/v1/auth/dashboard", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.com/api/v1/auth/dashboard", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: "stale-dead-panel-cookie"})
 		req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieHost, Value: adminTok})

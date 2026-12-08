@@ -12,7 +12,7 @@ func normalMessage() Message {
 			{Name: "Subject", Value: "Quarterly planning notes"},
 			{Name: "Date", Value: "Mon, 26 Oct 2026 10:00:00 +0800"},
 			{Name: "Message-ID", Value: "<q3-notes@partner.example>"},
-			{Name: "Authentication-Results", Value: "mx.urmail.cn; spf=pass smtp.mailfrom=partner.example; dkim=pass header.d=partner.example; dmarc=pass header.from=partner.example"},
+			{Name: "Authentication-Results", Value: "mx.example.com; spf=pass smtp.mailfrom=partner.example; dkim=pass header.d=partner.example; dmarc=pass header.from=partner.example"},
 		},
 		BodySample: []byte("Hi, attaching the planning notes for Thursday. Regards, Alex"),
 	}
@@ -25,7 +25,7 @@ func trustedAuth() AuthContext {
 func TestClassifyNormalMailIsHam(t *testing.T) {
 	headers := normalMessage().Headers
 	auth := trustedAuth()
-	auth.Results = ParseAuthResults(headers, []string{"mx.urmail.cn"})
+	auth.Results = ParseAuthResults(headers, []string{"mx.example.com"})
 	verdict := Classify(normalMessage(), auth, ListSnapshot{})
 	if verdict.Class != ClassHam {
 		t.Fatalf("normal mail classified %q score=%.2f reasons=%v", verdict.Class, verdict.Score, verdict.Reasons)
@@ -203,12 +203,12 @@ func TestParseAuthResultsTrustBoundary(t *testing.T) {
 		// Forged self-award must be ignored.
 		{Name: "Authentication-Results", Value: "evil.example; dkim=pass header.d=evil.example; spf=pass"},
 		// Trusted header is parsed fully.
-		{Name: "Authentication-Results", Value: "mx.urmail.cn; spf=fail smtp.mailfrom=bulk.example; dkim=pass header.d=bulk.example; dmarc=reject header.from=bulk.example"},
+		{Name: "Authentication-Results", Value: "mx.example.com; spf=fail smtp.mailfrom=bulk.example; dkim=pass header.d=bulk.example; dmarc=reject header.from=bulk.example"},
 		// Malformed contributes nothing.
 		{Name: "Authentication-Results", Value: "no-semicolon-here"},
 		{Name: "Subject", Value: "unrelated"},
 	}
-	results := ParseAuthResults(headers, []string{"MX.urmail.cn"})
+	results := ParseAuthResults(headers, []string{"MX.example.com"})
 	if len(results) != 3 {
 		t.Fatalf("expected 3 trusted statements, got %d: %+v", len(results), results)
 	}
@@ -229,7 +229,7 @@ func TestParseAuthResultsTrustBoundary(t *testing.T) {
 	msg := normalMessage()
 	msg.Headers = headers
 	auth := AuthContext{}
-	auth.Results = ParseAuthResults(headers, []string{"mx.urmail.cn"})
+	auth.Results = ParseAuthResults(headers, []string{"mx.example.com"})
 	verdict := Classify(msg, auth, ListSnapshot{})
 	if !containsReason(verdict.Reasons, reasonSPFFail) || !containsReason(verdict.Reasons, reasonDMARCReject) {
 		t.Fatalf("trusted failure statements not applied: %v", verdict.Reasons)
@@ -245,7 +245,7 @@ func TestParseAuthResultsTrustBoundary(t *testing.T) {
 func TestClassifyIsDeterministic(t *testing.T) {
 	msg := normalMessage()
 	auth := trustedAuth()
-	auth.Results = ParseAuthResults(msg.Headers, []string{"mx.urmail.cn"})
+	auth.Results = ParseAuthResults(msg.Headers, []string{"mx.example.com"})
 	lists := ListSnapshot{
 		Rules:  []SenderRule{{List: "allow", Scope: "tenant", Domain: "partner.example"}, {List: "deny", Scope: "mailbox", Domain: "other.example"}},
 		Tokens: map[string]TokenCount{"planning": {Spam: 4, Ham: 2}},

@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	// OfficialPublisher is the publisher identifier for built-in/official urMail.cn plugins.
+	// OfficialPublisher is the publisher identifier for built-in/official urMail plugins.
 	OfficialPublisher = "urmail-official"
 
 	// OfficialPublicKeyB64 is the built-in Ed25519 public key (Base64) for verifying
-	// official urMail.cn .urplug packages.
+	// official urMail .urplug packages.
 	OfficialPublicKeyB64 = "RqJggYE8qjuWH+U+s2BDbM/njdu+53cYUXcSOEdssTg="
 
 	maxArchiveEntryBytes = 32 << 20 // 32 MiB per entry

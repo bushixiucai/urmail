@@ -9,14 +9,14 @@ import (
 
 func TestValidateTenantSenderLogins(t *testing.T) {
 	mailboxes := []store.ListMailboxesByTenantRow{
-		{Address: "alice@urmail.cn", Status: "active", SendEnabled: true},
-		{Address: "bob@urmail.cn", Status: "active", SendEnabled: true},
-		{Address: "disabled@urmail.cn", Status: "disabled", SendEnabled: true},
-		{Address: "nosend@urmail.cn", Status: "active", SendEnabled: false},
+		{Address: "alice@example.com", Status: "active", SendEnabled: true},
+		{Address: "bob@example.com", Status: "active", SendEnabled: true},
+		{Address: "disabled@example.com", Status: "disabled", SendEnabled: true},
+		{Address: "nosend@example.com", Status: "active", SendEnabled: false},
 	}
 
-	got, ok := validateTenantSenderLogins("alias", []string{"BOB@urmail.cn", "alice@urmail.cn", "bob@urmail.cn"}, mailboxes)
-	if !ok || !slices.Equal(got, []string{"alice@urmail.cn", "bob@urmail.cn"}) {
+	got, ok := validateTenantSenderLogins("alias", []string{"BOB@example.com", "alice@example.com", "bob@example.com"}, mailboxes)
+	if !ok || !slices.Equal(got, []string{"alice@example.com", "bob@example.com"}) {
 		t.Fatalf("unexpected valid sender_logins: got=%v ok=%v", got, ok)
 	}
 
@@ -25,14 +25,14 @@ func TestValidateTenantSenderLogins(t *testing.T) {
 		t.Fatalf("expected empty list allowed, got=%v ok=%v", empty, ok)
 	}
 
-	if _, ok := validateTenantSenderLogins("catchall", []string{"alice@urmail.cn"}, mailboxes); ok {
+	if _, ok := validateTenantSenderLogins("catchall", []string{"alice@example.com"}, mailboxes); ok {
 		t.Fatal("catchall accepted a sender identity")
 	}
 
 	for _, bad := range [][]string{
 		{"foreign@other-tenant.test"},
-		{"disabled@urmail.cn"},
-		{"nosend@urmail.cn"},
+		{"disabled@example.com"},
+		{"nosend@example.com"},
 		{"not-an-email"},
 	} {
 		if _, ok := validateTenantSenderLogins("alias", bad, mailboxes); ok {

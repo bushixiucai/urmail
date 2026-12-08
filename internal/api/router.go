@@ -1,4 +1,4 @@
-// Package api wires the HTTP surface of urMail.cn.
+// Package api wires the HTTP surface of urMail.
 package api
 
 import (

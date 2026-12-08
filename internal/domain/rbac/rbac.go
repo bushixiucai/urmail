@@ -1,5 +1,5 @@
 // Package rbac defines single-platform granular permissions, role presets,
-// domain scoping, and Open API scope mapping for urMail.cn administrators.
+// domain scoping, and Open API scope mapping for urMail administrators.
 package rbac
 
 import (

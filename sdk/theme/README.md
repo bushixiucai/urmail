@@ -1,6 +1,6 @@
 # `@urmail/theme-sdk`
 
-Zero-dependency TypeScript SDK for building urMail.cn `.urtheme` Webmail/Workspace themes, invoking plugin capabilities, hosting plugin UI iframes, and registering fatal boot fallback.
+Zero-dependency TypeScript SDK for building urMail `.urtheme` Webmail/Workspace themes, invoking plugin capabilities, hosting plugin UI iframes, and registering fatal boot fallback.
 
 ## Quickstart
 

@@ -18,10 +18,10 @@ func baseState() maildnsreport.DomainState {
 		ReportingAddress: "reports@example.net",
 		Records: []maildnsreport.Record{
 			{Name: "@", Type: "TXT", Value: "v=spf1 mx -all"},
-			{Name: "_dmarc", Type: "TXT", Value: "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@urmail.cn"},
+			{Name: "_dmarc", Type: "TXT", Value: "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@example.com"},
 			{Name: "mail._domainkey", Type: "TXT", Value: "v=DKIM1; k=rsa; p=MIGfMA0GCS"},
 			{Name: "_mta-sts", Type: "TXT", Value: "v=STSv1; id=20261027000000"},
-			{Name: "_smtp._tls", Type: "TXT", Value: "v=TLSRPTv1; rua=mailto:tls-reports@urmail.cn"},
+			{Name: "_smtp._tls", Type: "TXT", Value: "v=TLSRPTv1; rua=mailto:tls-reports@example.com"},
 		},
 		RequiredDKIMSelectors: []maildnsreport.DKIMSelector{{Name: "mail"}},
 		MTASTSWellKnownLive:   boolPtr(true),
@@ -245,7 +245,7 @@ func TestRenderWellKnownGolden(t *testing.T) {
 	p := maildnsreport.MTASTSPolicy{
 		ID:   "20261027000000",
 		Mode: maildnsreport.MTASTSEnforce,
-		MX:   []string{"Mail.Example.Test.", "mx2.urmail.cn"},
+		MX:   []string{"Mail.Example.Test.", "mx2.example.com"},
 	}
 	body, err := maildnsreport.RenderWellKnown(p)
 	if err != nil {
@@ -306,7 +306,7 @@ func TestRenderWellKnownRejectsInvalid(t *testing.T) {
 
 func TestRequiredRecords(t *testing.T) {
 	recs, err := maildnsreport.RequiredRecords("example.com", "20261027000000", "enforce",
-		[]string{"mail.example.test"}, "tls-reports@urmail.cn")
+		[]string{"mail.example.test"}, "tls-reports@example.com")
 	if err != nil {
 		t.Fatalf("RequiredRecords: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestRequiredRecords(t *testing.T) {
 	if recs[0].Name != "_mta-sts" || recs[0].Value != "v=STSv1; id=20261027000000" {
 		t.Errorf("mta-sts record wrong: %+v", recs[0])
 	}
-	if recs[1].Name != "_smtp._tls" || recs[1].Value != "v=TLSRPTv1; rua=mailto:tls-reports@urmail.cn" {
+	if recs[1].Name != "_smtp._tls" || recs[1].Value != "v=TLSRPTv1; rua=mailto:tls-reports@example.com" {
 		t.Errorf("tls-rpt record wrong: %+v", recs[1])
 	}
 	if _, err := maildnsreport.RequiredRecords("example.com", "", "enforce", []string{"mx"}, ""); !errors.Is(err, maildnsreport.ErrInvalidMTASTS) {

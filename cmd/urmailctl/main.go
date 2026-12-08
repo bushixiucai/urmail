@@ -1,4 +1,4 @@
-// Command urmailctl is the administrative CLI of urMail.cn.
+// Command urmailctl is the administrative CLI of urMail.
 //
 // It covers the operations an operator runs from a shell: schema migration,
 // status reporting and maintenance tasks that do not belong in the HTTP API.
@@ -17,7 +17,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/sievegate"
 )
 
-const usage = `urmailctl — urMail.cn administrative tool
+const usage = `urmailctl — urMail administrative tool
 
 Usage:
   urmailctl dns status|prepare|enable|disable-check|disable|rotate|retire|rollback|secondary-configure|secondary-prepare|secondary-export|secondary-install|backup-manifest DOMAIN [--confirm]

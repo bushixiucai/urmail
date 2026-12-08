@@ -62,12 +62,12 @@ func (f *fakeSieveActivator) ActivateSieve(context.Context, int64, int64, string
 func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	storageRoot := t.TempDir()
-	sieveDir := filepath.Join(storageRoot, "mail", "sieve", "urmail.cn")
+	sieveDir := filepath.Join(storageRoot, "mail", "sieve", "example.com")
 	if err := os.MkdirAll(sieveDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	legacyScript := "require [\"copy\"];\r\nif true\r\n{\r\n\tredirect :copy \"dest@gmail.com\";\r\n\tkeep;\r\n}\r\n"
-	if err := os.WriteFile(filepath.Join(sieveDir, "tiger.sieve"), []byte(legacyScript), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(sieveDir, "alice.sieve"), []byte(legacyScript), 0o640); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,7 +87,7 @@ func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 		c.Set(middleware.ContextMailboxSession, webmail.Session{
 			TenantID:  1,
 			MailboxID: 2,
-			Address:   "tiger@urmail.cn",
+			Address:   "alice@example.com",
 		})
 		c.Next()
 	})

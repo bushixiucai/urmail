@@ -13,7 +13,7 @@
 
 请**不要**通过公开 issue 报告安全漏洞。
 
-请发送邮件至 `security@urmail.cn`，标题写 `security report`，正文尽量包含：
+请发送邮件至 `security@example.com`，标题写 `security report`，正文尽量包含：
 
 - 受影响组件（管理面 API / Dovecot 集成 / 升级器 / 支付回调 / …）
 - 复现步骤或最小复现代码

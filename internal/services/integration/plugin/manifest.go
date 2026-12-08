@@ -188,7 +188,7 @@ type LocalizedMeta struct {
 	Readme      string `json:"readme,omitempty"`
 }
 
-// Manifest describes a urMail.cn plugin (Manifest v2 or v3).
+// Manifest describes a urMail plugin (Manifest v2 or v3).
 type Manifest struct {
 	SchemaVersion        int                      `json:"schema_version,omitempty"`
 	Kind                 string                   `json:"kind,omitempty"`

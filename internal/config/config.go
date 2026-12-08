@@ -1,4 +1,4 @@
-// Package config loads urMail.cn runtime configuration.
+// Package config loads urMail runtime configuration.
 //
 // Configuration comes from two layers: an optional env file
 // (/etc/urmail/urmaild.env by default) and the process environment.
@@ -88,7 +88,7 @@ type Config struct {
 	// MyHostname is the FQDN Postfix announces itself as (myhostname).
 	MyHostname string
 
-	// PrimaryDomain is the primary apex domain of the platform (e.g. urmail.cn).
+	// PrimaryDomain is the primary apex domain of the platform (e.g. example.com).
 	PrimaryDomain string
 
 	// PolicyEnabled controls whether Postfix queries the policy service.

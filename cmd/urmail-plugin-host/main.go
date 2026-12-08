@@ -1,5 +1,5 @@
 // urmail-plugin-host is the single-container Extism/wazero WASM plugin host
-// for urMail.cn. It serves declared plugin routes, verifies and dispatches
+// for urMail. It serves declared plugin routes, verifies and dispatches
 // internal events and actions, runs on_tick schedulers, and hot-reloads
 // plugins via PostgreSQL LISTEN/NOTIFY.
 package main

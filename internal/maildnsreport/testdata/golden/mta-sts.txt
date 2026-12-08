@@ -1,5 +1,5 @@
 version: STSv1
 mode: enforce
 mx: mail.example.test
-mx: mx2.urmail.cn
+mx: mx2.example.com
 max_age: 86400

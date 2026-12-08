@@ -1,4 +1,4 @@
--- 0001_init: initial urMail.cn schema.
+-- 0001_init: initial urMail schema.
 --
 -- Design notes:
 --   * PostgreSQL is the single source of truth. Dovecot, Postfix and Roundcube

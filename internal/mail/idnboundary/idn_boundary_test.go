@@ -40,7 +40,7 @@ func TestIDNDomainRendersDNSZoneInALabel(t *testing.T) {
 func TestIDNDomainRendersPostfixMapsInALabel(t *testing.T) {
 	node := postfix.NodeConfig{
 		Hostname:      "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		TLSCertFile:   "/var/mail/ssl/mail.example.test.cert",
 		TLSKeyFile:    "/var/mail/ssl/mail.example.test.key",
@@ -87,7 +87,7 @@ func TestIDNDomainRendersPostfixMapsInALabel(t *testing.T) {
 func TestPostfixRejectsEAIRawUnicode(t *testing.T) {
 	node := postfix.NodeConfig{
 		Hostname:      "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		TLSCertFile:   "/var/mail/ssl/mail.example.test.cert",
 		TLSKeyFile:    "/var/mail/ssl/mail.example.test.key",

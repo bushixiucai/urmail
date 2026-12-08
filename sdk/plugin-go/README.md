@@ -1,6 +1,6 @@
 # `github.com/urApps-app/urmail/sdk/plugin-go`
 
-Go `wasip1` Plugin Development Kit (PDK) for building urMail.cn `.urplug` WebAssembly plugins running in `urmail-plugin-host`.
+Go `wasip1` Plugin Development Kit (PDK) for building urMail `.urplug` WebAssembly plugins running in `urmail-plugin-host`.
 
 ## Requirements
 

@@ -301,7 +301,7 @@ func TestMFATokenStoreSingleUseAndTTL(t *testing.T) {
 func TestLoginMFASecondLegWithTOTP(t *testing.T) {
 	resetMFAState()
 	st := newFakeAuthStore()
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail.cn", AccountName: "mfa@example.com"})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail", AccountName: "mfa@example.com"})
 	if err != nil {
 		t.Fatalf("generate totp key: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestMFASetupEnableDisableFlow(t *testing.T) {
 func TestLoginVerifyFailureCountedAgainstLimiter(t *testing.T) {
 	resetMFAState()
 	st := newFakeAuthStore()
-	key, _ := totp.Generate(totp.GenerateOpts{Issuer: "urMail.cn", AccountName: "lim@example.com"})
+	key, _ := totp.Generate(totp.GenerateOpts{Issuer: "urMail", AccountName: "lim@example.com"})
 	st.addUser(t, "lim@example.com", true, key.Secret(), nil)
 	r := newMFATestRouter(st)
 
@@ -486,7 +486,7 @@ func TestLoginVerifyFailureCountedAgainstLimiter(t *testing.T) {
 func TestMFADisableLimitsCodeGuessing(t *testing.T) {
 	resetMFAState()
 	st := newFakeAuthStore()
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail.cn", AccountName: "victim@example.com"})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail", AccountName: "victim@example.com"})
 	if err != nil {
 		t.Fatalf("generate totp key: %v", err)
 	}

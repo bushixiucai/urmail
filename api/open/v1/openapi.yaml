@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: urMail.cn Open API
+  title: urMail Open API
   version: 1.0.0
-  description: Public Open API v1 for urMail.cn multi-tenant mail platform.
+  description: Public Open API v1 for urMail multi-tenant mail platform.
 servers:
   - url: /api/open/v1
     description: Open API v1 base path
@@ -1792,7 +1792,7 @@ components:
         type:
           type: string
           format: uri
-          example: https://urmail.cn/errors/validation-failed
+          example: https://example.com/errors/validation-failed
         title:
           type: string
         status:

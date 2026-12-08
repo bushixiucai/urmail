@@ -1,6 +1,6 @@
 ## AXFR credential handling (TSIG)
 
-Zone transfers between the hidden primary and the secondary (ns2.urmail.cn) are
+Zone transfers between the hidden primary and the secondary (ns2.example.com) are
 authenticated with a shared TSIG key named axfr-urmail (algorithm hmac-sha256).
 
 ### Provisioning

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# API acceptance smoke for a running urMail.cn instance.
+# API acceptance smoke for a running urMail instance.
 # Usage:
 #   URMAIL_BASE_URL=https://box.example URMAIL_ADMIN_EMAIL=admin@example \
 #   URMAIL_ADMIN_PASSWORD='...' scripts/acceptance-smoke.sh
@@ -48,4 +48,4 @@ auth_check /api/v1/audit
 auth_check /api/v1/platform/overview
 auth_check /api/v1/platform/tenants
 
-echo "PASS: urMail.cn API acceptance smoke"
+echo "PASS: urMail API acceptance smoke"

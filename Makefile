@@ -1,4 +1,4 @@
-# urMail.cn — developer entry points.
+# urMail — developer entry points.
 #
 # The whole toolchain is driven from here so that a new contributor has a
 # single place to look. Every target is safe to run repeatedly.

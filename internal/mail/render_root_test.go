@@ -166,7 +166,7 @@ func TestRenderRootEmitsComposeDKIMKeys(t *testing.T) {
 	ctx.DKIM = opendkim.Snapshot{
 		Domains: []opendkim.DomainKey{
 			{Domain: "urmail.email", Selector: "mail", PrivateKey: "KEY1"},
-			{Domain: "urmail.cn", Selector: "s2026", PrivateKey: "KEY2"},
+			{Domain: "example.com", Selector: "s2026", PrivateKey: "KEY2"},
 		},
 	}
 	files, err := mail.RenderAll(ctx)
@@ -181,10 +181,10 @@ func TestRenderRootEmitsComposeDKIMKeys(t *testing.T) {
 	if files["/srv/urmail/data/config/dkim/keys/urmail.email/mail.private"] != "KEY1" {
 		t.Fatalf("missing urmail.email key")
 	}
-	if files["/srv/urmail/data/config/dkim/keys/urmail.cn/s2026.private"] != "KEY2" {
-		t.Fatalf("missing urmail.cn key")
+	if files["/srv/urmail/data/config/dkim/keys/example.com/s2026.private"] != "KEY2" {
+		t.Fatalf("missing example.com key")
 	}
-	if got, want := files["/srv/urmail/data/config/dkim/keys/selectors.json"], "{\"urmail.cn\":\"s2026\",\"urmail.email\":\"mail\"}\n"; got != want {
+	if got, want := files["/srv/urmail/data/config/dkim/keys/selectors.json"], "{\"example.com\":\"s2026\",\"urmail.email\":\"mail\"}\n"; got != want {
 		t.Fatalf("selectors.json = %q, want %q", got, want)
 	}
 }

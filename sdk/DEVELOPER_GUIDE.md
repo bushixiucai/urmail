@@ -1,6 +1,6 @@
-# urMail.cn Extension & Theme Developer Guide
+# urMail Extension & Theme Developer Guide
 
-Welcome to the urMail.cn third-party developer ecosystem. urMail.cn extends its core `/workspace` and `/console` surfaces through two sandboxed, cryptographically signed package formats:
+Welcome to the urMail third-party developer ecosystem. urMail extends its core `/workspace` and `/console` surfaces through two sandboxed, cryptographically signed package formats:
 
 - **`.urplug`** — WebAssembly (WASI `wasip1` / Extism) backend plugins with optional declarative & sandboxed UI contributions (`ui/`), static assets (`static/`), and localization catalogs (`i18n/`).
 - **`.urtheme`** — Webmail & Workspace themes, either lightweight **Skin** themes (CSS custom property tokens + layout styling) or full **App** themes built with `@urmail/theme-sdk`.
@@ -180,7 +180,7 @@ All plugin UI panels are rendered inside an **opaque-origin** iframe:
 
 ## 5. `delegated_scopes` User Consent Model
 
-urMail.cn separates **platform-level installation scopes** (`scopes`) from **user-level delegated scopes** (`delegated_scopes`):
+urMail separates **platform-level installation scopes** (`scopes`) from **user-level delegated scopes** (`delegated_scopes`):
 
 1. **Admin approval (`scopes` & ceiling)**: When an administrator installs and enables a plugin in `/console`, they approve the plugin's `scopes`, `host_capabilities`, and `allowed_hosts`. If a plugin update adds new `scopes`, `delegated_scopes`, `host_capabilities`, `allowed_hosts`, `hooks`, or `routes`, the plugin requires explicit admin re-approval.
 2. **User consent (`delegated_scopes`)**: When `"account_linking": true` (or `delegated_scopes` is non-empty), individual mailbox users must explicitly grant consent via `/workspace` Connected Apps (or an OAuth-style bind flow) before the plugin can act on their mailbox.
@@ -194,7 +194,7 @@ urMail.cn separates **platform-level installation scopes** (`scopes`) from **use
 
 ## 6. Ed25519 Signing with `urmailctl`
 
-Production urMail.cn instances reject unsigned packages unless `URMAIL_EXTENSION_DEV_MODE=1` is explicitly set in development.
+Production urMail instances reject unsigned packages unless `URMAIL_EXTENSION_DEV_MODE=1` is explicitly set in development.
 
 ### 6.1 Generate an Ed25519 Keypair
 

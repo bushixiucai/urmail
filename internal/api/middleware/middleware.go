@@ -1,4 +1,4 @@
-// Package middleware holds the gin middleware used by the urMail.cn API.
+// Package middleware holds the gin middleware used by the urMail API.
 package middleware
 
 import (

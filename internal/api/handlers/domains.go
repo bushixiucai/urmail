@@ -55,7 +55,7 @@ type DomainHandler struct {
 	Reconcile    ReconcileTrigger
 	DNS          DNSProvider
 	// Hostname is the MX target advertised in DNS guidance. It is injected
-	// from config so a non-default deployment does not publish box.urmail.cn.
+	// from config so a non-default deployment does not publish mail.example.com.
 	Hostname string
 	// Nameservers are the authoritative NS records advertised for managed domains.
 	Nameservers []string

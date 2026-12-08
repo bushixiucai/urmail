@@ -1,4 +1,4 @@
-// Package db owns the PostgreSQL connections used by urMail.cn.
+// Package db owns the PostgreSQL connections used by urMail.
 //
 // Two roles are used:
 //

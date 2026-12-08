@@ -1121,15 +1121,15 @@ func TestSessionResolverPreservesHost(t *testing.T) {
 
 	resolver := newUrmaildSessionResolver(srv.URL)
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/api-keys", nil)
-	req.Host = "box.urmail.cn"
+	req.Host = "mail.example.com"
 	req.Header.Set("Authorization", "Bearer session-tok")
 
 	p, err := resolver(context.Background(), req)
 	if err != nil {
 		t.Fatalf("resolver failed: %v", err)
 	}
-	if seenHost != "box.urmail.cn" {
-		t.Fatalf("expected forwarded Host box.urmail.cn, got %q", seenHost)
+	if seenHost != "mail.example.com" {
+		t.Fatalf("expected forwarded Host mail.example.com, got %q", seenHost)
 	}
 	if p.Role != "platform_admin" {
 		t.Fatalf("expected platform_admin, got %q", p.Role)

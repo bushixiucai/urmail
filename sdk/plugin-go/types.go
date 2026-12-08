@@ -1,5 +1,5 @@
 // Package plugingo defines the shared ABI types and Go wasip1 PDK wrapper
-// for urMail.cn WASM plugins running inside urmail-plugin-host.
+// for urMail WASM plugins running inside urmail-plugin-host.
 package plugingo
 
 import "encoding/json"

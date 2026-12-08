@@ -53,7 +53,7 @@ type signHandler struct {
 // carry a SASL identity (587/465 after AUTH) or originate from the host
 // loopback (SMFIC_CONNECT address / {client_addr} macro — local
 // injection). The global smtpd_milters chain also covers port 25, where an
-// external attacker can forge From: user@urmail.cn — signing that would
+// external attacker can forge From: user@example.com — signing that would
 // put OUR key under an attacker-controlled identity (QA wiring-fix-2 item
 // 1). Unkeyed domains, foreign senders, unauthenticated external mail and
 // truncated messages all pass through unsigned.

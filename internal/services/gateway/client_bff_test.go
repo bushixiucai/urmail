@@ -513,10 +513,10 @@ func TestClientBFFConformance_CrossProfileForbidden(t *testing.T) {
 func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 	r, _, _, _ := setupClientBFFRouter(t)
 
-	// 1. Issue ticket bound to https://app.urmail.cn
+	// 1. Issue ticket bound to https://app.example.com
 	reqTicket := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/client/v1/events/ticket", bytes.NewBufferString(`{"transport":"sse"}`))
 	reqTicket.Header.Set("X-Test-Profile-ID", "10")
-	reqTicket.Header.Set("Origin", "https://app.urmail.cn")
+	reqTicket.Header.Set("Origin", "https://app.example.com")
 	wTicket := httptest.NewRecorder()
 	r.ServeHTTP(wTicket, reqTicket)
 	if wTicket.Code != http.StatusCreated {
@@ -536,7 +536,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 
 	// 3. Matching Origin -> 200 text/event-stream.
 	reqOK := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
-	reqOK.Header.Set("Origin", "https://app.urmail.cn")
+	reqOK.Header.Set("Origin", "https://app.example.com")
 	wOK := httptest.NewRecorder()
 	r.ServeHTTP(wOK, reqOK)
 	if wOK.Code != http.StatusOK || !strings.Contains(wOK.Body.String(), "event: connected") {
@@ -545,7 +545,7 @@ func TestClientBFFConformance_EventTicketOneTimeAndOriginBound(t *testing.T) {
 
 	// 4. Replaying same ticket -> 401 Unauthorized.
 	reqReplay := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/client/v1/events?ticket="+tResp.Ticket, nil)
-	reqReplay.Header.Set("Origin", "https://app.urmail.cn")
+	reqReplay.Header.Set("Origin", "https://app.example.com")
 	wReplay := httptest.NewRecorder()
 	r.ServeHTTP(wReplay, reqReplay)
 	if wReplay.Code != http.StatusUnauthorized {

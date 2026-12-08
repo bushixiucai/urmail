@@ -1,4 +1,4 @@
-# Contributing to urMail.cn
+# Contributing to urMail
 
 感谢参与。本项目采用 **AGPL-3.0** 许可证。
 

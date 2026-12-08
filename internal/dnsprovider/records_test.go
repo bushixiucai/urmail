@@ -155,8 +155,8 @@ func TestMergeSPF(t *testing.T) {
 		{
 			name:         "custom include mechanism",
 			existing:     "v=spf1 ip4:1.2.3.4 ~all",
-			ourMech:      "include:_spf.urmail.cn",
-			wantMerged:   "v=spf1 ip4:1.2.3.4 include:_spf.urmail.cn ~all",
+			ourMech:      "include:_spf.example.com",
+			wantMerged:   "v=spf1 ip4:1.2.3.4 include:_spf.example.com ~all",
 			wantConflict: false,
 		},
 		{

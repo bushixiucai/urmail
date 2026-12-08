@@ -5,7 +5,7 @@ maillog_file = /var/log/urmail/mail.log
 
 # Network & Host identity
 myhostname = mail.example.test
-mydomain = urmail.cn
+mydomain = example.com
 myorigin = $mydomain
 mydestination =
 inet_interfaces = all

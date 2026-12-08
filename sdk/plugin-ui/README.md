@@ -1,6 +1,6 @@
 # `@urmail/plugin-ui-sdk`
 
-Zero-dependency TypeScript `postMessage` bridge client for urMail.cn plugin UI panels running inside opaque-origin `<iframe sandbox="allow-scripts allow-forms">` containers.
+Zero-dependency TypeScript `postMessage` bridge client for urMail plugin UI panels running inside opaque-origin `<iframe sandbox="allow-scripts allow-forms">` containers.
 
 ## Quickstart
 

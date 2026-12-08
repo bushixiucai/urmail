@@ -19,7 +19,7 @@ func (s stubDMARCLookup) LookupPolicy(_ context.Context, domain string) DMARCPol
 
 func TestRewriteForDMARCStrictPolicy(t *testing.T) {
 	raw := "From: Chase Bank <alerts@chase.com>\r\n" +
-		"To: tiger@urmail.cn\r\n" +
+		"To: alice@example.com\r\n" +
 		"Subject: Statement Ready\r\n" +
 		"DKIM-Signature: v=1; a=rsa-sha256; d=chase.com; s=s1; b=stale\r\n" +
 		"\r\n" +
@@ -28,12 +28,12 @@ func TestRewriteForDMARCStrictPolicy(t *testing.T) {
 	lookup := stubDMARCLookup{policies: map[string]DMARCPolicy{
 		"chase.com": PolicyReject,
 	}}
-	out := string(RewriteForDMARC(context.Background(), []byte(raw), "tiger@urmail.cn", lookup))
+	out := string(RewriteForDMARC(context.Background(), []byte(raw), "alice@example.com", lookup))
 
 	if strings.Contains(out, "DKIM-Signature:") {
 		t.Fatalf("stale DKIM-Signature was not stripped: %s", out)
 	}
-	if !strings.Contains(out, "From: ") || !strings.Contains(out, "<tiger@urmail.cn>") {
+	if !strings.Contains(out, "From: ") || !strings.Contains(out, "<alice@example.com>") {
 		t.Fatalf("From was not encapsulated to envelope sender: %s", out)
 	}
 	if !strings.Contains(out, "Reply-To: Chase Bank <alerts@chase.com>\r\n") {
@@ -45,11 +45,11 @@ func TestRewriteForDMARCStrictPolicy(t *testing.T) {
 }
 
 func TestRewriteForDMARCNoneOrSameDomainUntouched(t *testing.T) {
-	raw := "From: Alice <alice@example.org>\r\nTo: tiger@urmail.cn\r\nDKIM-Signature: v=1; d=example.org\r\n\r\nHi\r\n"
+	raw := "From: Alice <alice@example.org>\r\nTo: alice@example.com\r\nDKIM-Signature: v=1; d=example.org\r\n\r\nHi\r\n"
 	lookup := stubDMARCLookup{policies: map[string]DMARCPolicy{
 		"example.org": PolicyNone,
 	}}
-	out := string(RewriteForDMARC(context.Background(), []byte(raw), "tiger@urmail.cn", lookup))
+	out := string(RewriteForDMARC(context.Background(), []byte(raw), "alice@example.com", lookup))
 	if out != raw {
 		t.Fatalf("expected p=none message to stay untouched, got:\n%s", out)
 	}
@@ -114,10 +114,10 @@ func TestServerRelaysToUpstream(t *testing.T) {
 
 	cmds := []string{
 		"EHLO dovecot.local\r\n",
-		"MAIL FROM:<tiger@urmail.cn>\r\n",
+		"MAIL FROM:<alice@example.com>\r\n",
 		"RCPT TO:<user@gmail.com>\r\n",
 		"DATA\r\n",
-		"From: Bank <no-reply@bank.test>\r\nTo: tiger@urmail.cn\r\nSubject: Alert\r\n\r\nTest\r\n.\r\n",
+		"From: Bank <no-reply@bank.test>\r\nTo: alice@example.com\r\nSubject: Alert\r\n\r\nTest\r\n.\r\n",
 		"QUIT\r\n",
 	}
 	for _, cmd := range cmds {
@@ -146,7 +146,7 @@ func TestServerRelaysToUpstream(t *testing.T) {
 	}
 
 	got := <-received
-	if !strings.Contains(got, "<tiger@urmail.cn>") || !strings.Contains(got, "Reply-To: Bank <no-reply@bank.test>") {
+	if !strings.Contains(got, "<alice@example.com>") || !strings.Contains(got, "Reply-To: Bank <no-reply@bank.test>") {
 		t.Fatalf("relayed message missing DMARC encapsulation: %s", got)
 	}
 }

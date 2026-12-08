@@ -2,7 +2,7 @@
 $ORIGIN customer-delegated.org.
 $TTL 86400
 
-@ IN SOA ns1.urmail.cn. hostmaster.urmail.cn. (
+@ IN SOA ns1.example.com. hostmaster.example.com. (
     2026102201 ; serial
     7200       ; refresh (2 hours)
     3600       ; retry (1 hour)
@@ -10,8 +10,8 @@ $TTL 86400
     1800       ; minimum (30 mins)
 )
 
-@ IN NS ns1.urmail.cn.
-@ IN NS ns2.urmail.cn.
+@ IN NS ns1.example.com.
+@ IN NS ns2.example.com.
 
 ; Custom and Additional Records
 @ IN MX 10 mail.example.test.

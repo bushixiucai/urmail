@@ -1,4 +1,4 @@
-// Package logging builds the structured logger used across urMail.cn.
+// Package logging builds the structured logger used across urMail.
 //
 // A field denylist is enforced at the logger level: secrets and message bodies
 // must never reach the log stream, regardless of what a call site passes.

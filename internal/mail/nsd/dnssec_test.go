@@ -103,7 +103,7 @@ func TestGoldenSecondaryRedundancy(t *testing.T) {
 		{Domain: "other.example", Mode: "delegated", Serial: 2026102702},
 	}}
 	sec := nsd.SecondaryConfig{
-		Hostname:       "ns2.urmail.cn",
+		Hostname:       "ns2.example.com",
 		Address:        "198.51.100.2",
 		PrimaryAddress: "192.0.2.10",
 		TSIGKeyName:    "axfr-urmail",

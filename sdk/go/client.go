@@ -1,4 +1,4 @@
-// Package urmail provides the official Go client SDK for the urMail.cn Open API v1.
+// Package urmail provides the official Go client SDK for the urMail Open API v1.
 package urmail
 
 import (
@@ -144,7 +144,7 @@ func WithQuery(values url.Values) RequestOption {
 	}
 }
 
-// Client is an HTTP client for the urMail.cn Open API v1.
+// Client is an HTTP client for the urMail Open API v1.
 // It supports Bearer authentication with API keys (urk_*), PATs (urp_*), and OAuth tokens.
 type Client struct {
 	baseURL    string

@@ -1,4 +1,4 @@
-// Package handlers implements the HTTP API handlers for the urMail.cn control plane and webmail.
+// Package handlers implements the HTTP API handlers for the urMail control plane and webmail.
 package handlers
 
 import (

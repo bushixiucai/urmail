@@ -24,13 +24,13 @@ func TestPipelineTriggerAndDebounce(t *testing.T) {
 func testPipelineTriggerAndDebounce(t *testing.T) {
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "http://127.0.0.1:8080",
 	}
 
-	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "1.2.3.4", []string{"ns1.urmail.cn"})
+	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "1.2.3.4", []string{"ns1.example.com"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -89,8 +89,8 @@ func testPipelineTriggerAndDebounce(t *testing.T) {
 }
 
 func TestPipelineRetriesWithoutAnotherTriggerAndClearsFailure(t *testing.T) {
-	cfg := &config.Config{MyHostname: "mail.example.test", PrimaryDomain: "urmail.cn", StorageRoot: "/var/mail", DatabaseURL: "host=127.0.0.1 dbname=urmail", ListenAddr: "127.0.0.1:8080"}
-	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "192.0.2.1", []string{"ns.urmail.cn"})
+	cfg := &config.Config{MyHostname: "mail.example.test", PrimaryDomain: "example.com", StorageRoot: "/var/mail", DatabaseURL: "host=127.0.0.1 dbname=urmail", ListenAddr: "127.0.0.1:8080"}
+	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "192.0.2.1", []string{"ns.example.com"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var calls atomic.Int32
@@ -129,12 +129,12 @@ func TestPipelineRetriesWithoutAnotherTriggerAndClearsFailure(t *testing.T) {
 func TestRenderOnceIsDeterministicDryRun(t *testing.T) {
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",
 	}
-	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "192.0.2.1", []string{"ns1.urmail.cn"})
+	p := reconcile.NewPipeline(cfg, &mockQuerier{}, "192.0.2.1", []string{"ns1.example.com"})
 	ctx := context.Background()
 
 	first, err := p.RenderOnce(ctx)
@@ -159,7 +159,7 @@ func TestRenderOnceIsDeterministicDryRun(t *testing.T) {
 func TestRenderCycleIndivisibleWithSpamPolicies(t *testing.T) {
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",
@@ -169,7 +169,7 @@ func TestRenderCycleIndivisibleWithSpamPolicies(t *testing.T) {
 			{MailboxAddress: "alice@example.com", Scope: "mailbox", SenderDomain: "blocked.test", List: "deny"},
 		},
 	}
-	p := reconcile.NewPipeline(cfg, querier, "192.0.2.1", []string{"ns1.urmail.cn"})
+	p := reconcile.NewPipeline(cfg, querier, "192.0.2.1", []string{"ns1.example.com"})
 	ctx := context.Background()
 
 	cycle, err := p.RenderCycle(ctx)
@@ -206,7 +206,7 @@ func TestRenderCycleIndivisibleWithSpamPolicies(t *testing.T) {
 func TestReconcileAndWaitRequiresDomainAndApplier(t *testing.T) {
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",
@@ -220,7 +220,7 @@ func TestReconcileAndWaitRequiresDomainAndApplier(t *testing.T) {
 			{MailboxAddress: "user@example.com", Scope: "mailbox", SenderDomain: "spam.test", List: "deny"},
 		},
 	}
-	p := reconcile.NewPipeline(cfg, querier, "192.0.2.1", []string{"ns1.urmail.cn"})
+	p := reconcile.NewPipeline(cfg, querier, "192.0.2.1", []string{"ns1.example.com"})
 	ctx := context.Background()
 
 	// 1. Without applier configured -> returns RECONCILE_APPLIER_NOT_CONFIGURED
@@ -287,8 +287,8 @@ func (testVersionedStore) ReserveZoneSerial(_ context.Context, _, _ string, seed
 
 func TestVersionedStorePreservesPluginRoutesInCaddy(t *testing.T) {
 	cfg := &config.Config{
-		MyHostname:    "box.urmail.cn",
-		PrimaryDomain: "urmail.cn",
+		MyHostname:    "mail.example.com",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",
@@ -302,14 +302,14 @@ func TestVersionedStorePreservesPluginRoutesInCaddy(t *testing.T) {
 		},
 	}
 	vs := testVersionedStore{VersionedStore: &reconcile.VersionedStore{StoreQuerier: base}}
-	snap, err := reconcile.AssembleConfigContext(context.Background(), cfg, vs, "192.0.2.1", []string{"ns1.urmail.cn"})
+	snap, err := reconcile.AssembleConfigContext(context.Background(), cfg, vs, "192.0.2.1", []string{"ns1.example.com"})
 	if err != nil {
 		t.Fatalf("AssembleConfigContext failed: %v", err)
 	}
 	if len(snap.NginxSnap.PluginRoutes) != 3 {
 		t.Fatalf("expected 3 plugin routes via VersionedStore, got %d", len(snap.NginxSnap.PluginRoutes))
 	}
-	snap.NginxSnap.Domains = []nginx.DomainConfig{{FQDN: "urmail.cn"}}
+	snap.NginxSnap.Domains = []nginx.DomainConfig{{FQDN: "example.com"}}
 	files, err := caddy.GenerateWithConfig(snap.NginxSnap, caddy.RenderConfig{StaticFrontend: true})
 	if err != nil {
 		t.Fatalf("caddy.GenerateWithConfig failed: %v", err)

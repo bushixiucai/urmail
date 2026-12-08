@@ -26,7 +26,7 @@ func newMemoryAdminStore() *memoryAdminStore {
 		admins: map[int64]AdminRecord{
 			1: {
 				ID:               1,
-				Email:            "super@urmail.cn",
+				Email:            "super@example.com",
 				DisplayName:      "Super Admin",
 				Status:           "active",
 				RolePreset:       rbac.PresetSuperAdmin,
@@ -209,7 +209,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 		DomainScope:  rbac.DomainScopeAll,
 	}
 	escBody, _ := json.Marshal(map[string]any{
-		"email":          "new@urmail.cn",
+		"email":          "new@example.com",
 		"password":       "StrongPassw0rd!!",
 		"role_preset":    "super_admin",
 		"is_super_admin": true,
@@ -282,7 +282,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	// ID 2: subset admin (domains:read, domain 10 only)
 	st.admins[2] = AdminRecord{
 		ID:               2,
-		Email:            "subset@urmail.cn",
+		Email:            "subset@example.com",
 		Status:           "active",
 		RolePreset:       rbac.PresetCustom,
 		Permissions:      []string{rbac.PermDomainsRead},
@@ -292,7 +292,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	// ID 3: peer with admins:manage
 	st.admins[3] = AdminRecord{
 		ID:               3,
-		Email:            "peer-mgr@urmail.cn",
+		Email:            "peer-mgr@example.com",
 		Status:           "active",
 		RolePreset:       rbac.PresetCustom,
 		Permissions:      []string{rbac.PermAdminsManage, rbac.PermDomainsRead},
@@ -302,7 +302,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	// ID 4: admin with unowned permission (system:manage)
 	st.admins[4] = AdminRecord{
 		ID:               4,
-		Email:            "sys@urmail.cn",
+		Email:            "sys@example.com",
 		Status:           "active",
 		RolePreset:       rbac.PresetCustom,
 		Permissions:      []string{rbac.PermSystemManage},
@@ -312,7 +312,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	// ID 5: admin with broader domain scope (all)
 	st.admins[5] = AdminRecord{
 		ID:               5,
-		Email:            "alldom@urmail.cn",
+		Email:            "alldom@example.com",
 		Status:           "active",
 		RolePreset:       rbac.PresetCustom,
 		Permissions:      []string{rbac.PermDomainsRead},
@@ -322,7 +322,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	// ID 6: admin with out-of-scope domain ID (20)
 	st.admins[6] = AdminRecord{
 		ID:               6,
-		Email:            "dom20@urmail.cn",
+		Email:            "dom20@example.com",
 		Status:           "active",
 		RolePreset:       rbac.PresetCustom,
 		Permissions:      []string{rbac.PermDomainsRead},
@@ -355,7 +355,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 
 	// 1. Domain-scope breakout on Create: domain_scope=all -> 403
 	bodyAll, _ := json.Marshal(map[string]any{
-		"email":        "breakout-all@urmail.cn",
+		"email":        "breakout-all@example.com",
 		"password":     "StrongPassw0rd!!",
 		"role_preset":  rbac.PresetCustom,
 		"permissions":  []string{rbac.PermDomainsRead},
@@ -369,7 +369,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 
 	// 2. Domain-scope breakout on Create: out-of-scope domain ID 20 -> 403
 	bodyOutDom, _ := json.Marshal(map[string]any{
-		"email":              "breakout-20@urmail.cn",
+		"email":              "breakout-20@example.com",
 		"password":           "StrongPassw0rd!!",
 		"role_preset":        rbac.PresetCustom,
 		"permissions":        []string{rbac.PermDomainsRead},
@@ -384,7 +384,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 
 	// 3. In-scope Create succeeds -> 201
 	bodyOK, _ := json.Marshal(map[string]any{
-		"email":              "inscope@urmail.cn",
+		"email":              "inscope@example.com",
 		"password":           "StrongPassw0rd!!",
 		"role_preset":        rbac.PresetCustom,
 		"permissions":        []string{rbac.PermDomainsRead},

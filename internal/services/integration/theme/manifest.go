@@ -1,4 +1,4 @@
-// Package theme implements the urMail.cn Webmail theme manifest parser,
+// Package theme implements the urMail Webmail theme manifest parser,
 // .urtheme package verification, compatibility evaluation, and theme lifecycle service.
 package theme
 
@@ -76,7 +76,7 @@ type LocalizedMeta struct {
 	Readme      string `json:"readme,omitempty"`
 }
 
-// ThemeManifest describes a urMail.cn Theme Manifest v1 payload.
+// ThemeManifest describes a urMail Theme Manifest v1 payload.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
 	SchemaVersion         int                          `json:"schema_version"`
 	Kind                  string                       `json:"kind"`

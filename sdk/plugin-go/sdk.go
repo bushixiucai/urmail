@@ -34,7 +34,7 @@ func extismLoadU8(offset uint64) uint32
 //go:wasmimport extism:host/env store_u8
 func extismStoreU8(offset uint64, val uint32)
 
-// urMail.cn custom host functions in extism:host/user.
+// urMail custom host functions in extism:host/user.
 
 //go:wasmimport extism:host/user host_api_call
 func hostAPICall(reqOffset uint64) uint64

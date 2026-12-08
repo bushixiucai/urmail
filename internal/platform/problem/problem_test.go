@@ -73,13 +73,13 @@ func TestConstructorsAndWrite(t *testing.T) {
 
 func TestProblemErrorAndCustomFields(t *testing.T) {
 	p := BadRequest("INVALID_INPUT", "Bad Request", "missing name").
-		WithType("https://urmail.cn/errors/invalid-input").
+		WithType("https://example.com/errors/invalid-input").
 		WithRequestID("custom-req")
 
 	if p.Error() != "400 Bad Request: missing name" {
 		t.Fatalf("unexpected Error(): %q", p.Error())
 	}
-	if p.Type != "https://urmail.cn/errors/invalid-input" || p.RequestID != "custom-req" {
+	if p.Type != "https://example.com/errors/invalid-input" || p.RequestID != "custom-req" {
 		t.Fatalf("unexpected custom fields: %+v", p)
 	}
 }

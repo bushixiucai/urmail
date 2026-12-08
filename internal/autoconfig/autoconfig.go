@@ -25,7 +25,7 @@ const DefaultEASPath = "/Microsoft-Server-ActiveSync"
 // email domain; a missing entry falls back to PrimaryMailHost.
 type Config struct {
 	// PrimaryMailHost is the fallback host for unknown domains and the
-	// deployment's canonical mail server (e.g. box.urmail.cn).
+	// deployment's canonical mail server (e.g. mail.example.com).
 	PrimaryMailHost string
 	// DomainHosts optionally overrides the mail host per email domain.
 	DomainHosts map[string]string
@@ -191,7 +191,7 @@ func OutlookAutodiscoverXML(cfg Config, email string) string {
 // middleware group):
 //
 //	autoconfig.Mount(engine, autoconfig.Config{
-//		PrimaryMailHost: "box.urmail.cn",
+//		PrimaryMailHost: "mail.example.com",
 //		POP3Enabled:     true,
 //	})
 func Mount(engine gin.IRouter, cfg Config) {

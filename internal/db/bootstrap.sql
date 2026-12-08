@@ -1,4 +1,4 @@
--- Cluster-level bootstrap for urMail.cn.
+-- Cluster-level bootstrap for urMail.
 --
 -- This file is executed by the installer as a PostgreSQL superuser, before
 -- the golang-migrate migrations run. It creates the cluster roles once and

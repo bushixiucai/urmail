@@ -117,7 +117,7 @@ func TestAlertmanagerTelegramTemplateRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmpl, err := template.New("root").Parse(`{{ define "urmail.dashboard_base" }}https://box.urmail.cn/dashboard{{ end }}` + "\n" + string(tmplBytes))
+	tmpl, err := template.New("root").Parse(`{{ define "urmail.dashboard_base" }}https://mail.example.com/dashboard{{ end }}` + "\n" + string(tmplBytes))
 	if err != nil {
 		t.Fatalf("parse telegram.tmpl: %v", err)
 	}
@@ -164,8 +164,8 @@ func TestAlertmanagerTelegramTemplateRendering(t *testing.T) {
 				"🔴 <b>[严重告警] 邮件配置同步未就绪</b>",
 				"&lt;err &amp; check&gt;",
 				"<b>排查：</b>执行 urmailctl status",
-				"https://box.urmail.cn/dashboard/d/urmail-overview",
-				"https://box.urmail.cn/dashboard/alerting/list",
+				"https://mail.example.com/dashboard/d/urmail-overview",
+				"https://mail.example.com/dashboard/alerting/list",
 				"<code>UrmailReconcileNotReady · telemetry_config_unready</code>",
 			},
 			banSubstrings: []string{"/dashboard/graph", "instance="},
@@ -191,7 +191,7 @@ func TestAlertmanagerTelegramTemplateRendering(t *testing.T) {
 			wantSubstrings: []string{
 				"🟢 <b>[已恢复] 最近一次自动备份失败</b>",
 				"<b>恢复：</b>2026-12-06 14:42:38",
-				"https://box.urmail.cn/dashboard/d/urmail-backup",
+				"https://mail.example.com/dashboard/d/urmail-backup",
 				"<code>UrmailBackupFailed</code>",
 			},
 			banSubstrings: []string{"<b>排查：</b>", "/dashboard/graph", "instance="},

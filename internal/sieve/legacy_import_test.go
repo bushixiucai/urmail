@@ -24,20 +24,20 @@ func TestParseLegacyRoundcubeProductionScripts(t *testing.T) {
 	}
 
 	// 2. harvey.sieve: redirect + fileinto Archive + setflag \Seen
-	harveyScript := "require [\"fileinto\",\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tredirect \"tiger@urmail.cn\";\r\n\tfileinto \"Archive\";\r\n\tsetflag \"\\\\Seen\";\r\n}\r\n"
+	harveyScript := "require [\"fileinto\",\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tredirect \"alice@example.com\";\r\n\tfileinto \"Archive\";\r\n\tsetflag \"\\\\Seen\";\r\n}\r\n"
 	res2 := ParseLegacyRoundcube(harveyScript)
 	if !res2.Lossless || len(res2.Rules.Rules) != 1 {
 		t.Fatalf("expected harvey.sieve lossless with 1 rule, got %+v", res2)
 	}
 	r := res2.Rules.Rules[0]
-	if r.Action != "fileinto" || r.Folder != "Archive" || !r.MarkRead || r.ForwardTo != "tiger@urmail.cn" {
+	if r.Action != "fileinto" || r.Folder != "Archive" || !r.MarkRead || r.ForwardTo != "alice@example.com" {
 		t.Fatalf("unexpected harvey rule: %+v", r)
 	}
 	compiled2, err := Compile(res2.Rules)
 	if err != nil {
 		t.Fatalf("Compile(harvey): %v", err)
 	}
-	if !strings.Contains(compiled2, `addflag "\\Seen";`) || !strings.Contains(compiled2, `redirect :copy "tiger@urmail.cn";`) || !strings.Contains(compiled2, `fileinto :create "Archive";`) {
+	if !strings.Contains(compiled2, `addflag "\\Seen";`) || !strings.Contains(compiled2, `redirect :copy "alice@example.com";`) || !strings.Contains(compiled2, `fileinto :create "Archive";`) {
 		t.Fatalf("compiled harvey missing actions:\n%s", compiled2)
 	}
 	if _, err := Decode(compiled2); err != nil {

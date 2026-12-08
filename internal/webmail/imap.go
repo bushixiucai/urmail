@@ -88,12 +88,12 @@ type NetDialer struct {
 	Timeout               time.Duration
 	// TLS wraps the TCP connection (IMAPS). When nil, TLS is used automatically
 	// for :993. ServerName defaults to the dial host; set InsecureSkipVerify for
-	// loopback Dovecot with a hostname cert (box.urmail.cn).
+	// loopback Dovecot with a hostname cert (mail.example.com).
 	TLS         *tls.Config
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	// LoopbackPolicy scopes the loopback certificate exemption (MAIL-006).
 	// Nil keeps the deployment default: loopback destinations are exempt from
-	// verification (SNI box.urmail.cn), every other destination verifies the
+	// verification (SNI mail.example.com), every other destination verifies the
 	// chain and name — see certs.LoopbackTLSConfig.
 	LoopbackPolicy *certs.LoopbackCertificatePolicy
 }

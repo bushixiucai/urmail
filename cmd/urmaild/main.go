@@ -1,4 +1,4 @@
-// Command urmaild is the urMail.cn management service.
+// Command urmaild is the urMail management service.
 //
 // It serves the management API and the embedded web interface on loopback.
 // Privileged work is delegated to urmaild-agent over a unix socket.

@@ -1,4 +1,4 @@
-// Package agentd implements the privileged side of urMail.cn.
+// Package agentd implements the privileged side of urMail.
 //
 // The agent runs as root and is the only component that may touch system
 // configuration. It listens on a unix socket and accepts *structured* requests

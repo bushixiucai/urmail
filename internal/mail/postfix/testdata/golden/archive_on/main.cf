@@ -3,7 +3,7 @@ compatibility_level = 3.6
 
 # Network & Host identity
 myhostname = mail.example.test
-mydomain = urmail.cn
+mydomain = example.com
 myorigin = $mydomain
 mydestination =
 inet_interfaces = all

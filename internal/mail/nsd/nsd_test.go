@@ -18,10 +18,10 @@ func defaultNodeConfig() nsd.NodeConfig {
 	return nsd.NodeConfig{
 		ListenAddresses: []string{"127.0.0.1", "192.0.2.10", "2001:db8::10"},
 		Hostname:        "mail.example.test",
-		PrimaryDomain:   "urmail.cn",
+		PrimaryDomain:   "example.com",
 		PublicIPv4:      "1.2.3.4",
 		PublicIPv6:      "2001:db8::1",
-		Nameservers:     []string{"ns1.urmail.cn", "ns2.urmail.cn"},
+		Nameservers:     []string{"ns1.example.com", "ns2.example.com"},
 	}
 }
 

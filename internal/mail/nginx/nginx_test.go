@@ -16,7 +16,7 @@ var update = flag.Bool("update", false, "update golden files")
 
 func defaultNodeConfig() nginx.NodeConfig {
 	return nginx.NodeConfig{
-		PrimaryDomain:  "urmail.cn",
+		PrimaryDomain:  "example.com",
 		StorageRoot:    "/var/mail",
 		BackendHTTP:    "http://127.0.0.1:8080",
 		WebmailBackend: "http://127.0.0.1:8888",

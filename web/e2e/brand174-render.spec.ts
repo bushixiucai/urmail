@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 // W2 默认回退：无 brand 参数 → 标题不泄漏品牌（现状语义保持）。
 // W3 登录前不回归：/webmail/login 页面行为按当时实际记录。
 
-const _MAILBRAND_HOST = "box.urmail.cn"; // 引擎直连回环宿主（UIUX 同法）
+const _MAILBRAND_HOST = "mail.example.com"; // 引擎直连回环宿主（UIUX 同法）
 
 async function mailboxLogin(page: Page, base: string, brand?: string) {
   const url = new URL("/webmail/login", base);

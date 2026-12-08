@@ -1,4 +1,4 @@
-// Command urmaild-agent is the privileged helper of urMail.cn.
+// Command urmaild-agent is the privileged helper of urMail.
 //
 // It runs as root and is the only component allowed to write system
 // configuration. It listens on a unix socket and accepts structured requests;

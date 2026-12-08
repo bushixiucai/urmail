@@ -7,7 +7,7 @@ import (
 
 // NodeConfig holds global node web server options.
 type NodeConfig struct {
-	PrimaryDomain  string // e.g. urmail.cn
+	PrimaryDomain  string // e.g. example.com
 	StorageRoot    string // e.g. /var/mail
 	BackendHTTP    string // e.g. 127.0.0.1:8080 (urmaild)
 	WebmailBackend string // e.g. 127.0.0.1:8888 (optional roundcube)

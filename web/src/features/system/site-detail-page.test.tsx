@@ -15,8 +15,8 @@ vi.mock("react-i18next", () => ({
 const sampleSite: CaddySite = {
   id: 7,
   site_key: "urmail-cn",
-  domain: "urmail.cn",
-  aliases: ["www.urmail.cn"],
+  domain: "example.com",
+  aliases: ["www.example.com"],
   redirect_aliases: true,
   enabled: true,
   mode: "static",
@@ -112,7 +112,7 @@ describe("SiteDetailPage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("urmail.cn")).toBeTruthy();
+      expect(screen.getByText("example.com")).toBeTruthy();
     });
     expect(screen.getByText("基本与状态")).toBeTruthy();
     expect(screen.getByText("站点文件")).toBeTruthy();

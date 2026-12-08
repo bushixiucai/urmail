@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: urMail.cn Client BFF API
+  title: urMail Client BFF API
   version: 1.0.0
   description: >
-    Offline-First Mobile & Desktop Client BFF API (/api/client/v1) for urMail.cn.
+    Offline-First Mobile & Desktop Client BFF API (/api/client/v1) for urMail.
     Provides opaque composite-cursor incremental sync across local Dovecot and
     linked external accounts (Gmail, MS Graph, Generic IMAP/SMTP), idempotent
     offline batch mutations, Origin-bound one-time SSE/WS event tickets, and
@@ -359,7 +359,7 @@ components:
         type:
           type: string
           format: uri
-          example: https://urmail.cn/errors/validation-failed
+          example: https://example.com/errors/validation-failed
         title:
           type: string
         status:

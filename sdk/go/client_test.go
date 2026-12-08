@@ -94,7 +94,7 @@ func TestClientProblemErrorDecoding(t *testing.T) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(ProblemError{
-			Type:      "https://urmail.cn/errors/forbidden",
+			Type:      "https://example.com/errors/forbidden",
 			Title:     "Forbidden",
 			Status:    http.StatusForbidden,
 			Detail:    "platform role required",

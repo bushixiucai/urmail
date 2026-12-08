@@ -68,13 +68,13 @@ func TestAssembleConfigContextAndRender(t *testing.T) {
 	ctx := context.Background()
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 dbname=urmail user=urmail_dovecot",
 		ListenAddr:    "http://127.0.0.1:8080",
 	}
 
-	mailCtx, err := reconcile.AssembleConfigContext(ctx, cfg, &mockQuerier{}, "1.2.3.4", []string{"ns1.urmail.cn"})
+	mailCtx, err := reconcile.AssembleConfigContext(ctx, cfg, &mockQuerier{}, "1.2.3.4", []string{"ns1.example.com"})
 	if err != nil {
 		t.Fatalf("AssembleConfigContext failed: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestAssembleSkipsDelegatedZones(t *testing.T) {
 	ctx := context.Background()
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 	}
 
@@ -159,7 +159,7 @@ func TestAssembleSkipsDelegatedZones(t *testing.T) {
 }
 
 func TestSpamDeliveryPolicyChangesRenderedGeneration(t *testing.T) {
-	cfg := &config.Config{MyHostname: "mail.example.test", PrimaryDomain: "urmail.cn", StorageRoot: "/var/mail", DatabaseURL: "host=127.0.0.1 user=urmail_dovecot", ListenAddr: "127.0.0.1:8080"}
+	cfg := &config.Config{MyHostname: "mail.example.test", PrimaryDomain: "example.com", StorageRoot: "/var/mail", DatabaseURL: "host=127.0.0.1 user=urmail_dovecot", ListenAddr: "127.0.0.1:8080"}
 	q := &mockQuerier{}
 	before, err := reconcile.AssembleConfigContext(t.Context(), cfg, q, "192.0.2.1", nil)
 	if err != nil {
@@ -193,7 +193,7 @@ func TestAssembleConfigContextDovecotMasterUserFromEnv(t *testing.T) {
 
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",
@@ -237,7 +237,7 @@ func TestAssembleConfigContextDovecotMasterUserFromMasterKeyIsDeterministic(t *t
 
 	cfg := &config.Config{
 		MyHostname:    "mail.example.test",
-		PrimaryDomain: "urmail.cn",
+		PrimaryDomain: "example.com",
 		StorageRoot:   "/var/mail",
 		DatabaseURL:   "host=127.0.0.1 user=urmail_dovecot",
 		ListenAddr:    "127.0.0.1:8080",

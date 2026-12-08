@@ -2,7 +2,7 @@
 $ORIGIN customer-managed.com.
 $TTL 86400
 
-@ IN SOA ns1.urmail.cn. hostmaster.urmail.cn. (
+@ IN SOA ns1.example.com. hostmaster.example.com. (
     2026102201 ; serial
     7200       ; refresh (2 hours)
     3600       ; retry (1 hour)
@@ -10,15 +10,15 @@ $TTL 86400
     1800       ; minimum (30 mins)
 )
 
-@ IN NS ns1.urmail.cn.
-@ IN NS ns2.urmail.cn.
+@ IN NS ns1.example.com.
+@ IN NS ns2.example.com.
 
 ; Standard Mail Server Records
 @ IN A 1.2.3.4
 @ IN AAAA 2001:db8::1
 @ IN MX 10 mail.example.test.
 @ IN TXT "v=spf1 mx -all"
-_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@urmail.cn"
+_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@example.com"
 mail IN A 1.2.3.4
 mail IN AAAA 2001:db8::1
 autoconfig IN CNAME mail.example.test.

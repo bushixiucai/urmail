@@ -73,11 +73,11 @@ describe("JsonSchemaForm", () => {
 
     const sendersInput = screen.getByLabelText("Allowed Senders or @Domains");
     fireEvent.change(sendersInput, {
-      target: { value: "alice@urmail.cn, @example.com" },
+      target: { value: "alice@example.com, @example.com" },
     });
     fireEvent.keyDown(sendersInput, { key: "Enter" });
     expect(latest.default_filters).toEqual({
-      senders: ["alice@urmail.cn", "@example.com"],
+      senders: ["alice@example.com", "@example.com"],
     });
 
     fireEvent.click(
@@ -87,7 +87,7 @@ describe("JsonSchemaForm", () => {
     expect(JSON.parse(textarea.value)).toEqual({
       admin_chat_ids: [5131924767, -100123456],
       default_filters: {
-        senders: ["alice@urmail.cn", "@example.com"],
+        senders: ["alice@example.com", "@example.com"],
       },
     });
   });

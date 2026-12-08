@@ -15,14 +15,14 @@ func TestRenderAll(t *testing.T) {
 	ctx := mail.ConfigContext{
 		PostfixNode: postfix.NodeConfig{
 			Hostname:      "mail.example.test",
-			PrimaryDomain: "urmail.cn",
+			PrimaryDomain: "example.com",
 			StorageRoot:   "/var/mail",
 			TLSCertFile:   "/var/mail/ssl/mail.example.test.cert",
 			TLSKeyFile:    "/var/mail/ssl/mail.example.test.key",
 		},
 		DovecotNode: dovecot.NodeConfig{
 			Hostname:      "mail.example.test",
-			PrimaryDomain: "urmail.cn",
+			PrimaryDomain: "example.com",
 			StorageRoot:   "/var/mail",
 			TLSCertFile:   "/var/mail/ssl/mail.example.test.cert",
 			TLSKeyFile:    "/var/mail/ssl/mail.example.test.key",
@@ -30,12 +30,12 @@ func TestRenderAll(t *testing.T) {
 		},
 		NSDNode: nsd.NodeConfig{
 			Hostname:      "mail.example.test",
-			PrimaryDomain: "urmail.cn",
+			PrimaryDomain: "example.com",
 			PublicIPv4:    "1.2.3.4",
-			Nameservers:   []string{"ns1.urmail.cn"},
+			Nameservers:   []string{"ns1.example.com"},
 		},
 		NginxNode: nginx.NodeConfig{
-			PrimaryDomain: "urmail.cn",
+			PrimaryDomain: "example.com",
 			StorageRoot:   "/var/mail",
 			BackendHTTP:   "http://127.0.0.1:8080",
 		},

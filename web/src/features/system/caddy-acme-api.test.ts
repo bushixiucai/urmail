@@ -8,8 +8,8 @@ import {
 
 const sampleInput: CaddySiteInput = {
   site_key: "home_urmail_cn",
-  domain: "urmail.cn",
-  aliases: ["www.urmail.cn"],
+  domain: "example.com",
+  aliases: ["www.example.com"],
   redirect_aliases: true,
   enabled: true,
   mode: "static",
@@ -56,7 +56,7 @@ describe("caddy-acme-api serialization", () => {
       const init = (call as unknown[])[1] as RequestInit;
       expect(typeof init.body).toBe("string");
       const parsed = JSON.parse(init.body as string) as CaddySiteInput;
-      expect(parsed.domain).toBe("urmail.cn");
+      expect(parsed.domain).toBe("example.com");
       expect(parsed.site_key).toBe("home_urmail_cn");
     }
   });

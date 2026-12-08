@@ -1,6 +1,6 @@
 // Package contracts defines core compatibility contracts, SemVer range
 // matching, lifecycle transition validation (D-E15), and permission diffing
-// for urMail.cn plugins and themes.
+// for urMail plugins and themes.
 package contracts
 
 import (
