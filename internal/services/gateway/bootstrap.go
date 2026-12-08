@@ -276,7 +276,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
 	pluginHostDeps := &PluginHostDeps{
 		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
-		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher},
+		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
 		Mail:          pluginMailProxy,
 		AI: &pluginHostAISummarizer{
 			plugins:           pluginSvc,
@@ -474,10 +474,11 @@ func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken
 }
 
 type pgPluginHostStore struct {
-	plugins *plugin.Service
-	pool    *pgxpool.Pool
-	pepper  string
-	cipher  sso.ConfigCipher
+	plugins   *plugin.Service
+	pool      *pgxpool.Pool
+	pepper    string
+	cipher    sso.ConfigCipher
+	mailProxy *pgPluginMailProxy
 }
 
 func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string) (PluginSelfConfig, error) {
@@ -549,6 +550,14 @@ func (s *pgPluginHostStore) CreateBindToken(ctx context.Context, pluginID string
 	})
 	if err != nil {
 		return CreateBindTokenResult{}, err
+	}
+	if req.MailboxID > 0 && s.mailProxy != nil && strings.TrimSpace(s.mailProxy.urmaildURL) != "" {
+		if secretPayload, mintErr := s.mailProxy.MintBindSecret(ctx, pluginID, req.MailboxID); mintErr == nil && len(secretPayload) > 0 {
+			if raw, mErr := json.Marshal(secretPayload); mErr == nil {
+				ttlSec := int64(ttl)
+				_ = s.plugins.KVPut(ctx, pluginID, "_bind_secret:"+tokenHash, raw, ttlSec)
+			}
+		}
 	}
 	return CreateBindTokenResult{
 		Token:     plainToken,
@@ -952,6 +961,14 @@ type pgPluginMailProxy struct {
 	urmaildURL     string
 	internalSecret string
 	client         *http.Client
+}
+
+func (p *pgPluginMailProxy) MintBindSecret(ctx context.Context, pluginID string, mailboxID int64) (map[string]any, error) {
+	var out map[string]any
+	err := p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/app-password", mailboxID), map[string]any{
+		"plugin_id": pluginID,
+	}, &out)
+	return out, err
 }
 
 func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string, reqBody, respBody any) error {

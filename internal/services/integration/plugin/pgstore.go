@@ -1231,17 +1231,35 @@ func (s *PGStore) RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64
 
 func (s *PGStore) revokeAccountLinkScoped(ctx context.Context, tenantID int64, pluginID string, linkID int64) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
+		var pluginFound, extSubj string
+		var wasActive bool
+		err := tx.QueryRow(ctx,
 			`UPDATE integration.plugin_account_links
 			 SET revoked_at = now()
-			 WHERE tenant_id = $1 AND id = $2 AND ($3 = '' OR plugin_id = $3) AND revoked_at IS NULL`,
+			 WHERE tenant_id = $1 AND id = $2 AND ($3 = '' OR plugin_id = $3) AND revoked_at IS NULL
+			 RETURNING plugin_id, external_subject, is_active_selection`,
 			tenantID, linkID, pluginID,
-		)
+		).Scan(&pluginFound, &extSubj, &wasActive)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAccountLinkNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrAccountLinkNotFound
+		if wasActive {
+			if _, err := tx.Exec(ctx,
+				`UPDATE integration.plugin_account_links
+				 SET is_active_selection = true
+				 WHERE id = (
+					 SELECT id FROM integration.plugin_account_links
+					 WHERE tenant_id = $1 AND plugin_id = $2 AND external_subject = $3 AND revoked_at IS NULL
+					 ORDER BY id ASC
+					 LIMIT 1
+				 )`,
+				tenantID, pluginFound, extSubj,
+			); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -1317,6 +1335,19 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 			return err
 		}
 
+		var hasDefault bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM integration.plugin_account_links
+				WHERE tenant_id = $1 AND plugin_id = $2 AND external_subject = $3
+				  AND is_active_selection = true AND revoked_at IS NULL
+			)`,
+			tok.TenantID, tok.PluginID, externalSubject,
+		).Scan(&hasDefault); err != nil {
+			return err
+		}
+		isDefault := !hasDefault
+
 		scopes := tok.DelegatedScopes
 		if scopes == nil {
 			scopes = []string{}
@@ -1325,18 +1356,18 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 			`INSERT INTO integration.plugin_account_links
 			 (tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
 			  delegated_scopes, is_active_selection, preferences)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			 ON CONFLICT (tenant_id, plugin_id, mailbox_id, external_subject) WHERE revoked_at IS NULL
 			 DO UPDATE SET
 			   user_id = COALESCE(EXCLUDED.user_id, integration.plugin_account_links.user_id),
 			   external_chat_id = COALESCE(EXCLUDED.external_chat_id, integration.plugin_account_links.external_chat_id),
 			   delegated_scopes = EXCLUDED.delegated_scopes,
-			   is_active_selection = true,
+			   is_active_selection = integration.plugin_account_links.is_active_selection OR EXCLUDED.is_active_selection,
 			   preferences = EXCLUDED.preferences
 			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
 			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
 			tok.TenantID, tok.PluginID, tok.MailboxID, tok.UserID, externalSubject, externalChatID,
-			scopes, []byte(preferences),
+			scopes, isDefault, []byte(preferences),
 		).Scan(
 			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
 			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,

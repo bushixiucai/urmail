@@ -868,6 +868,7 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.GET("/mailboxes/:id/contacts", pluginMailInternal.ListRecentContacts)
 			pluginMailGroup.POST("/mailboxes/:id/send", pluginMailInternal.SendMessage)
 			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
+			pluginMailGroup.POST("/mailboxes/:id/app-password", pluginMailInternal.CreateAppPassword)
 		}
 		v1.POST("/internal/auth-policy", authPolicyHook.Handle)
 

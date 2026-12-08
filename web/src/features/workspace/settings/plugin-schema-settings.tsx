@@ -358,6 +358,8 @@ export function PluginSchemaSettings({
   const [copiedCode, setCopiedCode] = useState(false);
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+  const [confirmActionId, setConfirmActionId] = useState<string | null>(null);
+  const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
 
   const queryKey = useMemo(
     () => ["workspace", "plugin-schema-settings", pluginId, endpointConfig.getPath],
@@ -623,6 +625,39 @@ export function PluginSchemaSettings({
           const label = action.label_key
             ? t(action.label_key, { defaultValue: action.label ?? action.id })
             : (action.label ?? action.id);
+          if (action.variant === "destructive" && confirmActionId === action.id) {
+            return (
+              <div key={action.id} className="inline-flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={isRunning || saveMutation.isPending}
+                  onClick={() => {
+                    setConfirmActionId(null);
+                    void executeAction(action);
+                  }}
+                  data-testid={`plugin-schema-action-confirm-${action.id}`}
+                >
+                  {isRunning && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  {t("workspace.settings.plugin_action_confirm", {
+                    label,
+                    defaultValue: `Confirm ${label}`,
+                  })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isRunning}
+                  onClick={() => setConfirmActionId(null)}
+                  data-testid={`plugin-schema-action-cancel-${action.id}`}
+                >
+                  {t("common.cancel", { defaultValue: "Cancel" })}
+                </Button>
+              </div>
+            );
+          }
           return (
             <Button
               key={action.id}
@@ -630,7 +665,13 @@ export function PluginSchemaSettings({
               size="sm"
               variant={action.variant ?? "outline"}
               disabled={isRunning || saveMutation.isPending}
-              onClick={() => void executeAction(action)}
+              onClick={() => {
+                if (action.variant === "destructive") {
+                  setConfirmActionId(action.id);
+                } else {
+                  void executeAction(action);
+                }
+              }}
               data-testid={`plugin-schema-action-${action.id}`}
             >
               {isRunning && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
@@ -961,23 +1002,58 @@ export function PluginSchemaSettings({
                         )}
                       </div>
                       {linkId && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={unlinkingId === linkId}
-                          onClick={() => void handleUnlink(linkId)}
-                          data-testid={`plugin-schema-unlink-${linkId}`}
-                        >
-                          {unlinkingId === linkId ? (
-                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Unlink className="mr-1.5 h-3.5 w-3.5" />
-                          )}
-                          {t("workspace.settings.plugin_unlink", {
-                            defaultValue: "Unlink",
-                          })}
-                        </Button>
+                        confirmUnlinkId === linkId ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={unlinkingId === linkId}
+                              onClick={() => {
+                                setConfirmUnlinkId(null);
+                                void handleUnlink(linkId);
+                              }}
+                              data-testid={`plugin-schema-unlink-confirm-${linkId}`}
+                            >
+                              {unlinkingId === linkId ? (
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              {t("workspace.settings.plugin_confirm_unlink", {
+                                defaultValue: "Confirm Unlink",
+                              })}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={unlinkingId === linkId}
+                              onClick={() => setConfirmUnlinkId(null)}
+                              data-testid={`plugin-schema-unlink-cancel-${linkId}`}
+                            >
+                              {t("common.cancel", { defaultValue: "Cancel" })}
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={unlinkingId === linkId}
+                            onClick={() => setConfirmUnlinkId(linkId)}
+                            data-testid={`plugin-schema-unlink-${linkId}`}
+                          >
+                            {unlinkingId === linkId ? (
+                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                            )}
+                            {t("workspace.settings.plugin_unlink", {
+                              defaultValue: "Unlink",
+                            })}
+                          </Button>
+                        )
                       )}
                     </li>
                   );

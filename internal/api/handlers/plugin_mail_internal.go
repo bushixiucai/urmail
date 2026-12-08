@@ -21,8 +21,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/imageproxy"
 	"github.com/bushixiucai/urmail/internal/store"
+	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -1170,5 +1172,85 @@ func (h *PluginMailInternalHandler) SendMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":     "ok",
 		"message_id": fmt.Sprintf("sent-%d", time.Now().UTC().Unix()),
+	})
+}
+
+// CreateAppPassword mints an IMAP/SMTP app password for a plugin bind token and returns
+// its sealed secret so gateway can attach it to _bind_secret:<tokenHash>.
+func (h *PluginMailInternalHandler) CreateAppPassword(c *gin.Context) {
+	if h.PlatformPool == nil || h.Secrets == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "plugin mail secrets unavailable"})
+		return
+	}
+	mbID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || mbID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox_id"})
+		return
+	}
+	var req struct {
+		PluginID string `json:"plugin_id"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	pluginID := strings.TrimSpace(req.PluginID)
+	if pluginID == "" {
+		pluginID = strings.TrimSpace(c.GetHeader("X-Plugin-ID"))
+	}
+	if pluginID == "" {
+		pluginID = "plugin"
+	}
+
+	ctx := c.Request.Context()
+	var address string
+	err = h.PlatformPool.Pool.QueryRow(ctx,
+		`SELECT address FROM public.mailboxes WHERE id = $1 AND tenant_id = 1`,
+		mbID,
+	).Scan(&address)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	prefix, plaintext, err := generateAppPasswordToken()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	hash, err := domainMail.HashPassword(plaintext)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	sealed, err := h.Secrets.EncryptString(plaintext)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	var createdPW storepg.PlatformCreateMailboxAppPasswordRow
+	if err := runMailboxPlatformTx(ctx, h.PlatformPool, func(ptx pgx.Tx) error {
+		var txErr error
+		createdPW, txErr = storepg.NewCompat(ptx).PlatformCreateMailboxAppPassword(ctx, storepg.PlatformCreateMailboxAppPasswordParams{
+			TenantID:     1,
+			MailboxID:    mbID,
+			Name:         "plugin-" + pluginID,
+			Prefix:       prefix,
+			PasswordHash: hash,
+			Scopes:       "imap,smtp",
+			ExpiresAt:    0,
+		})
+		return txErr
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"app_password_id":    createdPW.ID,
+		"sealed_mail_secret": sealed,
+		"mailbox_address":    address,
 	})
 }

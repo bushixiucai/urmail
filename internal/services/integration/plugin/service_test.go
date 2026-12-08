@@ -594,7 +594,24 @@ func (m *memoryStore) revokeAccountLinkScoped(_ context.Context, tenantID int64,
 	}
 	now := time.Now().UTC()
 	rec.RevokedAt = &now
+	wasActive := rec.IsActiveSelection
 	m.accountLinks[linkID] = rec
+	if wasActive {
+		var bestID int64
+		for id, candidate := range m.accountLinks {
+			if candidate.TenantID == tenantID && candidate.PluginID == rec.PluginID &&
+				candidate.ExternalSubject == rec.ExternalSubject && candidate.RevokedAt == nil {
+				if bestID == 0 || id < bestID {
+					bestID = id
+				}
+			}
+		}
+		if bestID > 0 {
+			promoted := m.accountLinks[bestID]
+			promoted.IsActiveSelection = true
+			m.accountLinks[bestID] = promoted
+		}
+	}
 	return nil
 }
 
@@ -627,6 +644,15 @@ func (m *memoryStore) ConsumeBindToken(_ context.Context, tenantID int64, tokenH
 	tok.ConsumedAt = &now
 	m.bindTokens[tokenHash] = tok
 
+	hasDefault := false
+	for _, existing := range m.accountLinks {
+		if existing.TenantID == tok.TenantID && existing.PluginID == tok.PluginID &&
+			existing.ExternalSubject == externalSubject && existing.IsActiveSelection && existing.RevokedAt == nil {
+			hasDefault = true
+			break
+		}
+	}
+
 	link := AccountLinkRecord{
 		ID:                m.nextID,
 		TenantID:          tok.TenantID,
@@ -636,7 +662,7 @@ func (m *memoryStore) ConsumeBindToken(_ context.Context, tenantID int64, tokenH
 		ExternalSubject:   externalSubject,
 		ExternalChatID:    externalChatID,
 		DelegatedScopes:   tok.DelegatedScopes,
-		IsActiveSelection: true,
+		IsActiveSelection: !hasDefault,
 		Preferences:       preferences,
 		CreatedAt:         now,
 	}
@@ -1011,8 +1037,26 @@ func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConsumeBindToken: %v", err)
 	}
-	if link.MailboxID != 42 || link.ExternalSubject != "tg:999001" {
+	if link.MailboxID != 42 || link.ExternalSubject != "tg:999001" || !link.IsActiveSelection {
 		t.Fatalf("unexpected link: %+v", link)
+	}
+	// Second mailbox bound to same subject preserves first as default.
+	if _, err := svc.CreateBindToken(ctx, BindTokenRecord{
+		TokenHash:       "hash-2",
+		TenantID:        1,
+		PluginID:        "telegram-bot",
+		MailboxID:       43,
+		DelegatedScopes: []string{"mail:read"},
+		ExpiresAt:       time.Now().UTC().Add(5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateBindToken 2: %v", err)
+	}
+	link2, err := svc.ConsumeBindToken(ctx, 1, "hash-2", "tg:999001", &chatID, nil)
+	if err != nil {
+		t.Fatalf("ConsumeBindToken 2: %v", err)
+	}
+	if link2.IsActiveSelection {
+		t.Fatalf("expected second bound mailbox not to steal default, got %+v", link2)
 	}
 	// Re-consuming same token fails.
 	if _, err := svc.ConsumeBindToken(ctx, 1, "hash-1", "tg:999001", nil, nil); !errors.Is(err, ErrBindTokenInvalid) {
@@ -1020,6 +1064,14 @@ func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
 	}
 	if err := svc.RevokeAccountLink(ctx, 1, link.ID); err != nil {
 		t.Fatalf("RevokeAccountLink: %v", err)
+	}
+	// Revoking default promotes link2.
+	promoted, err := svc.GetAccountLink(ctx, 1, link2.ID)
+	if err != nil || !promoted.IsActiveSelection {
+		t.Fatalf("expected link2 promoted to default after link1 revoked, got %+v err=%v", promoted, err)
+	}
+	if err := svc.RevokeAccountLink(ctx, 1, link2.ID); err != nil {
+		t.Fatalf("RevokeAccountLink 2: %v", err)
 	}
 	if _, err := svc.GetAccountLink(ctx, 1, link.ID); !errors.Is(err, ErrAccountLinkNotFound) {
 		t.Fatalf("expected ErrAccountLinkNotFound after revoke, got %v", err)

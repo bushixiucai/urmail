@@ -255,6 +255,11 @@ describe("PluginSchemaSettings", () => {
       const prevStatusCalls = statusCalls;
       const prevSettingsCalls = settingsCalls;
       fireEvent.click(screen.getByTestId("plugin-schema-unlink-link-1"));
+      expect(mocks.mailboxRequest).not.toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/telegram-bot/rpc/links/link-1",
+        { method: "DELETE" },
+      );
+      fireEvent.click(screen.getByTestId("plugin-schema-unlink-confirm-link-1"));
 
       await waitFor(() => {
         expect(mocks.mailboxRequest).toHaveBeenCalledWith(
@@ -276,5 +281,61 @@ describe("PluginSchemaSettings", () => {
     } finally {
       window.removeEventListener("urmail:plugin-state-changed", onStateChanged);
     }
+  });
+
+  it("requires two-step confirmation for destructive x-actions", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/user-settings") {
+        return { enabled: true };
+      }
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/unlink") {
+        return { ok: true };
+      }
+      return {};
+    });
+
+    const schemaWithDestructive = {
+      type: "object",
+      "x-endpoint": "/user-settings",
+      "x-actions": [
+        {
+          id: "unlink",
+          label: "Unlink Telegram",
+          rpc_path: "/unlink",
+          method: "POST",
+          variant: "destructive",
+        },
+      ],
+      properties: {
+        enabled: { type: "boolean", title: "Enabled", default: true },
+      },
+    };
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginSchemaSettings
+          pluginId="telegram-bot"
+          schema={schemaWithDestructive}
+        />
+      </QueryClientProvider>,
+    );
+
+    const triggerBtn = await screen.findByTestId("plugin-schema-action-unlink");
+    fireEvent.click(triggerBtn);
+    expect(mocks.mailboxRequest).not.toHaveBeenCalledWith(
+      "/api/v1/mailbox/plugins/telegram-bot/rpc/unlink",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByTestId("plugin-schema-action-confirm-unlink"));
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/telegram-bot/rpc/unlink",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
   });
 });
