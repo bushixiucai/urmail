@@ -525,3 +525,34 @@ func TestDownloadReleaseThemeDigestAndBundledDir(t *testing.T) {
 		t.Fatalf("bundled theme digest/bytes mismatch")
 	}
 }
+
+func TestService_NewServiceCheckRedirect(t *testing.T) {
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "")
+	svc := NewService(newMemStore(), nil)
+	if svc.httpClient == nil || svc.httpClient.CheckRedirect == nil {
+		t.Fatalf("expected default httpClient with CheckRedirect")
+	}
+
+	// 1. Valid HTTPS redirect to a public IP is allowed without network DNS.
+	okReq, _ := http.NewRequest(http.MethodGet, "https://93.184.216.34/some/asset", nil)
+	if err := svc.httpClient.CheckRedirect(okReq, make([]*http.Request, 1)); err != nil {
+		t.Fatalf("expected valid HTTPS redirect allowed, got %v", err)
+	}
+
+	// 2. Too many redirects (>= 5) is rejected.
+	if err := svc.httpClient.CheckRedirect(okReq, make([]*http.Request, 5)); err == nil {
+		t.Fatalf("expected error after 5 redirects")
+	}
+
+	// 3. Redirect to loopback / metadata IP / plain HTTP is blocked by SSRF guard.
+	for _, blocked := range []string{
+		"http://example.com/file.urplug",
+		"https://127.0.0.1/file.urplug",
+		"https://169.254.169.254/latest/meta-data/",
+	} {
+		badReq, _ := http.NewRequest(http.MethodGet, blocked, nil)
+		if err := svc.httpClient.CheckRedirect(badReq, make([]*http.Request, 1)); err == nil {
+			t.Fatalf("expected SSRF-blocked redirect target %q to be rejected", blocked)
+		}
+	}
+}

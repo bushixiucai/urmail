@@ -100,10 +100,18 @@ func (s *Service) SetPublisherRevocationChecker(checker PublisherRevocationCheck
 	}
 }
 
-// NewService creates a catalog Service. If httpClient is nil, an SSRF-guarded client is used.
+// NewService creates a catalog Service. If httpClient is nil, an SSRF-guarded client
+// that follows up to 5 validated redirects (e.g. GitHub Release 302s) is used.
 func NewService(store Store, httpClient *http.Client) *Service {
 	if httpClient == nil {
-		httpClient = (&ssrf.Guard{}).NewHTTPClient(30 * time.Second)
+		guard := &ssrf.Guard{AllowHTTP: os.Getenv("URMAIL_EXTENSION_DEV_MODE") == "1"}
+		httpClient = guard.NewHTTPClient(60 * time.Second)
+		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("catalog: stopped after 5 redirects")
+			}
+			return guard.ValidateURL(req.Context(), req.URL.String())
+		}
 	}
 	return &Service{
 		store:      store,
