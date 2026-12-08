@@ -316,14 +316,28 @@ function getAppLabel(
   i18n?: { exists?: (key: string) => boolean },
 ): string {
   const fallback = app.name?.trim() || app.plugin_id;
+  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
+  const appSlot = slots.find((s) => s.slot === "workspace.app@1");
+  const slotLabelKey =
+    (appSlot as { label_key?: string; title_key?: string } | undefined)
+      ?.label_key ?? appSlot?.title_key;
   const slug = app.plugin_id.replace(/^urmail-/, "");
+  const underscoreId = app.plugin_id.replace(/-/g, "_");
+  const underscoreSlug = slug.replace(/-/g, "_");
   const candidates = Array.from(
-    new Set([
-      `plugin.${app.plugin_id}.slot.app`,
-      `plugin.${slug}.slot.app`,
-      `plugin.${app.plugin_id}.name`,
-      `plugin.${slug}.name`,
-    ]),
+    new Set(
+      [
+        slotLabelKey,
+        `plugin.${app.plugin_id}.slot.app`,
+        `plugin.${underscoreId}.slot.app`,
+        `plugin.${slug}.slot.app`,
+        `plugin.${underscoreSlug}.slot.app`,
+        `plugin.${app.plugin_id}.name`,
+        `plugin.${underscoreId}.name`,
+        `plugin.${slug}.name`,
+        `plugin.${underscoreSlug}.name`,
+      ].filter((k): k is string => Boolean(k && k.trim())),
+    ),
   );
   if (typeof i18n?.exists === "function") {
     for (const key of candidates) {

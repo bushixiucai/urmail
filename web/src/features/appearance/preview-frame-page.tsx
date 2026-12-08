@@ -166,6 +166,12 @@ export function PreviewFramePage() {
     };
 
     window.addEventListener("message", handleMessage);
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        { type: "urmail:appearance-preview-ready" },
+        window.location.origin,
+      );
+    }
     return () => {
       window.removeEventListener("message", handleMessage);
     };

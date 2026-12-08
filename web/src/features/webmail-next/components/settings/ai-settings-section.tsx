@@ -659,7 +659,7 @@ export function AiSettingsSection() {
           data-testid="btn-save-ai-settings"
           onClick={handleSave}
           disabled={saving || Boolean(endpointError)}
-          className="h-9 px-5 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold gap-1.5"
+          className="h-9 px-5 text-xs font-semibold gap-1.5"
         >
           {saving ? (
             <>

@@ -559,6 +559,7 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"\thandle /api/client/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /api/open/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /_plugin-ui/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
+		"\thandle /_plugin-sdk/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\t@mcp path /mcp /mcp/*\n\thandle @mcp {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /oauth/authorize {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /caldav/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",

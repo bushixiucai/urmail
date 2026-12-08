@@ -613,6 +613,24 @@ export function CustomizerPage() {
     postPreviewSnapshot();
   }, [postPreviewSnapshot]);
 
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.origin === window.location.origin &&
+        event.data &&
+        typeof event.data === "object" &&
+        (event.data as { type?: unknown }).type ===
+          "urmail:appearance-preview-ready"
+      ) {
+        postPreviewSnapshot();
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+    };
+  }, [postPreviewSnapshot]);
+
   const updateIdentityField = <K extends keyof SiteIdentity>(
     key: K,
     value: SiteIdentity[K],
@@ -2400,9 +2418,10 @@ export function CustomizerPage() {
             </AccordionSection>
           </div>
         </div>
+      </div>
 
-        {/* Right Panel: Live Preview */}
-        <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+      {/* Right Panel: Live Preview */}
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2">
             <div className="flex items-center gap-1.5">
               <Button
@@ -2526,7 +2545,6 @@ export function CustomizerPage() {
             />
           </div>
         </div>
-      </div>
 
       <StepUpDialog
         open={stepUpOpen}

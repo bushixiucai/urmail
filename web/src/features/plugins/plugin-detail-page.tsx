@@ -92,8 +92,9 @@ type StepUpAction =
   | { kind: "restore_reapproval" };
 
 export function PluginDetailPage() {
-  const { id } = useParams<{ id: string }>();
-  const pluginIdParam = id ? decodeURIComponent(id) : "";
+  const { pluginId, id } = useParams<{ pluginId?: string; id?: string }>();
+  const rawId = pluginId ?? id;
+  const pluginIdParam = rawId ? decodeURIComponent(rawId) : "";
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
@@ -161,7 +162,10 @@ export function PluginDetailPage() {
   };
 
   const loadPlugin = useCallback(async () => {
-    if (!pluginIdParam) return;
+    if (!pluginIdParam) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {

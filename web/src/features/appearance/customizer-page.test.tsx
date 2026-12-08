@@ -387,4 +387,73 @@ describe("CustomizerPage", () => {
       });
     });
   });
+
+  it("renders Left Panel and Right Panel as direct siblings inside the lg:flex-row root container", async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    const rootContainer = container.querySelector(".lg\\:flex-row");
+    expect(rootContainer).not.toBeNull();
+
+    const topBar = screen.getByTestId("customizer-sticky-topbar");
+    const leftPanel = topBar.parentElement;
+    const iframe = screen.getByTitle("Appearance Preview");
+    const rightPanel = iframe.parentElement?.parentElement;
+
+    expect(leftPanel).not.toBeNull();
+    expect(rightPanel).not.toBeNull();
+    expect(leftPanel?.parentElement).toBe(rootContainer);
+    expect(rightPanel?.parentElement).toBe(rootContainer);
+    expect(leftPanel).not.toBe(rightPanel);
+  });
+
+  it("posts preview snapshot to iframe when receiving urmail:appearance-preview-ready from same origin", async () => {
+    const postMessageSpy = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    const iframe = screen.getByTitle("Appearance Preview") as HTMLIFrameElement;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: { postMessage: postMessageSpy },
+      configurable: true,
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    postMessageSpy.mockClear();
+
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: { type: "urmail:appearance-preview-ready" },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "urmail:appearance-preview",
+        }),
+        window.location.origin,
+      );
+    });
+  });
 });

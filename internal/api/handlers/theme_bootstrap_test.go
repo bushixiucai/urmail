@@ -640,7 +640,7 @@ func TestProxyPluginUI(t *testing.T) {
 		},
 	}
 
-	wantCSP := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+	upstreamCSP := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 	h := &ThemeBootstrapHandler{
 		PluginStore:       pStore,
 		PluginHostBaseURL: "http://plugin-host.invalid",
@@ -649,16 +649,26 @@ func TestProxyPluginUI(t *testing.T) {
 				capturedURL = r.URL.String()
 				capturedIfNoneMatch = r.Header.Get("If-None-Match")
 				hdr := make(http.Header)
-				hdr.Set("Content-Security-Policy", wantCSP)
+				hdr.Set("Content-Security-Policy", upstreamCSP)
 				hdr.Set("Cross-Origin-Resource-Policy", "same-origin")
 				hdr.Set("X-Content-Type-Options", "nosniff")
 				hdr.Set("Referrer-Policy", "no-referrer")
-				hdr.Set("Content-Type", "text/html; charset=utf-8")
+				contentType := "text/html; charset=utf-8"
+				body := "<!doctype html><h1>Plugin UI</h1>"
+				switch {
+				case strings.HasSuffix(r.URL.Path, ".js"):
+					contentType = "application/javascript; charset=utf-8"
+					body = "console.log('plugin');"
+				case strings.HasSuffix(r.URL.Path, ".css"):
+					contentType = "text/css; charset=utf-8"
+					body = "body { color: #111; }"
+				}
+				hdr.Set("Content-Type", contentType)
 				hdr.Set("ETag", `"abc123"`)
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     hdr,
-					Body:       io.NopCloser(strings.NewReader("<!doctype html><h1>Plugin UI</h1>")),
+					Body:       io.NopCloser(strings.NewReader(body)),
 				}, nil
 			}),
 		},
@@ -668,8 +678,9 @@ func TestProxyPluginUI(t *testing.T) {
 	r.GET("/_plugin-ui/:plugin_id", h.ProxyPluginUI)
 	r.GET("/_plugin-ui/:plugin_id/*path", h.ProxyPluginUI)
 
-	t.Run("proxies root and subpath and preserves security headers", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin-ui/ui-demo", nil)
+	t.Run("proxies root and subpath with origin-scoped CSP and CORP per resource type", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
@@ -678,6 +689,7 @@ func TestProxyPluginUI(t *testing.T) {
 		if capturedURL != "http://plugin-host.invalid/_plugin-ui/ui-demo" {
 			t.Fatalf("unexpected upstream url: %q", capturedURL)
 		}
+		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 		if got := w.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("CSP = %q, want %q", got, wantCSP)
 		}
@@ -691,7 +703,8 @@ func TestProxyPluginUI(t *testing.T) {
 			t.Fatalf("Referrer-Policy = %q, want no-referrer", got)
 		}
 
-		reqSub := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin-ui/ui-demo/assets/panel.js?v=2", nil)
+		reqSub := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/assets/panel.js?v=2", nil)
+		reqSub.Header.Set("X-Forwarded-Proto", "https")
 		reqSub.Header.Set("If-None-Match", `"abc123"`)
 		wSub := httptest.NewRecorder()
 		r.ServeHTTP(wSub, reqSub)
@@ -703,6 +716,23 @@ func TestProxyPluginUI(t *testing.T) {
 		}
 		if capturedIfNoneMatch != `"abc123"` {
 			t.Fatalf("expected If-None-Match forwarded, got %q", capturedIfNoneMatch)
+		}
+		if got := wSub.Header().Get("Content-Security-Policy"); got != wantCSP {
+			t.Fatalf("subpath JS CSP = %q, want %q", got, wantCSP)
+		}
+		if got := wSub.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("subpath JS CORP = %q, want cross-origin", got)
+		}
+
+		reqCSS := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/assets/panel.css", nil)
+		reqCSS.Header.Set("X-Forwarded-Proto", "https")
+		wCSS := httptest.NewRecorder()
+		r.ServeHTTP(wCSS, reqCSS)
+		if wCSS.Code != http.StatusOK {
+			t.Fatalf("expected 200 on CSS subpath, got %d", wCSS.Code)
+		}
+		if got := wCSS.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("subpath CSS CORP = %q, want cross-origin", got)
 		}
 	})
 

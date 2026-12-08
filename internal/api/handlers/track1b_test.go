@@ -352,7 +352,7 @@ func TestPluginSDKUIBaseCSS(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
 		t.Fatalf("unexpected Content-Type: %q", ct)
 	}
-	if corp := rec.Header().Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
+	if corp := rec.Header().Get("Cross-Origin-Resource-Policy"); corp != "cross-origin" {
 		t.Fatalf("unexpected CORP: %q", corp)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=300" {

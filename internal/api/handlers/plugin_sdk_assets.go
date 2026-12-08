@@ -293,7 +293,7 @@ th {
 
 // GetPluginSDKUIBaseCSS serves GET /_plugin-sdk/ui-base.css for plugin UI iframes.
 func GetPluginSDKUIBaseCSS(c *gin.Context) {
-	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	c.Header("Cross-Origin-Resource-Policy", "cross-origin")
 	c.Header("Cache-Control", "public, max-age=300")
 	c.Data(http.StatusOK, "text/css; charset=utf-8", []byte(pluginSDKUIBaseCSS))
 }

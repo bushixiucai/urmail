@@ -351,7 +351,7 @@ export function WorkspaceCommandPalette({
 
     for (const app of apps) {
       if (!app.connected) continue;
-      const appName = app.name?.trim() || app.plugin_id;
+      const appName = getLocalizedAppName(app, t);
       list.push({
         id: `app-${app.plugin_id}`,
         label: appName,
@@ -360,7 +360,7 @@ export function WorkspaceCommandPalette({
         groupLabel: appsGroupLabel,
         iconName: app.icon,
         icon: app.icon ? undefined : Blocks,
-        keywords: [app.plugin_id, app.publisher, app.description]
+        keywords: [app.plugin_id, app.name, app.publisher, app.description]
           .filter(Boolean)
           .join(" "),
       });
@@ -556,7 +556,7 @@ export function WorkspaceCommandPalette({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center border-b border-border px-3.5 py-2.5 gap-2">
+        <div className="flex items-center border-b border-border pl-3.5 pr-10 py-2.5 gap-2">
           <Search className="h-4 w-4 text-muted-foreground shrink-0" />
           <Input
             data-testid="workspace-command-input"

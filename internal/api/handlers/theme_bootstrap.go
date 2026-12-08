@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -811,10 +812,10 @@ func (h *ThemeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 	}
 
 	if resp.StatusCode == http.StatusOK {
-		if c.Writer.Header().Get("Content-Security-Policy") == "" {
-			c.Header("Content-Security-Policy", defaultPluginUICSP)
-		}
-		if c.Writer.Header().Get("Cross-Origin-Resource-Policy") == "" {
+		c.Header("Content-Security-Policy", buildPluginUICSP(c, pluginID))
+		if isPluginUIStaticSubresource(resp.Header.Get("Content-Type"), subPath) {
+			c.Header("Cross-Origin-Resource-Policy", "cross-origin")
+		} else if c.Writer.Header().Get("Cross-Origin-Resource-Policy") == "" {
 			c.Header("Cross-Origin-Resource-Policy", "same-origin")
 		}
 		if c.Writer.Header().Get("X-Content-Type-Options") == "" {
@@ -841,6 +842,40 @@ func (h *ThemeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 		contentType = "application/octet-stream"
 	}
 	c.Data(resp.StatusCode, contentType, body)
+}
+
+func buildPluginUICSP(c *gin.Context, pluginID string) string {
+	if c == nil || c.Request == nil {
+		return defaultPluginUICSP
+	}
+	scheme := strings.ToLower(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto")))
+	if scheme != "http" && scheme != "https" {
+		if c.Request.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	host := strings.TrimSpace(c.Request.Host)
+	if host == "" || strings.ContainsAny(host, " \t\r\n\v\f;,\"'") {
+		return defaultPluginUICSP
+	}
+	origin := scheme + "://" + host
+	escapedID := url.PathEscape(pluginID)
+	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+}
+
+func isPluginUIStaticSubresource(respContentType, subPath string) bool {
+	ct := strings.ToLower(strings.TrimSpace(respContentType))
+	if ct != "" && !strings.HasPrefix(ct, "text/html") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(subPath)) {
+	case ".js", ".mjs", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2", ".json", ".map":
+		return true
+	default:
+		return false
+	}
 }
 
 func hasPluginUIPathTraversal(raw string) bool {
