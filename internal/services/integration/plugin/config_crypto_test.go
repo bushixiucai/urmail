@@ -111,3 +111,32 @@ func TestMaskAndMergeConfigSecrets(t *testing.T) {
 		t.Fatalf("expected rotated bot_token, got %v", merged2Map["bot_token"])
 	}
 }
+
+func TestEncryptDecryptOAuthClientSecret(t *testing.T) {
+	pepper := "oauth-secret-pepper"
+	secret := "urs_super_secret_123"
+
+	sealed, err := EncryptOAuthClientSecret(pepper, secret)
+	if err != nil {
+		t.Fatalf("EncryptOAuthClientSecret: %v", err)
+	}
+	if sealed == "" || sealed == secret {
+		t.Fatalf("expected encrypted secret, got %q", sealed)
+	}
+	got, err := DecryptOAuthClientSecret(pepper, sealed)
+	if err != nil {
+		t.Fatalf("DecryptOAuthClientSecret: %v", err)
+	}
+	if got != secret {
+		t.Fatalf("expected %q, got %q", secret, got)
+	}
+
+	empty, err := DecryptOAuthClientSecret(pepper, "")
+	if err != nil || empty != "" {
+		t.Fatalf("expected empty secret for empty input, got %q (err=%v)", empty, err)
+	}
+
+	if _, err := DecryptOAuthClientSecret("wrong-pepper", sealed); !errors.Is(err, ErrDecryptConfigFailed) {
+		t.Fatalf("expected ErrDecryptConfigFailed, got %v", err)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 const (
@@ -30,10 +31,11 @@ const (
 
 // Catalog service sentinel errors.
 var (
-	ErrSourceNotFound = errors.New("catalog: source not found")
-	ErrInvalidSource  = errors.New("catalog: invalid source")
-	ErrDigestMismatch = errors.New("catalog: package digest mismatch")
-	ErrFetchFailed    = errors.New("catalog: fetch failed")
+	ErrSourceNotFound   = errors.New("catalog: source not found")
+	ErrInvalidSource    = errors.New("catalog: invalid source")
+	ErrDigestMismatch   = errors.New("catalog: package digest mismatch")
+	ErrFetchFailed      = errors.New("catalog: fetch failed")
+	ErrPublisherRevoked = errors.New("catalog: publisher is revoked")
 )
 
 // SourceRecord represents a row in integration.catalog_sources.
@@ -78,10 +80,24 @@ type Store interface {
 	UpdateSourceSync(ctx context.Context, id int64, cachedIndex json.RawMessage, syncedAt *time.Time, lastError string) error
 }
 
+// PublisherRevocationChecker checks whether a publisher has been revoked.
+type PublisherRevocationChecker interface {
+	IsPublisherRevoked(ctx context.Context, publisher string) (bool, error)
+}
+
 // Service manages signed catalog sources, synchronization, package downloads, and update discovery.
 type Service struct {
-	store      Store
-	httpClient *http.Client
+	store             Store
+	httpClient        *http.Client
+	revocationChecker PublisherRevocationChecker
+}
+
+// SetPublisherRevocationChecker configures an optional checker used by SyncSource
+// to reject catalog sources whose publisher has been revoked.
+func (s *Service) SetPublisherRevocationChecker(checker PublisherRevocationChecker) {
+	if s != nil {
+		s.revocationChecker = checker
+	}
 }
 
 // NewService creates a catalog Service. If httpClient is nil, an SSRF-guarded client is used.
@@ -109,7 +125,7 @@ func (s *Service) AddSource(ctx context.Context, src SourceRecord) (SourceRecord
 		return SourceRecord{}, fmt.Errorf("%w: publisher is required", ErrInvalidSource)
 	}
 	u, err := url.Parse(src.IndexURL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && (u.Scheme != "http" || os.Getenv("URMAIL_EXTENSION_DEV_MODE") != "1")) {
 		return SourceRecord{}, fmt.Errorf("%w: invalid index_url %q", ErrInvalidSource, src.IndexURL)
 	}
 	pubBytes, err := base64.StdEncoding.DecodeString(src.PublicKeyB64)
@@ -146,6 +162,16 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 	recordErr := func(syncErr error) (*Index, error) {
 		_ = s.store.UpdateSourceSync(ctx, id, nil, nil, syncErr.Error())
 		return nil, syncErr
+	}
+
+	if s.revocationChecker != nil {
+		revoked, revErr := s.revocationChecker.IsPublisherRevoked(ctx, src.Publisher)
+		if revErr != nil {
+			return recordErr(revErr)
+		}
+		if revoked {
+			return recordErr(fmt.Errorf("%w: %s", ErrPublisherRevoked, src.Publisher))
+		}
 	}
 
 	rawIndex, err := s.fetchBounded(ctx, src.IndexURL, maxIndexBytes)
@@ -196,7 +222,9 @@ func (s *Service) DownloadRelease(ctx context.Context, rel ReleaseEntry) ([]byte
 	}
 
 	if rel.Digest != "" {
-		if err := verifyReleaseDigest(data, rel.Digest); err != nil {
+		isTheme := strings.HasSuffix(strings.ToLower(rel.LocalPath), ".urtheme") ||
+			strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".urtheme")
+		if err := verifyReleaseDigest(data, rel.Digest, isTheme); err != nil {
 			return nil, err
 		}
 	}
@@ -296,14 +324,26 @@ func (s *Service) fetchBounded(ctx context.Context, targetURL string, maxBytes i
 	return data, nil
 }
 
-func verifyReleaseDigest(data []byte, expected string) error {
+func verifyReleaseDigest(data []byte, expected string, isTheme bool) error {
 	sum := sha256.Sum256(data)
 	rawDigest := "sha256:" + hex.EncodeToString(sum[:])
 	if rawDigest == expected {
 		return nil
 	}
-	if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
-		return nil
+	if isTheme {
+		if tpkg, err := theme.UnpackThemeArchive(data); err == nil && tpkg.Digest == expected {
+			return nil
+		}
+		if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
+			return nil
+		}
+	} else {
+		if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
+			return nil
+		}
+		if tpkg, err := theme.UnpackThemeArchive(data); err == nil && tpkg.Digest == expected {
+			return nil
+		}
 	}
 	return fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expected, rawDigest)
 }

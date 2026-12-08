@@ -367,11 +367,15 @@ func (h *WorkspacePluginsHandler) GrantWorkspaceApp(c *gin.Context) {
 	}
 
 	var req struct {
-		Scopes []string `json:"scopes"`
+		Scopes          []string `json:"scopes"`
+		DelegatedScopes []string `json:"delegated_scopes"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
+	}
+	if req.Scopes == nil && req.DelegatedScopes != nil {
+		req.Scopes = req.DelegatedScopes
 	}
 
 	catalog := h.catalogStore()
@@ -412,9 +416,17 @@ func (h *WorkspacePluginsHandler) GrantWorkspaceApp(c *gin.Context) {
 		return
 	}
 
+	allowedScopes := make([]string, 0, len(rec.Manifest.DelegatedScopes))
+	for _, s := range rec.Manifest.DelegatedScopes {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && slices.Contains(rec.ApprovedScopes, trimmed) && !slices.Contains(allowedScopes, trimmed) {
+			allowedScopes = append(allowedScopes, trimmed)
+		}
+	}
+
 	var dedupedScopes []string
 	if req.Scopes == nil {
-		dedupedScopes = slices.Clone(rec.Manifest.DelegatedScopes)
+		dedupedScopes = slices.Clone(allowedScopes)
 	} else {
 		dedupedScopes = make([]string, 0, len(req.Scopes))
 		seen := make(map[string]struct{}, len(req.Scopes))
@@ -423,8 +435,8 @@ func (h *WorkspacePluginsHandler) GrantWorkspaceApp(c *gin.Context) {
 			if trimmed == "" {
 				continue
 			}
-			if !slices.Contains(rec.Manifest.DelegatedScopes, trimmed) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "requested scope is not declared in plugin delegated_scopes"})
+			if !slices.Contains(allowedScopes, trimmed) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "requested scope is not allowed by plugin delegated_scopes and approved_scopes"})
 				return
 			}
 			if _, dup := seen[trimmed]; !dup {

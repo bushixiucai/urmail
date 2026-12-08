@@ -16,10 +16,12 @@ import (
 
 // ActiveMailboxPlugin describes an enabled WASM plugin visible to Webmail extensions.
 type ActiveMailboxPlugin struct {
-	ID       string          `json:"id"`
-	Version  string          `json:"version"`
-	Provides []string        `json:"provides"`
-	UISlots  json.RawMessage `json:"ui_slots"`
+	ID              string          `json:"id"`
+	Version         string          `json:"version"`
+	Provides        []string        `json:"provides"`
+	UISlots         json.RawMessage `json:"ui_slots"`
+	Granted         bool            `json:"granted"`
+	ConsentRequired bool            `json:"consent_required"`
 }
 
 // MailboxPluginDiscoveryStore abstracts plugin discovery and domain-scope filtering.
@@ -34,6 +36,17 @@ type MailboxPluginDiscoveryStore interface {
 type MailboxPluginsHandler struct {
 	PlatformPool *db.Pool
 	PluginStore  MailboxPluginDiscoveryStore
+	AccessStore  plugin.WorkspaceAccessStore
+}
+
+func (h *MailboxPluginsHandler) accessStore() plugin.WorkspaceAccessStore {
+	if h != nil && h.AccessStore != nil {
+		return h.AccessStore
+	}
+	if h != nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+	}
+	return nil
 }
 
 func (h *MailboxPluginsHandler) discoveryStore() MailboxPluginDiscoveryStore {
@@ -66,7 +79,7 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	domainID, _, err := store.ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
+	domainID, deptIDs, groupIDs, err := resolveMailboxOrgContextFromResolver(ctx, store, sess.TenantID, sess.MailboxID, sess.Address)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"plugins":      []ActiveMailboxPlugin{},
@@ -84,6 +97,16 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 		return
 	}
 
+	access := h.accessStore()
+	grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
+	if access != nil {
+		if grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID); grantErr == nil {
+			for _, g := range grants {
+				grantByPlugin[g.PluginID] = g
+			}
+		}
+	}
+
 	plugins := make([]ActiveMailboxPlugin, 0, len(records))
 	allowedIDs := make(map[string]bool, len(records))
 	for _, rec := range records {
@@ -94,7 +117,27 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 		if allowErr != nil || !allowed {
 			continue
 		}
+		if access != nil {
+			policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
+			if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+				continue
+			}
+		}
 		allowedIDs[rec.ID] = true
+
+		granted := len(rec.Manifest.DelegatedScopes) == 0
+		consentRequired := len(rec.Manifest.DelegatedScopes) > 0
+		if access != nil {
+			if grant, hasGrant := grantByPlugin[rec.ID]; hasGrant {
+				activeGrant := grant.RevokedAt == nil && grant.AddedToWorkspace
+				if len(rec.Manifest.DelegatedScopes) > 0 {
+					granted = activeGrant
+					consentRequired = !activeGrant
+				} else if grant.RevokedAt != nil {
+					granted = false
+				}
+			}
+		}
 
 		provides := slices.Clone(rec.Manifest.Provides)
 		if provides == nil {
@@ -108,10 +151,12 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 		}
 
 		plugins = append(plugins, ActiveMailboxPlugin{
-			ID:       rec.ID,
-			Version:  rec.Version,
-			Provides: provides,
-			UISlots:  uiSlots,
+			ID:              rec.ID,
+			Version:         rec.Version,
+			Provides:        provides,
+			UISlots:         uiSlots,
+			Granted:         granted,
+			ConsentRequired: consentRequired,
 		})
 	}
 

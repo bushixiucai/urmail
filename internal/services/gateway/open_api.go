@@ -84,6 +84,7 @@ type OpenAPIDeps struct {
 	PluginHostBaseURL    string
 	PluginHostHTTPClient *http.Client
 	PluginHost           *PluginHostDeps
+	PluginHostControl    *PluginHostControlDeps
 	IdempotencyStore     IdempotencyBackend
 }
 
@@ -1540,7 +1541,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -1549,14 +1550,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
-				PackageB64           string          `json:"package_b64"`
-				AllowUnsigned        bool            `json:"allow_unsigned"`
-				ForceInstallDisabled bool            `json:"force_install_disabled"`
-				PluginID             string          `json:"plugin_id"`
-				Version              string          `json:"version"`
-				Digest               string          `json:"digest"`
-				Manifest             plugin.Manifest `json:"manifest"`
-				ImageDigest          string          `json:"image_digest"`
+				PackageB64           string `json:"package_b64"`
+				AllowUnsigned        bool   `json:"allow_unsigned"`
+				ForceInstallDisabled bool   `json:"force_install_disabled"`
 			}
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
@@ -1566,59 +1562,27 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", "unsigned packages are not permitted via web console upload; use urmailctl plugin install --allow-unsigned in development mode"))
 				return
 			}
-			if strings.TrimSpace(req.PackageB64) != "" {
-				archiveBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PackageB64))
-				if err != nil {
-					problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "invalid base64 package_b64"))
-					return
-				}
-				pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
-					AllowUnsigned:        req.AllowUnsigned,
-					ForceInstallDisabled: req.ForceInstallDisabled,
-				})
-				if err != nil {
-					writeDomainError(c, err)
-					return
-				}
-				if deps.PluginAuditor != nil {
-					deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install", pkg.PluginID, pkg.Digest, authMethod, "")
-				}
-				c.JSON(http.StatusCreated, gin.H{"package": pkg})
+			if strings.TrimSpace(req.PackageB64) == "" {
+				problem.Write(c, problem.BadRequest("PACKAGE_REQUIRED", "Bad Request", "package_b64 is required"))
 				return
 			}
-			manifest := req.Manifest
-			digest := strings.TrimSpace(req.ImageDigest)
-			if digest == "" {
-				digest = strings.TrimSpace(req.Digest)
+			archiveBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PackageB64))
+			if err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "invalid base64 package_b64"))
+				return
 			}
-			if strings.TrimSpace(manifest.ID) == "" && strings.TrimSpace(req.PluginID) != "" {
-				manifest.ID = strings.TrimSpace(req.PluginID)
-				if manifest.Version == "" {
-					manifest.Version = strings.TrimSpace(req.Version)
-				}
-				if deps.Marketplace != nil {
-					if entry, found := deps.Marketplace.FindVerifiedEntry(c.Request.Context(), manifest.ID); found {
-						if manifest.Version == "" {
-							manifest.Version = entry.Version
-						}
-						if len(manifest.Scopes) == 0 {
-							manifest.Scopes = entry.Scopes
-						}
-						if digest == "" {
-							digest = entry.Digest
-						}
-					}
-				}
-			}
-			rec, err := deps.Plugins.InstallPlugin(c.Request.Context(), manifest, digest)
+			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
+				AllowUnsigned:        req.AllowUnsigned,
+				ForceInstallDisabled: req.ForceInstallDisabled,
+			})
 			if err != nil {
 				writeDomainError(c, err)
 				return
 			}
 			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install", rec.ID, rec.ImageDigest, authMethod, "")
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install", pkg.PluginID, pkg.Digest, authMethod, "")
 			}
-			c.JSON(http.StatusCreated, gin.H{"plugin": rec})
+			c.JSON(http.StatusCreated, gin.H{"package": pkg})
 		})
 
 		authed.POST("/plugins/:id/enable", func(c *gin.Context) {
@@ -1637,17 +1601,18 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
-				ApprovedScopes           []string `json:"approved_scopes"`
-				ApprovedHosts            []string `json:"approved_hosts"`
-				ApprovedHostCapabilities []string `json:"approved_host_capabilities"`
+				ApprovedScopes           []string              `json:"approved_scopes"`
+				ApprovedHosts            []string              `json:"approved_hosts"`
+				ApprovedHostCapabilities []string              `json:"approved_host_capabilities"`
+				ApprovedHooks            []plugin.HookManifest `json:"approved_hooks"`
 			}
 			_ = c.ShouldBindJSON(&req)
-			if len(req.ApprovedHostCapabilities) == 0 {
-				if pl, gErr := deps.Plugins.GetPlugin(c.Request.Context(), pluginID); gErr == nil {
-					req.ApprovedHostCapabilities = pl.Manifest.EffectiveHostCapabilities()
-				}
-			}
-			rec, err := deps.Plugins.EnablePlugin(c.Request.Context(), pluginID, req.ApprovedScopes, req.ApprovedHosts)
+			rec, err := deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{
+				ApprovedScopes:           req.ApprovedScopes,
+				ApprovedHosts:            req.ApprovedHosts,
+				ApprovedHostCapabilities: req.ApprovedHostCapabilities,
+				ApprovedHooks:            req.ApprovedHooks,
+			})
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -1703,7 +1668,19 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			approvedScopes := req.ApprovedScopes
 			if len(approvedScopes) == 0 {
-				approvedScopes = pl.Manifest.Scopes
+				seen := make(map[string]struct{}, len(pl.Manifest.Scopes)+len(pl.Manifest.DelegatedScopes))
+				for _, sc := range pl.Manifest.Scopes {
+					if _, exists := seen[sc]; !exists {
+						seen[sc] = struct{}{}
+						approvedScopes = append(approvedScopes, sc)
+					}
+				}
+				for _, sc := range pl.Manifest.DelegatedScopes {
+					if _, exists := seen[sc]; !exists {
+						seen[sc] = struct{}{}
+						approvedScopes = append(approvedScopes, sc)
+					}
+				}
 			}
 			approvedHosts := req.ApprovedHosts
 			if len(approvedHosts) == 0 {
@@ -2075,7 +2052,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/trusted-publishers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -2104,7 +2081,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/trusted-publishers/:publisher/revoke", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -2217,7 +2194,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/install-from-catalog", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -2267,7 +2244,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes/install-from-catalog", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
+			if !isAdminRole(p) || !isSuperAdmin(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
 				writeForbidden(c)
 				return
 			}
@@ -2458,6 +2435,21 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					Permissions:  &perms,
 				})
 			}
+			if deps.Themes != nil {
+				if allThemes, err := deps.Themes.ListThemes(c.Request.Context()); err == nil {
+					for _, th := range allThemes {
+						if th.IsBuiltin || theme.IsBuiltinThemeID(th.ID) {
+							continue
+						}
+						installed = append(installed, catalog.InstalledSummary{
+							ID:           th.ID,
+							Kind:         catalog.KindTheme,
+							Version:      th.ActiveVersion,
+							Incompatible: th.Status == theme.StatusDisabledIncompatible,
+						})
+					}
+				}
+			}
 			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
 			if bundledDir == "" {
 				bundledDir = catalog.DefaultBundledDir
@@ -2505,7 +2497,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/upgrade-from-catalog", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -2567,6 +2559,70 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"plugin": updated})
+		})
+
+		authed.POST("/themes/:id/upgrade-from-catalog", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || !isSuperAdmin(p) || (!p.HasScope("plugins:write") && !p.HasScope("appearance:write")) {
+				writeForbidden(c)
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
+				return
+			}
+			if deps.Catalog == nil || deps.Themes == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog or theme service is not configured"))
+				return
+			}
+			themeID := strings.TrimSpace(c.Param("id"))
+			if themeID == "" {
+				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid theme id"))
+				return
+			}
+			th, err := deps.Themes.GetTheme(c.Request.Context(), themeID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
+			if bundledDir == "" {
+				bundledDir = catalog.DefaultBundledDir
+			}
+			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), []catalog.InstalledSummary{{
+				ID:           th.ID,
+				Kind:         catalog.KindTheme,
+				Version:      th.ActiveVersion,
+				Incompatible: th.Status == theme.StatusDisabledIncompatible,
+			}}, core, bundledDir)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if len(updates) == 0 {
+				problem.Write(c, problem.NotFound("UPDATE_NOT_FOUND", "Not Found", "no compatible catalog update available for theme"))
+				return
+			}
+			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), updates[0].Release)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_upgrade_from_catalog", th.ID, pkg.Digest, authMethod, pkg.Version)
+			}
+			updated, err := deps.Themes.GetTheme(c.Request.Context(), themeID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"theme": updated})
 		})
 
 		authed.PUT("/plugins/:id/domain-scope", func(c *gin.Context) {
@@ -2682,7 +2738,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
 			}
@@ -2877,18 +2933,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			tenantIDStr := strconv.FormatInt(effectiveTenantID(p), 10)
-			if p.Role == "platform_admin" {
-				if raw := strings.TrimSpace(c.Query("tenant_id")); raw != "" {
-					parsed, err := strconv.ParseInt(raw, 10, 64)
-					if err != nil || parsed <= 0 {
-						problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid tenant_id"))
-						return
-					}
-					tenantIDStr = strconv.FormatInt(parsed, 10)
-				}
-			}
-			items, err := deps.Marketplace.ListCatalog(c.Request.Context(), tenantIDStr)
+			items, err := deps.Marketplace.ListCatalog(c.Request.Context(), "1")
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -3303,6 +3348,10 @@ func isAdminRole(p principal.Principal) bool {
 	return p.Role == "platform_admin" || p.Role == "admin"
 }
 
+func isSuperAdmin(p principal.Principal) bool {
+	return p.IsSuperAdmin || p.Role == "super_admin"
+}
+
 func effectiveTenantID(p principal.Principal) int64 {
 	if p.TenantID > 0 {
 		return p.TenantID
@@ -3581,6 +3630,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, marketplace.ErrInvalidSignature),
 		errors.Is(err, marketplace.ErrIndexExpired):
 		problem.Write(c, problem.BadRequest("BAD_REQUEST", "Bad Request", err.Error()))
+	case errors.Is(err, catalog.ErrPublisherRevoked):
+		problem.Write(c, problem.Forbidden("PUBLISHER_REVOKED", "Forbidden", err.Error()))
 	case errors.Is(err, catalog.ErrFetchFailed):
 		problem.Write(c, problem.New(http.StatusBadGateway, "BAD_GATEWAY", "Bad Gateway", err.Error()))
 	default:

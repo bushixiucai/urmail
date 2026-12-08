@@ -44,7 +44,7 @@ type ReleaseEntry struct {
 	Version          string                     `json:"version"`
 	Digest           string                     `json:"digest"`
 	DownloadURL      string                     `json:"download_url,omitempty"`
-	LocalPath        string                     `json:"local_path,omitempty"`
+	LocalPath        string                     `json:"-"`
 	Signature        string                     `json:"signature,omitempty"`
 	PublishedAt      time.Time                  `json:"published_at"`
 	Compatibility    *CatalogCompatibility      `json:"compatibility,omitempty"`

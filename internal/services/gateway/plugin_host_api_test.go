@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 type stubPluginAuth struct {
@@ -51,6 +54,23 @@ func (s *stubPluginHostStore) GetPluginConfig(_ context.Context, pluginID string
 		return PluginSelfConfig{}, ErrPluginNotFound
 	}
 	return s.cfg, nil
+}
+
+func (s *stubPluginHostStore) CreateBindToken(_ context.Context, _ string, req CreateBindTokenRequest) (CreateBindTokenResult, error) {
+	ttl := req.TTLSeconds
+	if ttl <= 0 {
+		ttl = 300
+	}
+	token := "bind-tok-" + strconv.FormatInt(req.MailboxID, 10)
+	exp := time.Now().UTC().Add(time.Duration(ttl) * time.Second)
+	s.bindTokens[token] = BindTokenPreview{
+		Token:           token,
+		MailboxID:       req.MailboxID,
+		Email:           "user@example.com",
+		DelegatedScopes: req.DelegatedScopes,
+		ExpiresAt:       exp,
+	}
+	return CreateBindTokenResult{Token: token, ExpiresAt: exp}, nil
 }
 
 func (s *stubPluginHostStore) PreviewBindToken(_ context.Context, _ string, token string) (BindTokenPreview, error) {
@@ -358,7 +378,26 @@ func TestPluginHostAPI_AuthAndLifecycle(t *testing.T) {
 		t.Fatalf("GET /self/config failed: %d %s", w.Code, w.Body.String())
 	}
 
-	// Bind token preview + consume + list + patch + delete.
+	// Bind token create + preview + consume + list + patch + delete.
+	reqCreate := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/plugin/v1/bind-tokens", strings.NewReader(`{"ttl_seconds":120}`))
+	reqCreate.Header.Set("Authorization", "Bearer tok-tg")
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("X-Urmail-Mailbox-ID", "77")
+	wCreate := httptest.NewRecorder()
+	r.ServeHTTP(wCreate, reqCreate)
+	if wCreate.Code != http.StatusOK {
+		t.Fatalf("create bind-token failed: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+	var created CreateBindTokenResult
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal created bind-token: %v", err)
+	}
+	if created.Token == "" || created.ExpiresAt.IsZero() {
+		t.Fatalf("unexpected created bind-token: %+v", created)
+	}
+	if w := doPluginReq(r, http.MethodPost, "/bind-tokens/preview", "tok-tg", map[string]string{"token": created.Token}); w.Code != http.StatusOK {
+		t.Fatalf("preview created failed: %d %s", w.Code, w.Body.String())
+	}
 	if w := doPluginReq(r, http.MethodPost, "/bind-tokens/preview", "tok-tg", map[string]string{"token": "bind-123"}); w.Code != http.StatusOK {
 		t.Fatalf("preview failed: %d %s", w.Code, w.Body.String())
 	}
@@ -561,5 +600,115 @@ func TestPluginHostAPI_ApprovalRespondVerification(t *testing.T) {
 		"token": "otp-valid", "external_subject": "tg:1001", "decision": "approve",
 	}); w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for expired challenge, got %d", w.Code)
+	}
+}
+
+type stubPluginGovernanceStore struct {
+	visible         map[int64]bool
+	grants          map[int64]plugin.MailboxPluginGrant
+	accountLinking  bool
+	delegatedScopes []string
+}
+
+func (g *stubPluginGovernanceStore) IsPluginVisibleToMailbox(_ context.Context, _ string, mailboxID int64) (bool, error) {
+	if g.visible == nil {
+		return true, nil
+	}
+	return g.visible[mailboxID], nil
+}
+
+func (g *stubPluginGovernanceStore) GetMailboxPluginGrant(_ context.Context, _ string, mailboxID int64) (plugin.MailboxPluginGrant, bool, error) {
+	if g.grants == nil {
+		return plugin.MailboxPluginGrant{}, false, nil
+	}
+	gr, ok := g.grants[mailboxID]
+	return gr, ok, nil
+}
+
+func (g *stubPluginGovernanceStore) GetPluginAccountLinkingPolicy(_ context.Context, _ string) (bool, []string, error) {
+	return g.accountLinking, g.delegatedScopes, nil
+}
+
+func TestPluginHostGovernanceIntersection(t *testing.T) {
+	store := newStubPluginHostStore(PluginSelfConfig{
+		PluginID:       "ext-app",
+		Version:        "1.0.0",
+		ApprovedScopes: []string{"mail:read", "ai:summarize"},
+		ContentPolicy:  ContentPolicySummary,
+	})
+	store.links[1] = PluginAccountLink{
+		ID:              1,
+		PluginID:        "ext-app",
+		MailboxID:       7,
+		ExternalSubject: "tg:7",
+		DelegatedScopes: []string{"mail:read", "ai:summarize"},
+		ContentPolicy:   ContentPolicySummary,
+	}
+
+	gov := &stubPluginGovernanceStore{
+		visible:         map[int64]bool{7: true, 8: true, 9: false},
+		grants:          make(map[int64]plugin.MailboxPluginGrant),
+		accountLinking:  true,
+		delegatedScopes: []string{"mail:read", "ai:summarize"},
+	}
+
+	r := newTestPluginHostRouter(PluginHostDeps{
+		Authenticator: &stubPluginAuth{
+			tokens: map[string]PluginIdentity{
+				"tok": {
+					PluginID:       "ext-app",
+					ApprovedScopes: []string{"mail:read", "ai:summarize"},
+				},
+			},
+		},
+		Store:      store,
+		Governance: gov,
+		Mail:       &stubPluginMailProxy{},
+		AI:         &stubPluginAI{},
+	})
+
+	// 1. Not visible -> 403 PLUGIN_NOT_VISIBLE
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/9/folders", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "PLUGIN_NOT_VISIBLE") {
+		t.Fatalf("expected 403 PLUGIN_NOT_VISIBLE, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. account_linking=true: legacy link without mailbox_plugin_grants row -> allowed (backward compat)
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for legacy link without grant row, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 3. account_linking=true: when mailbox_plugin_grants row exists with subset of scopes, enforce intersection
+	gov.grants[7] = plugin.MailboxPluginGrant{
+		PluginID:         "ext-app",
+		MailboxID:        7,
+		AddedToWorkspace: true,
+		GrantedScopes:    []string{"mail:read"},
+	}
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "DELEGATED_SCOPE_DENIED") {
+		t.Fatalf("expected 403 DELEGATED_SCOPE_DENIED when grant lacks ai:summarize, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 4. account_linking=false: no plugin_account_links required, only mailbox_plugin_grants
+	gov.accountLinking = false
+	gov.grants[8] = plugin.MailboxPluginGrant{
+		PluginID:         "ext-app",
+		MailboxID:        8,
+		AddedToWorkspace: true,
+		GrantedScopes:    []string{"mail:read"},
+	}
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/8/folders", "tok", nil); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for non-linking plugin with active grant, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 5. Revoked grant -> 403 PLUGIN_CONSENT_REVOKED
+	now := time.Now().UTC()
+	gov.grants[8] = plugin.MailboxPluginGrant{
+		PluginID:         "ext-app",
+		MailboxID:        8,
+		AddedToWorkspace: false,
+		RevokedAt:        &now,
+	}
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/8/folders", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "PLUGIN_CONSENT_REVOKED") {
+		t.Fatalf("expected 403 PLUGIN_CONSENT_REVOKED, got %d body=%s", w.Code, w.Body.String())
 	}
 }

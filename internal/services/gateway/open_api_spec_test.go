@@ -159,11 +159,12 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 			PluginHostHTTPClient: httpClient,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     role,
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"plugins:read", "plugins:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         role,
+					IsSuperAdmin: role == "platform_admin",
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -188,7 +189,7 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 		t.Fatalf("missing step-up status = %d, want 401: %s", rec1.Code, rec1.Body.String())
 	}
 
-	// 2. Valid step-up installs generic manifest.
+	// 2. Empty package_b64 is rejected with 400 PACKAGE_REQUIRED (legacy unsigned fallback removed).
 	reqInstall := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{
 		"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"manifest":{"id":"demo-bot","version":"1.0.0","actions":[{"id":"test","label_key":"k","kind":"primary"}],"config_schema":{"type":"object"}}
@@ -198,8 +199,18 @@ func TestOpenAPIPluginStepUpAndGenericRoutes(t *testing.T) {
 	reqInstall.Header.Set("Content-Type", "application/json")
 	recInstall := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recInstall, reqInstall)
-	if recInstall.Code != http.StatusCreated {
-		t.Fatalf("install status = %d, want 201: %s", recInstall.Code, recInstall.Body.String())
+	if recInstall.Code != http.StatusBadRequest || !strings.Contains(recInstall.Body.String(), "PACKAGE_REQUIRED") {
+		t.Fatalf("install without package_b64 status = %d, want 400 PACKAGE_REQUIRED: %s", recInstall.Code, recInstall.Body.String())
+	}
+	store.plugins["demo-bot"] = plugin.PluginRecord{
+		ID:      "demo-bot",
+		Version: "1.0.0",
+		Enabled: true,
+		Manifest: plugin.Manifest{
+			ID:      "demo-bot",
+			Version: "1.0.0",
+			Actions: []plugin.ActionManifest{{ID: "test", LabelKey: "k", Kind: "primary"}},
+		},
 	}
 
 	// 3. GET /plugins/:id/status returns generic status.

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // ScanLocalBundledDir scans dir for bundled *.urplug and *.urtheme packages,
@@ -52,6 +53,45 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 		raw, err := os.ReadFile(fullPath) // #nosec G304 -- path is constructed from validated os.ReadDir entry name
 		if err != nil {
 			return nil, fmt.Errorf("catalog: read bundled package %q: %w", fullPath, err)
+		}
+
+		if isTheme {
+			tpkg, err := theme.UnpackThemeArchive(raw)
+			if err != nil {
+				return nil, fmt.Errorf("catalog: unpack bundled theme %q: %w", fullPath, err)
+			}
+			itemName := tpkg.Manifest.Name
+			if itemName == "" {
+				itemName = tpkg.Manifest.ID
+			}
+			eff := tpkg.Manifest.EffectiveCompatibility()
+			rel := ReleaseEntry{
+				Version:   tpkg.Manifest.Version,
+				Digest:    tpkg.Digest,
+				LocalPath: fullPath,
+				Signature: tpkg.Signature,
+				Compatibility: &CatalogCompatibility{
+					WebmailAPI:    eff.WebmailAPI,
+					ThemeSDK:      eff.ThemeSDK,
+					UrmailVersion: eff.UrmailVersion,
+					TestedUpTo:    eff.TestedUpTo,
+				},
+			}
+			if idx, ok := themeIdx[tpkg.Manifest.ID]; ok {
+				out.Themes[idx].Releases = append(out.Themes[idx].Releases, rel)
+			} else {
+				themeIdx[tpkg.Manifest.ID] = len(out.Themes)
+				out.Themes = append(out.Themes, CatalogItem{
+					ID:          tpkg.Manifest.ID,
+					Name:        itemName,
+					Kind:        KindTheme,
+					ThemeType:   tpkg.Manifest.ThemeType,
+					Publisher:   tpkg.Manifest.Publisher,
+					Description: tpkg.Manifest.Description,
+					Releases:    []ReleaseEntry{rel},
+				})
+			}
+			continue
 		}
 
 		pkg, err := plugin.UnpackArchive(raw)

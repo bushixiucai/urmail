@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -183,6 +184,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
+	pluginSvc.SetConfigPepper(pepper)
 	coreVer := normalizeCoreVersion(opts.CoreVersion)
 	pluginSvc.SetCoreVersion(coreVer)
 	themeStore := theme.NewPGStore(platformPool)
@@ -197,6 +199,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 	seedBundledPluginsIfEmpty(ctx, logger, pluginSvc, bundledDir)
 	catalogSvc := catalog.NewService(catalog.NewPGStore(platformPool), nil)
+	catalogSvc.SetPublisherRevocationChecker(&pgPublisherRevocationChecker{pool: platformPool})
 
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
 		Store: marketplace.NewPGStore(pool),
@@ -356,7 +359,16 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		PluginConfigPepper: pepper,
 		PluginHostBaseURL:  pluginHostBaseURL,
 		PluginHost:         pluginHostDeps,
-		IdempotencyStore:   &pgIdempotencyStore{pool: platformPool},
+		PluginHostControl: &PluginHostControlDeps{
+			InternalSecret: pluginInternalSecretStr,
+			Store: &pgPluginHostControlStore{
+				pool:           platformPool,
+				pepper:         pepper,
+				cipher:         cipher,
+				internalSecret: pluginInternalSecretStr,
+			},
+		},
+		IdempotencyStore: &pgIdempotencyStore{pool: platformPool},
 		RateLimiter: ratelimit.NewDualLimiter(ratelimit.Config{
 			CredentialLimit: 600,
 			TenantLimit:     6000,
@@ -505,6 +517,45 @@ func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string
 	}, nil
 }
 
+func (s *pgPluginHostStore) CreateBindToken(ctx context.Context, pluginID string, req CreateBindTokenRequest) (CreateBindTokenResult, error) {
+	if s.plugins == nil {
+		return CreateBindTokenResult{}, ErrPluginNotFound
+	}
+	tokBytes := make([]byte, 24)
+	if _, err := rand.Read(tokBytes); err != nil {
+		return CreateBindTokenResult{}, err
+	}
+	plainToken := hex.EncodeToString(tokBytes)
+	sum := sha256.Sum256([]byte(plainToken))
+	tokenHash := hex.EncodeToString(sum[:])
+
+	ttl := req.TTLSeconds
+	if ttl <= 0 {
+		ttl = 300
+	}
+	expiresAt := time.Now().UTC().Add(time.Duration(ttl) * time.Second)
+
+	scopes := req.DelegatedScopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	rec, err := s.plugins.CreateBindToken(ctx, plugin.BindTokenRecord{
+		TokenHash:       tokenHash,
+		TenantID:        1,
+		PluginID:        pluginID,
+		MailboxID:       req.MailboxID,
+		DelegatedScopes: scopes,
+		ExpiresAt:       expiresAt,
+	})
+	if err != nil {
+		return CreateBindTokenResult{}, err
+	}
+	return CreateBindTokenResult{
+		Token:     plainToken,
+		ExpiresAt: rec.ExpiresAt,
+	}, nil
+}
+
 func (s *pgPluginHostStore) PreviewBindToken(ctx context.Context, pluginID, rawToken string) (BindTokenPreview, error) {
 	sum := sha256.Sum256([]byte(rawToken))
 	tok, err := s.plugins.PreviewBindToken(ctx, 1, hex.EncodeToString(sum[:]))
@@ -574,9 +625,12 @@ func (s *pgPluginHostStore) enrichAccountLink(ctx context.Context, link PluginAc
 	return link
 }
 
-func (s *pgPluginHostStore) CancelBindToken(ctx context.Context, _ string, rawToken string) error {
+func (s *pgPluginHostStore) CancelBindToken(ctx context.Context, pluginID string, rawToken string) error {
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrPluginInvalidToken
+	}
 	sum := sha256.Sum256([]byte(rawToken))
-	return s.plugins.CancelBindToken(ctx, 1, hex.EncodeToString(sum[:]))
+	return s.plugins.CancelBindTokenForPlugin(ctx, 1, pluginID, hex.EncodeToString(sum[:]))
 }
 
 func (s *pgPluginHostStore) ListAccountLinks(ctx context.Context, pluginID string, filter AccountLinkFilter) ([]PluginAccountLink, error) {
@@ -606,23 +660,53 @@ func (s *pgPluginHostStore) GetActiveMailboxLink(ctx context.Context, pluginID s
 	return s.enrichAccountLink(ctx, mapAccountLink(recs[0])), nil
 }
 
-func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, _ string, linkID int64, patch AccountLinkPatch) (PluginAccountLink, error) {
+func (s *pgPluginHostStore) UpdateAccountLink(ctx context.Context, pluginID string, linkID int64, patch AccountLinkPatch) (PluginAccountLink, error) {
+	if strings.TrimSpace(pluginID) == "" {
+		return PluginAccountLink{}, ErrPluginNotFound
+	}
 	var prefsRaw []byte
 	if patch.Preferences != nil {
 		prefsRaw, _ = json.Marshal(patch.Preferences)
 	}
-	rec, err := s.plugins.UpdateAccountLink(ctx, 1, linkID, prefsRaw, patch.IsActiveSelection)
+	rec, err := s.plugins.UpdateAccountLinkForPlugin(ctx, 1, pluginID, linkID, prefsRaw, patch.IsActiveSelection)
 	if err != nil {
 		return PluginAccountLink{}, ErrPluginNotFound
 	}
 	return s.enrichAccountLink(ctx, mapAccountLink(rec)), nil
 }
 
-func (s *pgPluginHostStore) DeleteAccountLink(ctx context.Context, _ string, linkID int64) error {
-	if err := s.plugins.RevokeAccountLink(ctx, 1, linkID); err != nil {
+func (s *pgPluginHostStore) DeleteAccountLink(ctx context.Context, pluginID string, linkID int64) error {
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrPluginNotFound
+	}
+	if err := s.plugins.RevokeAccountLinkForPlugin(ctx, 1, pluginID, linkID); err != nil {
 		return ErrPluginNotFound
 	}
 	return nil
+}
+
+type pgPublisherRevocationChecker struct {
+	pool *pgxpool.Pool
+}
+
+func (c *pgPublisherRevocationChecker) IsPublisherRevoked(ctx context.Context, publisher string) (bool, error) {
+	if c == nil || c.pool == nil || strings.TrimSpace(publisher) == "" {
+		return false, nil
+	}
+	var revoked bool
+	err := c.pool.QueryRow(ctx,
+		`SELECT revoked_at IS NOT NULL
+		 FROM integration.plugin_trusted_publishers
+		 WHERE publisher = $1`,
+		publisher,
+	).Scan(&revoked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return revoked, nil
 }
 
 func (s *pgPluginHostStore) ListKV(ctx context.Context, pluginID, prefix string) ([]PluginKVEntry, error) {
@@ -665,7 +749,33 @@ func (s *pgPluginHostStore) DeleteKV(ctx context.Context, pluginID, key string) 
 	return s.plugins.KVDelete(ctx, pluginID, key)
 }
 
-func (s *pgPluginHostStore) AckEventDelivery(_ context.Context, _, _ string) error {
+func (s *pgPluginHostStore) AckEventDelivery(ctx context.Context, pluginID, deliveryID string) error {
+	if s == nil || s.pool == nil {
+		return nil
+	}
+	var hasTable bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('integration.plugin_event_deliveries') IS NOT NULL`).Scan(&hasTable); err != nil {
+		return err
+	}
+	if !hasTable {
+		return nil
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(deliveryID), 10, 64)
+	if err != nil {
+		return ErrPluginInvalidToken
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE integration.plugin_event_deliveries
+		 SET status = 'acked', acked_at = now(), updated_at = now()
+		 WHERE id = $1 AND plugin_id = $2`,
+		id, pluginID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPluginNotFound
+	}
 	return nil
 }
 
@@ -1409,16 +1519,33 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 		themeSvc = s.openAPI.Themes
 	}
 	if themeSvc != nil {
-		tres, err := themeSvc.ReconcileBootCompatibility(ctx, core)
+		var thHooks theme.CompatReconcileHooks
+		if s.openAPI != nil {
+			bundledDir := strings.TrimSpace(s.openAPI.BundledPluginsDir)
+			if bundledDir == "" {
+				bundledDir = catalog.DefaultBundledDir
+			}
+			thHooks = &themeBootCompatHooks{
+				bootCompatHooks: &bootCompatHooks{
+					pool:       s.platformPool,
+					auditor:    s.openAPI.PluginAuditor,
+					catalog:    s.openAPI.Catalog,
+					bundledDir: bundledDir,
+					logger:     s.logger,
+				},
+			}
+		}
+		tres, err := themeSvc.ReconcileThemes(ctx, core, thHooks)
 		if err != nil {
 			return err
 		}
-		if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0) {
+		if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0 || len(tres.AutoUpgraded) > 0) {
 			s.logger.Info("boot theme compatibility check completed",
 				zap.String("core_version", coreVer),
 				zap.Int("checked", tres.CheckedCount),
 				zap.Strings("disabled", tres.DisabledIDs),
 				zap.Strings("restored", tres.RestoredIDs),
+				zap.Strings("auto_upgraded", tres.AutoUpgraded),
 			)
 		}
 	}
@@ -1464,15 +1591,52 @@ func (h *bootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl p
 	return archiveBytes, upd.Release.Version, true, nil
 }
 
+type themeBootCompatHooks struct {
+	*bootCompatHooks
+}
+
+var _ theme.CompatAutoUpdateHooks = (*themeBootCompatHooks)(nil)
+
+func (h *themeBootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, t theme.ThemeRecord, core contracts.CoreContracts) ([]byte, string, bool, error) {
+	if h == nil || h.bootCompatHooks == nil || h.catalog == nil {
+		return nil, "", false, nil
+	}
+	bundledDir := strings.TrimSpace(h.bundledDir)
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
+	updates, err := h.catalog.AvailableUpdates(ctx, []catalog.InstalledSummary{{
+		ID:           t.ID,
+		Kind:         catalog.KindTheme,
+		Version:      t.ActiveVersion,
+		Incompatible: true,
+	}}, core, bundledDir)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if len(updates) == 0 {
+		return nil, "", false, nil
+	}
+	upd := updates[0]
+	archiveBytes, err := h.catalog.DownloadRelease(ctx, upd.Release)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return archiveBytes, upd.Release.Version, true, nil
+}
+
 func (h *bootCompatHooks) UpsertAlert(ctx context.Context, alertKey, _ /* severity */, _ /* summary */ string, _ any) error {
 	if h == nil || h.pool == nil {
 		return nil
 	}
 	kind := "plugin_compatibility"
-	if strings.HasPrefix(alertKey, "hook_stage_safe_mode:") {
+	switch {
+	case strings.HasPrefix(alertKey, "hook_stage_safe_mode:"):
 		kind = "hook_stage_safe_mode"
-	} else if strings.HasPrefix(alertKey, "plugin_incompatible:") {
+	case strings.HasPrefix(alertKey, "plugin_incompatible:"):
 		kind = "plugin_incompatible"
+	case strings.HasPrefix(alertKey, "theme_incompatible:"):
+		kind = "theme_incompatible"
 	}
 	_, err := h.pool.Exec(ctx,
 		`INSERT INTO public.operational_alerts (alert_key, kind, state)
@@ -1607,7 +1771,7 @@ type pgPluginClientBinder struct {
 	oauth *oauth.Service
 }
 
-func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (string, error) {
+func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (string, string, error) {
 	resp, err := b.oauth.RegisterInternalClient(ctx, oauth.DynamicClientRegistrationRequest{
 		TenantID:                &tenantID,
 		ClientName:              "plugin:" + pluginID,
@@ -1616,9 +1780,9 @@ func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, p
 		TokenEndpointAuthMethod: "client_secret_basic",
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return resp.Client.ClientID, nil
+	return resp.Client.ClientID, resp.ClientSecret, nil
 }
 
 func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http.Request) (*principal.Principal, error) {

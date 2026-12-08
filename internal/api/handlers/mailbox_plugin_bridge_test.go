@@ -186,6 +186,10 @@ func TestMailboxPluginBridgeCapabilityResolution(t *testing.T) {
 	resolver := &stubPluginResolver{
 		mailboxDomainID: 10,
 		mailboxDomain:   "example.com",
+		plugins: map[string]plugin.PluginRecord{
+			"ai-fallback": {ID: "ai-fallback", Enabled: true, Status: plugin.StatusRunning},
+			"ai-primary":  {ID: "ai-primary", Enabled: true, Status: plugin.StatusRunning},
+		},
 		capabilities: map[string][]plugin.CapabilityProviderRecord{
 			"ai.assistant@1": {
 				{PluginID: "ai-fallback", Capability: "ai.assistant@1", IsDefault: false, Priority: 1, Enabled: true},
@@ -260,8 +264,8 @@ func TestHandleGenericPluginOAuthCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse Location %q: %v", loc, err)
 	}
-	if parsed.Path != "/webmail/" {
-		t.Fatalf("expected /webmail/ path, got %q", parsed.Path)
+	if parsed.Path != "/workspace/mail" {
+		t.Fatalf("expected /workspace/mail path, got %q", parsed.Path)
 	}
 	q := parsed.Query()
 	if q.Get("plugin_oauth_id") != "ext-mail" || q.Get("code") != "abc" || q.Get("state") != "xyz" {
@@ -274,5 +278,135 @@ func TestHandleGenericPluginOAuthCallback(t *testing.T) {
 	r.ServeHTTP(recBad, reqBad)
 	if recBad.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid slug, got %d", recBad.Code)
+	}
+}
+
+func TestMailboxPluginBridgeGovernanceEnforcement(t *testing.T) {
+	respBytes, _ := json.Marshal(plugingo.HTTPResponse{
+		Status:  http.StatusOK,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		BodyB64: base64.StdEncoding.EncodeToString([]byte(`{"ok":true}`)),
+	})
+
+	resolver := &stubPluginResolver{
+		plugins: map[string]plugin.PluginRecord{
+			"ai-ext": {
+				ID:             "ai-ext",
+				Enabled:        true,
+				Status:         plugin.StatusRunning,
+				ApprovedScopes: []string{"mail:read"},
+				Manifest: plugin.Manifest{
+					Name:            "AI Assistant",
+					DelegatedScopes: []string{"mail:read"},
+				},
+			},
+			"hidden-ext": {
+				ID:      "hidden-ext",
+				Enabled: true,
+				Status:  plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					Name: "Hidden Ext",
+				},
+			},
+		},
+		capabilities: map[string][]plugin.CapabilityProviderRecord{
+			"ai.summarize": {
+				{PluginID: "ai-ext", Capability: "ai.summarize", Enabled: true, IsDefault: true},
+			},
+		},
+		mailboxDomainID: 10,
+		mailboxDomain:   "example.com",
+	}
+
+	access := newStubWorkspaceAccessStore()
+	access.policies["hidden-ext"] = plugin.VisibilityPolicy{
+		PluginID:       "hidden-ext",
+		VisibilityMode: plugin.VisibilityDomains,
+		DomainIDs:      []int64{999},
+	}
+
+	h := &MailboxPluginBridgeHandler{
+		PluginHostBaseURL: "http://plugin-host.invalid",
+		InternalSecret:    "bridge-secret-gov",
+		PluginResolver:    resolver,
+		AccessStore:       access,
+		HTTPClient: &http.Client{
+			Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader(respBytes)),
+					Header:     make(http.Header),
+				}, nil
+			}),
+		},
+	}
+	r := setupBridgeRouter(h)
+
+	// 1. Visibility policy denial -> 403 PLUGIN_NOT_VISIBLE
+	reqHidden := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/hidden-ext/rpc/items", nil)
+	recHidden := httptest.NewRecorder()
+	r.ServeHTTP(recHidden, reqHidden)
+	if recHidden.Code != http.StatusForbidden || !strings.Contains(recHidden.Body.String(), "PLUGIN_NOT_VISIBLE") {
+		t.Fatalf("expected 403 PLUGIN_NOT_VISIBLE, got %d body=%s", recHidden.Code, recHidden.Body.String())
+	}
+
+	// 2. Action endpoint without consent -> 403 PLUGIN_CONSENT_REQUIRED with structured metadata
+	reqNoConsent := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/plugins/ai-ext/rpc/assist", strings.NewReader(`{}`))
+	recNoConsent := httptest.NewRecorder()
+	r.ServeHTTP(recNoConsent, reqNoConsent)
+	if recNoConsent.Code != http.StatusForbidden || !strings.Contains(recNoConsent.Body.String(), "PLUGIN_CONSENT_REQUIRED") {
+		t.Fatalf("expected 403 PLUGIN_CONSENT_REQUIRED, got %d body=%s", recNoConsent.Code, recNoConsent.Body.String())
+	}
+	if !strings.Contains(recNoConsent.Body.String(), `"plugin_id":"ai-ext"`) || !strings.Contains(recNoConsent.Body.String(), `"plugin_name":"AI Assistant"`) {
+		t.Fatalf("expected structured consent metadata, got %s", recNoConsent.Body.String())
+	}
+
+	// 3. Capability RPC without consent -> 403 PLUGIN_CONSENT_REQUIRED
+	reqCapNoConsent := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/capabilities/ai.summarize/run", strings.NewReader(`{}`))
+	recCapNoConsent := httptest.NewRecorder()
+	r.ServeHTTP(recCapNoConsent, reqCapNoConsent)
+	if recCapNoConsent.Code != http.StatusForbidden || !strings.Contains(recCapNoConsent.Body.String(), "PLUGIN_CONSENT_REQUIRED") {
+		t.Fatalf("expected 403 PLUGIN_CONSENT_REQUIRED on capability RPC, got %d body=%s", recCapNoConsent.Code, recCapNoConsent.Body.String())
+	}
+
+	// 4. Read-only bootstrap/consent endpoints are allowed before grant
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/mailbox/plugins/ai-ext/rpc/status"},
+		{http.MethodGet, "/api/v1/mailbox/plugins/ai-ext/rpc/consent"},
+		{http.MethodGet, "/api/v1/mailbox/plugins/ai-ext/rpc/target"},
+		{http.MethodGet, "/api/v1/mailbox/plugins/ai-ext/rpc/models"},
+		{http.MethodPost, "/api/v1/mailbox/plugins/ai-ext/rpc/consent"},
+	} {
+		reqBoot := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+		recBoot := httptest.NewRecorder()
+		r.ServeHTTP(recBoot, reqBoot)
+		if recBoot.Code != http.StatusOK {
+			t.Fatalf("%s %s: expected 200 without grant, got %d body=%s", tc.method, tc.path, recBoot.Code, recBoot.Body.String())
+		}
+	}
+
+	// 5. After grant -> action & capability RPC succeed
+	if _, err := access.GrantScopes(context.Background(), 1, 42, "ai-ext", []string{"mail:read"}); err != nil {
+		t.Fatalf("GrantScopes: %v", err)
+	}
+	reqGranted := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/capabilities/ai.summarize/run", strings.NewReader(`{}`))
+	recGranted := httptest.NewRecorder()
+	r.ServeHTTP(recGranted, reqGranted)
+	if recGranted.Code != http.StatusOK {
+		t.Fatalf("expected 200 after grant, got %d body=%s", recGranted.Code, recGranted.Body.String())
+	}
+
+	// 6. After revoke -> 403 PLUGIN_CONSENT_REVOKED (even on /status)
+	if err := access.RevokeGrant(context.Background(), 1, 42, "ai-ext"); err != nil {
+		t.Fatalf("RevokeGrant: %v", err)
+	}
+	reqRevoked := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/ai-ext/rpc/status", nil)
+	recRevoked := httptest.NewRecorder()
+	r.ServeHTTP(recRevoked, reqRevoked)
+	if recRevoked.Code != http.StatusForbidden || !strings.Contains(recRevoked.Body.String(), "PLUGIN_CONSENT_REVOKED") {
+		t.Fatalf("expected 403 PLUGIN_CONSENT_REVOKED, got %d body=%s", recRevoked.Code, recRevoked.Body.String())
 	}
 }

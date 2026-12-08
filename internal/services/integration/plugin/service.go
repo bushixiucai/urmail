@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,32 +73,33 @@ func (e *CompatibilityError) Unwrap() error {
 
 // PluginRecord represents a row in integration.plugins.
 type PluginRecord struct { //nolint:revive // public API type name kept for compatibility
-	ID                       string                         `json:"id"`
-	Version                  string                         `json:"version"`
-	ActiveVersion            string                         `json:"active_version,omitempty"`
-	ImageDigest              string                         `json:"image_digest"`
-	Manifest                 Manifest                       `json:"manifest"`
-	Publisher                string                         `json:"publisher,omitempty"`
-	ApprovedByOperator       bool                           `json:"approved_by_operator"`
-	Enabled                  bool                           `json:"enabled"`
-	ApprovedScopes           []string                       `json:"approved_scopes,omitempty"`
-	ApprovedHosts            []string                       `json:"approved_hosts,omitempty"`
-	ApprovedHostCapabilities []string                       `json:"approved_host_capabilities,omitempty"`
-	ApprovedHooks            []HookManifest                 `json:"approved_hooks,omitempty"`
-	OAuthClientID            string                         `json:"oauth_client_id,omitempty"`
-	Status                   string                         `json:"status,omitempty"`
-	LastError                string                         `json:"last_error,omitempty"`
-	IncompatibleReason       *contracts.CompatibilityReport `json:"incompatible_reason,omitempty"`
-	CheckedCoreVersion       string                         `json:"checked_core_version,omitempty"`
-	WasEnabledBeforeIncompat bool                           `json:"was_enabled_before_incompat,omitempty"`
-	DomainScope              string                         `json:"domain_scope,omitempty"`
-	DomainIDs                []int64                        `json:"domain_ids,omitempty"`
-	AutoUpdate               bool                           `json:"auto_update,omitempty"`
-	SafeModeAckAt            *time.Time                     `json:"safe_mode_ack_at,omitempty"`
-	WarningUntested          bool                           `json:"warning_untested,omitempty"`
-	PendingPermissionDiff    *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
-	InstalledAt              time.Time                      `json:"installed_at"`
-	UpdatedAt                time.Time                      `json:"updated_at,omitempty"`
+	ID                         string                         `json:"id"`
+	Version                    string                         `json:"version"`
+	ActiveVersion              string                         `json:"active_version,omitempty"`
+	ImageDigest                string                         `json:"image_digest"`
+	Manifest                   Manifest                       `json:"manifest"`
+	Publisher                  string                         `json:"publisher,omitempty"`
+	ApprovedByOperator         bool                           `json:"approved_by_operator"`
+	Enabled                    bool                           `json:"enabled"`
+	ApprovedScopes             []string                       `json:"approved_scopes,omitempty"`
+	ApprovedHosts              []string                       `json:"approved_hosts,omitempty"`
+	ApprovedHostCapabilities   []string                       `json:"approved_host_capabilities,omitempty"`
+	ApprovedHooks              []HookManifest                 `json:"approved_hooks,omitempty"`
+	OAuthClientID              string                         `json:"oauth_client_id,omitempty"`
+	OAuthClientSecretEncrypted string                         `json:"-"`
+	Status                     string                         `json:"status,omitempty"`
+	LastError                  string                         `json:"last_error,omitempty"`
+	IncompatibleReason         *contracts.CompatibilityReport `json:"incompatible_reason,omitempty"`
+	CheckedCoreVersion         string                         `json:"checked_core_version,omitempty"`
+	WasEnabledBeforeIncompat   bool                           `json:"was_enabled_before_incompat,omitempty"`
+	DomainScope                string                         `json:"domain_scope,omitempty"`
+	DomainIDs                  []int64                        `json:"domain_ids,omitempty"`
+	AutoUpdate                 bool                           `json:"auto_update,omitempty"`
+	SafeModeAckAt              *time.Time                     `json:"safe_mode_ack_at,omitempty"`
+	WarningUntested            bool                           `json:"warning_untested,omitempty"`
+	PendingPermissionDiff      *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
+	InstalledAt                time.Time                      `json:"installed_at"`
+	UpdatedAt                  time.Time                      `json:"updated_at,omitempty"`
 }
 
 // CapabilityProviderRecord represents a plugin capability provider joined with plugin metadata.
@@ -120,21 +122,26 @@ type HookStageSafeModeRecord struct {
 	AckedAt   *time.Time      `json:"acked_at,omitempty"`
 }
 
-// UpgradePreflightItem describes compatibility impact on a single installed plugin for a target core version.
+// UpgradePreflightItem describes compatibility impact on a single installed plugin or theme for a target core version.
 type UpgradePreflightItem struct {
-	PluginID         string                        `json:"plugin_id"`
+	Kind             string                        `json:"kind,omitempty"`
+	PluginID         string                        `json:"plugin_id,omitempty"`
+	ThemeID          string                        `json:"theme_id,omitempty"`
 	Version          string                        `json:"version"`
 	CurrentStatus    string                        `json:"current_status"`
 	Report           contracts.CompatibilityReport `json:"report"`
 	AvailableVersion string                        `json:"available_version,omitempty"`
 }
 
-// UpgradePreflightReport summarizes plugin compatibility for a planned core upgrade.
+// UpgradePreflightReport summarizes plugin and theme compatibility for a planned core upgrade.
 type UpgradePreflightReport struct {
-	TargetVersion    string                 `json:"target_version"`
-	Compatible       []UpgradePreflightItem `json:"compatible,omitempty"`
-	WillDisable      []UpgradePreflightItem `json:"will_disable,omitempty"`
-	AvailableUpdates []UpgradePreflightItem `json:"available_updates,omitempty"`
+	TargetVersion         string                 `json:"target_version"`
+	Compatible            []UpgradePreflightItem `json:"compatible,omitempty"`
+	WillDisable           []UpgradePreflightItem `json:"will_disable,omitempty"`
+	AvailableUpdates      []UpgradePreflightItem `json:"available_updates,omitempty"`
+	ThemeCompatible       []UpgradePreflightItem `json:"theme_compatible,omitempty"`
+	ThemeWillDisable      []UpgradePreflightItem `json:"theme_will_disable,omitempty"`
+	ThemeAvailableUpdates []UpgradePreflightItem `json:"theme_available_updates,omitempty"`
 }
 
 // InstallPackageOptions controls compatibility enforcement during package installation.
@@ -188,6 +195,7 @@ type PackageRecord struct {
 	Publisher    string    `json:"publisher"`
 	Manifest     Manifest  `json:"manifest"`
 	InstalledAt  time.Time `json:"installed_at"`
+	StagedOnly   bool      `json:"-"`
 }
 
 // TrustedPublisherRecord represents a row in integration.plugin_trusted_publishers.
@@ -299,7 +307,12 @@ type UISlotRecord struct {
 
 // ClientBinder mints a dedicated (plugin x tenant) OAuth client_credentials binding.
 type ClientBinder interface {
-	BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (oauthClientID string, err error)
+	BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (oauthClientID string, oauthClientSecret string, err error)
+}
+
+// OAuthSecretStore is an optional Store extension for persisting encrypted per-plugin OAuth client secrets.
+type OAuthSecretStore interface {
+	SetPluginOAuthCredentials(ctx context.Context, pluginID, oauthClientID, oauthClientSecretEncrypted string) error
 }
 
 // Store abstracts persistence for plugins.
@@ -355,11 +368,32 @@ type V2Store interface {
 	RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error)
 }
 
+// PluginScopedLinkStore enforces plugin_id ownership on account link and bind token mutations.
+type PluginScopedLinkStore interface { //nolint:revive // exported interface name preserved for store implementations
+	UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error)
+	RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64) error
+	CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error
+}
+
+// ApprovalAwareEnableStore persists explicit approved_host_capabilities and approved_hooks on enable.
+type ApprovalAwareEnableStore interface {
+	SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error)
+}
+
+// EnablePluginOptions configures explicit operator approvals when enabling a plugin.
+type EnablePluginOptions struct {
+	ApprovedScopes           []string
+	ApprovedHosts            []string
+	ApprovedHostCapabilities []string
+	ApprovedHooks            []HookManifest
+}
+
 // Service manages operator plugin lifecycle and tenant enablement/configuration.
 type Service struct {
-	store       Store
-	binder      ClientBinder
-	coreVersion string
+	store        Store
+	binder       ClientBinder
+	coreVersion  string
+	configPepper string
 }
 
 // NewService constructs a plugin Service.
@@ -383,6 +417,14 @@ func (s *Service) SetCoreVersion(v string) {
 		return
 	}
 	s.coreVersion = strings.TrimSpace(v)
+}
+
+// SetConfigPepper sets the server pepper used to encrypt/decrypt per-plugin OAuth secrets.
+func (s *Service) SetConfigPepper(pepper string) {
+	if s == nil {
+		return
+	}
+	s.configPepper = strings.TrimSpace(pepper)
 }
 
 // CoreContracts returns the core contract registry for the configured core version (defaulting to "1.0.0").
@@ -554,6 +596,13 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		return PackageRecord{}, prevErr
 	}
 
+	var liveUpgradeDiff contracts.PermissionDiff
+	liveUpgradeNeedsReapproval := false
+	if report.Compatible && hasPrev && prev.Enabled {
+		liveUpgradeDiff = contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
+		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion()
+	}
+
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
 		PluginID:     pkg.Manifest.ID,
 		Version:      pkg.Manifest.Version,
@@ -563,6 +612,7 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		Publisher:    publisher,
 		Manifest:     pkg.Manifest,
 		InstalledAt:  time.Now().UTC(),
+		StagedOnly:   liveUpgradeNeedsReapproval,
 	})
 	if err != nil {
 		return PackageRecord{}, err
@@ -580,6 +630,22 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 				IncompatibleReason:        &repCopy,
 				CheckedCoreVersion:        core.UrmailVersion,
 				WasEnabledBeforeIncompat:  wasEnabled,
+				SyncSubscriptionsAndHooks: true,
+			}); err != nil {
+				return PackageRecord{}, err
+			}
+		}
+		return savedPkg, nil
+	}
+
+	if liveUpgradeNeedsReapproval {
+		if hasCompatStore {
+			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
+				Status:                    StatusPendingReapproval,
+				Enabled:                   false,
+				IncompatibleReason:        nil,
+				CheckedCoreVersion:        core.UrmailVersion,
+				WasEnabledBeforeIncompat:  true,
 				SyncSubscriptionsAndHooks: true,
 			}); err != nil {
 				return PackageRecord{}, err
@@ -671,12 +737,32 @@ func (s *Service) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	if !versionPattern.MatchString(targetVersion) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid version %q", ErrInvalidManifest, targetVersion)
 	}
+	pkg, err := vs.GetPackage(ctx, pluginID, targetVersion)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	report := evaluateManifestCompat(s.CoreContracts(), pkg.Manifest)
+	if !report.Compatible {
+		return PluginRecord{}, &CompatibilityError{
+			PluginID: pluginID,
+			Report:   report,
+		}
+	}
 	return vs.RollbackPlugin(ctx, pluginID, targetVersion)
 }
 
 // EnablePlugin approves and enables a plugin with the given approved scopes and
 // allowed hosts, minting a dedicated per-plugin OAuth client_credentials client.
 func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedScopes, approvedHosts []string) (PluginRecord, error) {
+	return s.EnablePluginWithOptions(ctx, pluginID, EnablePluginOptions{
+		ApprovedScopes: approvedScopes,
+		ApprovedHosts:  approvedHosts,
+	})
+}
+
+// EnablePluginWithOptions approves and enables a plugin with explicit scope, host,
+// host capability, and hook approvals after verifying Check 1 compatibility.
+func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, opts EnablePluginOptions) (PluginRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
@@ -689,17 +775,25 @@ func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedSco
 		return PluginRecord{}, err
 	}
 
+	report := evaluateManifestCompat(s.CoreContracts(), p.Manifest)
+	if !report.Compatible {
+		return PluginRecord{}, &CompatibilityError{
+			PluginID: pluginID,
+			Report:   report,
+		}
+	}
+
 	allDeclaredScopes := make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))
 	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.Scopes...)
 	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.DelegatedScopes...)
 
-	effectiveRequestedScopes := approvedScopes
+	effectiveRequestedScopes := opts.ApprovedScopes
 	if len(effectiveRequestedScopes) == 0 && p.ApprovedByOperator && len(p.ApprovedScopes) > 0 {
 		effectiveRequestedScopes = p.ApprovedScopes
 	}
 	scopes := intersectStringSlice(allDeclaredScopes, effectiveRequestedScopes)
 
-	effectiveRequestedHosts := approvedHosts
+	effectiveRequestedHosts := opts.ApprovedHosts
 	if len(effectiveRequestedHosts) == 0 && p.ApprovedByOperator && len(p.ApprovedHosts) > 0 {
 		effectiveRequestedHosts = p.ApprovedHosts
 	}
@@ -710,18 +804,78 @@ func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedSco
 		hosts = intersectStringSlice(p.Manifest.AllowedHosts, effectiveRequestedHosts)
 	}
 
-	clientID := p.OAuthClientID
-	if clientID == "" {
-		clientID, err = s.binder.BindClient(ctx, 1, pluginID, scopes)
-		if err != nil {
-			return PluginRecord{}, fmt.Errorf("plugin: bind oauth client: %w", err)
-		}
-		if clientID == "" {
-			return PluginRecord{}, errors.New("plugin: client binder returned empty oauth client id")
-		}
+	declaredHostCaps := p.Manifest.EffectiveHostCapabilities()
+	var effHostCaps []string
+	switch {
+	case opts.ApprovedHostCapabilities != nil:
+		effHostCaps = intersectStringSlice(declaredHostCaps, opts.ApprovedHostCapabilities)
+	case p.ApprovedByOperator && len(p.ApprovedHostCapabilities) > 0:
+		effHostCaps = intersectStringSlice(declaredHostCaps, p.ApprovedHostCapabilities)
+	default:
+		effHostCaps = slices.Clone(declaredHostCaps)
+	}
+	if effHostCaps == nil {
+		effHostCaps = []string{}
 	}
 
+	var effHooks []HookManifest
+	if opts.ApprovedHooks != nil {
+		allowedStages := make(map[string]struct{}, len(opts.ApprovedHooks))
+		for _, h := range opts.ApprovedHooks {
+			allowedStages[h.Stage] = struct{}{}
+		}
+		for _, mh := range p.Manifest.Hooks {
+			if _, ok := allowedStages[mh.Stage]; ok {
+				effHooks = append(effHooks, mh)
+			}
+		}
+	} else {
+		effHooks = slices.Clone(p.Manifest.Hooks)
+	}
+	if effHooks == nil {
+		effHooks = []HookManifest{}
+	}
+
+	clientID, _, err := s.ensureOAuthCredentials(ctx, p, scopes)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
+	if aw, ok := vs.(ApprovalAwareEnableStore); ok {
+		return aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, clientID)
+	}
 	return vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
+}
+
+func (s *Service) ensureOAuthCredentials(ctx context.Context, p PluginRecord, scopes []string) (string, bool, error) {
+	if p.OAuthClientID != "" && p.OAuthClientSecretEncrypted != "" {
+		return p.OAuthClientID, false, nil
+	}
+	// If OAuthClientID is already set and no configPepper is configured (e.g. unit tests without pepper),
+	// keep the existing clientID without re-minting unnecessarily unless secret is required.
+	if p.OAuthClientID != "" && strings.TrimSpace(s.configPepper) == "" {
+		return p.OAuthClientID, false, nil
+	}
+	clientID, clientSecret, err := s.binder.BindClient(ctx, 1, p.ID, scopes)
+	if err != nil {
+		return "", false, fmt.Errorf("plugin: bind oauth client: %w", err)
+	}
+	if clientID == "" {
+		return "", false, errors.New("plugin: client binder returned empty oauth client id")
+	}
+	var encryptedSecret string
+	if strings.TrimSpace(clientSecret) != "" && strings.TrimSpace(s.configPepper) != "" {
+		encryptedSecret, err = EncryptOAuthClientSecret(s.configPepper, clientSecret)
+		if err != nil {
+			return "", false, fmt.Errorf("plugin: encrypt oauth client secret: %w", err)
+		}
+	}
+	if os, ok := s.store.(OAuthSecretStore); ok {
+		if err := os.SetPluginOAuthCredentials(ctx, p.ID, clientID, encryptedSecret); err != nil {
+			return "", false, fmt.Errorf("plugin: persist oauth credentials: %w", err)
+		}
+	}
+	return clientID, true, nil
 }
 
 // DisablePlugin disables a plugin, pauses its event subscriptions, and notifies the host.
@@ -983,6 +1137,32 @@ func (s *Service) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 	return vs.UpdateAccountLink(ctx, tenantID, linkID, preferences, isActiveSelection)
 }
 
+// UpdateAccountLinkForPlugin updates preferences and active selection for an account link
+// only when the link belongs to pluginID.
+func (s *Service) UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	vs, err := s.v2()
+	if err != nil {
+		return AccountLinkRecord{}, err
+	}
+	if tenantID <= 0 {
+		return AccountLinkRecord{}, ErrInvalidTenantID
+	}
+	if strings.TrimSpace(pluginID) == "" {
+		return AccountLinkRecord{}, ErrAccountLinkNotFound
+	}
+	if len(preferences) > 0 {
+		var err error
+		preferences, err = normalizeConfigObject(preferences)
+		if err != nil {
+			return AccountLinkRecord{}, err
+		}
+	}
+	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+		return scoped.UpdateAccountLinkForPlugin(ctx, tenantID, pluginID, linkID, preferences, isActiveSelection)
+	}
+	return vs.UpdateAccountLink(ctx, tenantID, linkID, preferences, isActiveSelection)
+}
+
 // RevokeAccountLink revokes an external account link for tenantID.
 func (s *Service) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
 	vs, err := s.v2()
@@ -991,6 +1171,24 @@ func (s *Service) RevokeAccountLink(ctx context.Context, tenantID, linkID int64)
 	}
 	if tenantID <= 0 {
 		return ErrInvalidTenantID
+	}
+	return vs.RevokeAccountLink(ctx, tenantID, linkID)
+}
+
+// RevokeAccountLinkForPlugin revokes an external account link for tenantID only when owned by pluginID.
+func (s *Service) RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	if tenantID <= 0 {
+		return ErrInvalidTenantID
+	}
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrAccountLinkNotFound
+	}
+	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+		return scoped.RevokeAccountLinkForPlugin(ctx, tenantID, pluginID, linkID)
 	}
 	return vs.RevokeAccountLink(ctx, tenantID, linkID)
 }
@@ -1049,6 +1247,24 @@ func (s *Service) CancelBindToken(ctx context.Context, tenantID int64, tokenHash
 	}
 	if tenantID <= 0 {
 		return ErrInvalidTenantID
+	}
+	return vs.CancelBindToken(ctx, tenantID, tokenHash)
+}
+
+// CancelBindTokenForPlugin cancels an unconsumed bind token only when owned by pluginID.
+func (s *Service) CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error {
+	vs, err := s.v2()
+	if err != nil {
+		return err
+	}
+	if tenantID <= 0 {
+		return ErrInvalidTenantID
+	}
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrBindTokenInvalid
+	}
+	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+		return scoped.CancelBindTokenForPlugin(ctx, tenantID, pluginID, tokenHash)
 	}
 	return vs.CancelBindToken(ctx, tenantID, tokenHash)
 }

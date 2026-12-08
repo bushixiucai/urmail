@@ -93,6 +93,38 @@ func DecryptPluginConfig(pepper string, encrypted string) (json.RawMessage, erro
 	return normalizeConfigObject(plain)
 }
 
+type oauthClientSecretPayload struct {
+	ClientSecret string `json:"client_secret"`
+}
+
+// EncryptOAuthClientSecret encrypts a per-plugin OAuth client secret using EncryptPluginConfig.
+func EncryptOAuthClientSecret(pepper, clientSecret string) (string, error) {
+	if strings.TrimSpace(clientSecret) == "" {
+		return "", nil
+	}
+	raw, err := json.Marshal(oauthClientSecretPayload{ClientSecret: clientSecret}) //nolint:gosec // marshals secret into encrypted envelope payload
+	if err != nil {
+		return "", fmt.Errorf("plugin: marshal oauth client secret: %w", err)
+	}
+	return EncryptPluginConfig(pepper, raw)
+}
+
+// DecryptOAuthClientSecret decrypts an encrypted per-plugin OAuth client secret.
+func DecryptOAuthClientSecret(pepper, encrypted string) (string, error) {
+	if strings.TrimSpace(encrypted) == "" {
+		return "", nil
+	}
+	plain, err := DecryptPluginConfig(pepper, encrypted)
+	if err != nil {
+		return "", err
+	}
+	var payload oauthClientSecretPayload
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		return "", fmt.Errorf("%w: unmarshal oauth client secret: %w", ErrDecryptConfigFailed, err)
+	}
+	return payload.ClientSecret, nil
+}
+
 // MaskConfigSecrets replaces non-empty `"format": "password"` fields in plainJSON
 // with MaskedPasswordValue and returns a map of password field paths indicating
 // whether each secret is currently configured.

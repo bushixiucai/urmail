@@ -58,6 +58,19 @@ type PluginSelfConfig struct {
 	Config         map[string]any `json:"config"`
 }
 
+// CreateBindTokenRequest requests a short-lived bind token for a mailbox.
+type CreateBindTokenRequest struct {
+	MailboxID       int64    `json:"mailbox_id"`
+	TTLSeconds      int      `json:"ttl_seconds,omitempty"`
+	DelegatedScopes []string `json:"delegated_scopes,omitempty"`
+}
+
+// CreateBindTokenResult returns the generated one-time bind token and its expiry.
+type CreateBindTokenResult struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // BindTokenPreview describes a pending account bind token before consumption.
 type BindTokenPreview struct {
 	Token           string    `json:"token"`
@@ -289,6 +302,7 @@ type PluginTokenAuthenticator interface {
 // PluginHostStore abstracts persistence for plugin config, bindings, KV, and event acks.
 type PluginHostStore interface {
 	GetPluginConfig(ctx context.Context, pluginID string) (PluginSelfConfig, error)
+	CreateBindToken(ctx context.Context, pluginID string, req CreateBindTokenRequest) (CreateBindTokenResult, error)
 	PreviewBindToken(ctx context.Context, pluginID, token string) (BindTokenPreview, error)
 	ConsumeBindToken(ctx context.Context, pluginID string, req ConsumeBindTokenRequest) (PluginAccountLink, error)
 	CancelBindToken(ctx context.Context, pluginID, token string) error
@@ -339,10 +353,20 @@ type PluginCapabilityResolver interface {
 	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error)
 }
 
+// PluginWorkspaceGovernanceStore is an optional store (provided via PluginHostDeps.Governance
+// or implemented by PluginHostDeps.Store) that checks per-mailbox visibility policies
+// and mailbox_plugin_grants consent records.
+type PluginWorkspaceGovernanceStore interface {
+	IsPluginVisibleToMailbox(ctx context.Context, pluginID string, mailboxID int64) (bool, error)
+	GetMailboxPluginGrant(ctx context.Context, pluginID string, mailboxID int64) (plugin.MailboxPluginGrant, bool, error)
+	GetPluginAccountLinkingPolicy(ctx context.Context, pluginID string) (accountLinking bool, delegatedScopes []string, err error)
+}
+
 // PluginHostDeps bundles all dependencies required by /api/plugin/v1.
 type PluginHostDeps struct {
 	Authenticator        PluginTokenAuthenticator
 	Store                PluginHostStore
+	Governance           PluginWorkspaceGovernanceStore
 	Mail                 PluginMailProxy
 	AI                   PluginAISummarizer
 	Approvals            PluginApprovalResponder
@@ -368,6 +392,7 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.GET("/self/site", h.getSelfSite)
 	rg.Any("/capabilities/:capability/*path", h.callCapability)
 
+	rg.POST("/bind-tokens", h.createBindToken)
 	rg.POST("/bind-tokens/preview", h.previewBindToken)
 	rg.POST("/bind-tokens/consume", h.consumeBindToken)
 	rg.POST("/bind-tokens/cancel", h.cancelBindToken)
@@ -644,6 +669,101 @@ func (h *pluginHostHandler) callCapability(c *gin.Context) {
 	c.Data(status, contentType, respBody)
 }
 
+func (h *pluginHostHandler) createBindToken(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	var req CreateBindTokenRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+			return
+		}
+	}
+	if req.MailboxID <= 0 {
+		rawID := strings.TrimSpace(c.GetHeader("X-Urmail-Mailbox-ID"))
+		if rawID == "" {
+			rawID = strings.TrimSpace(c.GetHeader("X-Mailbox-ID"))
+		}
+		if rawID != "" {
+			parsed, err := strconv.ParseInt(rawID, 10, 64)
+			if err != nil || parsed <= 0 {
+				problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid X-Urmail-Mailbox-ID"))
+				return
+			}
+			req.MailboxID = parsed
+		}
+	}
+	if req.MailboxID <= 0 {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "mailbox_id is required"))
+		return
+	}
+	if req.TTLSeconds <= 0 {
+		req.TTLSeconds = 300
+	} else if req.TTLSeconds > 3600 {
+		req.TTLSeconds = 3600
+	}
+
+	if h.deps.Store == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
+		return
+	}
+
+	ctx := c.Request.Context()
+	gov := h.deps.Governance
+	if gov == nil {
+		if g, ok := h.deps.Store.(PluginWorkspaceGovernanceStore); ok {
+			gov = g
+		}
+	}
+	if gov != nil {
+		visible, err := gov.IsPluginVisibleToMailbox(ctx, ident.PluginID, req.MailboxID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return
+		}
+		if !visible {
+			problem.Write(c, problem.Forbidden("PLUGIN_NOT_VISIBLE", "Forbidden", "plugin is not visible to mailbox"))
+			return
+		}
+		accountLinking, delegatedScopes, err := gov.GetPluginAccountLinkingPolicy(ctx, ident.PluginID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return
+		}
+		if !accountLinking {
+			problem.Write(c, problem.BadRequest("PLUGIN_ACCOUNT_LINKING_UNSUPPORTED", "Bad Request", "plugin does not support account linking"))
+			return
+		}
+		grant, hasGrant, err := gov.GetMailboxPluginGrant(ctx, ident.PluginID, req.MailboxID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return
+		}
+		if hasGrant && grant.RevokedAt != nil {
+			problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REVOKED", "Forbidden", "mailbox plugin consent has been revoked"))
+			return
+		}
+		if len(req.DelegatedScopes) == 0 {
+			req.DelegatedScopes = slices.Clone(delegatedScopes)
+		} else {
+			filtered := make([]string, 0, len(req.DelegatedScopes))
+			for _, s := range req.DelegatedScopes {
+				s = strings.TrimSpace(s)
+				if s != "" && slices.Contains(delegatedScopes, s) && !slices.Contains(filtered, s) {
+					filtered = append(filtered, s)
+				}
+			}
+			req.DelegatedScopes = filtered
+		}
+	}
+
+	res, err := h.deps.Store.CreateBindToken(ctx, ident.PluginID, req)
+	if err != nil {
+		writePluginStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 func (h *pluginHostHandler) previewBindToken(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
 	var req struct {
@@ -770,8 +890,8 @@ func (h *pluginHostHandler) deleteLink(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// authorizeMailboxOperation enforces the three-layer intersection:
-// approved_scopes ∩ delegated_scopes ∩ content_policy.
+// authorizeMailboxOperation enforces the governance & scope intersection:
+// visibility + (approved_scopes ∩ mailbox_plugin_grants.granted_scopes [∩ plugin_account_links.delegated_scopes] ∩ content_policy).
 func (h *pluginHostHandler) authorizeMailboxOperation(
 	c *gin.Context,
 	ident PluginIdentity,
@@ -790,8 +910,90 @@ func (h *pluginHostHandler) authorizeMailboxOperation(
 		return false
 	}
 
-	// 2. Check active delegation grant (plugin_account_links) for this mailbox.
-	link, err := h.deps.Store.GetActiveMailboxLink(c.Request.Context(), ident.PluginID, mailboxID)
+	ctx := c.Request.Context()
+	gov := h.deps.Governance
+	if gov == nil {
+		if g, ok := h.deps.Store.(PluginWorkspaceGovernanceStore); ok {
+			gov = g
+		}
+	}
+
+	if gov != nil {
+		visible, err := gov.IsPluginVisibleToMailbox(ctx, ident.PluginID, mailboxID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return false
+		}
+		if !visible {
+			problem.Write(c, problem.Forbidden("PLUGIN_NOT_VISIBLE", "Forbidden", "plugin is not visible to mailbox"))
+			return false
+		}
+
+		accountLinking, delegatedScopes, err := gov.GetPluginAccountLinkingPolicy(ctx, ident.PluginID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return false
+		}
+
+		grant, hasGrant, err := gov.GetMailboxPluginGrant(ctx, ident.PluginID, mailboxID)
+		if err != nil {
+			writePluginStoreError(c, err)
+			return false
+		}
+		if hasGrant && grant.RevokedAt != nil {
+			problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REVOKED", "Forbidden", "mailbox plugin consent has been revoked"))
+			return false
+		}
+
+		if accountLinking {
+			link, linkErr := h.deps.Store.GetActiveMailboxLink(ctx, ident.PluginID, mailboxID)
+			if linkErr != nil {
+				if errors.Is(linkErr, ErrPluginDelegationMissing) || errors.Is(linkErr, ErrPluginNotFound) {
+					problem.Write(c, problem.Forbidden("DELEGATION_REQUIRED", "Forbidden", "no active mailbox delegation for plugin"))
+					return false
+				}
+				writePluginStoreError(c, linkErr)
+				return false
+			}
+			if link.RevokedAt != nil {
+				problem.Write(c, problem.Forbidden("DELEGATION_REVOKED", "Forbidden", "mailbox delegation has been revoked"))
+				return false
+			}
+			if !slices.Contains(link.DelegatedScopes, requiredScope) {
+				problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not delegate scope: "+requiredScope))
+				return false
+			}
+			// Backward-compatible rule: if a legacy plugin_account_links row exists and NO
+			// mailbox_plugin_grants row exists yet, allow; otherwise enforce granted_scopes.
+			if hasGrant {
+				if !grant.AddedToWorkspace {
+					problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
+					return false
+				}
+				if !slices.Contains(grant.GrantedScopes, requiredScope) {
+					problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
+					return false
+				}
+			}
+			return h.checkContentPolicy(c, ident.PluginID, link.ContentPolicy, minPolicy)
+		}
+
+		// account_linking: false
+		if len(delegatedScopes) > 0 {
+			if !hasGrant || !grant.AddedToWorkspace {
+				problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
+				return false
+			}
+			if !slices.Contains(grant.GrantedScopes, requiredScope) {
+				problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
+				return false
+			}
+		}
+		return h.checkContentPolicy(c, ident.PluginID, "", minPolicy)
+	}
+
+	// Fallback when governance store is not configured: check plugin_account_links + content_policy.
+	link, err := h.deps.Store.GetActiveMailboxLink(ctx, ident.PluginID, mailboxID)
 	if err != nil {
 		if errors.Is(err, ErrPluginDelegationMissing) || errors.Is(err, ErrPluginNotFound) {
 			problem.Write(c, problem.Forbidden("DELEGATION_REQUIRED", "Forbidden", "no active mailbox delegation for plugin"))
@@ -809,10 +1011,13 @@ func (h *pluginHostHandler) authorizeMailboxOperation(
 		return false
 	}
 
-	// 3. Check content_policy (take stricter of plugin config policy and link policy).
-	effectivePolicy := link.ContentPolicy
-	if cfg, cfgErr := h.deps.Store.GetPluginConfig(c.Request.Context(), ident.PluginID); cfgErr == nil {
-		effectivePolicy = stricterContentPolicy(cfg.ContentPolicy, link.ContentPolicy)
+	return h.checkContentPolicy(c, ident.PluginID, link.ContentPolicy, minPolicy)
+}
+
+func (h *pluginHostHandler) checkContentPolicy(c *gin.Context, pluginID, linkPolicy, minPolicy string) bool {
+	effectivePolicy := linkPolicy
+	if cfg, cfgErr := h.deps.Store.GetPluginConfig(c.Request.Context(), pluginID); cfgErr == nil {
+		effectivePolicy = stricterContentPolicy(cfg.ContentPolicy, linkPolicy)
 	}
 	if effectivePolicy == "" {
 		effectivePolicy = ContentPolicyNotifyOnly

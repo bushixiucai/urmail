@@ -188,6 +188,30 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 		return res, err
 	}
 
+	// Backfill per-plugin OAuth client_credentials for any enabled plugin missing
+	// oauth_client_id or oauth_client_secret_encrypted.
+	if refreshed, listErr := s.store.ListPlugins(ctx); listErr == nil {
+		for _, p := range refreshed {
+			if !p.Enabled {
+				continue
+			}
+			if p.OAuthClientID != "" && p.OAuthClientSecretEncrypted != "" {
+				continue
+			}
+			scopes := slices.Clone(p.ApprovedScopes)
+			if len(scopes) == 0 {
+				scopes = make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))
+				scopes = append(scopes, p.Manifest.Scopes...)
+				scopes = append(scopes, p.Manifest.DelegatedScopes...)
+			}
+			if _, minted, bindErr := s.ensureOAuthCredentials(ctx, p, scopes); bindErr == nil && minted {
+				if !slices.Contains(changedIDs, p.ID) {
+					changedIDs = append(changedIDs, p.ID)
+				}
+			}
+		}
+	}
+
 	slices.Sort(res.DisabledIDs)
 	slices.Sort(res.RestoredIDs)
 	slices.Sort(res.AutoUpgraded)
@@ -223,7 +247,15 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		return PluginRecord{}, err
 	}
 
-	report := evaluateManifestCompat(core, p.Manifest)
+	targetManifest := p.Manifest
+	hasStagedVersion := p.Version != "" && p.Version != p.ActiveVersion
+	if hasStagedVersion {
+		if stagedPkg, pkgErr := vs.GetPackage(ctx, pluginID, p.Version); pkgErr == nil {
+			targetManifest = stagedPkg.Manifest
+		}
+	}
+
+	report := evaluateManifestCompat(core, targetManifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
 			PluginID: pluginID,
@@ -231,9 +263,17 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		}
 	}
 
-	diff := contracts.ComputePermissionDiff(approvedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
+	diff := contracts.ComputePermissionDiff(approvedPermissionSnapshot(p), targetManifest.PermissionSnapshot())
 	if (p.Status == StatusPendingReapproval || diff.HasExpansion()) && !approveExpanded {
 		return PluginRecord{}, fmt.Errorf("%w: permission expansion requires approveExpanded=true", ErrPluginNotApproved)
+	}
+
+	if hasStagedVersion {
+		promoted, rollErr := vs.RollbackPlugin(ctx, pluginID, p.Version)
+		if rollErr != nil {
+			return PluginRecord{}, rollErr
+		}
+		p = promoted
 	}
 
 	allDeclaredScopes := make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))

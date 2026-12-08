@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -47,6 +49,7 @@ type MailboxPluginBridgeHandler struct {
 	InternalSecret    string
 	HTTPClient        *http.Client
 	PluginResolver    PluginResolver
+	AccessStore       plugin.WorkspaceAccessStore
 }
 
 type pgPluginResolver struct {
@@ -94,6 +97,55 @@ func (r *pgPluginResolver) ResolveMailboxDomain(ctx context.Context, mailboxID i
 	return domainID, strings.ToLower(strings.TrimSpace(domainName)), nil
 }
 
+func (r *pgPluginResolver) ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, address string) (int64, []int64, []int64, error) {
+	domainID, _, err := r.ResolveMailboxDomain(ctx, mailboxID, address)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if r.pool == nil || r.pool.Pool == nil || mailboxID <= 0 {
+		return domainID, []int64{}, []int64{}, nil
+	}
+
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	deptIDs := make([]int64, 0)
+	if deptRows, qErr := r.pool.Query(pctx,
+		`SELECT dm.department_id
+		   FROM identity.department_members dm
+		   JOIN identity.departments d ON d.id = dm.department_id
+		  WHERE d.tenant_id = $1 AND dm.mailbox_id = $2
+		  ORDER BY dm.department_id ASC`,
+		tenantID, mailboxID,
+	); qErr == nil {
+		defer deptRows.Close()
+		for deptRows.Next() {
+			var id int64
+			if scanErr := deptRows.Scan(&id); scanErr == nil && id > 0 {
+				deptIDs = append(deptIDs, id)
+			}
+		}
+	}
+
+	groupIDs := make([]int64, 0)
+	if groupRows, qErr := r.pool.Query(pctx,
+		`SELECT gm.group_id
+		   FROM identity.group_members gm
+		   JOIN identity.groups g ON g.id = gm.group_id
+		  WHERE g.tenant_id = $1 AND gm.mailbox_id = $2
+		  ORDER BY gm.group_id ASC`,
+		tenantID, mailboxID,
+	); qErr == nil {
+		defer groupRows.Close()
+		for groupRows.Next() {
+			var id int64
+			if scanErr := groupRows.Scan(&id); scanErr == nil && id > 0 {
+				groupIDs = append(groupIDs, id)
+			}
+		}
+	}
+
+	return domainID, deptIDs, groupIDs, nil
+}
+
 func domainFromEmail(addr string) string {
 	addr = strings.TrimSpace(addr)
 	if idx := strings.LastIndex(addr, "@"); idx >= 0 && idx+1 < len(addr) {
@@ -111,6 +163,16 @@ func (h *MailboxPluginBridgeHandler) resolver() PluginResolver {
 			pool:  h.PlatformPool,
 			store: plugin.NewPGStore(h.PlatformPool.Pool),
 		}
+	}
+	return nil
+}
+
+func (h *MailboxPluginBridgeHandler) accessStore() plugin.WorkspaceAccessStore {
+	if h != nil && h.AccessStore != nil {
+		return h.AccessStore
+	}
+	if h != nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
 	}
 	return nil
 }
@@ -146,36 +208,13 @@ func (h *MailboxPluginBridgeHandler) HandlePluginRPC(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
 		return
 	}
-	rec, err := res.GetPlugin(c.Request.Context(), pluginID)
-	if err != nil {
-		if errors.Is(err, plugin.ErrPluginNotFound) {
-			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
-			return
-		}
-		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-	if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-		authError(c, http.StatusForbidden, "PLUGIN_DISABLED")
-		return
-	}
-
-	domainID, domainName, err := res.ResolveMailboxDomain(c.Request.Context(), sess.MailboxID, sess.Address)
-	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-	allowed, err := res.IsPluginAllowedForDomain(c.Request.Context(), pluginID, domainID)
-	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
+	subPath := c.Param("path")
+	domainName, allowed := h.authorizePluginAccess(c, res, sess, pluginID, subPath)
 	if !allowed {
-		authError(c, http.StatusForbidden, "PLUGIN_DOMAIN_FORBIDDEN")
 		return
 	}
 
-	h.forwardToPlugin(c, pluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, c.Param("path"))
+	h.forwardToPlugin(c, pluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, subPath)
 }
 
 // HandleCapabilityRPC resolves a capability provider for the mailbox's domain and proxies the request.
@@ -233,7 +272,141 @@ func (h *MailboxPluginBridgeHandler) HandleCapabilityRPC(c *gin.Context) {
 		return
 	}
 
-	h.forwardToPlugin(c, target.PluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, c.Param("path"))
+	subPath := c.Param("path")
+	resolvedDomainName, allowed := h.authorizePluginAccess(c, res, sess, target.PluginID, subPath)
+	if !allowed {
+		return
+	}
+	if resolvedDomainName != "" {
+		domainName = resolvedDomainName
+	}
+
+	h.forwardToPlugin(c, target.PluginID, sess.TenantID, sess.MailboxID, domainName, sess.Address, subPath)
+}
+
+type mailboxOrgContextResolver interface {
+	ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, address string) (domainID int64, deptIDs []int64, groupIDs []int64, err error)
+}
+
+func resolveMailboxOrgContextFromResolver(ctx context.Context, resolver any, tenantID, mailboxID int64, address string) (int64, []int64, []int64, error) {
+	if orgRes, ok := resolver.(mailboxOrgContextResolver); ok {
+		return orgRes.ResolveMailboxOrgContext(ctx, tenantID, mailboxID, address)
+	}
+	if domRes, ok := resolver.(interface {
+		ResolveMailboxDomain(ctx context.Context, mailboxID int64, address string) (int64, string, error)
+	}); ok {
+		domainID, _, err := domRes.ResolveMailboxDomain(ctx, mailboxID, address)
+		return domainID, nil, nil, err
+	}
+	return 0, nil, nil, nil
+}
+
+func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res PluginResolver, sess webmail.Session, pluginID, subPath string) (string, bool) {
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rec, err := res.GetPlugin(ctx, pluginID)
+	if err != nil {
+		if errors.Is(err, plugin.ErrPluginNotFound) {
+			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+			return "", false
+		}
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return "", false
+	}
+	if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
+		authError(c, http.StatusForbidden, "PLUGIN_DISABLED")
+		return "", false
+	}
+
+	domainID, domainName, err := res.ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return "", false
+	}
+	allowedDomain, err := res.IsPluginAllowedForDomain(ctx, pluginID, domainID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return "", false
+	}
+	if !allowedDomain {
+		authError(c, http.StatusForbidden, "PLUGIN_NOT_VISIBLE")
+		return "", false
+	}
+
+	access := h.accessStore()
+	if access != nil {
+		orgDomainID, deptIDs, groupIDs, orgErr := resolveMailboxOrgContextFromResolver(ctx, res, sess.TenantID, sess.MailboxID, sess.Address)
+		if orgErr != nil {
+			authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+			return "", false
+		}
+		if orgDomainID > 0 {
+			domainID = orgDomainID
+		}
+		policy, polErr := access.GetVisibilityPolicy(ctx, pluginID)
+		if polErr != nil {
+			authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+			return "", false
+		}
+		if !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+			authError(c, http.StatusForbidden, "PLUGIN_NOT_VISIBLE")
+			return "", false
+		}
+
+		if len(rec.Manifest.DelegatedScopes) > 0 {
+			grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID)
+			if grantErr != nil {
+				authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+				return "", false
+			}
+			var matchedGrant *plugin.MailboxPluginGrant
+			for i := range grants {
+				if grants[i].PluginID == pluginID {
+					matchedGrant = &grants[i]
+					break
+				}
+			}
+			if matchedGrant != nil && matchedGrant.RevokedAt != nil {
+				authError(c, http.StatusForbidden, "PLUGIN_CONSENT_REVOKED")
+				return "", false
+			}
+			activeGrant := matchedGrant != nil && matchedGrant.RevokedAt == nil && matchedGrant.AddedToWorkspace
+			if !activeGrant && !isConsentBootstrapEndpoint(c.Request.Method, subPath) {
+				pluginName := strings.TrimSpace(rec.Manifest.Name)
+				if pluginName == "" {
+					pluginName = rec.ID
+				}
+				requiredScopes := slices.Clone(rec.Manifest.DelegatedScopes)
+				if requiredScopes == nil {
+					requiredScopes = []string{}
+				}
+				c.JSON(http.StatusForbidden, gin.H{
+					"error":           "plugin consent required",
+					"code":            "PLUGIN_CONSENT_REQUIRED",
+					"plugin_id":       rec.ID,
+					"plugin_name":     pluginName,
+					"required_scopes": requiredScopes,
+				})
+				return "", false
+			}
+		}
+	}
+
+	return domainName, true
+}
+
+func isConsentBootstrapEndpoint(method, subPath string) bool {
+	p := strings.TrimRight(strings.TrimSpace(subPath), "/")
+	if p == "" {
+		p = "/"
+	}
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case http.MethodGet:
+		return p == "/consent" || p == "/status" || p == "/target" || p == "/models"
+	case http.MethodPost:
+		return p == "/consent"
+	default:
+		return false
+	}
 }
 
 func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID string, tenantID, mailboxID int64, domainName, mailboxAddress, subPath string) {
@@ -365,7 +538,7 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 }
 
 // HandleGenericPluginOAuthCallback handles GET /api/v1/oauth/plugin/:plugin_id/callback
-// and redirects cleanly to /webmail/?plugin_oauth_id=...&code=...&state=...&error=...
+// and redirects cleanly to /workspace/mail?plugin_oauth_id=...&code=...&state=...&error=...
 func HandleGenericPluginOAuthCallback(c *gin.Context) {
 	pluginID := strings.TrimSpace(c.Param("plugin_id"))
 	if !pluginSlugPattern.MatchString(pluginID) {
@@ -383,5 +556,5 @@ func HandleGenericPluginOAuthCallback(c *gin.Context) {
 	if state := strings.TrimSpace(c.Query("state")); state != "" {
 		q.Set("state", state)
 	}
-	c.Redirect(http.StatusFound, "/webmail/?"+q.Encode())
+	c.Redirect(http.StatusFound, "/workspace/mail?"+q.Encode())
 }

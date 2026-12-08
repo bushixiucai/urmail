@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, Plus, Save, X } from "lucide-react";
+import { Eye, Save } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -26,12 +26,18 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 export type PluginVisibilityMode =
-  "all" | "domains" | "departments" | "groups" | "custom";
+  | "all"
+  | "domains"
+  | "departments"
+  | "groups"
+  | "custom";
 
 export interface PluginVisibilityPolicy {
   plugin_id?: string;
   visibility_mode: PluginVisibilityMode;
-  target_ids?: string[];
+  domain_ids?: number[];
+  department_ids?: number[];
+  group_ids?: number[];
 }
 
 export interface PluginVisibilityPanelProps {
@@ -40,6 +46,11 @@ export interface PluginVisibilityPanelProps {
   canWrite?: boolean;
   onSaved?: (policy: PluginVisibilityPolicy) => void;
   className?: string;
+}
+
+interface VisibilityOption {
+  id: number;
+  label: string;
 }
 
 const VISIBILITY_MODES: PluginVisibilityMode[] = [
@@ -63,11 +74,22 @@ function normalizeVisibilityMode(raw: unknown): PluginVisibilityMode {
   return "all";
 }
 
-function parseTargetIdsInput(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+function normalizeIdArray(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of raw) {
+    const num = typeof item === "number" ? item : Number(item);
+    if (Number.isInteger(num) && num > 0 && !seen.has(num)) {
+      seen.add(num);
+      out.push(num);
+    }
+  }
+  return out;
+}
+
+function toggleId(list: number[], id: number): number[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 }
 
 export function PluginVisibilityPanel({
@@ -88,23 +110,91 @@ export function PluginVisibilityPanel({
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<PluginVisibilityMode>("all");
-  const [targetIds, setTargetIds] = useState<string[]>([]);
-  const [draftTarget, setDraftTarget] = useState("");
+  const [domainIds, setDomainIds] = useState<number[]>([]);
+  const [departmentIds, setDepartmentIds] = useState<number[]>([]);
+  const [groupIds, setGroupIds] = useState<number[]>([]);
 
-  const loadPolicy = useCallback(async () => {
+  const [domainOptions, setDomainOptions] = useState<VisibilityOption[]>([]);
+  const [departmentOptions, setDepartmentOptions] = useState<VisibilityOption[]>(
+    [],
+  );
+  const [groupOptions, setGroupOptions] = useState<VisibilityOption[]>([]);
+
+  const loadPolicyAndOptions = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await request<PluginVisibilityPolicy>(
-        `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
-        { cache: "no-store" },
-      );
+      const [policyRes, domainsRes, deptsRes, groupsRes] =
+        await Promise.allSettled([
+          request<PluginVisibilityPolicy>(
+            `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
+            { cache: "no-store" },
+          ),
+          request<{ domains?: Array<{ id: number; fqdn?: string; name?: string }> }>(
+            "/api/v1/domains?page_size=100",
+            { cache: "no-store" },
+          ),
+          request<{ departments?: Array<{ id: number; name?: string }> }>(
+            "/api/v1/org/departments",
+            { cache: "no-store" },
+          ),
+          request<{ groups?: Array<{ id: number; name?: string }> }>(
+            "/api/v1/org/groups",
+            { cache: "no-store" },
+          ),
+        ]);
+
+      if (policyRes.status === "rejected") {
+        throw policyRes.reason;
+      }
+
+      const res = policyRes.value;
       setMode(normalizeVisibilityMode(res?.visibility_mode));
-      setTargetIds(
-        Array.isArray(res?.target_ids)
-          ? res.target_ids.map((id) => String(id).trim()).filter(Boolean)
-          : [],
-      );
+      setDomainIds(normalizeIdArray(res?.domain_ids));
+      setDepartmentIds(normalizeIdArray(res?.department_ids));
+      setGroupIds(normalizeIdArray(res?.group_ids));
+
+      if (domainsRes.status === "fulfilled") {
+        const list = Array.isArray(domainsRes.value?.domains)
+          ? domainsRes.value.domains
+          : [];
+        setDomainOptions(
+          list
+            .filter((d) => typeof d.id === "number" && d.id > 0)
+            .map((d) => ({
+              id: d.id,
+              label: d.fqdn?.trim() || d.name?.trim() || `#${d.id}`,
+            })),
+        );
+      }
+
+      if (deptsRes.status === "fulfilled") {
+        const list = Array.isArray(deptsRes.value?.departments)
+          ? deptsRes.value.departments
+          : [];
+        setDepartmentOptions(
+          list
+            .filter((d) => typeof d.id === "number" && d.id > 0)
+            .map((d) => ({
+              id: d.id,
+              label: d.name?.trim() || `#${d.id}`,
+            })),
+        );
+      }
+
+      if (groupsRes.status === "fulfilled") {
+        const list = Array.isArray(groupsRes.value?.groups)
+          ? groupsRes.value.groups
+          : [];
+        setGroupOptions(
+          list
+            .filter((g) => typeof g.id === "number" && g.id > 0)
+            .map((g) => ({
+              id: g.id,
+              label: g.name?.trim() || `#${g.id}`,
+            })),
+        );
+      }
     } catch (err) {
       setLoadError(
         formatErrorRef.current(err) ||
@@ -116,45 +206,20 @@ export function PluginVisibilityPanel({
   }, [pluginId]);
 
   useEffect(() => {
-    void loadPolicy();
-  }, [loadPolicy]);
-
-  const handleAddTargets = () => {
-    const parsed = parseTargetIdsInput(draftTarget);
-    if (parsed.length === 0) return;
-    setTargetIds((prev) => {
-      const seen = new Set(prev);
-      const next = [...prev];
-      for (const id of parsed) {
-        if (!seen.has(id)) {
-          seen.add(id);
-          next.push(id);
-        }
-      }
-      return next;
-    });
-    setDraftTarget("");
-  };
-
-  const handleRemoveTarget = (targetId: string) => {
-    setTargetIds((prev) => prev.filter((item) => item !== targetId));
-  };
+    void loadPolicyAndOptions();
+  }, [loadPolicyAndOptions]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canWrite) return;
     setSaving(true);
     try {
-      const pendingTargets = parseTargetIdsInput(draftTarget);
-      const mergedTargets =
-        mode === "all"
-          ? []
-          : Array.from(new Set([...targetIds, ...pendingTargets]));
-
-      if (pendingTargets.length > 0 && mode !== "all") {
-        setTargetIds(mergedTargets);
-        setDraftTarget("");
-      }
+      const nextDomainIds =
+        mode === "domains" || mode === "custom" ? domainIds : [];
+      const nextDepartmentIds =
+        mode === "departments" || mode === "custom" ? departmentIds : [];
+      const nextGroupIds =
+        mode === "groups" || mode === "custom" ? groupIds : [];
 
       const saved = await request<PluginVisibilityPolicy>(
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
@@ -162,7 +227,9 @@ export function PluginVisibilityPanel({
           method: "PUT",
           body: {
             visibility_mode: mode,
-            target_ids: mergedTargets,
+            domain_ids: nextDomainIds,
+            department_ids: nextDepartmentIds,
+            group_ids: nextGroupIds,
           },
         },
       );
@@ -172,12 +239,23 @@ export function PluginVisibilityPanel({
         visibility_mode: normalizeVisibilityMode(
           saved?.visibility_mode ?? mode,
         ),
-        target_ids: Array.isArray(saved?.target_ids)
-          ? saved.target_ids
-          : mergedTargets,
+        domain_ids:
+          saved?.domain_ids !== undefined
+            ? normalizeIdArray(saved.domain_ids)
+            : nextDomainIds,
+        department_ids:
+          saved?.department_ids !== undefined
+            ? normalizeIdArray(saved.department_ids)
+            : nextDepartmentIds,
+        group_ids:
+          saved?.group_ids !== undefined
+            ? normalizeIdArray(saved.group_ids)
+            : nextGroupIds,
       };
       setMode(resolvedPolicy.visibility_mode);
-      setTargetIds(resolvedPolicy.target_ids ?? []);
+      setDomainIds(resolvedPolicy.domain_ids ?? []);
+      setDepartmentIds(resolvedPolicy.department_ids ?? []);
+      setGroupIds(resolvedPolicy.group_ids ?? []);
       toast.success(t("page.open_platform.plugins.visibility_saved"));
       onSaved?.(resolvedPolicy);
     } catch (err) {
@@ -188,6 +266,61 @@ export function PluginVisibilityPanel({
     } finally {
       setSaving(false);
     }
+  };
+
+  const renderTargetSection = (
+    kind: "domains" | "departments" | "groups",
+    title: string,
+    options: VisibilityOption[],
+    selectedIds: number[],
+    onToggle: (id: number) => void,
+  ) => {
+    const mergedOptions: VisibilityOption[] = [...options];
+    for (const id of selectedIds) {
+      if (!mergedOptions.some((opt) => opt.id === id)) {
+        mergedOptions.push({ id, label: `#${id}` });
+      }
+    }
+
+    return (
+      <div
+        key={kind}
+        className="space-y-2 rounded-md border border-border p-3"
+        data-testid={`plugin-visibility-${kind}-section`}
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-foreground">{title}</span>
+          <Badge variant="secondary" className="text-[11px]">
+            {selectedIds.length}
+          </Badge>
+        </div>
+        {mergedOptions.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            {t("page.open_platform.plugins.visibility_targets_empty")}
+          </p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {mergedOptions.map((opt) => {
+              const checked = selectedIds.includes(opt.id);
+              return (
+                <label
+                  key={opt.id}
+                  className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-muted/50"
+                >
+                  <Checkbox
+                    checked={checked}
+                    disabled={!canWrite}
+                    onCheckedChange={() => onToggle(opt.id)}
+                    data-testid={`plugin-visibility-${kind}-option-${opt.id}`}
+                  />
+                  <span className="truncate">{opt.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -222,7 +355,7 @@ export function PluginVisibilityPanel({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void loadPolicy()}
+            onClick={() => void loadPolicyAndOptions()}
           >
             {t("page.open_platform.plugins.visibility_retry")}
           </Button>
@@ -267,80 +400,32 @@ export function PluginVisibilityPanel({
               </p>
             </div>
 
-            {mode !== "all" && (
-              <div className="space-y-2">
-                <label
-                  htmlFor={`visibility-targets-${pluginId}`}
-                  className="text-xs font-medium text-foreground"
-                >
-                  {t("page.open_platform.plugins.visibility_targets_label")}
-                </label>
-                <div className="flex gap-2">
-                  <Input
-                    id={`visibility-targets-${pluginId}`}
-                    value={draftTarget}
-                    disabled={!canWrite}
-                    onChange={(e) => setDraftTarget(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAddTargets();
-                      }
-                    }}
-                    placeholder={t(
-                      "page.open_platform.plugins.visibility_targets_placeholder",
-                    )}
-                    data-testid="plugin-visibility-targets-input"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!canWrite}
-                    onClick={handleAddTargets}
-                    data-testid="plugin-visibility-add-target-btn"
-                  >
-                    <Plus className="mr-1 h-4 w-4" />
-                    {t("page.open_platform.plugins.visibility_add_target")}
-                  </Button>
-                </div>
+            {(mode === "domains" || mode === "custom") &&
+              renderTargetSection(
+                "domains",
+                t("page.open_platform.plugins.visibility_mode.domains"),
+                domainOptions,
+                domainIds,
+                (id) => setDomainIds((prev) => toggleId(prev, id)),
+              )}
 
-                {targetIds.length > 0 ? (
-                  <div
-                    data-testid="plugin-visibility-target-list"
-                    className="flex flex-wrap gap-1.5 pt-1"
-                  >
-                    {targetIds.map((targetId) => (
-                      <Badge
-                        key={targetId}
-                        variant="secondary"
-                        className="gap-1 font-mono text-xs"
-                      >
-                        <span>{targetId}</span>
-                        {canWrite && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTarget(targetId)}
-                            aria-label={t(
-                              "page.open_platform.plugins.visibility_remove_target",
-                              { targetId },
-                            )}
-                            data-testid={`plugin-visibility-remove-${targetId}`}
-                            className="rounded-sm text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t("page.open_platform.plugins.visibility_targets_empty")}
-                  </p>
-                )}
-              </div>
-            )}
+            {(mode === "departments" || mode === "custom") &&
+              renderTargetSection(
+                "departments",
+                t("page.open_platform.plugins.visibility_mode.departments"),
+                departmentOptions,
+                departmentIds,
+                (id) => setDepartmentIds((prev) => toggleId(prev, id)),
+              )}
+
+            {(mode === "groups" || mode === "custom") &&
+              renderTargetSection(
+                "groups",
+                t("page.open_platform.plugins.visibility_mode.groups"),
+                groupOptions,
+                groupIds,
+                (id) => setGroupIds((prev) => toggleId(prev, id)),
+              )}
           </CardContent>
 
           {canWrite && (

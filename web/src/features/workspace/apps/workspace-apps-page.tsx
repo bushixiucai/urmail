@@ -53,6 +53,7 @@ export interface WorkspaceAppItem {
   publisher?: string;
   description?: string;
   version?: string;
+  provides?: string[];
   delegated_scopes?: string[];
   granted_scopes?: string[];
   connected?: boolean;
@@ -181,7 +182,7 @@ export function WorkspaceAppsPage() {
         {
           method: "POST",
           body: {
-            delegated_scopes: app.delegated_scopes ?? [],
+            scopes: app.delegated_scopes ?? [],
           },
         },
       );
@@ -270,6 +271,28 @@ export function WorkspaceAppsPage() {
         params.set("body", data.body);
       const qs = params.toString();
       navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
+      return;
+    }
+    if (type === "open_url") {
+      const rawUrl =
+        typeof data.url === "string"
+          ? data.url.trim()
+          : typeof payload === "string"
+            ? payload.trim()
+            : "";
+      if (!rawUrl) return;
+      try {
+        const parsed = new URL(rawUrl, window.location.origin);
+        const isSafeHttps = parsed.protocol === "https:";
+        const isSameOriginHttp =
+          parsed.protocol === "http:" &&
+          parsed.origin === window.location.origin;
+        if (isSafeHttps || isSameOriginHttp) {
+          window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+        }
+      } catch {
+        // Ignore malformed URLs.
+      }
       return;
     }
     if (type === "toast") {

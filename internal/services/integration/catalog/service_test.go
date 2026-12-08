@@ -20,6 +20,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type memStore struct {
@@ -391,5 +392,136 @@ func TestServiceDownloadRelease(t *testing.T) {
 	}
 	if !bytes.Equal(gotLocal, pkgBytes) {
 		t.Fatalf("local payload mismatch")
+	}
+}
+
+func TestReleaseEntryLocalPathIgnoredInUnmarshal(t *testing.T) {
+	raw := `{"version":"1.0.0","digest":"sha256:abc","download_url":"https://example.com/a.urplug","local_path":"/etc/passwd"}`
+	var rel ReleaseEntry
+	if err := json.Unmarshal([]byte(raw), &rel); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if rel.LocalPath != "" {
+		t.Fatalf("expected LocalPath to be ignored during json.Unmarshal, got %q", rel.LocalPath)
+	}
+}
+
+func TestAddSourceEnforcesHTTPSUnlessDevMode(t *testing.T) {
+	pubB64, _, err := plugin.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	svc := NewService(newMemStore(), nil)
+	ctx := context.Background()
+
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "")
+	if _, err := svc.AddSource(ctx, SourceRecord{
+		Name:         "insecure",
+		IndexURL:     "http://catalog.example.com/index.json",
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}); !errors.Is(err, ErrInvalidSource) {
+		t.Fatalf("expected ErrInvalidSource for http:// outside dev mode, got %v", err)
+	}
+
+	if _, err := svc.AddSource(ctx, SourceRecord{
+		Name:         "secure",
+		IndexURL:     "https://catalog.example.com/index.json",
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}); err != nil {
+		t.Fatalf("AddSource https:// failed: %v", err)
+	}
+
+	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "1")
+	if _, err := svc.AddSource(ctx, SourceRecord{
+		Name:         "dev-http",
+		IndexURL:     "http://127.0.0.1:8080/index.json",
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}); err != nil {
+		t.Fatalf("AddSource http:// in dev mode failed: %v", err)
+	}
+}
+
+type stubRevocationChecker struct {
+	revoked map[string]bool
+}
+
+func (s *stubRevocationChecker) IsPublisherRevoked(_ context.Context, publisher string) (bool, error) {
+	return s.revoked[publisher], nil
+}
+
+func TestSyncSourceRejectsRevokedPublisher(t *testing.T) {
+	pubB64, _, err := plugin.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	svc := NewService(newMemStore(), nil)
+	svc.SetPublisherRevocationChecker(&stubRevocationChecker{
+		revoked: map[string]bool{"revoked-pub": true},
+	})
+	ctx := context.Background()
+	src, err := svc.AddSource(ctx, SourceRecord{
+		Name:         "revoked-src",
+		IndexURL:     "https://catalog.example.com/index.json",
+		Publisher:    "revoked-pub",
+		PublicKeyB64: pubB64,
+	})
+	if err != nil {
+		t.Fatalf("AddSource: %v", err)
+	}
+	if _, err := svc.SyncSource(ctx, src.ID); !errors.Is(err, ErrPublisherRevoked) {
+		t.Fatalf("expected ErrPublisherRevoked, got %v", err)
+	}
+}
+
+func TestDownloadReleaseThemeDigestAndBundledDir(t *testing.T) {
+	_, priv, err := theme.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	themeBytes, themeDigest, _, err := theme.PackThemeArchive(theme.ThemeArchive{
+		Manifest: theme.ThemeManifest{
+			SchemaVersion: 1,
+			Kind:          "theme",
+			ThemeType:     theme.ThemeTypeSkin,
+			ID:            "bundled-skin",
+			Name:          "Bundled Skin",
+			Version:       "1.0.0",
+			Publisher:     "acme-themes",
+			Compatibility: &theme.ThemeCompatibilityManifest{
+				WebmailAPI: "^1.0.0",
+			},
+		},
+		DistFiles: map[string][]byte{
+			"theme.css": []byte(":root { --bg: #fff; }"),
+		},
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackThemeArchive: %v", err)
+	}
+
+	dir := t.TempDir()
+	themePath := filepath.Join(dir, "bundled-skin.urtheme")
+	if err := os.WriteFile(themePath, themeBytes, 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	idx, err := ScanLocalBundledDir(dir)
+	if err != nil {
+		t.Fatalf("ScanLocalBundledDir: %v", err)
+	}
+	if len(idx.Themes) != 1 || idx.Themes[0].ID != "bundled-skin" || len(idx.Themes[0].Releases) != 1 {
+		t.Fatalf("unexpected bundled themes: %+v", idx.Themes)
+	}
+
+	svc := NewService(newMemStore(), nil)
+	got, err := svc.DownloadRelease(context.Background(), idx.Themes[0].Releases[0])
+	if err != nil {
+		t.Fatalf("DownloadRelease bundled theme: %v", err)
+	}
+	if !bytes.Equal(got, themeBytes) || idx.Themes[0].Releases[0].Digest != themeDigest {
+		t.Fatalf("bundled theme digest/bytes mismatch")
 	}
 }

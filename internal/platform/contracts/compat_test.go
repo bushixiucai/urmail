@@ -232,4 +232,24 @@ func TestComputePermissionDiff(t *testing.T) {
 			t.Fatalf("ElevatedHooks = %v, want %v", diff.ElevatedHooks, wantElevated)
 		}
 	})
+
+	t.Run("normalizes fail-closed and fail_closed identically", func(t *testing.T) {
+		oldSnap := PermissionSnapshot{
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 500, FailPolicy: "fail-closed"},
+				{Stage: "smtp.submission@1", TimeoutMS: 500, FailPolicy: "fail_open"},
+			},
+		}
+		newSnap := PermissionSnapshot{
+			Hooks: []HookCompatSpec{
+				{Stage: "smtp.inbound@1", TimeoutMS: 500, FailPolicy: "fail_closed"},
+				{Stage: "smtp.submission@1", TimeoutMS: 500, FailPolicy: "fail-closed"},
+			},
+		}
+
+		diff := ComputePermissionDiff(oldSnap, newSnap)
+		if !slices.Equal(diff.ElevatedHooks, []string{"smtp.submission@1"}) {
+			t.Fatalf("ElevatedHooks = %v, want [smtp.submission@1]", diff.ElevatedHooks)
+		}
+	})
 }

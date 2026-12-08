@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -245,11 +246,22 @@ func diffElevatedHooks(oldHooks, newHooks []HookCompatSpec) []string {
 	return elevated
 }
 
+func normalizeFailPolicy(policy string) string {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case "fail-closed", "fail_closed":
+		return "fail_closed"
+	case "fail-open", "fail_open":
+		return "fail_open"
+	default:
+		return strings.ToLower(strings.TrimSpace(policy))
+	}
+}
+
 func isHookElevated(oldHook, newHook HookCompatSpec) bool {
 	if !oldHook.SecurityCritical && newHook.SecurityCritical {
 		return true
 	}
-	if oldHook.FailPolicy != "fail_closed" && newHook.FailPolicy == "fail_closed" {
+	if normalizeFailPolicy(oldHook.FailPolicy) != "fail_closed" && normalizeFailPolicy(newHook.FailPolicy) == "fail_closed" {
 		return true
 	}
 	if newHook.TimeoutMS > oldHook.TimeoutMS {

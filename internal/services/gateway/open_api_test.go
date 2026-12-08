@@ -842,8 +842,8 @@ func (m *memPluginStore) ListEnabledHooksByStage(_ context.Context, _ string) ([
 
 type memPluginBinder struct{}
 
-func (memPluginBinder) BindClient(_ context.Context, _ int64, pluginID string, _ []string) (string, error) {
-	return "urc_" + pluginID, nil
+func (memPluginBinder) BindClient(_ context.Context, _ int64, pluginID string, _ []string) (string, string, error) {
+	return "urc_" + pluginID, "urs_" + pluginID, nil
 }
 
 type memAdminStore struct {
@@ -980,11 +980,12 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 					tid = 10
 				}
 				return &principal.Principal{
-					TenantID: tid,
-					UserID:   1,
-					Role:     "platform_admin",
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"webhooks:write", "plugins:read", "plugins:write", "aliases:write"},
+					TenantID:     tid,
+					UserID:       1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"webhooks:write", "plugins:read", "plugins:write", "aliases:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1009,7 +1010,7 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 		t.Fatalf("PATCH /webhooks/1: code=%d body=%s", wPatchWH.Code, wPatchWH.Body.String())
 	}
 
-	// 2. POST /plugins & PATCH /plugins/:id
+	// 2. POST /plugins without package_b64 returns 400 PACKAGE_REQUIRED, and approve works for installed plugins.
 	digest := "sha256:" + strings.Repeat("a", 64)
 	reqInstall := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins", strings.NewReader(`{"manifest":{"id":"spam-filter","version":"1.0.0","scopes":["mail:read"],"events":[]},"image_digest":"`+digest+`"}`))
 	reqInstall.Header.Set("Authorization", "Bearer admin-tok")
@@ -1017,8 +1018,15 @@ func TestOpenAPINewRoutesAndGlobalMarketplace(t *testing.T) {
 	reqInstall.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 	wInstall := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wInstall, reqInstall)
-	if wInstall.Code != http.StatusCreated {
-		t.Fatalf("POST /plugins: code=%d body=%s", wInstall.Code, wInstall.Body.String())
+	if wInstall.Code != http.StatusBadRequest || !strings.Contains(wInstall.Body.String(), "PACKAGE_REQUIRED") {
+		t.Fatalf("POST /plugins without package_b64: code=%d body=%s", wInstall.Code, wInstall.Body.String())
+	}
+	if _, err := plugSvc.InstallPlugin(context.Background(), plugin.Manifest{
+		ID:      "spam-filter",
+		Version: "1.0.0",
+		Scopes:  []string{"mail:read"},
+	}, digest); err != nil {
+		t.Fatalf("plugSvc.InstallPlugin: %v", err)
 	}
 
 	reqApprove := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/spam-filter/approve", strings.NewReader(`{"enabled":true,"approved_scopes":["mail:read"]}`))

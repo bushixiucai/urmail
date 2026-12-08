@@ -478,11 +478,12 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 			Plugins: pluginSvc,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     "platform_admin",
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"plugins:read", "plugins:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -837,11 +838,12 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 			BundledPluginsDir: t.TempDir(),
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     "platform_admin",
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"plugins:read", "plugins:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1331,11 +1333,12 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 			ThemeStore: tStore,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     "platform_admin",
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"plugins:read", "plugins:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1708,11 +1711,12 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 			Catalog: catalogSvc,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     "platform_admin",
-					AuthType: principal.AuthTypeSession,
-					Scopes:   []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1828,11 +1832,12 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 				Themes:  themeSvc,
 				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 					return &principal.Principal{
-						TenantID: 1,
-						UserID:   1,
-						Role:     "platform_admin",
-						AuthType: principal.AuthTypeSession,
-						Scopes:   []string{"plugins:write", "appearance:write"},
+						TenantID:     1,
+						UserID:       1,
+						Role:         "platform_admin",
+						IsSuperAdmin: true,
+						AuthType:     principal.AuthTypeSession,
+						Scopes:       []string{"plugins:write", "appearance:write"},
 					}, nil
 				},
 			},
@@ -1859,11 +1864,12 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 				Themes:  themeSvc,
 				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 					return &principal.Principal{
-						TenantID: 1,
-						UserID:   1,
-						Role:     "platform_admin",
-						AuthType: principal.AuthTypeSession,
-						Scopes:   []string{"plugins:write", "appearance:write"},
+						TenantID:     1,
+						UserID:       1,
+						Role:         "platform_admin",
+						IsSuperAdmin: true,
+						AuthType:     principal.AuthTypeSession,
+						Scopes:       []string{"plugins:write", "appearance:write"},
 					}, nil
 				},
 				StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1898,4 +1904,95 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
+	store := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: make(map[string]plugin.PluginRecord),
+		},
+	}
+	pluginSvc, err := plugin.NewService(store, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	store.plugins["tg-bot"] = plugin.PluginRecord{
+		ID:                 "tg-bot",
+		Version:            "1.0.0",
+		ActiveVersion:      "1.0.0",
+		Status:             plugin.StatusReadyToRestore,
+		ApprovedByOperator: true,
+		ApprovedScopes:     []string{"mail:read", "mail:send"},
+		Manifest: plugin.Manifest{
+			SchemaVersion:   3,
+			ID:              "tg-bot",
+			Version:         "1.0.0",
+			Scopes:          []string{"mail:read"},
+			DelegatedScopes: []string{"mail:read", "mail:send"},
+			Compatibility:   &plugin.CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+		},
+	}
+
+	isSuper := false
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Plugins: pluginSvc,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: isSuper,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write", "appearance:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, _ string) (string, error) {
+				return "totp", nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// Non-super_admin gets 403 on super_admin-only plugin/theme/publisher endpoints.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/open/v1/plugins"},
+		{http.MethodPost, "/api/open/v1/themes"},
+		{http.MethodPost, "/api/open/v1/plugins/install-from-catalog"},
+		{http.MethodPost, "/api/open/v1/themes/install-from-catalog"},
+		{http.MethodPost, "/api/open/v1/plugins/tg-bot/upgrade-from-catalog"},
+		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers"},
+		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers/acme/revoke"},
+	} {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(`{}`))
+		req.Header.Set("Authorization", "Bearer session-tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("non-super_admin %s %s = %d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Restore with omitted approved_scopes preserves deduplicated union of Scopes and DelegatedScopes.
+	reqRestore := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/tg-bot/restore", bytes.NewBufferString(`{}`))
+	reqRestore.Header.Set("Authorization", "Bearer session-tok")
+	reqRestore.Header.Set("Content-Type", "application/json")
+	wRestore := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wRestore, reqRestore)
+	if wRestore.Code != http.StatusOK {
+		t.Fatalf("POST /plugins/tg-bot/restore = %d: %s", wRestore.Code, wRestore.Body.String())
+	}
+	got := store.plugins["tg-bot"].ApprovedScopes
+	if len(got) != 2 || got[0] != "mail:read" || got[1] != "mail:send" {
+		t.Fatalf("expected deduplicated [mail:read mail:send], got %v", got)
+	}
 }

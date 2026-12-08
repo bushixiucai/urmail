@@ -157,7 +157,7 @@ describe("WorkspaceAppsPage", () => {
         "/api/v1/mailbox/workspace/apps/urmail-ai/grant",
         expect.objectContaining({
           method: "POST",
-          body: { delegated_scopes: ["mail:read", "ai:summarize"] },
+          body: { scopes: ["mail:read", "ai:summarize"] },
         }),
       );
     });

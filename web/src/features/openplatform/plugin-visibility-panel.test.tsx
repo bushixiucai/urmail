@@ -47,7 +47,7 @@ describe("PluginVisibilityPanel", () => {
     cleanup();
   });
 
-  it("loads visibility policy and saves updated targets via PUT /api/v1/plugins/:id/visibility", async () => {
+  it("loads visibility policy and org options and saves domain_ids via PUT /api/v1/plugins/:id/visibility", async () => {
     mocks.request.mockImplementation(
       async (url: string, init?: RequestInit) => {
         if (
@@ -57,8 +57,24 @@ describe("PluginVisibilityPanel", () => {
           return {
             plugin_id: "urmail-ai",
             visibility_mode: "domains",
-            target_ids: ["acme.test"],
+            domain_ids: [10],
+            department_ids: [],
+            group_ids: [],
           };
+        }
+        if (url === "/api/v1/domains?page_size=100") {
+          return {
+            domains: [
+              { id: 10, fqdn: "acme.test" },
+              { id: 20, fqdn: "corp.test" },
+            ],
+          };
+        }
+        if (url === "/api/v1/org/departments") {
+          return { departments: [{ id: 100, name: "Engineering" }] };
+        }
+        if (url === "/api/v1/org/groups") {
+          return { groups: [{ id: 200, name: "All Hands" }] };
         }
         if (
           url === "/api/v1/plugins/urmail-ai/visibility" &&
@@ -75,16 +91,18 @@ describe("PluginVisibilityPanel", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("plugin-visibility-target-list")).toBeTruthy();
+      expect(
+        screen.getByTestId("plugin-visibility-domains-section"),
+      ).toBeTruthy();
     });
     expect(
-      screen.getByTestId("plugin-visibility-target-list").textContent,
+      screen.getByTestId("plugin-visibility-domains-section").textContent,
     ).toContain("acme.test");
+    expect(
+      screen.getByTestId("plugin-visibility-domains-section").textContent,
+    ).toContain("corp.test");
 
-    const input = screen.getByTestId("plugin-visibility-targets-input");
-    fireEvent.change(input, { target: { value: "corp.test" } });
-    fireEvent.click(screen.getByTestId("plugin-visibility-add-target-btn"));
-
+    fireEvent.click(screen.getByTestId("plugin-visibility-domains-option-20"));
     fireEvent.click(screen.getByTestId("plugin-visibility-save-btn"));
 
     await waitFor(() => {
@@ -94,7 +112,9 @@ describe("PluginVisibilityPanel", () => {
           method: "PUT",
           body: {
             visibility_mode: "domains",
-            target_ids: ["acme.test", "corp.test"],
+            domain_ids: [10, 20],
+            department_ids: [],
+            group_ids: [],
           },
         },
       );

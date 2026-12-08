@@ -29,9 +29,10 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 }
 
 var (
-	_ Store       = (*PGStore)(nil)
-	_ V2Store     = (*PGStore)(nil)
-	_ CompatStore = (*PGStore)(nil)
+	_ Store            = (*PGStore)(nil)
+	_ V2Store          = (*PGStore)(nil)
+	_ CompatStore      = (*PGStore)(nil)
+	_ OAuthSecretStore = (*PGStore)(nil)
 )
 
 const pluginSelectColumns = `id,
@@ -47,6 +48,7 @@ const pluginSelectColumns = `id,
 		        COALESCE(approved_host_capabilities, '{}'),
 		        COALESCE(approved_hooks, '[]'::jsonb),
 		        COALESCE(oauth_client_id, ''),
+		        COALESCE(oauth_client_secret_encrypted, ''),
 		        COALESCE(NULLIF(status, ''), CASE WHEN enabled THEN 'running' ELSE 'stopped' END),
 		        COALESCE(last_error, ''),
 		        incompatible_reason,
@@ -81,6 +83,7 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.ApprovedHostCapabilities,
 		&approvedHooksBytes,
 		&rec.OAuthClientID,
+		&rec.OAuthClientSecretEncrypted,
 		&rec.Status,
 		&rec.LastError,
 		&incompatBytes,
@@ -201,7 +204,16 @@ func syncPluginHooksTx(ctx context.Context, tx pgx.Tx, pluginID string, hooks []
 }
 
 func syncPluginCapabilitiesTx(ctx context.Context, tx pgx.Tx, pluginID string, provides []string, enabled bool) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1`, pluginID); err != nil {
+	if len(provides) == 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+		return nil
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1 AND NOT (capability = ANY($2))`,
+		pluginID, provides,
+	); err != nil {
 		return err
 	}
 	for _, capID := range provides {
@@ -450,20 +462,32 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	}
 
 	autoUpdateDefault := pkg.Publisher == OfficialPublisher
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO integration.plugins
-		 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, installed_at, updated_at)
-		 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $7)
-		 ON CONFLICT (id) DO UPDATE SET
-		   version = EXCLUDED.version,
-		   active_version = EXCLUDED.active_version,
-		   image_digest = EXCLUDED.image_digest,
-		   manifest = EXCLUDED.manifest,
-		   publisher = EXCLUDED.publisher,
-		   updated_at = EXCLUDED.updated_at`,
-		pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installedAt,
-	); err != nil {
-		return PackageRecord{}, err
+	if pkg.StagedOnly {
+		if _, err := tx.Exec(ctx,
+			`UPDATE integration.plugins
+			 SET version = $2,
+			     updated_at = $3
+			 WHERE id = $1`,
+			pkg.PluginID, pkg.Version, installedAt,
+		); err != nil {
+			return PackageRecord{}, err
+		}
+	} else {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugins
+			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, installed_at, updated_at)
+			 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $7)
+			 ON CONFLICT (id) DO UPDATE SET
+			   version = EXCLUDED.version,
+			   active_version = EXCLUDED.active_version,
+			   image_digest = EXCLUDED.image_digest,
+			   manifest = EXCLUDED.manifest,
+			   publisher = EXCLUDED.publisher,
+			   updated_at = EXCLUDED.updated_at`,
+			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installedAt,
+		); err != nil {
+			return PackageRecord{}, err
+		}
 	}
 
 	if err := notifyPluginChanged(ctx, tx, pkg.PluginID); err != nil {
@@ -615,6 +639,12 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 // SetPluginEnabledV2 enables or disables a plugin, updates approved scopes/hosts/oauth_client_id,
 // syncs integration.plugin_event_subscriptions, and notifies urmail_plugin_changed.
 func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
+	return s.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, oauthClientID)
+}
+
+// SetPluginEnabledWithApprovals enables or disables a plugin with explicit approved_host_capabilities
+// and approved_hooks, syncing subscriptions/hooks/capabilities and notifying urmail_plugin_changed.
+func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return PluginRecord{}, err
 	}
@@ -674,15 +704,22 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 	}
 
 	if enabled {
-		approvedCaps := rec.Manifest.EffectiveHostCapabilities()
-		if approvedCaps == nil {
-			approvedCaps = []string{}
+		capsToSave := approvedHostCaps
+		if capsToSave == nil {
+			capsToSave = rec.Manifest.EffectiveHostCapabilities()
 		}
-		hooksJSON, err := json.Marshal(rec.Manifest.Hooks)
+		if capsToSave == nil {
+			capsToSave = []string{}
+		}
+		hooksToSave := approvedHooks
+		if hooksToSave == nil {
+			hooksToSave = rec.Manifest.Hooks
+		}
+		hooksJSON, err := json.Marshal(hooksToSave)
 		if err != nil {
 			return PluginRecord{}, err
 		}
-		if len(rec.Manifest.Hooks) == 0 {
+		if len(hooksToSave) == 0 {
 			hooksJSON = []byte("[]")
 		}
 		rec, err = scanPluginRecord(tx.QueryRow(ctx,
@@ -691,7 +728,7 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 			     approved_hooks = $3
 			 WHERE id = $1
 			 RETURNING `+pluginSelectColumns,
-			pluginID, approvedCaps, hooksJSON,
+			pluginID, capsToSave, hooksJSON,
 		))
 		if err != nil {
 			return PluginRecord{}, err
@@ -749,6 +786,38 @@ func (s *PGStore) SetConfigEncryptedV2(ctx context.Context, pluginID, encrypted 
 	tag, err := tx.Exec(ctx,
 		`UPDATE integration.plugins SET config_encrypted = $2, updated_at = now() WHERE id = $1`,
 		pluginID, encrypted,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPluginNotFound
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// SetPluginOAuthCredentials persists oauth_client_id and oauth_client_secret_encrypted
+// and notifies urmail_plugin_changed.
+func (s *PGStore) SetPluginOAuthCredentials(ctx context.Context, pluginID, oauthClientID, oauthClientSecretEncrypted string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE integration.plugins
+		 SET oauth_client_id = $2,
+		     oauth_client_secret_encrypted = $3,
+		     updated_at = now()
+		 WHERE id = $1`,
+		pluginID, oauthClientID, oauthClientSecretEncrypted,
 	)
 	if err != nil {
 		return err
@@ -952,16 +1021,29 @@ func (s *PGStore) ListAccountLinks(ctx context.Context, tenantID int64, filter A
 
 // UpdateAccountLink updates preferences and active selection for an account link.
 func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	return s.updateAccountLinkScoped(ctx, tenantID, "", linkID, preferences, isActiveSelection)
+}
+
+// UpdateAccountLinkForPlugin updates preferences and active selection for an account link
+// only when the link belongs to pluginID.
+func (s *PGStore) UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	if strings.TrimSpace(pluginID) == "" {
+		return AccountLinkRecord{}, ErrAccountLinkNotFound
+	}
+	return s.updateAccountLinkScoped(ctx, tenantID, pluginID, linkID, preferences, isActiveSelection)
+}
+
+func (s *PGStore) updateAccountLinkScoped(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
 	var out AccountLinkRecord
 	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if isActiveSelection != nil && *isActiveSelection {
-			var pluginID, extSubj string
+			var foundPluginID, extSubj string
 			err := tx.QueryRow(ctx,
 				`SELECT plugin_id, external_subject
 				 FROM integration.plugin_account_links
-				 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
-				tenantID, linkID,
-			).Scan(&pluginID, &extSubj)
+				 WHERE tenant_id = $1 AND id = $2 AND ($3 = '' OR plugin_id = $3) AND revoked_at IS NULL`,
+				tenantID, linkID, pluginID,
+			).Scan(&foundPluginID, &extSubj)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrAccountLinkNotFound
 			}
@@ -972,7 +1054,7 @@ func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 				`UPDATE integration.plugin_account_links
 				 SET is_active_selection = false
 				 WHERE tenant_id = $1 AND plugin_id = $2 AND external_subject = $3 AND id <> $4 AND revoked_at IS NULL`,
-				tenantID, pluginID, extSubj, linkID,
+				tenantID, foundPluginID, extSubj, linkID,
 			); err != nil {
 				return err
 			}
@@ -989,10 +1071,10 @@ func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 			         ELSE COALESCE(preferences, '{}'::jsonb) || ($3::jsonb - 'sealed_mail_secret' - 'app_password_id')
 			     END,
 			     is_active_selection = COALESCE($4, is_active_selection)
-			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
+			 WHERE tenant_id = $1 AND id = $2 AND ($5 = '' OR plugin_id = $5) AND revoked_at IS NULL
 			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject, external_chat_id,
 			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
-			tenantID, linkID, prefsArg, isActiveSelection,
+			tenantID, linkID, prefsArg, isActiveSelection, pluginID,
 		).Scan(
 			&out.ID, &out.TenantID, &out.PluginID, &out.MailboxID, &out.UserID, &out.ExternalSubject, &out.ExternalChatID,
 			&out.DelegatedScopes, &out.IsActiveSelection, &out.Preferences, &out.CreatedAt, &out.RevokedAt,
@@ -1007,12 +1089,24 @@ func (s *PGStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64,
 
 // RevokeAccountLink revokes an external account link for tenantID.
 func (s *PGStore) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
+	return s.revokeAccountLinkScoped(ctx, tenantID, "", linkID)
+}
+
+// RevokeAccountLinkForPlugin revokes an external account link for tenantID only when owned by pluginID.
+func (s *PGStore) RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64) error {
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrAccountLinkNotFound
+	}
+	return s.revokeAccountLinkScoped(ctx, tenantID, pluginID, linkID)
+}
+
+func (s *PGStore) revokeAccountLinkScoped(ctx context.Context, tenantID int64, pluginID string, linkID int64) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE integration.plugin_account_links
 			 SET revoked_at = now()
-			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
-			tenantID, linkID,
+			 WHERE tenant_id = $1 AND id = $2 AND ($3 = '' OR plugin_id = $3) AND revoked_at IS NULL`,
+			tenantID, linkID, pluginID,
 		)
 		if err != nil {
 			return err
@@ -1124,11 +1218,23 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 
 // CancelBindToken cancels an unconsumed bind token.
 func (s *PGStore) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
+	return s.cancelBindTokenScoped(ctx, tenantID, "", tokenHash)
+}
+
+// CancelBindTokenForPlugin cancels an unconsumed bind token only when owned by pluginID.
+func (s *PGStore) CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error {
+	if strings.TrimSpace(pluginID) == "" {
+		return ErrBindTokenInvalid
+	}
+	return s.cancelBindTokenScoped(ctx, tenantID, pluginID, tokenHash)
+}
+
+func (s *PGStore) cancelBindTokenScoped(ctx context.Context, tenantID int64, pluginID, tokenHash string) error {
 	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM integration.plugin_bind_tokens
-			 WHERE tenant_id = $1 AND token_hash = $2 AND consumed_at IS NULL`,
-			tenantID, tokenHash,
+			 WHERE tenant_id = $1 AND token_hash = $2 AND ($3 = '' OR plugin_id = $3) AND consumed_at IS NULL`,
+			tenantID, tokenHash, pluginID,
 		)
 		if err != nil {
 			return err
@@ -1568,6 +1674,49 @@ func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 			return nil, err
 		}
 		if err := notifyPluginChanged(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+
+	themeRows, err := tx.Query(ctx,
+		`UPDATE integration.themes
+		 SET status = 'disabled_incompatible',
+		     updated_at = now()
+		 WHERE publisher = $1 AND is_builtin = false
+		 RETURNING id`,
+		publisher,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var revokedThemeIDs []string
+	for themeRows.Next() {
+		var tid string
+		if err := themeRows.Scan(&tid); err != nil {
+			themeRows.Close()
+			return nil, err
+		}
+		revokedThemeIDs = append(revokedThemeIDs, tid)
+	}
+	if err := themeRows.Err(); err != nil {
+		themeRows.Close()
+		return nil, err
+	}
+	themeRows.Close()
+
+	if len(revokedThemeIDs) > 0 {
+		if _, err := tx.Exec(ctx,
+			`UPDATE integration.appearance_settings
+			 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-vellum' ELSE theme_id END,
+			     draft_theme_id = CASE WHEN draft_theme_id = ANY($1) THEN NULL ELSE draft_theme_id END,
+			     user_choice_theme_ids = ARRAY(
+			         SELECT x FROM unnest(user_choice_theme_ids) AS x WHERE NOT (x = ANY($1))
+			     ),
+			     revision = revision + 1,
+			     updated_at = now()
+			 WHERE theme_id = ANY($1) OR draft_theme_id = ANY($1) OR user_choice_theme_ids && $1`,
+			revokedThemeIDs,
+		); err != nil {
 			return nil, err
 		}
 	}

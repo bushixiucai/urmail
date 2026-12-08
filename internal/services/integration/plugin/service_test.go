@@ -127,13 +127,13 @@ type fakeBinder struct {
 	calls   []string
 }
 
-func (b *fakeBinder) BindClient(_ context.Context, tenantID int64, pluginID string, _ []string) (string, error) {
+func (b *fakeBinder) BindClient(_ context.Context, tenantID int64, pluginID string, _ []string) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.counter++
 	clientID := fmt.Sprintf("oauth_%s_t%d_%d", pluginID, tenantID, b.counter)
 	b.calls = append(b.calls, clientID)
-	return clientID, nil
+	return clientID, "secret_" + clientID, nil
 }
 
 func validManifestJSON() []byte {
@@ -261,10 +261,12 @@ func (m *memoryStore) SavePackage(_ context.Context, pkg PackageRecord) (Package
 		}
 	}
 	existing.Version = pkg.Version
-	existing.ActiveVersion = pkg.Version
-	existing.ImageDigest = pkg.Digest
-	existing.Manifest = pkg.Manifest
-	existing.Publisher = pkg.Publisher
+	if !pkg.StagedOnly {
+		existing.ActiveVersion = pkg.Version
+		existing.ImageDigest = pkg.Digest
+		existing.Manifest = pkg.Manifest
+		existing.Publisher = pkg.Publisher
+	}
 	existing.UpdatedAt = pkg.InstalledAt
 	m.plugins[pkg.PluginID] = existing
 	m.notifications = append(m.notifications, pkg.PluginID)
@@ -329,7 +331,11 @@ func (m *memoryStore) RollbackPlugin(_ context.Context, pluginID, targetVersion 
 	return p, nil
 }
 
-func (m *memoryStore) SetPluginEnabledV2(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
+func (m *memoryStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
+	return m.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, oauthClientID)
+}
+
+func (m *memoryStore) SetPluginEnabledWithApprovals(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.plugins[pluginID]
@@ -341,8 +347,16 @@ func (m *memoryStore) SetPluginEnabledV2(_ context.Context, pluginID string, ena
 		p.Enabled = true
 		p.ApprovedScopes = approvedScopes
 		p.ApprovedHosts = approvedHosts
-		p.ApprovedHostCapabilities = p.Manifest.EffectiveHostCapabilities()
-		p.ApprovedHooks = append([]HookManifest(nil), p.Manifest.Hooks...)
+		if approvedHostCaps != nil {
+			p.ApprovedHostCapabilities = append([]string(nil), approvedHostCaps...)
+		} else {
+			p.ApprovedHostCapabilities = p.Manifest.EffectiveHostCapabilities()
+		}
+		if approvedHooks != nil {
+			p.ApprovedHooks = append([]HookManifest(nil), approvedHooks...)
+		} else {
+			p.ApprovedHooks = append([]HookManifest(nil), p.Manifest.Hooks...)
+		}
 		if oauthClientID != "" {
 			p.OAuthClientID = oauthClientID
 		}
@@ -481,11 +495,22 @@ func (m *memoryStore) ListAccountLinks(_ context.Context, tenantID int64, filter
 	return out, nil
 }
 
-func (m *memoryStore) UpdateAccountLink(_ context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+func (m *memoryStore) UpdateAccountLink(ctx context.Context, tenantID, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	return m.updateAccountLinkScoped(ctx, tenantID, "", linkID, preferences, isActiveSelection)
+}
+
+func (m *memoryStore) UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
+	if pluginID == "" {
+		return AccountLinkRecord{}, ErrAccountLinkNotFound
+	}
+	return m.updateAccountLinkScoped(ctx, tenantID, pluginID, linkID, preferences, isActiveSelection)
+}
+
+func (m *memoryStore) updateAccountLinkScoped(_ context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.accountLinks[linkID]
-	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil {
+	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil || (pluginID != "" && rec.PluginID != pluginID) {
 		return AccountLinkRecord{}, ErrAccountLinkNotFound
 	}
 	if len(preferences) > 0 {
@@ -498,11 +523,22 @@ func (m *memoryStore) UpdateAccountLink(_ context.Context, tenantID, linkID int6
 	return rec, nil
 }
 
-func (m *memoryStore) RevokeAccountLink(_ context.Context, tenantID, linkID int64) error {
+func (m *memoryStore) RevokeAccountLink(ctx context.Context, tenantID, linkID int64) error {
+	return m.revokeAccountLinkScoped(ctx, tenantID, "", linkID)
+}
+
+func (m *memoryStore) RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64) error {
+	if pluginID == "" {
+		return ErrAccountLinkNotFound
+	}
+	return m.revokeAccountLinkScoped(ctx, tenantID, pluginID, linkID)
+}
+
+func (m *memoryStore) revokeAccountLinkScoped(_ context.Context, tenantID int64, pluginID string, linkID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.accountLinks[linkID]
-	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil {
+	if !ok || rec.TenantID != tenantID || rec.RevokedAt != nil || (pluginID != "" && rec.PluginID != pluginID) {
 		return ErrAccountLinkNotFound
 	}
 	now := time.Now().UTC()
@@ -558,11 +594,22 @@ func (m *memoryStore) ConsumeBindToken(_ context.Context, tenantID int64, tokenH
 	return link, nil
 }
 
-func (m *memoryStore) CancelBindToken(_ context.Context, tenantID int64, tokenHash string) error {
+func (m *memoryStore) CancelBindToken(ctx context.Context, tenantID int64, tokenHash string) error {
+	return m.cancelBindTokenScoped(ctx, tenantID, "", tokenHash)
+}
+
+func (m *memoryStore) CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error {
+	if pluginID == "" {
+		return ErrBindTokenInvalid
+	}
+	return m.cancelBindTokenScoped(ctx, tenantID, pluginID, tokenHash)
+}
+
+func (m *memoryStore) cancelBindTokenScoped(_ context.Context, tenantID int64, pluginID, tokenHash string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tok, ok := m.bindTokens[tokenHash]
-	if !ok || tok.TenantID != tenantID || tok.ConsumedAt != nil {
+	if !ok || tok.TenantID != tenantID || tok.ConsumedAt != nil || (pluginID != "" && tok.PluginID != pluginID) {
 		return ErrBindTokenInvalid
 	}
 	delete(m.bindTokens, tokenHash)
@@ -1804,5 +1851,193 @@ func TestCapabilityProvidersAndDefault(t *testing.T) {
 	}
 	if len(dom200) != 1 || dom200[0].PluginID != "beta-ai" {
 		t.Fatalf("expected only beta-ai for domain 200, got %+v", dom200)
+	}
+}
+
+func TestCrossPluginIDORRejectedByScopedMethods(t *testing.T) {
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	ctx := context.Background()
+
+	if _, err := svc.CreateBindToken(ctx, BindTokenRecord{
+		TokenHash: "tok-a",
+		TenantID:  1,
+		PluginID:  "plugin-a",
+		MailboxID: 10,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateBindToken: %v", err)
+	}
+	if err := svc.CancelBindTokenForPlugin(ctx, 1, "plugin-b", "tok-a"); !errors.Is(err, ErrBindTokenInvalid) {
+		t.Fatalf("expected ErrBindTokenInvalid when plugin-b cancels plugin-a token, got %v", err)
+	}
+
+	linkA, err := svc.ConsumeBindToken(ctx, 1, "tok-a", "ext-a", nil, nil)
+	if err != nil {
+		t.Fatalf("ConsumeBindToken: %v", err)
+	}
+	if _, err := svc.UpdateAccountLinkForPlugin(ctx, 1, "plugin-b", linkA.ID, json.RawMessage(`{"k":"v"}`), nil); !errors.Is(err, ErrAccountLinkNotFound) {
+		t.Fatalf("expected ErrAccountLinkNotFound when plugin-b updates plugin-a link, got %v", err)
+	}
+	if err := svc.RevokeAccountLinkForPlugin(ctx, 1, "plugin-b", linkA.ID); !errors.Is(err, ErrAccountLinkNotFound) {
+		t.Fatalf("expected ErrAccountLinkNotFound when plugin-b revokes plugin-a link, got %v", err)
+	}
+}
+
+func TestLiveUpgradeWithExpansionMovesToPendingReapprovalAndPreservesActive(t *testing.T) {
+	store := newMemoryStore()
+	pubB64, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	store.trustedPublishers["acme"] = TrustedPublisherRecord{
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetCoreVersion("1.0.0")
+	ctx := context.Background()
+
+	v1Archive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion:    3,
+			ID:               "live-up",
+			Version:          "1.0.0",
+			Publisher:        "acme",
+			Scopes:           []string{"mail:read"},
+			HostCapabilities: []string{"core:kv@1"},
+			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive v1: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, v1Archive, false); err != nil {
+		t.Fatalf("InstallPackage v1: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "live-up", []string{"mail:read"}, nil); err != nil {
+		t.Fatalf("EnablePlugin v1: %v", err)
+	}
+
+	v2Archive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion:    3,
+			ID:               "live-up",
+			Version:          "2.0.0",
+			Publisher:        "acme",
+			Scopes:           []string{"mail:read", "mail:send"},
+			HostCapabilities: []string{"core:kv@1", "net:http@1"},
+			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive v2: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, v2Archive, false); err != nil {
+		t.Fatalf("InstallPackage v2: %v", err)
+	}
+
+	rec, err := svc.GetPlugin(ctx, "live-up")
+	if err != nil {
+		t.Fatalf("GetPlugin: %v", err)
+	}
+	if rec.Status != StatusPendingReapproval || rec.Enabled {
+		t.Fatalf("expected pending_reapproval & disabled, got status=%s enabled=%v", rec.Status, rec.Enabled)
+	}
+	if rec.ActiveVersion != "1.0.0" || rec.Manifest.Version != "1.0.0" {
+		t.Fatalf("expected active_version/manifest preserved at 1.0.0, got active=%s manifest=%s", rec.ActiveVersion, rec.Manifest.Version)
+	}
+
+	// Operator approves expanded permissions via RestorePlugin.
+	restored, err := svc.RestorePlugin(ctx, "live-up", true, []string{"mail:read", "mail:send"}, nil, []string{"core:kv@1", "net:http@1"})
+	if err != nil {
+		t.Fatalf("RestorePlugin: %v", err)
+	}
+	if !restored.Enabled || restored.ActiveVersion != "2.0.0" || restored.Manifest.Version != "2.0.0" {
+		t.Fatalf("expected promoted 2.0.0 running, got %+v", restored)
+	}
+}
+
+func TestEnablePluginWithOptionsChecksCompatAndPersistsExplicitHostCaps(t *testing.T) {
+	store := newMemoryStore()
+	pubB64, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	store.trustedPublishers["acme"] = TrustedPublisherRecord{
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetCoreVersion("1.0.0")
+	ctx := context.Background()
+
+	// Explicit empty approved_host_capabilities persists [] instead of granting all manifest capabilities.
+	compatArchive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion:    3,
+			ID:               "cap-check",
+			Version:          "1.0.0",
+			Publisher:        "acme",
+			Scopes:           []string{"mail:read"},
+			HostCapabilities: []string{"core:kv@1", "net:http@1"},
+			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackage(ctx, compatArchive, false); err != nil {
+		t.Fatalf("InstallPackage: %v", err)
+	}
+	enabled, err := svc.EnablePluginWithOptions(ctx, "cap-check", EnablePluginOptions{
+		ApprovedScopes:           []string{"mail:read"},
+		ApprovedHostCapabilities: []string{},
+	})
+	if err != nil {
+		t.Fatalf("EnablePluginWithOptions: %v", err)
+	}
+	if len(enabled.ApprovedHostCapabilities) != 0 {
+		t.Fatalf("expected empty ApprovedHostCapabilities, got %v", enabled.ApprovedHostCapabilities)
+	}
+
+	// Incompatible plugin cannot be enabled or rolled back to.
+	incompatArchive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion: 3,
+			ID:            "incompat-plug",
+			Version:       "1.0.0",
+			Publisher:     "acme",
+			Compatibility: &CompatibilityManifest{HostABI: ">=99.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive incompat: %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, incompatArchive, InstallPackageOptions{ForceInstallDisabled: true}); err != nil {
+		t.Fatalf("InstallPackageWithOptions: %v", err)
+	}
+	if _, err := svc.EnablePlugin(ctx, "incompat-plug", nil, nil); err == nil {
+		t.Fatal("expected CompatibilityError on EnablePlugin for incompatible plugin")
+	}
+	if _, err := svc.RollbackPlugin(ctx, "incompat-plug", "1.0.0"); err == nil {
+		t.Fatal("expected CompatibilityError on RollbackPlugin for incompatible version")
 	}
 }

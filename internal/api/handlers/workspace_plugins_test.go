@@ -311,10 +311,11 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 		},
 		plugins: map[string]plugin.PluginRecord{
 			"visible-app": {
-				ID:      "visible-app",
-				Version: "1.0.0",
-				Enabled: true,
-				Status:  plugin.StatusRunning,
+				ID:             "visible-app",
+				Version:        "1.0.0",
+				Enabled:        true,
+				Status:         plugin.StatusRunning,
+				ApprovedScopes: []string{"mail:read", "mail:send"},
 				Manifest: plugin.Manifest{
 					Name:            "Visible App",
 					Publisher:       "urmail-official",
@@ -452,6 +453,32 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 		if recBadScope.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for undeclared scope, got %d", recBadScope.Code)
 		}
+
+		// 2b. Reject scope declared in manifest but NOT approved by operator
+		catalog.plugins["partial-app"] = plugin.PluginRecord{
+			ID:             "partial-app",
+			Version:        "1.0.0",
+			Enabled:        true,
+			Status:         plugin.StatusRunning,
+			ApprovedScopes: []string{"mail:read"},
+			Manifest: plugin.Manifest{
+				Name:            "Partial App",
+				DelegatedScopes: []string{"mail:read", "mail:send"},
+			},
+		}
+		reqUnapprovedScope := httptest.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"/workspace/apps/partial-app/grant",
+			bytes.NewBufferString(`{"scopes":["mail:send"]}`),
+		)
+		reqUnapprovedScope.Header.Set("Content-Type", "application/json")
+		recUnapprovedScope := httptest.NewRecorder()
+		rAuth.ServeHTTP(recUnapprovedScope, reqUnapprovedScope)
+		if recUnapprovedScope.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unapproved scope, got %d body=%s", recUnapprovedScope.Code, recUnapprovedScope.Body.String())
+		}
+		delete(catalog.plugins, "partial-app")
 
 		// 3. Reject hidden plugin in POST grant
 		reqHidden := httptest.NewRequestWithContext(
