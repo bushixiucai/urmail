@@ -2,7 +2,11 @@ package agentd
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -144,5 +148,58 @@ func TestComposeRuntimeReadinessSkipsSystemctlAndRunsMailProbe(t *testing.T) {
 	}
 	if err := m.CheckRuntimeReadiness(context.Background()); !errors.Is(err, wantErr) {
 		t.Fatalf("expected %v when readinessProbe fails, got %v", wantErr, err)
+	}
+}
+
+func TestComposeApplyRendersDKIMKeysWithPrivatePermissions(t *testing.T) {
+	m, _, renderDir := newComposeApplyTestManager(t, nil)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := string(pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(rsaKey),
+	}))
+	snapBytes, err := json.Marshal(map[string]any{
+		"postfix": map[string]any{
+			"Domains": []map[string]any{{"FQDN": "example.com", "Status": "active"}},
+		},
+		"dkim": map[string]any{
+			"Domains": []map[string]any{
+				{"Domain": "example.com", "Selector": "mail", "PrivateKey": privPEM},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Apply(snapBytes); err != nil {
+		t.Fatalf("compose Apply with DKIM failed: %v", err)
+	}
+	keyPath := m.target(filepath.Join(renderDir, "dkim", "keys", "example.com", "mail.private"))
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("stat rendered DKIM key: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("DKIM key mode = %o, want 0600", got)
+	}
+	for _, dir := range []string{filepath.Dir(keyPath), filepath.Dir(filepath.Dir(keyPath))} {
+		dinfo, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat DKIM dir %s: %v", dir, err)
+		}
+		if got := dinfo.Mode().Perm(); got != 0o700 {
+			t.Fatalf("DKIM dir %s mode = %o, want 0700", dir, got)
+		}
+	}
+	selPath := m.target(filepath.Join(renderDir, "dkim", "keys", "selectors.json"))
+	selData, err := os.ReadFile(selPath)
+	if err != nil {
+		t.Fatalf("read selectors.json: %v", err)
+	}
+	if string(selData) != "{\"example.com\":\"mail\"}\n" {
+		t.Fatalf("selectors.json = %q, want %q", string(selData), "{\"example.com\":\"mail\"}\n")
 	}
 }

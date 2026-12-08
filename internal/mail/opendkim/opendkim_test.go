@@ -45,5 +45,36 @@ func TestGenerateRejectsInvalidInput(t *testing.T) {
 		if _, err := opendkim.Generate(opendkim.NodeConfig{}, c); err == nil {
 			t.Fatalf("expected rejection for %+v", c)
 		}
+		if _, err := opendkim.GenerateComposeKeys(c); err == nil {
+			t.Fatalf("expected GenerateComposeKeys rejection for %+v", c)
+		}
+	}
+}
+
+func TestGenerateComposeKeys(t *testing.T) {
+	empty, err := opendkim.GenerateComposeKeys(opendkim.Snapshot{})
+	if err != nil {
+		t.Fatalf("GenerateComposeKeys empty: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected empty map for empty snapshot, got %v", empty)
+	}
+
+	files, err := opendkim.GenerateComposeKeys(opendkim.Snapshot{Domains: []opendkim.DomainKey{
+		{Domain: "Example.COM", Selector: "mail", PrivateKey: sampleKey},
+		{Domain: "alt.org", Selector: "S2026", PrivateKey: sampleKey + "#alt\n"},
+	}})
+	if err != nil {
+		t.Fatalf("GenerateComposeKeys: %v", err)
+	}
+	if files["example.com/mail.private"] != sampleKey {
+		t.Fatalf("missing example.com key: %v", files)
+	}
+	if files["alt.org/s2026.private"] != sampleKey+"#alt\n" {
+		t.Fatalf("missing alt.org key: %v", files)
+	}
+	wantSelectors := "{\"alt.org\":\"s2026\",\"example.com\":\"mail\"}\n"
+	if files["selectors.json"] != wantSelectors {
+		t.Fatalf("selectors.json = %q, want %q", files["selectors.json"], wantSelectors)
 	}
 }

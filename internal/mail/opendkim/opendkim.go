@@ -4,7 +4,9 @@
 package opendkim
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -76,6 +78,37 @@ func Generate(node NodeConfig, snap Snapshot) (map[string]string, error) {
 	}
 	result[KeyTablePath] = keyTable.String()
 	result[SigningTablePath] = signingTable.String()
+	return result, nil
+}
+
+// GenerateComposeKeys renders DKIM private keys and selectors.json for the
+// Compose urmail-signer layout, returning paths relative to <RenderRoot>/dkim/keys.
+func GenerateComposeKeys(snap Snapshot) (map[string]string, error) {
+	if err := validate(snap); err != nil {
+		return nil, err
+	}
+	if len(snap.Domains) == 0 {
+		return map[string]string{}, nil
+	}
+	domains := make([]DomainKey, len(snap.Domains))
+	copy(domains, snap.Domains)
+	sort.Slice(domains, func(i, j int) bool {
+		return strings.ToLower(domains[i].Domain) < strings.ToLower(domains[j].Domain)
+	})
+
+	result := make(map[string]string, len(domains)+1)
+	selectors := make(map[string]string, len(domains))
+	for _, d := range domains {
+		domain := strings.ToLower(d.Domain)
+		selector := strings.ToLower(d.Selector)
+		result[filepath.Join(domain, selector+".private")] = d.PrivateKey
+		selectors[domain] = selector
+	}
+	encoded, err := json.Marshal(selectors)
+	if err != nil {
+		return nil, fmt.Errorf("opendkim: marshal selectors: %w", err)
+	}
+	result["selectors.json"] = string(encoded) + "\n"
 	return result, nil
 }
 

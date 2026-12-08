@@ -8,6 +8,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/dovecot"
 	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
+	"github.com/bushixiucai/urmail/internal/mail/opendkim"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
 )
 
@@ -154,5 +155,36 @@ func TestRenderRootInjectsComposeLayout(t *testing.T) {
 		if _, ok := files["/srv/urmail/data/config/postfix/"+ref]; !ok {
 			t.Fatalf("referenced map %s is not rendered into the mount surface", ref)
 		}
+	}
+}
+
+// TestRenderRootEmitsComposeDKIMKeys verifies Compose mode renders DKIM private
+// keys and selectors.json under <RenderRoot>/dkim/keys without /etc/opendkim.
+func TestRenderRootEmitsComposeDKIMKeys(t *testing.T) {
+	ctx := baseContext()
+	ctx.RenderRoot = "/srv/urmail/data/config"
+	ctx.DKIM = opendkim.Snapshot{
+		Domains: []opendkim.DomainKey{
+			{Domain: "urmail.email", Selector: "mail", PrivateKey: "KEY1"},
+			{Domain: "urmail.cn", Selector: "s2026", PrivateKey: "KEY2"},
+		},
+	}
+	files, err := mail.RenderAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path := range files {
+		if strings.HasPrefix(path, "/etc/opendkim") {
+			t.Fatalf("compose render emitted host opendkim path: %s", path)
+		}
+	}
+	if files["/srv/urmail/data/config/dkim/keys/urmail.email/mail.private"] != "KEY1" {
+		t.Fatalf("missing urmail.email key")
+	}
+	if files["/srv/urmail/data/config/dkim/keys/urmail.cn/s2026.private"] != "KEY2" {
+		t.Fatalf("missing urmail.cn key")
+	}
+	if got, want := files["/srv/urmail/data/config/dkim/keys/selectors.json"], "{\"urmail.cn\":\"s2026\",\"urmail.email\":\"mail\"}\n"; got != want {
+		t.Fatalf("selectors.json = %q, want %q", got, want)
 	}
 }

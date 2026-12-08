@@ -115,3 +115,49 @@ func TestUnknownDomainSkipsSigning(t *testing.T) {
 		t.Fatalf("SignDomains=%v err=%v", domains, err)
 	}
 }
+
+func provisionKeyWithSelector(t *testing.T, dir, domain, selector string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domainDir := filepath.Join(dir, domain)
+	if err = os.MkdirAll(domainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	der := x509.MarshalPKCS1PrivateKey(key)
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: der})
+	if err = os.WriteFile(filepath.Join(domainDir, selector+".private"), pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeyAndSelectorForDynamicSelectors(t *testing.T) {
+	dir := t.TempDir()
+	provisionKeyWithSelector(t, dir, "custom.test", "s2026")
+	provisionKeyWithSelector(t, dir, "fallback.test", testSelector)
+	provisionKeyWithSelector(t, dir, "unsafe.test", testSelector)
+
+	selectorsJSON := `{"custom.test":"s2026","unsafe.test":"../evil"}`
+	if err := os.WriteFile(filepath.Join(dir, "selectors.json"), []byte(selectorsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := dkimsign.NewStore(dir, testSelector)
+
+	if _, sel, ok, err := store.KeyAndSelectorFor("custom.test"); err != nil || !ok || sel != "s2026" {
+		t.Fatalf("custom.test = (sel=%q, ok=%v, err=%v), want (s2026, true, nil)", sel, ok, err)
+	}
+	if _, sel, ok, err := store.KeyAndSelectorFor("fallback.test"); err != nil || !ok || sel != testSelector {
+		t.Fatalf("fallback.test = (sel=%q, ok=%v, err=%v), want (%q, true, nil)", sel, ok, err, testSelector)
+	}
+	if _, sel, ok, err := store.KeyAndSelectorFor("unsafe.test"); err != nil || !ok || sel != testSelector {
+		t.Fatalf("unsafe.test = (sel=%q, ok=%v, err=%v), want (%q, true, nil)", sel, ok, err, testSelector)
+	}
+
+	domains, err := store.SignDomains()
+	if err != nil || len(domains) != 3 {
+		t.Fatalf("SignDomains=%v err=%v, want 3 domains", domains, err)
+	}
+}

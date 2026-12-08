@@ -1017,6 +1017,15 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 		return os.Chmod(filepath.Dir(path), 0750)
 	}
 	if strings.HasSuffix(path, ".private") {
+		if m.isComposeRendered() {
+			if err := os.Chmod(path, 0600); err != nil {
+				return err
+			}
+			if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
+				return err
+			}
+			return os.Chmod(filepath.Dir(filepath.Dir(path)), 0700)
+		}
 		if os.Geteuid() == 0 {
 			if err := chownGroup(path, "opendkim"); err != nil {
 				return err

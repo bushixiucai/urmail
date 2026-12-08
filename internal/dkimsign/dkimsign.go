@@ -10,6 +10,7 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -41,60 +42,88 @@ func (s *Store) Selector() string { return s.selector }
 // KeyFor loads the private key for a From-domain. The second result is
 // false when no key is provisioned for the domain.
 func (s *Store) KeyFor(domain string) (crypto.Signer, bool, error) {
+	signer, _, ok, err := s.KeyAndSelectorFor(domain)
+	return signer, ok, err
+}
+
+// KeyAndSelectorFor resolves the domain's selector (via selectors.json when
+// present, falling back to the store's default selector) and loads its private key.
+func (s *Store) KeyAndSelectorFor(domain string) (crypto.Signer, string, bool, error) {
 	if domain == "" || s.dir == "" {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	// Reject anything that could escape the key directory: separators,
 	// traversal and empty/whitespace forms. DNS labels never contain them.
-	if domain == "" || strings.ContainsAny(domain, "/\\\t\r\n") || strings.Contains(domain, "..") {
-		return nil, false, fmt.Errorf("dkim: suspicious domain %q", domain)
+	if strings.ContainsAny(domain, "/\\\t\r\n") || strings.Contains(domain, "..") {
+		return nil, "", false, fmt.Errorf("dkim: suspicious domain %q", domain)
 	}
-	path := filepath.Join(s.dir, domain, s.selector+".private")
+	selector := s.selectorFor(domain)
+	path := filepath.Join(s.dir, domain, selector+".private")
 	// #nosec G304 -- the domain path element comes from the From header's
 	// domain and is validated (no separators, no traversal); the directory
 	// root is operator-configured.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, false, nil
+			return nil, selector, false, nil
 		}
-		return nil, false, fmt.Errorf("dkim: read key for %s: %w", domain, err)
+		return nil, selector, false, fmt.Errorf("dkim: read key for %s: %w", domain, err)
 	}
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		// OpenDKIM ships some keys without a PEM header; try DER.
 		key, derErr := x509.ParsePKCS1PrivateKey(raw)
 		if derErr != nil {
-			return nil, false, fmt.Errorf("dkim: decode key for %s: %w", domain, derErr)
+			return nil, selector, false, fmt.Errorf("dkim: decode key for %s: %w", domain, derErr)
 		}
-		return key, true, nil
+		return key, selector, true, nil
 	}
 	switch block.Type {
 	case "RSA PRIVATE KEY":
 		key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 		if err != nil {
-			return nil, false, fmt.Errorf("dkim: parse RSA key for %s: %w", domain, err)
+			return nil, selector, false, fmt.Errorf("dkim: parse RSA key for %s: %w", domain, err)
 		}
-		return key, true, nil
+		return key, selector, true, nil
 	case "PRIVATE KEY":
 		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if err != nil {
-			return nil, false, fmt.Errorf("dkim: parse PKCS8 key for %s: %w", domain, err)
+			return nil, selector, false, fmt.Errorf("dkim: parse PKCS8 key for %s: %w", domain, err)
 		}
 		signer, ok := key.(crypto.Signer)
 		if !ok {
-			return nil, false, fmt.Errorf("dkim: key for %s is not a signer", domain)
+			return nil, selector, false, fmt.Errorf("dkim: key for %s is not a signer", domain)
 		}
-		return signer, true, nil
+		return signer, selector, true, nil
 	case "EC PRIVATE KEY":
 		key, err := x509.ParseECPrivateKey(block.Bytes)
 		if err != nil {
-			return nil, false, fmt.Errorf("dkim: parse EC key for %s: %w", domain, err)
+			return nil, selector, false, fmt.Errorf("dkim: parse EC key for %s: %w", domain, err)
 		}
-		return key, true, nil
+		return key, selector, true, nil
 	default:
-		return nil, false, fmt.Errorf("dkim: unsupported PEM type %q for %s", block.Type, domain)
+		return nil, selector, false, fmt.Errorf("dkim: unsupported PEM type %q for %s", block.Type, domain)
 	}
+}
+
+func (s *Store) selectorFor(domain string) string {
+	if s.dir == "" {
+		return s.selector
+	}
+	// #nosec G304 -- s.dir is operator-configured and selectors.json is fixed.
+	raw, err := os.ReadFile(filepath.Join(s.dir, "selectors.json"))
+	if err != nil {
+		return s.selector
+	}
+	var selectors map[string]string
+	if err := json.Unmarshal(raw, &selectors); err != nil {
+		return s.selector
+	}
+	sel := strings.TrimSpace(selectors[strings.ToLower(domain)])
+	if sel == "" || strings.ContainsAny(sel, "/\\ \t\r\n") || strings.Contains(sel, "..") {
+		return s.selector
+	}
+	return sel
 }
 
 // SignDomains walks the key directory and returns every domain that has a
@@ -109,7 +138,8 @@ func (s *Store) SignDomains() ([]string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(s.dir, e.Name(), s.selector+".private")); err == nil {
+		sel := s.selectorFor(e.Name())
+		if _, err := os.Stat(filepath.Join(s.dir, e.Name(), sel+".private")); err == nil {
 			out = append(out, e.Name())
 		}
 	}

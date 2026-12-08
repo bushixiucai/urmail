@@ -206,6 +206,9 @@ services:
     logging: *default-logging
     command: ["urmail-milter", "sign"]
     restart: unless-stopped
+    networks:
+      - default
+      - urmail-plugins
     # Loopback-only publish (pm-signer-wiring-1 Option Y): the host-network
     # Postfix reaches the signer at inet:127.0.0.1:12301 through this host
     # loopback binding; no public exposure.
@@ -223,12 +226,12 @@ services:
       URMAIL_DKIM_KEY_DIR: /srv/urmail/dkim/keys
       URMAIL_DKIM_SELECTOR: mail
       URMAIL_SENDER_LOGIN_MAP: /srv/urmail/config/postfix/urmail/sender_login.map
-      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://host.docker.internal:${URMAIL_PLUGIN_HOST_PORT:-18082}}
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
     volumes:
-      # DKIM keys are operator-provisioned on the host (OpenDKIM-compatible
-      # layout), read-only: the signer never mutates key material.
-      - ${URMAIL_DKIM_KEY_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/dkim/keys}:/srv/urmail/dkim/keys:ro
+      # DKIM keys are rendered by urmail-agent into <config>/dkim/keys (or
+      # overridden via URMAIL_DKIM_KEY_HOST_DIR), read-only to the signer.
+      - ${URMAIL_DKIM_KEY_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/config/dkim/keys}:/srv/urmail/dkim/keys:ro
       - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
 
   # 入站插件 milter（plugins profile）：仅监听宿主回环 127.0.0.1:12302。
@@ -238,6 +241,9 @@ services:
     profiles: ["plugins"]
     command: ["urmail-milter", "inbound"]
     restart: unless-stopped
+    networks:
+      - default
+      - urmail-plugins
     ports:
       - "127.0.0.1:${URMAIL_INBOUND_MILTER_PORT:-12302}:12302"
     extra_hosts:
@@ -249,7 +255,7 @@ services:
       retries: 3
     environment:
       URMAIL_MILTER_LISTEN: 0.0.0.0:12302
-      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://host.docker.internal:${URMAIL_PLUGIN_HOST_PORT:-18082}}
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
 
   # 垃圾判定 milter（§1.1）：需要 urmail-milter spam 二进制；当前 urmaild 进程

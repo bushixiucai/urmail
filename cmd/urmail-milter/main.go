@@ -108,8 +108,15 @@ func (h *signHandler) Decide(ctx context.Context, req mailspam.VerdictRequest) m
 			req.Headers, hookInsertHeaders, hookDeleteHeaders = applyHeaderMutations(req.Headers, hookResp.AddHeaders, hookResp.SetHeaders)
 		}
 	}
-	key, ok, err := h.store.KeyFor(domain)
-	if err != nil || !ok {
+	key, selector, ok, err := h.store.KeyAndSelectorFor(domain)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "urmail-milter: load key for %s: %v\n", domain, err)
+		return mailspam.VerdictResponse{
+			InsertHeaders: hookInsertHeaders,
+			DeleteHeaders: hookDeleteHeaders,
+		}
+	}
+	if !ok {
 		return mailspam.VerdictResponse{
 			InsertHeaders: hookInsertHeaders,
 			DeleteHeaders: hookDeleteHeaders,
@@ -119,7 +126,7 @@ func (h *signHandler) Decide(ctx context.Context, req mailspam.VerdictRequest) m
 	if !strings.HasSuffix(string(message), "\r\n") {
 		message = append(message, '\r', '\n')
 	}
-	value, err := dkimsign.SignHeader(message, key, domain, h.store.Selector())
+	value, err := dkimsign.SignHeader(message, key, domain, selector)
 	if err != nil {
 		// Signing failure degrades to unsigned delivery: never block mail
 		// on the signer's own errors (the chain default is accept).

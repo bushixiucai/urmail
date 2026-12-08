@@ -160,6 +160,14 @@ func RenderAll(ctx ConfigContext) (map[string]string, error) {
 		for rel, content := range caddyFiles {
 			result[filepath.Join(renderRoot, "caddy", rel)] = content
 		}
+
+		dkimFiles, err := opendkim.GenerateComposeKeys(ctx.DKIM)
+		if err != nil {
+			return nil, fmt.Errorf("render compose dkim: %w", err)
+		}
+		for rel, content := range dkimFiles {
+			result[filepath.Join(renderRoot, "dkim", "keys", rel)] = content
+		}
 	}
 
 	return result, nil
