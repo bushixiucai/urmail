@@ -773,7 +773,7 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req Authorizati
 
 // ClientCredentials issues an access token for confidential plugin × tenant bindings.
 func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRequest) (*TokenPair, error) {
-	if req.ClientID == "" || req.ClientSecret == "" || req.TenantID <= 0 {
+	if req.ClientID == "" || req.ClientSecret == "" {
 		return nil, ErrInvalidInput
 	}
 
@@ -790,11 +790,29 @@ func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRe
 	if err := verifyClientSecret(client, req.ClientSecret, s.pepper); err != nil {
 		return nil, err
 	}
-	if client.TenantID != nil && *client.TenantID != req.TenantID {
+
+	tenantID := req.TenantID
+	if tenantID <= 0 {
+		if client.TenantID != nil && *client.TenantID > 0 {
+			tenantID = *client.TenantID
+		} else {
+			tenantID = 1
+		}
+	}
+	if client.TenantID != nil && *client.TenantID != tenantID {
 		return nil, ErrInvalidClient
 	}
 
-	scopes, err := validateRequestedScopes(req.Scopes, client.AllowedScopes)
+	requestedScopes := req.Scopes
+	if len(requestedScopes) == 0 {
+		if len(client.AllowedScopes) > 0 {
+			requestedScopes = client.AllowedScopes
+		} else {
+			requestedScopes = []string{"plugin:host"}
+		}
+	}
+
+	scopes, err := validateRequestedScopes(requestedScopes, client.AllowedScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -802,7 +820,7 @@ func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRe
 	// OAuth 2.1: client_credentials MUST NOT issue a refresh token.
 	return s.issueTokenPair(ctx, tokenIssueParams{
 		ClientID: client.ClientID,
-		TenantID: req.TenantID,
+		TenantID: tenantID,
 		SubType:  SubTypeAdmin,
 		Scopes:   scopes,
 	})

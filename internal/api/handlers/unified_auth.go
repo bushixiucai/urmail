@@ -373,9 +373,12 @@ func (h *UnifiedAuthHandler) issueWorkspaceSession(c *gin.Context, tenantID, mai
 		maxAge = 30 * 60
 	}
 	middleware.SetMailboxSessionCookie(c, token, maxAge)
-	csrfToken, _ := randomHexToken()
-	if csrfToken != "" {
-		middleware.SetCSRFCookie(c, csrfToken, maxAge)
+	csrfToken, _ := c.Cookie(middleware.CSRFCookieName)
+	if strings.TrimSpace(csrfToken) == "" {
+		csrfToken, _ = randomHexToken()
+		if csrfToken != "" {
+			middleware.SetCSRFCookie(c, csrfToken, maxAge)
+		}
 	}
 	return token, csrfToken, true
 }

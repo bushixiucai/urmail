@@ -85,6 +85,7 @@ func (m *OAuthTokenManager) Token(ctx context.Context) (string, error) {
 	form.Set("grant_type", "client_credentials")
 	form.Set("client_id", m.ClientID)
 	form.Set("client_secret", m.ClientSecret)
+	form.Set("tenant_id", "1")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -107,6 +108,13 @@ func (m *OAuthTokenManager) Token(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("pluginhost: read token response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := strings.TrimSpace(string(body))
+		if len(snippet) > 256 {
+			snippet = snippet[:256]
+		}
+		if snippet != "" {
+			return "", fmt.Errorf("pluginhost: token endpoint returned HTTP %d: %s", resp.StatusCode, snippet)
+		}
 		return "", fmt.Errorf("pluginhost: token endpoint returned HTTP %d", resp.StatusCode)
 	}
 

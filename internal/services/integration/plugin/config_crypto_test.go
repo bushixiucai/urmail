@@ -1,8 +1,14 @@
 package plugin
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"testing"
 )
 
@@ -42,6 +48,41 @@ func TestEncryptDecryptPluginConfig(t *testing.T) {
 	// Wrong pepper fails.
 	if _, err := DecryptPluginConfig("wrong-pepper", sealed); !errors.Is(err, ErrDecryptConfigFailed) {
 		t.Fatalf("expected ErrDecryptConfigFailed, got %v", err)
+	}
+}
+
+func TestDecryptPluginConfigLegacyFallback(t *testing.T) {
+	pepper := "legacy-pepper-value"
+	plain := json.RawMessage(`{"api_key":"sk-legacy","mode":"imap"}`)
+
+	legacyKey := sha256.Sum256([]byte(pepper))
+	block, err := aes.NewCipher(legacyKey[:])
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatalf("NewGCM: %v", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		t.Fatalf("rand nonce: %v", err)
+	}
+	sealed := base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, plain, nil))
+
+	got, err := DecryptPluginConfig(pepper, sealed)
+	if err != nil {
+		t.Fatalf("DecryptPluginConfig legacy fallback failed: %v", err)
+	}
+	var gotMap map[string]any
+	if err := json.Unmarshal(got, &gotMap); err != nil {
+		t.Fatalf("unmarshal decrypted: %v", err)
+	}
+	if gotMap["api_key"] != "sk-legacy" {
+		t.Fatalf("api_key = %v, want sk-legacy", gotMap["api_key"])
+	}
+	if _, err := DecryptPluginConfig("wrong-pepper", sealed); !errors.Is(err, ErrDecryptConfigFailed) {
+		t.Fatalf("expected ErrDecryptConfigFailed for wrong pepper, got %v", err)
 	}
 }
 

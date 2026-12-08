@@ -585,6 +585,38 @@ func TestClientCredentialsAndRevokeToken(t *testing.T) {
 	if _, err := svc.VerifyAccessToken(context.Background(), pair.AccessToken); !errors.Is(err, ErrTokenRevoked) {
 		t.Fatalf("expected ErrTokenRevoked after RevokeToken, got %v", err)
 	}
+
+	// Omitted TenantID and omitted Scopes should default to client's tenant and AllowedScopes.
+	defaultPair, err := svc.ClientCredentials(context.Background(), ClientCredentialsRequest{
+		ClientID:     reg.Client.ClientID,
+		ClientSecret: reg.ClientSecret,
+	})
+	if err != nil {
+		t.Fatalf("ClientCredentials with defaults: %v", err)
+	}
+	if defaultPair.TenantID != tenantID || len(defaultPair.Scopes) != 2 {
+		t.Fatalf("unexpected default token pair: %+v", defaultPair)
+	}
+
+	// Client with empty AllowedScopes and omitted Scopes should default to ["plugin:host"] and tenant 1.
+	emptyScopeReg, err := svc.RegisterInternalClient(context.Background(), DynamicClientRegistrationRequest{
+		ClientName:              "plugin:external-mail",
+		GrantTypes:              []string{GrantClientCredentials},
+		TokenEndpointAuthMethod: TokenAuthMethodClientSecretBasic,
+	})
+	if err != nil {
+		t.Fatalf("RegisterInternalClient: %v", err)
+	}
+	emptyScopePair, err := svc.ClientCredentials(context.Background(), ClientCredentialsRequest{
+		ClientID:     emptyScopeReg.Client.ClientID,
+		ClientSecret: emptyScopeReg.ClientSecret,
+	})
+	if err != nil {
+		t.Fatalf("ClientCredentials empty AllowedScopes: %v", err)
+	}
+	if emptyScopePair.TenantID != 1 || len(emptyScopePair.Scopes) != 1 || emptyScopePair.Scopes[0] != "plugin:host" {
+		t.Fatalf("unexpected empty-scope default pair: %+v", emptyScopePair)
+	}
 }
 
 func TestDynamicRegistrationPolicyGates(t *testing.T) {

@@ -195,11 +195,25 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				DeviceCode   string   `json:"device_code" form:"device_code"`
 				DeviceID     string   `json:"device_id" form:"device_id"`
 				TenantID     int64    `json:"tenant_id" form:"tenant_id"`
+				Scope        string   `json:"scope" form:"scope"`
 				Scopes       []string `json:"scopes"`
 			}
 			if err := c.ShouldBind(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
+			}
+			if req.ClientID == "" || req.ClientSecret == "" {
+				if basicID, basicSecret, ok := c.Request.BasicAuth(); ok {
+					if req.ClientID == "" {
+						req.ClientID = basicID
+					}
+					if req.ClientSecret == "" {
+						req.ClientSecret = basicSecret
+					}
+				}
+			}
+			if len(req.Scopes) == 0 && strings.TrimSpace(req.Scope) != "" {
+				req.Scopes = strings.Fields(req.Scope)
 			}
 			var (
 				pair *oauth.TokenPair
@@ -1914,6 +1928,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					if selfCfg, sErr := deps.PluginHost.Store.GetPluginConfig(c.Request.Context(), pluginID); sErr == nil && selfCfg.Config != nil {
 						if raw, mErr := json.Marshal(selfCfg.Config); mErr == nil {
 							plainCfg = raw
+							decErr = nil
 						}
 					}
 				}

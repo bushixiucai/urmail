@@ -163,6 +163,8 @@ func (h *pluginHostControlHandler) streamEvents(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+
 	flusher, _ := c.Writer.(http.Flusher)
 	_, _ = c.Writer.Write([]byte(": connected\n\n"))
 	if flusher != nil {

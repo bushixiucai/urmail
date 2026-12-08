@@ -74,6 +74,19 @@ func DecryptPluginConfig(pepper string, encrypted string) (json.RawMessage, erro
 	if err != nil {
 		return nil, fmt.Errorf("%w: base64 decode: %w", ErrDecryptConfigFailed, err)
 	}
+	if plain, decErr := decryptAESGCM(key, raw); decErr == nil {
+		return normalizeConfigObject(plain)
+	}
+	// Legacy fallback: earlier deployments sealed config_encrypted with raw sha256(pepper).
+	legacyKey := sha256.Sum256([]byte(pepper))
+	plain, legErr := decryptAESGCM(legacyKey[:], raw)
+	if legErr != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDecryptConfigFailed, legErr)
+	}
+	return normalizeConfigObject(plain)
+}
+
+func decryptAESGCM(key, raw []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, fmt.Errorf("plugin: new cipher: %w", err)
@@ -83,14 +96,10 @@ func DecryptPluginConfig(pepper string, encrypted string) (json.RawMessage, erro
 		return nil, fmt.Errorf("plugin: new gcm: %w", err)
 	}
 	if len(raw) < gcm.NonceSize() {
-		return nil, fmt.Errorf("%w: ciphertext too short", ErrDecryptConfigFailed)
+		return nil, errors.New("ciphertext too short")
 	}
 	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrDecryptConfigFailed, err)
-	}
-	return normalizeConfigObject(plain)
+	return gcm.Open(nil, nonce, ciphertext, nil)
 }
 
 type oauthClientSecretPayload struct {

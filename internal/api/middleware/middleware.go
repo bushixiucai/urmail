@@ -107,6 +107,10 @@ func isQuietAccessLogPath(path string) bool {
 // Timeout aborts requests that outlive the given budget.
 func Timeout(budget time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if c.Request != nil && c.Request.URL != nil && c.Request.URL.Path == "/api/plugin/v1/_host/events" {
+			c.Next()
+			return
+		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), budget)
 		defer cancel()
 

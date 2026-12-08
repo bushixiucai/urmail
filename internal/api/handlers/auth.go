@@ -621,11 +621,26 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		isAdmin = loaded.IsSuperAdmin
 	}
 
-	var currentTenantID *int64
+	var (
+		currentTenantID *int64
+		csrfToken       string
+	)
 	if val, exists := c.Get(middleware.ContextSession); exists {
-		if session, ok := val.(store.Sessions); ok && session.TenantID.Valid {
-			id := session.TenantID.Int64
-			currentTenantID = &id
+		if session, ok := val.(store.Sessions); ok {
+			if session.TenantID.Valid {
+				id := session.TenantID.Int64
+				currentTenantID = &id
+			}
+			if session.CsrfToken != "" {
+				csrfToken = session.CsrfToken
+				if cookieVal, cErr := c.Cookie(middleware.CSRFCookieName); cErr != nil || cookieVal != session.CsrfToken {
+					maxAge := int(time.Until(time.Unix(session.ExpiresAt, 0)).Seconds())
+					if maxAge < 60 {
+						maxAge = 30 * 60
+					}
+					middleware.SetCSRFCookie(c, session.CsrfToken, maxAge)
+				}
+			}
 		}
 	}
 	if currentTenantID == nil && h.AdminStore != nil {
@@ -634,7 +649,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"user": gin.H{
 			"id":           user.ID,
 			"email":        user.Email,
@@ -645,7 +660,11 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		"is_admin":          isAdmin,
 		"admin":             adminAccess,
 		"current_tenant_id": currentTenantID,
-	})
+	}
+	if csrfToken != "" {
+		resp["csrf_token"] = csrfToken
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // SwitchTenantRequest identifies an authorized destination tenant.
